@@ -33,5 +33,6 @@ rule 5). With every change you confirm:
 > For this change I did not read the source code of copyleft CAM or firmware projects (such as
 > FreeCAD CAM, OpenCAMLib, GRBL, grblHAL, FluidNC, LinuxCNC, Marlin, PyCAM or CAMotics).
 
-Name the sources you used in the change: in the `//! Source:` note of an algorithm module, and in
-the commit message or pull request.
+If your change implements or changes an algorithm, name what it is based on (paper, book chapter,
+spec section) in the module's `//! Source:` note. Controller behaviour is cited with a tag and
+source key in [docs/gcode.md](docs/gcode.md).

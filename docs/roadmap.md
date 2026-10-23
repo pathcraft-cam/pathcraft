@@ -1,7 +1,7 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D22 answered; M6 sign-off on the owner's
-> Smoothieware rotary machine)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (PR template item without a "sources
+> consulted" field)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -213,8 +213,8 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 - Write the M0 exit criteria as tests (`#[ignore]` until they pass), so milestone status comes from
   test results.
-- PR template: the clean-room statement from CONTRIBUTING.md as a checkbox, a
-  "sources consulted" field next to the `//! Source:` note (rule 5), and a DCO check in CI.
+- PR template: the clean-room statement from CONTRIBUTING.md as a checkbox, and a DCO check in
+  CI.
 - Making the repository public (owner decision; after the D1 trademark check): ends the CI split
   and makes branch protection and required reviews free (D15).
 - GRBL 1.1 sign-off path: the owner has no GRBL hardware yet and GRBL has no official simulator.
