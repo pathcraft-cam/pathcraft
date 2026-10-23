@@ -5,7 +5,17 @@ turns parts (STL, STEP, DXF/SVG) into **verified** G-code, and runs as a desktop
 MCP server. v1.0 machines in 3 axes; the 4th axis follows in M6 and M7, and every format is
 multi-axis from the start ([architecture §12](docs/architecture.md#12-multi-axis-design)).
 Read this file fully before your first change. The architecture is in
-[docs/architecture.md](docs/architecture.md).
+[docs/architecture.md](docs/architecture.md); the one-page status is [ROADMAP.md](ROADMAP.md).
+
+pathcraft is an ArtCraft app. Siblings with the same conventions: `../gridcraft` (Excel),
+`../photocraft` (Photoshop), `../effectcraft` (After Effects) and others. The standards shared
+across the craft apps live in `storytold/craftrules`, checked out next to the craft apps (the
+repository is not public; outside contributors ask a maintainer for the standards relevant to
+their change). Read its `README.md` at the start of a session and contribute reusable learnings
+back there. Where a craftrules standard and this file disagree, this file wins: a CAM program can
+break a machine, so some rules here are stricter. Repos don't share code; shared Rust components
+come from `storytold/craft-libs`, pinned by immutable git revision, and only if they meet rule 5
+and the wasm rule.
 
 > **Status: Phase 1, plan only.** There is no Cargo workspace yet. The crates, `cargo xtask`
 > commands, `cargo deny` config, `ATTRIBUTION.md`, `CODEOWNERS` and `oracle/tolerances.json`
@@ -21,13 +31,34 @@ Read this file fully before your first change. The architecture is in
 2. **Never fail silently.** Unreachable regions become warnings with locations. Unsupported
    parameters, geometry, tool axes or dialect features return errors. Never skip, clamp or drop
    anything without a diagnostic.
-3. **Never panic in non-test code.** `unwrap`, `expect`, `panic!`, `todo!` and `unimplemented!`
-   are denied by clippy. Every crash fix ships with a regression test. No `unsafe` (every crate
-   has `#![forbid(unsafe_code)]`).
+3. **Never crash.** A malformed STL, DXF, SVG, STEP or G-code file, a bad job, machine or tool
+   file, or a bad CLI or MCP parameter must produce an error the user or agent can act on, never a
+   panic. Shared standard: craftrules `standards/never-crash.md`.
+   - **No panics in non-test code:** `unwrap`, `expect`, `panic!`, `unreachable!`, `todo!` and
+     `unimplemented!` are denied by clippy (every crate carries `#![deny(clippy::unwrap_used,
+     clippy::expect_used, clippy::panic, clippy::unreachable, clippy::todo,
+     clippy::unimplemented)]`; `clippy.toml` allows them in tests only). Unfinished features
+     return an "unsupported" error. No `unsafe` (every crate has `#![forbid(unsafe_code)]`).
+   - **Input-derived numbers are hostile.** Use `get()` instead of `[i]`/`[a..b]` when the
+     position comes from a file, a parameter or arithmetic on them; use checked or saturating
+     arithmetic for counts, lengths and offsets; reject NaN and infinite coordinates at the
+     boundary; cap allocations sized by input (triangle counts, grid cells, line lengths).
+   - **Bound recursion and iteration:** offset trees, B-rep topology and canned-cycle expansion
+     get depth or step limits, and cyclic input returns an error.
+   - **Don't cascade:** handle lock poisoning, and treat thread joins as `Result`s.
+   - **Last-resort guard:** native front ends catch an escaped panic around command dispatch and
+     turn it into an `internal_panic` error. A caught panic never writes G-code: the command
+     fails and leaves its output unwritten (rule 1). The guard is a safety net, not a licence;
+     it does not exist on wasm, where panics abort.
+   - **Prove it:** every crash fix ships with a small synthetic regression test that panicked
+     before the fix.
 4. **Tests are the gate.** Every change comes with tests. Golden G-code files live in
    `tests/golden`. Corpus results may only improve: raise floors, never lower them.
 5. **Clean-room and license hygiene.**
-   - Implement from papers, textbooks and public specs.
+   - Implement from papers, textbooks and public specs. Each algorithm module starts with a
+     `//! Source:` note naming what it implements (paper, book chapter, spec section). That note
+     is the public provenance; the research notes behind it are local (see "Local planning
+     notes").
    - Never read the source code of copyleft CAM or firmware projects (e.g. FreeCAD CAM,
      OpenCAMLib, hronn, GRBL, LinuxCNC, PyCAM, CAMotics, Marlin). Reading controller
      *documentation* for dialect behaviour is fine.
@@ -45,12 +76,32 @@ Read this file fully before your first change. The architecture is in
    what landed and why, measured numbers (corpus coverage, runtimes, test counts), skipped
    checks, and what is still open. Open items that outlive your branch go into the "Open"
    list in [docs/roadmap.md](docs/roadmap.md), or into the questions file if they need the owner
-   (see "Owner questions"). Keep the tree building at every step.
+   (see "Owner questions"). Keep the tree building at every step. The progress docs
+   ([ROADMAP.md](ROADMAP.md), [docs/roadmap.md](docs/roadmap.md),
+   [docs/architecture.md](docs/architecture.md)) start with a status line
+   (`> **Last reviewed:** … · **Last updated:** … · **Change:** minor|major (what)`, craftrules
+   `standards/progress-docs.md`). Update "Last updated" and "Change" when you edit the doc, and
+   "Last reviewed" when you check the whole doc against the code. The docs carry no revision
+   history; that stays in git.
 7. **Multi-axis-ready, 3-axis-implemented.** Do not bake 3 axes into types, formats or
    interfaces. Positions are `Pose`s (tip + tool-axis vector) in the workpiece frame; clearance
    is a surface, not a Z value; joint values come only from `pathcraft-kin`. Where v1 supports
    only the 3-axis case, match the full enum and return `unsupported_axis_mode` for the rest.
    Never silently treat a tool axis as +Z.
+8. **No vendor assets; every asset licensed and attributed.** This rule is absolute.
+   - Never use iconography, images, artwork, fonts, templates, post-processor files, tool or
+     material libraries, machine definitions or sample files from Autodesk (Fusion, HSM),
+     Vectric (VCarve, Aspire), Carbide 3D (Carbide Create), Mastercam, Estlcam or any other
+     vendor, not even redrawn or "inspired-by" copies. Feature names and G-code words are fine.
+   - Every asset (icon, image, font data, machine or tool data, corpus part) is original work by a
+     contributor, public domain / CC0, or under a licence that allows redistribution (no NC/ND).
+     It gets a row in `ATTRIBUTION.md` (path, author, source, licence) in the same change;
+     `cargo xtask assets` enforces it. Prefer art and sample parts generated in code.
+   - **Fonts are never committed.** They live in `storytold/craft-fonts` (craftrules
+     `standards/fonts.md`), an optional build input (`CRAFT_FONTS_DIR`). Without it, the UI uses
+     system and egui default fonts, and an engraving operation that needs a missing font returns
+     an error (rule 2). Single-line engraving fonts (Hershey data) go to craft-fonts as well.
+   - Never commit screenshots of other CAM programs.
 
 ## Orientation
 
@@ -60,12 +111,12 @@ Read this file fully before your first change. The architecture is in
 | Know what to build next | [docs/roadmap.md](docs/roadmap.md): work packages, "Blocked by" lines, "Open" list; `git branch --list` for claimed packages |
 | Know what the owner decided | The docs. Text marked **(proposed, open: Dn)** is not decided yet (see "Owner questions") |
 | Know why something is the way it is | `git log -S '<text>'` or `git blame` on the doc line; the commit message says why |
-| Find the algorithm and its sources | [docs/research/](docs/research/README.md): one file per topic |
+| Find the algorithm and its sources | `plan/research/` (local, see "Local planning notes"); the `//! Source:` note of the module |
 | Add an operation | `crates/strategy/src/<op>/`, a new `OpKind` variant in `crates/job`, a corpus entry |
 | Add a machine with rotary axes | a kinematic chain in `machines/*.json` (architecture §5); new joint kinds go in `crates/kin` |
-| Add a controller | a `Dialect` value in `crates/post/src/dialects/`, golden tests, dialect notes in [controller-dialects.md](docs/research/controller-dialects.md) |
+| Add a controller | a `Dialect` value in `crates/post/src/dialects/`, golden tests, controller facts in `plan/research/controller-dialects.md` |
 | Add a command | `crates/engine/src/commands/<area>.rs`, register it, add `docs()` examples (they run as tests) |
-| Check a G-code file | `pathcraft verify file.nc --part part.stl --job job.json` |
+| Check a G-code file | `pathcraft-cli verify file.nc --part part.stl --job job.json` |
 | Tolerances | `oracle/tolerances.json` — **owner only** |
 
 ## Workspace map
@@ -85,13 +136,15 @@ Read this file fully before your first change. The architecture is in
 | L4 | `crates/gcode` | pathcraft-gcode | parser and interpreter (depends on geom **only**) |
 | L4½ | `oracle/` | pathcraft-oracle | simulator and verifier — **owner approval required** |
 | L5 | `crates/engine` | pathcraft-engine | command registry, session, pipeline |
-| L6 | `crates/{cli,mcp,ui}` | pathcraft, pathcraft-mcp, pathcraft-ui | front ends; no CAM logic |
+| L6 | `crates/mcp`, `crates/ui-egui` | pathcraft-mcp, pathcraft-ui-egui | front-end libraries; no CAM logic; the UI crate is swappable |
+| L7 | `apps/pathcraft`, `apps/pathcraft-cli` | pathcraft, pathcraft-cli | binaries: desktop app; CLI (including `pathcraft-cli mcp`) |
 | — | `xtask/` | xtask | `layers`, `verify-corpus`, `golden`, `wasm-check`, `floors` |
 | data | `machines/`, `corpus/`, `tests/golden/` | | |
 
 A crate may depend only on lower layers. The oracle may depend only on geom, mesh, tool, kin and
 gcode. `cargo xtask layers` enforces both. L0–L5 and the oracle must build for
-`wasm32-unknown-unknown`: no `std::fs`, no threads, and no C build dependencies.
+`wasm32-unknown-unknown`: no `std::fs`, no threads, and no C build dependencies. Nothing below L6
+depends on egui, eframe, winit or rfd.
 
 ## Picking work
 
@@ -132,6 +185,19 @@ rules live only in the tracked docs and config.
   yourself if it matters. Once the project has a shared host (D18), open questions move to its
   issue tracker; the rule "questions outside the repo, decisions in the docs" stays.
 
+## Local planning notes
+
+`plan/` in the main checkout is local and gitignored, as in the other craft apps. From any
+worktree it is at `"$(git rev-parse --path-format=absolute --git-common-dir)/../plan/"`. It holds
+the research behind the design (`plan/research/`: algorithms and their sources, controller
+dialect facts, dependency licenses) and other planning notes. Like the questions file, it has no
+history and no backup.
+
+- Nothing tracked links into `plan/`. A fact that the design relies on is written into the
+  tracked docs (with its reasoning, for safety rules), and an algorithm's sources go into its
+  `//! Source:` note (rule 5).
+- Outside contributors without the notes ask a maintainer.
+
 ### Task IDs
 
 Every commit subject starts with its work package ID: `M0.4: facing strategy`. Branch names
@@ -166,11 +232,13 @@ carry the same ID (`M0.4-facing`). Commits that apply an owner answer use the qu
 - [ ] `cargo xtask verify-corpus` (no errors, no floor regressions; raise floors you improved)
 - [ ] `cargo deny check` (licenses and advisories). New dependencies are recorded in `ATTRIBUTION.md`
       with the license file you read.
+- [ ] `cargo xtask assets` (every asset has an `ATTRIBUTION.md` row; no font files; golden rule 8).
 - [ ] New behaviour has tests. A crash fix has a regression test.
 - [ ] No new 3-axis assumption in a type, format or interface (golden rule 7).
 - [ ] No new `HashMap` iteration, `f64::sin`-style calls or wall-clock time in output paths (§10 of
       the architecture).
-- [ ] Docs changed in place to match the code; no stale text left behind.
+- [ ] Docs changed in place to match the code; no stale text left behind. Status lines of the
+      progress docs you changed are updated (golden rule 6).
 - [ ] Commit subjects start with the work package ID. The message body says what landed and
       why, the numbers, skipped checks, and what is open. Lasting open items are in the roadmap
       "Open" list or the questions file.

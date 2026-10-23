@@ -1,5 +1,10 @@
 # pathcraft roadmap
 
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (front ends in
+> `apps/`, `cargo xtask assets`, UI control channel, engraving fonts from craft-fonts)
+
+Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
+
 Exit criteria are measurable: corpus metrics, tests and gates, not impressions. "Gates green" means
 the full "before you finish" checklist in [AGENTS.md](../AGENTS.md) passes in CI on Linux,
 macOS and Windows, plus the wasm check.
@@ -32,13 +37,13 @@ Blocked by: D2, D6, D9, D10, D11, D13, D14, D15, D16, D17, D18, D19
 
 Scope: cargo workspace, xtask (`layers`, `verify-corpus`, `golden`, `wasm-check`), clippy and deny
 config, CI; command registry and JSON job file; STL import; flat end mill; **facing** operation;
-**GRBL 1.1 post**; G-code parser; heightmap simulator; verifier; CLI (`run`, `verify`, `render`);
+**GRBL 1.1 post**; G-code parser; heightmap simulator; verifier; CLI `pathcraft-cli` (`run`, `verify`, `render`);
 minimal stdio MCP server exposing the same commands; first 5 reference parts; golden tests;
 multi-axis-ready formats (pose IR, tool-axis policy, kinematic chains, joint-space G-code events).
 
 | ID | Work package | h |
 |---|---|---|
-| M0.1 | Repo skeleton: Cargo workspace, lints (`clippy.toml`, `rustfmt.toml`), `deny.toml`, xtask (`ci`, `layers`), CI, `ATTRIBUTION.md` (replaces `docs/research/dependencies.md`), `CODEOWNERS` | 8 |
+| M0.1 | Repo skeleton: Cargo workspace, lints (`clippy.toml`, `rustfmt.toml`), `deny.toml`, xtask (`ci`, `layers`, `assets`), CI, `ATTRIBUTION.md` (seeded from `plan/research/dependencies.md`), `CODEOWNERS`, `crates/` and `apps/` layout | 8 |
 | M0.2 | geom/mesh/tool minimal (Vec3, STL binary and ASCII, bbox, flat cutter) | 6 |
 | M0.3 | job + ir + machine JSON, schemas, including the multi-axis fields (§12) | 8 |
 | M0.4 | facing strategy + simple linking (retract to safe Z) | 6 |
@@ -46,13 +51,13 @@ multi-axis-ready formats (pose IR, tool-axis policy, kinematic chains, joint-spa
 | M0.6 | gcode lexer, parser, modal interpreter | 8 |
 | M0.7 | oracle: heightmap, sweep, static checks, comparison, achievable surface, report | 14 |
 | M0.8 | engine registry, commands, Host, diagnostics | 6 |
-| M0.9 | CLI + PNG render (`png` crate, hillshade) | 4 |
-| M0.10 | MCP stdio server | 4 |
+| M0.9 | `apps/pathcraft-cli` + PNG render (`png` crate, hillshade), last-resort panic guard | 4 |
+| M0.10 | `crates/mcp`: stdio MCP server, run as `pathcraft-cli mcp` | 4 |
 | M0.11 | corpus (5 parts) + goldens + injected-fault tests | 4 |
 | M0.12 | kin: chain data types, `fk`, `ik` without rotary motion, `unwrap`; hand-computed 4/5-axis `fk` cases | 4 |
 
 Exit criteria:
-- [ ] `pathcraft run corpus/01-block/job.json -o out.nc` and the same call via MCP `job_run` produce byte-identical output, and both include a passing verify report.
+- [ ] `pathcraft-cli run corpus/01-block/job.json -o out.nc` and the same call via MCP `job_run` produce byte-identical output, and both include a passing verify report.
 - [ ] Injected faults are caught at the correct source line: (a) a feed move 0.5 mm into a wall gives `gouge`; (b) a G0 through stock gives `rapid_contact`; (c) a missing G21 gives `preamble`; (d) F above `max_cut` gives `feed_limit`. Each is a test.
 - [ ] Analytic: facing flatness 0.000 mm; faced-volume error within the §8.3 bound on 3 stock sizes.
 - [ ] 5 corpus parts × facing: 0 errors; coverage of the faced region = 100 %.
@@ -83,9 +88,12 @@ Exit criteria:
 
 Blocked by: D5, D7
 
-Scope: egui/wgpu app. Job tree (setups → ops), part and stock view, toolpath preview coloured by
+Scope: egui/wgpu app (`apps/pathcraft` over `crates/ui-egui`). Job tree (setups → ops), part and stock view, toolpath preview coloured by
 move class, simulation playback from the oracle heightmap, verify report panel with click-to-locate,
-tool library editor, machine picker. Every action goes through a registry command.
+tool library editor, machine picker. Every action goes through a registry command. A local JSON
+control channel (`--control <port>`: run a command, read UI state, `ui.screenshot`) and an
+offscreen snapshot example let agents drive and look at the app, documented in
+`docs/control-protocol.md` as in the other craft apps.
 
 Exit criteria:
 - [ ] A scripted UI test (egui_kittest or headless harness) builds the M1 pocket job from scratch. Its G-code is byte-identical to the CLI result.
@@ -126,7 +134,7 @@ Exit criteria:
 Blocked by: D1, D8, D23
 
 Scope: all v1 controllers (proposed, open: D3) with goldens; machine library (≥ 8 popular desktop
-machines); engraving (single-line font, V-carve basic); PCB stock workflow (proposed, open: D4); docs site;
+machines); engraving (single-line font from `storytold/craft-fonts`, V-carve basic); PCB stock workflow (proposed, open: D4); docs site;
 installers for Windows, macOS and Linux; MCP tool docs and an agent tutorial.
 
 Exit criteria:
@@ -143,8 +151,8 @@ Scope (proposed, open: D22): rotary workholding (chuck, tailstock as workpiece-f
 cylindrical clearance, the `Indexed` tool-axis policy (the existing 2.5D and 3D strategies run in
 the rotated workpiece frame), `kin::ik` for one part-side rotary joint, rotary post output for
 the v1 dialects that drive a 4th axis, tri-dexel stock model and holder/shank collision in the
-oracle (owner approval), rotary corpus parts. Needs multi-axis research first (open items in
-[research/controller-dialects.md](research/controller-dialects.md#4-open-items-and-unverified-facts)).
+oracle (owner approval), rotary corpus parts. Needs multi-axis research first (open items in the
+local research notes, `plan/research/controller-dialects.md`).
 
 Exit criteria:
 - [ ] Hex bar from round stock (6 faces at 60° indices): 0 errors; coverage ≥ 99.5 % on every face.
@@ -174,11 +182,12 @@ Items that belong to no work package yet. Remove an item when a package takes it
   test results.
 - Pull fuzzing forward: "every command survives empty or garbage params" in M0, gcode parser
   fuzzing in M0 or M1 (the 24 h run stays in M5).
-- Generate simple corpus parts in code (`xtask gen-corpus`); pin real CAD files by hash outside
-  the main tree.
-- A source note at the top of each algorithm module (`//! Source: …`) and a "sources consulted"
-  field in the PR template.
-- Verify the citations marked "Not verified" in [research/](research/README.md) before an
+- Generate simple corpus parts in code (`xtask gen-corpus`); keep real CAD files in a separate
+  corpus repository, fetched at pinned commits and sha256-verified (craftrules
+  `standards/test-corpora.md`), never committed here.
+- A "sources consulted" field in the PR template, next to the `//! Source:` note that AGENTS.md
+  rule 5 requires.
+- Verify the citations marked "Not verified" in `plan/research/` before an
   algorithm relies on them, and the controller facts in the dialect open items (FluidNC, GRBL M6,
   multi-axis support).
 - Feed decimals: the `Dialect` example in architecture §6 has `feed: 0`, the safe common subset

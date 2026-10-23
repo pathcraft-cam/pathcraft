@@ -1,5 +1,8 @@
 # pathcraft architecture
 
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** major (front ends in
+> `apps/`, never-crash mechanics, controller hazards and source keys moved in from the research notes)
+
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
 work that depends on it is blocked (see AGENTS.md, "Owner questions"). Items marked **[ORACLE]**
@@ -28,8 +31,10 @@ Non-goals for v1.0: generating or verifying 4- and 5-axis toolpaths (M6 and late
 ## 2. Crate map and layers
 
 ```
-L6  pathcraft-ui      pathcraft-cli      pathcraft-mcp          (binaries / front ends)
-      \                   |                   /
+L7   pathcraft (desktop)     pathcraft-cli                  (binaries in apps/)
+           |                       |          \
+L6   pathcraft-ui-egui             |      pathcraft-mcp     (front-end libraries)
+           \                       |          /
 L5                  pathcraft-engine                            (registry, commands, session, pipeline)
                    /      |        \            \
 L4   pathcraft-post   pathcraft-gcode    ┊   pathcraft-oracle   (oracle: side column, allow-list)
@@ -58,7 +63,8 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L4 | `pathcraft-gcode` | G-code lexer, parser and modal interpreter producing canonical motions (§7) | **L0 only** |
 | L4½ | `pathcraft-oracle` (in `oracle/`) | Simulator, verifier, analytic checks (§8) | **geom, mesh, tool, kin, gcode only** |
 | L5 | `pathcraft-engine` | Command registry, session and undo, pipeline (strategy, linking, post, oracle), diagnostics | everything below |
-| L6 | `pathcraft-cli`, `pathcraft-mcp`, `pathcraft-ui` | Front ends. No CAM logic; they parse input and call commands | engine (and L0 types for display) |
+| L6 | `pathcraft-ui-egui` (`crates/ui-egui`), `pathcraft-mcp` (`crates/mcp`) | Front-end libraries: the egui shell and the MCP server. No CAM logic; they parse input and call commands. The UI crate is swappable | engine (and L0 types for display) |
+| L7 | `pathcraft` (`apps/pathcraft`), `pathcraft-cli` (`apps/pathcraft-cli`) | Binaries: the desktop app, and the CLI (`run`, `verify`, `render`, and `mcp` for the stdio MCP server). They provide the `Host` (§9) and the last-resort panic guard (§13) | L6, engine |
 | — | `xtask` | `layers`, `verify-corpus`, `golden`, `wasm-check`, `floors` | anything (dev only) |
 
 Notes on how this refines the proposed layers:
@@ -93,18 +99,22 @@ Notes on how this refines the proposed layers:
 * Fails if any normal or build dependency points to a crate of equal or higher layer, or
   outside an allow-list.
 * Also fails if an L0–L5 or oracle crate depends on a crate on the "native-only" list (`tokio`,
-  `wgpu`, `rfd`, `serialport`, …). See §11.
+  `wgpu`, `rfd`, `serialport`, …). See §11. Nothing below L6 depends on egui, eframe, winit or rfd.
+* `crates/` holds L0–L6; `apps/` holds the L7 binaries.
 
 ### Workspace layout
 
 ```
-crates/{geom,mesh,tool,kin,job,ir,import,strategy,linking,post,gcode,engine,cli,mcp,ui}/
+crates/{geom,mesh,tool,kin,job,ir,import,strategy,linking,post,gcode,engine,mcp,ui-egui}/
+apps/pathcraft/         # desktop app (L7)
+apps/pathcraft-cli/     # CLI, including `pathcraft-cli mcp` (L7)
 oracle/                 # pathcraft-oracle crate + tolerances.json   [ORACLE]
 corpus/<part>/          # reference parts + expect.json              (floors only rise)
 tests/golden/<case>/    # job.json, expected.nc, expected.verify.json
 machines/               # machine definition data (*.json)
 xtask/
-docs/                   # architecture, roadmap; docs/research/ (algorithm, dialect, license research)
+docs/                   # architecture, roadmap detail (one-page summary: ROADMAP.md)
+plan/                   # gitignored: research and planning notes (AGENTS.md, "Local planning notes")
 local/                  # gitignored: open owner questions (AGENTS.md, "Owner questions")
 ```
 
@@ -291,7 +301,7 @@ The same router with a 4th axis along X adds one axis and names it on the part s
   move returns `unsupported_axis_mode`.
 * `tool_change.procedure`: `m6` | `m6_then_probe` | `pause_m0` | `split_files`. GRBL 1.1 ignores or
   rejects M6 depending on version, so the default for GRBL is `split_files` (one file per tool).
-  See the dialect notes in [research/controller-dialects.md](research/controller-dialects.md).
+  See the tool-change rule in §6.1.
 * `wcs_hint` is optional. When present, the oracle checks the machine envelope in absolute
   machine coordinates. When absent, it checks only the *span* of the program against the axis
   travel and says so in the report.
@@ -341,7 +351,7 @@ Dialect {
   rotary: { words: [A | B | C], wrap: Continuous | Shortest | Signed,      # how the controller treats
             feed_mode: InverseTime | DegPerMin | None, tcp: None | G43_4 }, # rotary moves; empty = no rotaries
   # never emitted by any dialect: G28, G28.1, G30, G92, G10, G41/G42, R-format arcs, N numbers
-  # (semantics diverge across controllers; see research/controller-dialects.md §1.14)
+  # (semantics diverge across controllers; see §6.2)
 }
 ```
 
@@ -374,9 +384,8 @@ Dialect {
 ### 6.1 Safe common subset (the default output)
 
 What every dialect emits unless its `Dialect` value enables more. It is engineering judgment
-[J] built on the controller facts in
-[research/controller-dialects.md](research/controller-dialects.md), which also defines the tags
-and source keys used below.
+[J] built on the controller documentation; §6.2 gives the hazards behind it. Tags and source
+keys are defined in §7.6.
 
 - **Motion** (proposed, open: D12). G0, G1, G2, G3, IJK center format only, with the I/J/K word for each plane axis always emitted explicitly (even when 0, which avoids GRBL error 35 when an offset is omitted [V] GR-IF).
   - Arcs ≤ 180° per block. Split full circles (GR-FAQ advice [V]; GRBL has no P word [V]).
@@ -407,6 +416,45 @@ and source keys used below.
 - **Safe-Z move.** Use `G53 G0 Z<machine_safe>` only on controllers that document G53: GRBL, grblHAL, LinuxCNC, Mach, UCCNC, Centroid, MASSO [V]. Not Carbide Motion (G53 not listed) [V] C3D, and not Marlin or Smoothie (different semantics). Otherwise retract to a work-Z clearance height. This differs from the postamble above, which retracts in the WCS; see the roadmap "Open" list.
 - **Motion words.** Repeat the motion word on every motion line. The modal form is legal per NIST [V], but this protects Marlin [V] and makes hand-editing safer [J].
 
+### 6.2 Cross-controller hazards
+
+Why the safe common subset (§6.1) and the "never emitted" list look the way they do. Each item
+is a documented divergence between controllers; a post that ignores one can crash a machine.
+
+1. **Leftover modal state.** NIST/LC M2/M30 do not reset G20/G21 or G43 [V] NIST, LC-M. Mach3 and Mach4 store the IJ mode in configuration [V] M3-MAN, M4-MAN. Mach4 recommends a safe start block at the start and after every tool change [V] M4-MAN.
+2. **G28 semantics diverge. Do not emit G28 in v1.**
+
+   | Controller | What G28 does |
+   |---|---|
+   | LinuxCNC, GRBL, grblHAL | Return to a stored position, via an intermediate point that has offsets applied [V] LC-G, GR-CMD, GH-REF |
+   | Mach4, Centroid | Intermediate point in work coordinates, so `G90 G28 Z0` plunges to work Z0 first [V] M4-MAN, CEN |
+   | Marlin, Smoothie (default) | Homing [V] MAR-G028, SMO |
+   | MASSO | Return to machine home [V] MASSO |
+
+   Use `G53 G0 Z<safe>` instead, where supported.
+3. **G28.1 semantics diverge.** It is "store position" in LinuxCNC and GRBL [V] LC-G, GR-CMD, and "home axes" in Mach3 and UCCNC [V] M3-MAN, UC-MAN. **Never emit it.**
+4. **G61 and G64 diverge.** In Marlin, G61 is "restore position" [V]. In Centroid, G64 toggles smoothing [V]. GRBL rejects G64 (not supported, error 20) [V] GR-CMD, GR-IF. **Emit G64 only for LinuxCNC and Mach3/4.**
+5. **Arc IJK mode.** Mach3 and Mach4 may be configured absolute [V]. GRBL, grblHAL and FluidNC support only G91.1 [V]. Centroid, UCCNC and MASSO have no G90.1/G91.1 words [V, absence], so emitting G91.1 there may error [U]. **Emit G91.1 only where it is listed.**
+6. **Canned cycles.**
+   - GRBL 1.1 rejects them with error 20 [V] GR-WIKI, GR-IF.
+   - Marlin "does not implement" them [V].
+   - Carbide Motion does not list them [V].
+   - grblHAL supports G73/G81/G82/G83 in core [V].
+   - The safe default is to **expand drilling into G0/G1 moves**. Canned cycles should be an opt-in per controller.
+7. **Comment syntax is not universal.**
+
+   | Syntax | Where it works |
+   |---|---|
+   | `( )` | NIST, LinuxCNC, Mach3, grblHAL, UCCNC, MASSO, ESP32 [V] |
+   | `;` | LinuxCNC, grblHAL, Centroid, Smoothie, ESP32 [V] |
+   | `//` | Mach3 [V] |
+
+   Centroid does not document `( )`, and UCCNC uses `;` as a function argument separator. **Default to `( )` and avoid `;`. Use a Centroid-specific `;` mode.** Never put `(` inside a comment (nesting is an error) [V] NIST.
+8. **R-format arcs.** R arcs near 180° and 360° are numerically unstable [V] NIST, GR-FAQ. UCCNC silently adjusts too-small R [V], and Marlin doesn't check IJ end points [V]. **Emit IJK only.**
+9. **TLO.** M6 does not apply TLO in LinuxCNC [V]. Carbide Motion ignores G43 [V]. MASSO has no G43 [V]. GRBL has only G43.1 [V]. **Emit G43 Hn only for LinuxCNC, Mach3/4, Centroid, UCCNC and PlanetCNC, and only when the user enables it.**
+10. **G0 is not always rapid.** Marlin aliases G0 to G1 [V].
+11. **M30 side effects.** It may return to machine origin in Carbide Motion [V]. Use a safe Z before M30 [J].
+
 ---
 
 ## 7. G-code parser (`pathcraft-gcode`, L4, depends on geom only)
@@ -435,9 +483,8 @@ other CAM programs (for `verify`).
 * The dialect is a parser option, because some semantics differ (e.g. GRBL's arc radius tolerance,
   or whether M6 is an error). The default is strict RS274NGC.
 
-The detailed rules below build on the controller facts in
-[research/controller-dialects.md](research/controller-dialects.md), which defines the tags
-([V], [U], [J]) and source keys.
+The detailed rules below build on the controller documentation. Tags and source keys are defined
+in §7.6.
 
 ### 7.1 Lexical layer
 
@@ -531,7 +578,7 @@ The reader keeps a state struct of these groups plus F, S, T, the current positi
 9. **Repeated letters** on one line (other than G/M per group rules) are an error [V] NIST §3.3.5. More than 4 M words is an error [V].
 10. **G41/G42** are rejected in v1 (above; proposed, open: D11). If D11 allows them, these rules
     apply: G41/G42 while compensation is already on is an error. G41/G42 in G19 is an error. An arc directly after G40 is an error [V] LC-G. Warn in all non-LinuxCNC profiles.
-11. **G28/G30** with G41/G42 active is an error [V] LC-G. In all profiles, emit a hazard warning that semantics differ by controller ([dialects §1.14](research/controller-dialects.md#114-cross-controller-hazard-summary)).
+11. **G28/G30** with G41/G42 active is an error [V] LC-G. In all profiles, emit a hazard warning that semantics differ by controller (§6.2).
 12. **M2/M30** apply the NIST reset list [V] NIST §3.6.1. Lines after the program end are ignored with a warning [V] NIST §3.1.
 13. **Unknown G/M codes** for the selected profile are an **error**, never a silent skip. This mirrors GRBL error 20 [V] GR-IF.
 14. **Coordinates.** Track absolute vs work coordinates. Under G91, axis words are increments; under G91.1, I/J/K are offsets from the start; under G90.1, they are absolute.
@@ -559,7 +606,7 @@ The reader keeps a state struct of these groups plus F, S, T, the current positi
 | E-CONSTRUCT | `#`, `[ ]`, O-words in v1 | [J] |
 | W-NOUNITS | Motion before any G20/G21 | [J]; CEN/GR-CMD defaults differ |
 | W-NOARCMODE | Arcs before G90.1/G91.1 on a Mach profile | M3-MAN, M4-MAN |
-| W-G28 | G28/G30/G28.1 present | [dialects §1.14](research/controller-dialects.md#114-cross-controller-hazard-summary) |
+| W-G28 | G28/G30/G28.1 present | §6.2 |
 | W-RARC | R-format arc near 180° or 360° | NIST |
 | W-LONGLINE | Line longer than the profile limit (256 NIST) | NIST; GR-IF err 11 |
 | W-NDIGITS | N with more than 5 digits | NIST §3.3.1 |
@@ -570,6 +617,33 @@ The reader keeps a state struct of these groups plus F, S, T, the current positi
 ### 7.5 Round-trip requirement
 
 The reader must parse every line pathcraft emits for every v1 profile with zero errors and zero warnings except W-G28 (never emitted). A golden test should run post → parse → re-simulate and compare positions within 1e-6 [J].
+
+### 7.6 Tags and source keys
+
+Tags in §6 and §7: **[V]** verified in the cited document, **[U]** unverified (not in official
+docs, or only in secondary sources), **[J]** engineering judgment with no document behind it.
+Sources were last checked on 2026-10-22.
+
+| Key | Source |
+|---|---|
+| NIST | Kramer, Proctor, Messina, *The NIST RS274NGC Interpreter – Version 3*, NISTIR 6556, 2000: https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=823374 |
+| LC-OV | LinuxCNC G-code overview: https://linuxcnc.org/docs/html/gcode/overview.html |
+| LC-G | LinuxCNC G-codes: https://linuxcnc.org/docs/html/gcode/g-code.html |
+| LC-M | LinuxCNC M-codes: https://linuxcnc.org/docs/html/gcode/m-code.html |
+| GR-CMD | GRBL v1.1 Commands (wiki): https://github.com/gnea/grbl/wiki/Grbl-v1.1-Commands |
+| GR-IF | GRBL v1.1 Interface (wiki): https://github.com/gnea/grbl/wiki/Grbl-v1.1-Interface |
+| GR-WIKI | GRBL wiki home: https://github.com/gnea/grbl/wiki |
+| GR-FAQ | GRBL FAQ: https://github.com/gnea/grbl/wiki/Frequently-Asked-Questions |
+| GH-REF | grblHAL G-code & M-code reference: https://grblhal.org/docs/reference/gcode/ |
+| ESP32 | Grbl_Esp32 wiki, Supported GCodes (FluidNC predecessor): https://github.com/bdring/Grbl_Esp32/wiki/Supported-GCodes |
+| M3-MAN | *Using Mach3Mill*, Rev 1.84: https://www.machsupport.com/wp-content/uploads/2013/02/Mach3Mill_1.84.pdf |
+| M4-MAN | *Mach4 CNC Controller Mill Programming Guide* v1.1 build 3775 (2014): http://www.machsupport.com/wp-content/uploads/2014/05/Mill%20GCode%20Programming.pdf |
+| UC-MAN | UCCNC users manual, manual 1.0047 for software 1.2113: https://www.cncdrive.com/UCCNC/UCCNC_usersmanual.pdf |
+| MAR-xxx | Marlin G-code pages, e.g. https://marlinfw.org/docs/gcode/G002-G003.html (the individual page is cited each time) |
+| SMO | Smoothieware supported G-codes: https://smoothieware.org/supported-g-codes |
+| MASSO | `G21` / `G17 G90 G94` / `G40 G80` / `G54` | **No G43/G49 or G91.1** [V, absence] MASSO. |
+| CEN | Centroid CNC12 v5.40+ Mill Operator Manual: https://www.centroidcnc.com/centroid_diy/downloads/operator_manuals/centroid-cnc12-mill-operator-manual.pdf (index: https://www.centroidcnc.com/centroid_diy/centroid_manuals.html) |
+| C3D | Carbide 3D, Supported G-codes (Carbide Motion): https://guides.carbide3d.com/faq/supported-gcodes/ |
 
 ---
 
@@ -706,7 +780,7 @@ pub trait HeightField: StockModel {
 | Feed limits | exact (relative tolerance 1e-9 after unit conversion) | Hard machine limits. |
 | RPM limits | exact | Same. |
 | Envelope | exact (0 mm margin), tool tip position | Holder or stick-out envelope comes later with holder geometry. |
-| Post arc rounding | radius mismatch ≤ **0.001 mm** after rounding; IJK only, never R-format; ≤ 180° per block | Beats the strictest *documented* controller limit (NIST RS274NGC / Mach3: 0.002 mm). GRBL's limit is not documented. See [research/controller-dialects.md](research/controller-dialects.md) §1. |
+| Post arc rounding | radius mismatch ≤ **0.001 mm** after rounding; IJK only, never R-format; ≤ 180° per block | Beats the strictest *documented* controller limit (NIST RS274NGC / Mach3: 0.002 mm). GRBL's limit is not documented. See §6.1. |
 | Analytic: volume | `|V_sim − V_true| ≤ √2·P·cell·d` (P = boundary length, d = depth) and ≤ 1 % | Derived from boundary-cell count. Typical observed error is far smaller. |
 | Analytic: scallop | `h_true − m·cell/2 − 1e-4 ≤ h_meas ≤ h_true + 1e-4` (`m` = surface slope at cusp) | A cusp between samples is under-measured by at most slope × half cell. |
 | Analytic: hole position | centroid of removed cells within **0.25 × cell** of nominal | Digitised-disk centroid error is a small fraction of a cell. |
@@ -853,8 +927,23 @@ with a location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 
 
 ## 13. Error handling and safety mechanics
 
-* Workspace lints: `clippy::unwrap_used`, `expect_used`, `panic`, `indexing_slicing` (in oracle and
-  gcode), `todo`, `unimplemented` = **deny** in non-test code. `#![forbid(unsafe_code)]` in every crate.
+* Lints: `clippy::unwrap_used`, `expect_used`, `panic`, `unreachable`, `todo`, `unimplemented` =
+  **deny** in non-test code (a `#![deny(...)]` in every crate; `clippy.toml` allows them in tests),
+  plus `indexing_slicing` in the oracle, gcode, mesh and import crates, which read untrusted bytes.
+  `#![forbid(unsafe_code)]` in every crate.
+* Untrusted input (files, job/machine/tool JSON, CLI and MCP params) is validated at the boundary:
+  NaN and infinite coordinates are rejected, input-sized allocations are capped (triangles, grid
+  cells, G-code line length), arithmetic on counts and offsets is checked, and recursive or
+  iterative structures (offset trees, B-rep topology, canned-cycle expansion) have depth or step
+  limits. Exceeding a cap is an error with a location, never a silent truncation.
+* **Last-resort guard.** The native front ends (`apps/*`) wrap `Registry::invoke` in
+  `catch_unwind` (release profile keeps `panic = "unwind"`). An escaped panic becomes
+  `CommandError { code: "internal_panic" }`, and the session is restored from before the command.
+  The `Host` writes output files atomically (temporary file, then rename) as a command's last
+  step, so a panic can never leave partial G-code behind. wasm builds abort on
+  panic, so the guard is a safety net only; the lints and input rules are the real defence.
+  `tests::every_command_survives_empty_params` runs every registry command with empty and garbage
+  params and asserts an error, not a panic.
 * Errors are typed per crate (`thiserror`). The engine maps them to `CommandError { code, message, location }`.
 * Strategies return `Result<(Toolpath, Vec<Diagnostic>), StrategyError>`. Unreachable regions are
   `Diagnostic::warning("unreachable", Location::Region(..))`.

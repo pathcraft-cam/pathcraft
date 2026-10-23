@@ -22,12 +22,17 @@ that block it. Development starts with milestone M0 once those are answered.
 
 | Document | Contents |
 |---|---|
-| [docs/architecture.md](docs/architecture.md) | Crate layers, job model, toolpath IR, posts, G-code parser, verifier, determinism |
+| [ROADMAP.md](ROADMAP.md) | One-page summary: stage, headline numbers, milestones, what's next |
+| [docs/architecture.md](docs/architecture.md) | Crate layers, job model, toolpath IR, posts and the safe G-code subset, G-code parser, verifier, determinism |
 | [docs/roadmap.md](docs/roadmap.md) | Milestones M0–M7 with measurable exit criteria, blocking questions, open items |
-| [docs/research/](docs/research/README.md) | Algorithm, controller-dialect and dependency-license research, one file per topic |
 | [AGENTS.md](AGENTS.md) | Rules for everyone, human or AI agent, who changes this repository |
 
-The docs describe the current design. The history of how it got there is in the git log.
+The docs describe the current design. The history of how it got there is in the git log. The
+research behind the design (papers, controller documentation, dependency licenses) is kept in
+maintainer-local notes; each algorithm module names its sources in a `//! Source:` note.
+
+pathcraft is part of the ArtCraft family of open-source, pure-Rust apps and follows its shared
+conventions.
 
 ## License
 
