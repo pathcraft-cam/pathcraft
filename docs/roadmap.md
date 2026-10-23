@@ -1,6 +1,6 @@
 # pathcraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D8 answered; no sender in v1)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D23 answered)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -162,7 +162,7 @@ Exit criteria:
 
 ## M5 — v1.0 release (≈ 100 h)
 
-Blocked by: D1, D23
+Blocked by: D1
 
 Scope: the committed v1 controllers (GRBL 1.1, Smoothieware, LinuxCNC) with goldens, plus each
 conditional one (grblHAL, Mach3/4, FluidNC) that the owner signs off; machine library (≥ 8 popular desktop

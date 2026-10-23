@@ -10,6 +10,10 @@ contribution you intentionally submit for inclusion in pathcraft, as defined in 
 licence, is dual-licensed the same way, without any additional terms or conditions. There is no
 contributor licence agreement (CLA).
 
+You keep the copyright to your contributions. The notices in `LICENSE-MIT` and `NOTICE` therefore
+name "The pathcraft contributors" as the copyright holder. If you write code as part of your job,
+make sure your employer agrees to its release under these terms before you submit it.
+
 ## Sign-off (DCO)
 
 Every commit carries a `Signed-off-by:` line, which certifies the
