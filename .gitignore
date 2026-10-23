@@ -25,6 +25,3 @@ rustc-ice-*.txt
 
 # Local owner questions and scratch notes (see AGENTS.md, "Owner questions")
 /local/
-
-# Local research and planning notes (see AGENTS.md, "Local planning notes")
-/plan/

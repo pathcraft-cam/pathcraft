@@ -8,7 +8,7 @@ Read this file fully before your first change. The architecture is in
 [docs/architecture.md](docs/architecture.md); the one-page status is [ROADMAP.md](ROADMAP.md).
 
 pathcraft is an independent project. Its layout and workflow (apps/ and crates/, the never-crash
-and asset rules, status lines on progress docs, local `plan/` notes) are inspired by the ArtCraft
+and asset rules, status lines on progress docs, maintainer-local notes) are inspired by the ArtCraft
 apps such as `storytold/gridcraft` and `storytold/photocraft`, but pathcraft is not part of
 ArtCraft: it shares no code, standards or dependencies with them, and this file is the only rule
 set that applies here.
@@ -53,8 +53,7 @@ set that applies here.
 5. **Clean-room and license hygiene.**
    - Implement from papers, textbooks and public specs. Each algorithm module starts with a
      `//! Source:` note naming what it implements (paper, book chapter, spec section). That note
-     is the public provenance; the research notes behind it are local (see "Local planning
-     notes").
+     is the public provenance; the research notes behind it are local (see "Local research notes").
    - Never read the source code of copyleft CAM or firmware projects (e.g. FreeCAD CAM,
      OpenCAMLib, hronn, GRBL, LinuxCNC, PyCAM, CAMotics, Marlin). Reading controller
      *documentation* for dialect behaviour is fine.
@@ -107,10 +106,10 @@ set that applies here.
 | Know what to build next | [docs/roadmap.md](docs/roadmap.md): work packages, "Blocked by" lines, "Open" list; `git branch --list` for claimed packages |
 | Know what the owner decided | The docs. Text marked **(proposed, open: Dn)** is not decided yet (see "Owner questions") |
 | Know why something is the way it is | `git log -S '<text>'` or `git blame` on the doc line; the commit message says why |
-| Find the algorithm and its sources | `plan/research/` (local, see "Local planning notes"); the `//! Source:` note of the module |
+| Find the algorithm and its sources | `local/research/` (local, see "Local research notes"); the `//! Source:` note of the module |
 | Add an operation | `crates/strategy/src/<op>/`, a new `OpKind` variant in `crates/job`, a corpus entry |
 | Add a machine with rotary axes | a kinematic chain in `machines/*.json` (architecture §5); new joint kinds go in `crates/kin` |
-| Add a controller | a `Dialect` value in `crates/post/src/dialects/`, golden tests, controller facts in `plan/research/controller-dialects.md` |
+| Add a controller | a `Dialect` value in `crates/post/src/dialects/`, golden tests, controller facts in `local/research/controller-dialects.md` |
 | Add a command | `crates/engine/src/commands/<area>.rs`, register it, add `docs()` examples (they run as tests) |
 | Check a G-code file | `pathcraft-cli verify file.nc --part part.stl --job job.json` |
 | Tolerances | `oracle/tolerances.json` — **owner only** |
@@ -181,15 +180,15 @@ rules live only in the tracked docs and config.
   yourself if it matters. Once the project has a shared host (D18), open questions move to its
   issue tracker; the rule "questions outside the repo, decisions in the docs" stays.
 
-## Local planning notes
+## Local research notes
 
-`plan/` in the main checkout is local and gitignored. From any
-worktree it is at `"$(git rev-parse --path-format=absolute --git-common-dir)/../plan/"`. It holds
-the research behind the design (`plan/research/`: algorithms and their sources, controller
-dialect facts, dependency licenses) and other planning notes. Like the questions file, it has no
+The research behind the design lives next to the questions file, in `local/research/` in the
+main checkout (gitignored; from any worktree:
+`"$(git rev-parse --path-format=absolute --git-common-dir)/../local/research/"`): algorithms and
+their sources, controller dialect facts, dependency licenses. Like the questions file, it has no
 history and no backup.
 
-- Nothing tracked links into `plan/`. A fact that the design relies on is written into the
+- Nothing tracked links into `local/`. A fact that the design relies on is written into the
   tracked docs (with its reasoning, for safety rules), and an algorithm's sources go into its
   `//! Source:` note (rule 5).
 - Outside contributors without the notes ask a maintainer.

@@ -43,7 +43,7 @@ multi-axis-ready formats (pose IR, tool-axis policy, kinematic chains, joint-spa
 
 | ID | Work package | h |
 |---|---|---|
-| M0.1 | Repo skeleton: Cargo workspace, lints (`clippy.toml`, `rustfmt.toml`), `deny.toml`, xtask (`ci`, `layers`, `assets`), CI, `ATTRIBUTION.md` (seeded from `plan/research/dependencies.md`), `CODEOWNERS`, `crates/` and `apps/` layout | 8 |
+| M0.1 | Repo skeleton: Cargo workspace, lints (`clippy.toml`, `rustfmt.toml`), `deny.toml`, xtask (`ci`, `layers`, `assets`), CI, `ATTRIBUTION.md` (seeded from `local/research/dependencies.md`), `CODEOWNERS`, `crates/` and `apps/` layout | 8 |
 | M0.2 | geom/mesh/tool minimal (Vec3, STL binary and ASCII, bbox, flat cutter) | 6 |
 | M0.3 | job + ir + machine JSON, schemas, including the multi-axis fields (§12) | 8 |
 | M0.4 | facing strategy + simple linking (retract to safe Z) | 6 |
@@ -152,7 +152,7 @@ cylindrical clearance, the `Indexed` tool-axis policy (the existing 2.5D and 3D 
 the rotated workpiece frame), `kin::ik` for one part-side rotary joint, rotary post output for
 the v1 dialects that drive a 4th axis, tri-dexel stock model and holder/shank collision in the
 oracle (owner approval), rotary corpus parts. Needs multi-axis research first (open items in the
-local research notes, `plan/research/controller-dialects.md`).
+local research notes, `local/research/controller-dialects.md`).
 
 Exit criteria:
 - [ ] Hex bar from round stock (6 faces at 60° indices): 0 errors; coverage ≥ 99.5 % on every face.
@@ -186,7 +186,7 @@ Items that belong to no work package yet. Remove an item when a package takes it
   corpus repository, fetched at pinned commits and sha256-verified, never committed here.
 - A "sources consulted" field in the PR template, next to the `//! Source:` note that AGENTS.md
   rule 5 requires.
-- Verify the citations marked "Not verified" in `plan/research/` before an
+- Verify the citations marked "Not verified" in `local/research/` before an
   algorithm relies on them, and the controller facts in the dialect open items (FluidNC, GRBL M6,
   multi-axis support).
 - Feed decimals: the `Dialect` example in architecture §6 has `feed: 0`, the safe common subset

@@ -114,8 +114,7 @@ tests/golden/<case>/    # job.json, expected.nc, expected.verify.json
 machines/               # machine definition data (*.json)
 xtask/
 docs/                   # architecture, roadmap detail (one-page summary: ROADMAP.md)
-plan/                   # gitignored: research and planning notes (AGENTS.md, "Local planning notes")
-local/                  # gitignored: open owner questions (AGENTS.md, "Owner questions")
+local/                  # gitignored: owner questions, research notes (AGENTS.md, "Owner questions")
 ```
 
 ---
