@@ -1,7 +1,7 @@
 # pathcraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D17: platform tiers; MSRV is the
-> pinned toolchain)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D19: MCP over stdio only, file
+> access confined to resolved workspace roots)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -487,9 +487,19 @@ pub enum Location { Param(JsonPointer), Op(OpId), Point(Vec3), Region(Polygon), 
 * Versioning: ids are stable. Breaking param changes bump `Command::VERSION` and keep the old one
   available for a release.
 * MCP: each command becomes one MCP tool (`.` → `_`), with the JSON schema as `inputSchema`, and docs
-  as `description`. PNG outputs are returned as MCP image content. File access is confined to
-  workspace roots passed at startup. The MCP server has no capability to talk to a machine
-  **(proposed, open: D19)**.
+  as `description`. PNG outputs are returned as MCP image content. Every registry command is
+  exposed.
+  * **Transport: stdio only** (`pathcraft-cli mcp`, started by the agent host as a local
+    subprocess). There is no network listener, so there is nothing to authenticate. A remote
+    transport (streamable HTTP) needs its own authentication design and is a separate decision.
+  * **File access** is confined to the workspace roots given on the command line. Paths are
+    resolved (symlinks, `..`) before the root check, so nothing reaches outside a root. Without a
+    root, file commands are refused; there is no fallback to the current directory.
+  * Commands that write files (`job.save`, `job.run` with an output path, `post.export`, …) carry
+    MCP's `destructiveHint`, read-only ones `readOnlyHint`, so hosts can ask the user before a
+    write.
+  * **No machine control.** The registry has no command that talks to a machine (D8), so the MCP
+    server cannot move one.
   Implementation: `rmcp` (official SDK, Apache-2.0/MIT, features `server` + `transport-io` only;
   its `auth` feature pulls C code). The SDK sits behind a thin adapter, so a hand-rolled stdio JSON-RPC
   loop can replace it if rmcp's fast release cadence becomes a burden.
