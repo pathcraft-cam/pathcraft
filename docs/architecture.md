@@ -1,7 +1,7 @@
 # pathcraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D16: strict rapid policy; safe Z
-> clears fixtures; no combined XY+Z rapids)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D3: v1 controllers GRBL 1.1,
+> Smoothieware, LinuxCNC; grblHAL, Mach, FluidNC conditional)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -392,7 +392,7 @@ unwrap(prev: Joints, next: Joints) -> Joints             # continuous rotaries: 
 
 ```text
 Dialect {
-  id: "grbl-1.1" | "grblhal" | "linuxcnc" | ...,
+  id: "grbl-1.1" | "smoothieware" | "linuxcnc" | ...,
   units: Mm | Inch,                         # program units; IR is always mm
   decimals: { mm: 3, inch: 4, deg: 3, feed: 0, rpm: 0 },
   arcs: { ijk: true, r: false, planes: [G17], max_radius, min_radius, linearize_tol: 0.002 },
@@ -409,6 +409,21 @@ Dialect {
 }
 ```
 
+* **v1 controllers.**
+  * Committed for v1.0: **GRBL 1.1**, **Smoothieware** (CNC build) and **LinuxCNC**.
+  * Conditional: **grblHAL**, **Mach3/Mach4** and **FluidNC** are in v1.0 only if the owner signs them
+    off by M5; otherwise they follow in v1.x.
+  * v1.x, each a small data profile once tested on hardware: UCCNC, Centroid, MASSO, Carbide Motion.
+  * Not targeted: Marlin (G0 is an alias of G1).
+  * Reason: every v1 dialect needs the owner's sign-off on hardware or an official simulator (M5),
+    so the list follows what can be signed off. Smoothieware's documented hazards (G28 homes, G30
+    probes, G53 applies to the next line, G3 "not modal", `;`-only comments) are all avoided by the
+    safe subset ([gcode.md](gcode.md) §1): pathcraft never emits G28/G30, retracts in the WCS on
+    Smoothieware, repeats the motion word on every line, and uses `;` comments there.
+  * Before the Smoothieware post is written (M1), these are verified on the owner's machine and
+    recorded in gcode.md: whether I/J are incremental (G91.1 is not listed), how it treats the
+    unlisted preamble words G94, G40, G49 and G80 (rejected or silently ignored), which firmware
+    build and `grbl_mode` it runs, and how strictly it checks arc radii.
 * **Mandatory preamble** (golden rule 1). The writer *always* emits, in this order, before any
   motion: units (`G21`/`G20`), plane `G17`, absolute `G90`, arc mode `G91.1` where the dialect
   supports it, feed-per-minute `G94`, cancel comp `G40`, cancel canned `G80`, cancel TLO `G49`

@@ -1,6 +1,7 @@
 # pathcraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D18: GitHub, private first; CI split)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D3: v1 controllers; M1 posts LinuxCNC and
+> Smoothieware; alpha gate on the owner's Smoothieware machine)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -42,7 +43,7 @@ The stage moves only when every item of its gate passes. Moving the stage is an 
 |---|---|---|
 | plan | Design and roadmap under owner review; no code | now |
 | pre-alpha | Every M0 exit criterion passes in CI | end of M0 |
-| alpha | Every M1 exit criterion passes, and the owner has cut at least 3 corpus 2.5D parts from verified pathcraft output on one GRBL-family machine without a surprise (sign-off noted in the commit that moves the stage) | end of M1 |
+| alpha | Every M1 exit criterion passes, and the owner has cut at least 3 corpus 2.5D parts from verified pathcraft output on one committed controller (the owner's Smoothieware machine) without a surprise (sign-off noted in the commit that moves the stage) | end of M1 |
 | beta | Every M2–M4 exit criterion passes; every v1 operation is reachable from the UI, the CLI and MCP | end of M4 |
 | 1.0 | Every M5 exit criterion passes, including the owner's hardware sign-off per dialect family | end of M5 |
 
@@ -90,12 +91,12 @@ Exit criteria:
 
 ## M1 — 2.5D core (≈ 140 h)
 
-Blocked by: D3, D4, D12
+Blocked by: D4, D12
 
 Scope: profile (inside/outside, climb/conventional, tabs), offset pocketing with islands, zigzag
 clearing, drilling (G81/G82/G83 + expansion where unsupported), ramp/helix/plunge entry, lead-in
 and lead-out arcs, ordering (nearest-neighbour + 2-opt), DXF and SVG import, arcs in output,
-LinuxCNC and grblHAL posts, corner-rest warnings (unreachable regions), corpus grows to 15 parts.
+LinuxCNC and Smoothieware posts, corner-rest warnings (unreachable regions), corpus grows to 15 parts.
 
 Exit criteria:
 - [ ] Corpus (15 parts) × applicable ops: 0 gouge, rapid, limit or envelope errors.
@@ -104,6 +105,7 @@ Exit criteria:
 - [ ] "Slot narrower than tool" yields an `unreachable` warning and no toolpath into it.
 - [ ] Ordering: total rapid length on the hole-grid part ≤ 1.10 × the best known tour (computed offline by brute force or Concorde, stored in expect.json).
 - [ ] Output passes the GRBL arc-radius check after rounding (0 arc errors in a parser run in grbl mode).
+- [ ] Smoothieware verified on the owner's machine before its post lands (I/J mode, unlisted preamble words, firmware build and `grbl_mode`, arc-radius check; architecture §6), results recorded in gcode.md.
 
 ## M2 — Desktop UI v1 (≈ 120 h)
 
@@ -154,7 +156,8 @@ Exit criteria:
 
 Blocked by: D1, D8, D23
 
-Scope: all v1 controllers (proposed, open: D3) with goldens; machine library (≥ 8 popular desktop
+Scope: the committed v1 controllers (GRBL 1.1, Smoothieware, LinuxCNC) with goldens, plus each
+conditional one (grblHAL, Mach3/4, FluidNC) that the owner signs off; machine library (≥ 8 popular desktop
 machines); engraving (single-line font from the `PATHCRAFT_FONTS_DIR` build input, V-carve basic); PCB stock workflow (proposed, open: D4); docs site;
 installers for Windows, macOS and Linux; MCP tool docs and an agent tutorial.
 
@@ -205,6 +208,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
   "sources consulted" field next to the `//! Source:` note (rule 5), and a DCO check in CI.
 - Making the repository public (owner decision; after the D1 trademark check): ends the CI split
   and makes branch protection and required reviews free (D15).
+- GRBL 1.1 sign-off path: the owner has no GRBL hardware yet and GRBL has no official simulator.
+  Decide before M5 (for example an Arduino Uno with a CNC shield running GRBL 1.1, ~€20–30, for
+  acceptance; a real GRBL machine for the "parts cut" criterion).
 - Release signing (Apple developer account, Windows code-signing certificate) costs money: owner
   decision before M5.
 - Pull fuzzing forward: "every command survives empty or garbage params" in M0, gcode parser
