@@ -1,7 +1,7 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D22: 3-axis v1.0, then 4th axis
-> in M6–M7, then 5-axis)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (owner questions moved to the issue
+> tracker; `local/` holds research notes only)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -118,7 +118,7 @@ tests/golden/<case>/    # job.json, expected.nc, expected.verify.json
 machines/               # machine definition data (*.json)
 xtask/
 docs/                   # architecture, roadmap detail (one-page summary: ROADMAP.md)
-local/                  # gitignored: owner questions, research notes (AGENTS.md, "Owner questions")
+local/                  # gitignored: research notes (AGENTS.md, "Local research notes")
 ```
 
 ### Platforms and toolchain

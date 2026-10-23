@@ -75,7 +75,7 @@ and **pathcraft** for machine names (crates, binaries, file names, schema ids, p
    state the current design. There is no devlog. The record of a change is its commit message:
    what landed and why, measured numbers (corpus coverage, runtimes, test counts), skipped
    checks, and what is still open. Open items that outlive your branch go into the "Open"
-   list in [docs/roadmap.md](docs/roadmap.md), or into the questions file if they need the owner
+   list in [docs/roadmap.md](docs/roadmap.md), or into an `owner-question` issue if they need the owner
    (see "Owner questions"). Keep the tree building at every step. [ROADMAP.md](ROADMAP.md)
    and every file in `docs/` start with a status line:
    `> **Last reviewed:** … · **Last updated:** … · **Change:** minor|major (what)`.
@@ -157,14 +157,13 @@ depends on egui, eframe, winit or rfd.
 4. If the work needs an owner decision that the docs do not settle, add a question (see
    "Owner questions") and stop that work. Do not guess.
 5. If you find a bug in the oracle, or think a tolerance is wrong, **do not edit `oracle/`**.
-   Add it under "Oracle issues" in the questions file, with a reproducer.
+   Open an issue labelled `oracle` with a reproducer (G-code, part, job, command).
 
 ## Owner questions
 
-Open questions for the owner live in **one local, untracked file**: `local/questions.md` in the
-main checkout (gitignored). From any worktree it is at
-`"$(git rev-parse --path-format=absolute --git-common-dir)/../local/questions.md"`. Decided
-rules live only in the tracked docs and config.
+Open questions for the owner are **issues in the repository's GitHub tracker**, labelled
+`owner-question` and titled `Dn: <question>`. Decided rules live only in the tracked docs and
+config: questions outside the repo, decisions in the docs.
 
 - **Ask the owner** (never decide yourself): anything in `oracle/`, `docs/oracle.md` or the
   tolerances; moving the project to the next stage (docs/roadmap.md, "Stages"); licenses
@@ -172,27 +171,30 @@ rules live only in the tracked docs and config.
   and other safety rules; spending money; pushing to `main`; destructive git operations
   (force-push, history rewrites, deleting branches you did not create); anything these rules do
   not cover.
-- **Adding a question:** next free ID `Dn` (IDs are never reused), with recommendation,
-  alternatives and consequences. Mark the affected doc text **(proposed, open: Dn)**, and add
-  `Dn` to the "Blocked by" line of the earliest milestone it blocks in `docs/roadmap.md`.
+- **Adding a question:** take the next free ID `Dn`. IDs are never reused; the used ones are in
+  `gh issue list --label owner-question --state all` and in the `Dn:` commits. Open the issue
+  (`gh issue create --label owner-question`) with recommendation, alternatives and consequences
+  in the body. Mark the affected doc text **(proposed, open: Dn)**, and add `Dn` to the "Blocked
+  by" line of the earliest milestone it blocks in `docs/roadmap.md`. Without `gh` access, put the
+  drafted issue in your final message and stop; the owner files it.
 - **Applying an answer** (one commit, subject `Dn: <summary>`): write the answer into the docs or
-  config it governs, remove the markers and the "Blocked by" entry, delete the entry from the
-  questions file, and put the answer, the rejected alternatives and the reason in the commit
+  config it governs, remove the markers and the "Blocked by" entry, close the
+  issue with `Closes #<n>` in the commit message, and put the answer, the rejected alternatives and the reason in the commit
   message body. For decisions with safety or legal weight (sender, cutter compensation, rapid
   policy, tolerances, licenses, patents), also keep one or two lines of reasoning next to the
   rule in the doc, so nobody undoes it without seeing why.
-- The questions file is not in git, so it has no history and no backup. Back it up
-  yourself if it matters. The repository is on GitHub (private for now), but open questions
-  stay in the local file until the owner decides to move them to its issue tracker; the rule
-  "questions outside the repo, decisions in the docs" stays.
+- **Oracle issues** (suspected oracle bugs, tolerances that look wrong) are issues labelled
+  `oracle`, each with a reproducer. Only the owner acts on them (rule 1).
+- The repository is private for now, so its issues are too. Before it goes public, the owner
+  reviews the open `owner-question` and `oracle` issues, because they become public with it.
 
 ## Local research notes
 
-The research behind the design lives next to the questions file, in `local/research/` in the
-main checkout (gitignored; from any worktree:
+The research behind the design lives in `local/research/` in the main checkout (gitignored;
+from any worktree:
 `"$(git rev-parse --path-format=absolute --git-common-dir)/../local/research/"`): algorithms and
-their sources, controller dialect facts, dependency licenses. Like the questions file, it has no
-history and no backup.
+their sources, controller dialect facts, dependency licenses. It has no history and no backup in
+this repository; the owner keeps a copy (for example in a separate private repository).
 
 - Nothing tracked links into `local/`. A fact that the design relies on is written into the
   tracked docs (with its reasoning, for safety rules), and an algorithm's sources go into its
@@ -253,4 +255,4 @@ run the single steps.
       progress docs you changed are updated (golden rule 6).
 - [ ] Commits are signed off by their human submitter. Commit subjects start with the work package ID. The message body says what landed and
       why, the numbers, skipped checks, and what is open. Lasting open items are in the roadmap
-      "Open" list or the questions file.
+      "Open" list or an `owner-question` issue.
