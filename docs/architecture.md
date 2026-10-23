@@ -1,7 +1,7 @@
 # pathcraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D19: MCP over stdio only, file
-> access confined to resolved workspace roots)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D11: never G41/G42; measured
+> tool diameter instead of controller wear compensation)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -210,6 +210,7 @@ Rules:
 Tool { id, number: u32 (T word), name,
        cutter: Flat{d} | Ball{d} | Bull{d, corner_r} | VBit{d, angle, tip_d} | Drill{d, point_angle}
              | Chamfer{d, angle, tip_d} | Engraver{d, angle, tip_d},
+       measured_d: Option<f64>,                          # measured cutting diameter; replaces d when set
        flute_length, shank_d, stickout, gauge_length, flutes, center_cutting: bool,
                                                          # gauge_length: spindle nose to tip; head-side
                                                          # rotary kinematics need it
@@ -220,6 +221,12 @@ Tool { id, number: u32 (T word), name,
 `Cutter::profile(r) -> Option<z>` gives the height of the cutter's lower envelope above the tip at
 radial distance `r`. Every strategy and the simulator reason with this one function (the oracle
 re-implements its own copy).
+
+`measured_d` is pathcraft's answer to controller wear compensation. To hold a dimension as the
+tool wears, the operator measures the cutter, enters the value and re-posts. Strategies, post and
+oracle all use the same effective diameter, so the verified path is the cut path. pathcraft never
+emits G41/G42 (§6), because then the controller would offset the path by a radius from its own
+tool table that the oracle never sees.
 
 ---
 
@@ -380,7 +387,7 @@ Dialect {
   supports: { g43: bool, g64: Option<f64>, g91_1: bool, unit_words: bool, m7: bool, m8: bool, g53: bool },
   rotary: { words: [A | B | C], wrap: Continuous | Shortest | Signed,      # how the controller treats
             feed_mode: InverseTime | DegPerMin | None, tcp: None | G43_4 }, # rotary moves; empty = no rotaries
-  # never emitted by any dialect: G28, G28.1, G30, G92, G10, G41/G42 (proposed, open: D11), R-format arcs, N numbers
+  # never emitted by any dialect: G28, G28.1, G30, G92, G10, G41/G42, R-format arcs, N numbers
   # (semantics diverge across controllers; see gcode.md §2)
 }
 ```
@@ -436,8 +443,9 @@ other CAM programs (for `verify`).
   angles is a dialect option. An arc block that also moves a rotary axis is an error.
 * Canned cycles G81/G82/G83/G73 are expanded into canonical rapids and feeds, so the simulator
   sees exactly what the controller will do (R plane, G98/G99).
-* **Unsupported means an error, not a skip**: G41/G42 (pathcraft never emits them and the oracle
-  does not model them; proposed, open: D11), G68 rotation, G51 scaling, macros, `O` subroutines, and parameters `#`
+* **Unsupported means an error, not a skip**: G41/G42 and G41.1/G42.1 (pathcraft never emits
+  them; with them the controller offsets the path by a radius only it knows, so the oracle could
+  not verify what is cut), G68 rotation, G51 scaling, macros, `O` subroutines, and parameters `#`
   are rejected with a location. The oracle cannot verify what it cannot interpret.
 * The dialect is a parser option, because some semantics differ (e.g. GRBL's arc radius tolerance,
   or whether M6 is an error). The default is strict RS274NGC.

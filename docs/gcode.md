@@ -1,6 +1,6 @@
 # G-code output and input rules
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** major (split out of the architecture §6 and §7)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D11: G41/G42 always an error)
 
 The detailed rules for the G-code pathcraft writes and reads. The post-processor design is in
 [architecture §6](architecture.md#6-post-processor-design-pathcraft-post-l4) and the parser
@@ -27,7 +27,8 @@ keys are defined in §8.
 - **Tool changes** (proposed, open: D13). By default, emit `M5`, a safe-Z retract, `(MSG, …)` or a comment, then `M0`. Emit `T… M6` only when the profile enables it (grblHAL with tool change, LinuxCNC, Mach, UCCNC, Centroid, MASSO, Carbide Motion).
 - **Never emitted by default.**
   - G28/G30/G28.1, G92, G10.
-  - G41/G42 (CAM computes the compensated path) (proposed, open: D11).
+  - G41/G42 (CAM computes the compensated path; tool wear is handled by the measured diameter,
+    architecture §3).
   - Canned cycles: drilling is expanded into G0/G1 moves.
   - G64/G61, G43, R-format arcs.
   - Expressions, parameters, O-words, `%`.
@@ -174,8 +175,9 @@ The reader keeps a state struct of these groups plus F, S, T, the current positi
 7. **G93** with G1/G2/G3 and no F is an error [V] LC-G. A switch to G94 without F is an error per LinuxCNC [V] LC-G (lenient mode: warning).
 8. **Feed.** A feed move with F = 0 or F never set is an error [J; GRBL behaviour for this is [U]].
 9. **Repeated letters** on one line (other than G/M per group rules) are an error [V] NIST §3.3.5. More than 4 M words is an error [V].
-10. **G41/G42** are rejected in v1 (architecture §7; proposed, open: D11). If D11 allows them, these rules
-    apply: G41/G42 while compensation is already on is an error. G41/G42 in G19 is an error. An arc directly after G40 is an error [V] LC-G. Warn in all non-LinuxCNC profiles.
+10. **G41/G42** and G41.1/G42.1 are an error (`E-COMP`) in every profile, at the line where they
+    appear (architecture §7): the controller would offset the path by a radius from its own tool
+    table, so pathcraft cannot verify what is cut. G40 alone is accepted (it is in every preamble).
 11. **G28/G30** with G41/G42 active is an error [V] LC-G. In all profiles, emit a hazard warning that semantics differ by controller (§2).
 12. **M2/M30** apply the NIST reset list [V] NIST §3.6.1. Lines after the program end are ignored with a warning [V] NIST §3.1.
 13. **Unknown G/M codes** for the selected profile are an **error**, never a silent skip. This mirrors GRBL error 20 [V] GR-IF.
@@ -199,7 +201,7 @@ The reader keeps a state struct of these groups plus F, S, T, the current positi
 | E-ARC-P | P word on G2/G3 under the GRBL profile | GR-WIKI |
 | E-INVTIME-F | G93 motion without F | LC-G |
 | E-G53 | G53 without G0/G1, or with comp on | LC-G |
-| E-COMP | G41/G42 errors | LC-G |
+| E-COMP | G41/G42 or G41.1/G42.1 present | architecture §7 |
 | E-UNITS-MID | G20/G21 changed after motion (configurable) | [J] |
 | E-CONSTRUCT | `#`, `[ ]`, O-words in v1 | [J] |
 | W-NOUNITS | Motion before any G20/G21 | [J]; CEN/GR-CMD defaults differ |
