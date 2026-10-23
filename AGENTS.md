@@ -1,6 +1,6 @@
 # AGENTS.md — working on pathcraft
 
-pathcraft is an Apache-2.0, pure-Rust, multi-axis CAM program for CNC mills and routers. It
+pathcraft is an MIT OR Apache-2.0, pure-Rust, multi-axis CAM program for CNC mills and routers. It
 turns parts (STL, STEP, DXF/SVG) into **verified** G-code, and runs as a desktop app, a CLI and an
 MCP server. v1.0 machines in 3 axes; the 4th axis follows in M6 and M7, and every format is
 multi-axis from the start ([architecture §12](docs/architecture.md#12-multi-axis-design)).
@@ -31,10 +31,14 @@ Read this file fully before your first change. The architecture is in
    - Never read the source code of copyleft CAM or firmware projects (e.g. FreeCAD CAM,
      OpenCAMLib, hronn, GRBL, LinuxCNC, PyCAM, CAMotics, Marlin). Reading controller
      *documentation* for dialect behaviour is fine.
-   - pathcraft is licensed **Apache-2.0 only**. Only add dependencies whose licenses can be
-     combined into an Apache-2.0 work (permissive licenses such as MIT, Apache-2.0, BSD, ISC,
-     Zlib, BSL-1.0; no copyleft). Verify this from the actual license files (not memory, not
-     just the `license` field), and record each one in `ATTRIBUTION.md`.
+   - pathcraft is dual-licensed **MIT OR Apache-2.0** (`LICENSE-MIT`, `LICENSE-APACHE`). Every
+     crate declares `license = "MIT OR Apache-2.0"`. Contributions are accepted under the same
+     terms.
+   - Only add dependencies with permissive licenses (such as MIT, Apache-2.0, BSD, ISC, Zlib,
+     BSL-1.0; no copyleft). Prefer dependencies that are themselves available under MIT. A
+     dependency that is Apache-2.0 only binds everyone who receives pathcraft under MIT, too, so
+     mark it as such in `ATTRIBUTION.md`. Verify licenses from the actual license files (not
+     memory, not just the `license` field), and record each one in `ATTRIBUTION.md`.
      `cargo deny check licenses` must pass.
 6. **Log your work.** After every task, add a new log entry file
    (`log/YYYY-MM-DD-<work-package-id>-<slug>.md`, see [log/devlog.md](log/devlog.md)) with what

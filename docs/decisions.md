@@ -116,7 +116,9 @@ must not start work in a blocked milestone (see [AGENTS.md](../AGENTS.md), "Pick
 - Alternatives: build Stage B now, from academic sources only, and accept the risk; or skip adaptive
   entirely in v1.
 - Consequences: Stage A gets most of the tool-life benefit on desktop machines. Stage B is the
-  marketing feature. An Apache-2.0 project cannot shield its users from patent claims.
+  marketing feature. A permissively licensed project cannot shield its users from third-party
+  patent claims. Apache-2.0's patent grant covers only contributors' own patents, and the MIT
+  option has no explicit patent grant.
 - Blocks: M4
 - Status: OPEN
 
@@ -172,7 +174,7 @@ must not start work in a blocked milestone (see [AGENTS.md](../AGENTS.md), "Pick
 - Status: OPEN
 
 ### D10 — Contribution policy
-- **Recommendation:** Apache-2.0 inbound = outbound with a **DCO** (`Signed-off-by`), no CLA.
+- **Recommendation:** MIT OR Apache-2.0 inbound = outbound with a **DCO** (`Signed-off-by`), no CLA.
   AI-agent commits carry a `Co-Authored-By` trailer. The human submitter signs off.
 - Alternatives: a CLA (allows relicensing later; deters contributors).
 - Blocks: M0 (first contributions; DCO check in CI, package M0.1)
