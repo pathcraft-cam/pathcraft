@@ -1,6 +1,6 @@
 # G-code output and input rules
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D13: split files are the default tool change)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D16: no combined XY+Z rapids)
 
 The detailed rules for the G-code pathcraft writes and reads. The post-processor design is in
 [architecture §6](architecture.md#6-post-processor-design-pathcraft-post-l4) and the parser
@@ -47,6 +47,9 @@ keys are defined in §8.
   - Comments `( … )` only, with no nested `(` or `)` inside and ASCII only.
   - LF line endings (NIST accepts CR, LF or both [V]).
 - **Safe-Z move.** Use `G53 G0 Z<machine_safe>` only on controllers that document G53: GRBL, grblHAL, LinuxCNC, Mach, UCCNC, Centroid, MASSO [V]. Not Carbide Motion (G53 not listed) [V] C3D, and not Marlin or Smoothie (different semantics). Otherwise retract to a work-Z clearance height. This differs from the postamble in architecture §6, which retracts in the WCS; see the roadmap "Open" list.
+- **Rapids.** Every `G0` moves only along Z or only in XY at safe Z, never both (architecture §3,
+  "Rapid policy"), so a controller that moves axes independently during G0 ([oracle.md](oracle.md) §2) cannot
+  dog-leg into stock or fixtures.
 - **Motion words.** Repeat the motion word on every motion line. The modal form is legal per NIST [V], but this protects Marlin [V] and makes hand-editing safer [J].
 
 ## 2. Cross-controller hazards

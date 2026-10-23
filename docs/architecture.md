@@ -1,7 +1,7 @@
 # pathcraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D13: split files are the default
-> tool change; the oracle verifies them in sequence)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D16: strict rapid policy; safe Z
+> clears fixtures; no combined XY+Z rapids)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -192,6 +192,16 @@ Job
 Rules:
 
 * Unknown fields are an error (`#[serde(deny_unknown_fields)]`), which follows from golden rule 2.
+* **Rapid policy: strict.** XY rapids happen only at or above `safe_z`, whose default is the highest
+  of stock top and fixture tops plus 5 mm (clamps often stand above the stock). Every G0 moves either
+  only along the tool axis (a retract, or a descent that stops 1.0 mm above the simulated stock) or
+  only across it at `safe_z`, never both: some controllers move each axis independently during G0
+  ("dog-leg", [oracle.md](oracle.md) §2), and a single-axis or constant-height rapid cannot dog-leg
+  into anything. `retract: KeepDown` links are feed moves (G1, up to the machine's `max_cut` feed)
+  inside the already-cleared region, which the oracle checks like any cut. Rapids are the one move a
+  machine makes at full speed without thought, so their rule must be the simplest to verify.
+  Clearance-based rapids (closer than `safe_z` over cleared stock) are a later opt-in mode that needs
+  its own owner decision.
 * Every parameter has a documented default in its schema. Defaults are part of the file-format
   version, so changing one is a format change.
 * **Multi-axis fields are part of schema 1.** `tool_axis`, `workholding`, `clearance`, fixture
