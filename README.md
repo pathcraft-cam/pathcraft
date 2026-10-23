@@ -14,20 +14,20 @@ file formats.
 ## Status
 
 **Phase 1: plan only. There is no code yet, and nothing here is usable for machining.**
-The design is under owner review, and the open decisions are listed in
-[docs/decisions.md](docs/decisions.md). Development starts with milestone M0 once the decisions
-that block it are answered.
+The design is under owner review. Points that still wait for an owner decision are marked
+**(proposed, open: Dn)** in the docs, and each milestone in the roadmap lists the questions
+that block it. Development starts with milestone M0 once those are answered.
 
 ## Documents
 
 | Document | Contents |
 |---|---|
 | [docs/architecture.md](docs/architecture.md) | Crate layers, job model, toolpath IR, posts, G-code parser, verifier, determinism |
-| [docs/roadmap.md](docs/roadmap.md) | Milestones M0–M5 with measurable exit criteria |
-| [docs/decisions.md](docs/decisions.md) | Owner decisions, with recommendations and what each one blocks |
+| [docs/roadmap.md](docs/roadmap.md) | Milestones M0–M7 with measurable exit criteria, blocking questions, open items |
 | [plan/research.md](plan/research.md) | Algorithm, controller-dialect and dependency-license research |
 | [AGENTS.md](AGENTS.md) | Rules for everyone, human or AI agent, who changes this repository |
-| [log/](log/devlog.md) | Development log |
+
+The docs describe the current design. The history of how it got there is in the git log.
 
 ## License
 

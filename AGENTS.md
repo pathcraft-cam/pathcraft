@@ -11,7 +11,7 @@ Read this file fully before your first change. The architecture is in
 > commands, `cargo deny` config, `ATTRIBUTION.md`, `CODEOWNERS` and `oracle/tolerances.json`
 > named below are **planned**. Work package **M0.1** in [docs/roadmap.md](docs/roadmap.md)
 > creates them. Until it lands, run only the checklist items whose tools exist, and say in your
-> log entry which ones you skipped.
+> commit message which ones you skipped.
 
 ## Golden rules
 
@@ -40,10 +40,12 @@ Read this file fully before your first change. The architecture is in
      mark it as such in `ATTRIBUTION.md`. Verify licenses from the actual license files (not
      memory, not just the `license` field), and record each one in `ATTRIBUTION.md`.
      `cargo deny check licenses` must pass.
-6. **Log your work.** After every task, add a new log entry file
-   (`log/YYYY-MM-DD-<work-package-id>-<slug>.md`, see [log/devlog.md](log/devlog.md)) with what
-   landed, measured numbers (corpus coverage, runtimes, test counts) and what is still open.
-   Never edit another agent's entry. Keep the tree building at every step.
+6. **Docs describe the present; git keeps the history.** Edit docs in place so they always
+   state the current design. There is no devlog. The record of a change is its commit message:
+   what landed and why, measured numbers (corpus coverage, runtimes, test counts), skipped
+   checks, and what is still open. Open items that outlive your branch go into the "Open"
+   list in [docs/roadmap.md](docs/roadmap.md), or into the questions file if they need the owner
+   (see "Owner questions"). Keep the tree building at every step.
 7. **Multi-axis-ready, 3-axis-implemented.** Do not bake 3 axes into types, formats or
    interfaces. Positions are `Pose`s (tip + tool-axis vector) in the workpiece frame; clearance
    is a surface, not a Z value; joint values come only from `pathcraft-kin`. Where v1 supports
@@ -55,8 +57,9 @@ Read this file fully before your first change. The architecture is in
 | You want to… | Look at |
 |---|---|
 | Understand the design | [docs/architecture.md](docs/architecture.md) |
-| Know what to build next | [docs/roadmap.md](docs/roadmap.md), the claims in `log/claims/`, then the "Open" items of the newest entries in `log/` |
-| Know what the owner decided | [docs/decisions.md](docs/decisions.md) |
+| Know what to build next | [docs/roadmap.md](docs/roadmap.md): work packages, "Blocked by" lines, "Open" list; `git branch --list` for claimed packages |
+| Know what the owner decided | The docs. Text marked **(proposed, open: Dn)** is not decided yet (see "Owner questions") |
+| Know why something is the way it is | `git log -S '<text>'` or `git blame` on the doc line; the commit message says why |
 | Find the algorithm and its sources | [plan/research.md](plan/research.md) |
 | Add an operation | `crates/strategy/src/<op>/`, a new `OpKind` variant in `crates/job`, a corpus entry |
 | Add a machine with rotary axes | a kinematic chain in `machines/*.json` (architecture §5); new joint kinds go in `crates/kin` |
@@ -92,24 +95,48 @@ gcode. `cargo xtask layers` enforces both. L0–L5 and the oracle must build for
 
 ## Picking work
 
-1. Take the earliest unfinished milestone in `docs/roadmap.md`. Within it, take a work package
-   (ID `Mn.k`) that has no file in `log/claims/`. Claim it first: commit
-   `log/claims/<ID>.md` (agent name, date, branch) on its own and push or merge it before you
-   start. Two agents claiming the same ID then collide on that one file, which is the point. Delete
-   your claim file in the commit that finishes the package.
-2. Check the package's milestone in the "Blocks" column of [docs/decisions.md](docs/decisions.md).
-   If a decision that blocks it is still OPEN, do not start. Pick unblocked work or ask the owner.
+1. Take the earliest unfinished milestone in `docs/roadmap.md` whose "Blocked by" line is
+   empty. Within it, take a work package (ID `Mn.k`) that has no branch yet:
+   `git branch --list '<ID>-*'` (and `git branch -r --list '*/<ID>-*'` once there is a shared
+   remote). Creating your worktree and branch (`<ID>-<slug>`) is the claim. Local worktrees
+   share branches, so a second agent sees it at once. The branch is deleted when it merges.
+2. Do not build on text marked **(proposed, open: Dn)**. Work that depends on it is blocked.
 3. Prefer work that moves a corpus metric or unblocks another item.
-4. If the work needs an owner decision that is not in `docs/decisions.md`, stop and ask. Do not
-   guess.
+4. If the work needs an owner decision that the docs do not settle, add a question (see
+   "Owner questions") and stop that work. Do not guess.
 5. If you find a bug in the oracle, or think a tolerance is wrong, **do not edit `oracle/`**.
-   Write it up as `log/oracle-issues/YYYY-MM-DD-<slug>.md` with a reproducer.
+   Add it under "Oracle issues" in the questions file, with a reproducer.
+
+## Owner questions
+
+Open questions for the owner live in **one local, untracked file**: `local/questions.md` in the
+main checkout (gitignored). From any worktree it is at
+`"$(git rev-parse --path-format=absolute --git-common-dir)/../local/questions.md"`. Decided
+rules live only in the tracked docs and config.
+
+- **Ask the owner** (never decide yourself): anything in `oracle/` or its tolerances; licenses
+  outside the allowlist; patents; changes to a file format or schema version; the golden rules
+  and other safety rules; spending money; pushing to `main`; destructive git operations
+  (force-push, history rewrites, deleting branches you did not create); anything these rules do
+  not cover.
+- **Adding a question:** next free ID `Dn` (IDs are never reused), with recommendation,
+  alternatives and consequences. Mark the affected doc text **(proposed, open: Dn)**, and add
+  `Dn` to the "Blocked by" line of the earliest milestone it blocks in `docs/roadmap.md`.
+- **Applying an answer** (one commit, subject `Dn: <summary>`): write the answer into the docs or
+  config it governs, remove the markers and the "Blocked by" entry, delete the entry from the
+  questions file, and put the answer, the rejected alternatives and the reason in the commit
+  message body. For decisions with safety or legal weight (sender, cutter compensation, rapid
+  policy, tolerances, licenses, patents), also keep one or two lines of reasoning next to the
+  rule in the doc, so nobody undoes it without seeing why.
+- The questions file is not in git, so it has no history and no backup. Back it up
+  yourself if it matters. Once the project has a shared host (D18), open questions move to its
+  issue tracker; the rule "questions outside the repo, decisions in the docs" stays.
 
 ### Task IDs
 
-Every commit subject starts with its work package ID: `M0.4: facing strategy`. Branch names and
-log entry file names carry the same ID. Work that belongs to no package (typo fixes, doc
-cleanups) uses `chore:`.
+Every commit subject starts with its work package ID: `M0.4: facing strategy`. Branch names
+carry the same ID (`M0.4-facing`). Commits that apply an owner answer use the question ID
+(`D6: ...`). Work that belongs to no package (typo fixes, doc cleanups) uses `chore:`.
 
 ## Parallel agents
 
@@ -117,8 +144,8 @@ cleanups) uses `chore:`.
   agent is using: `git worktree add ../pathcraft-<ID> -b <ID>-<slug>`. Each worktree then has
   its own `target/` dir. Remove the worktree when your branch has merged.
 - One strategy per agent, in its own module (`crates/strategy/src/<op>/`). Shared changes to
-  `geom`, `job` or `ir` go in a separate, small PR first, and are announced in that PR's log
-  entry under a **Shared change** heading.
+  `geom`, `job` or `ir` go in a separate, small PR first. Its commit message body starts with
+  `Shared change:` and names what other agents must rebase onto.
 - The oracle is never written by an agent that is also writing strategies, linking or posts in
   the same milestone. Oracle work packages land before the generator packages they judge, and
   are reviewed by the owner.
@@ -143,6 +170,7 @@ cleanups) uses `chore:`.
 - [ ] No new 3-axis assumption in a type, format or interface (golden rule 7).
 - [ ] No new `HashMap` iteration, `f64::sin`-style calls or wall-clock time in output paths (§10 of
       the architecture).
-- [ ] A new log entry in `log/` (what landed, numbers, what's open), and your claim file in
-      `log/claims/` deleted.
-- [ ] Commit subjects start with the work package ID.
+- [ ] Docs changed in place to match the code; no stale text left behind.
+- [ ] Commit subjects start with the work package ID. The message body says what landed and
+      why, the numbers, skipped checks, and what is open. Lasting open items are in the roadmap
+      "Open" list or the questions file.

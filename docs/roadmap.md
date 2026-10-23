@@ -9,9 +9,13 @@ writing and review fixes). They are planning numbers with roughly ±50 % uncerta
 agents shorten calendar time but not total hours.
 
 Work packages have IDs `Mn.k` (milestone n, package k). IDs are stable: a package that is
-dropped keeps its number unused, and new packages get the next free k. Commits, branches, claims
-and log entries carry the ID (see [AGENTS.md](../AGENTS.md)). M1–M5 get their work package tables
+dropped keeps its number unused, and new packages get the next free k. Commits and branches
+carry the ID (see [AGENTS.md](../AGENTS.md)). M1–M5 get their work package tables
 and IDs when the milestone before them is under way.
+
+**Blocked by** lists the open owner questions (`Dn`) that must be answered before the
+milestone starts. An agent never starts a milestone whose line is not empty (AGENTS.md,
+"Owner questions"); answering a question removes it here.
 
 Coverage below means the share of target cells within tolerance of the target surface (part +
 allowance, or the achievable surface). The oracle computes it (architecture §8).
@@ -20,9 +24,11 @@ allowance, or the achievable surface). The oracle computes it (architecture §8)
 
 v1.0 (M0–M5) machines in 3 axes. From M0 on, every format and interface has its multi-axis
 shape ([architecture §12](architecture.md#12-multi-axis-design)). The 4th axis follows in M6 and
-M7 (decision D22).
+M7 (proposed, open: D22).
 
 ## M0 — Walking skeleton + oracle (≈ 76 h)
+
+Blocked by: D2, D6, D9, D10, D11, D13, D14, D15, D16, D17, D18, D19
 
 Scope: cargo workspace, xtask (`layers`, `verify-corpus`, `golden`, `wasm-check`), clippy and deny
 config, CI; command registry and JSON job file; STL import; flat end mill; **facing** operation;
@@ -58,6 +64,8 @@ Exit criteria:
 
 ## M1 — 2.5D core (≈ 140 h)
 
+Blocked by: D3, D4, D12
+
 Scope: profile (inside/outside, climb/conventional, tabs), offset pocketing with islands, zigzag
 clearing, drilling (G81/G82/G83 + expansion where unsupported), ramp/helix/plunge entry, lead-in
 and lead-out arcs, ordering (nearest-neighbour + 2-opt), DXF and SVG import, arcs in output,
@@ -73,6 +81,8 @@ Exit criteria:
 
 ## M2 — Desktop UI v1 (≈ 120 h)
 
+Blocked by: D5, D7
+
 Scope: egui/wgpu app. Job tree (setups → ops), part and stock view, toolpath preview coloured by
 move class, simulation playback from the oracle heightmap, verify report panel with click-to-locate,
 tool library editor, machine picker. Every action goes through a registry command.
@@ -85,7 +95,9 @@ Exit criteria:
 
 ## M3 — 3D finishing and roughing (≈ 160 h)
 
-Scope: STEP import (per decision D20), ball and bull-nose cutters, drop-cutter
+Blocked by: D20
+
+Scope: STEP import (proposed, open: D20), ball and bull-nose cutters, drop-cutter
 raster/parallel finishing, waterline, Z-level roughing with allowance, hemisphere and freeform corpus
 parts.
 
@@ -98,7 +110,9 @@ Exit criteria:
 
 ## M4 — Adaptive clearing and rest machining (≈ 150 h)
 
-Scope: engagement-controlled clearing, Stage A (engagement limiting) per decision D21; Stage B only after a freedom-to-operate review. 2.5D first, then on Z-level layers, 2D and 3D rest
+Blocked by: D21
+
+Scope: engagement-controlled clearing, Stage A (engagement limiting) (proposed, open: D21); Stage B only after a freedom-to-operate review. 2.5D first, then on Z-level layers, 2D and 3D rest
 machining from the simulated stock, cycle-time estimator with acceleration limits.
 
 Exit criteria:
@@ -109,8 +123,10 @@ Exit criteria:
 
 ## M5 — v1.0 release (≈ 100 h)
 
-Scope: all v1 controllers from decision D3 with goldens; machine library (≥ 8 popular desktop
-machines); engraving (single-line font, V-carve basic); PCB stock workflow per D4; docs site;
+Blocked by: D1, D8, D23
+
+Scope: all v1 controllers (proposed, open: D3) with goldens; machine library (≥ 8 popular desktop
+machines); engraving (single-line font, V-carve basic); PCB stock workflow (proposed, open: D4); docs site;
 installers for Windows, macOS and Linux; MCP tool docs and an agent tutorial.
 
 Exit criteria:
@@ -121,7 +137,9 @@ Exit criteria:
 
 ## M6 — Indexed 4th axis, 3+1 (≈ 130 h, ±100 %)
 
-Scope (per decision D22): rotary workholding (chuck, tailstock as workpiece-frame fixtures),
+Blocked by: D22
+
+Scope (proposed, open: D22): rotary workholding (chuck, tailstock as workpiece-frame fixtures),
 cylindrical clearance, the `Indexed` tool-axis policy (the existing 2.5D and 3D strategies run in
 the rotated workpiece frame), `kin::ik` for one part-side rotary joint, rotary post output for
 the v1 dialects that drive a 4th axis, tri-dexel stock model and holder/shank collision in the
@@ -133,9 +151,11 @@ Exit criteria:
 - [ ] Tri-dexel and heightmap results agree within the §8.3 bounds on every M0–M3 corpus case (the 3-axis corpus serves as known answers).
 - [ ] Injected faults: an index rotation below the clearance cylinder gives an error at the right line; A outside its range gives `envelope`.
 - [ ] Round trip: IR pose → post (`ik`) → parser → `oracle::fk` reproduces every pose within 1e-6 mm.
-- [ ] Owner hardware sign-off on at least one 4th-axis controller per D22.
+- [ ] Owner hardware sign-off on at least one 4th-axis controller (proposed, open: D22).
 
 ## M7 — Wrapped and simultaneous 4th axis (≈ 160 h, ±100 %)
+
+Blocked by: —
 
 Scope: wrapped 2.5D (geometry unrolled onto a cylinder: engraving, slots, pockets), rotary
 roughing and finishing around the A axis, `Simultaneous` blocks, joint-space subdivision,
@@ -146,9 +166,29 @@ Exit criteria:
 - [ ] Every emitted rotary move: the oracle-reconstructed path stays within `linearize_tol` of the IR path.
 - [ ] Inverse-time feed: tool-tip speed reconstructed by the oracle within 1 % of the IR feed on every move.
 
+## Open
+
+Items that belong to no work package yet. Remove an item when a package takes it or it lands.
+
+- Repo skeleton extras for M0.1: devcontainer installs the pinned toolchain, `wasm32-unknown-unknown`,
+  `wasm32-wasip1`, `cargo-deny` and `wasmtime`.
+- Write the M0 exit criteria as tests (`#[ignore]` until they pass), so milestone status comes from
+  test results.
+- Pull fuzzing forward: "every command survives empty or garbage params" in M0, gcode parser
+  fuzzing in M0 or M1 (the 24 h run stays in M5).
+- Generate simple corpus parts in code (`xtask gen-corpus`); pin real CAD files by hash outside
+  the main tree.
+- A source note at the top of each algorithm module (`//! Source: …`) and a "sources consulted"
+  field in the PR template.
+- Split `plan/research.md` by topic once agents start reading it per task.
+- Verify the citations marked "not verified" in `plan/research.md` before an algorithm relies
+  on them, and the controller facts in its open-items list (FluidNC, GRBL M6, multi-axis support).
+- Patent freedom-to-operate review before adaptive Stage B (D21).
+- Owner review of the oracle sections of the architecture (§8), including the multi-axis changes.
+
 ## Later (not scheduled)
 
 - 3+2 indexed 5-axis (two-joint `ik`, holder collision); then simultaneous 5-axis (research
   first).
-- Machine sender (if D8 = later): separate L6 crate with its own safety review.
+- Machine sender (if D8 is answered "later"): separate L6 crate with its own safety review.
 - Browser build (wasm UI via eframe web).

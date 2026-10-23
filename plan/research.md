@@ -34,7 +34,7 @@ relies on them. Most papers are paywalled, and descriptions of their methods com
 | Waterline | 4 | M3 | loop topology. Build the CL-grid isocontour version first |
 | Z-level roughing | 3 | M3 | allowance on slopes. Use the Minkowski-enlarged tool trick |
 | Rest machining 2.5D / 3D | 3 / 3 | M4 | sliver filtering; must use actual simulated stock |
-| Adaptive / constant engagement | 5 (Stage A: 3) | M4 | **patents** (decision D21), controller look-ahead |
+| Adaptive / constant engagement | 5 (Stage A: 3) | M4 | **patents** (open question D21), controller look-ahead |
 | Heightmap simulation (exact sweeps) | 2 | M0 | V-bit blind spot (finer grid) |
 | Tri-dexel simulation | 4 | M6 (4th axis) | memory, contouring |
 | G-code parser and modal interpreter | 3 | M0 | modal edge cases, arc formats |
@@ -50,7 +50,7 @@ Findings that changed the architecture:
    (NIST, Mach3), so pathcraft guarantees ≤ 0.001 mm.
 5. G28/G28.1/G61/G64 semantics diverge across controllers, and G0 can be non-linear ("dog-leg")
    or aliased to G1. Hence: never emit G28, and check rapids conservatively.
-6. No pure-Rust STEP reader is production-grade (decision D20). The OCCT bindings are LGPL.
+6. No pure-Rust STEP reader is production-grade (open question D20). The OCCT bindings are LGPL.
 
 ---
 
@@ -1354,7 +1354,7 @@ The reader must parse every line pathcraft emits for every v1 profile with zero 
 - PlanetCNC official status of cnc.zone.
 - Marlin G53 modality and N/`*` checksum protocol (reprap.org returned 502).
 - All market-share statements are [J] estimates. No market data source was consulted.
-- **Multi-axis (not researched in Phase 1; needed before M6, decision D22).** Which v1
+- **Multi-axis (not researched in Phase 1; needed before M6, open question D22).** Which v1
   controllers drive a rotary axis, and how: axis words, wrap/rollover behaviour, `G93`
   inverse-time feed, TCP modes. The claim that GRBL 1.1 drives only X, Y and Z is unverified.
   Also open: 4th-axis inverse kinematics and singularity handling, wrapped-toolpath methods, and

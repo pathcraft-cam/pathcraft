@@ -1,9 +1,10 @@
 # pathcraft architecture
 
-Status: **proposal, Phase 1.** Everything here is open to owner review. Items marked
-**[OWNER]** need a decision in [decisions.md](decisions.md). Items marked **[ORACLE]** belong
-to the owner and cannot change without the owner's approval (see AGENTS.md rule 1 and the oracle
-section below).
+Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
+**(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
+work that depends on it is blocked (see AGENTS.md, "Owner questions"). Items marked **[ORACLE]**
+belong to the owner and cannot change without the owner's approval (see AGENTS.md rule 1 and the
+oracle section below).
 
 ---
 
@@ -19,8 +20,8 @@ section below).
 | Universal multi-axis CAM | pathcraft aims at 3-, 4- and 5-axis milling. v1.0 machines in 3 axes, but the v1 formats and interfaces already have their multi-axis shape: workpiece-frame poses with a tool-axis vector in the IR, a tool-axis policy per operation, kinematic chains as machine data, a clearance surface instead of a safe Z, joint-space G-code events, and a pose-based stock model (§12). Anything a build cannot machine is rejected with an error, never approximated. |
 
 Non-goals for v1.0: generating or verifying 4- and 5-axis toolpaths (M6 and later,
-**[OWNER] D22**; the formats are ready for them, §12), lathe and mill-turn, a machine sender
-(**[OWNER] D8**), scripting inside posts, and cloud features.
+**(proposed, open: D22)**; the formats are ready for them, §12), lathe and mill-turn, a machine sender
+(**proposed, open: D8**), scripting inside posts, and cloud features.
 
 ---
 
@@ -103,7 +104,8 @@ corpus/<part>/          # reference parts + expect.json              (floors onl
 tests/golden/<case>/    # job.json, expected.nc, expected.verify.json
 machines/               # machine definition data (*.json)
 xtask/
-docs/  plan/  log/
+docs/  plan/
+local/                  # gitignored: open owner questions (AGENTS.md, "Owner questions")
 ```
 
 ---
@@ -111,7 +113,7 @@ docs/  plan/  log/
 ## 3. Job model (`pathcraft-job`, L1)
 
 This crate holds pure data: `serde` + `schemars` derives and no behaviour beyond validation.
-It is stored as JSON (`*.pcjob.json`) **[OWNER] D9**. Internally every length is **millimetres**
+It is stored as JSON (`*.pcjob.json`) **(proposed, open: D9)**. Internally every length is **millimetres**
 and every angle is **degrees** in files (radians in code). Display units are a UI preference only.
 
 ```text
@@ -515,7 +517,7 @@ pub trait HeightField: StockModel {
    simulator resolution and sampling error bounds, runtime (informational, excluded from golden
    comparisons).
 
-### 8.3 Proposed tolerances (`oracle/tolerances.json`) **[ORACLE] [OWNER] D6**
+### 8.3 Proposed tolerances (`oracle/tolerances.json`) **[ORACLE] (proposed, open: D6)**
 
 | Quantity | Proposed value | Rationale |
 |---|---|---|
@@ -653,7 +655,7 @@ three OSes plus `wasm32-wasip1` (via wasmtime).
 
 ## 12. Multi-axis design
 
-pathcraft targets 3-, 4- and 5-axis milling; v1.0 machines in 3 axes (**[OWNER] D22**). The rule
+pathcraft targets 3-, 4- and 5-axis milling; v1.0 machines in 3 axes (**proposed, open: D22**). The rule
 for v1: **every format and interface already has its multi-axis shape. The 3-axis
 implementation fills in one case and rejects the others with `unsupported_axis_mode`.** Later
 milestones add implementations, not file-format migrations.
