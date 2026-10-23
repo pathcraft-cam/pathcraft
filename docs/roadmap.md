@@ -8,31 +8,42 @@ Estimates are **agent-hours** (one capable coding agent working with tool access
 writing and review fixes). They are planning numbers with roughly ±50 % uncertainty. Parallel
 agents shorten calendar time but not total hours.
 
+Work packages have IDs `Mn.k` (milestone n, package k). IDs are stable: a package that is
+dropped keeps its number unused, and new packages get the next free k. Commits, branches, claims
+and log entries carry the ID (see [AGENTS.md](../AGENTS.md)). M1–M5 get their work package tables
+and IDs when the milestone before them is under way.
+
 Coverage below means the share of target cells within tolerance of the target surface (part +
 allowance, or the achievable surface). The oracle computes it (architecture §8).
 
 ---
 
-## M0 — Walking skeleton + oracle (≈ 70 h)
+v1.0 (M0–M5) machines in 3 axes. From M0 on, every format and interface has its multi-axis
+shape ([architecture §12](architecture.md#12-multi-axis-design)). The 4th axis follows in M6 and
+M7 (decision D22).
+
+## M0 — Walking skeleton + oracle (≈ 76 h)
 
 Scope: cargo workspace, xtask (`layers`, `verify-corpus`, `golden`, `wasm-check`), clippy and deny
 config, CI; command registry and JSON job file; STL import; flat end mill; **facing** operation;
 **GRBL 1.1 post**; G-code parser; heightmap simulator; verifier; CLI (`run`, `verify`, `render`);
-minimal stdio MCP server exposing the same commands; first 5 reference parts; golden tests.
+minimal stdio MCP server exposing the same commands; first 5 reference parts; golden tests;
+multi-axis-ready formats (pose IR, tool-axis policy, kinematic chains, joint-space G-code events).
 
-| Work package | h |
-|---|---|
-| Workspace, lints, xtask layers, CI, cargo-deny, ATTRIBUTION | 8 |
-| geom/mesh/tool minimal (Vec3, STL binary and ASCII, bbox, flat cutter) | 6 |
-| job + ir + machine JSON, schemas | 6 |
-| facing strategy + simple linking (retract to safe Z) | 6 |
-| GRBL post + fmt_fixed + preamble | 4 |
-| gcode lexer, parser, modal interpreter | 8 |
-| oracle: heightmap, sweep, static checks, comparison, achievable surface, report | 14 |
-| engine registry, commands, Host, diagnostics | 6 |
-| CLI + PNG render (`png` crate, hillshade) | 4 |
-| MCP stdio server | 4 |
-| corpus (5 parts) + goldens + injected-fault tests | 4 |
+| ID | Work package | h |
+|---|---|---|
+| M0.1 | Repo skeleton: Cargo workspace, `rust-toolchain.toml`, lints (`clippy.toml`, `rustfmt.toml`), `deny.toml`, xtask (`ci`, `layers`), CI, `ATTRIBUTION.md`, `CODEOWNERS` | 8 |
+| M0.2 | geom/mesh/tool minimal (Vec3, STL binary and ASCII, bbox, flat cutter) | 6 |
+| M0.3 | job + ir + machine JSON, schemas, including the multi-axis fields (§12) | 8 |
+| M0.4 | facing strategy + simple linking (retract to safe Z) | 6 |
+| M0.5 | GRBL post + fmt_fixed + preamble | 4 |
+| M0.6 | gcode lexer, parser, modal interpreter | 8 |
+| M0.7 | oracle: heightmap, sweep, static checks, comparison, achievable surface, report | 14 |
+| M0.8 | engine registry, commands, Host, diagnostics | 6 |
+| M0.9 | CLI + PNG render (`png` crate, hillshade) | 4 |
+| M0.10 | MCP stdio server | 4 |
+| M0.11 | corpus (5 parts) + goldens + injected-fault tests | 4 |
+| M0.12 | kin: chain data types, `fk`, `ik` without rotary motion, `unwrap`; hand-computed 4/5-axis `fk` cases | 4 |
 
 Exit criteria:
 - [ ] `pathcraft run corpus/01-block/job.json -o out.nc` and the same call via MCP `job_run` produce byte-identical output, and both include a passing verify report.
@@ -42,6 +53,8 @@ Exit criteria:
 - [ ] Determinism: goldens are identical on Linux, macOS, Windows and wasm32-wasip1, with 1 and 8 threads.
 - [ ] `cargo xtask layers` rejects a deliberately bad dependency (test fixture).
 - [ ] All L0–L5 + oracle crates build for wasm32-unknown-unknown.
+- [ ] Multi-axis readiness: a job with `tool_axis: Indexed`, a setup with rotary workholding, and G-code with an `A` word on a machine without an A axis each return `unsupported_axis_mode` at the right location (JSON pointer or line). Each is a test.
+- [ ] `kin::fk` and `oracle::fk` each match 10 hand-computed poses (4th axis along X; AC trunnion) within 1e-9 mm and 1e-9 rad.
 
 ## M1 — 2.5D core (≈ 140 h)
 
@@ -106,9 +119,36 @@ Exit criteria:
 - [ ] Fuzzing: 24 h `cargo fuzz` on the gcode parser and importers with no panics (corpus checked in).
 - [ ] Clean `cargo deny`, complete ATTRIBUTION.md, reproducible release builds (two builders, same hash).
 
+## M6 — Indexed 4th axis, 3+1 (≈ 130 h, ±100 %)
+
+Scope (per decision D22): rotary workholding (chuck, tailstock as workpiece-frame fixtures),
+cylindrical clearance, the `Indexed` tool-axis policy (the existing 2.5D and 3D strategies run in
+the rotated workpiece frame), `kin::ik` for one part-side rotary joint, rotary post output for
+the v1 dialects that drive a 4th axis, tri-dexel stock model and holder/shank collision in the
+oracle (owner approval), rotary corpus parts. Needs multi-axis research first (research.md open
+items).
+
+Exit criteria:
+- [ ] Hex bar from round stock (6 faces at 60° indices): 0 errors; coverage ≥ 99.5 % on every face.
+- [ ] Tri-dexel and heightmap results agree within the §8.3 bounds on every M0–M3 corpus case (the 3-axis corpus serves as known answers).
+- [ ] Injected faults: an index rotation below the clearance cylinder gives an error at the right line; A outside its range gives `envelope`.
+- [ ] Round trip: IR pose → post (`ik`) → parser → `oracle::fk` reproduces every pose within 1e-6 mm.
+- [ ] Owner hardware sign-off on at least one 4th-axis controller per D22.
+
+## M7 — Wrapped and simultaneous 4th axis (≈ 160 h, ±100 %)
+
+Scope: wrapped 2.5D (geometry unrolled onto a cylinder: engraving, slots, pockets), rotary
+roughing and finishing around the A axis, `Simultaneous` blocks, joint-space subdivision,
+inverse-time feed output.
+
+Exit criteria:
+- [ ] Wrapped slot on cylinders of 3 diameters: depth error ≤ `tol.gouge`, width error ≤ 0.02 mm.
+- [ ] Every emitted rotary move: the oracle-reconstructed path stays within `linearize_tol` of the IR path.
+- [ ] Inverse-time feed: tool-tip speed reconstructed by the oracle within 1 % of the IR feed on every move.
+
 ## Later (not scheduled)
 
-- 4th axis: indexed (3+1), then wrapped rotary. Needs a tri-dexel stock model in the oracle.
-- 3+2 indexed 5-axis; then simultaneous 5-axis (research only).
+- 3+2 indexed 5-axis (two-joint `ik`, holder collision); then simultaneous 5-axis (research
+  first).
 - Machine sender (if D8 = later): separate L6 crate with its own safety review.
 - Browser build (wasm UI via eframe web).

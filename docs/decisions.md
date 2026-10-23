@@ -4,6 +4,37 @@ Each entry has a recommendation, the alternatives, and the consequences of each.
 **OPEN** until the owner answers. Then the answer and date are recorded, and the entry becomes
 binding for all agents.
 
+## Summary
+
+IDs are stable identifiers, not an order: D20 and D21 sit next to the decisions they refine.
+**Blocks** names the earliest milestone that cannot start until the decision is answered. Agents
+must not start work in a blocked milestone (see [AGENTS.md](../AGENTS.md), "Picking work").
+
+| ID | Decision | Blocks | Status |
+|---|---|---|---|
+| [D1](#d1--project-name) | Project name | first crates.io publish or public release | OPEN |
+| [D2](#d2--default-units) | Default units | M0 | OPEN |
+| [D3](#d3--controller-list-for-v1) | Controller list for v1 | M1 | OPEN |
+| [D4](#d4--input-formats-for-v1) | Input formats for v1 | M1 | OPEN |
+| [D20](#d20--step-import-strategy) | STEP import strategy | M3 | OPEN |
+| [D21](#d21--adaptive-constant-engagement-clearing-and-patents) | Adaptive (constant-engagement) clearing and patents | M4 | OPEN |
+| [D5](#d5--ui-style) | UI style | M2 | OPEN |
+| [D6](#d6--oracle-tolerances-and-simulator-resolution) | Oracle tolerances and simulator resolution | M0 | OPEN |
+| [D7](#d7--telemetry) | Telemetry | M2 | OPEN |
+| [D8](#d8--machine-sender-in-v1) | Machine sender in v1? | M5 | OPEN |
+| [D9](#d9--file-formats-for-job-and-machine-data) | File formats for job and machine data | M0 | OPEN |
+| [D10](#d10--contribution-policy) | Contribution policy | M0 | OPEN |
+| [D11](#d11--cutter-compensation-in-controller-g41g42) | Cutter compensation in controller (G41/G42) | M0 | OPEN |
+| [D12](#d12--arc-output-default) | Arc output default | M1 | OPEN |
+| [D13](#d13--tool-change-on-grbl-family-controllers) | Tool change on GRBL-family controllers | M0 | OPEN |
+| [D14](#d14--determinism-scope) | Determinism scope | M0 | OPEN |
+| [D15](#d15--oracle-ownership-mechanics) | Oracle ownership mechanics | M0 | OPEN |
+| [D16](#d16--rapid-policy-default) | Rapid policy default | M0 | OPEN |
+| [D17](#d17--platforms-and-msrv) | Platforms and MSRV | M0 | OPEN |
+| [D18](#d18--ci-and-hosting) | CI and hosting | M0 | OPEN |
+| [D19](#d19--mcp-server-scope) | MCP server scope | M0 | OPEN |
+| [D22](#d22--multi-axis-scope-and-order) | Multi-axis scope and order | M6 | OPEN |
+
 ---
 
 ### D1 — Project name
@@ -15,6 +46,7 @@ binding for all agents.
 - Consequences: renaming later is cheap until the first crates.io publish and first release, and
   expensive after. **Action for owner:** a USPTO/EUIPO/DPMA trademark search (I did not do one).
   Then reserve the crates.io names and GitHub org.
+- Blocks: first crates.io publish or public release (M5 at the latest)
 - Status: OPEN
 
 ### D2 — Default units
@@ -24,6 +56,7 @@ binding for all agents.
 - Consequences: (a) gives one code path and no conversion bugs inside the engine. Conversion happens
   only at UI and post boundaries, and the oracle checks inch output by parsing it back. (b) doubles
   test surface.
+- Blocks: M0 (job model, post, oracle units)
 - Status: OPEN
 
 ### D3 — Controller list for v1
@@ -42,6 +75,7 @@ binding for all agents.
   reach, needs hardware access).
 - Consequences: every v1 dialect needs owner hardware sign-off (M5 exit criterion). Do you have
   access to GRBL, grblHAL, LinuxCNC and Mach machines, or to their simulators?
+- Blocks: M1 (M0 builds only the GRBL 1.1 post)
 - Status: OPEN
 
 ### D4 — Input formats for v1
@@ -54,6 +88,7 @@ binding for all agents.
   shop parts and master reads 23/28. Open issues include silently dropped edges (with an `Ok`
   return), Fusion 360 files that fail, and NaN panics. Every C++/OCCT-based binding is LGPL (opencascade-rs) or
   has a confused license (ogeom), so all of them are rejected. See D20.
+- Blocks: M1 (M0 imports only STL)
 - Status: OPEN
 
 ### D20 — STEP import strategy
@@ -67,6 +102,7 @@ binding for all agents.
   for v1 and ask users to export meshes; (d) contribute to and depend on `step-io` (new, MIT/Apache, immature).
 - Consequences: (a) is fastest, but quality is capped by truck. (b) is a large project of its own.
   (c) removes risk and is honest, but is a weaker product.
+- Blocks: M3
 - Status: OPEN
 
 ### D21 — Adaptive (constant-engagement) clearing and patents
@@ -81,6 +117,7 @@ binding for all agents.
   entirely in v1.
 - Consequences: Stage A gets most of the tool-life benefit on desktop machines. Stage B is the
   marketing feature. An Apache-2.0 project cannot shield its users from patent claims.
+- Blocks: M4
 - Status: OPEN
 
 ### D5 — UI style
@@ -92,6 +129,7 @@ binding for all agents.
 - Alternatives: (b) a close Fusion clone (fast to learn; trade-dress risk, inherits its
   complexity); (c) a novel model such as a feature-recognition-first or node-graph UI (differentiating, slower to
   build, unfamiliar).
+- Blocks: M2
 - Status: OPEN
 
 ### D6 — Oracle tolerances and simulator resolution
@@ -103,6 +141,7 @@ binding for all agents.
 - Alternatives: looser (cell 0.1 mm, gouge 0.02 mm): 4× faster and less memory, but misses
   small gouges. Tighter (cell 0.02 mm): 6× memory, minutes per op.
 - Consequences: these are owner-owned. Agents may never change them.
+- Blocks: M0 (`oracle/tolerances.json`, package M0.7)
 - Status: OPEN
 
 ### D7 — Telemetry
@@ -111,6 +150,7 @@ binding for all agents.
 - Alternatives: opt-in anonymous usage stats; an opt-in update check.
 - Consequences: no usage data for prioritisation. That gap is covered by corpus and issue
   tracker. An update check can be revisited later as a separate opt-in decision.
+- Blocks: M2 (the first front end that could make network calls beyond CLI/MCP)
 - Status: OPEN
 
 ### D8 — Machine sender in v1?
@@ -121,18 +161,21 @@ binding for all agents.
 - Alternatives: a minimal "stream file" sender in v1 (~40 h plus hardware testing).
 - Consequences: no one-click cutting. On the other hand, the MCP server can never move a machine in v1, which is a
   safety property worth stating publicly.
+- Blocks: M5 (v1 scope)
 - Status: OPEN
 
 ### D9 — File formats for job and machine data
 - **Recommendation:** JSON for job, machine, tool library and corpus expectations, with published JSON
   Schemas. One parser, the same format MCP uses, and generated docs.
 - Alternatives: TOML for hand-edited machine and tool files (nicer to edit, but two formats).
+- Blocks: M0 (job, machine and corpus files)
 - Status: OPEN
 
 ### D10 — Contribution policy
 - **Recommendation:** Apache-2.0 inbound = outbound with a **DCO** (`Signed-off-by`), no CLA.
   AI-agent commits carry a `Co-Authored-By` trailer. The human submitter signs off.
 - Alternatives: a CLA (allows relicensing later; deters contributors).
+- Blocks: M0 (first contributions; DCO check in CI, package M0.1)
 - Status: OPEN
 
 ### D11 — Cutter compensation in controller (G41/G42)
@@ -140,12 +183,14 @@ binding for all agents.
   G41/G42 in input. Controller comp makes the emitted path differ from the actual path, and
   dialects implement it differently.
 - Alternatives: optional "wear comp" output for LinuxCNC users who tune on the machine.
+- Blocks: M0 (parser and oracle reject G41/G42)
 - Status: OPEN
 
 ### D12 — Arc output default
 - **Recommendation:** emit G2/G3 in the G17 plane (IJK incremental, G91.1 where supported).
   Linearise arcs in other planes and helices on dialects without them, with chords biased outward.
   Per-machine option: "linearise all" for controllers with poor arc handling.
+- Blocks: M1 (M0 facing emits lines only)
 - Status: OPEN
 
 ### D13 — Tool change on GRBL-family controllers
@@ -154,6 +199,7 @@ binding for all agents.
   `pause_m0` (M5, retract, M0 with a comment, then the user changes the tool and re-zeros).
 - Consequences: split files are the safest default (no reliance on controller M6 semantics), but
   the user has to re-zero Z per tool. That is documented in the setup sheet.
+- Blocks: M0 (GRBL 1.1 post, package M0.5)
 - Status: OPEN
 
 ### D14 — Determinism scope
@@ -161,6 +207,7 @@ binding for all agents.
   wasm) for the same version. This requires `libm` for all transcendentals and CI on all four.
 - Alternatives: same-platform only. That is simpler and allows platform libm, but cross-platform golden
   diffs make CI flaky and bug reports harder.
+- Blocks: M0 (CI matrix and golden exit criterion)
 - Status: OPEN
 
 ### D15 — Oracle ownership mechanics
@@ -169,6 +216,7 @@ binding for all agents.
   on `main`. Agents propose oracle changes as issues with reproducers.
 - Alternatives: `crates/gcode` stays freely editable (it is also used by `verify` on foreign files).
   Faster to change, but weakens oracle independence.
+- Blocks: M0 (CODEOWNERS and branch protection, package M0.1)
 - Status: OPEN
 
 ### D16 — Rapid policy default
@@ -177,11 +225,13 @@ binding for all agents.
   any cut.
 - Alternatives: allow clearance-based XY rapids (≥ 2 mm over simulated stock): shorter cycle times,
   a more complex oracle rule.
+- Blocks: M0 (oracle rapid checks, package M0.7)
 - Status: OPEN
 
 ### D17 — Platforms and MSRV
 - **Recommendation:** Windows 10+, macOS 12+ (x86_64 and arm64), Linux x86_64/arm64 (X11 and Wayland).
   MSRV = stable minus 2 releases, edition 2024.
+- Blocks: M0 (toolchain pin and CI matrix, package M0.1)
 - Status: OPEN
 
 ### D18 — CI and hosting
@@ -189,6 +239,7 @@ binding for all agents.
   are built in CI.
 - Alternatives: Codeberg/Forgejo (more community-aligned for an open hardware tool; weaker macOS
   CI).
+- Blocks: M0 (CI, package M0.1)
 - Status: OPEN
 
 ### D19 — MCP server scope
@@ -196,4 +247,22 @@ binding for all agents.
   confined to workspace roots given on the command line. No network transport and no machine
   control.
 - Alternatives: add streamable-HTTP transport (remote agents; needs auth design).
+- Blocks: M0 (MCP server, package M0.10)
+- Status: OPEN
+
+### D22 — Multi-axis scope and order
+- **Recommendation:** pathcraft is a multi-axis CAM program. **v1.0 machines in 3 axes** and ships
+  every multi-axis format and interface, checked by readiness tests in M0 (architecture §12). The
+  4th axis comes directly after v1.0: M6 indexed (3+1), M7 wrapped and simultaneous 4-axis.
+  5-axis (3+2, then simultaneous) comes after that.
+- Alternatives: (b) pull indexed 4th axis into v1.0. M5 grows by ≈ 130 h, and v1.0 then needs the
+  tri-dexel oracle and 4th-axis hardware sign-off. (c) Add the multi-axis fields only when M6
+  starts. M0 is ≈ 6 h smaller, but job, machine and IR formats then change after a release and
+  need migrations.
+- Consequences: (a) keeps the v1.0 safety scope small, and M0's readiness tests keep the formats
+  honest. The controller list (D3) matters for M6: GRBL 1.1 is believed to drive only X, Y and Z,
+  so 4th-axis users would need grblHAL, FluidNC, LinuxCNC or Mach. That is unverified and is
+  checked against controller documentation before M6 (research open items). M6 sign-off needs
+  owner access to a 4th-axis machine or its controller's simulator. Do you have one?
+- Blocks: M6
 - Status: OPEN

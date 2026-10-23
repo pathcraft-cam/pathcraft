@@ -1,36 +1,36 @@
 # pathcraft devlog
 
-Append-only. Newest entry at the bottom. Each entry: what landed, measured numbers, what is open.
+The devlog is a directory of entry files, one per finished task. Nobody edits a shared file, so
+parallel branches never conflict on the log.
 
-## In progress (claims)
+| What | Where | Rule |
+|---|---|---|
+| Log entries | `log/YYYY-MM-DD-<ID>-<slug>.md` | One file per task, written by the agent that did it. Never edited afterwards except to fix errors. File names sort chronologically. |
+| Claims (work in progress) | `log/claims/<ID>.md` | Agent name, date, branch. Committed before work starts, deleted in the commit that finishes the package. |
+| Oracle issues for the owner | `log/oracle-issues/YYYY-MM-DD-<slug>.md` | Suspected oracle bug or wrong tolerance, with a reproducer. Only the owner closes one (by deleting it, noting the fix in a log entry). |
 
-_none_
+`<ID>` is the work package ID from [docs/roadmap.md](../docs/roadmap.md) (e.g. `M0.4`), or
+`chore` for work outside any package.
 
-## Oracle issues for the owner
+## Entry template
 
-_none_
+```markdown
+# YYYY-MM-DD — <ID>: <title>
 
----
-
-## 2026-10-22 — Phase 1: research and plan
+Agent: <name>. Branch: <branch>.
 
 **Landed**
-- `plan/research.md`: algorithm survey (2.5D, 3D, simulation), controller dialects, crate
-  license verification (from license files fetched from the repositories).
-- `docs/architecture.md`: crate map and layers, job model, IR, machine format, posts, parser,
-  oracle with proposed tolerances, command registry, determinism, wasm boundary, multi-axis seams.
-- `docs/roadmap.md`: M0–M5 with measurable exit criteria; ≈ 740 agent-hours to v1.0.
-- `docs/decisions.md`: 21 owner decisions (D1–D21), all OPEN.
-- `AGENTS.md`, `CLAUDE.md`.
+- ...
 
 **Numbers**
-- No product code yet (by design). The tree has no Cargo workspace yet.
-- 38 core-candidate crates compiled together for wasm32-unknown-unknown in a scratch check; transitive graph of 281 crates, all permissive.
-- Roadmap total ≈ 740 agent-hours (M0 70, M1 140, M2 120, M3 160, M4 150, M5 100).
+- Tests: ... Corpus coverage: ... Runtimes: ...
+
+**Shared change** (only if geom, job or ir changed)
+- ...
+
+**Skipped checks** (only while M0.1 is unfinished)
+- ...
 
 **Open**
-- Owner answers to D1–D21.
-- Unverified citations listed in research.md (Parts A–C "not verified" notes) need checking before use.
-- FluidNC dialect facts are unverified (wiki unreachable during research).
-- Patent freedom-to-operate review for adaptive Stage B (D21).
-- Phase 2 (M0) starts only after approval.
+- ...
+```

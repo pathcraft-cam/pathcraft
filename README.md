@@ -1,1 +1,34 @@
 # pathcraft
+
+An open-source, pure-Rust, multi-axis CAM program for CNC mills and routers. pathcraft turns
+parts (STL, STEP, DXF/SVG) into **verified** G-code: an independent simulator replays every
+emitted program against the part and stock, and a program that fails verification is never
+written out. It is planned as a desktop app, a CLI and an MCP server that share one command
+registry.
+
+Version 1.0 machines in 3 axes. Indexed and simultaneous 4th-axis machining follow directly
+after, then 5-axis. The job, machine and toolpath formats, the post processors and the verifier
+are designed for multiple axes from the start, so these steps add features without changing
+file formats.
+
+## Status
+
+**Phase 1: plan only. There is no code yet, and nothing here is usable for machining.**
+The design is under owner review, and the open decisions are listed in
+[docs/decisions.md](docs/decisions.md). Development starts with milestone M0 once the decisions
+that block it are answered.
+
+## Documents
+
+| Document | Contents |
+|---|---|
+| [docs/architecture.md](docs/architecture.md) | Crate layers, job model, toolpath IR, posts, G-code parser, verifier, determinism |
+| [docs/roadmap.md](docs/roadmap.md) | Milestones M0–M5 with measurable exit criteria |
+| [docs/decisions.md](docs/decisions.md) | Owner decisions, with recommendations and what each one blocks |
+| [plan/research.md](plan/research.md) | Algorithm, controller-dialect and dependency-license research |
+| [AGENTS.md](AGENTS.md) | Rules for everyone, human or AI agent, who changes this repository |
+| [log/](log/devlog.md) | Development log |
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
