@@ -103,3 +103,167 @@ fn failures_are_json_with_exit_code_1_and_usage_errors_exit_2() {
     );
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+/// Runs `pathcraft-cli mcp` with `args`, sends `requests` one per line, closes stdin and returns
+/// the responses by id.
+fn mcp(args: &[&str], requests: &[Value]) -> (i32, Vec<Value>) {
+    use std::io::Write;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pathcraft-cli"))
+        .args([
+            "--machines",
+            workspace().join("machines").to_str().unwrap(),
+            "mcp",
+        ])
+        .args(args)
+        .current_dir(std::env::temp_dir())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    for r in requests {
+        writeln!(stdin, "{r}").unwrap();
+    }
+    drop(stdin);
+    let out = child.wait_with_output().unwrap();
+    let lines = out
+        .stdout
+        .split(|b| *b == b'\n')
+        .filter(|l| !l.is_empty())
+        .map(|l| serde_json::from_slice(l).unwrap())
+        .collect();
+    (out.status.code().unwrap(), lines)
+}
+
+fn call_tool(id: i64, name: &str, args: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": { "name": name, "arguments": args } })
+}
+
+fn tool_result(r: &Value) -> (bool, Value) {
+    let res = &r["result"];
+    (
+        res["isError"].as_bool().unwrap(),
+        serde_json::from_str(res["content"][0]["text"].as_str().unwrap()).unwrap(),
+    )
+}
+
+#[test]
+fn mcp_server_lists_tools_and_validates_a_job_in_its_root() {
+    let base = tempdir("mcp");
+    let d = base.join("ws");
+    std::fs::create_dir_all(&d).unwrap();
+    block(&d);
+    block(&base); // a valid job outside the root, reached by `../job.json`
+    let root = d.to_str().unwrap();
+    let (code, r) = mcp(
+        &["--root", root],
+        &[
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "protocolVersion": "2025-06-18", "capabilities": {},
+                "clientInfo": { "name": "test", "version": "0" } } }),
+            json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+            call_tool(3, "job_validate", json!({ "path": "job.json" })),
+            call_tool(
+                4,
+                "job_validate",
+                json!({ "path": d.join("job.json").to_str().unwrap() }),
+            ),
+            call_tool(5, "job_validate", json!({ "path": "../job.json" })),
+        ],
+    );
+    assert_eq!(code, 0);
+    assert_eq!(r.len(), 5, "{r:?}");
+    assert_eq!(r[0]["id"], json!(1));
+    assert_eq!(r[0]["result"]["protocolVersion"], json!("2025-06-18"));
+    assert!(
+        r[0]["result"]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("workspace roots")
+    );
+    let tools = r[1]["result"]["tools"].as_array().unwrap();
+    let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    for n in [
+        "command_list",
+        "command_describe",
+        "job_validate",
+        "part_import",
+        "toolpath_generate",
+    ] {
+        assert!(names.contains(&n), "{n} missing from {names:?}");
+    }
+    for i in [2, 3] {
+        let (err, v) = tool_result(&r[i]);
+        assert!(!err, "{v}");
+        assert_eq!(v["value"]["operations"], json!(1));
+    }
+    let (err, v) = tool_result(&r[4]);
+    assert!(err);
+    assert_eq!(v["code"], json!("io"));
+    assert!(
+        v["message"]
+            .as_str()
+            .unwrap()
+            .contains("outside the workspace roots"),
+        "{v}"
+    );
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn mcp_without_a_root_refuses_files_and_survives_garbage() {
+    let d = tempdir("mcp-noroot");
+    block(&d);
+    let (code, r) = mcp(
+        &[],
+        &[
+            json!("just a string"),
+            call_tool(
+                1,
+                "job_validate",
+                json!({ "path": d.join("job.json").to_str().unwrap() }),
+            ),
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "ping" }),
+        ],
+    );
+    assert_eq!(code, 0);
+    assert_eq!(r[0]["error"]["code"], json!(-32600));
+    let (err, v) = tool_result(&r[1]);
+    assert!(err);
+    assert!(
+        v["message"]
+            .as_str()
+            .unwrap()
+            .contains("without a workspace root")
+    );
+    assert_eq!(r[2]["result"], json!({}));
+    // A root that does not exist is a usage error.
+    let (code, _) = mcp(&["--root", d.join("missing").to_str().unwrap()], &[]);
+    assert_eq!(code, 2);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// Until `job.run` exists (M0.5), the M0 exit criterion "CLI and MCP give the same output" is
+/// checked on `toolpath.generate`.
+#[test]
+fn mcp_and_cli_generate_the_same_value() {
+    let d = tempdir("mcp-same");
+    block(&d);
+    let (code, cli) = run(&d, &["generate", "job.json"]);
+    assert_eq!(code, 0, "{cli}");
+    let (_, r) = mcp(
+        &["--root", d.to_str().unwrap()],
+        &[call_tool(
+            1,
+            "toolpath_generate",
+            json!({ "path": "job.json" }),
+        )],
+    );
+    let (err, v) = tool_result(&r[0]);
+    assert!(!err, "{v}");
+    assert_eq!(v["value"], cli["value"]);
+    assert_eq!(v["diagnostics"], cli["diagnostics"]);
+    std::fs::remove_dir_all(&d).unwrap();
+}

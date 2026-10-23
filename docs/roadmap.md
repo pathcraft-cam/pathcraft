@@ -217,6 +217,8 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 - Write the M0 exit criteria as tests (`#[ignore]` until they pass), so milestone status comes from
   test results.
+- MCP structured tool output (`outputSchema` from the registry's output schemas,
+  `structuredContent`), once a client needs it; today results are JSON text (architecture §9).
 - PR template: the clean-room statement from CONTRIBUTING.md as a checkbox.
 - Arm runners (`ubuntu-24.04-arm`, `windows-11-arm`) in the main and nightly CI matrix may not be
   available to a private repository on the free plan; check the first run on `main` and adjust

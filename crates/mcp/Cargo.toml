@@ -8,3 +8,7 @@ publish.workspace = true
 
 [package.metadata.pathcraft]
 layer = 6
+
+[dependencies]
+pathcraft-engine = { path = "../engine" }
+serde_json.workspace = true

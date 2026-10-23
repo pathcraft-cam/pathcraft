@@ -12,6 +12,7 @@ layer = 7
 [dependencies]
 pathcraft-engine = { path = "../../crates/engine" }
 pathcraft-job = { path = "../../crates/job" }
+pathcraft-mcp = { path = "../../crates/mcp" }
 serde_json.workspace = true
 
 [dev-dependencies]

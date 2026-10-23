@@ -1,38 +1,23 @@
 //! The CLI's `Host`: the local file system, with atomic writes (architecture §13).
 
 use pathcraft_engine::Host;
-use std::io::Write;
+use pathcraft_mcp::host::read_capped;
+use pathcraft_mcp::host::write_atomic;
 use std::path::Path;
-use std::path::PathBuf;
 
+/// Paths are used as given, relative to the current directory (the MCP server confines them
+/// to its workspace roots instead, `pathcraft_mcp::host::RootedHost`).
 pub struct FsHost;
 
 impl Host for FsHost {
     fn read(&self, path: &str) -> Result<Vec<u8>, String> {
-        std::fs::read(path).map_err(|e| e.to_string())
+        read_capped(Path::new(path))
     }
 
     /// Writes a temporary file next to the target, then renames it over the target, so a failed
     /// or interrupted command never leaves a partial file behind.
     fn write(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
-        let target = Path::new(path);
-        let name = target
-            .file_name()
-            .ok_or_else(|| format!("{path} is not a file path"))?;
-        let mut tmp_name = std::ffi::OsString::from(".");
-        tmp_name.push(name);
-        tmp_name.push(format!(".{}.tmp", std::process::id()));
-        let tmp: PathBuf = target.with_file_name(tmp_name);
-        let result = (|| {
-            let mut f = std::fs::File::create(&tmp)?;
-            f.write_all(bytes)?;
-            f.sync_all()?;
-            std::fs::rename(&tmp, target)
-        })();
-        if result.is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
-        result.map_err(|e| format!("cannot write {path}: {e}"))
+        write_atomic(Path::new(path), bytes)
     }
 }
 

@@ -17,10 +17,10 @@
 
 mod host;
 
-use pathcraft_engine::CommandError;
 use pathcraft_engine::Ctx;
 use pathcraft_engine::Registry;
 use pathcraft_job::Machine;
+use pathcraft_mcp::invoke_guarded;
 use serde_json::Value;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -36,9 +36,11 @@ commands (each is one registry command):
   import <part.stl> [--inch]            part.import
   generate <job.json> [--setup <id>]    toolpath.generate
   call <id> [<params-json> | @<file>]   any registry command by id
+  mcp [--root <dir>]...                 MCP server on stdin/stdout (every command is a tool)
 
 The machine library is read from --machines, else $PATHCRAFT_MACHINES, else ./machines.
-Output is JSON on stdout. Exit codes: 0 success, 1 the command failed, 2 bad usage.";
+mcp reads and writes files only inside the --root directories; without one, file commands are
+refused. Output is JSON on stdout. Exit codes: 0 success, 1 the command failed, 2 bad usage.";
 
 /// Every friendly subcommand and the registry id it calls (a test checks they all exist).
 pub const SUBCOMMANDS: &[(&str, &str)] = &[
@@ -158,6 +160,103 @@ fn parse(
     })
 }
 
+/// `pathcraft-cli [--machines <dir>] mcp [--root <dir>]...`; `None` when the command is not `mcp`.
+#[derive(Debug, PartialEq)]
+struct McpCall {
+    machines: Option<String>,
+    roots: Vec<String>,
+}
+
+fn parse_mcp(args: &[String]) -> Result<Option<McpCall>, String> {
+    let mut args = args.to_vec();
+    let machines = take_value(&mut args, "--machines")?;
+    let mut roots = Vec::new();
+    while let Some(r) = take_value(&mut args, "--root")? {
+        roots.push(r);
+    }
+    if args.first().map(String::as_str) != Some("mcp") {
+        return if roots.is_empty() {
+            Ok(None)
+        } else {
+            Err("--root applies to mcp only".to_owned())
+        };
+    }
+    match args.get(1) {
+        None => Ok(Some(McpCall { machines, roots })),
+        Some(extra) => Err(format!("mcp takes only --root and --machines, not {extra}")),
+    }
+}
+
+/// The machine library directory: `--machines`, else `$PATHCRAFT_MACHINES`, else `./machines`.
+fn machine_dir(given: Option<String>) -> Option<String> {
+    given
+        .or_else(|| std::env::var("PATHCRAFT_MACHINES").ok())
+        .or_else(|| {
+            std::path::Path::new("machines")
+                .is_dir()
+                .then(|| "machines".to_owned())
+        })
+}
+
+fn load_library(given: Option<String>) -> BTreeMap<String, Machine> {
+    let (machines, problems) = machine_dir(given)
+        .as_deref()
+        .map(load_machines)
+        .unwrap_or_default();
+    for p in &problems {
+        eprintln!("pathcraft-cli: warning: {p}");
+    }
+    machines
+}
+
+/// Runs the MCP server until stdin closes. Nothing but protocol messages goes to stdout.
+fn run_mcp(call: McpCall) -> ExitCode {
+    let host = match pathcraft_mcp::host::RootedHost::new(&call.roots) {
+        Ok(h) => h,
+        Err(e) => {
+            eprintln!("pathcraft-cli: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let roots: Vec<String> = host
+        .roots()
+        .iter()
+        .map(|r| r.display().to_string())
+        .collect();
+    let instructions = if roots.is_empty() {
+        "PathCraft CAM commands, one tool per registry command; start with command_list. No \
+         workspace root was given, so every file read and write is refused."
+            .to_owned()
+    } else {
+        format!(
+            "PathCraft CAM commands, one tool per registry command; start with command_list. \
+             Files are read and written only inside the workspace roots: {}. Relative paths \
+             resolve against the first root.",
+            roots.join(", ")
+        )
+    };
+    let machines = load_library(call.machines);
+    let ctx = Ctx::new(Box::new(host), machines);
+    let mut server = match pathcraft_mcp::Server::new(Registry::new(), ctx, instructions) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("pathcraft-cli: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    match pathcraft_mcp::serve(
+        &mut server,
+        std::io::stdin().lock(),
+        std::io::stdout().lock(),
+    ) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("pathcraft-cli: mcp: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 /// Loads every `*.json` in `dir` as a machine definition; a bad file is reported, not skipped
 /// silently.
 fn load_machines(dir: &str) -> (BTreeMap<String, Machine>, Vec<String>) {
@@ -195,27 +294,6 @@ fn load_machines(dir: &str) -> (BTreeMap<String, Machine>, Vec<String>) {
     (machines, problems)
 }
 
-/// The last-resort guard (AGENTS.md rule 3): an escaped panic becomes `internal_panic`. Hosts
-/// write files only as a command's last step, so a panic leaves no partial output (§13).
-fn invoke_guarded(
-    registry: &Registry,
-    ctx: &mut Ctx,
-    id: &str,
-    params: Value,
-) -> Result<Value, CommandError> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| registry.invoke(ctx, id, params))).unwrap_or_else(|payload| {
-        let what = payload
-            .downcast_ref::<&str>()
-            .map(|s| (*s).to_owned())
-            .or_else(|| payload.downcast_ref::<String>().cloned())
-            .unwrap_or_else(|| "unknown panic".to_owned());
-        Err(CommandError::new(
-            "internal_panic",
-            format!("PathCraft hit an internal error in {id} and stopped without writing output: {what}. Please report it."),
-        ))
-    })
-}
-
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "-h" || a == "--help") || args.is_empty() {
@@ -226,6 +304,14 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         };
     }
+    match parse_mcp(&args) {
+        Ok(Some(m)) => return run_mcp(m),
+        Ok(None) => {}
+        Err(e) => {
+            eprintln!("pathcraft-cli: {e}\n\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    }
     let call = match parse(args, &|f| {
         std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))
     }) {
@@ -235,19 +321,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let dir = call
-        .machines
-        .clone()
-        .or_else(|| std::env::var("PATHCRAFT_MACHINES").ok())
-        .or_else(|| {
-            std::path::Path::new("machines")
-                .is_dir()
-                .then(|| "machines".to_owned())
-        });
-    let (machines, problems) = dir.as_deref().map(load_machines).unwrap_or_default();
-    for p in &problems {
-        eprintln!("pathcraft-cli: warning: {p}");
-    }
+    let machines = load_library(call.machines.clone());
     let registry = Registry::new();
     let mut ctx = Ctx::new(Box::new(host::FsHost), machines);
     let (out, code) = match invoke_guarded(&registry, &mut ctx, &call.id, call.params) {
@@ -267,6 +341,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pathcraft_engine::CommandError;
 
     fn p(args: &[&str]) -> Result<Call, String> {
         parse(
@@ -287,6 +362,53 @@ mod tests {
                 "{name} -> {id} is not a registry command"
             );
         }
+    }
+
+    #[test]
+    fn mcp_is_a_front_end_not_a_registry_command() {
+        // `mcp` serves every registry id as a tool (pathcraft-mcp tests that); `call` reaches
+        // any id. Neither is a friendly name for one id, so neither is in SUBCOMMANDS.
+        let r = Registry::new();
+        for front_end in ["mcp", "call"] {
+            assert!(SUBCOMMANDS.iter().all(|(name, _)| *name != front_end));
+            assert!(r.get(front_end).is_none());
+            assert!(USAGE.contains(&format!("  {front_end} ")));
+        }
+        for (name, id) in SUBCOMMANDS {
+            assert!(USAGE.contains(&format!("  {name}")) && USAGE.contains(id));
+        }
+    }
+
+    #[test]
+    fn parses_mcp() {
+        let a = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            parse_mcp(&a(&["mcp"])).unwrap(),
+            Some(McpCall {
+                machines: None,
+                roots: vec![]
+            })
+        );
+        assert_eq!(
+            parse_mcp(&a(&[
+                "--machines",
+                "m",
+                "mcp",
+                "--root",
+                "a",
+                "--root",
+                "b"
+            ]))
+            .unwrap(),
+            Some(McpCall {
+                machines: Some("m".into()),
+                roots: vec!["a".into(), "b".into()]
+            })
+        );
+        assert_eq!(parse_mcp(&a(&["validate", "mcp"])).unwrap(), None);
+        assert!(parse_mcp(&a(&["mcp", "extra"])).is_err());
+        assert!(parse_mcp(&a(&["mcp", "--root"])).is_err());
+        assert!(parse_mcp(&a(&["validate", "j", "--root", "a"])).is_err());
     }
 
     #[test]

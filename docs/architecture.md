@@ -615,7 +615,8 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
 * The `Registry` erases types to `invoke(id, serde_json::Value) -> Result<Value, CommandError>`.
   **UI, CLI and MCP all go through `invoke`.** The UI's typed helper `ctx.call::<C>(params)`
   serialises and dispatches by id, so no hidden fast path exists. A test asserts that every
-  CLI subcommand and MCP tool maps to a registry id, and that every id is reachable from both.
+  CLI subcommand and MCP tool maps to a registry id, and that every id is reachable from both
+  (`call` in the CLI, one tool per id in MCP).
 * **Examples are tests.** `docs().examples` (params + expected output or expected error code)
   run in `cargo test -p pathcraft-engine`. The schema is produced by `schemars` and snapshot-tested
   (`schemas/commands.json`: every id with its docs, params and output schemas).
@@ -637,31 +638,59 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
 * Part hashes use an in-crate SHA-256 (FIPS 180-4), so hashing adds no dependency.
 * **CLI** (`pathcraft-cli`): each subcommand is one registry id: `list`, `describe <id>`,
   `validate <job>`, `import <stl> [--inch]`, `generate <job> [--setup <id>]`, and
-  `call <id> [<json> | @<file>]` for any id; `run`, `verify`, `render` and `mcp` join with
-  their commands. Output is JSON on stdout (`{"ok": true, "value", "diagnostics"}` or
+  `call <id> [<json> | @<file>]` for any id, and `mcp [--root <dir>]...` for the MCP server;
+  `run`, `verify` and `render` join with their commands. Output is JSON on stdout (`{"ok": true, "value", "diagnostics"}` or
   `{"ok": false, "error"}`); exit codes 0 success, 1 command failed, 2 bad usage. The machine
   library is `--machines <dir>`, else `$PATHCRAFT_MACHINES`, else `./machines`; a machine file
   that does not load is a warning on stderr. The host writes files atomically (temporary file,
   then rename), and the panic guard turns an escaped panic into `internal_panic`.
 * Versioning: ids are stable. Breaking param changes bump `Command::VERSION` and keep the old one
   available for a release.
-* MCP: each command becomes one MCP tool (`.` → `_`), with the JSON schema as `inputSchema`, and docs
-  as `description`. PNG outputs are returned as MCP image content. Every registry command is
-  exposed.
-  * **Transport: stdio only** (`pathcraft-cli mcp`, started by the agent host as a local
-    subprocess). There is no network listener, so there is nothing to authenticate. A remote
-    transport (streamable HTTP) needs its own authentication design and is a separate decision.
-  * **File access** is confined to the workspace roots given on the command line. Paths are
-    resolved (symlinks, `..`) before the root check, so nothing reaches outside a root. Without a
-    root, file commands are refused; there is no fallback to the current directory.
+* MCP (`pathcraft-mcp`, run as `pathcraft-cli [--machines <dir>] mcp [--root <dir>]...`): each
+  command becomes one MCP tool (`.` → `_`, so `job.validate` is `job_validate`), with the params
+  schema as `inputSchema` and the docs (summary, then body) as `description`. PNG outputs are
+  returned as MCP image content (with `sim.render_png`). Every registry command is exposed;
+  `Server::new` refuses to start if two ids map to the same tool name.
+  * **Transport: stdio only**, started by the agent host as a local subprocess: one JSON-RPC
+    2.0 message per line on stdin and stdout, nothing else on stdout (warnings go to stderr).
+    There is no network listener, so there is nothing to authenticate. A remote transport
+    (streamable HTTP) needs its own authentication design and is a separate decision.
+  * **Protocol:** `initialize` (revisions 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05;
+    a client asking for another one is offered 2025-11-25; capability `tools` only), `ping`,
+    `tools/list` (all tools at once, no cursor) and `tools/call`. Notifications are accepted and
+    never answered; calls run one at a time, so there is nothing to cancel. Requests before
+    `initialize` are served, not refused. Malformed input gets a JSON-RPC error and the server
+    keeps reading: not JSON (-32700), batches, non-objects, a bad `id` or `jsonrpc` (-32600), an
+    unknown method (-32601), bad params or an unknown tool (-32602). A line longer than 16 MiB
+    is discarded with an error, so input never sizes an allocation beyond that; EOF ends the
+    server with exit code 0.
+  * **Results:** `tools/call` goes through `Registry::invoke` inside the same last-resort guard
+    as the CLI (`pathcraft_mcp::invoke_guarded`). Success is a text content block with the
+    `{"value", "diagnostics"}` JSON and `isError: false`; a command error is a text block with
+    the `CommandError` JSON (`code`, `message`, `location`, `diagnostics`) and `isError: true`,
+    so an agent sees the same codes and locations as a CLI user. After an `internal_panic` the
+    session is cleared (an `info` diagnostic `session_reset` says so), because a half-run command
+    may have left it inconsistent; parts and programs load again from their files.
+  * **File access** is confined to the workspace roots given with `--root` (`RootedHost`).
+    Roots are canonicalised at start; a missing root is a usage error. Paths are resolved
+    (symlinks, `..`) before the root check: a read canonicalises the file, a write canonicalises
+    the parent directory and writes the file name inside it (atomically, as the CLI does; a
+    write over a symlink replaces the link, never its target). A relative path is taken
+    relative to the first root, never to the current directory. Without a root, every file read
+    and write is refused. The `initialize` instructions name the roots. The machine library is
+    loaded at start from `--machines` (as for the CLI), not through the roots.
   * Commands that write files (`job.save`, `job.run` with an output path, `post.export`, …) carry
     MCP's `destructiveHint`, read-only ones `readOnlyHint`, so hosts can ask the user before a
-    write.
+    write. Every tool carries `openWorldHint: false`.
   * **No machine control.** The registry has no command that talks to a machine (§1), so the MCP
     server cannot move one.
-  Implementation: `rmcp` (official SDK, Apache-2.0/MIT, features `server` + `transport-io` only;
-  its `auth` feature pulls C code). The SDK sits behind a thin adapter, so a hand-rolled stdio JSON-RPC
-  loop can replace it if rmcp's fast release cadence becomes a burden.
+  Implementation: a hand-rolled, synchronous stdio JSON-RPC loop in `pathcraft-mcp`, with no
+  dependency beyond the engine and `serde_json`. The official SDK `rmcp` was the first choice,
+  but its stdio transport (`transport-io`, 3.7.0) enables tokio's `net` feature, which
+  `deny.toml` bans (§13), and even without it the SDK pulls tokio, futures, tracing, uuid and
+  chrono under an Apache-2.0-only licence for four methods. The loop is small enough to keep
+  current with the spec; adopting rmcp later only replaces `serve` behind the same `Server`.
+  Structured tool output (`outputSchema`, `structuredContent`) is not sent yet.
 
 ### 9.1 Desktop UI (`pathcraft-ui-egui`, L6)
 
@@ -766,7 +795,8 @@ with a location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 
   limits. Exceeding a cap is an error with a location, never a silent truncation.
 * **Last-resort guard.** The native front ends (`apps/*`) wrap `Registry::invoke` in
   `catch_unwind` (release profile keeps `panic = "unwind"`). An escaped panic becomes
-  `CommandError { code: "internal_panic" }`, and the session is restored from before the command.
+  `CommandError { code: "internal_panic" }`, and the session is not trusted afterwards: the MCP
+  server clears it (§9; the CLI runs one command per process).
   The `Host` writes output files atomically (temporary file, then rename) as a command's last
   step, so a panic can never leave partial G-code behind. wasm builds abort on
   panic, so the guard is a safety net only; the lints and input rules are the real defence.
@@ -783,8 +813,8 @@ with a location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 
   an error, and leaves the output file unwritten. `--unsafe-skip-verify` does not exist.
 * **No network.** The app, the CLI and the MCP server make no network calls: no telemetry, no
   update check. `deny.toml` bans HTTP and network client crates (`reqwest`, `hyper`, `ureq`, …) in
-  every PathCraft crate, and tokio is used without its `net` feature, so a slip fails CI. An
-  update check would be a separate, opt-in owner decision.
+  every PathCraft crate, and tokio, if a front end ever uses it, runs without its `net`
+  feature, so a slip fails CI. An update check would be a separate, opt-in owner decision.
 * **Crash reports** are written locally only: error, stack trace, PathCraft version and platform.
   They contain no part data or file contents, and paths are reduced to file names. The user
   decides whether to attach one to an issue.

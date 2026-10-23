@@ -37,6 +37,7 @@ dependencies = [
  "pathcraft-engine",
  "pathcraft-geom",
  "pathcraft-job",
+ "pathcraft-mcp",
  "pathcraft-mesh",
  "serde_json",
 ]
@@ -113,6 +114,10 @@ dependencies = [
 [[package]]
 name = "pathcraft-mcp"
 version = "0.0.0"
+dependencies = [
+ "pathcraft-engine",
+ "serde_json",
+]
 
 [[package]]
 name = "pathcraft-mesh"
