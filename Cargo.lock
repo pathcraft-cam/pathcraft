@@ -124,6 +124,16 @@ dependencies = [
 [[package]]
 name = "pathcraft-post"
 version = "0.0.0"
+dependencies = [
+ "pathcraft-geom",
+ "pathcraft-ir",
+ "pathcraft-job",
+ "pathcraft-kin",
+ "pathcraft-linking",
+ "pathcraft-strategy",
+ "pathcraft-tool",
+ "serde_json",
+]
 
 [[package]]
 name = "pathcraft-strategy"

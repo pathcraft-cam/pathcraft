@@ -1,7 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D25: feed decimals; D26: final
-> retract in the WCS)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (M0.5: GRBL post as built; D25, D26)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -507,6 +506,15 @@ Dialect {
   verify a retract in the workpiece frame without the machine's `wcs_hint`, and a per-machine
   `G53` height could drive into a limit switch if wrong. A `G53 G0 Z<machine_safe>` after the
   WCS retract is a possible later opt-in per machine (a format change, owner decision).
+* **Built (M0.5): the GRBL 1.1 post.** The writer validates the IR, turns every pose into joint
+  values with `kin::ik` on the machine's chain (the envelope is checked when `wcs_hint` gives the
+  WCS origin), and writes: three header comments (job, tool, "set Z zero for this tool"), the
+  preamble as `G21` / `G17 G90 G91.1 G94` / `G40 G80 G49` / `G54`, a first `G0 Z<start>`, the
+  items (only changed axis words, the motion word on every line, `F` when it changes), and the
+  postamble `M5` / `M9` / `G0 Z<safe_z>` / `M30`. Split-file tool changes give one file per
+  tool. A feed is checked as written against `max_plunge` for a pure descent along the tool axis
+  and `max_cut` otherwise; the spindle speed against its range and direction. Arc output, drill
+  cycle expansion and pauses return `unsupported` until M1; nothing is dropped.
 * **Feed decimals** (D25): `F` has 1 decimal in mm and 2 in inch, trailing zeros trimmed
   (`F1200`, `F333.3`). Integer feeds would round inch feeds by up to 4 % and computed feeds
   (feed modulation, inverse time) up, past limits the oracle checks exactly; so the post
