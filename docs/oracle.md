@@ -1,7 +1,8 @@
 # Oracle (`oracle/`, crate `pathcraft-oracle`) **[ORACLE]**
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D1: product name written PathCraft in prose;
-> owner-approved, wording only)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** major (owner-approved: finding
+> severities, part mesh rule, ramp-angle check, strict dialect reading, order-independent sweep,
+> achievable-surface cost, metamorphic and mutation tests)
 
 This file belongs to the owner. Nothing in it changes without the owner's approval (AGENTS.md
 rule 1 and "Owner questions"); it is a separate file so that `CODEOWNERS` can protect it. The
@@ -11,12 +12,16 @@ Section numbers (§n) refer to this file.
 The oracle judges programs. It never generates them. Its design priorities, in order: **independent,
 simple, correct, then fast.**
 
+The oracle reads programs through `pathcraft-gcode`, so a parser change can change what the oracle
+sees. The parser is therefore part of the oracle's trust boundary **(proposed, open: D15)**.
+
 ## 1. Inputs
 
 ```text
 verify(gcode_text, VerifyInput {
     part: Mesh (in WCS),           stock: StockShape (in WCS),
-    tools: BTreeMap<u32, tool::Cutter>,    # by T number
+    dialect: gcode::Profile,       # the target controller's parser profile
+    tools: BTreeMap<u32, tool::Tool>,      # by T number; data only (cutter, flute_length, shank_d, max_ramp_angle)
     kinematics: kin::Chain,        # data only; the oracle has its own forward kinematics
     limits: Limits { axes: [min,max,max_feed] (linear and rotary), max_cut_feed, rpm: [min,max], wcs_origin: Option<Vec3> },
     expect: Expectations { allowance_xy, allowance_z, scallop_max, safe_z, rapid_policy, ignore_regions: [] },
@@ -27,6 +32,14 @@ verify(gcode_text, VerifyInput {
 The oracle has no `Job` type. The engine (or the CLI `verify` command) converts job data into these
 plain inputs. Because the oracle cannot see `Job`, it cannot share its bugs.
 
+**The part** is exactly the mesh the job used, so strategies and oracle never judge different
+geometry. How closely that mesh follows a CAD model (STEP or 3MF tessellation) is the importer's
+job; the report states the import's tessellation tolerance when it is known, so a pass is never
+read as "within `tol.gouge` of the CAD model" when the mesh is coarser. The oracle checks on its
+own, without trusting the importer, that the mesh is closed and manifold, because the exact part
+check (§2, step 3b) needs a well-defined inside. An open or non-manifold mesh is the `block`
+finding `part_not_closed`, located at the first bad edge.
+
 A split job (one file per tool, architecture §5) is verified as **one sequence**: the files run in
 order on one stock model, so rapid, gouge and coverage checks of each file see the stock the
 previous files left. The report gives results per file and for the whole job. Verifying each file
@@ -34,8 +47,15 @@ on fresh stock would let a rapid through remaining material pass as a move throu
 
 ## 2. Pipeline
 
-1. **Parse and interpret** with `pathcraft-gcode`. Any parse error fails the program. A word
-   for an axis the machine does not have fails it too.
+1. **Parse and interpret** with `pathcraft-gcode`, in strict mode with the target dialect's
+   profile. Any parse error fails the program. A word for an axis the machine does not have fails
+   it too. The oracle's verdict holds only for G-code whose meaning it knows, so it accepts only
+   constructs whose meaning is verified for that dialect ([gcode.md](gcode.md) §1–2). Anything
+   whose meaning depends on controller configuration or differs between controllers is a `block`
+   finding, even where the parser alone only warns: G28/G30/G28.1 (`W-G28`), block delete `/`
+   (`W-BLOCKDEL`; the controller's switch decides whether the line runs), motion before G20/G21
+   (`W-NOUNITS`), arcs before an arc-distance mode on profiles where it is configurable
+   (`W-NOARCMODE`), and path control G61/G64 until path blending is settled (roadmap "Open").
 1b. **Forward kinematics** (`oracle::fk`, the oracle's own implementation). Every joint-space
    event becomes a `PoseSegment` (tool tip and axis in the workpiece frame). Moves in which a
    rotary joint changes are subdivided *in joint space*, as the controller interpolates them,
@@ -87,12 +107,25 @@ pub trait HeightField: StockModel {
      analysis is harder to review.
    * A second, independent implementation (dense stamping at spacing `cell/8`) is kept *in tests
      only*. It must agree with the exact sweep within its own stated bound on random moves.
-   * Record removal per move, plus the line that last lowered each cell (for blame).
+   * Record removal per move, plus, for blame, the line of the move that produced each cell's
+     final height (the earliest line when several moves reach it).
+   * **Order.** A cell's final height is the minimum over all moves, and a minimum does not
+     depend on order, so the final stock is the same for every processing order (§3). Only the
+     checks that ask what the stock was when a move ran depend on order: rapid contact, rapid
+     clearance, cutting with the spindle off, the ramp-angle check, removal per move, and the
+     per-file results of a split job. They see the stock as it was before their move.
    * **Rapids** (G0) are checked conservatively, because some controllers move axes
      independently ("dog-leg") rather than in a straight line. The tool is swept over the
      axis-aligned box spanned by start and end, at the *lower* of the two Z values. Any removal is
      `rapid_contact`. Rapids that rotate a joint are swept over the whole angle interval (M6).
    * A **feed move that removes material with the spindle off** is an error.
+   * **Ramp angle.** A feed move that descends along the tool axis and lowers a cell below the
+     tip height at the move's start is `ramp_angle` if its descent angle (measured from the plane
+     normal to the tool axis) exceeds the tool's `max_ramp_angle`. The default is 90° (plunging
+     allowed) for centre-cutting tools and 0° otherwise, so a tool that cannot cut at its centre
+     never plunges or ramps into material unless its data allow a ramp angle. Cutting deeper than
+     `flute_length` shows up as `shank_contact` (next item). Engagement and chip load are not
+     checked in v1; M4 adds an engagement metric with owner approval.
    * **Shank/holder**: the shank (above flute length) is swept like a flat cutter of the shank
      radius at `z_tip + flute_length`. Any removal is `shank_contact`.
    * Fixtures (`KeepOut`) are a second heightmap of obstacles. Workpiece-frame fixtures turn
@@ -108,13 +141,20 @@ pub trait HeightField: StockModel {
    V-bit of half-angle β: `c/(√2·tan β)` (**0.061 mm** for β = 30° at c = 0.05). V-bit and engraver
    tools therefore get a finer grid (§3).
 
-3b. **Exact part check.** For every feed move, the penetration of the swept cutter into the part
-   mesh is computed exactly, without the grid: the same convex-profile property as the sweep
-   gives, per triangle, a convex minimisation of the distance between the cutter's lower surface
-   and the triangle, and a BVH over the triangles limits the candidates. Penetration deeper than
-   `tol.gouge` is a `gouge` with location, depth and line, on walls and floors alike. It is a
-   second, independent gouge finder next to the heightmap comparison in step 4; a gouge either one
-   finds fails the program.
+3b. **Exact part check.** For every feed move, the oracle measures, without the grid, how deep
+   the swept cutter enters the part solid (the closed mesh, §1). The cutter is the solid of
+   revolution of its profile from the tip up to `flute_length`; above that, the shank check
+   applies. A move gouges if the swept cutter reaches a point of the part more than `tol.gouge`
+   from the part surface; the depth is the largest such distance. Two cases cover every gouge:
+   * The swept cutter crosses the part surface. Every supported cutter is convex and translates
+     along a line, so its signed distance to a triangle is convex along the move: per triangle, a
+     convex minimisation. A BVH over the triangles limits the candidates.
+   * The cutter lies wholly inside the part and crosses no triangle. One point-in-solid test of
+     the tip at the move's start (winding number over the closed mesh) finds it.
+
+   A `gouge` has location, depth and line, on walls and floors alike. This is a second,
+   independent gouge finder next to the heightmap comparison in step 4; a gouge either one finds
+   fails the program.
 4. **Comparison with the part**:
    * `part_h[q]`: the part's upper envelope at cell centre `q` (the max z of all triangles covering `q`,
      found by rasterising each triangle over the cells in its bbox). Cells outside the part get
@@ -124,11 +164,12 @@ pub trait HeightField: StockModel {
    * **Achievable surface** `ach[q]`: the best a 3-axis cutter can do. This is the morphological
      *opening* of `part_h` by each finishing tool's profile, taking the minimum over tools:
      `drop[p] = max_q (part_h[q] − profile(|q−p|))`, then `ach[q] = min_p (drop[p] + profile(|q−p|))`.
-     These are brute-force loops over neighbouring cells. This is how the oracle tells
+     These are brute-force loops over neighbouring cells, evaluated only for cells that fail the
+     leftover test against `part_h + allowance_z` alone (see the cost note in §3). This is how the oracle tells
      "the tool physically cannot reach" from "the strategy missed it" without trusting the
      strategy's warnings.
    * **Gouge**: `stock_h[q] < part_h[q] − tol.gouge`. The report gives location, depth, and the
-     line of the move that caused it (the simulator records the last move that lowered each cell).
+     line of the move that caused it (the move that produced the cell's final height, step 3).
    * **Unexpected leftover**: `stock_h[q] > max(part_h[q] + allowance_z, ach[q]) + scallop_max + tol.leftover`
      and `q` not inside a declared `ignore_region`. A declared region is still *reported* (as info),
      and the corpus tracks its area, so a strategy cannot quietly excuse itself.
@@ -136,6 +177,20 @@ pub trait HeightField: StockModel {
    coverage `%` (cells within tolerance of target), removed volume, max gouge, max leftover,
    simulator resolution and sampling error bounds, runtime (informational, excluded from golden
    comparisons).
+
+   Every finding has one of three **severities**. Safety and quality are kept apart: a program
+   fails only on a safety finding, and quality is measured, not used to withhold a file.
+
+   | Severity | Effect | Findings |
+   |---|---|---|
+   | **block** | The program fails. `job.run` returns the report and an error, and writes no file (architecture §13). | parse errors and unsupported constructs (step 1), `unsupported_axis_mode`, `preamble`, `feed_limit`, `rpm_limit`, feed move without F, unknown tool, `envelope`, `rapid_contact`, rapid clearance, `shank_contact`, `fixture_contact`, cutting with the spindle off, `ramp_angle`, `gouge` (either finder), `part_not_closed` |
+   | **warn** | The file is written. The warning stays visible until the job changes and can be acknowledged, not hidden (architecture §9.1). | `unexpected_leftover` (each region with location, area and max height), envelope checked as a span only (no `wcs_origin`), grid coarsened by the cell cap (§3) |
+   | **metric** | A number in the report; the corpus compares it with its floors (§5). | coverage, removed volume, max leftover, measured scallop, area of declared `ignore_regions`, resolution and error bounds, the blind-spot statement, runtime |
+
+   Leftover is not a safety finding on its own: material that one file leaves and the next one
+   hits is a `rapid_contact`, `shank_contact` or `gouge`, because a split job is verified as one
+   sequence (§1). A new check gets its severity when it is added; moving a finding to a weaker
+   severity is an owner decision.
 
 ## 3. Tolerances (`oracle/tolerances.json`) **[ORACLE]**
 
@@ -154,6 +209,7 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 | `tol.rapid_contact` | **0** removed cells (any contact is an error) | Rapids must never touch stock. |
 | Rapid clearance | Rapids across the part stay on or outside the clearance surface (`z ≥ safe_z` for a plane, `r ≥ safe_r` for a cylinder). Vertical G0 descents must stop ≥ **1.0 mm** above the simulated stock under the full tool footprint | "Rapid below safe Z" is an error, not a warning. A keep-down rapid policy is a later, opt-in mode (`rapid_policy = clearance(2.0 mm)`). |
 | Feed limits | exact (relative tolerance 1e-9 after unit conversion) | Hard machine limits. |
+| Ramp angle | exact, against the tool's `max_ramp_angle` | A tool data limit, like the feed limits. |
 | RPM limits | exact | Same. |
 | Envelope | exact (0 mm margin), tool tip position | Holder or stick-out envelope comes later with holder geometry. |
 | Post arc rounding | radius mismatch ≤ **0.001 mm** after rounding; IJK only, never R-format; ≤ 180° per block | Beats the strictest *documented* controller limit (NIST RS274NGC / Mach3: 0.002 mm). GRBL's limit is not documented. See [gcode.md](gcode.md) §1. |
@@ -163,10 +219,27 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 
 Rationale for "slow and simple": with a 6 mm tool at 0.05 mm, a 1 mm move touches ~3 k cells
 (≈ 30 golden-section iterations each for non-flat tools). A 10 m toolpath is therefore ~10⁹–10¹⁰
-operations, which is minutes per op single-threaded. The oracle may use `rayon` over *independent* work only
-(different moves cannot be parallelised because they conflict on cells; different *checks* and
-different *corpus cases* can). A faster path, such as exact per-cell segment minima, can be
-added later as a second implementation that must agree with the simple one.
+operations, which is minutes per op single-threaded. The oracle may use `rayon` wherever the result
+stays bit-identical:
+* The final stock may be computed in parallel across moves and cells. A per-cell `min` is exact
+  in floating point, so every order gives the same heights, and blame takes the earliest line on
+  ties (§2, step 3).
+* The order-dependent checks (§2, step 3, "Order") run against the stock before their move, for
+  example by taking moves in order and parallelising over the cells of one move, which never
+  conflict.
+* Sums (removed volume) are added in a fixed order, because floating-point addition depends on
+  order.
+* Different checks and different corpus cases are independent anyway.
+
+A faster path, such as exact per-cell segment minima, can be added later as a second
+implementation that must agree with the simple one.
+
+**Cost of the achievable surface.** By brute force the opening (§2, step 4) costs about cells ×
+footprint per tool and pass: 100 × 100 mm at 0.05 mm with a 6 mm ball is 4 M × 11 k ≈ 10¹¹
+operations. Two rules keep it usable. `ach[q]` is evaluated only for cells that fail the leftover
+test against `part_h + allowance_z` alone; every other cell passes without it. A faster opening
+algorithm must evaluate the same terms and agree bit for bit with the brute-force loops, which stay
+in the tests as the reference.
 
 ## 4. Analytic tests (known answers)
 
@@ -181,6 +254,18 @@ added later as a second implementation that must agree with the simple one.
 * **Injected faults** (the M0 exit criteria): one feed move pushed 0.5 mm into a wall must give a
   gouge at the right line; one G0 moved through stock must give a rapid-contact error at the right line;
   a missing `G21` must fail; F above the limit must fail.
+* **Metamorphic tests** (transformations with a known effect on the report): translating part,
+  stock and program together by a whole number of cells gives the same report, translated; a 90°
+  rotation about Z that maps grid onto grid gives the same counts and extremes; splitting a move
+  into two collinear moves, or reversing a feed move, leaves every cell height unchanged within
+  1e-9 mm.
+* **Mutation tests** measure how much the oracle catches. A generator perturbs passing corpus
+  programs: it moves one feed endpoint toward the part by δ, lowers a G0, deletes a retract,
+  removes the units word, raises an F. A dense reference check (the stamping simulator from §2
+  plus a sampled point-in-solid test) classifies each mutant. Every mutant whose `block` defect
+  is deeper than 2 × `tol.gouge` must be caught at the right line (detection rate 100 %, a corpus
+  floor); the detection rate between `tol.gouge` and 2 × `tol.gouge` is a reported metric. A
+  mutant that moves the cutter away from the part must not produce a new `gouge`.
 
 ## 5. Reference corpus (`corpus/`)
 

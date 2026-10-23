@@ -1,7 +1,7 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (owner questions moved to the issue
-> tracker; `local/` holds research notes only)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (oracle finding severities;
+> `max_ramp_angle` tool field; parser in the oracle's trust boundary)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -245,6 +245,8 @@ Tool { id, number: u32 (T word), name,
              | Chamfer{d, angle, tip_d} | Engraver{d, angle, tip_d},
        measured_d: Option<f64>,                          # measured cutting diameter; replaces d when set
        flute_length, shank_d, stickout, gauge_length, flutes, center_cutting: bool,
+       max_ramp_angle: Option<f64>,                      # degrees; None: 90 if center_cutting, else 0
+                                                         # (checked by the oracle, oracle.md §2)
                                                          # gauge_length: spindle nose to tip; head-side
                                                          # rotary kinematics need it
        holder: [HolderSection { z0, z1, d0, d1 }],       # collision seam, unused in v1 checks except clearance
@@ -489,7 +491,8 @@ it, are in [gcode.md](gcode.md) §1–2.
 ## 7. G-code parser (`pathcraft-gcode`, L4, depends on geom only)
 
 The parser reads arbitrary text. That covers PathCraft's own output, hand edits, and files from
-other CAM programs (for `verify`).
+other CAM programs (for `verify`). It is also the oracle's reader: a parser change can change what
+the oracle sees, so the parser is part of the oracle's trust boundary **(proposed, open: D15)**.
 
 * Lexer: words `[A-Z][+-]?number`, comments `( … )` and `; …`, optional `N` numbers, `%`
   delimiters, block delete `/`, case-insensitive. Rejects: NaN or garbage numbers, duplicate words
@@ -522,8 +525,10 @@ diagnostics catalogue and the round-trip requirement) is in [gcode.md](gcode.md)
 
 The oracle judges programs; it never generates them. It replays the emitted G-code text against
 part and stock and must pass every program before it is written out. Its design priorities, in
-order: **independent, simple, correct, then fast.** The full design (inputs, pipeline, tolerances,
-analytic tests, reference corpus) is in [oracle.md](oracle.md), which belongs to the owner.
+order: **independent, simple, correct, then fast.** Each finding is `block` (safety: the program
+fails and no file is written), `warn` (quality: the file is written, the warning stays visible) or
+`metric` (a number the corpus floors compare). The full design (inputs, pipeline, severities,
+tolerances, analytic tests, reference corpus) is in [oracle.md](oracle.md), which belongs to the owner.
 
 ---
 
@@ -584,7 +589,7 @@ thin shell: every action is a registry command, shown as that command (copyable 
 MCP). Four rules make verification visible:
 
 * **No export without a passing verification.** The export action shows the verify status and is
-  disabled while verification fails (the pipeline enforces this anyway, §13).
+  disabled while verification has a `block` finding (the pipeline enforces this anyway, §13).
 * **Warnings cannot disappear silently.** Unreachable regions and other warnings stay in the
   always-visible verify panel until the job changes. They can be acknowledged, not hidden.
 * **Units and context are always visible:** display units, the part's bounding box (§3), and the
@@ -690,7 +695,8 @@ with a location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 
 * Multi-axis input that a build cannot machine (tool axis, axis mode, rotary motion, rotary
   workholding) returns the shared code `unsupported_axis_mode` with a location, from job
   validation, `ir::validate`, the post and the oracle alike.
-* The pipeline cannot write a program that failed verification. `job.run` returns the report and
+* The pipeline cannot write a program that failed verification, that is, one with a `block`
+  finding ([oracle.md](oracle.md) §2, step 5). `job.run` returns the report and
   an error, and leaves the output file unwritten. `--unsafe-skip-verify` does not exist.
 * **No network.** The app, the CLI and the MCP server make no network calls: no telemetry, no
   update check. `deny.toml` bans HTTP and network client crates (`reqwest`, `hyper`, `ureq`, …) in

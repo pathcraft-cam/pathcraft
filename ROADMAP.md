@@ -2,7 +2,7 @@
 
 **Stage: plan (Phase 1)** · next: pre-alpha, at the end of M0 (the walking skeleton with the oracle), once its owner questions are answered
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D22 answered; only D15 still open)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (oracle staged across M0, M1, M3 and M5; estimates updated)
 
 PathCraft turns parts (STL, STEP, DXF/SVG) into G-code that an independent simulator has verified
 against part and stock; a program that fails verification is never written out. v1.0 machines in
@@ -20,7 +20,7 @@ against part and stock; a program that fails verification is never written out. 
 | Number | Value | Kind |
 |---|---|---|
 | Code | none yet | measured |
-| Remaining to **v1.0** (M0–M5, 3-axis) | **~752 agent-hours** (±50 %) | estimated; sum of the milestone estimates in [roadmap.md](docs/roadmap.md) |
+| Remaining to **v1.0** (M0–M5, 3-axis) | **~762 agent-hours** (±50 %) | estimated; sum of the milestone estimates in [roadmap.md](docs/roadmap.md) |
 | Remaining to **4th axis** (M6–M7) | **~290 agent-hours** (±100 %) | estimated |
 | Owner questions blocking **M0** | **1** (D15) | counted from the M0 "Blocked by" line |
 
@@ -31,12 +31,12 @@ M0 lands; they are measured by the oracle, never estimated.
 
 | Milestone | Scope | Estimate | Blocked by |
 |---|---|---|---|
-| M0 | Walking skeleton: facing, GRBL post, G-code parser, heightmap oracle, CLI, MCP | ≈ 82 h | D15 |
-| M1 | 2.5D core: profile, pocket, zigzag, drilling, entries, ordering, DXF/SVG, LinuxCNC and Smoothieware posts | ≈ 140 h | — |
+| M0 | Walking skeleton: facing, GRBL post, G-code parser, heightmap oracle, CLI, MCP | ≈ 78 h | D15 |
+| M1 | 2.5D core: profile, pocket, zigzag, drilling, entries, ordering, DXF/SVG, LinuxCNC and Smoothieware posts | ≈ 146 h | — |
 | M2 | Desktop UI v1 | ≈ 120 h | — |
-| M3 | 3D finishing and roughing, STEP and 3MF import | ≈ 160 h | — |
+| M3 | 3D finishing and roughing, STEP and 3MF import | ≈ 166 h | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | ≈ 150 h | — |
-| M5 | v1.0 release: all v1 controllers, machine library, engraving, installers | ≈ 100 h | — |
+| M5 | v1.0 release: all v1 controllers, machine library, engraving, installers | ≈ 102 h | — |
 | M6 | Indexed 4th axis (3+1) | ≈ 130 h | — |
 | M7 | Wrapped and simultaneous 4th axis | ≈ 160 h | — |
 

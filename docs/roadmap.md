@@ -1,7 +1,7 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (PR template item without a "sources
-> consulted" field)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (oracle split into stages: M0.7
+> smaller, oracle scope added to M1, M3 and M5; path blending in "Open")
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -53,7 +53,7 @@ v1.0 (M0–M5) machines in 3 axes. From M0 on, every format and interface has it
 shape ([architecture §12](architecture.md#12-multi-axis-design)). The 4th axis follows in M6 and
 M7, then 5-axis.
 
-## M0 — Walking skeleton + oracle (≈ 82 h)
+## M0 — Walking skeleton + oracle (≈ 78 h)
 
 Blocked by: D15
 
@@ -71,7 +71,7 @@ multi-axis-ready formats (pose IR, tool-axis policy, kinematic chains, joint-spa
 | M0.4 | facing strategy + simple linking (retract to safe Z) | 6 |
 | M0.5 | GRBL post + fmt_fixed + preamble | 4 |
 | M0.6 | gcode lexer, parser, modal interpreter | 8 |
-| M0.7 | oracle: heightmap, sweep, exact part check, static checks, comparison, achievable surface, report | 20 |
+| M0.7 | oracle, flat cutters only: static checks, strict dialect reading, closed-mesh check, heightmap with the closed-form sweep, rapid, shank and ramp-angle checks, exact part check, comparison against part + allowance, severities, report, metamorphic and mutation tests (achievable surface: M1; other cutters: M3, M5) | 16 |
 | M0.8 | engine registry, commands, Host, diagnostics | 6 |
 | M0.9 | `apps/pathcraft-cli` + PNG render (`png` crate, hillshade), last-resort panic guard | 4 |
 | M0.10 | `crates/mcp`: stdio MCP server, run as `pathcraft-cli mcp` | 4 |
@@ -88,8 +88,9 @@ Exit criteria:
 - [ ] All L0–L5 + oracle crates build for wasm32-unknown-unknown.
 - [ ] Multi-axis readiness: a job with `tool_axis: Indexed`, a setup with rotary workholding, and G-code with an `A` word on a machine without an A axis each return `unsupported_axis_mode` at the right location (JSON pointer or line). Each is a test.
 - [ ] `kin::fk` and `oracle::fk` each match 10 hand-computed poses (4th axis along X; AC trunnion) within 1e-9 mm and 1e-9 rad.
+- [ ] Oracle self-tests ([oracle.md](oracle.md) §4): the metamorphic tests pass, and the mutation detection rate is 100 % for `block` defects deeper than 2 × `tol.gouge` on the 5 corpus parts.
 
-## M1 — 2.5D core (≈ 140 h)
+## M1 — 2.5D core (≈ 146 h)
 
 Blocked by: —
 
@@ -97,6 +98,8 @@ Scope: profile (inside/outside, climb/conventional, tabs), offset pocketing with
 clearing, drilling (G81/G82/G83 + expansion where unsupported), ramp/helix/plunge entry, lead-in
 and lead-out arcs, ordering (nearest-neighbour + 2-opt), DXF and SVG import, arcs in output,
 LinuxCNC and Smoothieware posts, corner-rest warnings (unreachable regions), corpus grows to 15 parts.
+Oracle (owner approval, lands before the generators it judges): arcs and helices in the simulator,
+fixtures (`KeepOut`), the achievable surface and coverage against it.
 
 Exit criteria:
 - [ ] Corpus (15 parts) × applicable ops: 0 gouge, rapid, limit or envelope errors.
@@ -125,13 +128,14 @@ Exit criteria:
 - [ ] 1 M-segment toolpath preview at ≥ 30 fps on the CI reference GPU (software renderer: ≥ 10 fps).
 - [ ] Undo/redo round-trips for all M1 ops (property test: random edit sequences, then undo all, returns the original job byte-for-byte).
 
-## M3 — 3D finishing and roughing (≈ 160 h)
+## M3 — 3D finishing and roughing (≈ 166 h)
 
 Blocked by: —
 
 Scope: STEP import (pinned `truck-stepio` with the validation wrapper, architecture §3) and 3MF import, ball and bull-nose cutters, drop-cutter
 raster/parallel finishing, waterline, Z-level roughing with allowance, hemisphere and freeform corpus
-parts.
+parts. Oracle (owner approval): golden-section sweep and exact part check for ball and bull-nose
+cutters.
 
 Exit criteria:
 - [ ] Hemisphere R25, ball R3, stepover 1.0 mm: measured scallop within the [oracle.md](oracle.md) §3 analytic band; coverage ≥ 99 % within scallop_max + tol.
@@ -161,14 +165,15 @@ Exit criteria:
 - [ ] Rest machining after a 6 mm rough with a 2 mm tool: coverage ≥ 99.5 % and removed volume = the analytic remaining volume ±2 %.
 - [ ] Cycle-time estimate within ±10 % of the times measured on two real machines (owner-provided logs).
 
-## M5 — v1.0 release (≈ 100 h)
+## M5 — v1.0 release (≈ 102 h)
 
 Blocked by: —
 
 Scope: the committed v1 controllers (GRBL 1.1, Smoothieware, LinuxCNC) with goldens, plus each
 conditional one (grblHAL, Mach3/4, FluidNC) that the owner signs off; machine library (≥ 8 popular desktop
 machines); engraving (single-line font from the `PATHCRAFT_FONTS_DIR` build input, V-carve basic); PCB stock workflow (PCB blank material, isolation and engraving from SVG or DXF; Gerber import follows in v1.x); docs site;
-installers for Windows, macOS and Linux; MCP tool docs and an agent tutorial.
+installers for Windows, macOS and Linux; MCP tool docs and an agent tutorial. Oracle (owner
+approval): V-bit, chamfer and engraver sweep on the 0.01 mm tiles ([oracle.md](oracle.md) §3).
 
 Exit criteria:
 - [ ] Every corpus part × every applicable op × every v1 dialect: 0 errors; the floors in `corpus/` are all at or above M4 values.
@@ -233,6 +238,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
   ([gcode.md](gcode.md) §1) says 1 dp (mm) and 2 dp (inch). Settle before M0.5.
 - Final retract: the postamble (architecture §6) retracts in the WCS, the safe common subset
   ([gcode.md](gcode.md) §1) uses `G53 G0 Z` where the controller documents G53. Settle before M0.5.
+- Path blending: LinuxCNC and Mach blend corners by their configuration (G64), so the cut path
+  can deviate from the programmed path the oracle checks. Decide whether the preamble sets
+  exact-path mode (G61) where documented, or whether a stated blend tolerance enters the check
+  tolerances. Until then the oracle treats G61/G64 as a `block` finding ([oracle.md](oracle.md) §2).
+  Settle before the LinuxCNC post (M1).
 - Patent freedom-to-operate review before adaptive Stage B (owner commissions it; spending).
 - Owner review of [oracle.md](oracle.md), including the multi-axis changes.
 
