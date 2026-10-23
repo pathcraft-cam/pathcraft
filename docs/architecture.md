@@ -1,7 +1,7 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D15: the parser is owned like
-> the oracle; before that: finding severities, `max_ramp_angle`)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (M0.1: `xtask layers` details;
+> D15: the parser is owned like the oracle)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -99,12 +99,17 @@ Notes on how this refines the proposed layers:
 ### `cargo xtask layers`
 
 * Reads `cargo metadata`. Each workspace crate declares
-  `[package.metadata.pathcraft] layer = N` (and `allow = [...]` for the oracle and gcode).
+  `[package.metadata.pathcraft] layer = N` (and `allow = [...]` for the oracle and gcode). The
+  oracle is `layer = 4.5`; dev tools such as xtask declare `layer = "dev"` and are exempt.
 * Fails if any normal or build dependency points to a crate of equal or higher layer, or
   outside an allow-list.
 * Also fails if an L0–L5 or oracle crate depends on a crate on the "native-only" list (`tokio`,
   `wgpu`, `rfd`, `serialport`, …). See §11. Nothing below L6 depends on egui, eframe, winit or rfd.
 * `crates/` holds L0–L6; `apps/` holds the L7 binaries.
+* The method deny-list is the crate's `deny_calls = [...]` metadata; the grep flags `.name(` and
+  `::name(` outside line comments.
+* Every crate's licence field is `MIT OR Apache-2.0`, and each crate root carries the lint header
+  of §13.
 
 ### Workspace layout
 

@@ -1,0 +1,98 @@
+# CI split while the repository is private (docs/roadmap.md): pull requests run Linux x86_64,
+# Windows x86_64 and wasm; every push to main and a nightly run cover Tier 1 and Tier 2.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  # Every gate of `cargo xtask ci` except cargo deny, which runs in its own job.
+  gates:
+    name: gates (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Tier 1. The full list runs on main and nightly; pull requests take the first two.
+        os: ${{ github.event_name == 'pull_request'
+          && fromJSON('["ubuntu-24.04", "windows-2025"]')
+          || fromJSON('["ubuntu-24.04", "windows-2025", "ubuntu-24.04-arm", "macos-15"]') }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      # The runner's rustup installs the toolchain, components and targets from
+      # rust-toolchain.toml on first use.
+      - run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo xtask ci --no-deny
+
+  # Tier 2: built and smoke-tested; main and nightly only.
+  tier2:
+    if: github.event_name != 'pull_request'
+    name: tier 2 (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --locked
+
+  wasm:
+    name: wasm
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo xtask wasm-check
+
+  deny:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+          arguments: --locked
+
+  # Developer Certificate of Origin: every new commit carries a Signed-off-by line (CONTRIBUTING.md).
+  dco:
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: check sign-offs
+        shell: bash
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          # A new branch pushes with an all-zero "before"; nothing to compare against then.
+          if [ -z "$BASE" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ]; then
+            echo "no base commit; skipping"; exit 0
+          fi
+          missing=0
+          for c in $(git rev-list --no-merges "$BASE..$HEAD"); do
+            if ! git log -1 --format=%B "$c" | grep -q '^Signed-off-by: '; then
+              echo "::error::commit $c has no Signed-off-by line: $(git log -1 --format=%s "$c")"
+              missing=1
+            fi
+          done
+          exit $missing

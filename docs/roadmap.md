@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D15 answered; M0 unblocked)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (M0.1 landed; D15 answered, M0 unblocked)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -217,8 +217,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 - Write the M0 exit criteria as tests (`#[ignore]` until they pass), so milestone status comes from
   test results.
-- PR template: the clean-room statement from CONTRIBUTING.md as a checkbox, and a DCO check in
-  CI.
+- PR template: the clean-room statement from CONTRIBUTING.md as a checkbox.
+- Arm runners (`ubuntu-24.04-arm`, `windows-11-arm`) in the main and nightly CI matrix may not be
+  available to a private repository on the free plan; check the first run on `main` and adjust
+  the matrix or the Tier 1/Tier 2 promise (owner decision).
 - Making the repository public (owner decision; after the D1 trademark check): ends the CI split
   and makes the `CODEOWNERS` review and branch protection on `main` enforced (D15).
 - GRBL 1.1 sign-off path: the owner has no GRBL hardware yet and GRBL has no official simulator.

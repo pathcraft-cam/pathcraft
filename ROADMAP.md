@@ -2,7 +2,7 @@
 
 **Stage: plan (Phase 1)** · next: pre-alpha, at the end of M0 (the walking skeleton with the oracle), now unblocked
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D15 answered; M0 unblocked)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (M0.1: workspace skeleton; D15 answered, M0 unblocked)
 
 PathCraft turns parts (STL, STEP, DXF/SVG) into G-code that an independent simulator has verified
 against part and stock; a program that fails verification is never written out. v1.0 machines in
@@ -19,7 +19,7 @@ against part and stock; a program that fails verification is never written out. 
 
 | Number | Value | Kind |
 |---|---|---|
-| Code | none yet | measured |
+| Code | workspace skeleton: empty crates, xtask gates, CI (M0.1) | measured |
 | Remaining to **v1.0** (M0–M5, 3-axis) | **~762 agent-hours** (±50 %) | estimated; sum of the milestone estimates in [roadmap.md](docs/roadmap.md) |
 | Remaining to **4th axis** (M6–M7) | **~290 agent-hours** (±100 %) | estimated |
 | Owner questions blocking **M0** | **0** | counted from the M0 "Blocked by" line |

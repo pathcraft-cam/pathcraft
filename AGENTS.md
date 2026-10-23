@@ -16,11 +16,11 @@ set that applies here.
 The name is written **PathCraft** in user-facing text (UI, window titles, installers, docs prose)
 and **pathcraft** for machine names (crates, binaries, file names, schema ids, paths).
 
-> **Status: Phase 1, plan only.** There is no Cargo workspace yet. The crates, `cargo xtask`
-> commands, `cargo deny` config, `ATTRIBUTION.md`, `CODEOWNERS` and `oracle/tolerances.json`
-> named below are **planned**. Work package **M0.1** in [docs/roadmap.md](docs/roadmap.md)
-> creates them. Until it lands, run only the checklist items whose tools exist, and say in your
-> commit message which ones you skipped.
+> **Status: Phase 1, M0 under way.** The Cargo workspace exists with empty crates; `cargo xtask`
+> has `ci`, `layers`, `wasm-check` and `assets`. The `oracle/` crate, `oracle/tolerances.json`
+> and the `golden`, `verify-corpus` and `floors` commands are **planned**; they land with their
+> work packages in [docs/roadmap.md](docs/roadmap.md). `cargo xtask ci` names the gates it
+> cannot run yet; say in your commit message which ones you skipped.
 
 ## Golden rules
 

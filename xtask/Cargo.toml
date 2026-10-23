@@ -1,0 +1,14 @@
+[package]
+name = "xtask"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Dev tool: exempt from the layer rules (architecture §2).
+[package.metadata.pathcraft]
+layer = "dev"
+
+[dependencies]
+serde_json.workspace = true

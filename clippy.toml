@@ -1,0 +1,53 @@
+# Workspace clippy configuration (AGENTS.md rule 3; architecture §10 and §13).
+
+# The panic lints (`#![deny]` in every crate) apply to non-test code only.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+
+# Determinism (architecture §10): transcendentals go through `libm`, wrapped in `geom::m`, because
+# platform libm results differ in the last ulp; `sqrt` is IEEE-exact and stays allowed. `mul_add`
+# is banned outside `geom::m`. No wall-clock time in L0–L5 (`Host::now()` instead, §11).
+disallowed-methods = [
+    { path = "f64::sin", reason = "use geom::m (libm) for deterministic output" },
+    { path = "f64::cos", reason = "use geom::m (libm) for deterministic output" },
+    { path = "f64::tan", reason = "use geom::m (libm) for deterministic output" },
+    { path = "f64::sin_cos", reason = "use geom::m (libm) for deterministic output" },
+    { path = "f64::asin", reason = "use geom::m (libm) for deterministic output" },
+    { path = "f64::acos", reason = "use geom::m (libm) for deterministic output" },
+    { path = "f64::atan", reason = "use geom::m (libm) for deterministic output" },
+    { path = "f64::atan2", reason = "use geom::m (libm) for deterministic output" },
+    { path = "f64::sinh", reason = "use geom::m (libm) for deterministic output" },
+    { path = "f64::cosh", reason = "use geom::m (libm) for deterministic output" },
+    { path = "f64::tanh", reason = "use geom::m (libm) for deterministic output" },
+    { path = "f64::asinh", reason = "use geom::m (libm) for deterministic output" },
+    { path = "f64::acosh", reason = "use geom::m (libm) for deterministic output" },
+    { path = "f64::atanh", reason = "use geom::m (libm) for deterministic output" },
+    { path = "f64::exp", reason = "use geom::m (libm) for deterministic output" },
+    { path = "f64::exp2", reason = "use geom::m (libm) for deterministic output" },
+    { path = "f64::exp_m1", reason = "use geom::m (libm) for deterministic output" },
+    { path = "f64::ln", reason = "use geom::m (libm) for deterministic output" },
+    { path = "f64::ln_1p", reason = "use geom::m (libm) for deterministic output" },
+    { path = "f64::log", reason = "use geom::m (libm) for deterministic output" },
+    { path = "f64::log2", reason = "use geom::m (libm) for deterministic output" },
+    { path = "f64::log10", reason = "use geom::m (libm) for deterministic output" },
+    { path = "f64::powf", reason = "use geom::m (libm) for deterministic output" },
+    { path = "f64::powi", reason = "use geom::m (libm) for deterministic output" },
+    { path = "f64::cbrt", reason = "use geom::m (libm) for deterministic output" },
+    { path = "f64::hypot", reason = "use geom::m (libm) for deterministic output" },
+    { path = "f64::mul_add", reason = "fused multiply-add is allowed only in geom::m" },
+    { path = "f32::sin", reason = "use geom::m (libm) for deterministic output" },
+    { path = "f32::cos", reason = "use geom::m (libm) for deterministic output" },
+    { path = "f32::atan2", reason = "use geom::m (libm) for deterministic output" },
+    { path = "f32::mul_add", reason = "fused multiply-add is allowed only in geom::m" },
+    { path = "std::time::Instant::now", reason = "no wall-clock time in output paths; use Host::now()" },
+    { path = "std::time::SystemTime::now", reason = "no wall-clock time in output paths; use Host::now()" },
+]
+
+# No hash-map iteration in anything that influences output (architecture §10). Where only lookup
+# is used, allow it locally with `#[allow(clippy::disallowed_types)]` and a comment.
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "iteration order is not deterministic; use BTreeMap or IndexMap" },
+    { path = "std::collections::HashSet", reason = "iteration order is not deterministic; use BTreeSet or IndexSet" },
+]
