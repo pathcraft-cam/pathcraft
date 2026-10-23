@@ -1,6 +1,6 @@
 # pathcraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D2 answered; removed from M0)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D9 answered; removed from M0)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -47,7 +47,7 @@ M7 (proposed, open: D22).
 
 ## M0 — Walking skeleton + oracle (≈ 76 h)
 
-Blocked by: D6, D9, D10, D11, D13, D14, D15, D16, D17, D18, D19
+Blocked by: D6, D10, D11, D13, D14, D15, D16, D17, D18, D19
 
 Scope: cargo workspace, xtask (`ci`, `layers`, `wasm-check`, `golden`, `verify-corpus`, `floors`, `assets`), clippy and deny
 config, CI; command registry and JSON job file; STL import; flat end mill; **facing** operation;
