@@ -1,6 +1,6 @@
 # pathcraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D20 answered; M3 unblocked)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D21: M4 builds adaptive Stage A only)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -142,9 +142,16 @@ Exit criteria:
 
 ## M4 — Adaptive clearing and rest machining (≈ 150 h)
 
-Blocked by: D21
+Blocked by: —
 
-Scope: engagement-controlled clearing, Stage A (engagement limiting) (proposed, open: D21); Stage B only after a freedom-to-operate review. 2.5D first, then on Z-level layers, 2D and 3D rest
+Scope: engagement-controlled clearing, **Stage A** only: offset pocketing with engagement limiting
+(corner loops, local trochoids, feed modulation), implemented solely from the academic sources
+Choy & Chan 2003, Bae et al. 2003, Pateloup et al. 2004 and Ibaraki et al. 2010, each named in the
+module's `//! Source:` note. **Stage B** (true constant-engagement clearing) is not built until
+the owner has commissioned a patent freedom-to-operate review: commercial constant-engagement
+methods are patented (for example US 8,295,972, priority 2008), and neither licence protects
+users (Apache-2.0's patent grant covers only contributors' own patents, MIT has none). Stage A
+brings most of the tool-life benefit on desktop machines. 2.5D first, then on Z-level layers, 2D and 3D rest
 machining from the simulated stock, cycle-time estimator with acceleration limits.
 
 Exit criteria:
@@ -225,7 +232,7 @@ Items that belong to no work package yet. Remove an item when a package takes it
   ([gcode.md](gcode.md) §1) says 1 dp (mm) and 2 dp (inch). Settle before M0.5.
 - Final retract: the postamble (architecture §6) retracts in the WCS, the safe common subset
   ([gcode.md](gcode.md) §1) uses `G53 G0 Z` where the controller documents G53. Settle before M0.5.
-- Patent freedom-to-operate review before adaptive Stage B (D21).
+- Patent freedom-to-operate review before adaptive Stage B (owner commissions it; spending).
 - Owner review of [oracle.md](oracle.md), including the multi-axis changes.
 
 ## Later (not scheduled)
