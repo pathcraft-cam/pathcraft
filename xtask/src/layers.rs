@@ -3,7 +3,8 @@
 //! Every workspace crate declares `[package.metadata.pathcraft] layer = N` (`"dev"` for tools such
 //! as xtask, which the rules exempt). The check fails when
 //! - a normal or build dependency points to a workspace crate of equal or higher layer, to a dev
-//!   tool, or outside the crate's `allow` list;
+//!   tool, or outside the crate's `allow` list (crates named in `allow` may share its layer,
+//!   as geom does for the other L0 crates);
 //! - a crate under `crates/` is not in L0–L6, or a crate under `apps/` is not L7;
 //! - an L0–L5 crate (or one with an `allow` list, such as the oracle) reaches a native-only crate
 //!   through normal or build dependencies (architecture §11);
@@ -226,10 +227,11 @@ pub fn check_graph(meta: &Value, workspace_root: &Path) -> Result<Vec<String>, S
                 ));
                 continue;
             }
+            let listed = c.allow.as_ref().is_some_and(|a| a.contains(dep));
             match &d.layer {
-                Some(Layer::Num(n)) if n < own => {}
+                Some(Layer::Num(n)) if *n < *own || (*n == *own && listed) => {}
                 other => errs.push(format!(
-                    "{} ({}) depends on {dep} ({}); a crate may depend only on lower layers",
+                    "{} ({}) depends on {dep} ({}); a crate may depend only on lower layers, or on its own layer through `allow`",
                     c.name,
                     layer_str(&c.layer),
                     layer_str(other)
@@ -479,8 +481,8 @@ mod tests {
                 ("pathcraft-geom", json!(0), None, vec![], "crates/geom"),
                 (
                     "pathcraft-mesh",
-                    json!(0.5),
-                    None,
+                    json!(0),
+                    Some(vec!["pathcraft-geom"]),
                     vec!["pathcraft-geom"],
                     "crates/mesh",
                 ),
@@ -552,6 +554,28 @@ mod tests {
             &[],
         );
         assert_eq!(errors(&m).len(), 1);
+    }
+
+    #[test]
+    fn same_layer_needs_the_allow_list() {
+        let geom = ("pathcraft-geom", json!(0), None, vec![], "crates/geom");
+        let tool = |allow| {
+            (
+                "pathcraft-tool",
+                json!(0),
+                allow,
+                vec!["pathcraft-geom"],
+                "crates/tool",
+            )
+        };
+        assert_eq!(
+            errors(&meta(
+                &[geom.clone(), tool(Some(vec!["pathcraft-geom"]))],
+                &[]
+            )),
+            Vec::<String>::new()
+        );
+        assert_eq!(errors(&meta(&[geom, tool(None)], &[])).len(), 1);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (M0.1: `xtask layers` details;
-> D15: the parser is owned like the oracle)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (M0.2: same-layer dependencies
+> through `allow`; M0.1: `xtask layers` details)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -102,7 +102,8 @@ Notes on how this refines the proposed layers:
   `[package.metadata.pathcraft] layer = N` (and `allow = [...]` for the oracle and gcode). The
   oracle is `layer = 4.5`; dev tools such as xtask declare `layer = "dev"` and are exempt.
 * Fails if any normal or build dependency points to a crate of equal or higher layer, or
-  outside an allow-list.
+  outside an allow-list. A crate named in the `allow` list may share the layer: the other L0
+  crates list `pathcraft-geom`, their base.
 * Also fails if an L0–L5 or oracle crate depends on a crate on the "native-only" list (`tokio`,
   `wgpu`, `rfd`, `serialport`, …). See §11. Nothing below L6 depends on egui, eframe, winit or rfd.
 * `crates/` holds L0–L6; `apps/` holds the L7 binaries.
@@ -257,6 +258,11 @@ Tool { id, number: u32 (T word), name,
        holder: [HolderSection { z0, z1, d0, d1 }],       # collision seam, unused in v1 checks except clearance
        presets: [FeedPreset { material, rpm, cut, plunge, step_down, step_over }] }
 ```
+
+`pathcraft-tool` holds the physical data (`Tool` without `id` and `presets`). The job model's
+tool-library entry adds those two, because a preset names a job `material` and L0 cannot depend
+on L1. v1 implements the `Flat` cutter; the other shapes come with the strategies and oracle
+checks that use them (M3, M5).
 
 `Cutter::profile(r) -> Option<z>` gives the height of the cutter's lower envelope above the tip at
 radial distance `r`. Every strategy and the simulator reason with this one function (the oracle

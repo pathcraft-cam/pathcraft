@@ -61,6 +61,9 @@ version = "0.0.0"
 [[package]]
 name = "pathcraft-mesh"
 version = "0.0.0"
+dependencies = [
+ "pathcraft-geom",
+]
 
 [[package]]
 name = "pathcraft-post"
@@ -73,6 +76,9 @@ version = "0.0.0"
 [[package]]
 name = "pathcraft-tool"
 version = "0.0.0"
+dependencies = [
+ "pathcraft-geom",
+]
 
 [[package]]
 name = "pathcraft-ui-egui"

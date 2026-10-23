@@ -9,3 +9,9 @@
     clippy::unimplemented,
     clippy::indexing_slicing
 )]
+
+mod mesh;
+pub mod stl;
+
+pub use mesh::Mesh;
+pub use mesh::MeshError;
