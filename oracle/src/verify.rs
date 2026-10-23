@@ -1,0 +1,1200 @@
+//! The verification pipeline (docs/oracle.md §2): strict reading, forward kinematics, static
+//! checks, simulation with the order-dependent checks, the exact part check, the comparison with
+//! the part, and the report.
+
+use crate::exact::ExactPart;
+use crate::fk;
+use crate::fk::PoseSegment;
+use crate::heightmap::Heightmap;
+use crate::heightmap::StockModel;
+use crate::heightmap::part_heights;
+use crate::input::Clearance;
+use crate::input::ProgramFile;
+use crate::input::RapidPolicy;
+use crate::input::StockShape;
+use crate::input::VerifyInput;
+use crate::profile::ToolModel;
+use crate::report::BLIND_SPOT;
+use crate::report::Collector;
+use crate::report::FileReport;
+use crate::report::Finding;
+use crate::report::Metrics;
+use crate::report::Report;
+use crate::report::Severity;
+use crate::report::code;
+use crate::solid::first_open_edge;
+use crate::tolerances::Tolerances;
+use pathcraft_gcode as gcode;
+use pathcraft_gcode::EventKind;
+use pathcraft_gcode::FeedMode;
+use pathcraft_gcode::Joints;
+use pathcraft_gcode::Mode;
+use pathcraft_gcode::SpindleDir;
+use pathcraft_geom::m;
+use std::collections::BTreeMap;
+
+/// Largest part mesh the oracle accepts (triangles).
+pub const MAX_TRIANGLES: usize = 50_000_000;
+
+/// Parser warnings whose meaning depends on controller configuration: `block` findings
+/// (oracle.md §2 step 1). `W-LIMIT` joins them because the warnings it hides could be any of
+/// these.
+const BLOCKING_WARNINGS: &[&str] = &[
+    gcode::code::W_G28,
+    gcode::code::W_BLOCKDEL,
+    gcode::code::W_NOUNITS,
+    gcode::code::W_NOARCMODE,
+    gcode::code::W_PATHCTL,
+    gcode::code::W_LIMIT,
+];
+
+/// Verifies one program.
+pub fn verify(gcode_text: &[u8], input: &VerifyInput) -> Report {
+    verify_sequence(
+        &[ProgramFile {
+            name: "program".to_owned(),
+            text: gcode_text.to_vec(),
+            tool: None,
+        }],
+        input,
+    )
+}
+
+/// Verifies the files of a split job in order on one stock model (oracle.md §1).
+pub fn verify_sequence(files: &[ProgramFile], input: &VerifyInput) -> Report {
+    verify_sequence_with_stock(files, input).0
+}
+
+/// [`verify_sequence`], also returning the final stock model (for simulation playback and
+/// analytic tests); `None` when the stock could not be modelled.
+pub fn verify_sequence_with_stock(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+) -> (Report, Option<Heightmap>) {
+    let mut col = Collector::default();
+    let tol = match Tolerances::owner() {
+        Ok(t) => t,
+        Err(e) => {
+            col.push(Finding::new(code::INVALID_INPUT, Severity::Block, e));
+            return (finish(col, Vec::new(), empty_metrics(0.0)), None);
+        }
+    };
+    let mut run = Run::new(input, &tol, &mut col);
+    let mut file_reports = Vec::new();
+    for (fi, file) in files.iter().enumerate() {
+        let (removed, moves) = run.file(fi, file, &mut col);
+        file_reports.push((file.name.clone(), removed, moves));
+    }
+    run.envelope_spans(&mut col);
+    let metrics = run.compare(&mut col);
+    (finish(col, file_reports, metrics), run.hm)
+}
+
+fn finish(col: Collector, per_file: Vec<(String, f64, u64)>, metrics: Metrics) -> Report {
+    let files: Vec<FileReport> = per_file
+        .into_iter()
+        .enumerate()
+        .map(|(i, (name, removed, moves))| FileReport {
+            name,
+            pass: !col.file_blocked(i),
+            counts: col.file_counts(i),
+            removed_volume_mm3: removed,
+            moves,
+        })
+        .collect();
+    let (pass, findings, counts) = col.finish();
+    Report {
+        pass,
+        findings,
+        counts,
+        files,
+        metrics,
+        blind_spot: BLIND_SPOT,
+    }
+}
+
+fn empty_metrics(cell: f64) -> Metrics {
+    Metrics {
+        coverage_pct: 0.0,
+        removed_volume_mm3: 0.0,
+        max_gouge_mm: 0.0,
+        max_leftover_mm: 0.0,
+        cell_mm: cell,
+        cell_coarsened: false,
+        grid_cells: 0,
+        sweep_error_mm: 0.0,
+        fk_subdivision_mm: 0.0,
+        tol_gouge_mm: 0.0,
+        tol_leftover_mm: 0.0,
+        tessellation_tol_mm: None,
+        ignored_leftover_area_mm2: 0.0,
+        achievable_surface: false,
+        part_closed: false,
+        runtime_ms: None,
+    }
+}
+
+fn fin(x: f64) -> bool {
+    x.is_finite()
+}
+
+/// State shared by the files of one sequence.
+struct Run<'a> {
+    input: &'a VerifyInput,
+    tol: &'a Tolerances,
+    tools: BTreeMap<u32, ToolModel>,
+    hm: Option<Heightmap>,
+    exact: Option<ExactPart>,
+    part_closed: bool,
+    /// (file, line, column) of every feed move, by blame tag − 1.
+    moves: Vec<(usize, usize, usize)>,
+    /// Joint value span per axis letter (span envelope check without `wcs_origin`).
+    spans: BTreeMap<char, (f64, f64, usize, usize, usize)>,
+    /// XY box of stock ∪ part: rapids over it must stay on the clearance surface.
+    work: (f64, f64, f64, f64),
+    /// Axes moved without limits (reported once each).
+    missing_axes: std::collections::BTreeSet<char>,
+    inputs_ok: bool,
+    clearance_z: Option<f64>,
+}
+
+impl<'a> Run<'a> {
+    fn new(input: &'a VerifyInput, tol: &'a Tolerances, col: &mut Collector) -> Run<'a> {
+        let bad = |col: &mut Collector, m: String| {
+            col.push(Finding::new(code::INVALID_INPUT, Severity::Block, m));
+        };
+        let mut ok = true;
+        let l = &input.limits;
+        if !(fin(l.max_cut_feed) && l.max_cut_feed > 0.0) {
+            bad(
+                col,
+                format!("max_cut_feed {} must be finite and above 0", l.max_cut_feed),
+            );
+            ok = false;
+        }
+        if !(fin(l.rpm_min) && fin(l.rpm_max) && 0.0 <= l.rpm_min && l.rpm_min <= l.rpm_max) {
+            bad(
+                col,
+                format!(
+                    "spindle range {} to {} rpm is invalid",
+                    l.rpm_min, l.rpm_max
+                ),
+            );
+            ok = false;
+        }
+        for a in &l.axes {
+            let lim_ok = a.min.is_none_or(fin) && a.max.is_none_or(fin);
+            let order_ok = match (a.min, a.max) {
+                (Some(lo), Some(hi)) => lo <= hi,
+                _ => true,
+            };
+            if !(lim_ok && order_ok && fin(a.max_feed) && a.max_feed > 0.0) {
+                bad(col, format!("axis {} limits are invalid", a.name));
+                ok = false;
+            }
+        }
+        if l.wcs_origin.is_some_and(|o| !o.is_finite()) {
+            bad(col, "wcs_origin is not finite".to_owned());
+            ok = false;
+        }
+        let e = &input.expect;
+        for (name, v) in [
+            ("allowance_xy", e.allowance_xy),
+            ("allowance_z", e.allowance_z),
+            ("scallop_max", e.scallop_max),
+        ] {
+            if !(fin(v) && (0.0..1e4).contains(&v)) {
+                bad(
+                    col,
+                    format!("{name} {v} must be finite, 0 or more and below 1e4 mm"),
+                );
+                ok = false;
+            }
+        }
+        let clearance_z = match e.clearance {
+            Clearance::Plane { z } if fin(z) => Some(z),
+            Clearance::Plane { z } => {
+                bad(col, format!("clearance plane z {z} is not finite"));
+                ok = false;
+                None
+            }
+            Clearance::Cylinder { .. } => {
+                col.push(Finding::new(
+                    code::UNSUPPORTED_AXIS_MODE,
+                    Severity::Block,
+                    "a cylindrical clearance surface needs rotary work (roadmap M6)",
+                ));
+                None
+            }
+        };
+        if let RapidPolicy::KeepDown { clearance } = e.rapid_policy {
+            col.push(
+                Finding::new(
+                    code::UNSUPPORTED,
+                    Severity::Block,
+                    "keep-down rapids are a later, opt-in mode; this oracle checks retract rapids only",
+                )
+                .value(clearance),
+            );
+        }
+        for r in &e.ignore_regions {
+            if ![r.min_x, r.min_y, r.max_x, r.max_y].iter().all(|v| fin(*v)) {
+                bad(col, "an ignore region is not finite".to_owned());
+                ok = false;
+            }
+        }
+        if !input.start.is_finite() {
+            bad(col, "start position is not finite".to_owned());
+            ok = false;
+        }
+        let mut tools = BTreeMap::new();
+        for (&n, t) in &input.tools {
+            if t.number != n {
+                bad(col, format!("tool listed as T{n} has number {}", t.number));
+                ok = false;
+                continue;
+            }
+            match ToolModel::from_tool(t) {
+                Ok(tm) => {
+                    tools.insert(n, tm);
+                }
+                Err(m) => {
+                    bad(col, format!("tool T{n}: {m}"));
+                    ok = false;
+                }
+            }
+        }
+        // Part: size cap and the closed-mesh check.
+        let mut part_closed = false;
+        let mut exact = None;
+        if input.part.triangle_count() > MAX_TRIANGLES {
+            bad(
+                col,
+                format!("the part has more than {MAX_TRIANGLES} triangles"),
+            );
+            ok = false;
+        } else {
+            match first_open_edge(&input.part) {
+                Some(e) => {
+                    let mid = (e.a + e.b) * 0.5;
+                    col.push(
+                        Finding::new(
+                            code::PART_NOT_CLOSED,
+                            Severity::Block,
+                            format!(
+                                "the part mesh is not closed: edge {} to {} of triangle {} is used by {} triangle(s), not 2",
+                                e.a, e.b, e.triangle, e.uses
+                            ),
+                        )
+                        .point(mid.x, mid.y, mid.z)
+                        .detail(format!("triangle {}", e.triangle)),
+                    );
+                }
+                None => {
+                    part_closed = true;
+                    exact = Some(ExactPart::new(&input.part));
+                }
+            }
+        }
+        // Stock model, with the largest tool (or shank) radius as margin.
+        let margin = tools
+            .values()
+            .map(|t| t.shape.radius().max(t.shape.shank_radius()))
+            .fold(0.0f64, f64::max);
+        let res = input.resolution;
+        let hm = match Heightmap::from_stock(
+            &input.stock,
+            &res,
+            margin,
+            tol.cell_cap,
+            &tol.cell_coarsening_mm,
+        ) {
+            Ok(h) => {
+                if h.coarsened {
+                    col.push(
+                        Finding::new(
+                            code::GRID_COARSENED,
+                            Severity::Warn,
+                            format!(
+                                "the stock needs more than {} cells at {} mm; the grid uses {} mm cells",
+                                tol.cell_cap, res.cell, h.grid.cell
+                            ),
+                        )
+                        .value(h.grid.cell)
+                        .limit(res.cell),
+                    );
+                }
+                Some(h)
+            }
+            Err(u) => {
+                col.push(Finding::new(u.code, Severity::Block, u.message));
+                None
+            }
+        };
+        let pb = input.part.bbox();
+        let work = match input.stock {
+            StockShape::Box { min, max } => (
+                min.x.min(pb.min.x),
+                max.x.max(pb.max.x),
+                min.y.min(pb.min.y),
+                max.y.max(pb.max.y),
+            ),
+            StockShape::Cylinder { .. } => (pb.min.x, pb.max.x, pb.min.y, pb.max.y),
+        };
+        Run {
+            input,
+            tol,
+            tools,
+            hm,
+            exact,
+            part_closed,
+            moves: Vec::new(),
+            spans: BTreeMap::new(),
+            work,
+            missing_axes: std::collections::BTreeSet::new(),
+            inputs_ok: ok,
+            clearance_z,
+        }
+    }
+
+    fn machine(&self) -> gcode::Machine {
+        let chain = &self.input.kinematics;
+        let has = |l: &str| {
+            chain
+                .joints()
+                .iter()
+                .any(|j| j.name.trim().eq_ignore_ascii_case(l))
+        };
+        let rot = |l: &str| has(l).then_some(0.0);
+        gcode::Machine {
+            start: Joints {
+                xyz: self.input.start,
+                a: rot("A"),
+                b: rot("B"),
+                c: rot("C"),
+            },
+            wcs_origin: self.input.limits.wcs_origin,
+        }
+    }
+
+    /// Runs one file; returns its removed volume and move count.
+    fn file(&mut self, fi: usize, file: &ProgramFile, col: &mut Collector) -> (f64, u64) {
+        let profile = gcode::Profile {
+            strict: true,
+            ..self.input.dialect.clone()
+        };
+        let limits = gcode::Limits {
+            max_warnings: 100_000,
+            ..gcode::Limits::default()
+        };
+        let program = match gcode::read(&file.text, &profile, &self.machine(), &limits) {
+            Ok(p) => p,
+            Err(d) => {
+                let c = if d.code == gcode::code::UNSUPPORTED_AXIS_MODE {
+                    code::UNSUPPORTED_AXIS_MODE
+                } else {
+                    code::PARSE_ERROR
+                };
+                col.push(
+                    Finding::new(c, Severity::Block, d.message.clone())
+                        .at_line(fi, d.line, d.column)
+                        .detail(d.code),
+                );
+                return (0.0, 0);
+            }
+        };
+        for w in &program.warnings {
+            let (c, s) = if BLOCKING_WARNINGS.contains(&w.code) {
+                (code::UNSUPPORTED_CONSTRUCT, Severity::Block)
+            } else {
+                (code::GCODE_WARNING, Severity::Warn)
+            };
+            col.push(
+                Finding::new(c, s, w.message.clone())
+                    .at_line(fi, w.line, w.column)
+                    .detail(w.code),
+            );
+        }
+        let mut st = FileState {
+            fi,
+            tool: None,
+            units: false,
+            plane: false,
+            distance: false,
+            first_motion: true,
+            spindle_on: false,
+            rpm: 0.0,
+            removed: 0.0,
+            moves: 0,
+            tool_warned: false,
+        };
+        match file.tool {
+            Some(t) => match self.tools.get(&t) {
+                Some(tm) => st.tool = Some(*tm),
+                None => col.push(
+                    Finding::new(
+                        code::UNKNOWN_TOOL,
+                        Severity::Block,
+                        format!(
+                            "file {} is for T{t}, which has no tool definition",
+                            file.name
+                        ),
+                    )
+                    .at_line(fi, 0, 0)
+                    .value(f64::from(t)),
+                ),
+            },
+            None if self.tools.len() == 1 => st.tool = self.tools.values().next().copied(),
+            None => {}
+        }
+        for ev in &program.events {
+            self.event(&mut st, ev, col);
+        }
+        (st.removed, st.moves)
+    }
+
+    fn event(&mut self, st: &mut FileState, ev: &gcode::Event, col: &mut Collector) {
+        let (fi, line, column) = (st.fi, ev.line, ev.column);
+        let at = |f: Finding| f.at_line(fi, line, column);
+        match &ev.kind {
+            EventKind::Mode(Mode::Units(_)) => st.units = true,
+            EventKind::Mode(Mode::Plane(_)) => st.plane = true,
+            EventKind::Mode(Mode::Distance(_)) => st.distance = true,
+            EventKind::Mode(_) => {}
+            EventKind::Spindle { rpm, dir } => {
+                st.spindle_on = *dir != SpindleDir::Off;
+                st.rpm = *rpm;
+                let l = &self.input.limits;
+                if st.spindle_on && !(l.rpm_min <= *rpm && *rpm <= l.rpm_max) {
+                    col.push(
+                        at(Finding::new(
+                            code::RPM_LIMIT,
+                            Severity::Block,
+                            format!(
+                                "S{rpm} is outside the spindle range {} to {} rpm",
+                                l.rpm_min, l.rpm_max
+                            ),
+                        ))
+                        .value(*rpm)
+                        .limit(if *rpm < l.rpm_min {
+                            l.rpm_min
+                        } else {
+                            l.rpm_max
+                        }),
+                    );
+                }
+            }
+            EventKind::ToolChange { t } => {
+                st.tool = self.tools.get(t).copied();
+                st.tool_warned = false;
+                if st.tool.is_none() {
+                    col.push(
+                        at(Finding::new(
+                            code::UNKNOWN_TOOL,
+                            Severity::Block,
+                            format!("T{t} has no tool definition"),
+                        ))
+                        .value(f64::from(*t)),
+                    );
+                    st.tool_warned = true;
+                }
+            }
+            EventKind::Rapid { from, to } => self.motion(st, ev, from, to, None, col),
+            EventKind::Linear {
+                from,
+                to,
+                f,
+                feed_mode,
+            } => self.motion(st, ev, from, to, Some((*f, *feed_mode)), col),
+            EventKind::Arc { from, to, .. } => {
+                self.preamble(st, ev, col);
+                self.envelope(st, ev, to, col);
+                let _ = from;
+                col.push(at(Finding::new(
+                    code::UNSUPPORTED,
+                    Severity::Block,
+                    "arcs and helices are not simulated yet (roadmap M1)",
+                )));
+            }
+            // G28/G30 motion: the W-G28 block finding covers it; the rapid to the intermediate
+            // point came before as a Rapid event and was checked like any rapid.
+            EventKind::ReferenceMove { .. }
+            | EventKind::StoreReference { .. }
+            | EventKind::Dwell { .. }
+            | EventKind::Coolant { .. }
+            | EventKind::Stop(_)
+            | EventKind::End(_)
+            | EventKind::Message(_) => {}
+        }
+    }
+
+    fn preamble(&self, st: &mut FileState, ev: &gcode::Event, col: &mut Collector) {
+        if !st.first_motion {
+            return;
+        }
+        st.first_motion = false;
+        let mut missing = Vec::new();
+        if !st.units {
+            missing.push("units (G20/G21)");
+        }
+        if !st.plane {
+            missing.push("plane (G17/G18/G19)");
+        }
+        if !st.distance {
+            missing.push("distance mode (G90/G91)");
+        }
+        if !missing.is_empty() {
+            col.push(
+                Finding::new(
+                    code::PREAMBLE,
+                    Severity::Block,
+                    format!(
+                        "the first motion comes before the preamble sets {}",
+                        missing.join(", ")
+                    ),
+                )
+                .at_line(st.fi, ev.line, ev.column),
+            );
+        }
+    }
+
+    fn envelope(&mut self, st: &FileState, ev: &gcode::Event, to: &Joints, col: &mut Collector) {
+        let vals = [
+            ('X', Some(to.xyz.x), 0usize),
+            ('Y', Some(to.xyz.y), 1),
+            ('Z', Some(to.xyz.z), 2),
+            ('A', to.a, 3),
+            ('B', to.b, 3),
+            ('C', to.c, 3),
+        ];
+        for (name, v, k) in vals {
+            let Some(v) = v else { continue };
+            let Some(ax) = self
+                .input
+                .limits
+                .axes
+                .iter()
+                .find(|a| a.name.eq_ignore_ascii_case(&name))
+            else {
+                if self.missing_axes.insert(name) {
+                    col.push(
+                        Finding::new(
+                            code::INVALID_INPUT,
+                            Severity::Block,
+                            format!("the program moves axis {name}, which has no limits"),
+                        )
+                        .at_line(st.fi, ev.line, ev.column),
+                    );
+                }
+                continue;
+            };
+            let origin = self.input.limits.wcs_origin;
+            let offset = match (origin, k) {
+                (Some(o), 0) => Some(o.x),
+                (Some(o), 1) => Some(o.y),
+                (Some(o), 2) => Some(o.z),
+                (Some(_), _) => Some(0.0),
+                (None, _) => None,
+            };
+            match offset {
+                Some(off) => {
+                    let mv = v + off;
+                    let lo = ax.min.unwrap_or(f64::NEG_INFINITY);
+                    let hi = ax.max.unwrap_or(f64::INFINITY);
+                    if mv < lo || mv > hi {
+                        col.push(
+                            Finding::new(
+                                code::ENVELOPE,
+                                Severity::Block,
+                                format!("axis {name} moves to {mv} (machine), outside its travel {lo} to {hi}"),
+                            )
+                            .at_line(st.fi, ev.line, ev.column)
+                            .point(to.xyz.x, to.xyz.y, to.xyz.z)
+                            .value(mv)
+                            .limit(if mv < lo { lo } else { hi }),
+                        );
+                    }
+                }
+                None => {
+                    let e = self
+                        .spans
+                        .entry(name)
+                        .or_insert((v, v, st.fi, ev.line, ev.column));
+                    if v < e.0 || v > e.1 {
+                        e.0 = e.0.min(v);
+                        e.1 = e.1.max(v);
+                        e.2 = st.fi;
+                        e.3 = ev.line;
+                        e.4 = ev.column;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Without `wcs_origin`: the span of each axis against its travel, plus a warning.
+    fn envelope_spans(&self, col: &mut Collector) {
+        if self.input.limits.wcs_origin.is_some() || self.spans.is_empty() {
+            return;
+        }
+        col.push(Finding::new(
+            code::ENVELOPE_SPAN_ONLY,
+            Severity::Warn,
+            "the WCS origin in machine coordinates is unknown: only the span of each axis was checked against its travel",
+        ));
+        for (name, &(lo, hi, fi, line, column)) in &self.spans {
+            let Some(ax) = self
+                .input
+                .limits
+                .axes
+                .iter()
+                .find(|a| a.name.eq_ignore_ascii_case(name))
+            else {
+                continue;
+            };
+            if let (Some(a), Some(b)) = (ax.min, ax.max)
+                && hi - lo > b - a
+            {
+                col.push(
+                    Finding::new(
+                        code::ENVELOPE,
+                        Severity::Block,
+                        format!(
+                            "axis {name} spans {} ({lo} to {hi}), more than its travel {}",
+                            hi - lo,
+                            b - a
+                        ),
+                    )
+                    .at_line(fi, line, column)
+                    .value(hi - lo)
+                    .limit(b - a),
+                );
+            }
+        }
+    }
+
+    fn motion(
+        &mut self,
+        st: &mut FileState,
+        ev: &gcode::Event,
+        from: &Joints,
+        to: &Joints,
+        feed: Option<(f64, FeedMode)>,
+        col: &mut Collector,
+    ) {
+        let (fi, line, column) = (st.fi, ev.line, ev.column);
+        let at = |f: Finding| f.at_line(fi, line, column);
+        self.preamble(st, ev, col);
+        self.envelope(st, ev, to, col);
+        st.moves = st.moves.saturating_add(1);
+        let d = to.xyz - from.xyz;
+        let len = d.length();
+        // Static feed checks (oracle.md §2 step 2).
+        if let Some((f, mode)) = feed {
+            let rel = 1.0 + self.tol.feed_relative;
+            let tip = match mode {
+                FeedMode::PerMinute => f,
+                FeedMode::InverseTime => f * len,
+                FeedMode::PerRevolution => f * st.rpm,
+            };
+            if !(fin(f) && f > 0.0) {
+                col.push(at(Finding::new(
+                    code::FEED_MISSING,
+                    Severity::Block,
+                    "feed move without a feed rate",
+                )));
+            } else if len > 0.0 {
+                let max = self.input.limits.max_cut_feed;
+                if tip > max * rel {
+                    col.push(
+                        at(Finding::new(
+                            code::FEED_LIMIT,
+                            Severity::Block,
+                            format!("cutting feed {tip} mm/min is above the machine's max_cut_feed {max}"),
+                        ))
+                        .point(to.xyz.x, to.xyz.y, to.xyz.z)
+                        .value(tip)
+                        .limit(max),
+                    );
+                }
+                for (name, comp) in [('X', d.x), ('Y', d.y), ('Z', d.z)] {
+                    let Some(ax) = self
+                        .input
+                        .limits
+                        .axes
+                        .iter()
+                        .find(|a| a.name.eq_ignore_ascii_case(&name))
+                    else {
+                        continue;
+                    };
+                    let v = comp.abs() / len * tip;
+                    if v > ax.max_feed * rel {
+                        col.push(
+                            at(Finding::new(
+                                code::FEED_LIMIT,
+                                Severity::Block,
+                                format!("axis {name} feed component {v} mm/min is above its max_feed {}", ax.max_feed),
+                            ))
+                            .value(v)
+                            .limit(ax.max_feed)
+                            .detail(format!("axis {name}")),
+                        );
+                    }
+                }
+            }
+        }
+        // Rotary motion is M6/M7: the move is not simulated.
+        if from.a != to.a || from.b != to.b || from.c != to.c {
+            col.push(at(Finding::new(
+                code::UNSUPPORTED_AXIS_MODE,
+                Severity::Block,
+                "a rotary joint moves; rotary motion is not verified yet (roadmap M6)",
+            )));
+            return;
+        }
+        let Some(tool) = st.tool else {
+            if !st.tool_warned {
+                st.tool_warned = true;
+                col.push(at(Finding::new(
+                    code::UNKNOWN_TOOL,
+                    Severity::Block,
+                    "motion without a known tool: select one with M6, name it for the file, or give exactly one tool",
+                )));
+            }
+            return;
+        };
+        if !self.inputs_ok {
+            return;
+        }
+        let chain = &self.input.kinematics;
+        let seg = match (fk::values(chain, from), fk::values(chain, to)) {
+            (Ok(a), Ok(b)) => match fk::subdivide(chain, &a, &b, 0.0) {
+                Ok(s) => s,
+                Err(e) => {
+                    col.push(at(Finding::new(
+                        code::INVALID_INPUT,
+                        Severity::Block,
+                        e.to_string(),
+                    )));
+                    return;
+                }
+            },
+            (Err(e), _) | (_, Err(e)) => {
+                col.push(at(Finding::new(
+                    code::INVALID_INPUT,
+                    Severity::Block,
+                    e.to_string(),
+                )));
+                return;
+            }
+        };
+        for s in seg {
+            match feed {
+                None => self.rapid(st, ev, &tool, &s, col),
+                Some(_) => self.feed(st, ev, &tool, &s, col),
+            }
+        }
+    }
+
+    fn rapid(
+        &mut self,
+        st: &FileState,
+        ev: &gcode::Event,
+        tool: &ToolModel,
+        s: &PoseSegment,
+        col: &mut Collector,
+    ) {
+        let (fi, line, column) = (st.fi, ev.line, ev.column);
+        let at = |f: Finding| f.at_line(fi, line, column);
+        let Some(hm) = &self.hm else { return };
+        match hm.rapid_contact(&tool.shape, s) {
+            Err(u) => {
+                col.push(at(Finding::new(u.code, Severity::Block, u.message)));
+                return;
+            }
+            Ok(rc) if rc.cells > self.tol.rapid_contact_cells => {
+                let w = rc.worst.unwrap_or([s.to.p.x, s.to.p.y, 0.0]);
+                col.push(
+                    at(Finding::new(
+                        code::RAPID_CONTACT,
+                        Severity::Block,
+                        format!(
+                            "rapid touches stock in {} cells (swept conservatively over the dog-leg box), up to {} mm deep",
+                            rc.cells, w[2]
+                        ),
+                    ))
+                    .point(w[0], w[1], s.from.p.z.min(s.to.p.z))
+                    .value(w[2])
+                    .limit(0.0),
+                );
+            }
+            Ok(_) => {}
+        }
+        let (a, b) = (s.from.p, s.to.p);
+        let r = tool.shape.radius();
+        if a.x == b.x && a.y == b.y {
+            if b.z < a.z
+                && let Some(top) = hm.max_under(b.x, b.y, r)
+                && b.z < top + self.tol.rapid_standoff_mm
+            {
+                col.push(
+                    at(Finding::new(
+                        code::RAPID_CLEARANCE,
+                        Severity::Block,
+                        format!(
+                            "rapid descent stops {} mm above the stock, less than {} mm",
+                            b.z - top,
+                            self.tol.rapid_standoff_mm
+                        ),
+                    ))
+                    .point(b.x, b.y, b.z)
+                    .value(b.z - top)
+                    .limit(self.tol.rapid_standoff_mm),
+                );
+            }
+        } else if let Some(cz) = self.clearance_z {
+            let (x0, x1, y0, y1) = self.work;
+            let over = a.x.min(b.x) - r <= x1
+                && a.x.max(b.x) + r >= x0
+                && a.y.min(b.y) - r <= y1
+                && a.y.max(b.y) + r >= y0;
+            let low = a.z.min(b.z);
+            if over && low < cz {
+                col.push(
+                    at(Finding::new(
+                        code::RAPID_CLEARANCE,
+                        Severity::Block,
+                        format!(
+                            "rapid across the work at z = {low}, below the clearance plane z = {cz}"
+                        ),
+                    ))
+                    .point(b.x, b.y, low)
+                    .value(low)
+                    .limit(cz),
+                );
+            }
+        }
+    }
+
+    fn feed(
+        &mut self,
+        st: &mut FileState,
+        ev: &gcode::Event,
+        tool: &ToolModel,
+        s: &PoseSegment,
+        col: &mut Collector,
+    ) {
+        let (fi, line, column) = (st.fi, ev.line, ev.column);
+        let at = |f: Finding| f.at_line(fi, line, column);
+        let tag = u32::try_from(self.moves.len().saturating_add(1)).unwrap_or(u32::MAX);
+        if self.moves.len() < u32::MAX as usize {
+            self.moves.push((fi, line, column));
+        }
+        if let Some(ex) = &self.exact {
+            match ex.gouge(&tool.shape, s, self.tol.gouge_mm) {
+                Ok(Some(g)) => col.push(
+                    at(Finding::new(
+                        code::GOUGE,
+                        Severity::Block,
+                        format!(
+                            "the cutter reaches {} mm into the part ({})",
+                            g.depth,
+                            if g.inside {
+                                "tip inside the solid"
+                            } else {
+                                "surface inside the cutter"
+                            }
+                        ),
+                    ))
+                    .point(g.at.x, g.at.y, g.at.z)
+                    .value(g.depth)
+                    .limit(self.tol.gouge_mm)
+                    .detail("exact"),
+                ),
+                Ok(None) => {}
+                Err(u) => {
+                    col.push(at(Finding::new(u.code, Severity::Block, u.message)));
+                    return;
+                }
+            }
+        }
+        let Some(hm) = &mut self.hm else { return };
+        let c = match hm.cut(&tool.shape, s, tag) {
+            Ok(c) => c,
+            Err(u) => {
+                col.push(at(Finding::new(u.code, Severity::Block, u.message)));
+                return;
+            }
+        };
+        st.removed += c.contact.removed_volume;
+        if c.contact.cells > 0 && !st.spindle_on {
+            let p = c.deepest.unwrap_or([s.to.p.x, s.to.p.y, s.to.p.z]);
+            col.push(
+                at(Finding::new(
+                    code::SPINDLE_OFF_CUT,
+                    Severity::Block,
+                    format!(
+                        "feed move removes material in {} cells with the spindle off",
+                        c.contact.cells
+                    ),
+                ))
+                .point(p[0], p[1], p[2])
+                .value(c.contact.max_depth),
+            );
+        }
+        if let Some([x, y, excess]) = c.shank {
+            col.push(
+                at(Finding::new(
+                    code::SHANK_CONTACT,
+                    Severity::Block,
+                    format!("stock reaches {excess} mm above the flutes into the shank"),
+                ))
+                .point(x, y, s.from.p.z.min(s.to.p.z) + tool.shape.flute_length())
+                .value(excess)
+                .limit(0.0),
+            );
+        }
+        let (a, b) = (s.from.p, s.to.p);
+        if b.z < a.z
+            && let Some([x, y, z]) = c.below_start
+        {
+            let horiz = ((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)).sqrt();
+            let angle = if horiz == 0.0 {
+                90.0
+            } else {
+                m::atan2(a.z - b.z, horiz) * (180.0 / m::PI)
+            };
+            if angle > tool.max_ramp_deg {
+                col.push(
+                    at(Finding::new(
+                        code::RAMP_ANGLE,
+                        Severity::Block,
+                        format!(
+                            "descends into material at {angle}°, steeper than the tool's {}°",
+                            tool.max_ramp_deg
+                        ),
+                    ))
+                    .point(x, y, z)
+                    .value(angle)
+                    .limit(tool.max_ramp_deg),
+                );
+            }
+        }
+    }
+
+    /// Step 4: final stock against part + allowance; the metrics.
+    fn compare(&self, col: &mut Collector) -> Metrics {
+        let mut met = empty_metrics(self.input.resolution.cell);
+        met.tol_gouge_mm = self.tol.gouge_mm;
+        met.tol_leftover_mm = self.tol.leftover_mm;
+        met.tessellation_tol_mm = self.input.tessellation_tol.filter(|t| t.is_finite());
+        met.part_closed = self.part_closed;
+        let Some(hm) = &self.hm else { return met };
+        let g = hm.grid;
+        met.cell_mm = g.cell;
+        met.cell_coarsened = hm.coarsened;
+        met.grid_cells = g.cells() as u64;
+        let part_h = part_heights(&self.input.part, &g);
+        let e = &self.input.expect;
+        let bottom = hm.bottom();
+        let slack = e.scallop_max + self.tol.leftover_mm;
+        // Dilation of the part's envelope by allowance_xy, evaluated only where needed.
+        let reach = (e.allowance_xy / g.cell).ceil() as i64;
+        let dilated = |i: usize, j: usize| -> f64 {
+            let mut best = f64::NEG_INFINITY;
+            for dj in -reach..=reach {
+                for di in -reach..=reach {
+                    let (ii, jj) = (i as i64 + di, j as i64 + dj);
+                    if ii < 0 || jj < 0 || ii >= g.nx as i64 || jj >= g.ny as i64 {
+                        continue;
+                    }
+                    let (dx, dy) = (di as f64 * g.cell, dj as f64 * g.cell);
+                    if dx * dx + dy * dy > e.allowance_xy * e.allowance_xy {
+                        continue;
+                    }
+                    if let Some(&p) = part_h.get(jj as usize * g.nx + ii as usize) {
+                        best = best.max(p as f64);
+                    }
+                }
+            }
+            best
+        };
+        let area = g.cell * g.cell;
+        let mut total = 0u64;
+        let mut good = 0u64;
+        let mut removed = 0.0f64;
+        let mut gouges: BTreeMap<u32, (f64, [f64; 3])> = BTreeMap::new();
+        // Leftover mask: 0 none, 1 unexpected, 2 inside an ignore region; plus excess.
+        let mut mask = vec![0u8; g.cells()];
+        let mut excess = vec![0f32; g.cells()];
+        for j in 0..g.ny {
+            for i in 0..g.nx {
+                let k = j * g.nx + i;
+                let h0 = hm.initial(&self.input.stock, i, j);
+                if h0 <= bottom {
+                    continue;
+                }
+                total += 1;
+                let Some((h32, tag)) = hm.cell(i, j) else {
+                    continue;
+                };
+                let h = h32 as f64;
+                removed += h0 - h.max(bottom);
+                let ph = part_h.get(k).map_or(f64::NEG_INFINITY, |&p| p as f64);
+                let mut ok = true;
+                if tag != 0 && ph.is_finite() && h < ph - self.tol.gouge_mm {
+                    ok = false;
+                    let depth = ph - h;
+                    let entry = gouges.entry(tag).or_insert((0.0, [0.0; 3]));
+                    if depth > entry.0 {
+                        *entry = (depth, [g.cx(i), g.cy(j), h]);
+                    }
+                    met.max_gouge_mm = met.max_gouge_mm.max(depth);
+                }
+                if h > bottom {
+                    let mut target = if ph.is_finite() {
+                        ph + e.allowance_z
+                    } else {
+                        bottom
+                    };
+                    if h > target + slack && e.allowance_xy > 0.0 {
+                        let d = dilated(i, j);
+                        if d.is_finite() {
+                            target = target.max(d + e.allowance_z);
+                        }
+                    }
+                    if h > target + slack {
+                        ok = false;
+                        let (x, y) = (g.cx(i), g.cy(j));
+                        let ignored = e.ignore_regions.iter().any(|r| r.contains(x, y));
+                        if let Some(mk) = mask.get_mut(k) {
+                            *mk = if ignored { 2 } else { 1 };
+                        }
+                        if let Some(ex) = excess.get_mut(k) {
+                            *ex = (h - target) as f32;
+                        }
+                        if !ignored {
+                            met.max_leftover_mm = met.max_leftover_mm.max(h - target);
+                        }
+                    }
+                }
+                if ok {
+                    good += 1;
+                }
+            }
+        }
+        met.removed_volume_mm3 = removed * area;
+        met.coverage_pct = if total > 0 {
+            100.0 * good as f64 / total as f64
+        } else {
+            100.0
+        };
+        for (tag, (depth, p)) in gouges {
+            let (fi, line, column) = self
+                .moves
+                .get(tag as usize - 1)
+                .copied()
+                .unwrap_or((0, 0, 0));
+            col.push(
+                Finding::new(
+                    code::GOUGE,
+                    Severity::Block,
+                    format!("the final stock lies {depth} mm below the part surface"),
+                )
+                .at_line(fi, line, column)
+                .point(p[0], p[1], p[2])
+                .value(depth)
+                .limit(self.tol.gouge_mm)
+                .detail("heightmap"),
+            );
+        }
+        // Leftover regions: 4-connected components of the mask (iterative flood fill).
+        let mut seen = vec![false; g.cells()];
+        for start in 0..g.cells() {
+            let kind = mask.get(start).copied().unwrap_or(0);
+            if kind == 0 || seen.get(start).copied().unwrap_or(true) {
+                continue;
+            }
+            let mut stack = vec![start];
+            if let Some(s) = seen.get_mut(start) {
+                *s = true;
+            }
+            let mut cells = 0u64;
+            let mut worst = (f64::NEG_INFINITY, start);
+            while let Some(k) = stack.pop() {
+                cells += 1;
+                let ex = excess.get(k).map_or(0.0, |&v| v as f64);
+                if ex > worst.0 {
+                    worst = (ex, k);
+                }
+                let (i, j) = (k % g.nx, k / g.nx);
+                let mut nb = Vec::with_capacity(4);
+                if i > 0 {
+                    nb.push(k - 1);
+                }
+                if i + 1 < g.nx {
+                    nb.push(k + 1);
+                }
+                if j > 0 {
+                    nb.push(k - g.nx);
+                }
+                if j + 1 < g.ny {
+                    nb.push(k + g.nx);
+                }
+                for n in nb {
+                    if mask.get(n).copied() == Some(kind) && seen.get(n) == Some(&false) {
+                        if let Some(s) = seen.get_mut(n) {
+                            *s = true;
+                        }
+                        stack.push(n);
+                    }
+                }
+            }
+            let (i, j) = (worst.1 % g.nx, worst.1 / g.nx);
+            let h = hm.cell(i, j).map_or(0.0, |c| c.0 as f64);
+            let region_area = cells as f64 * area;
+            let (c, s, what) = if kind == 1 {
+                (
+                    code::UNEXPECTED_LEFTOVER,
+                    Severity::Warn,
+                    "unexpected leftover",
+                )
+            } else {
+                met.ignored_leftover_area_mm2 += region_area;
+                (
+                    code::IGNORED_LEFTOVER,
+                    Severity::Metric,
+                    "leftover in a declared ignore region",
+                )
+            };
+            col.push(
+                Finding::new(
+                    c,
+                    s,
+                    format!(
+                        "{what}: {region_area} mm², up to {} mm above the target",
+                        worst.0
+                    ),
+                )
+                .point(g.cx(i), g.cy(j), h)
+                .value(worst.0)
+                .detail(format!("area_mm2={region_area}")),
+            );
+        }
+        met
+    }
+}
+
+struct FileState {
+    fi: usize,
+    tool: Option<ToolModel>,
+    units: bool,
+    plane: bool,
+    distance: bool,
+    first_motion: bool,
+    spindle_on: bool,
+    rpm: f64,
+    removed: f64,
+    moves: u64,
+    tool_warned: bool,
+}

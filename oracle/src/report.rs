@@ -1,0 +1,281 @@
+//! The verification report (docs/oracle.md §2, step 5): deterministic JSON with findings of
+//! three severities, counts, the worst instances of every check, and metrics.
+
+use serde::Serialize;
+use std::collections::BTreeMap;
+
+/// Finding codes.
+pub mod code {
+    /// A parse error (`detail` holds the gcode.md §6 code).
+    pub const PARSE_ERROR: &str = "parse_error";
+    /// A parser warning whose meaning depends on controller configuration (oracle.md §2 step 1).
+    pub const UNSUPPORTED_CONSTRUCT: &str = "unsupported_construct";
+    /// Any other parser warning (`detail` holds the code).
+    pub const GCODE_WARNING: &str = "gcode_warning";
+    /// An axis the machine lacks, a tool axis other than +Z, rotary motion, rotary stock or a
+    /// cylindrical clearance surface (architecture §12).
+    pub const UNSUPPORTED_AXIS_MODE: &str = "unsupported_axis_mode";
+    /// A construct or input this build of the oracle cannot judge yet (arcs: M1, other cutters:
+    /// M3/M5, keep-down rapids, ...).
+    pub const UNSUPPORTED: &str = "unsupported";
+    /// Malformed oracle input (NaN limits, bad tool data, a grid too large even when coarsened).
+    pub const INVALID_INPUT: &str = "invalid_input";
+    pub const PREAMBLE: &str = "preamble";
+    pub const FEED_MISSING: &str = "feed_missing";
+    pub const FEED_LIMIT: &str = "feed_limit";
+    pub const RPM_LIMIT: &str = "rpm_limit";
+    pub const UNKNOWN_TOOL: &str = "unknown_tool";
+    pub const ENVELOPE: &str = "envelope";
+    pub const ENVELOPE_SPAN_ONLY: &str = "envelope_span_only";
+    pub const RAPID_CONTACT: &str = "rapid_contact";
+    pub const RAPID_CLEARANCE: &str = "rapid_clearance";
+    pub const SHANK_CONTACT: &str = "shank_contact";
+    pub const SPINDLE_OFF_CUT: &str = "spindle_off_cut";
+    pub const RAMP_ANGLE: &str = "ramp_angle";
+    pub const GOUGE: &str = "gouge";
+    pub const PART_NOT_CLOSED: &str = "part_not_closed";
+    pub const UNEXPECTED_LEFTOVER: &str = "unexpected_leftover";
+    pub const GRID_COARSENED: &str = "grid_coarsened";
+    /// Leftover inside a declared ignore region (reported, never hidden).
+    pub const IGNORED_LEFTOVER: &str = "ignored_leftover";
+}
+
+/// How a finding affects the program (oracle.md §2, step 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    /// Safety: the program fails and no file is written.
+    Block,
+    /// Quality: the file is written, the warning stays visible.
+    Warn,
+    /// A number the corpus compares with its floors.
+    Metric,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Finding {
+    pub code: &'static str,
+    pub severity: Severity,
+    /// Index of the file in the sequence (0 for a single program).
+    pub file: usize,
+    /// 1-based source line and byte column; 0 when the finding concerns no single line.
+    pub line: usize,
+    pub column: usize,
+    /// A point in the WCS (mm), where the finding has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<[f64; 3]>,
+    /// The measured quantity (depth, feed, angle, area, ...), where there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<f64>,
+    /// The limit it was compared with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<f64>,
+    /// Extra classification: the gcode.md §6 code, or which gouge finder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    pub message: String,
+}
+
+impl Finding {
+    pub(crate) fn new(code: &'static str, severity: Severity, message: impl Into<String>) -> Self {
+        Finding {
+            code,
+            severity,
+            file: 0,
+            line: 0,
+            column: 0,
+            at: None,
+            value: None,
+            limit: None,
+            detail: None,
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn at_line(mut self, file: usize, line: usize, column: usize) -> Self {
+        self.file = file;
+        self.line = line;
+        self.column = column;
+        self
+    }
+
+    pub(crate) fn point(mut self, x: f64, y: f64, z: f64) -> Self {
+        if x.is_finite() && y.is_finite() && z.is_finite() {
+            self.at = Some([x, y, z]);
+        }
+        self
+    }
+
+    pub(crate) fn value(mut self, v: f64) -> Self {
+        self.value = v.is_finite().then_some(v);
+        self
+    }
+
+    pub(crate) fn limit(mut self, v: f64) -> Self {
+        self.limit = v.is_finite().then_some(v);
+        self
+    }
+
+    pub(crate) fn detail(mut self, d: impl Into<String>) -> Self {
+        self.detail = Some(d.into());
+        self
+    }
+}
+
+/// Results of one file of a sequence.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FileReport {
+    pub name: String,
+    pub pass: bool,
+    /// Findings of this file by code (all severities).
+    pub counts: BTreeMap<&'static str, u64>,
+    pub removed_volume_mm3: f64,
+    pub moves: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Metrics {
+    /// Share of the initial stock cells whose final height is within tolerance of the target
+    /// (no gouge, no unexpected leftover), in %.
+    pub coverage_pct: f64,
+    pub removed_volume_mm3: f64,
+    /// Deepest gouge of either finder (mm), 0 when none.
+    pub max_gouge_mm: f64,
+    /// Largest height above the leftover threshold's target (mm), 0 when none.
+    pub max_leftover_mm: f64,
+    /// Heightmap cell actually used (mm), after any coarsening.
+    pub cell_mm: f64,
+    pub cell_coarsened: bool,
+    pub grid_cells: u64,
+    /// Sampling error of the sweep: 0, the flat-cutter sweep is exact at cell centres.
+    pub sweep_error_mm: f64,
+    /// Pose deviation bound of the joint-space subdivision (0: no rotary joint moves in M0).
+    pub fk_subdivision_mm: f64,
+    pub tol_gouge_mm: f64,
+    pub tol_leftover_mm: f64,
+    /// The importer's tessellation tolerance, when known: a pass means "within `tol_gouge` of
+    /// the mesh", not of the CAD model, when the mesh is coarser.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tessellation_tol_mm: Option<f64>,
+    /// Area of leftover inside declared ignore regions (mm²).
+    pub ignored_leftover_area_mm2: f64,
+    /// Whether the achievable surface entered the leftover target (M1; false in M0, so
+    /// leftover is measured against part + allowance alone).
+    pub achievable_surface: bool,
+    pub part_closed: bool,
+    /// Informational; set by the caller (the oracle has no clock), excluded from goldens.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime_ms: Option<f64>,
+}
+
+/// The heightmap's blind spot, stated in every report (oracle.md §2, step 3).
+pub const BLIND_SPOT: &str = "Heightmap blind spot: a defect that contains no cell centre is \
+missed by the grid. Gouges are also checked without the grid (exact part check); for leftover and \
+coverage the blind spot remains (up to half a cell wide on walls parallel to the grid).";
+
+/// Findings listed per code; the rest are counted.
+pub const MAX_LISTED_PER_CODE: usize = 20;
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Report {
+    /// True when no finding has severity `block`.
+    pub pass: bool,
+    /// The worst instances of every check: up to [`MAX_LISTED_PER_CODE`] per code, ordered by
+    /// severity, code, then the largest value and the earliest location.
+    pub findings: Vec<Finding>,
+    /// Every finding by code, listed or not.
+    pub counts: BTreeMap<&'static str, u64>,
+    pub files: Vec<FileReport>,
+    pub metrics: Metrics,
+    pub blind_spot: &'static str,
+}
+
+impl Report {
+    /// Deterministic JSON (struct fields in declaration order, maps sorted).
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self)
+            .unwrap_or_else(|e| format!("{{\"error\": \"report serialisation failed: {e}\"}}"))
+    }
+
+    /// The listed findings with `code`.
+    pub fn with_code<'a>(&'a self, code: &'a str) -> impl Iterator<Item = &'a Finding> + 'a {
+        self.findings.iter().filter(move |f| f.code == code)
+    }
+
+    pub fn count(&self, code: &str) -> u64 {
+        self.counts.get(code).copied().unwrap_or(0)
+    }
+
+    pub fn blocking(&self) -> impl Iterator<Item = &Finding> {
+        self.findings
+            .iter()
+            .filter(|f| f.severity == Severity::Block)
+    }
+}
+
+fn order(a: &Finding, b: &Finding) -> std::cmp::Ordering {
+    let va = a.value.unwrap_or(f64::NEG_INFINITY);
+    let vb = b.value.unwrap_or(f64::NEG_INFINITY);
+    vb.total_cmp(&va)
+        .then(a.file.cmp(&b.file))
+        .then(a.line.cmp(&b.line))
+        .then(a.column.cmp(&b.column))
+}
+
+/// Collects findings with bounded memory: every finding is counted, the worst are kept.
+#[derive(Debug, Default)]
+pub(crate) struct Collector {
+    listed: BTreeMap<&'static str, Vec<Finding>>,
+    counts: BTreeMap<&'static str, u64>,
+    blocked: bool,
+    per_file: BTreeMap<usize, BTreeMap<&'static str, u64>>,
+    blocked_files: BTreeMap<usize, bool>,
+}
+
+impl Collector {
+    pub(crate) fn push(&mut self, f: Finding) {
+        let c = self.counts.entry(f.code).or_insert(0);
+        *c = c.saturating_add(1);
+        let pc = self
+            .per_file
+            .entry(f.file)
+            .or_default()
+            .entry(f.code)
+            .or_insert(0);
+        *pc = pc.saturating_add(1);
+        if f.severity == Severity::Block {
+            self.blocked = true;
+            self.blocked_files.insert(f.file, true);
+        }
+        let list = self.listed.entry(f.code).or_default();
+        list.push(f);
+        if list.len() >= 2 * MAX_LISTED_PER_CODE {
+            list.sort_by(order);
+            list.truncate(MAX_LISTED_PER_CODE);
+        }
+    }
+
+    pub(crate) fn file_counts(&self, file: usize) -> BTreeMap<&'static str, u64> {
+        self.per_file.get(&file).cloned().unwrap_or_default()
+    }
+
+    pub(crate) fn file_blocked(&self, file: usize) -> bool {
+        self.blocked_files.get(&file).copied().unwrap_or(false)
+    }
+
+    pub(crate) fn finish(self) -> (bool, Vec<Finding>, BTreeMap<&'static str, u64>) {
+        let mut all: Vec<Finding> = Vec::new();
+        for (_, mut list) in self.listed {
+            list.sort_by(order);
+            list.truncate(MAX_LISTED_PER_CODE);
+            all.extend(list);
+        }
+        all.sort_by(|a, b| {
+            a.severity
+                .cmp(&b.severity)
+                .then(a.code.cmp(b.code))
+                .then(order(a, b))
+        });
+        (!self.blocked, all, self.counts)
+    }
+}

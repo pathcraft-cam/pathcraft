@@ -251,6 +251,14 @@ Items that belong to no work package yet. Remove an item when a package takes it
   Settle before the LinuxCNC post (M1).
 - Patent freedom-to-operate review before adaptive Stage B (owner commissions it; spending).
 - Owner review of [oracle.md](oracle.md), including the multi-axis changes.
+- Oracle (M0.7) points for the owner, where oracle.md leaves the implementation a choice:
+  the per-triangle depth of the exact check (how deep the part surface reaches into the cutter;
+  it can under-read an inside-corner gouge by up to √2); the extra inputs `start` (tool position
+  before the first move) and the per-file tool of a split job; which parser warnings besides
+  those listed in §2 step 1 block (`W-LIMIT` does, the others warn); "rapids across the part"
+  read as rapids whose footprint overlaps the stock or part box; `allowance_xy` as a dilation of
+  the part's height field; ignore regions as XY rectangles; and the finding codes not named in
+  oracle.md (`invalid_input`, `unsupported`, `gcode_warning`, `grid_coarsened`).
 
 ## Later (not scheduled)
 

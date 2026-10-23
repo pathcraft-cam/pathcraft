@@ -1,0 +1,53 @@
+//! The owner's tolerances (docs/oracle.md §3), read from `oracle/tolerances.json`, which is
+//! compiled in so the values cannot drift between builds.
+
+use serde::Deserialize;
+
+const TOLERANCES_JSON: &str = include_str!("../tolerances.json");
+
+/// The values of `oracle/tolerances.json`. Field names are those of the file.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tolerances {
+    pub schema: String,
+    pub note: String,
+    /// Heightmap cell size (mm), corpus and default verify.
+    pub cell_mm: f64,
+    /// Largest number of heightmap cells; above it the cell coarsens.
+    pub cell_cap: u64,
+    /// The coarser cells tried in order when the cap is exceeded (mm).
+    pub cell_coarsening_mm: Vec<f64>,
+    /// Cell size for V-bit and engraver moves (M3/M5).
+    pub cell_vbit_engraver_mm: f64,
+    /// Accuracy of the per-cell search for non-flat cutters (mm).
+    pub sweep_search_mm: f64,
+    /// Arc chordal error in the simulator, as a fraction of the cell (M1).
+    pub arc_chord_cell_fraction: f64,
+    pub gouge_mm: f64,
+    pub leftover_mm: f64,
+    pub scallop_max_default_mm: f64,
+    /// Removed cells a rapid may cause.
+    pub rapid_contact_cells: u64,
+    /// How far above the simulated stock a vertical G0 descent must stop (mm).
+    pub rapid_standoff_mm: f64,
+    /// Relative tolerance of feed limits after unit conversion.
+    pub feed_relative: f64,
+    pub ramp_angle_deg: f64,
+    pub rpm: f64,
+    pub envelope_mm: f64,
+    pub post_arc_radius_mm: f64,
+    pub post_arc_max_sweep_deg: f64,
+    /// Analytic volume tests: largest relative error (besides the boundary-cell bound).
+    pub volume_relative_max: f64,
+    pub scallop_abs_mm: f64,
+    pub hole_centroid_cells: f64,
+}
+
+impl Tolerances {
+    /// The compiled-in owner values. The file is part of the crate, so a parse failure is a
+    /// build-time mistake; it is still returned as an error rather than a panic.
+    pub fn owner() -> Result<Tolerances, String> {
+        serde_json::from_str(TOLERANCES_JSON)
+            .map_err(|e| format!("oracle/tolerances.json is invalid: {e}"))
+    }
+}

@@ -130,6 +130,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "pathcraft-oracle"
+version = "0.0.0"
+dependencies = [
+ "pathcraft-gcode",
+ "pathcraft-geom",
+ "pathcraft-kin",
+ "pathcraft-mesh",
+ "pathcraft-tool",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pathcraft-post"
 version = "0.0.0"
 dependencies = [

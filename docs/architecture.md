@@ -632,6 +632,13 @@ fails and no file is written), `warn` (quality: the file is written, the warning
 `metric` (a number the corpus floors compare). The full design (inputs, pipeline, severities,
 tolerances, analytic tests, reference corpus) is in [oracle.md](oracle.md), which belongs to the owner.
 
+M0 implements it for flat cutters and 3-axis line moves: `verify` and `verify_sequence` (a split
+job on one stock model), strict reading, static checks, the closed-mesh check, the heightmap with
+the closed-form sweep and its order-dependent checks (rapid contact and clearance, shank, ramp
+angle, cutting with the spindle off), the exact part check, the comparison with part + allowance,
+and the JSON report. Arcs and fixtures (M1), other cutters (M3, M5), the achievable surface (M1)
+and rotary motion (M6) are `block` findings (`unsupported`, `unsupported_axis_mode`).
+
 ---
 
 ## 9. Command registry (`pathcraft-engine`, L5)
