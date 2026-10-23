@@ -2,7 +2,7 @@
 
 **Stage: plan (Phase 1)** · next: pre-alpha, at the end of M0 (the walking skeleton with the oracle), M0.1–M0.4, M0.8 and M0.12 done
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (M0.9 CLI part landed)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D25 answered)
 
 PathCraft turns parts (STL, STEP, DXF/SVG) into G-code that an independent simulator has verified
 against part and stock; a program that fails verification is never written out. v1.0 machines in
@@ -22,7 +22,7 @@ against part and stock; a program that fails verification is never written out. 
 | Code | workspace skeleton, xtask gates, CI (M0.1); Vec3/Pose, STL import, flat cutter (M0.2); job, machine and IR formats with schemas (M0.3); facing strategy and linking (M0.4); kinematics `fk`, `ik`, `unwrap` (M0.12); engine registry with 5 commands (M0.8); CLI without run/verify/render yet (M0.9, part) | measured |
 | Remaining to **v1.0** (M0–M5, 3-axis) | **~762 agent-hours** (±50 %) | estimated; sum of the milestone estimates in [roadmap.md](docs/roadmap.md) |
 | Remaining to **4th axis** (M6–M7) | **~290 agent-hours** (±100 %) | estimated |
-| Owner questions blocking **M0** | **2** (D25, D26: M0.5 only) | counted from the M0 "Blocked by" line |
+| Owner questions blocking **M0** | **1** (D26: M0.5 only) | counted from the M0 "Blocked by" line |
 
 Corpus coverage, gouge and rapid errors, and analytic checks become the headline numbers once
 M0 lands; they are measured by the oracle, never estimated.
@@ -31,7 +31,7 @@ M0 lands; they are measured by the oracle, never estimated.
 
 | Milestone | Scope | Estimate | Blocked by |
 |---|---|---|---|
-| M0 | Walking skeleton: facing, GRBL post, G-code parser, heightmap oracle, CLI, MCP | ≈ 78 h | D25, D26 (M0.5) |
+| M0 | Walking skeleton: facing, GRBL post, G-code parser, heightmap oracle, CLI, MCP | ≈ 78 h | D26 (M0.5) |
 | M1 | 2.5D core: profile, pocket, zigzag, drilling, entries, ordering, DXF/SVG, LinuxCNC and Smoothieware posts | ≈ 146 h | — |
 | M2 | Desktop UI v1 | ≈ 120 h | — |
 | M3 | 3D finishing and roughing, STEP and 3MF import | ≈ 166 h | — |

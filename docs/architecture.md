@@ -1,7 +1,7 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (M0.9: CLI subcommands and output;
-> M0.8: registry results, locations, commands)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D25: feed decimals; M0.9: CLI
+> subcommands and output)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -467,7 +467,7 @@ unwrap(prev: Joints, next: Joints) -> Joints             # continuous rotaries: 
 Dialect {
   id: "grbl-1.1" | "smoothieware" | "linuxcnc" | ...,
   units: Mm | Inch,                         # program units; IR is always mm
-  decimals: { mm: 3, inch: 4, deg: 3, feed: 0, rpm: 0 },   # feed: (proposed, open: D25)
+  decimals: { mm: 3, inch: 4, deg: 3, feed_mm: 1, feed_inch: 2, rpm: 0 },
   arcs: { ijk: true, r: false, planes: [G17], max_radius, min_radius, linearize_tol: 0.002 },
   canned_cycles: { g81, g82, g83, g73 } -> bool,     # false ⇒ expand to G0/G1 (default: false everywhere; opt-in per machine)
   comments: Paren | Semicolon | None,  max_line_len: Option<usize>,
@@ -504,6 +504,10 @@ Dialect {
   checks that units, plane and distance mode are set explicitly before the first motion.
 * **Postamble** **(proposed, open: D26)**: spindle off, coolant off, retract to safe Z with `G0` in the WCS (never `G28` by
   default), `M30` (or `M2`).
+* **Feed decimals** (D25): `F` has 1 decimal in mm and 2 in inch, trailing zeros trimmed
+  (`F1200`, `F333.3`). Integer feeds would round inch feeds by up to 4 % and computed feeds
+  (feed modulation, inverse time) up, past limits the oracle checks exactly; so the post
+  rounds to nearest and checks the rounded feed against the machine limit before writing it.
 * **Number formatting**: a single function `fmt_fixed(x, decimals)` built on Rust's `core::fmt`,
   which formats exactly and the same on every platform. Negative zero becomes `0`.
   Trailing zeros are trimmed per dialect.

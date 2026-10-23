@@ -1,7 +1,6 @@
 # G-code output and input rules
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D25, D26 opened: feed decimals and
-> final retract)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D25: feed decimals decided)
 
 The detailed rules for the G-code PathCraft writes and reads. The post-processor design is in
 [architecture §6](architecture.md#6-post-processor-design-pathcraft-post-l4) and the parser
@@ -41,8 +40,7 @@ keys are defined in §8.
 - **Formatting.**
   - Uppercase.
   - One space between words, or none.
-  - Fixed decimals: mm 3 dp (feed 1 dp), inch 4 dp (feed 2 dp). The feed decimals differ from
-    the `Dialect` example in architecture §6 (`feed: 0`) **(proposed, open: D25)**.
+  - Fixed decimals: mm 3 dp (feed 1 dp), inch 4 dp (feed 2 dp) (D25, architecture §6).
   - Always a leading digit (`0.5`, not `.5`). No trailing-zero requirement. No exponent notation (NIST number grammar has none [V] NIST §3.3.2.1).
   - `-0.000` normalized to `0.000`.
   - Lines ≤ 70 characters [J; GRBL's limit is undocumented, and the 128-character RX buffer is [V] GR-IF].
