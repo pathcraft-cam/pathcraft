@@ -1,6 +1,6 @@
 # pathcraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D16 answered; removed from M0)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D6 answered; exact part check in M0.7, M0 ≈ 82 h)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -46,9 +46,9 @@ v1.0 (M0–M5) machines in 3 axes. From M0 on, every format and interface has it
 shape ([architecture §12](architecture.md#12-multi-axis-design)). The 4th axis follows in M6 and
 M7 (proposed, open: D22).
 
-## M0 — Walking skeleton + oracle (≈ 76 h)
+## M0 — Walking skeleton + oracle (≈ 82 h)
 
-Blocked by: D6, D10, D15, D18
+Blocked by: D10, D15, D18
 
 Scope: cargo workspace, xtask (`ci`, `layers`, `wasm-check`, `golden`, `verify-corpus`, `floors`, `assets`), clippy and deny
 config, CI; command registry and JSON job file; STL import; flat end mill; **facing** operation;
@@ -64,7 +64,7 @@ multi-axis-ready formats (pose IR, tool-axis policy, kinematic chains, joint-spa
 | M0.4 | facing strategy + simple linking (retract to safe Z) | 6 |
 | M0.5 | GRBL post + fmt_fixed + preamble | 4 |
 | M0.6 | gcode lexer, parser, modal interpreter | 8 |
-| M0.7 | oracle: heightmap, sweep, static checks, comparison, achievable surface, report | 14 |
+| M0.7 | oracle: heightmap, sweep, exact part check, static checks, comparison, achievable surface, report | 20 |
 | M0.8 | engine registry, commands, Host, diagnostics | 6 |
 | M0.9 | `apps/pathcraft-cli` + PNG render (`png` crate, hillshade), last-resort panic guard | 4 |
 | M0.10 | `crates/mcp`: stdio MCP server, run as `pathcraft-cli mcp` | 4 |
@@ -73,7 +73,7 @@ multi-axis-ready formats (pose IR, tool-axis policy, kinematic chains, joint-spa
 
 Exit criteria:
 - [ ] `pathcraft-cli run corpus/01-block/job.json -o out.nc` and the same call via MCP `job_run` produce byte-identical output, and both include a passing verify report.
-- [ ] Injected faults are caught at the correct source line: (a) a feed move 0.5 mm into a wall gives `gouge`; (b) a G0 through stock gives `rapid_contact`; (c) a missing G21 gives `preamble`; (d) F above `max_cut` gives `feed_limit`. Each is a test.
+- [ ] Injected faults are caught at the correct source line: (a) a feed move 0.5 mm into a wall gives `gouge`, and so does a 0.02 mm sideways gouge into a grid-aligned wall (exact part check); (b) a G0 through stock gives `rapid_contact`; (c) a missing G21 gives `preamble`; (d) F above `max_cut` gives `feed_limit`. Each is a test.
 - [ ] Analytic: facing flatness 0.000 mm; faced-volume error within the [oracle.md](oracle.md) §3 bound on 3 stock sizes.
 - [ ] 5 corpus parts × facing: 0 errors; coverage of the faced region = 100 %.
 - [ ] Determinism: goldens are identical on every Tier 1 platform and wasm32-wasip1, with 1 and 8 threads.

@@ -1,7 +1,7 @@
 # Oracle (`oracle/`, crate `pathcraft-oracle`) **[ORACLE]**
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D13, owner-approved: split jobs verified as
-> one sequence on one stock)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** major (D6: tolerances decided; exact part check added,
+> so the gouge tolerance holds on walls)
 
 This file belongs to the owner. Nothing in it changes without the owner's approval (AGENTS.md
 rule 1 and "Owner questions"); it is a separate file so that `CODEOWNERS` can protect it. The
@@ -100,11 +100,21 @@ pub trait HeightField: StockModel {
      with them is `fixture_contact`.
    * Cost is O(moves × bbox cells × search iterations). That is slow, and obviously correct.
 
-   **Known blind spot** (stated in every report): a defect is missed only if it contains no cell
-   centre. Maximum undetectable gouge depth: ball `≈ c²/(4R)` (0.0004 mm at c = 0.05 mm, R = 1.5);
+   **Known blind spot of the heightmap** (stated in every report): a defect is missed only if it
+   contains no cell centre. For gouges this is closed by the exact part check (step 3b); the blind
+   spot remains for leftover and coverage. A sideways gouge into a wall parallel to the grid is
+   the worst case: it can be up to half a cell (0.025 mm at c = 0.05) wide without containing a
+   cell centre, which is why the exact check exists. Maximum undetectable gouge depth: ball `≈ c²/(4R)` (0.0004 mm at c = 0.05 mm, R = 1.5);
    V-bit of half-angle β: `c/(√2·tan β)` (**0.061 mm** for β = 30° at c = 0.05). V-bit and engraver
    tools therefore get a finer grid (§3).
 
+3b. **Exact part check.** For every feed move, the penetration of the swept cutter into the part
+   mesh is computed exactly, without the grid: the same convex-profile property as the sweep
+   gives, per triangle, a convex minimisation of the distance between the cutter's lower surface
+   and the triangle, and a BVH over the triangles limits the candidates. Penetration deeper than
+   `tol.gouge` is a `gouge` with location, depth and line, on walls and floors alike. It is a
+   second, independent gouge finder next to the heightmap comparison in step 4; a gouge either one
+   finds fails the program.
 4. **Comparison with the part**:
    * `part_h[q]`: the part's upper envelope at cell centre `q` (the max z of all triangles covering `q`,
      found by rasterising each triangle over the cells in its bbox). Cells outside the part get
@@ -127,16 +137,18 @@ pub trait HeightField: StockModel {
    simulator resolution and sampling error bounds, runtime (informational, excluded from golden
    comparisons).
 
-## 3. Proposed tolerances (`oracle/tolerances.json`) **[ORACLE] (proposed, open: D6)**
+## 3. Tolerances (`oracle/tolerances.json`) **[ORACLE]**
 
-| Quantity | Proposed value | Rationale |
+Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the owner changes them.
+
+| Quantity | Value | Rationale |
 |---|---|---|
 | Heightmap cell size | **0.05 mm** (corpus and default verify) | Below desktop-mill repeatability (~0.02–0.05 mm), so the simulation is not the weakest link. Memory: 100×100 mm stock → 4 M cells × 4 B = 16 MB; 300×300 mm → 36 M cells = 144 MB. |
 | Cell-count cap | 64 M cells; above this, cell becomes 0.1 then 0.2 mm, *and the report says so* | Keeps verify usable for full-bed jobs. The coarsening is deterministic. |
 | Cell size for V-bit / engraver moves | **0.01 mm**, on tiles covering only the engraving region | Brings the V-bit blind depth to ≈ 0.012 mm at β = 30°, close to `tol.gouge`. |
 | Sweep accuracy | exact per cell (golden section to 1e-7 mm) | No sampling error term. |
 | Arc chordal error in sim | ≤ cell / 20 (0.0025 mm), added to check tolerances | The chord lies inside the arc. |
-| `tol.gouge` | **0.01 mm** | Gouges are the worst failure. At the corpus cell size this is the strictest value that still clears f32 noise and post rounding (0.001 mm). |
+| `tol.gouge` | **0.01 mm** | Gouges are the worst failure. At the corpus cell size this is the strictest value that still clears f32 noise and post rounding (0.001 mm). It holds everywhere, walls included, because the exact part check (§2, step 3b) does not depend on the grid. |
 | `tol.leftover` | **0.02 mm** above target (`target = part + allowance`, or the achievable surface) | Looser than gouge. Leftover material is a quality issue, not a safety one. |
 | `scallop_max` | from the operation (declared), default 0.01 mm for finishing | Scallops are expected. Their declared height is checked against the analytic formula. |
 | `tol.rapid_contact` | **0** removed cells (any contact is an error) | Rapids must never touch stock. |
