@@ -1,6 +1,6 @@
 # pathcraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D7 answered; M2 unblocked)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D20 answered; M3 unblocked)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -126,9 +126,9 @@ Exit criteria:
 
 ## M3 — 3D finishing and roughing (≈ 160 h)
 
-Blocked by: D20
+Blocked by: —
 
-Scope: STEP import (proposed, open: D20) and 3MF import, ball and bull-nose cutters, drop-cutter
+Scope: STEP import (pinned `truck-stepio` with the validation wrapper, architecture §3) and 3MF import, ball and bull-nose cutters, drop-cutter
 raster/parallel finishing, waterline, Z-level roughing with allowance, hemisphere and freeform corpus
 parts.
 
@@ -137,7 +137,8 @@ Exit criteria:
 - [ ] Drop-cutter vs oracle opening: max |CL-z − opening-z| ≤ 0.005 mm over 10⁴ random points on 5 meshes (flat, ball, bull).
 - [ ] Z-level roughing leaves allowance 0.3 ± 0.05 mm on all corpus 3D parts; 0 gouges.
 - [ ] Waterline on hemisphere: loop radii match analytic values ±0.005 mm at 10 Z levels.
-- [ ] STEP import succeeds on ≥ 18/20 corpus STEP files (AP203/AP214 from 3 different CAD exporters).
+- [ ] STEP import succeeds on ≥ 18/20 corpus STEP files (AP203/AP214 from 3 different CAD exporters); every failure is an error, never a wrong part.
+- [ ] A STEP file that makes truck drop an edge or a face produces an import error, not a part (regression test).
 
 ## M4 — Adaptive clearing and rest machining (≈ 150 h)
 
