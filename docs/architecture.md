@@ -1,7 +1,7 @@
 # pathcraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D9: JSON data files with
-> versioned schemas, deterministic writing, exact numbers)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D14: byte-identical output on
+> every platform; output-path dependencies audited for platform math)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -483,15 +483,18 @@ pub enum Location { Param(JsonPointer), Op(OpId), Point(Vec3), Region(Polygon), 
 
 ## 10. Determinism
 
-Requirement: the same job + same pathcraft version gives **byte-identical G-code**. The target is
-the same bytes on every supported platform (Linux, macOS, Windows, wasm) **(proposed, open: D14,
-D17)**. CI enforces it.
+Requirement: the same job + same pathcraft version gives **byte-identical G-code** on every
+supported platform: Linux, macOS, Windows and wasm (the platform list is **proposed, open: D17**).
+CI enforces it by comparing the same goldens on all of them. Shared goldens keep CI exact, and a
+user's file can be reproduced bit for bit when they report a problem. Safety does not depend on
+it: the oracle verifies every program on the platform that produced it.
 
 | Source of nondeterminism | Rule |
 |---|---|
 | Hash-map iteration | No `HashMap`/`HashSet` iteration in anything that influences output. Use `BTreeMap`/`IndexMap`. Enforced by a clippy `disallowed-types` list in L1–L5, with an allow-attribute and comment where only lookup is used. |
 | Parallelism | `rayon` only as `par_iter().map(pure).collect()` (order-preserving). No parallel float reductions. `xtask golden` runs each case with `RAYON_NUM_THREADS=1` and `=8` and compares bytes. |
 | Transcendentals | `sin/cos/atan2/sqrt…`: `sqrt` is IEEE-exact. Everything else goes through the `libm` crate (pure Rust), wrapped in `geom::m`, never `f64::sin`. Platform libm results differ in the last ulp. `disallowed-methods` enforces this. |
+| Dependencies | A dependency that influences output (offset kernels, geometry, import) is audited for `std` transcendental calls before it is adopted, and the audit is recorded in `ATTRIBUTION.md`. One that uses them is fixed upstream, forked, or kept out of output-affecting code. The cross-platform golden comparison catches any slip. |
 | FMA / fast-math | Rust never fuses implicitly. `mul_add` is banned outside `geom::m`. |
 | Float formatting | `core::fmt` (exact, platform independent) via `post::fmt_fixed`. |
 | Time, randomness, environment | No timestamps, user names, hostnames or paths in output. Optional header metadata comes only from the job. Any RNG is seeded from the job. |

@@ -236,7 +236,8 @@ run the single steps.
 - [ ] New behaviour has tests. A crash fix has a regression test.
 - [ ] No new 3-axis assumption in a type, format or interface (golden rule 7).
 - [ ] No new `HashMap` iteration, `f64::sin`-style calls or wall-clock time in output paths (§10 of
-      the architecture).
+      the architecture). A new dependency that influences output is audited for `std`
+      transcendental calls, and the result is recorded in `ATTRIBUTION.md`.
 - [ ] Docs changed in place to match the code; no stale text left behind. Status lines of the
       progress docs you changed are updated (golden rule 6).
 - [ ] Commit subjects start with the work package ID. The message body says what landed and
