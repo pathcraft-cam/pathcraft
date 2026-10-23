@@ -610,8 +610,11 @@ a byte column (line 0: a bad `Profile` or `Machine` argument).
   circle. An arc block with any rotary word is `E-ARC-ROTARY`.
 * Words execute in NIST order (gcode.md §5); a word that has no effect in its block (e.g. `I`
   on a G1, `P` on a G17) is `E-WORD`, never ignored.
-* Rejected in M0 because the reader would have to know controller state: G28/G30 motion
-  (`E-REFPOS`: the stored position), a WCS change after motion (`E-WCS-MID`), G43 tool length
+* G28/G30 motion is `W-G28` (owner decision; the oracle blocks on it, oracle.md §2): the move to
+  an intermediate point is emitted as a rapid, then a `ReferenceMove` event; the position after
+  it is controller state, so any later motion is `E-REFPOS`. M7 and M8 on one line is `W-M7M8`.
+* Rejected in M0 because the reader would have to know controller state: a WCS change after
+  motion (`E-WCS-MID`), G43 tool length
   offsets, G10 and G92 offsets, G38.x probing, and M48/M49. Canned cycles are `E-UNSUPPORTED`
   until their expansion lands with drilling (M1).
 

@@ -139,7 +139,7 @@ is a documented divergence between controllers; a post that ignores one can cras
 | M4 stopping | M0, M1, M2, M30, M60 | — |
 | M6 tool change | M6 | — |
 | M7 spindle | M3, M4, M5 | M5 |
-| M8 coolant | M7, M8, M9 | M9. M7 and M8 may both be active [V] NIST, but **PathCraft rejects them on the same line** (grblHAL [V]). |
+| M8 coolant | M7, M8, M9 | M9. M7 and M8 may both be active [V] NIST. PathCraft never writes them on the same line (grblHAL [V]); the reader warns (W-M7M8, owner decision). |
 | M9 overrides | M48, M49 | M48 |
 
 The reader keeps a state struct of these groups plus F, S, T, the current position, the WCS index, the last tool and the active H. Hand-edits are interpreted per controller profile, so a profile can mark a code "unsupported", which gives an error.
@@ -219,13 +219,13 @@ The reader keeps a state struct of these groups plus F, S, T, the current positi
 | E-FEED | Feed move with F never set or F = 0 (§5 item 8); negative values are E-VALUE | [J] |
 | E-ARC-ROTARY | Arc block with a rotary axis word | architecture §7 |
 | E-WCS-MID | WCS changed after motion (the new position is unknown to the reader) | [J] |
-| E-REFPOS | G28/G30 motion (the stored position is controller state) | [J]; §2 |
+| E-REFPOS | Motion after a G28/G30 move (it starts from a stored position, which is controller state) | [J]; §2 |
 | E-VALUE | Value out of range: negative F or S, non-integer T, G4 without P, P turns < 1, M6 without T | [J] |
 | E-LIMIT | Line length, line count or event count above the reader's caps | architecture §13 |
 | unsupported_axis_mode | A word for an axis the machine lacks (A/B/C; U/V/W in strict mode) | architecture §12 |
 | W-NOUNITS | Motion before any G20/G21 | [J]; CEN/GR-CMD defaults differ |
 | W-NOARCMODE | Arcs before G90.1/G91.1 on a Mach profile | M3-MAN, M4-MAN |
-| W-G28 | G28.1/G30.1 present (G28/G30 motion is E-REFPOS) | §2 |
+| W-G28 | G28, G30, G28.1 or G30.1 present; the oracle blocks on it (owner decision). A G28/G30 move emits its intermediate point as a rapid, then a `ReferenceMove`; the position after it is unknown | §2 |
 | W-RARC | R-format arc near 180° or 360° | NIST |
 | W-LONGLINE | Line longer than the profile limit (256 NIST) | NIST; GR-IF err 11 |
 | W-NDIGITS | N with more than 5 digits | NIST §3.3.1 |

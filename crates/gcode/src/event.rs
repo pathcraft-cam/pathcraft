@@ -156,6 +156,12 @@ pub enum EventKind {
     Mode(Mode),
     /// `(MSG, …)` text.
     Message(String),
+    /// G28 (`28`) / G30 (`30`): a rapid to the position stored in the controller (W-G28). Any
+    /// intermediate point comes first as a `Rapid`; the position after this event is unknown, and
+    /// later motion is `E-REFPOS`.
+    ReferenceMove {
+        slot: u8,
+    },
     /// G28.1 (`28`) / G30.1 (`30`): the controller stores its position.
     StoreReference {
         slot: u8,

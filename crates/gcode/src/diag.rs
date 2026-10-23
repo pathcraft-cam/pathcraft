@@ -45,7 +45,7 @@ pub mod code {
     pub const E_WCS_MID: &str = "E-WCS-MID";
     /// Expressions, parameters, O-words or checksums (`#`, `[`, `]`, `O`, `*`).
     pub const E_CONSTRUCT: &str = "E-CONSTRUCT";
-    /// G28/G30 motion: the stored position is controller state the reader cannot know.
+    /// Motion after a G28/G30 move: it starts from a stored position the reader cannot know.
     pub const E_REFPOS: &str = "E-REFPOS";
     /// A value out of its range (negative F or S, a non-integer T, a missing or negative dwell).
     pub const E_VALUE: &str = "E-VALUE";
@@ -58,7 +58,7 @@ pub mod code {
     pub const W_NOUNITS: &str = "W-NOUNITS";
     /// An arc before G90.1/G91.1 on a profile where the arc distance mode is configurable.
     pub const W_NOARCMODE: &str = "W-NOARCMODE";
-    /// G28.1/G30.1 present (semantics differ between controllers, gcode.md §2).
+    /// G28, G30, G28.1 or G30.1 present (semantics differ between controllers, gcode.md §2).
     pub const W_G28: &str = "W-G28";
     /// An R-format arc near 180° or 360°.
     pub const W_RARC: &str = "W-RARC";

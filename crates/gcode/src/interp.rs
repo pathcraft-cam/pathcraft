@@ -242,6 +242,8 @@ struct Interp<'a> {
     flood: bool,
     mist: bool,
     pos: Joints,
+    /// The line of a G28/G30 move: the position since then is controller state.
+    pos_lost: Option<usize>,
     moved: bool,
     warned_nounits: bool,
     warned_noarcmode: bool,
@@ -307,6 +309,7 @@ impl<'a> Interp<'a> {
             flood: false,
             mist: false,
             pos: machine.start,
+            pos_lost: None,
             moved: false,
             warned_nounits: false,
             warned_noarcmode: false,
@@ -701,21 +704,54 @@ impl<'a> Interp<'a> {
                     self.emit(EventKind::StoreReference { slot }, line, col)?;
                 }
                 280 | 300 => {
-                    return Err(err(
-                        code::E_REFPOS,
+                    // Owner decision (2026-10-23): W-G28, which the oracle blocks on (oracle.md
+                    // §2). The move to the intermediate point is known and emitted; the move on to
+                    // the stored position is not, so the position is lost from here on.
+                    sink.push(err(
+                        code::W_G28,
                         col,
                         format!(
                             "{} moves to a position stored in the controller, which the reader \
-                             cannot know (and its semantics differ between controllers, W-G28)",
+                             cannot know; its semantics differ between controllers",
                             show('G', t)
                         ),
                     ));
+                    if let Some(at) = self.pos_lost {
+                        return Err(err(
+                            code::E_REFPOS,
+                            col,
+                            format!(
+                                "{} after the G28/G30 on line {at}: the start is unknown",
+                                show('G', t)
+                            ),
+                        ));
+                    }
+                    let has_axis = LINEAR.iter().chain(&ROTARY).any(|&l| cls.has(l));
+                    if has_axis {
+                        let via = self.target(&mut cls, false, line)?;
+                        self.emit(
+                            EventKind::Rapid {
+                                from: self.pos,
+                                to: via,
+                            },
+                            line,
+                            col,
+                        )?;
+                        self.pos = via;
+                    }
+                    let slot = if t == 280 { 28 } else { 30 };
+                    self.emit(EventKind::ReferenceMove { slot }, line, col)?;
+                    self.pos_lost = Some(line);
+                    self.moved = true;
                 }
                 _ => {}
             }
         }
-        // 20. Motion.
-        self.motion_step(&mut cls, line, sink)?;
+        // 20. Motion. A G28/G30 block's axis words were its intermediate point (G0/G1 cannot
+        // share the block, E-G0G1), so the block has no further motion.
+        if self.pos_lost != Some(line) {
+            self.motion_step(&mut cls, line, sink)?;
+        }
         // 21. Stops.
         if let Some((t, col)) = cls.m[M_STOP] {
             let kind = match t {
@@ -834,6 +870,15 @@ impl<'a> Interp<'a> {
                         "inch"
                     },
                     self.profile.id
+                ),
+            ));
+        }
+        if let Some(at) = self.pos_lost {
+            return Err(err(
+                code::E_REFPOS,
+                col,
+                format!(
+                    "motion after the G28/G30 on line {at}, which ends at a position the reader cannot know"
                 ),
             ));
         }

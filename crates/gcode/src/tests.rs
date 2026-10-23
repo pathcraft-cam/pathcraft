@@ -218,8 +218,6 @@ fn unknown_and_rejected_codes() {
         ("G21\nG81 X0 Y0 Z-1 R1 F100\n", code::E_UNSUPPORTED),
         ("G21\nG38.2 Z-10 F10\n", code::E_UNSUPPORTED),
         ("G21\nM48\n", code::E_UNSUPPORTED),
-        ("G21\nG28 Z0\n", code::E_REFPOS),
-        ("G21\nG30\n", code::E_REFPOS),
         ("G21\nG28 G0 X1\n", code::E_G0G1),
     ];
     for &(text, c) in cases {
@@ -648,6 +646,9 @@ fn every_warning_code() {
     assert!(w("G21 G90 G91.1 F100\nG0 X1\nG2 X-1 I-1\n", &mach_like).is_empty());
     assert_eq!(w("G21\nG28.1\n", &ngc), [code::W_G28]);
     assert_eq!(w("G21\nG30.1\n", &ngc), [code::W_G28]);
+    // G28/G30 motion is W-G28 too (owner decision); the oracle blocks on it.
+    assert_eq!(w("G21\nG0 Z5\nG28\n", &ngc), [code::W_G28]);
+    assert_eq!(w("G21\nG30\n", &ngc), [code::W_G28]);
     assert_eq!(
         w("G21 G90 F100\nG0 X1 Y0\nG2 X-1 Y0 R1\n", &ngc),
         [code::W_RARC]
@@ -842,4 +843,22 @@ fn hostile_bytes_never_panic() {
     try_all(format!("G21 G91\n{}", "G0 X999999999\n".repeat(2000)).as_bytes());
     try_all(&[b'('; 10_000]);
     try_all(&[b'\r'; 10_000]);
+}
+
+#[test]
+fn reference_moves_lose_the_position() {
+    let p = ok("G21 G90\nG0 X1 Y2 Z5\nG28 Z10\nM30\n");
+    let kinds: Vec<&EventKind> = p.events.iter().map(|e| &e.kind).collect();
+    // The intermediate point is a known rapid; the stored position is not.
+    let i = kinds
+        .iter()
+        .position(|k| matches!(k, EventKind::ReferenceMove { slot: 28 }))
+        .unwrap();
+    assert!(
+        matches!(kinds[i - 1], EventKind::Rapid { to, .. } if to.xyz == Vec3::new(1.0, 2.0, 10.0))
+    );
+    assert_eq!(warnings(&p), [code::W_G28]);
+    // Any motion after it starts from an unknown position.
+    assert_eq!(fails("G21 G90\nG28\nG0 X1\n"), (code::E_REFPOS, 3));
+    assert_eq!(fails("G21 G90\nG30\nG30\n"), (code::E_REFPOS, 3));
 }
