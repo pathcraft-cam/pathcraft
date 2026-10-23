@@ -60,10 +60,10 @@ Read this file fully before your first change. The architecture is in
 | Know what to build next | [docs/roadmap.md](docs/roadmap.md): work packages, "Blocked by" lines, "Open" list; `git branch --list` for claimed packages |
 | Know what the owner decided | The docs. Text marked **(proposed, open: Dn)** is not decided yet (see "Owner questions") |
 | Know why something is the way it is | `git log -S '<text>'` or `git blame` on the doc line; the commit message says why |
-| Find the algorithm and its sources | [plan/research.md](plan/research.md) |
+| Find the algorithm and its sources | [docs/research/](docs/research/README.md): one file per topic |
 | Add an operation | `crates/strategy/src/<op>/`, a new `OpKind` variant in `crates/job`, a corpus entry |
 | Add a machine with rotary axes | a kinematic chain in `machines/*.json` (architecture §5); new joint kinds go in `crates/kin` |
-| Add a controller | a `Dialect` value in `crates/post/src/dialects/`, golden tests, dialect notes in research.md |
+| Add a controller | a `Dialect` value in `crates/post/src/dialects/`, golden tests, dialect notes in [controller-dialects.md](docs/research/controller-dialects.md) |
 | Add a command | `crates/engine/src/commands/<area>.rs`, register it, add `docs()` examples (they run as tests) |
 | Check a G-code file | `pathcraft verify file.nc --part part.stl --job job.json` |
 | Tolerances | `oracle/tolerances.json` — **owner only** |

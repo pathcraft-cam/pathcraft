@@ -38,7 +38,7 @@ multi-axis-ready formats (pose IR, tool-axis policy, kinematic chains, joint-spa
 
 | ID | Work package | h |
 |---|---|---|
-| M0.1 | Repo skeleton: Cargo workspace, `rust-toolchain.toml`, lints (`clippy.toml`, `rustfmt.toml`), `deny.toml`, xtask (`ci`, `layers`), CI, `ATTRIBUTION.md`, `CODEOWNERS` | 8 |
+| M0.1 | Repo skeleton: Cargo workspace, `rust-toolchain.toml`, lints (`clippy.toml`, `rustfmt.toml`), `deny.toml`, xtask (`ci`, `layers`), CI, `ATTRIBUTION.md` (replaces `docs/research/dependencies.md`), `CODEOWNERS` | 8 |
 | M0.2 | geom/mesh/tool minimal (Vec3, STL binary and ASCII, bbox, flat cutter) | 6 |
 | M0.3 | job + ir + machine JSON, schemas, including the multi-axis fields (§12) | 8 |
 | M0.4 | facing strategy + simple linking (retract to safe Z) | 6 |
@@ -143,8 +143,8 @@ Scope (proposed, open: D22): rotary workholding (chuck, tailstock as workpiece-f
 cylindrical clearance, the `Indexed` tool-axis policy (the existing 2.5D and 3D strategies run in
 the rotated workpiece frame), `kin::ik` for one part-side rotary joint, rotary post output for
 the v1 dialects that drive a 4th axis, tri-dexel stock model and holder/shank collision in the
-oracle (owner approval), rotary corpus parts. Needs multi-axis research first (research.md open
-items).
+oracle (owner approval), rotary corpus parts. Needs multi-axis research first (open items in
+[research/controller-dialects.md](research/controller-dialects.md#4-open-items-and-unverified-facts)).
 
 Exit criteria:
 - [ ] Hex bar from round stock (6 faces at 60° indices): 0 errors; coverage ≥ 99.5 % on every face.
@@ -180,9 +180,13 @@ Items that belong to no work package yet. Remove an item when a package takes it
   the main tree.
 - A source note at the top of each algorithm module (`//! Source: …`) and a "sources consulted"
   field in the PR template.
-- Split `plan/research.md` by topic once agents start reading it per task.
-- Verify the citations marked "not verified" in `plan/research.md` before an algorithm relies
-  on them, and the controller facts in its open-items list (FluidNC, GRBL M6, multi-axis support).
+- Verify the citations marked "Not verified" in [research/](research/README.md) before an
+  algorithm relies on them, and the controller facts in the dialect open items (FluidNC, GRBL M6,
+  multi-axis support).
+- Feed decimals: the `Dialect` example in architecture §6 has `feed: 0`, the safe common subset
+  (§6.1) says 1 dp (mm) and 2 dp (inch). Settle before M0.5.
+- Final retract: the postamble (architecture §6) retracts in the WCS, the safe common subset
+  (§6.1) uses `G53 G0 Z` where the controller documents G53. Settle before M0.5.
 - Patent freedom-to-operate review before adaptive Stage B (D21).
 - Owner review of the oracle sections of the architecture (§8), including the multi-axis changes.
 

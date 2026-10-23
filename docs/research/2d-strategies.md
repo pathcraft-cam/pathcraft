@@ -1,0 +1,381 @@
+# 2.5D strategies
+
+Research for the 2.5D operations: the shared offset/boolean kernel, pocketing, profiling, zigzag,
+drilling, entry moves, linking and ordering, engagement-controlled clearing and rest machining.
+Section numbers (§n) refer to this file. Tags and provenance: [README](README.md).
+
+## Shared geometric foundation (prerequisite for every section)
+
+**Recommendation.** Use one 2D region kernel for everything: boolean operations, offsets (Minkowski sum or difference with a disk), and area. Prefer a representation that keeps **circular arcs exactly**, as line+arc polylines with a bulge per vertex. Offsetting a polygon by a disk creates arcs at reflex vertices. Tessellating those arcs too early makes offsets repeated over many stepovers drift and inflates G-code. Two Rust options carry permissive licenses:
+- `cavalier_contours` (MIT OR Apache-2.0) offsets line+arc polylines and performs booleans on closed polylines.
+- `i_overlay` (MIT) provides booleans and offsets on line polygons. It snaps to an integer grid, and one user reported about 6e-6 relative error.
+
+The `clipper2` crate is a binding to the C++ Clipper2 library (BSL-1.0, which is permissive). It is not pure Rust.
+
+The long-term "correct" kernel is a Voronoi diagram, or medial axis, of points, segments, and arcs, following Held's work. That one structure gives exact offsets at any distance, clearance (maximum inscribed disk) queries, uncut-region detection, rest-machining regions, and MAT-based adaptive clearing. **Recommended plan:** ship v1 on an offset/boolean kernel. Design the API so that a Voronoi backend can replace it later.
+
+- Vatti, B. R. "A generic solution to polygon clipping." *Communications of the ACM* 35(7):56–63, 1992. doi:10.1145/129902.129906. [PW, ACM]
+- Clipper2 documentation (InflatePaths, ClipperOffset, JoinType, EndType, ArcTolerance): http://www.angusj.com/clipper2/Docs/Overview.htm [FREE]
+- cavalier_contours: https://lib.rs/crates/cavalier_contours. Its algorithm description is in the README of the companion C++ repository (docs only). [FREE]
+- Held, M. "VRONI: An engineering approach to the reliable and efficient computation of Voronoi diagrams of points and line segments." *Computational Geometry: Theory and Applications* 18(2):95–123, 2001. doi:10.1016/S0925-7721(01)00003-7. [PW]
+- Held, M., Huber, S. "Topology-oriented incremental computation of Voronoi diagrams of circular arcs and straight-line segments." *Computer-Aided Design* 41(5):327–338, 2009. doi:10.1016/j.cad.2008.08.004. Author preprint: https://www.sthu.org/research/publications/files/HeHu09.pdf [FREE preprint]
+
+---
+
+## 1. Offset-based (contour-parallel) pocketing
+
+**Recommended approach.**
+1. Compute the first tool-center region as `P ⊖ disk(R + stock_to_leave)`: offset the outer boundary inward and the islands outward, which is a single offset of the multiply-connected region.
+2. Repeat inward offsets by s until the region is empty. The result is a tree of loops that may split into several components: the "TPE-net" or offset tree.
+3. Order the loops inside-out or outside-in by tree traversal.
+4. Detect uncut material explicitly with a boolean test instead of relying on the stepover rule. Compute `uncut = (P ⊖ R) ⊕ R  \  ⋃_k sweep(loop_k, R)`, where the union of swept disks can be computed as `⋃ (loop_k ⊕ R annulus)`. Add cleanup moves for any non-empty residual. Simple cleanup options are corner "lollipop" or loop moves, or a medial-axis trace through the residual.
+5. Finish with a final wall pass at exactly R.
+
+Use **round joins on every outward-growing corner**, so the tool-center path never has sharp convex turns into material. Inward offsets of convex corners stay sharp no matter which join type you choose.
+
+**Algorithm families:**
+- **Pair-wise offset with invalid-loop removal** (Choi & Park): offset each segment, then remove local and global invalid loops by intersection tests.
+- **Winding-number offset** (Chen & McMains): build the raw offset curve, then keep the regions where the winding number is positive. This is essentially what Clipper-style libraries do.
+- **Voronoi-based offset** (Persson 1978; Held 1991/1998; Kim 1998): the trimmed offset at distance d is traced through the Voronoi cells, so no invalid loops ever form. It is exact and runs in O(n) per offset once the diagram exists.
+- **Straight skeleton** (Aichholzer et al.): yields **mitered** offsets. It suits sharp-cornered roof-like offsets, but it is the wrong model for a round tool. Keep it for V-carving or chamfer work only.
+
+**Key sources.**
+- Held, M. *On the Computational Geometry of Pocket Machining*. LNCS 500, Springer, 1991. doi:10.1007/3-540-54103-9. Chapters cover contour-parallel and direction-parallel surveys, Voronoi computation, and tool-path generation. [PW] The author's project pages are free: https://www.cosy.sbg.ac.at/~held/projects/pocket_off/pocket.html
+- Held, M., Lukács, G., Andor, L. "Pocket machining based on contour-parallel tool paths generated by means of proximity maps." *Computer-Aided Design* 26(3):189–203, 1994. Record: https://eprints.sztaki.hu/686/ [PW]
+- Held, M. "Voronoi diagrams and offset curves of curvilinear polygons." *Computer-Aided Design* 30(4):287–300, 1998. [PW]
+- Persson, H. "NC machining of arbitrarily shaped pockets." *Computer-Aided Design* 10(3):169–174, 1978. This is the earliest Voronoi-offset pocketing paper. Some indexes list the issue or volume differently. [PW]
+- Kim, D.-S. "Polygon offsetting using a Voronoi diagram and two stacks." *Computer-Aided Design* 30(14):1069–1076, 1998. doi:10.1016/S0010-4485(98)00063-3. [PW]
+- Choi, B. K., Park, S. C. "A pair-wise offset algorithm for 2D point-sequence curve." *Computer-Aided Design* 31(12):735–745, 1999. doi:10.1016/S0010-4485(99)00060-3. [PW]
+- Park, S. C., Choi, B. K. "Uncut free pocketing tool-paths generation using pair-wise offset algorithm." *Computer-Aided Design* 33(10):739–746, 2001. doi:10.1016/S0010-4485(00)00109-3. [PW]
+- Chen, X., McMains, S. "Polygon offsetting by computing winding numbers." ASME IDETC/CIE 2005, paper DETC2005-85513, pp. 565–575. doi:10.1115/DETC2005-85513. Free PDF: https://mcmains.me.berkeley.edu/pubs/McMainsDAC05OffsetPolygon.pdf [FREE]
+- Aichholzer, O., Aurenhammer, F., Alberts, D., Gärtner, B. "A novel type of skeleton for polygons." *J. Universal Computer Science* 1(12):752–761, 1995. doi:10.3217/jucs-001-12-0752. [FREE]
+- Huber, S., Held, M. "A fast straight-skeleton algorithm based on generalized motorcycle graphs." *IJCGA* 22(5):471–498, 2012. doi:10.1142/S0218195912500124. [PW; preprint on sthu.org, FREE]
+- Mansor, M. S. A., Hinduja, S., Owodunni, O. O. "Voronoi diagram-based tool path compensations for removing uncut material in 2½D pocket machining." *Computer-Aided Design* 38(3):194–209, 2006. doi:10.1016/j.cad.2005.09.001. Classifies uncut regions into corner (5 types), centre (4 types), and neck (2 types). [PW]
+- Choy, H. S., Chan, K. W. "A corner-looping based tool path for pocket milling." *Computer-Aided Design* 35(2):155–166, 2003. doi:10.1016/S0010-4485(02)00049-0. Adds loops at sharp corners for corner cleanup and load reduction. [PW]
+- Hatna, A., Grieve, R. J., Broomhead, P. "Automatic CNC milling of pockets: geometric and technological issues." *Computer Integrated Manufacturing Systems* 11(4):309–330, 1998. doi:10.1016/S0951-5240(98)00030-5. [PW]
+- Smooth or spiral variants, as context for HSM: Held, M., Spielberger, C. "A smooth spiral tool path for high speed machining of 2D pockets." *Computer-Aided Design* 41(7):539–550, 2009. doi:10.1016/j.cad.2009.04.002. [PW] The follow-up "Spiral toolpaths for high-speed machining of 2D pockets with or without islands" is free on arXiv: https://arxiv.org/abs/1412.5034 [FREE]. Bieterman, M. B., Sandstrom, D. R. "A curvilinear tool-path method for pocket machining." *J. Manuf. Sci. Eng.* 125(4):709–715, 2003. doi:10.1115/1.1596579. Its PDE-based method is limited to star-shaped pockets without islands. [PW]
+
+**Difficulty: 4/5.** Getting offsets to work on simple shapes is easy. Making them robust is hard on near-degenerate input: collinear segments, tangential islands, offsets that pinch to zero width, splits and merges, and arcs. Uncut-region detection adds a second layer of boolean robustness.
+
+**Pitfalls.**
+- Stepover alone does not guarantee full coverage. At a sharp corner of the offset loops, residual "cusps" remain when the stepover is large. They also appear at **necks**, where a loop splits into two children and a sliver between them goes uncut.
+- Offsetting by a tolerance-sized amount over and over accumulates error. Always offset from the **original** boundary by k·s, not from the previous loop.
+- Orientation and hole bookkeeping (CCW outer, CW holes) breaks after booleans unless the result is normalized.
+- Arc tessellation tolerance must be set relative to machine resolution. 0.005–0.01 mm is plenty for desktop machines.
+- Tiny loops shorter than about the tool radius should be dropped or merged.
+- Islands that touch the pocket wall are not islands. Union them into the boundary first.
+
+**Acceptance tests (known-answer).**
+1. *Circle pocket.* Pocket radius ρ, tool R, stepover s. Loop k is a circle of radius ρ − R − k·s with k = 0..⌊(ρ−R)/s⌋. Check each radius to within ε.
+2. *Square pocket, offset area.* Square side L. The region after inward offset d is a square of side L − 2d, area (L−2d)², with sharp corners. The outward offset of a square by d has area L² + 4Ld + πd². Check both exactly.
+3. *Corner-cusp threshold.* Consecutive loops at stepover s meet at a convex corner with interior angle α. **Not verified:** the coverage condition was derived here and not checked against a source, so cross-check it numerically. The tool disk at the corner of loop k+1 and the swath of loop k leave material uncut iff **s > R·(1 + sin(α/2))**. For a square (α = 90°) the threshold is s > 1.7071·R, about 0.854·D. As α → 0 it tends to s > R; for a straight edge (α = 180°) it is s > 2R. Test that the uncut-region boolean returns empty just below the threshold and non-empty just above it.
+4. *Island coverage.* Square pocket with a centered circular island. The union of tool swaths plus the island must equal (P ⊖ R) ⊕ R to within ε in area. Separately, for a square pocket with sharp corners, the unreachable area per corner must be (1 − π/4)·R².
+5. *Neck split.* Dumbbell pocket made of two discs joined by a channel of width w with 2R < w < 2R + 2s. The offset tree must split into two children. The uncut detector must flag the residual and cleanup must eliminate it.
+6. *Gouge invariant (property test).* For every point p on every tool-center path, dist(p, ∂P) ≥ R − ε. Run this on random polygons (fuzzing).
+
+---
+
+## 2. Profiling (outside/inside contours, compensation, tabs, climb vs conventional)
+
+**Recommended approach.**
+1. Compute the tool-center path in CAM as a single offset of the part contour by R + stock_to_leave: outward for outside profiles, inward for inside profiles. Use **round joins** at convex corners. A concave corner yields a sharp tool-center corner and leaves an inside radius of R, which is unavoidable.
+2. Emit compensated XYZ coordinates by default.
+3. Offer controller compensation (G41/G42) only as an optional "wear compensation" mode, for controllers documented to support it. Desktop firmware often lacks it, and LinuxCNC imposes restrictions on entry and exit moves.
+4. Choose the direction from spindle rotation and the climb or conventional setting.
+5. Implement tabs as Z-modifications of the final pass(es) along arc-length intervals. Use a rectangular step, or a trapezoidal or ramped shape that is gentler on the tool. Place tabs evenly by arc length, avoid corners and arcs, and allow manual overrides.
+
+**Direction rule (derived; standard shop rule).** With M3 (clockwise viewed from above), climb milling has the material on the **right** of the direction of travel. This is the same side relationship as G41, where the tool is left of the contour. So for climb: outside profiles run **clockwise** and inside profiles or pocket walls run **counter-clockwise**, viewed from +Z. Conventional is the reverse. Climb is the usual default on rigid machines. On flexible desktop machines with backlash, conventional or a climb-then-conventional spring pass is sometimes preferred, so expose it as a setting.
+
+**Key sources.**
+- LinuxCNC G-code reference: G40/G41/G42/G41.1/G42.1. It states that the entry move must be at least as long as the tool radius, that the move after G40 must be linear and longer than the tool diameter, that compensation works only in the XY and XZ planes, and that G53 is an error while compensation is active. https://linuxcnc.org/docs/html/gcode/g-code.html [FREE, user docs]
+- Smid, P. *CNC Programming Handbook*, 3rd ed., Industrial Press, 2008. A practitioner reference for cutter radius compensation and climb/conventional conventions. **Not verified:** cited from memory, not checked by search. [PW]
+- Gupta, S. K., Saini, S. K., Spranklin, B. W., Yao, Z. "Geometric algorithms for computing cutter engagement functions in 2.5D milling operations." *Computer-Aided Design* 37(14):1469–1480, 2005. doi:10.1016/j.cad.2005.03.001. Shows that engagement varies strongly in profile milling, especially into concave corners. [PW]
+- Offsetting sources as in §1 (Clipper2 docs, cavalier_contours, Held 1998).
+
+**Difficulty: 2/5.** It is a single offset plus orientation. Tabs and lead moves are bookkeeping, and the hard robustness work is shared with §1.
+
+**Pitfalls.**
+- Open contours (DXF polylines) are not profiles. Decide inside or outside from closedness and nesting depth: even depth means outside, odd means inside.
+- Inside profiles smaller than the tool produce empty offsets. Report this, never emit anything.
+- G41/G42 controllers can gouge or raise an error on concave arcs smaller than R and on very short segments. Avoid them by default.
+- Tabs on arcs need arc splitting.
+- Tabs must use the **final** depth pass's Z. Tab height is measured from the bottom of the cut, not the stock top.
+- A full-depth single pass on a desktop machine snaps tools. Multi-depth stepdown is mandatory, and the passes should be linked by a ramp, not a plunge (see §5).
+
+**Acceptance tests.**
+1. Outside profile of a square L with tool R. The path length must be 4L + 2πR, the enclosed area L² + 4LR + πR², and the path CW for climb with M3.
+2. Inside profile of a circle ρ. Path is a circle of radius ρ − R, CCW for climb. For ρ < R the result is empty and a diagnostic is returned.
+3. Concave L-shaped part. At the concave vertex the tool-center path has a sharp corner located at the intersection of the two offset lines, at distance R/sin(α/2) from the vertex along the bisector.
+4. Tabs: n tabs of width w on a path of length ℓ. The total length at tab Z must be n·(w + D) when the tab width is measured on the part and the tool's diameter is added to the tool-center-path length. Each tab center sits at ℓ·(i + 0.5)/n.
+5. G41 mode output, round-tripped through an independent compensation calculation, must match the CAM-compensated path within ε.
+
+---
+
+## 3. Zigzag / raster (direction-parallel) clearing
+
+**Recommended approach.**
+1. Intersect the region `P ⊖ R` with parallel lines at spacing s and angle θ. Each line yields an ordered set of intervals: the tool-path elements.
+2. Decompose the region into cells that are **monotone** in the sweep direction. A boustrophedon or trapezoidal decomposition does this: cell boundaries occur at critical vertices, where the number of intervals on a scanline changes.
+3. Within each cell, link consecutive intervals by a short move along the boundary offset (the "contour step"). This yields one zigzag per cell with no retracts.
+4. Order the cells with the linking machinery of §6.
+5. Always follow with a contour-parallel finishing loop at R, because zigzag leaves scallops of height up to s along walls that are not parallel to the raster.
+6. Offer an angle optimizer that tries θ ∈ {0°, 15°, …} or the edge directions of the boundary, and minimizes the number of cells or the total path length. Tool retraction is minimized when the cutting direction is parallel to concave edges.
+
+One-way (unidirectional) raster is a trivial variant that keeps climb milling constant at the cost of rapid returns.
+
+**Key sources.**
+- Held, M. "A geometry-based investigation of the tool path generation for zigzag pocket machining." *The Visual Computer* 7(5–6):296–308, 1991. [PW] See also Held 1991 (LNCS 500), Ch. 3 ("monotonous areas"). [PW] Author page: https://www.cosy.sbg.ac.at/~held/projects/pocket_zig/pocket.html [FREE]
+- Arkin, E. M., Held, M., Smith, C. L. "Optimization problems related to zigzag pocket machining." *Algorithmica* 26(2):197–236, 2000. doi:10.1007/s004539910010. Shows that minimizing retractions is NP-hard for pockets with holes, and gives a linear-time heuristic with at most 5·OPT + 6h retractions. [PW]
+- Park, S. C., Choi, B. K. "Tool-path planning for direction-parallel area milling." *Computer-Aided Design* 32(1):17–25, 2000. doi:10.1016/S0010-4485(99)00080-9. Covers inclination selection, a TPE-net, and one-way vs zigzag linking. [PW]
+- Tang, K., Chou, S.-Y., Chen, L.-L. "An algorithm for reducing tool retractions in zigzag pocket machining." *Computer-Aided Design* 30(2):123–129, 1998. Metadata found only in reference lists. [PW]
+- "Determination of Cutting Direction for Minimization of Tool Retraction Length in Zigzag Pocket Machining," Springer LNCS chapter. doi:10.1007/3-540-44842-X_69. **Not verified:** authors unconfirmed; they appear to be Kim et al. [PW]
+- Chen, D. Z., Fleischer, R., Li, J., et al. "Traversing the machining graph." ESA 2006, LNCS. doi:10.1007/11841036_22. Gives optimal linear-time DP for simply connected pockets. Free preprint: https://people.iiis.tsinghua.edu.cn/~jianli/paper/zigzag(version%202).pdf [FREE]
+- Choset, H. "Coverage of known spaces: the boustrophedon cellular decomposition." *Autonomous Robots* 9(3):247–253, 2000. doi:10.1023/A:1008958800904. This is the robotics formulation of the same decomposition. [PW]
+
+**Difficulty: 3/5.** Scanline intersection is easy. Robust critical-point handling is fiddly: scanlines through vertices, horizontal edges parallel to the raster, and islands. So is the cell-linking graph.
+
+**Pitfalls.**
+- Scanlines passing exactly through vertices produce double-counted or missing intervals. Use a half-open rule or a tiny symbolic perturbation.
+- Edges parallel to the raster direction need special handling.
+- Zigzag alternates climb and conventional on every pass, which is bad for finish and for flexible machines. Default to one-way for finishing.
+- Without a final contour pass, walls are left with scallops.
+- The connecting step along the boundary can cross outside a non-monotone region. It must be restricted to the same cell.
+- Full-width engagement occurs on the first pass of each cell and at every reversal.
+
+**Acceptance tests.**
+1. Rectangle W×H, raster along X. The number of passes is ⌈(H − 2R)/s⌉ + 1, with the last pass clamped to the boundary. Each pass has length W − 2R, and the total cut length is computable in closed form.
+2. U-shaped pocket rastered across the U's opening. The result must contain exactly 2 monotone cells plus the base cell, 3 cells in total. Rastering along the U's legs must give 1 cell.
+3. Circular pocket ρ. The intervals at height y are [−√((ρ−R)² − y²), +√(…)]. Check them analytically.
+4. Coverage property: the union of tool swaths plus the finishing contour covers `(P ⊖ R) ⊕ R` (uncut area = 0).
+5. No interval may be emitted outside P ⊖ R (gouge invariant).
+
+---
+
+## 4. Drilling cycles and hole operations
+
+**Recommended approach.**
+1. **Hole recognition** from 2D input (DXF/SVG): treat full circles, or closed polylines that fit a circle within tolerance, as holes. Group them by diameter.
+2. From 3D or B-rep input later, use the feature-recognition literature: cylindrical faces with a planar or conical bottom.
+3. Choose the operation by diameter:
+   - d ≈ a drill in the tool library: drill.
+   - d > D_endmill: **helical bore** (helix interpolation down, then a full circle at the bottom).
+   - d < D_endmill: error.
+4. Emit canned cycles (G81/G82/G83/G73) only when the post-processor declares support for them. Otherwise expand the cycle into G0/G1 moves with exactly the documented semantics, so behaviour is identical everywhere. Some desktop firmwares do not implement canned cycles; check each firmware's user docs.
+5. Order holes with a TSP heuristic (§6).
+
+**Canned-cycle semantics, per LinuxCNC user docs:**
+- **G81**: rapid in XY, rapid to R, feed to Z, rapid out.
+- **G82**: as G81 plus a dwell P (seconds) at the bottom.
+- **G83** (deep peck): feed by Q, rapid back to the **R plane**, rapid back down to just above the previous depth, repeat. The docs state that the retract before final depth always goes to the retract plane even if G98 is in effect.
+- **G73** (chip break): feed by Q, then rapid up a small fixed amount, 0.010 in / 0.254 mm in LinuxCNC (this value varies by controller).
+- **G98** returns to the initial Z if it is above R; **G99** returns to R.
+
+**Thread milling (brief).** A helical interpolation with pitch p per revolution, at radius (d_major − d_tool)/2 for an internal thread. It needs a single-form or multi-form thread mill. Climb for a right-hand internal thread means going bottom-up with G3 (with M3). Correct for profile interference: a thread mill of non-zero radius distorts the flank profile (Fromentin & Poulachon).
+
+**Key sources.**
+- LinuxCNC G-code reference, sections G73, G81, G82, G83, G98/G99, and G2/G3 helical arcs (P word = turns): https://linuxcnc.org/docs/html/gcode/g-code.html [FREE]
+- Han, J., Pratt, M., Regli, W. C. "Manufacturing feature recognition from solid models: a status report." *IEEE Trans. Robotics and Automation* 16(6):782–796, 2000. doi:10.1109/70.897789. Free via NIST: https://www.nist.gov/publications/manufacturing-feature-recognition-solid-models-status-report [FREE]
+- Fromentin, G., Poulachon, G. "Geometrical analysis of thread milling — part 1: evaluation of tool angles" and "part 2: calculation of uncut chip thickness." *Int. J. Adv. Manuf. Technol.*, 2010. doi:10.1007/s00170-009-2402-3 and doi:10.1007/s00170-009-2401-4. Also "Modeling of interferences during thread milling operation" (same authors, IJAMT, about 2009). [PW]
+- Araujo, A. C., Silveira, J. L., Kapoor, S. G., et al. "A model for thread milling cutting forces." *Int. J. Machine Tools & Manufacture*, 2006. **Not verified:** exact author list and pages unconfirmed. [PW]
+- Helical Solutions, *Helical Machining Guidebook* (vendor guide) covers entry and helical-boring practice: https://web.mae.ufl.edu/designlab/Advanced%20Manufacturing/Helical_Machining_Guidebook.pdf [FREE, vendor]
+
+**Difficulty: 2/5.** The cycles are fully specified state machines. Hole recognition from 2D is simple circle fitting. Thread milling is a 3/5 because of profile-correction subtleties.
+
+**Pitfalls.**
+- G83 vs G73 retract semantics differ between controllers. The G73 retract distance is controller-specific.
+- G98/G99 interacts with the "initial Z" captured at the *first* cycle of a series.
+- R-plane semantics change in G91 (incremental) mode.
+- Q must be positive.
+- DXF circles may be split into two arcs. Merge them before recognition.
+- Polyline "circles" with few segments yield the wrong diameter unless you fit a circle, not average vertex radii.
+- Helical boring with helix radius r_h > R leaves a central core. The core can break free and jam, so ensure r_h ≤ R or add a cleanup pass.
+- Desktop spindles have low torque, so a peck strategy is the safe default.
+
+**Acceptance tests.**
+1. Implement a tiny reference interpreter for G81/G82/G83/G73 based on the LinuxCNC text. Compare pathcraft's expanded moves against it. Example: G83 with Z_top = 0, R = 2, Z = −10, Q = 3. Feed depths must be −3, −6, −9, −10, with a rapid to R = 2 between pecks. G73 retracts 0.254 mm between pecks.
+2. G98 vs G99 final Z must be checked for an initial Z above and below R.
+3. Recognition: a DXF containing circles of Ø3, Ø3, Ø6.35 and a 64-gon approximating Ø10 must yield 3 groups, with the 64-gon diameter within 0.01 mm.
+4. Helical bore of a Ø20 hole with a D = 6 tool. The helix radius is 7, and the pitch per revolution is ≤ the configured stepdown. The final full-circle pass happens at Z_bottom.
+5. Thread mill M10×1.5 internal. Each 360° of rotation must change Z by exactly 1.5, and the direction must be G3 bottom-up for a right-hand thread with climb.
+
+---
+
+## 5. Ramp and helix entry, plunge alternatives, lead-in/lead-out
+
+**Recommended approach.** Never plunge an end mill straight into material by default. Use this entry priority:
+1. Enter from outside the stock, if the region is open or the path starts outside the stock boundary.
+2. Use a **helix** on a circle of radius r_h ≤ the largest inscribed circle of the first region (query the clearance distance). Keep r_h ≥ some minimum (e.g. 0.5·R) so the tool keeps moving laterally. The ramp angle θ sets the pitch, p = 2π·r_h·tan θ.
+3. Otherwise use a **zigzag ramp** along the longest straight segment of the first loop, at angle θ.
+4. Otherwise use a pre-drilled hole or plunge at a reduced feed, with a warning.
+
+Set the ramp-angle defaults by material. A vendor guide suggests 3–10° for soft or non-ferrous materials and 1–3° for ferrous. For desktop machines, use about 2–5° in aluminium and more in wood.
+
+For **lead-in and lead-out** on profiles and finishing passes, use a tangent arc of radius r_l (default about R) plus an optional straight segment. The arc must lie entirely in already-cleared space or outside the part. On inside contours, verify that the lead arc does not cut the wall: the lead arc's swept disk must not intersect the part. This also hides the dwell mark at the start point. Helical moves should be emitted as G2/G3 with Z (helical arcs) where the post allows it.
+
+**Key sources.**
+- LinuxCNC G2/G3 helical arcs, where the axis word perpendicular to the plane moves linearly during the arc and the P word gives the number of turns: https://linuxcnc.org/docs/html/gcode/g-code.html [FREE]
+- Helical Solutions *Helical Machining Guidebook* (ramp angles, helical entry, pre-drilling practice). [FREE, vendor]
+- Held & Spielberger 2009 (above) on smooth spiral starts from an interior point. [PW]
+- Elber, Cohen, Drake 2005 (§7) on C¹ arc-based entry along the medial axis. [FREE preprint]
+- No dedicated peer-reviewed paper on entry-strategy engagement turned up in the literature search. Most of the knowledge here is practitioner or vendor material, and patents describe entry options (for example, US "Profit milling" filings list pre-drilled, helical, and zigzag ramp entries). Treat this as engineering, not literature.
+
+**Difficulty: 2/5.** The geometry is a circle-fits-in-region query plus arc construction. The fallbacks and their safety checks are where the effort goes.
+
+**Pitfalls.**
+- The helix radius must use the **clearance** of the region, not of the tool-center region alone. Computing it needs the medial axis or a sampled distance query.
+- Very small helix pitches may be degraded to straight lines by some controllers (LinuxCNC docs note this).
+- A ramp on short segments needs many reversals; cap the number of reversals.
+- A ramp must start at the correct Z, the previous depth level, not the stock top, or air-cutting time explodes.
+- Lead arcs on inside profiles can gouge the opposite wall in narrow slots.
+- Non-center-cutting tools must never plunge.
+
+**Acceptance tests.**
+1. Helix at radius r_h = 3, angle θ = 3°, from Z = 0 to Z = −2. The pitch is 2π·3·tan3° ≈ 0.9879 mm. The number of turns is 2/0.9879 ≈ 2.0245, and all points lie within ε of radius 3.
+2. In a 4 mm wide slot with R = 1.5, a helix (clearance 2 − 1.5 = 0.5 < r_min) must not be chosen. The ramp fallback must be selected, and its swept volume must stay within the slot.
+3. A lead-in arc is G1 continuous with the profile at the join, so the tangents are equal within ε.
+4. An open-side pocket (one edge on the stock boundary) must choose "enter from outside" with no ramp.
+
+---
+
+## 6. Linking and ordering
+
+**Recommended approach.** Model each toolpath chunk as a node with entry and exit points. Closed loops may be rotated to any start point, and reversible chunks may be flipped. Order the nodes subject to **precedence constraints**: inner offset loops before outer when cutting inside-out, all depth level k before level k+1 within a region, and holes after the faces they are drilled from.
+
+Use a cheap pipeline:
+1. Nearest-neighbour construction.
+2. **2-opt** improvement, which reverses segments; this is valid only when chunks are reversible or when reversing keeps direction-sensitive chunks in their required direction.
+3. **Or-opt** improvement, which moves blocks of 1–3 nodes. It respects fixed directions better.
+4. Precedence checks on every move.
+
+This is a generalized TSP with precedence. Exact solutions are unnecessary, and NN plus 2-opt typically gets within about 5–10% of optimum.
+
+Links between chunks follow a policy hierarchy:
+- **(a) Keep the tool down** (feed move at cutting Z) if the straight segment or arc between them lies entirely inside the already-machined region shrunk by R, i.e. no stock touched. Use a boolean or distance query against the "machined so far" region.
+- **(b)** Otherwise do a **minimum-height retract**: lift to the max Z of the material along the link, plus clearance. In 2.5D, the stock top or the top of the tallest feature crossed works.
+- **(c)** Otherwise do a full retract to the safe-Z plane.
+
+Use rapid (G0) only above material. G0 does not move in a straight line on all controllers (dog-leg motion), so a G0 link at low Z is a collision risk.
+
+**Key sources.**
+- Castelino, K., D'Souza, R., Wright, P. K. "Toolpath optimization for minimizing airtime during machining." *J. Manufacturing Systems* 22(3):173–180, 2003. doi:10.1016/S0278-6125(03)90018-5. Treats ordering as a generalized TSP with precedence constraints. [PW]
+- Dewil, R., Vansteenwegen, P., Cattrysse, D. "A review of cutting path algorithms for laser cutters." *Int. J. Adv. Manuf. Technol.* 87:1865–1884, 2016. doi:10.1007/s00170-016-8609-1. A taxonomy of the same problem with precedence. [PW]
+- Croes, G. A. "A method for solving traveling-salesman problems." *Operations Research* 6(6):791–812, 1958. doi:10.1287/opre.6.6.791. (2-opt.) [PW]
+- Lin, S., Kernighan, B. W. "An effective heuristic algorithm for the traveling-salesman problem." *Operations Research* 21(2):498–516, 1973. doi:10.1287/opre.21.2.498. [PW]
+- Rosenkrantz, D. J., Stearns, R. E., Lewis, P. M. "An analysis of several heuristics for the traveling salesman problem." *SIAM J. Computing* 6(3):563–581, 1977. doi:10.1137/0206041. Gives nearest-neighbour bounds. [PW]
+- Or, I. "Traveling salesman-type combinatorial problems and their relation to the logistics of regional blood banking." PhD thesis, Northwestern University, 1976. This is the origin of Or-opt. **Not verified:** cited from memory, not checked by search. [not online]
+- Park, S. C., Chung, Y. C., Choi, B. K. "Contour-parallel offset machining without tool-retractions." *Computer-Aided Design* 35(9):841–849, 2003. doi:10.1016/S0010-4485(02)00111-2. TPE-net linking of offset loops with no retractions. [PW]
+- Hinduja, S., Mansor, M. S. A., Owodunni, O. O. "Voronoi-diagram-based linking of contour-parallel tool paths for two-and-a-half-dimensional closed-pocket machining." *Proc. IMechE Part B* 224, 2010. doi:10.1243/09544054JEM1596. [PW]
+- Arkin, Held, Smith 2000 and Park & Choi 2000 (§3) for zigzag-cell linking.
+
+**Difficulty: 3/5.** The TSP heuristics are textbook. The fiddly part is getting the precedence constraints and the "keep tool down" safety check right, since that check needs an accurate machined-region model.
+
+**Pitfalls.**
+- 2-opt reverses sub-tours, which flips climb into conventional for direction-sensitive chunks. Either forbid the reversal or fix up the direction afterwards.
+- A loop's start point affects both link length and where the entry or ramp happens. Optimize start points jointly with ordering, or at least after it.
+- "Keep tool down" across an island or a tab is a crash.
+- The machined region changes over time, so a link is only safe given the chunks executed **before** it.
+- G0 dog-leg motion on some controllers.
+- With multiple depth levels, linking level k+1 to level k chunks in another region may require going up through uncut stock.
+
+**Acceptance tests.**
+1. Points on a circle given in random order. NN plus 2-opt must recover the convex-hull order, the known optimum, with tour length equal to the polygon perimeter.
+2. A 10×10 grid of holes at pitch p. The optimal open tour length is 99p (boustrophedon). The heuristic must be ≤ 1.05·99p.
+3. Precedence: depth levels must never be visited out of order. Inject random precedence DAGs and verify topological consistency.
+4. Two pockets separated by a wall. The link between them must retract above the wall top. Two loops of the same pocket separated only by cleared space must be linked at depth.
+5. A property test checks every feed-at-depth link segment: its swept disk must lie entirely inside the machined region at that time, or inside air.
+
+---
+
+## 7. Engagement-controlled clearing (adaptive / trochoidal / constant engagement)
+
+**Recommended approach.** Ship this in two stages.
+
+**Stage A: offset-based with engagement limiting.** Compute the engagement angle along the contour-parallel paths of §1. Where it exceeds φ_max, at concave corners or in the first full slot, modify the path locally. Options are adding a corner loop (Choy & Chan), rounding corners (Pateloup et al.), or inserting trochoidal arcs in slot-like regions (Ibaraki et al.). Alternatively, reduce feed there (Bae et al.).
+
+**Stage B: true constant-engagement clearing**, built on a *material-tracking* simulation in 2D.
+1. Maintain the remaining-stock region S as a polygon or bitmap.
+2. Advance the tool with a step controller that searches the heading direction so that the engagement φ, the angle of the tool's leading half-circle lying inside S, stays near the target φ*.
+3. When no direction achieves φ*, end the pass and pick the next start point. Use the farthest uncut point of the medial axis or a boundary point.
+4. Link inside the cleared region (§6).
+
+The MAT-based alternative (Elber–Cohen–Drake MATHSM) places maximal inscribed disks along the medial axis and cuts them with arcs. Choose it once the Voronoi kernel exists.
+
+**Engagement angle, analytic basics** (for the R-sided tool in a straight cut with radial width a_e): φ = arccos(1 − a_e/R). Equivalently a_e = R(1 − cos φ). Slotting gives φ = π (180°). For trochoidal arcs of radius r_t advancing by step w per loop, the maximum engagement can be approximated by the arc-in-strip formula. Compute it numerically by circle/region intersection, which is exact for line+arc regions.
+
+**Patent caution.** Commercial constant-engagement strategies are patent-encumbered. One verified example is US 8,295,972 "High performance milling" (Celeritive Technologies, i.e. VoluMill), filed in 2009 with priority 2008 and issued 23 Oct 2012. Related families exist ("Non-concentric milling", "High performance multi-axis milling"). An "Engagement milling" patent, US7577490, also appears in Google Patents results; **not verified:** its assignee. The Freesteel/Autodesk "Adaptive Clearing" (Todd and Dunschen, about 2004) is proprietary prior art. Before implementing Stage B, a freedom-to-operate review is advisable. Stick to methods published in the academic literature listed here, and document provenance.
+
+**Key sources.**
+- Stori, J. A., Wright, P. K. "Constant engagement tool path generation for convex geometries." *J. Manufacturing Systems* 19(3):172–184, 2000. doi:10.1016/S0278-6125(00)80010-2. Offsets that hold engagement constant, with a C² trajectory, for convex pockets. [PW]
+- Elber, G., Cohen, E., Drake, S. "MATHSM: medial axis transform toward high speed machining of pockets." *Computer-Aided Design* 37(2):241–250, 2005. doi:10.1016/j.cad.2004.05.008. Free preprint: https://gershon.cs.technion.ac.il/papers/hsm.pdf [FREE preprint]
+- Ibaraki, S., Yamaji, I., Matsubara, A. "On the removal of critical cutting regions by trochoidal grooving." *Precision Engineering* 34(3):467–473, 2010. doi:10.1016/j.precisioneng.2010.01.007. Detects critical (high-engagement) regions and clears them by trochoidal grooving along the medial area. [PW] References to Ibaraki's "constant engagement" work most likely mean this paper or its sequels; no separate Ibaraki title with "constant engagement" was found.
+- Bae, S.-H., Ko, K., Kim, B. H., Choi, B. K. "Automatic feedrate adjustment for pocket machining." *Computer-Aided Design* 35(5):495–500, 2003. doi:10.1016/S0010-4485(01)00195-6. Uses 2D chip-load at concave corners to modulate feed. [PW] This matches "Bae et al" in the brief; if a different Bae paper was meant, check it.
+- Pateloup, V., Duc, E., Ray, P. "Corner optimization for pocket machining." *Int. J. Machine Tools & Manufacture* 44:1343–1353, 2004. doi:10.1016/j.ijmachtools.2004.04.011. [PW] Also Pateloup, Duc, Ray, "B-spline approximation of circle arc and straight line for pocket machining," *Computer-Aided Design* 42:817–827, 2010. [PW]
+- Kramer, T. R. "Pocket milling with tool engagement detection." *J. Manufacturing Systems* 11(2):114–123, 1992. doi:10.1016/0278-6125(92)90042-E. Free via NIST: https://www.nist.gov/publications/pocket-milling-tool-engagement-detection [FREE]
+- Gupta, Saini, Spranklin, Yao 2005 (§2), on closed-form engagement functions for 2.5D, O(E²), within about 2% of discrete simulation. [PW; an Academia.edu copy exists]
+- Wang, H., Jang, P., Stori, J. A. "A metric-based approach to two-dimensional (2D) tool-path optimization for high-speed machining." *J. Manuf. Sci. Eng.* 127(1):33–48, 2005. doi:10.1115/1.1830492. Iteratively improves curvature and engagement. [PW]
+- Otkur, M., Lazoglu, I. "Trochoidal milling." *Int. J. Machine Tools & Manufacture* 47(9):1324–1332, 2007. doi:10.1016/j.ijmachtools.2006.08.002. Covers the trochoid engagement model and forces. [PW; author copy on ResearchGate]
+- Rauch, M., Duc, E., Hascoët, J.-Y. "Improving trochoidal tool paths generation and implementation using process constraints modelling." *Int. J. Machine Tools & Manufacture* 49(5):375–383, 2009. doi:10.1016/j.ijmachtools.2008.12.006. Free on HAL: https://hal.science/hal-00453396/ [FREE]
+
+**Difficulty: 5/5.** Stage A is a 3. Stage B combines a robust evolving-stock model, a numerical heading controller with convergence and termination issues, and non-trivial linking, and it sits in a patent minefield. It is the hardest item in the 2.5D set.
+
+**Pitfalls.**
+- Engagement computed against the *nominal* previous path instead of the *actual* remaining stock is wrong after cleanup moves. Always measure against the simulated stock.
+- Bitmap stock models need a resolution of at least about R/50 to keep φ errors within a few degrees.
+- Heading search can oscillate. Add curvature limits and damping, since the path must be followable by low-acceleration desktop controllers.
+- Trochoids on desktop machines are limited by the controller's acceleration and look-ahead. Very small loops slow to a crawl, so model achievable feed.
+- Islands of uncut material left between passes ("slivers") cause engagement spikes when later hit. Detect and clear them.
+- Patent exposure; see above.
+
+**Acceptance tests.**
+1. Engagement function: a straight cut at a_e = R/2 gives φ = arccos(0.5) = 60°; a_e = R gives 90°; a slot gives 180°. Check to within 0.1°.
+2. A tool moving along an arc concentric with a previously cut circle (both at constant offset s) has constant φ. Check this numerically on a circle pocket.
+3. Square pocket with offset paths: the engagement in concave corners exceeds the straight-line value. Stage A must reduce max φ along the whole path to ≤ φ_max + 2°.
+4. Stage B on a 50×50 square, D = 6, φ* = 40°. Over 95% of cutting-path length must stay within ±5° of φ*. Max φ must be ≤ φ* + 10° except at the first entry. The final uncut area is 0 apart from the corner residual (1−π/4)R² per corner.
+5. Determinism: identical input must give a bit-identical path, which matters for regression tests.
+
+---
+
+## 8. Rest machining in 2.5D
+
+**Recommended approach.** Define the region reachable by a tool of radius r as the **morphological opening** `O_r(P) = (P ⊖ r) ⊕ r`, i.e. the union of all disks of radius r that fit in P. The rest region for a previous tool r₁ and a new tool r₂ < r₁ is then
+`Rest = O_{r₂}(P) \ M₁`.
+Here M₁ is the **actually machined** region of the earlier operation: the union of its swept disks, which includes leftovers from large stepover, not just the ideal O_{r₁}(P). Use M₁ = O_{r₁}(P) only as a fast approximation.
+
+Then:
+1. Inflate Rest by a small overlap.
+2. Discard components thinner than a threshold.
+3. Clear each component with the pocketing of §1 or §7, constrained to stay inside `P ⊖ r₂`.
+4. Link the components with §6.
+
+Corner-only rest machining (pencil-like) can follow the medial-axis branches inside the rest region. Nadjakova & McMains show that the machinable area as a function of r changes discontinuously only at radii read off the Voronoi diagram. These radii are useful for suggesting the next tool size.
+
+**Key sources.**
+- Nadjakova, I., McMains, S. "Finding an optimal set of cutter radii for 2.5D pocket machining" (title per citing papers; **not verified:** the exact title could not be extracted from the PDF). ASME IMECE 2004, paper IMECE2004-62224, pp. 351–358. Free PDF: https://mcmains.me.berkeley.edu/pubs/IMECE2004-62224.pdf [FREE]
+- "On setup level tool sequence selection for 2.5-D pocket machining," *Robotics and Computer-Integrated Manufacturing*, about 2006. ScienceDirect PII S0736584505000438. **Not verified:** authors unconfirmed. [PW]
+- Mansor, Hinduja, Owodunni 2006 (§1): uncut-region classification, directly reusable for rest regions. [PW]
+- Held 1991, LNCS 500, on Voronoi/clearance-based reasoning about reachability. [PW]
+- Choi, B. K., Jerard, R. B. *Sculptured Surface Machining: Theory and Applications*. Kluwer, 1998 (Springer reprint). ISBN 978-0-412-78020-2. eBook doi prefix 10.1007/978-1-4615-5283-3. Covers the C-space / offset view of reachability, mainly for 3D, which generalizes this approach. [PW]
+- Vendor docs (Mastercam, hyperMILL, SOLIDWORKS CAM) describe rest-machining UX. This is context only and not authoritative.
+
+**Difficulty: 3/5.** Given a robust boolean/offset kernel and a machined-region model, the computation is a few booleans. The difficulty lies in thin slivers, tolerances, and keeping M₁ accurate across operations.
+
+**Pitfalls.**
+- Using ideal O_{r₁}(P) instead of the real swept region misses the stepover cusps from §1.
+- Booleans produce hair-thin slivers along walls. Filter them with an erosion/dilation by a small δ, or by an area or width threshold.
+- The second tool's entry must happen in already-cleared space (§5), since rest regions often have no helix room.
+- Rest regions in corners are tiny. Linking cost dominates, so ordering matters.
+- Stock-to-leave values must be consistent between the operations.
+
+**Acceptance tests.**
+1. Square pocket with sharp corners, side L, tools r₁ > r₂. Rest area = 4·(1 − π/4)·(r₁² − r₂²), checked to within 1e-6·L². Each component lies within the corner square of side r₁.
+2. Circle pocket ρ > r₁ with any tool: rest area = 0, so no operation is emitted.
+3. Slot of width w with 2r₂ < w < 2r₁: the whole slot (minus nothing) is the rest region, with area = slot area.
+4. Using the actual-swept M₁ from a pocket run at a large stepover (above the §1 threshold) must produce rest components at the corner cusps. Using the ideal opening must not. This verifies that the real model is in use.
+5. The union of the operation-1 and operation-2 swept regions must equal O_{r₂}(P) within area tolerance.
+
+---
+
+## Cross-cutting recommendations
+
+- **Testing infrastructure:** build one shared "2D swept-region simulator", a union of disks along a path computed by booleans or a fine bitmap. §1, §3, §6, §7 and §8 all use it for coverage, gouge and engagement assertions.
+- **Implementation order:** offset kernel → profile → offset pocket + uncut detection → drilling → ramp/helix/leads → linking/TSP → zigzag → rest → engagement Stage A → (FTO review) → engagement Stage B → Voronoi kernel.
