@@ -1,7 +1,7 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D25, D26 opened; M0.4: facing
-> heights and pass placement)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (M0.12: kinematic conventions;
+> D25, D26 opened)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -444,6 +444,15 @@ unwrap(prev: Joints, next: Joints) -> Joints             # continuous rotaries: 
   `IkError::Singular`. It never picks an arbitrary angle.
 * v1 builds the data types, the full `fk` and an `ik` for chains without rotary motion. `fk` is
   tested against hand-computed 4- and 5-axis poses, so the oracle's interface is final before M6.
+* **Conventions** (product of exponentials, each joint's screw given in the zero
+  configuration). Joint values are what G-code commands: linear in mm relative to the WCS,
+  rotary in radians in code (degrees in files). With every joint at 0 the tool tip is at the WCS
+  origin with axis +Z, and the workpiece frame is the WCS. `Machine::chain(wcs_origin)` converts
+  a machine definition: the WCS origin in machine coordinates (from `wcs_hint` or a measurement)
+  moves rotary pivots and linear travel limits into WCS terms; without it linear limits are
+  unknown, and a machine with rotary axes is an error. v1 chains have exactly three linear joints
+  with independent directions. `ik` without rotary motion keeps every rotary at its previous
+  value and returns `NeedsRotaryMotion` when the pose's tool axis would need another value.
 
 ---
 

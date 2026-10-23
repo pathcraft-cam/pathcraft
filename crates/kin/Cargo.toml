@@ -8,3 +8,8 @@ publish.workspace = true
 
 [package.metadata.pathcraft]
 layer = 0
+# The other L0 crates build on geom (architecture §2).
+allow = ["pathcraft-geom"]
+
+[dependencies]
+pathcraft-geom = { path = "../geom" }

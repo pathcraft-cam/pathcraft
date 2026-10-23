@@ -385,6 +385,96 @@ impl Machine {
     }
 }
 
+impl Machine {
+    /// The kinematic chain in WCS terms (architecture §5.1). `wcs_origin` is the WCS origin in
+    /// machine coordinates (from `wcs_hint` or a measurement): it turns rotary pivots and linear
+    /// travel limits into WCS terms. Without it, linear limits are unknown (the oracle then checks
+    /// only the span, §5), and a machine with rotary axes is an error. Angles become radians.
+    pub fn chain(&self, wcs_origin: Option<[f64; 3]>) -> Result<pathcraft_kin::Chain, DataError> {
+        use pathcraft_geom::UnitVec3;
+        use pathcraft_geom::Vec3;
+        use pathcraft_kin::JointKind;
+        let v = |a: [f64; 3]| Vec3::new(a[0], a[1], a[2]);
+        let origin = wcs_origin.map(v);
+        let mut joints = Vec::with_capacity(self.axes.len());
+        for (i, axis) in self.axes.iter().enumerate() {
+            let at = ptr(&ptr("/axes", i), "dir");
+            let (dir, kind, max_feed, max_accel) = match axis {
+                Axis::Linear {
+                    dir,
+                    min,
+                    max,
+                    max_feed,
+                    max_accel,
+                    ..
+                } => {
+                    let shift = origin.map(|o| o.dot(v(*dir)));
+                    (
+                        dir,
+                        JointKind::Linear {
+                            limits: shift.map(|s| (min - s, max - s)),
+                        },
+                        max_feed,
+                        max_accel,
+                    )
+                }
+                Axis::Rotary {
+                    name,
+                    dir,
+                    pivot,
+                    range,
+                    max_feed,
+                    max_accel,
+                } => {
+                    let Some(o) = origin else {
+                        return Err(DataError::at(
+                            code::INVALID_VALUE,
+                            "/wcs_hint",
+                            format!(
+                                "rotary axis {name} needs the WCS origin in machine coordinates (wcs_hint) to place its pivot"
+                            ),
+                        ));
+                    };
+                    let range = match range {
+                        RotaryRange::Continuous(_) => pathcraft_kin::Range::Continuous,
+                        RotaryRange::Limited { min, max } => pathcraft_kin::Range::Limited {
+                            min: pathcraft_geom::m::deg_to_rad(*min),
+                            max: pathcraft_geom::m::deg_to_rad(*max),
+                        },
+                    };
+                    (
+                        dir,
+                        JointKind::Rotary {
+                            pivot: v(*pivot) - o,
+                            range,
+                        },
+                        max_feed,
+                        max_accel,
+                    )
+                }
+            };
+            let dir = UnitVec3::new(v(*dir))
+                .ok_or_else(|| DataError::at(code::INVALID_VALUE, at, "not a direction"))?;
+            joints.push(pathcraft_kin::Joint {
+                name: axis.name().to_owned(),
+                dir,
+                kind,
+                max_feed: *max_feed,
+                max_accel: *max_accel,
+            });
+        }
+        fn names(l: &[String]) -> Vec<&str> {
+            l.iter().map(String::as_str).collect()
+        }
+        pathcraft_kin::Chain::new(
+            joints,
+            &names(&self.kinematics.part_side),
+            &names(&self.kinematics.tool_side),
+        )
+        .map_err(|e| DataError::at(code::INVALID_VALUE, "/kinematics", e.to_string()))
+    }
+}
+
 /// Ids: 1 to 64 characters of ASCII letters, digits, `-`, `_` and `.`.
 pub fn check_id(id: &str) -> Result<(), String> {
     let ok = !id.is_empty()
@@ -536,6 +626,52 @@ mod tests {
             codes(&with(|v| v["controller"]["overrides"]["feed"] = 1.into()))[0].0,
             "parse"
         );
+    }
+
+    #[test]
+    fn the_chain_is_in_wcs_terms() {
+        let m = Machine::from_json(ROUTER).unwrap();
+        let c = m.chain(Some([150.0, 150.0, -40.0])).unwrap();
+        assert!(!c.has_rotary());
+        let x = &c.joints()[0];
+        assert_eq!(
+            x.kind,
+            pathcraft_kin::JointKind::Linear {
+                limits: Some((-150.0, 150.0))
+            }
+        );
+        let z = &c.joints()[2];
+        assert_eq!(
+            z.kind,
+            pathcraft_kin::JointKind::Linear {
+                limits: Some((-40.0, 40.0))
+            }
+        );
+        let c = m.chain(None).unwrap();
+        assert_eq!(
+            c.joints()[0].kind,
+            pathcraft_kin::JointKind::Linear { limits: None }
+        );
+    }
+
+    #[test]
+    fn a_rotary_chain_needs_the_wcs_origin() {
+        let text = with(|v| {
+            v["axes"].as_array_mut().unwrap().push(serde_json::json!({
+                "kind": "rotary", "name": "A", "dir": [1, 0, 0], "pivot": [0, 150, -40],
+                "range": { "min": -90, "max": 90 }, "max_feed": 7200, "max_accel": 3600
+            }));
+            v["kinematics"]["part_side"] = serde_json::json!(["A"]);
+        });
+        let m = Machine::from_json(&text).unwrap();
+        assert_eq!(m.chain(None).unwrap_err().location.to_string(), "/wcs_hint");
+        let c = m.chain(Some([150.0, 150.0, -40.0])).unwrap();
+        let a = &c.joints()[3];
+        assert!(matches!(
+            a.kind,
+            pathcraft_kin::JointKind::Rotary { pivot, range: pathcraft_kin::Range::Limited { min, .. } }
+                if pivot == pathcraft_geom::Vec3::new(-150.0, 0.0, 0.0) && (min + std::f64::consts::FRAC_PI_2).abs() < 1e-15
+        ));
     }
 
     #[test]

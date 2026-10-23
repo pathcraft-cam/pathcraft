@@ -11,6 +11,7 @@ layer = 1
 
 [dependencies]
 pathcraft-geom = { path = "../geom" }
+pathcraft-kin = { path = "../kin" }
 pathcraft-tool = { path = "../tool" }
 schemars.workspace = true
 serde.workspace = true
