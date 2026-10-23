@@ -1,12 +1,13 @@
 # pathcraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D14 answered; removed from M0)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D17 answered; Tier 1 platforms in the gates)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
 Exit criteria are measurable: corpus metrics, tests and gates, not impressions. "Gates green" means
-the full "before you finish" checklist in [AGENTS.md](../AGENTS.md) passes in CI on Linux,
-macOS and Windows, plus the wasm check (proposed, open: D17, D18).
+the full "before you finish" checklist in [AGENTS.md](../AGENTS.md) passes in CI on every Tier 1
+platform ([architecture §2](architecture.md#platforms-and-toolchain)), plus the wasm check
+(proposed, open: D18).
 
 Estimates are **agent-hours** (one capable coding agent working with tool access, including test
 writing and review fixes). They are planning numbers with roughly ±50 % uncertainty. Parallel
@@ -47,7 +48,7 @@ M7 (proposed, open: D22).
 
 ## M0 — Walking skeleton + oracle (≈ 76 h)
 
-Blocked by: D6, D10, D11, D13, D15, D16, D17, D18, D19
+Blocked by: D6, D10, D11, D13, D15, D16, D18, D19
 
 Scope: cargo workspace, xtask (`ci`, `layers`, `wasm-check`, `golden`, `verify-corpus`, `floors`, `assets`), clippy and deny
 config, CI; command registry and JSON job file; STL import; flat end mill; **facing** operation;
@@ -57,7 +58,7 @@ multi-axis-ready formats (pose IR, tool-axis policy, kinematic chains, joint-spa
 
 | ID | Work package | h |
 |---|---|---|
-| M0.1 | Repo skeleton: Cargo workspace, lints (`clippy.toml`, `rustfmt.toml`), `deny.toml`, xtask (`ci`, `layers`, `assets`; the other commands land with the packages that need them), CI, `ATTRIBUTION.md` (seeded from `local/research/dependencies.md`), `CODEOWNERS`, `crates/` and `apps/` layout | 8 |
+| M0.1 | Repo skeleton: Cargo workspace (`rust-version` = the pinned toolchain), lints (`clippy.toml`, `rustfmt.toml`), `deny.toml`, xtask (`ci`, `layers`, `assets`; the other commands land with the packages that need them), CI, `ATTRIBUTION.md` (seeded from `local/research/dependencies.md`), `CODEOWNERS`, `crates/` and `apps/` layout | 8 |
 | M0.2 | geom/mesh/tool minimal (Vec3, STL binary and ASCII, bbox, flat cutter) | 6 |
 | M0.3 | job + ir + machine JSON, schemas, including the multi-axis fields (§12) | 8 |
 | M0.4 | facing strategy + simple linking (retract to safe Z) | 6 |
@@ -75,7 +76,7 @@ Exit criteria:
 - [ ] Injected faults are caught at the correct source line: (a) a feed move 0.5 mm into a wall gives `gouge`; (b) a G0 through stock gives `rapid_contact`; (c) a missing G21 gives `preamble`; (d) F above `max_cut` gives `feed_limit`. Each is a test.
 - [ ] Analytic: facing flatness 0.000 mm; faced-volume error within the [oracle.md](oracle.md) §3 bound on 3 stock sizes.
 - [ ] 5 corpus parts × facing: 0 errors; coverage of the faced region = 100 %.
-- [ ] Determinism: goldens are identical on Linux, macOS, Windows and wasm32-wasip1, with 1 and 8 threads.
+- [ ] Determinism: goldens are identical on every Tier 1 platform and wasm32-wasip1, with 1 and 8 threads.
 - [ ] `cargo xtask layers` rejects a deliberately bad dependency (test fixture).
 - [ ] All L0–L5 + oracle crates build for wasm32-unknown-unknown.
 - [ ] Multi-axis readiness: a job with `tool_axis: Indexed`, a setup with rotary workholding, and G-code with an `A` word on a machine without an A axis each return `unsupported_axis_mode` at the right location (JSON pointer or line). Each is a test.

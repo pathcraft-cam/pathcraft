@@ -1,7 +1,7 @@
 # pathcraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D14: byte-identical output on
-> every platform; output-path dependencies audited for platform math)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D17: platform tiers; MSRV is the
+> pinned toolchain)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -116,6 +116,21 @@ xtask/
 docs/                   # architecture, roadmap detail (one-page summary: ROADMAP.md)
 local/                  # gitignored: owner questions, research notes (AGENTS.md, "Owner questions")
 ```
+
+### Platforms and toolchain
+
+| Tier | Platforms | Promise |
+|---|---|---|
+| 1 | Linux x86_64 and arm64, Windows x86_64, macOS arm64; `wasm32` for L0–L5 and the oracle | Goldens run in CI on every one of them, release binaries, byte-identical output (§10) |
+| 2 | macOS x86_64, Windows arm64 | Built and released, smoke-tested in CI; goldens best effort |
+
+* Minimum OS versions are the oldest that CI can test: Windows 10/11, macOS 13, Linux with glibc
+  2.35 (Ubuntu 22.04 era). The desktop app supports X11 and Wayland. A platform CI does not test
+  is not claimed as supported.
+* Toolchain: `rust-toolchain.toml` pins one compiler for every build, golden and determinism check.
+  The MSRV is that pinned version (`rust-version` in the workspace `Cargo.toml`); both are raised
+  together, deliberately, in their own commit. Edition 2024. pathcraft ships as binaries, so an
+  older MSRV would cost a second CI job and newer language features while helping almost no one.
 
 ---
 
@@ -484,8 +499,8 @@ pub enum Location { Param(JsonPointer), Op(OpId), Point(Vec3), Region(Polygon), 
 ## 10. Determinism
 
 Requirement: the same job + same pathcraft version gives **byte-identical G-code** on every
-supported platform: Linux, macOS, Windows and wasm (the platform list is **proposed, open: D17**).
-CI enforces it by comparing the same goldens on all of them. Shared goldens keep CI exact, and a
+Tier 1 platform (§2, "Platforms and toolchain"), wasm included. CI enforces it by comparing the
+same goldens on all of them. Shared goldens keep CI exact, and a
 user's file can be reproduced bit for bit when they report a problem. Safety does not depend on
 it: the oracle verifies every program on the platform that produced it.
 
@@ -504,7 +519,7 @@ it: the oracle verifies every program on the platform that produced it.
 
 Golden tests (`tests/golden/<case>/`) store `job.json`, `expected.nc`, `expected.verify.json`.
 `cargo xtask golden --bless` rewrites them, and the diff is reviewed in the PR. CI runs goldens on
-three OSes plus `wasm32-wasip1` (via wasmtime).
+every Tier 1 platform plus `wasm32-wasip1` (via wasmtime).
 
 ---
 
