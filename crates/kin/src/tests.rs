@@ -291,3 +291,10 @@ fn unwrap_takes_the_nearest_turn_on_continuous_axes_only() {
     assert_eq!(u.0[3], deg(-170.0));
     assert!((u.0[4] - deg(-190.0)).abs() < 1e-12);
 }
+
+#[test]
+fn sides_are_listed_base_outwards() {
+    let t = trunnion(Vec3::ZERO);
+    assert_eq!(t.part_side(), &[3, 4]);
+    assert_eq!(t.tool_side(), &[0, 1, 2]);
+}

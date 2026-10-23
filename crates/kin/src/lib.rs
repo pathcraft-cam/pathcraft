@@ -225,6 +225,16 @@ impl Chain {
         &self.joints
     }
 
+    /// Indices into [`Chain::joints`] of the part-side joints, from the machine base outwards.
+    pub fn part_side(&self) -> &[usize] {
+        &self.part_side
+    }
+
+    /// Indices into [`Chain::joints`] of the tool-side joints, from the machine base outwards.
+    pub fn tool_side(&self) -> &[usize] {
+        &self.tool_side
+    }
+
     pub fn index(&self, name: &str) -> Option<usize> {
         self.joints.iter().position(|j| j.name == name)
     }
