@@ -1,7 +1,7 @@
-# pathcraft architecture
+# PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D8: v1 writes files only; no
-> machine sender)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D1: product name written PathCraft
+> in prose)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -21,7 +21,7 @@ belong to the owner and cannot change without the owner's approval (see AGENTS.m
 | Reproducible output | Deterministic pipeline: same job + same version gives byte-identical G-code (§10). |
 | Browser build stays possible | L0–L5 and the oracle compile to `wasm32-unknown-unknown` (§11). |
 | Part files stay private | No network access at all: no telemetry, no update check, no remote MCP (§9, §13). Users' part files are often under NDA. |
-| Universal multi-axis CAM | pathcraft aims at 3-, 4- and 5-axis milling. v1.0 machines in 3 axes, but the v1 formats and interfaces already have their multi-axis shape: workpiece-frame poses with a tool-axis vector in the IR, a tool-axis policy per operation, kinematic chains as machine data, a clearance surface instead of a safe Z, joint-space G-code events, and a pose-based stock model (§12). Anything a build cannot machine is rejected with an error, never approximated. |
+| Universal multi-axis CAM | PathCraft aims at 3-, 4- and 5-axis milling. v1.0 machines in 3 axes, but the v1 formats and interfaces already have their multi-axis shape: workpiece-frame poses with a tool-axis vector in the IR, a tool-axis policy per operation, kinematic chains as machine data, a clearance surface instead of a safe Z, joint-space G-code events, and a pose-based stock model (§12). Anything a build cannot machine is rejected with an error, never approximated. |
 
 Non-goals for v1.0: generating or verifying 4- and 5-axis toolpaths (M6 and later,
 **(proposed, open: D22)**; the formats are ready for them, §12), lathe and mill-turn, a machine sender,
@@ -133,7 +133,7 @@ local/                  # gitignored: owner questions, research notes (AGENTS.md
   is not claimed as supported.
 * Toolchain: `rust-toolchain.toml` pins one compiler for every build, golden and determinism check.
   The MSRV is that pinned version (`rust-version` in the workspace `Cargo.toml`); both are raised
-  together, deliberately, in their own commit. Edition 2024. pathcraft ships as binaries, so an
+  together, deliberately, in their own commit. Edition 2024. PathCraft ships as binaries, so an
   older MSRV would cost a second CI job and newer language features while helping almost no one.
 
 ---
@@ -213,7 +213,7 @@ Rules:
   * the mesh is closed (watertight and manifold);
   * the bounding box of the STEP geometry and of the mesh agree within tolerance;
   * a panic inside truck is caught with `catch_unwind` at the import boundary, the one documented
-    place where pathcraft catches a dependency's panic (it cannot be caught on wasm, hence
+    place where PathCraft catches a dependency's panic (it cannot be caught on wasm, hence
     native-only).
 * **Rapid policy: strict.** XY rapids happen only at or above `safe_z`, whose default is the highest
   of stock top and fixture tops plus 5 mm (clamps often stand above the stock). Every G0 moves either
@@ -255,9 +255,9 @@ Tool { id, number: u32 (T word), name,
 radial distance `r`. Every strategy and the simulator reason with this one function (the oracle
 re-implements its own copy).
 
-`measured_d` is pathcraft's answer to controller wear compensation. To hold a dimension as the
+`measured_d` is PathCraft's answer to controller wear compensation. To hold a dimension as the
 tool wears, the operator measures the cutter, enters the value and re-posts. Strategies, post and
-oracle all use the same effective diameter, so the verified path is the cut path. pathcraft never
+oracle all use the same effective diameter, so the verified path is the cut path. PathCraft never
 emits G41/G42 (§6), because then the controller would offset the path by a radius from its own
 tool table that the oracle never sees.
 
@@ -441,7 +441,7 @@ Dialect {
   * Reason: every v1 dialect needs the owner's sign-off on hardware or an official simulator (M5),
     so the list follows what can be signed off. Smoothieware's documented hazards (G28 homes, G30
     probes, G53 applies to the next line, G3 "not modal", `;`-only comments) are all avoided by the
-    safe subset ([gcode.md](gcode.md) §1): pathcraft never emits G28/G30, retracts in the WCS on
+    safe subset ([gcode.md](gcode.md) §1): PathCraft never emits G28/G30, retracts in the WCS on
     Smoothieware, repeats the motion word on every line, and uses `;` comments there.
   * Before the Smoothieware post is written (M1), these are verified on the owner's machine and
     recorded in gcode.md: whether I/J are incremental (G91.1 is not listed), how it treats the
@@ -488,7 +488,7 @@ it, are in [gcode.md](gcode.md) §1–2.
 
 ## 7. G-code parser (`pathcraft-gcode`, L4, depends on geom only)
 
-The parser reads arbitrary text. That covers pathcraft's own output, hand edits, and files from
+The parser reads arbitrary text. That covers PathCraft's own output, hand edits, and files from
 other CAM programs (for `verify`).
 
 * Lexer: words `[A-Z][+-]?number`, comments `( … )` and `; …`, optional `N` numbers, `%`
@@ -506,7 +506,7 @@ other CAM programs (for `verify`).
   angles is a dialect option. An arc block that also moves a rotary axis is an error.
 * Canned cycles G81/G82/G83/G73 are expanded into canonical rapids and feeds, so the simulator
   sees exactly what the controller will do (R plane, G98/G99).
-* **Unsupported means an error, not a skip**: G41/G42 and G41.1/G42.1 (pathcraft never emits
+* **Unsupported means an error, not a skip**: G41/G42 and G41.1/G42.1 (PathCraft never emits
   them; with them the controller offsets the path by a radius only it knows, so the oracle could
   not verify what is cut), G68 rotation, G51 scaling, macros, `O` subroutines, and parameters `#`
   are rejected with a location. The oracle cannot verify what it cannot interpret.
@@ -579,7 +579,7 @@ pub enum Location { Param(JsonPointer), Op(OpId), Point(Vec3), Region(Polygon), 
 
 The workflow is the familiar one (a Setup → Operations tree, a tool library, simulate and
 verify), so users of other CAM programs find their way. The visual design, layout and naming are
-pathcraft's own; no other program's assets or layouts are copied (AGENTS.md rule 8). The UI is a
+PathCraft's own; no other program's assets or layouts are copied (AGENTS.md rule 8). The UI is a
 thin shell: every action is a registry command, shown as that command (copyable for the CLI or
 MCP). Four rules make verification visible:
 
@@ -596,7 +596,7 @@ MCP). Four rules make verification visible:
 
 ## 10. Determinism
 
-Requirement: the same job + same pathcraft version gives **byte-identical G-code** on every
+Requirement: the same job + same PathCraft version gives **byte-identical G-code** on every
 Tier 1 platform (§2, "Platforms and toolchain"), wasm included. CI enforces it by comparing the
 same goldens on all of them. Shared goldens keep CI exact, and a
 user's file can be reproduced bit for bit when they report a problem. Safety does not depend on
@@ -638,7 +638,7 @@ every Tier 1 platform plus `wasm32-wasip1` (via wasmtime).
 
 ## 12. Multi-axis design
 
-pathcraft targets 3-, 4- and 5-axis milling; v1.0 machines in 3 axes (**proposed, open: D22**). The rule
+PathCraft targets 3-, 4- and 5-axis milling; v1.0 machines in 3 axes (**proposed, open: D22**). The rule
 for v1: **every format and interface already has its multi-axis shape. The 3-axis
 implementation fills in one case and rejects the others with `unsupported_axis_mode`.** Later
 milestones add implementations, not file-format migrations.
@@ -691,8 +691,8 @@ with a location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 
   an error, and leaves the output file unwritten. `--unsafe-skip-verify` does not exist.
 * **No network.** The app, the CLI and the MCP server make no network calls: no telemetry, no
   update check. `deny.toml` bans HTTP and network client crates (`reqwest`, `hyper`, `ureq`, …) in
-  every pathcraft crate, and tokio is used without its `net` feature, so a slip fails CI. An
+  every PathCraft crate, and tokio is used without its `net` feature, so a slip fails CI. An
   update check would be a separate, opt-in owner decision.
-* **Crash reports** are written locally only: error, stack trace, pathcraft version and platform.
+* **Crash reports** are written locally only: error, stack trace, PathCraft version and platform.
   They contain no part data or file contents, and paths are reduced to file names. The user
   decides whether to attach one to an issue.

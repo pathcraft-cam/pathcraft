@@ -1,8 +1,8 @@
 # G-code output and input rules
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D12: arcs only on dialects with verified arc semantics)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D1: product name written PathCraft in prose)
 
-The detailed rules for the G-code pathcraft writes and reads. The post-processor design is in
+The detailed rules for the G-code PathCraft writes and reads. The post-processor design is in
 [architecture §6](architecture.md#6-post-processor-design-pathcraft-post-l4) and the parser
 design in [architecture §7](architecture.md#7-g-code-parser-pathcraft-gcode-l4-depends-on-geom-only);
 this file holds the safe output subset every dialect starts from (§1), the controller hazards
@@ -112,12 +112,12 @@ is a documented divergence between controllers; a post that ignores one can cras
 - **Numbers.** `[+-]? digits* ('.' digits*)?` with at least one digit. No exponent [V] NIST §3.3.2.1. Parse with a decimal-exact parser (or f64, keeping the source text), keeping ~17 significant digits [V].
 - **Integer-valued words.** G, M, T, H, D, P-for-G10, L and N: values within 1e-4 of an integer are treated as integers [V] LC-OV. G and M take a single decimal digit (G91.1, G38.2, G59.3).
 - **Words.** A letter followed by a real value [V] NIST §3.3.2. Letters accepted: A B C D F G H I J K L M N P Q R S T X Y Z, plus U V W as an unsupported-axis warning.
-- **Unsupported constructs.** `#`, `[`, `O` (expressions, parameters, O-words) produce an **error "unsupported construct"** in v1. pathcraft never emits them, and silently mis-reading them is unsafe [J].
+- **Unsupported constructs.** `#`, `[`, `O` (expressions, parameters, O-words) produce an **error "unsupported construct"** in v1. PathCraft never emits them, and silently mis-reading them is unsafe [J].
 - **Checksums.** A trailing `*<int>` (RepRap host protocol, [U]) is accepted and verified in a "marlin" read mode. Otherwise it is an error [J].
 
 ## 4. Modal groups to model (NIST Table 4 [V], with LinuxCNC/GRBL additions [V] LC-OV, GR-CMD)
 
-| Group | Members | Default (pathcraft read-back assumption) |
+| Group | Members | Default (PathCraft read-back assumption) |
 |---|---|---|
 | G0 (non-modal) | G4, G10, G28, G28.1, G30, G30.1, G53, G92, G92.1, G92.2, G92.3 | — |
 | G1 motion | G0, G1, G2, G3, G38.2–G38.5, G73, G80, G81–G89 | G0 (GRBL [V]) or G1 after M2 (NIST [V]). The file must set it before use. |
@@ -134,7 +134,7 @@ is a documented divergence between controllers; a post that ignores one can cras
 | M4 stopping | M0, M1, M2, M30, M60 | — |
 | M6 tool change | M6 | — |
 | M7 spindle | M3, M4, M5 | M5 |
-| M8 coolant | M7, M8, M9 | M9. M7 and M8 may both be active [V] NIST, but **pathcraft rejects them on the same line** (grblHAL [V]). |
+| M8 coolant | M7, M8, M9 | M9. M7 and M8 may both be active [V] NIST, but **PathCraft rejects them on the same line** (grblHAL [V]). |
 | M9 overrides | M48, M49 | M48 |
 
 The reader keeps a state struct of these groups plus F, S, T, the current position, the WCS index, the last tool and the active H. Hand-edits are interpreted per controller profile, so a profile can mark a code "unsupported", which gives an error.
@@ -184,7 +184,7 @@ The reader keeps a state struct of these groups plus F, S, T, the current positi
 9. **Repeated letters** on one line (other than G/M per group rules) are an error [V] NIST §3.3.5. More than 4 M words is an error [V].
 10. **G41/G42** and G41.1/G42.1 are an error (`E-COMP`) in every profile, at the line where they
     appear (architecture §7): the controller would offset the path by a radius from its own tool
-    table, so pathcraft cannot verify what is cut. G40 alone is accepted (it is in every preamble).
+    table, so PathCraft cannot verify what is cut. G40 alone is accepted (it is in every preamble).
 11. **G28/G30** with G41/G42 active is an error [V] LC-G. In all profiles, emit a hazard warning that semantics differ by controller (§2).
 12. **M2/M30** apply the NIST reset list [V] NIST §3.6.1. Lines after the program end are ignored with a warning [V] NIST §3.1.
 13. **Unknown G/M codes** for the selected profile are an **error**, never a silent skip. This mirrors GRBL error 20 [V] GR-IF.
@@ -223,7 +223,7 @@ The reader keeps a state struct of these groups plus F, S, T, the current positi
 
 ## 7. Round-trip requirement
 
-The reader must parse every line pathcraft emits for every v1 profile with zero errors and zero warnings except W-G28 (never emitted). A golden test should run post → parse → re-simulate and compare positions within 1e-6 [J].
+The reader must parse every line PathCraft emits for every v1 profile with zero errors and zero warnings except W-G28 (never emitted). A golden test should run post → parse → re-simulate and compare positions within 1e-6 [J].
 
 ## 8. Tags and source keys
 

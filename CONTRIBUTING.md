@@ -1,17 +1,17 @@
-# Contributing to pathcraft
+# Contributing to PathCraft
 
 Thank you for helping. The rules for every change, by humans and AI agents alike, are in
 [AGENTS.md](AGENTS.md); read it before your first change. This file covers the legal side.
 
 ## Licence: inbound = outbound
 
-pathcraft is dual-licensed under MIT OR Apache-2.0. Unless you explicitly state otherwise, any
-contribution you intentionally submit for inclusion in pathcraft, as defined in the Apache-2.0
+PathCraft is dual-licensed under MIT OR Apache-2.0. Unless you explicitly state otherwise, any
+contribution you intentionally submit for inclusion in PathCraft, as defined in the Apache-2.0
 licence, is dual-licensed the same way, without any additional terms or conditions. There is no
 contributor licence agreement (CLA).
 
 You keep the copyright to your contributions. The notices in `LICENSE-MIT` and `NOTICE` therefore
-name "The pathcraft contributors" as the copyright holder. If you write code as part of your job,
+name "The PathCraft contributors" as the copyright holder. If you write code as part of your job,
 make sure your employer agrees to its release under these terms before you submit it.
 
 ## Sign-off (DCO)
@@ -26,7 +26,7 @@ who submits the change signs off and is responsible for it, as for any other cod
 
 ## Clean room
 
-pathcraft is implemented from papers, textbooks, public specifications and controller
+PathCraft is implemented from papers, textbooks, public specifications and controller
 documentation, never from the source code of copyleft CAM or firmware projects (AGENTS.md
 rule 5). With every change you confirm:
 

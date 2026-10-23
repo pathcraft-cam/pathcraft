@@ -1,17 +1,20 @@
-# AGENTS.md — working on pathcraft
+# AGENTS.md — working on PathCraft
 
-pathcraft is an MIT OR Apache-2.0, pure-Rust, multi-axis CAM program for CNC mills and routers. It
+PathCraft is an MIT OR Apache-2.0, pure-Rust, multi-axis CAM program for CNC mills and routers. It
 turns parts (STL, STEP, DXF/SVG) into **verified** G-code, and runs as a desktop app, a CLI and an
 MCP server. v1.0 machines in 3 axes; the 4th axis follows in M6 and M7, and every format is
 multi-axis from the start ([architecture §12](docs/architecture.md#12-multi-axis-design)).
 Read this file fully before your first change. The architecture is in
 [docs/architecture.md](docs/architecture.md); the one-page status is [ROADMAP.md](ROADMAP.md).
 
-pathcraft is an independent project. Its layout and workflow (apps/ and crates/, the never-crash
+PathCraft is an independent project. Its layout and workflow (apps/ and crates/, the never-crash
 and asset rules, status lines on progress docs, maintainer-local notes) are inspired by the ArtCraft
-apps such as `storytold/gridcraft` and `storytold/photocraft`, but pathcraft is not part of
+apps such as `storytold/gridcraft` and `storytold/photocraft`, but PathCraft is not part of
 ArtCraft: it shares no code, standards or dependencies with them, and this file is the only rule
 set that applies here.
+
+The name is written **PathCraft** in user-facing text (UI, window titles, installers, docs prose)
+and **pathcraft** for machine names (crates, binaries, file names, schema ids, paths).
 
 > **Status: Phase 1, plan only.** There is no Cargo workspace yet. The crates, `cargo xtask`
 > commands, `cargo deny` config, `ATTRIBUTION.md`, `CODEOWNERS` and `oracle/tolerances.json`
@@ -58,13 +61,13 @@ set that applies here.
      OpenCAMLib, hronn, GRBL, grblHAL, FluidNC, LinuxCNC, Marlin, PyCAM, CAMotics, Kiri:Moto,
      libactp). Reading controller
      *documentation* for dialect behaviour is fine.
-   - pathcraft is dual-licensed **MIT OR Apache-2.0** (`LICENSE-MIT`, `LICENSE-APACHE`). Every
+   - PathCraft is dual-licensed **MIT OR Apache-2.0** (`LICENSE-MIT`, `LICENSE-APACHE`). Every
      crate declares `license = "MIT OR Apache-2.0"`. Contributions are accepted under the same
      terms, with a DCO sign-off and the clean-room statement ([CONTRIBUTING.md](CONTRIBUTING.md));
      no CLA.
    - Only add dependencies with permissive licenses (such as MIT, Apache-2.0, BSD, ISC, Zlib,
      BSL-1.0; no copyleft). Prefer dependencies that are themselves available under MIT. A
-     dependency that is Apache-2.0 only binds everyone who receives pathcraft under MIT, too, so
+     dependency that is Apache-2.0 only binds everyone who receives PathCraft under MIT, too, so
      mark it as such in `ATTRIBUTION.md`. Verify licenses from the actual license files (not
      memory, not just the `license` field), and record each one in `ATTRIBUTION.md`.
      `cargo deny check licenses` must pass.

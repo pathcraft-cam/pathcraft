@@ -1,6 +1,6 @@
-# pathcraft roadmap
+# PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D23 answered)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D1: name written PathCraft; M5 unblocked)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -42,7 +42,7 @@ The stage moves only when every item of its gate passes. Moving the stage is an 
 |---|---|---|
 | plan | Design and roadmap under owner review; no code | now |
 | pre-alpha | Every M0 exit criterion passes in CI | end of M0 |
-| alpha | Every M1 exit criterion passes, and the owner has cut at least 3 corpus 2.5D parts from verified pathcraft output on one committed controller (the owner's Smoothieware machine) without a surprise (sign-off noted in the commit that moves the stage) | end of M1 |
+| alpha | Every M1 exit criterion passes, and the owner has cut at least 3 corpus 2.5D parts from verified PathCraft output on one committed controller (the owner's Smoothieware machine) without a surprise (sign-off noted in the commit that moves the stage) | end of M1 |
 | beta | Every M2–M4 exit criterion passes; every v1 operation is reachable from the UI, the CLI and MCP | end of M4 |
 | 1.0 | Every M5 exit criterion passes, including the owner's hardware sign-off per dialect family | end of M5 |
 
@@ -162,7 +162,7 @@ Exit criteria:
 
 ## M5 — v1.0 release (≈ 100 h)
 
-Blocked by: D1
+Blocked by: —
 
 Scope: the committed v1 controllers (GRBL 1.1, Smoothieware, LinuxCNC) with goldens, plus each
 conditional one (grblHAL, Mach3/4, FluidNC) that the owner signs off; machine library (≥ 8 popular desktop

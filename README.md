@@ -1,6 +1,6 @@
-# pathcraft
+# PathCraft
 
-An open-source, pure-Rust, multi-axis CAM program for CNC mills and routers. pathcraft turns
+An open-source, pure-Rust, multi-axis CAM program for CNC mills and routers. PathCraft turns
 parts (STL, STEP, DXF/SVG) into **verified** G-code: an independent simulator replays every
 emitted program against the part and stock, and a program that fails verification is never
 written out. It is planned as a desktop app, a CLI and an MCP server that share one command
@@ -34,7 +34,7 @@ The docs describe the current design. The history of how it got there is in the 
 research behind the design (papers, controller documentation, dependency licenses) is kept in
 maintainer-local notes; each algorithm module names its sources in a `//! Source:` note.
 
-pathcraft is an independent project. Its repository layout and agent workflow are inspired by the
+PathCraft is an independent project. Its repository layout and agent workflow are inspired by the
 ArtCraft apps (for example gridcraft and photocraft), but it is not part of ArtCraft and shares no
 code or standards with it.
 
@@ -48,6 +48,6 @@ Licensed under either of
 at your option. See also [NOTICE](NOTICE).
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in
-pathcraft by you, as defined in the Apache-2.0 license, shall be dual-licensed as above, without
+PathCraft by you, as defined in the Apache-2.0 license, shall be dual-licensed as above, without
 any additional terms or conditions. Commits are signed off under the Developer Certificate of
 Origin; see [CONTRIBUTING.md](CONTRIBUTING.md).
