@@ -1,7 +1,7 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (M0.4: facing heights and pass
-> placement; M0.3: schema 1 JSON shapes)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D25, D26 opened; M0.4: facing
+> heights and pass placement)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -458,7 +458,7 @@ unwrap(prev: Joints, next: Joints) -> Joints             # continuous rotaries: 
 Dialect {
   id: "grbl-1.1" | "smoothieware" | "linuxcnc" | ...,
   units: Mm | Inch,                         # program units; IR is always mm
-  decimals: { mm: 3, inch: 4, deg: 3, feed: 0, rpm: 0 },
+  decimals: { mm: 3, inch: 4, deg: 3, feed: 0, rpm: 0 },   # feed: (proposed, open: D25)
   arcs: { ijk: true, r: false, planes: [G17], max_radius, min_radius, linearize_tol: 0.002 },
   canned_cycles: { g81, g82, g83, g73 } -> bool,     # false ⇒ expand to G0/G1 (default: false everywhere; opt-in per machine)
   comments: Paren | Semicolon | None,  max_line_len: Option<usize>,
@@ -493,7 +493,7 @@ Dialect {
   supports it, feed-per-minute `G94`, cancel comp `G40`, cancel canned `G80`, cancel TLO `G49`
   where supported, WCS select (`G54`…). A post cannot turn these off. The oracle independently
   checks that units, plane and distance mode are set explicitly before the first motion.
-* **Postamble**: spindle off, coolant off, retract to safe Z with `G0` in the WCS (never `G28` by
+* **Postamble** **(proposed, open: D26)**: spindle off, coolant off, retract to safe Z with `G0` in the WCS (never `G28` by
   default), `M30` (or `M2`).
 * **Number formatting**: a single function `fmt_fixed(x, decimals)` built on Rust's `core::fmt`,
   which formats exactly and the same on every platform. Negative zero becomes `0`.

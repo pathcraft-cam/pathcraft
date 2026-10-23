@@ -1,6 +1,7 @@
 # G-code output and input rules
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D1: product name written PathCraft in prose)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D25, D26 opened: feed decimals and
+> final retract)
 
 The detailed rules for the G-code PathCraft writes and reads. The post-processor design is in
 [architecture §6](architecture.md#6-post-processor-design-pathcraft-post-l4) and the parser
@@ -41,13 +42,13 @@ keys are defined in §8.
   - Uppercase.
   - One space between words, or none.
   - Fixed decimals: mm 3 dp (feed 1 dp), inch 4 dp (feed 2 dp). The feed decimals differ from
-    the `Dialect` example in architecture §6 (`feed: 0`); see the roadmap "Open" list.
+    the `Dialect` example in architecture §6 (`feed: 0`) **(proposed, open: D25)**.
   - Always a leading digit (`0.5`, not `.5`). No trailing-zero requirement. No exponent notation (NIST number grammar has none [V] NIST §3.3.2.1).
   - `-0.000` normalized to `0.000`.
   - Lines ≤ 70 characters [J; GRBL's limit is undocumented, and the 128-character RX buffer is [V] GR-IF].
   - Comments `( … )` only, with no nested `(` or `)` inside and ASCII only.
   - LF line endings (NIST accepts CR, LF or both [V]).
-- **Safe-Z move.** Use `G53 G0 Z<machine_safe>` only on controllers that document G53: GRBL, grblHAL, LinuxCNC, Mach, UCCNC, Centroid, MASSO [V]. Not Carbide Motion (G53 not listed) [V] C3D, and not Marlin or Smoothie (different semantics). Otherwise retract to a work-Z clearance height. This differs from the postamble in architecture §6, which retracts in the WCS; see the roadmap "Open" list.
+- **Safe-Z move.** Use `G53 G0 Z<machine_safe>` only on controllers that document G53: GRBL, grblHAL, LinuxCNC, Mach, UCCNC, Centroid, MASSO [V]. Not Carbide Motion (G53 not listed) [V] C3D, and not Marlin or Smoothie (different semantics). Otherwise retract to a work-Z clearance height. This differs from the postamble in architecture §6, which retracts in the WCS **(proposed, open: D26)**.
 - **Rapids.** Every `G0` moves only along Z or only in XY at safe Z, never both (architecture §3,
   "Rapid policy"), so a controller that moves axes independently during G0 ([oracle.md](oracle.md) §2) cannot
   dog-leg into stock or fixtures.

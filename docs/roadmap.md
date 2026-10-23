@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (M0.1–M0.4 landed)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (M0.1–M0.4 landed; D25, D26 block M0.5)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -54,7 +54,7 @@ M7, then 5-axis.
 
 ## M0 — Walking skeleton + oracle (≈ 78 h)
 
-Blocked by: —
+Blocked by: D25, D26 (M0.5 only: feed decimals and the final retract)
 
 Scope: cargo workspace, xtask (`ci`, `layers`, `wasm-check`, `golden`, `verify-corpus`, `floors`, `assets`), clippy and deny
 config, CI; command registry and JSON job file; STL import; flat end mill; **facing** operation;
@@ -235,10 +235,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Verify the citations marked "Not verified" in `local/research/` before an
   algorithm relies on them, and the controller facts in the dialect open items (FluidNC, GRBL M6,
   multi-axis support).
-- Feed decimals: the `Dialect` example in architecture §6 has `feed: 0`, the safe common subset
-  ([gcode.md](gcode.md) §1) says 1 dp (mm) and 2 dp (inch). Settle before M0.5.
-- Final retract: the postamble (architecture §6) retracts in the WCS, the safe common subset
-  ([gcode.md](gcode.md) §1) uses `G53 G0 Z` where the controller documents G53. Settle before M0.5.
 - Path blending: LinuxCNC and Mach blend corners by their configuration (G64), so the cut path
   can deviate from the programmed path the oracle checks. Decide whether the preamble sets
   exact-path mode (G61) where documented, or whether a stated blend tolerance enters the check
