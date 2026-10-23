@@ -1,7 +1,7 @@
 # pathcraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** major (front ends in
-> `apps/`, never-crash mechanics, controller hazards and source keys moved in from the research notes)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (xtask command list
+> matches M0.1, including `ci` and `assets`)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -65,7 +65,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L5 | `pathcraft-engine` | Command registry, session and undo, pipeline (strategy, linking, post, oracle), diagnostics | everything below |
 | L6 | `pathcraft-ui-egui` (`crates/ui-egui`), `pathcraft-mcp` (`crates/mcp`) | Front-end libraries: the egui shell and the MCP server. No CAM logic; they parse input and call commands. The UI crate is swappable | engine (and L0 types for display) |
 | L7 | `pathcraft` (`apps/pathcraft`), `pathcraft-cli` (`apps/pathcraft-cli`) | Binaries: the desktop app, and the CLI (`run`, `verify`, `render`, and `mcp` for the stdio MCP server). They provide the `Host` (§9) and the last-resort panic guard (§13) | L6, engine |
-| — | `xtask` | `layers`, `verify-corpus`, `golden`, `wasm-check`, `floors` | anything (dev only) |
+| — | `xtask` | `ci` (runs every gate below), `layers`, `wasm-check`, `golden`, `verify-corpus`, `floors`, `assets` | anything (dev only) |
 
 Notes on how this refines the proposed layers:
 

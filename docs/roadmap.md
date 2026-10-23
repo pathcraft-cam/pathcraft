@@ -1,7 +1,7 @@
 # pathcraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (front ends in
-> `apps/`, `cargo xtask assets`, UI control channel, engraving fonts as a build input)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (M0 xtask list
+> matches the architecture)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -35,7 +35,7 @@ M7 (proposed, open: D22).
 
 Blocked by: D2, D6, D9, D10, D11, D13, D14, D15, D16, D17, D18, D19
 
-Scope: cargo workspace, xtask (`layers`, `verify-corpus`, `golden`, `wasm-check`), clippy and deny
+Scope: cargo workspace, xtask (`ci`, `layers`, `wasm-check`, `golden`, `verify-corpus`, `floors`, `assets`), clippy and deny
 config, CI; command registry and JSON job file; STL import; flat end mill; **facing** operation;
 **GRBL 1.1 post**; G-code parser; heightmap simulator; verifier; CLI `pathcraft-cli` (`run`, `verify`, `render`);
 minimal stdio MCP server exposing the same commands; first 5 reference parts; golden tests;
@@ -43,7 +43,7 @@ multi-axis-ready formats (pose IR, tool-axis policy, kinematic chains, joint-spa
 
 | ID | Work package | h |
 |---|---|---|
-| M0.1 | Repo skeleton: Cargo workspace, lints (`clippy.toml`, `rustfmt.toml`), `deny.toml`, xtask (`ci`, `layers`, `assets`), CI, `ATTRIBUTION.md` (seeded from `local/research/dependencies.md`), `CODEOWNERS`, `crates/` and `apps/` layout | 8 |
+| M0.1 | Repo skeleton: Cargo workspace, lints (`clippy.toml`, `rustfmt.toml`), `deny.toml`, xtask (`ci`, `layers`, `assets`; the other commands land with the packages that need them), CI, `ATTRIBUTION.md` (seeded from `local/research/dependencies.md`), `CODEOWNERS`, `crates/` and `apps/` layout | 8 |
 | M0.2 | geom/mesh/tool minimal (Vec3, STL binary and ASCII, bbox, flat cutter) | 6 |
 | M0.3 | job + ir + machine JSON, schemas, including the multi-axis fields (§12) | 8 |
 | M0.4 | facing strategy + simple linking (retract to safe Z) | 6 |

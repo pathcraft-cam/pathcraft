@@ -55,7 +55,8 @@ set that applies here.
      `//! Source:` note naming what it implements (paper, book chapter, spec section). That note
      is the public provenance; the research notes behind it are local (see "Local research notes").
    - Never read the source code of copyleft CAM or firmware projects (e.g. FreeCAD CAM,
-     OpenCAMLib, hronn, GRBL, LinuxCNC, PyCAM, CAMotics, Marlin). Reading controller
+     OpenCAMLib, hronn, GRBL, grblHAL, FluidNC, LinuxCNC, Marlin, PyCAM, CAMotics, Kiri:Moto,
+     libactp). Reading controller
      *documentation* for dialect behaviour is fine.
    - pathcraft is dual-licensed **MIT OR Apache-2.0** (`LICENSE-MIT`, `LICENSE-APACHE`). Every
      crate declares `license = "MIT OR Apache-2.0"`. Contributions are accepted under the same
@@ -73,10 +74,10 @@ set that applies here.
    list in [docs/roadmap.md](docs/roadmap.md), or into the questions file if they need the owner
    (see "Owner questions"). Keep the tree building at every step. The progress docs
    ([ROADMAP.md](ROADMAP.md), [docs/roadmap.md](docs/roadmap.md),
-   [docs/architecture.md](docs/architecture.md)) start with a status line
-   (`> **Last reviewed:** … · **Last updated:** … · **Change:** minor|major (what)`). Update "Last updated" and "Change" when you edit the doc, and
-   "Last reviewed" when you check the whole doc against the code. The docs carry no revision
-   history; that stays in git.
+   [docs/architecture.md](docs/architecture.md)) start with a status line:
+   `> **Last reviewed:** … · **Last updated:** … · **Change:** minor|major (what)`.
+   Update "Last updated" and "Change" when you edit the doc, and "Last reviewed" when you check
+   the whole doc against the code. The docs carry no revision history; that stays in git.
 7. **Multi-axis-ready, 3-axis-implemented.** Do not bake 3 axes into types, formats or
    interfaces. Positions are `Pose`s (tip + tool-axis vector) in the workpiece frame; clearance
    is a surface, not a Z value; joint values come only from `pathcraft-kin`. Where v1 supports
@@ -133,7 +134,7 @@ set that applies here.
 | L5 | `crates/engine` | pathcraft-engine | command registry, session, pipeline |
 | L6 | `crates/mcp`, `crates/ui-egui` | pathcraft-mcp, pathcraft-ui-egui | front-end libraries; no CAM logic; the UI crate is swappable |
 | L7 | `apps/pathcraft`, `apps/pathcraft-cli` | pathcraft, pathcraft-cli | binaries: desktop app; CLI (including `pathcraft-cli mcp`) |
-| — | `xtask/` | xtask | `layers`, `verify-corpus`, `golden`, `wasm-check`, `floors` |
+| — | `xtask/` | xtask | `ci` (runs every gate below), `layers`, `wasm-check`, `golden`, `verify-corpus`, `floors`, `assets` |
 | data | `machines/`, `corpus/`, `tests/golden/` | | |
 
 A crate may depend only on lower layers. The oracle may depend only on geom, mesh, tool, kin and
@@ -193,7 +194,7 @@ history and no backup.
   `//! Source:` note (rule 5).
 - Outside contributors without the notes ask a maintainer.
 
-### Task IDs
+## Task IDs
 
 Every commit subject starts with its work package ID: `M0.4: facing strategy`. Branch names
 carry the same ID (`M0.4-facing`). Commits that apply an owner answer use the question ID
@@ -217,6 +218,9 @@ carry the same ID (`M0.4-facing`). Commits that apply an owner answer use the qu
 - Rebase before you finish. Do not force-push shared branches.
 
 ## Before you finish (checklist)
+
+`cargo xtask ci` runs every tool-based item below in one go (the gate CI runs); while iterating,
+run the single steps.
 
 - [ ] `cargo fmt --all --check`
 - [ ] `cargo clippy --workspace --all-targets -- -D warnings`
