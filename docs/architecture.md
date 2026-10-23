@@ -1,7 +1,7 @@
 # pathcraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** major (§6.1–6.2 and §7.1–7.6
-> moved to [gcode.md](gcode.md), §8 to [oracle.md](oracle.md))
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (open-question markers on text
+> that depends on D2, D4, D11–D14, D17, D19)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -56,7 +56,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L0 | `pathcraft-kin` | Kinematic chains: linear and rotary joints, axis directions, pivots, limits. Forward and inverse kinematics, rotary unwrapping (§5.1) | geom |
 | L1 | `pathcraft-job` | Pure serde job model: parts, stock, setups, WCS, machine definition, tool library, operations (§3, §5) | L0 |
 | L1 | `pathcraft-ir` | Machine-neutral toolpath IR (§4) | L0 |
-| L1 | `pathcraft-import` | DXF, SVG and STEP to geom/mesh; tessellation. Takes `&[u8]`, never touches the file system | L0 |
+| L1 | `pathcraft-import` | DXF, SVG and STEP to geom/mesh (proposed, open: D4; STEP: D20); tessellation. Takes `&[u8]`, never touches the file system | L0 |
 | L2 | `pathcraft-strategy` | `facing`, `profile`, `pocket`, `drill`, `adaptive`, `dropcutter`, `waterline`, `zlevel`, … each in its own module behind a common `Strategy` trait | L0, L1 |
 | L3 | `pathcraft-linking` | Leads, ramps, helices, retract policy, ordering (TSP), keep-down links | L0–L2 |
 | L4 | `pathcraft-post` | Post processors: IR to joint values (inverse kinematics) to text, driven by dialect data (§6) | L0–L3 |
@@ -123,7 +123,8 @@ local/                  # gitignored: owner questions, research notes (AGENTS.md
 
 This crate holds pure data: `serde` + `schemars` derives and no behaviour beyond validation.
 It is stored as JSON (`*.pcjob.json`) **(proposed, open: D9)**. Internally every length is **millimetres**
-and every angle is **degrees** in files (radians in code). Display units are a UI preference only.
+and every angle is **degrees** in files (radians in code). Display units are a UI preference only
+**(proposed, open: D2)**.
 
 ```text
 Job
@@ -299,7 +300,8 @@ The same router with a 4th axis along X adds one axis and names it on the part s
   can run 3-axis jobs. v1 posts never emit rotary words. A job that would need a rotary joint to
   move returns `unsupported_axis_mode`.
 * `tool_change.procedure`: `m6` | `m6_then_probe` | `pause_m0` | `split_files`. GRBL 1.1 ignores or
-  rejects M6 depending on version, so the default for GRBL is `split_files` (one file per tool).
+  rejects M6 depending on version, so the default for GRBL is `split_files` (one file per tool)
+  **(proposed, open: D13)**.
   See the tool-change rule in [gcode.md](gcode.md) §1.
 * `wcs_hint` is optional. When present, the oracle checks the machine envelope in absolute
   machine coordinates. When absent, it checks only the *span* of the program against the axis
@@ -349,7 +351,7 @@ Dialect {
   supports: { g43: bool, g64: Option<f64>, g91_1: bool, unit_words: bool, m7: bool, m8: bool, g53: bool },
   rotary: { words: [A | B | C], wrap: Continuous | Shortest | Signed,      # how the controller treats
             feed_mode: InverseTime | DegPerMin | None, tcp: None | G43_4 }, # rotary moves; empty = no rotaries
-  # never emitted by any dialect: G28, G28.1, G30, G92, G10, G41/G42, R-format arcs, N numbers
+  # never emitted by any dialect: G28, G28.1, G30, G92, G10, G41/G42 (proposed, open: D11), R-format arcs, N numbers
   # (semantics diverge across controllers; see gcode.md §2)
 }
 ```
@@ -368,7 +370,7 @@ Dialect {
   centre to output precision. If the radius mismatch exceeds the dialect's documented arc
   tolerance, it re-derives the centre, or splits or linearises the arc. The result must still
   pass the oracle.
-* **Linearisation** (arcs not in G17, helices on controllers that lack them): chord error ≤
+* **Linearisation** (arcs not in G17, helices on controllers that lack them; proposed, open: D12): chord error ≤
   `linearize_tol` (default 0.002 mm), always biased *outwards* from the part (safe side).
   Biasing outwards keeps chords from cutting into convex walls.
 * **Rotary output** (designed now, built in M6). Per block: inverse kinematics (§5.1), then
@@ -406,7 +408,7 @@ other CAM programs (for `verify`).
 * Canned cycles G81/G82/G83/G73 are expanded into canonical rapids and feeds, so the simulator
   sees exactly what the controller will do (R plane, G98/G99).
 * **Unsupported means an error, not a skip**: G41/G42 (pathcraft never emits them and the oracle
-  does not model them), G68 rotation, G51 scaling, macros, `O` subroutines, and parameters `#`
+  does not model them; proposed, open: D11), G68 rotation, G51 scaling, macros, `O` subroutines, and parameters `#`
   are rejected with a location. The oracle cannot verify what it cannot interpret.
 * The dialect is a parser option, because some semantics differ (e.g. GRBL's arc radius tolerance,
   or whether M6 is an error). The default is strict RS274NGC.
@@ -457,7 +459,8 @@ pub enum Location { Param(JsonPointer), Op(OpId), Point(Vec3), Region(Polygon), 
   available for a release.
 * MCP: each command becomes one MCP tool (`.` → `_`), with the JSON schema as `inputSchema`, and docs
   as `description`. PNG outputs are returned as MCP image content. File access is confined to
-  workspace roots passed at startup. The MCP server has no capability to talk to a machine.
+  workspace roots passed at startup. The MCP server has no capability to talk to a machine
+  **(proposed, open: D19)**.
   Implementation: `rmcp` (official SDK, Apache-2.0/MIT, features `server` + `transport-io` only;
   its `auth` feature pulls C code). The SDK sits behind a thin adapter, so a hand-rolled stdio JSON-RPC
   loop can replace it if rmcp's fast release cadence becomes a burden.
@@ -467,7 +470,8 @@ pub enum Location { Param(JsonPointer), Op(OpId), Point(Vec3), Region(Polygon), 
 ## 10. Determinism
 
 Requirement: the same job + same pathcraft version gives **byte-identical G-code**. The target is
-the same bytes on every supported platform (Linux, macOS, Windows, wasm). CI enforces it.
+the same bytes on every supported platform (Linux, macOS, Windows, wasm) **(proposed, open: D14,
+D17)**. CI enforces it.
 
 | Source of nondeterminism | Rule |
 |---|---|

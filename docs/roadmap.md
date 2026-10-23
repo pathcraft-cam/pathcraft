@@ -1,13 +1,13 @@
 # pathcraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (stage gates;
-> references follow the split into gcode.md and oracle.md)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor ("gates green" marked as
+> depending on D17 and D18)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
 Exit criteria are measurable: corpus metrics, tests and gates, not impressions. "Gates green" means
 the full "before you finish" checklist in [AGENTS.md](../AGENTS.md) passes in CI on Linux,
-macOS and Windows, plus the wasm check.
+macOS and Windows, plus the wasm check (proposed, open: D17, D18).
 
 Estimates are **agent-hours** (one capable coding agent working with tool access, including test
 writing and review fixes). They are planning numbers with roughly ±50 % uncertainty. Parallel
