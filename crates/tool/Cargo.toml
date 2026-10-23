@@ -13,3 +13,5 @@ allow = ["pathcraft-geom"]
 
 [dependencies]
 pathcraft-geom = { path = "../geom" }
+schemars.workspace = true
+serde.workspace = true

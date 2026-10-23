@@ -1,0 +1,438 @@
+//! Job validation: every problem, each with a JSON pointer.
+
+use crate::DataError;
+use crate::Machine;
+use crate::error::code;
+use crate::error::ptr;
+use crate::job::*;
+use crate::machine::check_id;
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+
+struct Errors(Vec<DataError>);
+
+impl Errors {
+    fn push(&mut self, code: &'static str, at: String, msg: impl Into<String>) {
+        self.0.push(DataError::at(code, at, msg));
+    }
+
+    fn invalid(&mut self, at: String, msg: impl Into<String>) {
+        self.push(code::INVALID_VALUE, at, msg);
+    }
+
+    fn id(&mut self, at: String, id: &str, seen: &mut BTreeSet<String>, what: &str) {
+        if let Err(m) = check_id(id) {
+            self.invalid(at, m);
+        } else if !seen.insert(id.to_owned()) {
+            self.push(
+                code::DUPLICATE_ID,
+                at,
+                format!("{what} id `{id}` is used twice"),
+            );
+        }
+    }
+
+    fn positive(&mut self, at: String, v: f64) {
+        if !(v.is_finite() && v > 0.0) {
+            self.invalid(at, format!("must be above 0, is {v}"));
+        }
+    }
+
+    fn non_negative(&mut self, at: String, v: f64) {
+        if !(v.is_finite() && v >= 0.0) {
+            self.invalid(at, format!("must not be negative, is {v}"));
+        }
+    }
+
+    fn angle(&mut self, at: String, v: f64) {
+        if !(v > 0.0 && v <= 90.0) {
+            self.invalid(
+                at,
+                format!("must be above 0 and at most 90 degrees, is {v}"),
+            );
+        }
+    }
+
+    fn box_(&mut self, at: &str, min: [f64; 3], max: [f64; 3]) {
+        if (0..3).any(|i| min.get(i) >= max.get(i)) {
+            self.invalid(
+                ptr(at, "max"),
+                format!("{max:?} is not above min {min:?} on every axis"),
+            );
+        }
+    }
+}
+
+fn det3(m: [[f64; 3]; 3]) -> f64 {
+    let [[a, b, c], [d, e, f], [g, h, i]] = m;
+    a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
+}
+
+/// `holder[1].z0` -> `holder/1/z0`, `cutter.d` -> `cutter/d`.
+fn field_pointer(base: &str, field: &str) -> String {
+    let tokens = field.replace(']', "").replace(['[', '.'], "/");
+    tokens.split('/').fold(base.to_owned(), |p, t| ptr(&p, t))
+}
+
+impl Job {
+    pub fn validate(&self, machines: &BTreeMap<String, Machine>) -> Vec<DataError> {
+        let mut e = Errors(Vec::new());
+        if self.schema != JOB_SCHEMA {
+            e.push(
+                code::SCHEMA_VERSION,
+                "/schema".into(),
+                format!("expected `{JOB_SCHEMA}`, found `{}`", self.schema),
+            );
+        }
+        let machine = match &self.machine {
+            MachineSel::Inline(m) => {
+                e.0.extend(m.validate("/machine/inline"));
+                Some(m.as_ref())
+            }
+            MachineSel::Ref { id } => {
+                let m = machines.get(id);
+                if m.is_none() {
+                    e.push(
+                        code::UNKNOWN_REFERENCE,
+                        "/machine/ref/id".into(),
+                        format!("no machine `{id}` in the machine library"),
+                    );
+                }
+                m
+            }
+        };
+
+        let mut tool_ids = BTreeSet::new();
+        let mut numbers = BTreeSet::new();
+        for (i, t) in self.tools.iter().enumerate() {
+            let at = ptr("/tools", i);
+            e.id(ptr(&at, "id"), &t.id, &mut tool_ids, "tool");
+            let tool_at = ptr(&at, "tool");
+            if let Err(te) = t.tool.validate() {
+                e.invalid(field_pointer(&tool_at, &te.field), te.message);
+            }
+            if t.tool.number == 0 {
+                e.invalid(ptr(&tool_at, "number"), "T numbers start at 1");
+            } else if !numbers.insert(t.tool.number) {
+                e.push(
+                    code::DUPLICATE_ID,
+                    ptr(&tool_at, "number"),
+                    format!("T{} is used twice", t.tool.number),
+                );
+            }
+            for (j, p) in t.presets.iter().enumerate() {
+                let pa = ptr(&ptr(&at, "presets"), j);
+                for (f, v) in [
+                    ("rpm", p.rpm),
+                    ("cut", p.cut),
+                    ("plunge", p.plunge),
+                    ("step_down", p.step_down),
+                    ("step_over", p.step_over),
+                ] {
+                    e.positive(ptr(&pa, f), v);
+                }
+            }
+        }
+
+        let mut part_ids = BTreeSet::new();
+        for (i, p) in self.parts.iter().enumerate() {
+            let at = ptr("/parts", i);
+            e.id(ptr(&at, "id"), &p.id, &mut part_ids, "part");
+            self.check_source(&mut e, &ptr(&at, "source"), &p.source);
+            let lin = p.transform.map(|r| [r[0], r[1], r[2]]);
+            if !(det3(lin).is_finite() && det3(lin) > 0.0) {
+                e.invalid(
+                    ptr(&at, "transform"),
+                    "the linear part must have a positive determinant (no mirroring, not singular)",
+                );
+            }
+        }
+
+        let mut setup_ids = BTreeSet::new();
+        let mut op_ids = BTreeSet::new();
+        for (i, s) in self.setups.iter().enumerate() {
+            let at = ptr("/setups", i);
+            e.id(ptr(&at, "id"), &s.id, &mut setup_ids, "setup");
+            self.check_setup(&mut e, &at, s);
+            for (j, op) in s.operations.iter().enumerate() {
+                let oa = ptr(&ptr(&at, "operations"), j);
+                e.id(ptr(&oa, "id"), &op.id, &mut op_ids, "operation");
+                self.check_operation(&mut e, &oa, op, machine);
+            }
+        }
+        e.0
+    }
+
+    fn check_source(&self, e: &mut Errors, at: &str, s: &PartSource) {
+        if s.path.is_empty() {
+            e.invalid(ptr(at, "path"), "empty");
+        }
+        if s.sha256.len() != 64
+            || !s
+                .sha256
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            e.invalid(ptr(at, "sha256"), "must be 64 lower-case hex digits");
+        }
+        if s.format != PartFormat::Stl {
+            e.push(
+                code::UNSUPPORTED,
+                ptr(at, "format"),
+                "this build imports STL only (DXF and SVG: M1; STEP and 3MF: M3)",
+            );
+        }
+    }
+
+    fn check_setup(&self, e: &mut Errors, at: &str, s: &Setup) {
+        let shape = ptr(&ptr(at, "stock"), "shape");
+        match &s.stock.shape {
+            StockShape::Box { min, max } => e.box_(&ptr(&shape, "box"), *min, *max),
+            StockShape::Cylinder { .. } => e.push(
+                code::UNSUPPORTED_AXIS_MODE,
+                ptr(&shape, "cylinder"),
+                "cylinder stock needs rotary work (roadmap M6)",
+            ),
+            StockShape::FromPart { part, offset } => {
+                let pa = ptr(&shape, "from_part");
+                if self.part(part).is_none() {
+                    e.push(
+                        code::UNKNOWN_REFERENCE,
+                        ptr(&pa, "part"),
+                        format!("no part `{part}`"),
+                    );
+                }
+                e.non_negative(ptr(&pa, "offset"), *offset);
+            }
+            StockShape::FromMesh { .. } => e.push(
+                code::UNSUPPORTED,
+                ptr(&shape, "from_mesh"),
+                "stock from a mesh is not implemented yet (roadmap M4)",
+            ),
+        }
+
+        let wcs = ptr(at, "wcs");
+        let r = s.wcs.orientation;
+        let orthonormal = (0..3).all(|i| {
+            (0..3).all(|j| {
+                let dot: f64 = (0..3).map(|k| r[i][k] * r[j][k]).sum();
+                (dot - if i == j { 1.0 } else { 0.0 }).abs() <= 1e-9
+            })
+        }) && det3(r) > 0.0;
+        if !orthonormal {
+            e.invalid(
+                ptr(&wcs, "orientation"),
+                "must be a rotation (orthonormal, determinant +1)",
+            );
+        } else if r != crate::job::ROT_IDENTITY {
+            // A turn about +Z keeps the tool axis; any other turn tilts it.
+            if r[2] == [0.0, 0.0, 1.0] {
+                e.push(
+                    code::UNSUPPORTED,
+                    ptr(&wcs, "orientation"),
+                    "a rotated workpiece frame is not implemented yet",
+                );
+            } else {
+                e.push(
+                    code::UNSUPPORTED_AXIS_MODE,
+                    ptr(&wcs, "orientation"),
+                    "a tilted workpiece frame needs a rotary axis (roadmap M6)",
+                );
+            }
+        }
+        if let WcsOrigin::PartPoint { part, .. } = &s.wcs.origin
+            && self.part(part).is_none()
+        {
+            e.push(
+                code::UNKNOWN_REFERENCE,
+                ptr(&ptr(&ptr(&wcs, "origin"), "part_point"), "part"),
+                format!("no part `{part}`"),
+            );
+        }
+
+        match &s.workholding {
+            Workholding::Table => {}
+            Workholding::Rotary { .. } => e.push(
+                code::UNSUPPORTED_AXIS_MODE,
+                ptr(&ptr(at, "workholding"), "rotary"),
+                "rotary workholding is not implemented yet (roadmap M6)",
+            ),
+        }
+        for (i, f) in s.fixtures.iter().enumerate() {
+            let fa = ptr(&ptr(at, "fixtures"), i);
+            match f.shape {
+                FixtureShape::Box { min, max } => e.box_(&ptr(&ptr(&fa, "shape"), "box"), min, max),
+            }
+        }
+        match s.clearance {
+            Clearance::Plane { .. } => {}
+            Clearance::Cylinder { .. } => e.push(
+                code::UNSUPPORTED_AXIS_MODE,
+                ptr(&ptr(at, "clearance"), "cylinder"),
+                "a cylindrical clearance surface needs rotary work (roadmap M6)",
+            ),
+        }
+    }
+
+    fn check_operation(&self, e: &mut Errors, at: &str, op: &Operation, machine: Option<&Machine>) {
+        if self.tool(&op.tool).is_none() {
+            e.push(
+                code::UNKNOWN_REFERENCE,
+                ptr(at, "tool"),
+                format!("no tool `{}`", op.tool),
+            );
+        }
+
+        let axis = ptr(at, "tool_axis");
+        match &op.tool_axis {
+            ToolAxis::Fixed(v) => {
+                let len2: f64 = v.iter().map(|x| x * x).sum();
+                if (len2 - 1.0).abs() > 1e-9 {
+                    e.invalid(ptr(&axis, "fixed"), format!("{v:?} is not a unit vector"));
+                } else if *v != [0.0, 0.0, 1.0] {
+                    e.push(
+                        code::UNSUPPORTED_AXIS_MODE,
+                        ptr(&axis, "fixed"),
+                        "this build machines with the tool axis +Z only",
+                    );
+                }
+            }
+            ToolAxis::Indexed { .. } => e.push(
+                code::UNSUPPORTED_AXIS_MODE,
+                ptr(&axis, "indexed"),
+                "indexed tool axes are not implemented yet (roadmap M6)",
+            ),
+            ToolAxis::Wrapped { .. } => e.push(
+                code::UNSUPPORTED_AXIS_MODE,
+                ptr(&axis, "wrapped"),
+                "wrapped operations are not implemented yet (roadmap M7)",
+            ),
+            ToolAxis::Simultaneous { .. } => e.push(
+                code::UNSUPPORTED_AXIS_MODE,
+                ptr(&axis, "simultaneous"),
+                "simultaneous tool axes are not implemented yet (roadmap M7)",
+            ),
+        }
+
+        let kind = ptr(at, "kind");
+        match &op.kind {
+            OpKind::Facing(f) => {
+                let fa = ptr(&kind, "facing");
+                if !(f.stepover > 0.0 && f.stepover <= 1.0) {
+                    e.invalid(
+                        ptr(&fa, "stepover"),
+                        format!("must be above 0 and at most 1, is {}", f.stepover),
+                    );
+                }
+                if let Some(o) = f.overrun {
+                    e.non_negative(ptr(&fa, "overrun"), o);
+                }
+            }
+        }
+
+        let geo = ptr(at, "geometry");
+        if let Some(p) = &op.geometry.part
+            && self.part(p).is_none()
+        {
+            e.push(
+                code::UNKNOWN_REFERENCE,
+                ptr(&geo, "part"),
+                format!("no part `{p}`"),
+            );
+        }
+        if op.geometry.select != Selection::All {
+            e.push(
+                code::UNSUPPORTED,
+                ptr(&geo, "select"),
+                "only `all` is implemented yet",
+            );
+        }
+
+        let fa = ptr(at, "feeds");
+        let f = op.feeds;
+        e.positive(ptr(&fa, "rpm"), f.rpm);
+        e.positive(ptr(&fa, "cut"), f.cut);
+        e.positive(ptr(&fa, "plunge"), f.plunge);
+        if let Some(v) = f.ramp {
+            e.positive(ptr(&fa, "ramp"), v);
+        }
+        if let Some(v) = f.lead {
+            e.positive(ptr(&fa, "lead"), v);
+        }
+        if let Some(m) = machine {
+            for (name, v) in [("cut", Some(f.cut)), ("ramp", f.ramp), ("lead", f.lead)] {
+                if let Some(v) = v
+                    && v > m.feeds.max_cut
+                {
+                    e.invalid(
+                        ptr(&fa, name),
+                        format!(
+                            "{v} mm/min is above the machine's max_cut {}",
+                            m.feeds.max_cut
+                        ),
+                    );
+                }
+            }
+            if f.plunge > m.feeds.max_plunge {
+                e.invalid(
+                    ptr(&fa, "plunge"),
+                    format!(
+                        "{} mm/min is above the machine's max_plunge {}",
+                        f.plunge, m.feeds.max_plunge
+                    ),
+                );
+            }
+            if f.rpm < m.spindle.min_rpm || f.rpm > m.spindle.max_rpm {
+                e.invalid(
+                    ptr(&fa, "rpm"),
+                    format!(
+                        "{} is outside the spindle range {} to {}",
+                        f.rpm, m.spindle.min_rpm, m.spindle.max_rpm
+                    ),
+                );
+            }
+        }
+
+        let ha = ptr(at, "heights");
+        let h = op.heights;
+        if let Some(v) = h.step_down {
+            e.positive(ptr(&ha, "step_down"), v);
+        }
+        for (name, v) in [
+            ("allowance_xy", h.allowance_xy),
+            ("allowance_z", h.allowance_z),
+        ] {
+            if let Some(v) = v {
+                e.non_negative(ptr(&ha, name), v);
+            }
+        }
+        if let (Some(top), Some(bottom)) = (h.top, h.bottom)
+            && top < bottom
+        {
+            e.invalid(ptr(&ha, "bottom"), format!("{bottom} is above top {top}"));
+        }
+
+        let la = ptr(at, "linking");
+        match op.linking.entry {
+            Entry::Plunge => {}
+            Entry::Ramp { angle } => e.angle(ptr(&ptr(&ptr(&la, "entry"), "ramp"), "angle"), angle),
+            Entry::Helix { r, angle } => {
+                let ha = ptr(&ptr(&la, "entry"), "helix");
+                e.positive(ptr(&ha, "r"), r);
+                e.angle(ptr(&ha, "angle"), angle);
+            }
+        }
+        for (name, lead) in [
+            ("lead_in", &op.linking.lead_in),
+            ("lead_out", &op.linking.lead_out),
+        ] {
+            match lead {
+                None => {}
+                Some(Lead::Arc { r }) => e.positive(ptr(&ptr(&ptr(&la, name), "arc"), "r"), *r),
+                Some(Lead::Line { length }) => {
+                    e.positive(ptr(&ptr(&ptr(&la, name), "line"), "length"), *length)
+                }
+            }
+        }
+    }
+}

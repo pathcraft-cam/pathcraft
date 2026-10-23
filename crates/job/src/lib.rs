@@ -1,4 +1,9 @@
-//! Serde job model and machine definitions.
+//! Serde job model and machine definitions (architecture §3 and §5).
+//!
+//! Pure data plus validation. Lengths are mm and angles degrees in files. Every file has a
+//! versioned `schema` field; unknown fields are errors. Validation reports every problem with a
+//! JSON pointer, and multi-axis values that v1 cannot machine return `unsupported_axis_mode`
+//! (golden rule 7).
 #![forbid(unsafe_code)]
 #![deny(
     clippy::unwrap_used,
@@ -8,3 +13,15 @@
     clippy::todo,
     clippy::unimplemented
 )]
+
+mod error;
+mod job;
+mod machine;
+pub mod schema;
+mod validate;
+
+pub use error::DataError;
+pub use error::Location;
+pub use error::code;
+pub use job::*;
+pub use machine::*;

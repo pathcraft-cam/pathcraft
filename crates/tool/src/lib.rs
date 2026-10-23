@@ -13,13 +13,17 @@
     clippy::unimplemented
 )]
 
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde::Serialize;
 use std::fmt;
 
 /// The cutting shape. v1 implements the flat end mill; ball, bull-nose, V-bit, drill, chamfer and
 /// engraver follow with the strategies and oracle checks that use them (roadmap M3, M5).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Cutter {
-    /// Flat end mill of diameter `d`.
+    /// Flat end mill of diameter `d` (mm).
     Flat { d: f64 },
 }
 
@@ -48,7 +52,8 @@ impl Cutter {
 }
 
 /// One section of the holder stack: a cone frustum from `z0` (diameter `d0`) to `z1` (`d1`).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct HolderSection {
     pub z0: f64,
     pub z1: f64,
@@ -58,25 +63,36 @@ pub struct HolderSection {
 
 /// A tool's physical data (architecture §3, "Tool"). The library entry around it (id, feed
 /// presets per material) belongs to the job model.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Tool {
     /// The T word.
     pub number: u32,
     pub name: String,
+    /// Cutting shape. v1: `flat`.
     pub cutter: Cutter,
-    /// Measured cutting diameter; replaces the nominal one everywhere when set.
+    /// Measured cutting diameter (mm); replaces the nominal one everywhere when set.
+    /// Default: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub measured_d: Option<f64>,
+    /// Length of the cutting flutes (mm).
     pub flute_length: f64,
+    /// Shank diameter (mm).
     pub shank_d: f64,
-    /// Length from the holder face to the tip.
+    /// Length from the holder face to the tip (mm).
     pub stickout: f64,
-    /// Length from the spindle nose to the tip.
+    /// Length from the spindle nose to the tip (mm).
     pub gauge_length: f64,
+    /// Number of flutes.
     pub flutes: u32,
+    /// Whether the tool cuts at its centre (can plunge).
     pub center_cutting: bool,
     /// Steepest ramp into material, degrees from the plane normal to the tool axis.
+    /// Default: 90 for centre-cutting tools, 0 otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_ramp_angle: Option<f64>,
-    /// From the tip upwards, starting at or above `stickout`.
+    /// Holder sections from the tip upwards, starting at or above `stickout`. Default: none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub holder: Vec<HolderSection>,
 }
 

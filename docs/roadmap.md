@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D24 answered; M0.1 and M0.2 landed)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (M0.1–M0.3 landed)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 

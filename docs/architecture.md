@@ -1,7 +1,7 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D24: derive macros allowed;
-> M0.2: same-layer dependencies through `allow`)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (M0.3: schema 1 JSON shapes,
+> facing parameters, published schemas)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -200,6 +200,25 @@ Job
           └─ linking: { entry: Plunge|Ramp{angle}|Helix{r,angle}, lead_in, lead_out, retract: Full|Minimum|KeepDown }
 ```
 
+**Schema 1 in JSON.** The published schemas are `schemas/pathcraft.job-1.json` and
+`schemas/pathcraft.machine-1.json`, generated from the types; a test fails when they drift, and
+regenerating them is a format change. Enums are written externally tagged in snake_case
+(`{"ref": {"id": "…"}}` or `{"inline": {…}}` for the machine, `{"fixed": [0, 0, 1]}` for the
+tool axis, `{"facing": {…}}` for the operation kind), except cutters and machine axes, which
+carry a `kind` field. A tool-library entry is `{ id, tool, presets }` with the physical `Tool`
+of `pathcraft-tool` inside. Part transforms are row-major 3×4 matrices (default identity; the
+linear part must have a positive determinant), WCS orientations row-major 3×3 rotations. A
+reference to a missing tool, part or machine is `unknown_reference`; values a build does not
+implement yet (other part formats, other selections, stock from a mesh) are `unsupported`.
+v1 rejects with `unsupported_axis_mode`: a tool axis other than `{"fixed": [0, 0, 1]}`,
+rotary workholding, cylinder stock, cylindrical clearance, and a WCS orientation that tilts
+the tool axis.
+
+**Facing** (M0) flattens the stock top over the stock outline from `heights.top` to
+`heights.bottom`: `stepover` (fraction of the effective diameter, 0 < s ≤ 1, default 0.6),
+`pattern` (`zigzag` default, or `one_way`), `angle` (pass direction in degrees from +X,
+default 0) and `overrun` (mm past the stock edge, default tool radius + 1 mm).
+
 Rules:
 
 * Unknown fields are an error (`#[serde(deny_unknown_fields)]`), which follows from golden rule 2.
@@ -378,7 +397,9 @@ The same router with a 4th axis along X adds one axis and names it on the part s
 * `axes[*].kind`: `linear` | `rotary`. A rotary axis has `dir` (positive rotation by the
   right-hand rule), `pivot` (a point on the axis, in machine coordinates; nominal, a setup can
   override it with a measured value), `range` (`{ "min", "max" }` in degrees, or `"continuous"`),
-  and feeds in deg/min.
+  and feeds in deg/min. Linear axes carry `min` and `max` in mm. Axis letters are X, Y, Z for
+  linear and A, B, C for rotary axes; every axis appears once in the chain, linear ones on the
+  tool side. `controller.overrides` defines no keys yet, so any key is an error.
 * v1 reads and validates every machine definition, rotary axes included, so a 4-axis machine
   can run 3-axis jobs. v1 posts never emit rotary words. A job that would need a rotary joint to
   move returns `unsupported_axis_mode`.
