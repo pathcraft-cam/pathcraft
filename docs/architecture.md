@@ -1,7 +1,7 @@
 # pathcraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D12: G17 arcs only on dialects
-> with verified arc semantics)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D5: desktop UI workflow and its
+> four verification rules, §9.1)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -558,6 +558,23 @@ pub enum Location { Param(JsonPointer), Op(OpId), Point(Vec3), Region(Polygon), 
   Implementation: `rmcp` (official SDK, Apache-2.0/MIT, features `server` + `transport-io` only;
   its `auth` feature pulls C code). The SDK sits behind a thin adapter, so a hand-rolled stdio JSON-RPC
   loop can replace it if rmcp's fast release cadence becomes a burden.
+
+### 9.1 Desktop UI (`pathcraft-ui-egui`, L6)
+
+The workflow is the familiar one (a Setup → Operations tree, a tool library, simulate and
+verify), so users of other CAM programs find their way. The visual design, layout and naming are
+pathcraft's own; no other program's assets or layouts are copied (AGENTS.md rule 8). The UI is a
+thin shell: every action is a registry command, shown as that command (copyable for the CLI or
+MCP). Four rules make verification visible:
+
+* **No export without a passing verification.** The export action shows the verify status and is
+  disabled while verification fails (the pipeline enforces this anyway, §13).
+* **Warnings cannot disappear silently.** Unreachable regions and other warnings stay in the
+  always-visible verify panel until the job changes. They can be acknowledged, not hidden.
+* **Units and context are always visible:** display units, the part's bounding box (§3), and the
+  selected machine and dialect, in the status bar. This guards against a wrong unit or machine.
+* **Playback shows what the oracle checked.** Simulation playback runs from the oracle's stock
+  model, not from the toolpath preview.
 
 ---
 

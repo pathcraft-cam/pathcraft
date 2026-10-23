@@ -2,7 +2,7 @@
 
 **Stage: plan (Phase 1)** · next: pre-alpha, at the end of M0 (the walking skeleton with the oracle), once its owner questions are answered
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D12 answered; M1 unblocked)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D5 answered)
 
 pathcraft turns parts (STL, STEP, DXF/SVG) into G-code that an independent simulator has verified
 against part and stock; a program that fails verification is never written out. v1.0 machines in
@@ -33,7 +33,7 @@ M0 lands; they are measured by the oracle, never estimated.
 |---|---|---|---|
 | M0 | Walking skeleton: facing, GRBL post, G-code parser, heightmap oracle, CLI, MCP | ≈ 82 h | D15 |
 | M1 | 2.5D core: profile, pocket, zigzag, drilling, entries, ordering, DXF/SVG, LinuxCNC and Smoothieware posts | ≈ 140 h | — |
-| M2 | Desktop UI v1 | ≈ 120 h | D5, D7 |
+| M2 | Desktop UI v1 | ≈ 120 h | D7 |
 | M3 | 3D finishing and roughing, STEP and 3MF import | ≈ 160 h | D20 |
 | M4 | Adaptive clearing and rest machining | ≈ 150 h | D21 |
 | M5 | v1.0 release: all v1 controllers, machine library, engraving, installers | ≈ 100 h | D1, D8, D23 |

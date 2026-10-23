@@ -1,6 +1,6 @@
 # pathcraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D12 answered; M1 unblocked)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D5 answered; UI verification rules in M2)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -108,7 +108,7 @@ Exit criteria:
 
 ## M2 — Desktop UI v1 (≈ 120 h)
 
-Blocked by: D5, D7
+Blocked by: D7
 
 Scope: egui/wgpu app (`apps/pathcraft` over `crates/ui-egui`). Job tree (setups → ops), part and stock view, toolpath preview coloured by
 move class, simulation playback from the oracle heightmap, verify report panel with click-to-locate,
@@ -120,6 +120,7 @@ offscreen snapshot example let agents drive and look at the app, documented in
 Exit criteria:
 - [ ] A scripted UI test (egui_kittest or headless harness) builds the M1 pocket job from scratch. Its G-code is byte-identical to the CLI result.
 - [ ] Test: every UI action maps to a registry id; no command is UI-only.
+- [ ] UI tests for the verification rules (architecture §9.1): export is disabled while verification fails; a warning stays visible until the job changes; units, bounding box, machine and dialect are shown.
 - [ ] 1 M-segment toolpath preview at ≥ 30 fps on the CI reference GPU (software renderer: ≥ 10 fps).
 - [ ] Undo/redo round-trips for all M1 ops (property test: random edit sequences, then undo all, returns the original job byte-for-byte).
 
