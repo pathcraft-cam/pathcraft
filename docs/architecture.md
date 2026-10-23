@@ -1,7 +1,7 @@
 # pathcraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (open-question markers on text
-> that depends on D2, D4, D11–D14, D17, D19)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D2: millimetres everywhere,
+> inch only at the UI and post boundaries)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -123,8 +123,10 @@ local/                  # gitignored: owner questions, research notes (AGENTS.md
 
 This crate holds pure data: `serde` + `schemars` derives and no behaviour beyond validation.
 It is stored as JSON (`*.pcjob.json`) **(proposed, open: D9)**. Internally every length is **millimetres**
-and every angle is **degrees** in files (radians in code). Display units are a UI preference only
-**(proposed, open: D2)**.
+and every angle is **degrees** in files (radians in code), with no per-job unit setting. The UI
+shows mm by default, with a per-user inch preference; a post emits inch programs (G20) when the
+machine definition asks for them, and the oracle verifies them by parsing them back. Conversion
+happens only at the UI and post boundaries, so the engine has one code path.
 
 ```text
 Job
