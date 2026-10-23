@@ -7,15 +7,11 @@ multi-axis from the start ([architecture §12](docs/architecture.md#12-multi-axi
 Read this file fully before your first change. The architecture is in
 [docs/architecture.md](docs/architecture.md); the one-page status is [ROADMAP.md](ROADMAP.md).
 
-pathcraft is an ArtCraft app. Siblings with the same conventions: `../gridcraft` (Excel),
-`../photocraft` (Photoshop), `../effectcraft` (After Effects) and others. The standards shared
-across the craft apps live in `storytold/craftrules`, checked out next to the craft apps (the
-repository is not public; outside contributors ask a maintainer for the standards relevant to
-their change). Read its `README.md` at the start of a session and contribute reusable learnings
-back there. Where a craftrules standard and this file disagree, this file wins: a CAM program can
-break a machine, so some rules here are stricter. Repos don't share code; shared Rust components
-come from `storytold/craft-libs`, pinned by immutable git revision, and only if they meet rule 5
-and the wasm rule.
+pathcraft is an independent project. Its layout and workflow (apps/ and crates/, the never-crash
+and asset rules, status lines on progress docs, local `plan/` notes) are inspired by the ArtCraft
+apps such as `storytold/gridcraft` and `storytold/photocraft`, but pathcraft is not part of
+ArtCraft: it shares no code, standards or dependencies with them, and this file is the only rule
+set that applies here.
 
 > **Status: Phase 1, plan only.** There is no Cargo workspace yet. The crates, `cargo xtask`
 > commands, `cargo deny` config, `ATTRIBUTION.md`, `CODEOWNERS` and `oracle/tolerances.json`
@@ -33,7 +29,7 @@ and the wasm rule.
    anything without a diagnostic.
 3. **Never crash.** A malformed STL, DXF, SVG, STEP or G-code file, a bad job, machine or tool
    file, or a bad CLI or MCP parameter must produce an error the user or agent can act on, never a
-   panic. Shared standard: craftrules `standards/never-crash.md`.
+   panic.
    - **No panics in non-test code:** `unwrap`, `expect`, `panic!`, `unreachable!`, `todo!` and
      `unimplemented!` are denied by clippy (every crate carries `#![deny(clippy::unwrap_used,
      clippy::expect_used, clippy::panic, clippy::unreachable, clippy::todo,
@@ -79,8 +75,7 @@ and the wasm rule.
    (see "Owner questions"). Keep the tree building at every step. The progress docs
    ([ROADMAP.md](ROADMAP.md), [docs/roadmap.md](docs/roadmap.md),
    [docs/architecture.md](docs/architecture.md)) start with a status line
-   (`> **Last reviewed:** … · **Last updated:** … · **Change:** minor|major (what)`, craftrules
-   `standards/progress-docs.md`). Update "Last updated" and "Change" when you edit the doc, and
+   (`> **Last reviewed:** … · **Last updated:** … · **Change:** minor|major (what)`). Update "Last updated" and "Change" when you edit the doc, and
    "Last reviewed" when you check the whole doc against the code. The docs carry no revision
    history; that stays in git.
 7. **Multi-axis-ready, 3-axis-implemented.** Do not bake 3 axes into types, formats or
@@ -97,10 +92,11 @@ and the wasm rule.
      contributor, public domain / CC0, or under a licence that allows redistribution (no NC/ND).
      It gets a row in `ATTRIBUTION.md` (path, author, source, licence) in the same change;
      `cargo xtask assets` enforces it. Prefer art and sample parts generated in code.
-   - **Fonts are never committed.** They live in `storytold/craft-fonts` (craftrules
-     `standards/fonts.md`), an optional build input (`CRAFT_FONTS_DIR`). Without it, the UI uses
-     system and egui default fonts, and an engraving operation that needs a missing font returns
-     an error (rule 2). Single-line engraving fonts (Hershey data) go to craft-fonts as well.
+   - **Fonts are never committed.** They are an optional build input outside the repository
+     (`PATHCRAFT_FONTS_DIR`, a directory of font files, each with its licence). Without it, the
+     UI uses system and egui default fonts, and an engraving operation that needs a missing font
+     returns an error (rule 2). Single-line engraving fonts (Hershey data) are supplied the same
+     way.
    - Never commit screenshots of other CAM programs.
 
 ## Orientation
@@ -187,7 +183,7 @@ rules live only in the tracked docs and config.
 
 ## Local planning notes
 
-`plan/` in the main checkout is local and gitignored, as in the other craft apps. From any
+`plan/` in the main checkout is local and gitignored. From any
 worktree it is at `"$(git rev-parse --path-format=absolute --git-common-dir)/../plan/"`. It holds
 the research behind the design (`plan/research/`: algorithms and their sources, controller
 dialect facts, dependency licenses) and other planning notes. Like the questions file, it has no

@@ -1,7 +1,7 @@
 # pathcraft roadmap
 
 > **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (front ends in
-> `apps/`, `cargo xtask assets`, UI control channel, engraving fonts from craft-fonts)
+> `apps/`, `cargo xtask assets`, UI control channel, engraving fonts as a build input)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -93,7 +93,7 @@ move class, simulation playback from the oracle heightmap, verify report panel w
 tool library editor, machine picker. Every action goes through a registry command. A local JSON
 control channel (`--control <port>`: run a command, read UI state, `ui.screenshot`) and an
 offscreen snapshot example let agents drive and look at the app, documented in
-`docs/control-protocol.md` as in the other craft apps.
+`docs/control-protocol.md`.
 
 Exit criteria:
 - [ ] A scripted UI test (egui_kittest or headless harness) builds the M1 pocket job from scratch. Its G-code is byte-identical to the CLI result.
@@ -134,7 +134,7 @@ Exit criteria:
 Blocked by: D1, D8, D23
 
 Scope: all v1 controllers (proposed, open: D3) with goldens; machine library (≥ 8 popular desktop
-machines); engraving (single-line font from `storytold/craft-fonts`, V-carve basic); PCB stock workflow (proposed, open: D4); docs site;
+machines); engraving (single-line font from the `PATHCRAFT_FONTS_DIR` build input, V-carve basic); PCB stock workflow (proposed, open: D4); docs site;
 installers for Windows, macOS and Linux; MCP tool docs and an agent tutorial.
 
 Exit criteria:
@@ -183,8 +183,7 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Pull fuzzing forward: "every command survives empty or garbage params" in M0, gcode parser
   fuzzing in M0 or M1 (the 24 h run stays in M5).
 - Generate simple corpus parts in code (`xtask gen-corpus`); keep real CAD files in a separate
-  corpus repository, fetched at pinned commits and sha256-verified (craftrules
-  `standards/test-corpora.md`), never committed here.
+  corpus repository, fetched at pinned commits and sha256-verified, never committed here.
 - A "sources consulted" field in the PR template, next to the `//! Source:` note that AGENTS.md
   rule 5 requires.
 - Verify the citations marked "Not verified" in `plan/research/` before an

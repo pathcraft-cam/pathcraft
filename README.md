@@ -31,8 +31,9 @@ The docs describe the current design. The history of how it got there is in the 
 research behind the design (papers, controller documentation, dependency licenses) is kept in
 maintainer-local notes; each algorithm module names its sources in a `//! Source:` note.
 
-pathcraft is part of the ArtCraft family of open-source, pure-Rust apps and follows its shared
-conventions.
+pathcraft is an independent project. Its repository layout and agent workflow are inspired by the
+ArtCraft apps (for example gridcraft and photocraft), but it is not part of ArtCraft and shares no
+code or standards with it.
 
 ## License
 
