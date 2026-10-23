@@ -1,7 +1,7 @@
 # Oracle (`oracle/`, crate `pathcraft-oracle`) **[ORACLE]**
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** major (owner-approved: finding
-> severities, part mesh rule, ramp-angle check, strict dialect reading, order-independent sweep,
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D15: CODEOWNERS and branch
+> protection enforce ownership; before that, major, owner-approved: finding severities, part mesh rule, ramp-angle check, strict dialect reading, order-independent sweep,
 > achievable-surface cost, metamorphic and mutation tests)
 
 This file belongs to the owner. Nothing in it changes without the owner's approval (AGENTS.md
@@ -13,7 +13,13 @@ The oracle judges programs. It never generates them. Its design priorities, in o
 simple, correct, then fast.**
 
 The oracle reads programs through `pathcraft-gcode`, so a parser change can change what the oracle
-sees. The parser is therefore part of the oracle's trust boundary **(proposed, open: D15)**.
+sees. The parser is therefore part of the oracle's trust boundary, and owned like it.
+
+**Enforcement.** `.github/CODEOWNERS` names the owner for `oracle/`, this file and
+`crates/gcode/`, and branch protection on `main` requires the owner's review for them. While the
+repository is private on GitHub's free plan neither is enforced, so until it is public the rules
+in AGENTS.md alone keep these paths owner-only. Owner-signed commits checked by an xtask were
+considered and not chosen (D15).
 
 ## 1. Inputs
 

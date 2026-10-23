@@ -1,7 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (oracle split into stages: M0.7
-> smaller, oracle scope added to M1, M3 and M5; path blending in "Open")
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D15 answered; M0 unblocked)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -55,7 +54,7 @@ M7, then 5-axis.
 
 ## M0 — Walking skeleton + oracle (≈ 78 h)
 
-Blocked by: D15
+Blocked by: —
 
 Scope: cargo workspace, xtask (`ci`, `layers`, `wasm-check`, `golden`, `verify-corpus`, `floors`, `assets`), clippy and deny
 config, CI; command registry and JSON job file; STL import; flat end mill; **facing** operation;
@@ -221,7 +220,7 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - PR template: the clean-room statement from CONTRIBUTING.md as a checkbox, and a DCO check in
   CI.
 - Making the repository public (owner decision; after the D1 trademark check): ends the CI split
-  and makes branch protection and required reviews free (D15).
+  and makes the `CODEOWNERS` review and branch protection on `main` enforced (D15).
 - GRBL 1.1 sign-off path: the owner has no GRBL hardware yet and GRBL has no official simulator.
   Decide before M5 (for example an Arduino Uno with a CNC shield running GRBL 1.1, ~€20–30, for
   acceptance; a real GRBL machine for the "parts cut" criterion).

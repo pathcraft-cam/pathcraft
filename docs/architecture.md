@@ -1,7 +1,7 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (oracle finding severities;
-> `max_ramp_angle` tool field; parser in the oracle's trust boundary)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D15: the parser is owned like
+> the oracle; before that: finding severities, `max_ramp_angle`)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -492,7 +492,8 @@ it, are in [gcode.md](gcode.md) §1–2.
 
 The parser reads arbitrary text. That covers PathCraft's own output, hand edits, and files from
 other CAM programs (for `verify`). It is also the oracle's reader: a parser change can change what
-the oracle sees, so the parser is part of the oracle's trust boundary **(proposed, open: D15)**.
+the oracle sees, so the parser is part of the oracle's trust boundary and owned like it
+([oracle.md](oracle.md), "Enforcement").
 
 * Lexer: words `[A-Z][+-]?number`, comments `( … )` and `; …`, optional `N` numbers, `%`
   delimiters, block delete `/`, case-insensitive. Rejects: NaN or garbage numbers, duplicate words

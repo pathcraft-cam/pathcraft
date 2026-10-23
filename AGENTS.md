@@ -226,7 +226,8 @@ or when they review the agent's commits.
   are reviewed by the owner.
 - Never edit `oracle/`, `oracle/tolerances.json`, `docs/oracle.md`, or corpus floors downward
   without owner approval.
-  Raising a floor is allowed and encouraged.
+  Raising a floor is allowed and encouraged. Changes to `crates/gcode/`, the oracle's reader,
+  merge only after the owner's review (`.github/CODEOWNERS`; docs/oracle.md, "Enforcement").
 - Do not regenerate goldens you did not intend to change. If `xtask golden` shows unrelated
   diffs, stop and investigate.
 - Rebase before you finish. Do not force-push shared branches.
