@@ -1,7 +1,7 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (M0.3: schema 1 JSON shapes,
-> facing parameters, published schemas)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (M0.4: facing heights and pass
+> placement; M0.3: schema 1 JSON shapes)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -217,7 +217,13 @@ the tool axis.
 **Facing** (M0) flattens the stock top over the stock outline from `heights.top` to
 `heights.bottom`: `stepover` (fraction of the effective diameter, 0 < s ≤ 1, default 0.6),
 `pattern` (`zigzag` default, or `one_way`), `angle` (pass direction in degrees from +X,
-default 0) and `overrun` (mm past the stock edge, default tool radius + 1 mm).
+default 0) and `overrun` (mm past the stock edge, default tool radius + 1 mm). Defaults of the
+heights: `top` is the stock top (a lower `top` is an error, because the first level would cut
+deeper than one step), `bottom` is the part top plus `allowance_z` (an explicit `bottom` below
+the part top or the stock bottom is an error), `step_down` is a quarter of the effective
+diameter and may not exceed the flute length. Levels are spread evenly and the last lands
+exactly on `bottom`; the outer passes are flush with the stock edges. An overrun shorter than the
+tool radius plunges into material and needs a centre-cutting tool.
 
 Rules:
 

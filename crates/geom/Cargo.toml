@@ -8,3 +8,6 @@ publish.workspace = true
 
 [package.metadata.pathcraft]
 layer = 0
+
+[dependencies]
+libm.workspace = true

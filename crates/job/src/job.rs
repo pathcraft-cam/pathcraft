@@ -226,9 +226,17 @@ fn is_rot_identity(r: &[[f64; 3]; 3]) -> bool {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum WcsOrigin {
-    StockCorner { x: Side, y: Side, z: Face },
+    StockCorner {
+        x: Side,
+        y: Side,
+        z: Face,
+    },
     StockTopCenter,
-    PartPoint { part: String, point: [f64; 3] },
+    /// A point given in the job frame, belonging to `part`.
+    PartPoint {
+        part: String,
+        point: [f64; 3],
+    },
     Explicit([f64; 3]),
 }
 

@@ -8,3 +8,11 @@ publish.workspace = true
 
 [package.metadata.pathcraft]
 layer = 2
+
+[dependencies]
+pathcraft-geom = { path = "../geom" }
+pathcraft-job = { path = "../job" }
+pathcraft-tool = { path = "../tool" }
+
+[dev-dependencies]
+serde_json.workspace = true

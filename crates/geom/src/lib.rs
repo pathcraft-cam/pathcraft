@@ -13,6 +13,7 @@
 )]
 
 mod aabb;
+pub mod m;
 mod vec;
 
 pub use aabb::Aabb3;

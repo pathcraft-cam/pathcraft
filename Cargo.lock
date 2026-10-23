@@ -15,6 +15,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 
 [[package]]
+name = "libm"
+version = "0.2.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
+
+[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -39,6 +45,9 @@ version = "0.0.0"
 [[package]]
 name = "pathcraft-geom"
 version = "0.0.0"
+dependencies = [
+ "libm",
+]
 
 [[package]]
 name = "pathcraft-import"
@@ -69,6 +78,14 @@ version = "0.0.0"
 [[package]]
 name = "pathcraft-linking"
 version = "0.0.0"
+dependencies = [
+ "pathcraft-geom",
+ "pathcraft-ir",
+ "pathcraft-job",
+ "pathcraft-strategy",
+ "pathcraft-tool",
+ "serde_json",
+]
 
 [[package]]
 name = "pathcraft-mcp"
@@ -88,6 +105,12 @@ version = "0.0.0"
 [[package]]
 name = "pathcraft-strategy"
 version = "0.0.0"
+dependencies = [
+ "pathcraft-geom",
+ "pathcraft-job",
+ "pathcraft-tool",
+ "serde_json",
+]
 
 [[package]]
 name = "pathcraft-tool"

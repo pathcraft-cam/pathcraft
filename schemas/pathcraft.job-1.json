@@ -1860,6 +1860,7 @@
           ]
         },
         {
+          "description": "A point given in the job frame, belonging to `part`.",
           "type": "object",
           "properties": {
             "part_point": {

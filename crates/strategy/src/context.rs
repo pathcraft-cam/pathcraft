@@ -1,0 +1,223 @@
+//! What a strategy needs from a job, resolved into the setup's workpiece frame.
+
+use crate::StrategyError;
+use crate::code;
+use pathcraft_geom::Aabb3;
+use pathcraft_geom::Vec3;
+use pathcraft_job::Clearance;
+use pathcraft_job::Face;
+use pathcraft_job::FixtureFrame;
+use pathcraft_job::FixtureShape;
+use pathcraft_job::Heights;
+use pathcraft_job::Job;
+use pathcraft_job::ROT_IDENTITY;
+use pathcraft_job::Side;
+use pathcraft_job::StockShape;
+use pathcraft_job::ToolAxis;
+use pathcraft_job::WcsOrigin;
+use pathcraft_tool::Tool;
+
+/// The default distance of `safe_z` above the highest of stock and fixtures (architecture §3).
+pub const SAFE_Z_MARGIN: f64 = 5.0;
+
+/// One operation's inputs. Every coordinate is in the setup's workpiece frame (mm).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Context {
+    /// JSON pointer of the operation, the base of every diagnostic location.
+    pub op_pointer: String,
+    /// JSON pointer of the setup.
+    pub setup_pointer: String,
+    pub tool: Tool,
+    pub tool_axis: ToolAxis,
+    pub stock: Aabb3,
+    /// The highest point of the operation's part along the tool axis, if there is a part.
+    pub part_top: Option<f64>,
+    pub heights: Heights,
+    /// XY rapids happen at or above this height (architecture §3, rapid policy).
+    pub safe_z: f64,
+}
+
+impl Context {
+    /// Resolves operation `op` of setup `setup`. `part_bbox` gives each part's bounding box in
+    /// the job frame (after import, unit conversion and the part transform). The job must have
+    /// passed `Job::validate`; checks repeated here keep a bad call from producing a toolpath.
+    pub fn from_job(
+        job: &Job,
+        setup: usize,
+        op: usize,
+        part_bbox: &dyn Fn(&str) -> Option<Aabb3>,
+    ) -> Result<Context, StrategyError> {
+        let setup_pointer = format!("/setups/{setup}");
+        let s = job.setups.get(setup).ok_or_else(|| {
+            StrategyError::new(
+                code::INVALID_VALUE,
+                "/setups",
+                format!("the job has no setup {setup}"),
+            )
+        })?;
+        let op_pointer = format!("{setup_pointer}/operations/{op}");
+        let o = s.operations.get(op).ok_or_else(|| {
+            StrategyError::new(
+                code::INVALID_VALUE,
+                format!("{setup_pointer}/operations"),
+                format!("setup {} has no operation {op}", s.id),
+            )
+        })?;
+        let tool = job
+            .tool(&o.tool)
+            .ok_or_else(|| {
+                StrategyError::new(
+                    code::UNKNOWN_REFERENCE,
+                    format!("{op_pointer}/tool"),
+                    format!("no tool `{}`", o.tool),
+                )
+            })?
+            .tool
+            .clone();
+        let bbox = |part: &str, at: String| {
+            part_bbox(part).ok_or_else(|| {
+                StrategyError::new(
+                    code::UNKNOWN_REFERENCE,
+                    at,
+                    format!("no geometry for part `{part}`"),
+                )
+            })
+        };
+
+        let shape_at = format!("{setup_pointer}/stock/shape");
+        let stock = match &s.stock.shape {
+            StockShape::Box { min, max } => Aabb3 {
+                min: v(*min),
+                max: v(*max),
+            },
+            StockShape::FromPart { part, offset } => {
+                let b = bbox(part, format!("{shape_at}/from_part/part"))?;
+                let o = Vec3::new(*offset, *offset, *offset);
+                Aabb3 {
+                    min: b.min - o,
+                    max: b.max + o,
+                }
+            }
+            StockShape::Cylinder { .. } => {
+                return Err(StrategyError::new(
+                    code::UNSUPPORTED_AXIS_MODE,
+                    format!("{shape_at}/cylinder"),
+                    "cylinder stock needs rotary work",
+                ));
+            }
+            StockShape::FromMesh { .. } => {
+                return Err(StrategyError::new(
+                    code::UNSUPPORTED,
+                    format!("{shape_at}/from_mesh"),
+                    "stock from a mesh is not implemented yet",
+                ));
+            }
+        };
+
+        let wcs_at = format!("{setup_pointer}/wcs");
+        if s.wcs.orientation != ROT_IDENTITY {
+            return Err(StrategyError::new(
+                code::UNSUPPORTED,
+                format!("{wcs_at}/orientation"),
+                "a rotated workpiece frame is not implemented yet",
+            ));
+        }
+        let origin = match &s.wcs.origin {
+            WcsOrigin::StockCorner { x, y, z } => Vec3::new(
+                side(*x, stock.min.x, stock.max.x),
+                side(*y, stock.min.y, stock.max.y),
+                match z {
+                    Face::Top => stock.max.z,
+                    Face::Bottom => stock.min.z,
+                },
+            ),
+            WcsOrigin::StockTopCenter => Vec3::new(
+                (stock.min.x + stock.max.x) / 2.0,
+                (stock.min.y + stock.max.y) / 2.0,
+                stock.max.z,
+            ),
+            WcsOrigin::PartPoint { part, point } => {
+                bbox(part, format!("{wcs_at}/origin/part_point/part"))?;
+                v(*point)
+            }
+            WcsOrigin::Explicit(p) => v(*p),
+        };
+        let to_wp = |b: Aabb3| Aabb3 {
+            min: b.min - origin,
+            max: b.max - origin,
+        };
+        let stock = to_wp(stock);
+
+        let part = o
+            .geometry
+            .part
+            .clone()
+            .or_else(|| match job.parts.as_slice() {
+                [only] => Some(only.id.clone()),
+                _ => None,
+            });
+        let part_top = match &part {
+            Some(p) => Some(to_wp(bbox(p, format!("{op_pointer}/geometry/part"))?).max.z),
+            None => None,
+        };
+
+        let mut top = stock.max.z;
+        for (i, f) in s.fixtures.iter().enumerate() {
+            let at = format!("{setup_pointer}/fixtures/{i}");
+            if f.frame == FixtureFrame::Machine {
+                return Err(StrategyError::new(
+                    code::UNSUPPORTED,
+                    format!("{at}/frame"),
+                    "fixtures in the machine frame are not implemented yet",
+                ));
+            }
+            match f.shape {
+                FixtureShape::Box { max, .. } => top = top.max(max[2] - origin.z),
+            }
+        }
+        let safe_z = match s.clearance {
+            Clearance::Plane {
+                safe_z: Some(z), ..
+            } => z,
+            Clearance::Plane { safe_z: None, .. } => top + SAFE_Z_MARGIN,
+            Clearance::Cylinder { .. } => {
+                return Err(StrategyError::new(
+                    code::UNSUPPORTED_AXIS_MODE,
+                    format!("{setup_pointer}/clearance/cylinder"),
+                    "a cylindrical clearance surface needs rotary work",
+                ));
+            }
+        };
+        if safe_z < top + 1.0 {
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                format!("{setup_pointer}/clearance/plane/safe_z"),
+                format!(
+                    "safe_z {safe_z} must be at least 1 mm above the stock and fixtures (top {top})"
+                ),
+            ));
+        }
+
+        Ok(Context {
+            op_pointer,
+            setup_pointer,
+            tool,
+            tool_axis: o.tool_axis.clone(),
+            stock,
+            part_top,
+            heights: o.heights,
+            safe_z,
+        })
+    }
+}
+
+fn v(a: [f64; 3]) -> Vec3 {
+    Vec3::new(a[0], a[1], a[2])
+}
+
+fn side(s: Side, min: f64, max: f64) -> f64 {
+    match s {
+        Side::Min => min,
+        Side::Max => max,
+    }
+}
