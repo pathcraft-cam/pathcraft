@@ -33,6 +33,13 @@ version = "0.0.0"
 [[package]]
 name = "pathcraft-cli"
 version = "0.0.0"
+dependencies = [
+ "pathcraft-engine",
+ "pathcraft-geom",
+ "pathcraft-job",
+ "pathcraft-mesh",
+ "serde_json",
+]
 
 [[package]]
 name = "pathcraft-engine"

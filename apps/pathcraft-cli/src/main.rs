@@ -1,4 +1,8 @@
 //! PathCraft command-line interface, including `pathcraft-cli mcp`.
+//!
+//! Every subcommand is one registry command (architecture §9): the CLI parses arguments into
+//! JSON params, calls `Registry::invoke` and prints the result as JSON. Exit codes: 0 success,
+//! 1 the command failed (the JSON says why), 2 bad usage.
 #![forbid(unsafe_code)]
 #![deny(
     clippy::unwrap_used,
@@ -8,11 +12,354 @@
     clippy::todo,
     clippy::unimplemented
 )]
+// The engine's CommandError carries every diagnostic; errors are the cold path.
+#![allow(clippy::result_large_err)]
 
+mod host;
+
+use pathcraft_engine::CommandError;
+use pathcraft_engine::Ctx;
+use pathcraft_engine::Registry;
+use pathcraft_job::Machine;
+use serde_json::Value;
+use serde_json::json;
+use std::collections::BTreeMap;
 use std::process::ExitCode;
 
+const USAGE: &str = "\
+usage: pathcraft-cli [--machines <dir>] <command> [args]
+
+commands (each is one registry command):
+  list                                  command.list
+  describe <id>                         command.describe
+  validate <job.json>                   job.validate
+  import <part.stl> [--inch]            part.import
+  generate <job.json> [--setup <id>]    toolpath.generate
+  call <id> [<params-json> | @<file>]   any registry command by id
+
+The machine library is read from --machines, else $PATHCRAFT_MACHINES, else ./machines.
+Output is JSON on stdout. Exit codes: 0 success, 1 the command failed, 2 bad usage.";
+
+/// Every friendly subcommand and the registry id it calls (a test checks they all exist).
+pub const SUBCOMMANDS: &[(&str, &str)] = &[
+    ("list", "command.list"),
+    ("describe", "command.describe"),
+    ("validate", "job.validate"),
+    ("import", "part.import"),
+    ("generate", "toolpath.generate"),
+];
+
+#[derive(Debug, PartialEq)]
+struct Call {
+    machines: Option<String>,
+    id: String,
+    params: Value,
+}
+
+fn take_value(args: &mut Vec<String>, flag: &str) -> Result<Option<String>, String> {
+    match args.iter().position(|a| a == flag) {
+        None => Ok(None),
+        Some(i) => {
+            if i + 1 >= args.len() {
+                return Err(format!("{flag} needs a value"));
+            }
+            let v = args.remove(i + 1);
+            args.remove(i);
+            Ok(Some(v))
+        }
+    }
+}
+
+fn take_flag(args: &mut Vec<String>, flag: &str) -> bool {
+    match args.iter().position(|a| a == flag) {
+        Some(i) => {
+            args.remove(i);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Parses the arguments (without the program name). `read` loads `@file` params.
+fn parse(
+    mut args: Vec<String>,
+    read: &dyn Fn(&str) -> Result<String, String>,
+) -> Result<Call, String> {
+    let machines = take_value(&mut args, "--machines")?;
+    let setup = take_value(&mut args, "--setup")?;
+    let inch = take_flag(&mut args, "--inch");
+    if let Some(unknown) = args.iter().find(|a| a.starts_with("--")) {
+        return Err(format!("unknown option {unknown}"));
+    }
+    let mut it = args.into_iter();
+    let sub = it.next().ok_or("no command given")?;
+    let rest: Vec<String> = it.collect();
+    let one = |what: &str| match rest.as_slice() {
+        [x] => Ok(x.clone()),
+        _ => Err(format!("{sub} takes one argument: {what}")),
+    };
+    let id_of = |s: &str| {
+        SUBCOMMANDS
+            .iter()
+            .find(|(name, _)| *name == s)
+            .map(|(_, id)| (*id).to_owned())
+    };
+    let (id, params) = match sub.as_str() {
+        "list" if rest.is_empty() => ("command.list".to_owned(), json!({})),
+        "describe" => (
+            "command.describe".to_owned(),
+            json!({ "id": one("a command id")? }),
+        ),
+        "validate" => (
+            "job.validate".to_owned(),
+            json!({ "path": one("a job file")? }),
+        ),
+        "import" => (
+            "part.import".to_owned(),
+            json!({ "path": one("an STL file")?, "units_in_file": if inch { "inch" } else { "mm" } }),
+        ),
+        "generate" => {
+            let mut p = json!({ "path": one("a job file")? });
+            if let Some(s) = setup.clone() {
+                p["setup"] = json!(s);
+            }
+            ("toolpath.generate".to_owned(), p)
+        }
+        "call" => {
+            let (id, raw) = match rest.as_slice() {
+                [id] => (id.clone(), "{}".to_owned()),
+                [id, p] => (
+                    id.clone(),
+                    match p.strip_prefix('@') {
+                        Some(file) => read(file)?,
+                        None => p.clone(),
+                    },
+                ),
+                _ => return Err("call takes a command id and optional params".to_owned()),
+            };
+            let params =
+                serde_json::from_str(&raw).map_err(|e| format!("params are not JSON: {e}"))?;
+            (id, params)
+        }
+        other => {
+            return Err(match id_of(other) {
+                Some(_) => format!("{other}: wrong arguments"),
+                None => format!("unknown command {other}"),
+            });
+        }
+    };
+    if (setup.is_some() && sub != "generate") || (inch && sub != "import") {
+        return Err(format!("an option does not apply to {sub}"));
+    }
+    Ok(Call {
+        machines,
+        id,
+        params,
+    })
+}
+
+/// Loads every `*.json` in `dir` as a machine definition; a bad file is reported, not skipped
+/// silently.
+fn load_machines(dir: &str) -> (BTreeMap<String, Machine>, Vec<String>) {
+    let mut machines = BTreeMap::new();
+    let mut problems = Vec::new();
+    let mut paths: Vec<_> = match std::fs::read_dir(dir) {
+        Ok(rd) => rd
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|e| e == "json"))
+            .collect(),
+        Err(e) => {
+            problems.push(format!("machine library {dir}: {e}"));
+            Vec::new()
+        }
+    };
+    paths.sort();
+    for p in paths {
+        let shown = p.display().to_string();
+        match std::fs::read_to_string(&p)
+            .map_err(|e| e.to_string())
+            .and_then(|t| {
+                Machine::from_json(&t).map_err(|es| {
+                    es.iter()
+                        .map(|e| e.to_string())
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                })
+            }) {
+            Ok(m) => {
+                machines.insert(m.id.clone(), m);
+            }
+            Err(e) => problems.push(format!("{shown}: {e}")),
+        }
+    }
+    (machines, problems)
+}
+
+/// The last-resort guard (AGENTS.md rule 3): an escaped panic becomes `internal_panic`. Hosts
+/// write files only as a command's last step, so a panic leaves no partial output (§13).
+fn invoke_guarded(
+    registry: &Registry,
+    ctx: &mut Ctx,
+    id: &str,
+    params: Value,
+) -> Result<Value, CommandError> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| registry.invoke(ctx, id, params))).unwrap_or_else(|payload| {
+        let what = payload
+            .downcast_ref::<&str>()
+            .map(|s| (*s).to_owned())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "unknown panic".to_owned());
+        Err(CommandError::new(
+            "internal_panic",
+            format!("PathCraft hit an internal error in {id} and stopped without writing output: {what}. Please report it."),
+        ))
+    })
+}
+
 fn main() -> ExitCode {
-    // Unfinished features return an "unsupported" error (AGENTS.md rule 3).
-    eprintln!("pathcraft-cli: unsupported: not implemented yet (work package M0.9)");
-    ExitCode::FAILURE
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "-h" || a == "--help") || args.is_empty() {
+        println!("{USAGE}");
+        return if args.is_empty() {
+            ExitCode::from(2)
+        } else {
+            ExitCode::SUCCESS
+        };
+    }
+    let call = match parse(args, &|f| {
+        std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))
+    }) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("pathcraft-cli: {e}\n\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let dir = call
+        .machines
+        .clone()
+        .or_else(|| std::env::var("PATHCRAFT_MACHINES").ok())
+        .or_else(|| {
+            std::path::Path::new("machines")
+                .is_dir()
+                .then(|| "machines".to_owned())
+        });
+    let (machines, problems) = dir.as_deref().map(load_machines).unwrap_or_default();
+    for p in &problems {
+        eprintln!("pathcraft-cli: warning: {p}");
+    }
+    let registry = Registry::new();
+    let mut ctx = Ctx::new(Box::new(host::FsHost), machines);
+    let (out, code) = match invoke_guarded(&registry, &mut ctx, &call.id, call.params) {
+        Ok(v) => (
+            json!({ "ok": true, "value": v["value"], "diagnostics": v["diagnostics"] }),
+            ExitCode::SUCCESS,
+        ),
+        Err(e) => (json!({ "ok": false, "error": e }), ExitCode::from(1)),
+    };
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&out).unwrap_or_else(|_| out.to_string())
+    );
+    code
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(args: &[&str]) -> Result<Call, String> {
+        parse(
+            args.iter().map(|s| (*s).to_owned()).collect(),
+            &|f| match f {
+                "params.json" => Ok("{\"id\": \"job.validate\"}".to_owned()),
+                _ => Err("missing".to_owned()),
+            },
+        )
+    }
+
+    #[test]
+    fn every_subcommand_maps_to_a_registry_id() {
+        let r = Registry::new();
+        for (name, id) in SUBCOMMANDS {
+            assert!(
+                r.get(id).is_some(),
+                "{name} -> {id} is not a registry command"
+            );
+        }
+    }
+
+    #[test]
+    fn parses_subcommands() {
+        assert_eq!(
+            p(&["validate", "a/job.json"]).unwrap().params,
+            json!({ "path": "a/job.json" })
+        );
+        assert_eq!(
+            p(&["import", "p.stl", "--inch"]).unwrap().params,
+            json!({ "path": "p.stl", "units_in_file": "inch" })
+        );
+        let c = p(&["--machines", "m", "generate", "j.json", "--setup", "top"]).unwrap();
+        assert_eq!(
+            (c.machines.as_deref(), c.id.as_str()),
+            (Some("m"), "toolpath.generate")
+        );
+        assert_eq!(c.params, json!({ "path": "j.json", "setup": "top" }));
+        let c = p(&["call", "command.describe", "@params.json"]).unwrap();
+        assert_eq!(c.params, json!({ "id": "job.validate" }));
+        assert_eq!(
+            p(&["call", "x.y", "{\"a\": 1}"]).unwrap().params,
+            json!({ "a": 1 })
+        );
+    }
+
+    #[test]
+    fn bad_usage_is_an_error() {
+        for args in [
+            &[][..],
+            &["frobnicate"],
+            &["validate"],
+            &["validate", "a", "b"],
+            &["validate", "j", "--inch"],
+            &["import", "p", "--setup", "x"],
+            &["call"],
+            &["call", "x", "not json"],
+            &["call", "x", "@missing"],
+            &["--machines"],
+            &["--colour", "list"],
+            &["list", "extra"],
+        ] {
+            assert!(p(args).is_err(), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn the_panic_guard_turns_a_panic_into_an_error() {
+        struct Boom;
+        impl pathcraft_engine::Command for Boom {
+            const ID: &'static str = "test.boom";
+            type Params = serde_json::Map<String, Value>;
+            type Output = ();
+            fn docs() -> pathcraft_engine::CommandDocs {
+                pathcraft_engine::CommandDocs {
+                    summary: String::new(),
+                    body: String::new(),
+                    read_only: true,
+                    examples: vec![],
+                }
+            }
+            fn run(
+                _: &mut Ctx,
+                _: Self::Params,
+            ) -> Result<pathcraft_engine::Output<()>, CommandError> {
+                panic!("boom")
+            }
+        }
+        let mut r = Registry::new();
+        r.add::<Boom>();
+        let mut ctx = Ctx::new(Box::new(host::FsHost), BTreeMap::new());
+        let e = invoke_guarded(&r, &mut ctx, "test.boom", json!({})).unwrap_err();
+        assert_eq!(e.code, "internal_panic");
+        assert!(e.message.contains("boom"));
+    }
 }

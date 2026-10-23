@@ -1,7 +1,7 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (M0.8: registry results, locations,
-> commands built so far; M0.12: kinematic conventions)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (M0.9: CLI subcommands and output;
+> M0.8: registry results, locations, commands)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -620,6 +620,14 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   in the session). `job.run`, `gcode.verify` and `sim.render_png` join with the post (M0.5), the
   oracle (M0.7) and the renderer (M0.9); no command is registered before it works.
 * Part hashes use an in-crate SHA-256 (FIPS 180-4), so hashing adds no dependency.
+* **CLI** (`pathcraft-cli`): each subcommand is one registry id: `list`, `describe <id>`,
+  `validate <job>`, `import <stl> [--inch]`, `generate <job> [--setup <id>]`, and
+  `call <id> [<json> | @<file>]` for any id; `run`, `verify`, `render` and `mcp` join with
+  their commands. Output is JSON on stdout (`{"ok": true, "value", "diagnostics"}` or
+  `{"ok": false, "error"}`); exit codes 0 success, 1 command failed, 2 bad usage. The machine
+  library is `--machines <dir>`, else `$PATHCRAFT_MACHINES`, else `./machines`; a machine file
+  that does not load is a warning on stderr. The host writes files atomically (temporary file,
+  then rename), and the panic guard turns an escaped panic into `internal_panic`.
 * Versioning: ids are stable. Breaking param changes bump `Command::VERSION` and keep the old one
   available for a release.
 * MCP: each command becomes one MCP tool (`.` → `_`), with the JSON schema as `inputSchema`, and docs

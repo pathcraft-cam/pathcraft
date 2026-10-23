@@ -8,3 +8,12 @@ publish.workspace = true
 
 [package.metadata.pathcraft]
 layer = 7
+
+[dependencies]
+pathcraft-engine = { path = "../../crates/engine" }
+pathcraft-job = { path = "../../crates/job" }
+serde_json.workspace = true
+
+[dev-dependencies]
+pathcraft-geom = { path = "../../crates/geom" }
+pathcraft-mesh = { path = "../../crates/mesh" }
