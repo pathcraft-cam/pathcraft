@@ -30,6 +30,9 @@ pub struct Context {
     pub tool: Tool,
     pub tool_axis: ToolAxis,
     pub stock: Aabb3,
+    /// The WCS origin in the job frame (part meshes move by minus this into the workpiece
+    /// frame).
+    pub wcs_origin: Vec3,
     /// The highest point of the operation's part along the tool axis, if there is a part.
     pub part_top: Option<f64>,
     pub heights: Heights,
@@ -204,6 +207,7 @@ impl Context {
             tool,
             tool_axis: o.tool_axis.clone(),
             stock,
+            wcs_origin: origin,
             part_top,
             heights: o.heights,
             safe_z,

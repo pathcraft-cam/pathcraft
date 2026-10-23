@@ -372,6 +372,7 @@ fn facing_end_to_end() {
             min: Vec3::new(0.0, 0.0, -21.0),
             max: Vec3::new(100.0, 60.0, 0.0),
         },
+        wcs_origin: Vec3::ZERO,
         part_top: Some(-1.0),
         heights: Heights::default(),
         safe_z: 5.0,

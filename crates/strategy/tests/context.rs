@@ -54,6 +54,7 @@ fn stock_top_center_origin() {
         }
     );
     assert_eq!(c.part_top, Some(-3.0));
+    assert_eq!(c.wcs_origin, Vec3::new(60.0, 50.0, 21.0));
     assert_eq!(c.safe_z, 5.0);
 }
 
