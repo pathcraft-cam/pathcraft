@@ -1,7 +1,7 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D25: feed decimals; M0.9: CLI
-> subcommands and output)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D25: feed decimals; D26: final
+> retract in the WCS)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -502,8 +502,11 @@ Dialect {
   supports it, feed-per-minute `G94`, cancel comp `G40`, cancel canned `G80`, cancel TLO `G49`
   where supported, WCS select (`G54`…). A post cannot turn these off. The oracle independently
   checks that units, plane and distance mode are set explicitly before the first motion.
-* **Postamble** **(proposed, open: D26)**: spindle off, coolant off, retract to safe Z with `G0` in the WCS (never `G28` by
-  default), `M30` (or `M2`).
+* **Postamble**: spindle off, coolant off, retract to `safe_z` with `G0` in the WCS on every
+  controller (never `G28`, and no `G53` in v1), `M30` (or `M2`). Reason (D26): the oracle can
+  verify a retract in the workpiece frame without the machine's `wcs_hint`, and a per-machine
+  `G53` height could drive into a limit switch if wrong. A `G53 G0 Z<machine_safe>` after the
+  WCS retract is a possible later opt-in per machine (a format change, owner decision).
 * **Feed decimals** (D25): `F` has 1 decimal in mm and 2 in inch, trailing zeros trimmed
   (`F1200`, `F333.3`). Integer feeds would round inch feeds by up to 4 % and computed feeds
   (feed modulation, inverse time) up, past limits the oracle checks exactly; so the post

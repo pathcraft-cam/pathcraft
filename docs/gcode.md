@@ -1,6 +1,7 @@
 # G-code output and input rules
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D25: feed decimals decided)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D25: feed decimals; D26: retract in the
+> WCS)
 
 The detailed rules for the G-code PathCraft writes and reads. The post-processor design is in
 [architecture §6](architecture.md#6-post-processor-design-pathcraft-post-l4) and the parser
@@ -46,7 +47,11 @@ keys are defined in §8.
   - Lines ≤ 70 characters [J; GRBL's limit is undocumented, and the 128-character RX buffer is [V] GR-IF].
   - Comments `( … )` only, with no nested `(` or `)` inside and ASCII only.
   - LF line endings (NIST accepts CR, LF or both [V]).
-- **Safe-Z move.** Use `G53 G0 Z<machine_safe>` only on controllers that document G53: GRBL, grblHAL, LinuxCNC, Mach, UCCNC, Centroid, MASSO [V]. Not Carbide Motion (G53 not listed) [V] C3D, and not Marlin or Smoothie (different semantics). Otherwise retract to a work-Z clearance height. This differs from the postamble in architecture §6, which retracts in the WCS **(proposed, open: D26)**.
+- **Safe-Z move.** Retract with `G0 Z<safe_z>` in the WCS on every controller (D26,
+  architecture §6): the oracle verifies it in the workpiece frame. `G53 G0 Z<machine_safe>` is
+  documented on GRBL, grblHAL, LinuxCNC, Mach, UCCNC, Centroid and MASSO [V], not on Carbide
+  Motion [V] C3D, and differs on Marlin and Smoothie; it is not emitted in v1 and could become a
+  per-machine opt-in after the WCS retract.
 - **Rapids.** Every `G0` moves only along Z or only in XY at safe Z, never both (architecture §3,
   "Rapid policy"), so a controller that moves axes independently during G0 ([oracle.md](oracle.md) §2) cannot
   dog-leg into stock or fixtures.
@@ -67,7 +72,7 @@ is a documented divergence between controllers; a post that ignores one can cras
    | Marlin, Smoothie (default) | Homing [V] MAR-G028, SMO |
    | MASSO | Return to machine home [V] MASSO |
 
-   Use `G53 G0 Z<safe>` instead, where supported.
+   Retract with `G0 Z<safe_z>` in the WCS instead (D26).
 3. **G28.1 semantics diverge.** It is "store position" in LinuxCNC and GRBL [V] LC-G, GR-CMD, and "home axes" in Mach3 and UCCNC [V] M3-MAN, UC-MAN. **Never emit it.**
 4. **G61 and G64 diverge.** In Marlin, G61 is "restore position" [V]. In Centroid, G64 toggles smoothing [V]. GRBL rejects G64 (not supported, error 20) [V] GR-CMD, GR-IF. **Emit G64 only for LinuxCNC and Mach3/4.**
 5. **Arc IJK mode.** Mach3 and Mach4 may be configured absolute [V]. GRBL, grblHAL and FluidNC support only G91.1 [V]. Centroid, UCCNC and MASSO have no G90.1/G91.1 words [V, absence], so emitting G91.1 there may error [U]. **Emit G91.1 only where it is listed.**
