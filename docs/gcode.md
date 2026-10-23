@@ -1,6 +1,6 @@
 # G-code output and input rules
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D11: G41/G42 always an error)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D13: split files are the default tool change)
 
 The detailed rules for the G-code pathcraft writes and reads. The post-processor design is in
 [architecture §6](architecture.md#6-post-processor-design-pathcraft-post-l4) and the parser
@@ -24,7 +24,10 @@ keys are defined in §8.
 - **Modes.** G17, G20/G21, G90, G94, G54..G59. G91 is never used for toolpaths.
 - **Spindle and coolant.** M3 S…, M5, M7/M8, M9. Never M7 and M8 on the same line (grblHAL [V] GH-REF). M4 only on request.
 - **Program.** M0 (optional pause), and M30 at the end (also M2).
-- **Tool changes** (proposed, open: D13). By default, emit `M5`, a safe-Z retract, `(MSG, …)` or a comment, then `M0`. Emit `T… M6` only when the profile enables it (grblHAL with tool change, LinuxCNC, Mach, UCCNC, Centroid, MASSO, Carbide Motion).
+- **Tool changes.** Default: split files, one file per tool with the full preamble (architecture §5).
+  Emit `T… M6` only when the machine definition says the controller handles M6 (grblHAL with tool
+  change, LinuxCNC, Mach, UCCNC, Centroid, MASSO, Carbide Motion). `pause_m0` (`M5`, a safe-Z
+  retract, `(MSG, …)`, then `M0`) is opt-in.
 - **Never emitted by default.**
   - G28/G30/G28.1, G92, G10.
   - G41/G42 (CAM computes the compensated path; tool wear is handled by the measured diameter,

@@ -1,6 +1,7 @@
 # Oracle (`oracle/`, crate `pathcraft-oracle`) **[ORACLE]**
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** major (split out of the architecture §8)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D13, owner-approved: split jobs verified as
+> one sequence on one stock)
 
 This file belongs to the owner. Nothing in it changes without the owner's approval (AGENTS.md
 rule 1 and "Owner questions"); it is a separate file so that `CODEOWNERS` can protect it. The
@@ -25,6 +26,11 @@ verify(gcode_text, VerifyInput {
 
 The oracle has no `Job` type. The engine (or the CLI `verify` command) converts job data into these
 plain inputs. Because the oracle cannot see `Job`, it cannot share its bugs.
+
+A split job (one file per tool, architecture §5) is verified as **one sequence**: the files run in
+order on one stock model, so rapid, gouge and coverage checks of each file see the stock the
+previous files left. The report gives results per file and for the whole job. Verifying each file
+on fresh stock would let a rapid through remaining material pass as a move through air.
 
 ## 2. Pipeline
 

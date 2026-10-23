@@ -1,7 +1,7 @@
 # pathcraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D11: never G41/G42; measured
-> tool diameter instead of controller wear compensation)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D13: split files are the default
+> tool change; the oracle verifies them in sequence)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -335,9 +335,16 @@ The same router with a 4th axis along X adds one axis and names it on the part s
 * v1 reads and validates every machine definition, rotary axes included, so a 4-axis machine
   can run 3-axis jobs. v1 posts never emit rotary words. A job that would need a rotary joint to
   move returns `unsupported_axis_mode`.
-* `tool_change.procedure`: `m6` | `m6_then_probe` | `pause_m0` | `split_files`. GRBL 1.1 ignores or
-  rejects M6 depending on version, so the default for GRBL is `split_files` (one file per tool)
-  **(proposed, open: D13)**.
+* `tool_change.procedure`: `split_files` (default) | `m6` | `m6_then_probe` | `pause_m0`.
+  * **`split_files`** is the default on every controller: one file per tool, each with the full
+    preamble, so no modal state leaks from one tool to the next. Stock GRBL 1.1 rejects M6, and
+    it cannot jog while held by M0, so a mid-program pause is no clean place to touch off Z.
+  * `m6` / `m6_then_probe` only when the machine definition says the controller handles M6
+    (grblHAL with tool change, FluidNC with a changer, LinuxCNC, Mach, …). `pause_m0` is opt-in.
+  * Each file's header comment names its tool and says to re-zero Z, and its first move after the
+    preamble goes to the clearance surface. A wrong physical zero is the one risk the oracle cannot
+    see.
+  * The oracle verifies a split job as one sequence on one stock model ([oracle.md](oracle.md) §1).
   See the tool-change rule in [gcode.md](gcode.md) §1.
 * `wcs_hint` is optional. When present, the oracle checks the machine envelope in absolute
   machine coordinates. When absent, it checks only the *span* of the program against the axis
