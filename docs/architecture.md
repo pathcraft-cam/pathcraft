@@ -676,16 +676,28 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   **`job.run`** (generate + post + verify), **`gcode.verify`**, **`sim.render_png`**, **`part.import`**,
   **`toolpath.generate`**, `job.new`, `job.open`, `job.save`, `op.add`, `op.update`, `op.remove`,
   `tool.add`, `setup.set_stock`, `post.export`, `machine.list`, `post.list`. Built so far:
-  `command.list`, `command.describe`, `job.validate`, `part.import` and `toolpath.generate`
-  (parts imported with their sha256 checked, strategy, linking, `ir::validate`; the program stays
-  in the session). `job.run`, `gcode.verify` and `sim.render_png` join with the post (M0.5), the
-  oracle (M0.7) and the renderer (M0.9); no command is registered before it works.
+  `command.list`, `command.describe`, `job.validate`, `part.import`, `toolpath.generate` (parts
+  imported with their sha256 checked, strategy, linking, `ir::validate`), `job.run` and
+  `gcode.verify`. `sim.render_png` joins with the renderer (M0.9); no command is registered
+  before it works.
+* **The pipeline** (`job.run`): generate, post for the machine's controller dialect, then the
+  oracle on the posted text, every file of a split job as one sequence on one stock. The engine
+  builds the oracle's plain inputs: the part moved into the WCS, the stock box, the reader
+  profile of the dialect, the tools by T number, the machine chain and limits, `safe_z` as the
+  clearance plane, the setup's largest allowances, and the owner's tolerances. Any `block`
+  finding fails the command with `verification_failed` and every finding as a diagnostic, and no
+  file is written; files are written only after every file of the setup has passed. Without
+  `output` the text comes back in the result. In M0 the oracle judges one part per setup.
+* `gcode.verify` builds the same inputs for files given by path; a failed verification is a
+  result (`pass: false`), not a command error.
 * Part hashes use an in-crate SHA-256 (FIPS 180-4), so hashing adds no dependency.
 * **CLI** (`pathcraft-cli`): each subcommand is one registry id: `list`, `describe <id>`,
   `validate <job>`, `import <stl> [--inch]`, `generate <job> [--setup <id>]`, and
-  `call <id> [<json> | @<file>]` for any id, and `mcp [--root <dir>]...` for the MCP server;
-  `run`, `verify` and `render` join with their commands. Output is JSON on stdout (`{"ok": true, "value", "diagnostics"}` or
-  `{"ok": false, "error"}`); exit codes 0 success, 1 command failed, 2 bad usage. The machine
+  `run <job> [--setup <id>] [-o <out.nc>]`, `verify <file.nc>... --job <job> [--setup <id>]
+  [--tool <n>]...`, `call <id> [<json> | @<file>]` for any id, and `mcp [--root <dir>]...` for
+  the MCP server; `render` joins with its command. Output is JSON on stdout (`{"ok": true,
+  "value", "diagnostics"}` or `{"ok": false, "error"}`); exit codes 0 success, 1 the command
+  failed or a verification did not pass, 2 bad usage. The machine
   library is `--machines <dir>`, else `$PATHCRAFT_MACHINES`, else `./machines`; a machine file
   that does not load is a warning on stderr. The host writes files atomically (temporary file,
   then rename), and the panic guard turns an escaped panic into `internal_panic`.

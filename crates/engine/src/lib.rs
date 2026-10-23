@@ -18,6 +18,7 @@
 
 pub mod commands;
 mod load;
+mod pipeline;
 pub mod sha256;
 
 use pathcraft_job::Machine;

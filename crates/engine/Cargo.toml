@@ -20,3 +20,6 @@ pathcraft-tool = { path = "../tool" }
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+pathcraft-gcode = { path = "../gcode" }
+pathcraft-oracle = { path = "../../oracle" }
+pathcraft-post = { path = "../post" }

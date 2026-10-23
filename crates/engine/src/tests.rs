@@ -147,6 +147,8 @@ fn command_list_and_describe() {
         [
             "command.describe",
             "command.list",
+            "gcode.verify",
+            "job.run",
             "job.validate",
             "part.import",
             "toolpath.generate"
@@ -323,4 +325,213 @@ fn command_interface_snapshot() {
         committed == text,
         "schemas/commands.json is out of date; regenerate with PATHCRAFT_BLESS=1"
     );
+}
+
+#[test]
+fn job_run_end_to_end_passes_the_oracle_and_writes() {
+    let (files, _) = block_files();
+    let r = Registry::new();
+    let host = MemHost::default();
+    for (p, b) in &files {
+        host.0.borrow_mut().insert((*p).to_owned(), b.clone());
+    }
+    let m = Machine::from_json(MACHINE).unwrap();
+    let mut ctx = Ctx::new(Box::new(host.clone()), BTreeMap::from([(m.id.clone(), m)]));
+    let res = r.invoke(
+        &mut ctx,
+        "job.run",
+        json!({ "path": "corpus/block/job.json", "output": "out.nc" }),
+    );
+    let v = match res {
+        Ok(v) => v,
+        Err(e) => panic!(
+            "{}\n{}",
+            e,
+            serde_json::to_string_pretty(&e.diagnostics).unwrap()
+        ),
+    };
+    let metrics = &v["value"]["report"]["metrics"];
+    assert_eq!(v["value"]["report"]["pass"], json!(true));
+    // 100 x 60 x 1 mm faced: the oracle measures exactly that, with no gouge.
+    assert_eq!(metrics["coverage_pct"], json!(100.0));
+    assert!((metrics["removed_volume_mm3"].as_f64().unwrap() - 6000.0).abs() < 1e-6);
+    assert_eq!(metrics["max_gouge_mm"], json!(0.0));
+    let written = host.0.borrow().get("out.nc").cloned().unwrap();
+    assert_eq!(
+        v["value"]["files"][0]["sha256"],
+        json!(sha256::hex(&written))
+    );
+}
+
+/// A context with the block job, its part and whatever extra files a test adds.
+fn block_ctx(extra: &[(&str, Vec<u8>)]) -> (Ctx, MemHost) {
+    let (mut files, _) = block_files();
+    files.extend(extra.iter().cloned());
+    let host = MemHost::default();
+    for (p, b) in &files {
+        host.0.borrow_mut().insert((*p).to_owned(), b.clone());
+    }
+    let m = Machine::from_json(MACHINE).unwrap();
+    (
+        Ctx::new(Box::new(host.clone()), BTreeMap::from([(m.id.clone(), m)])),
+        host,
+    )
+}
+
+fn posted_text() -> String {
+    let (mut ctx, _) = block_ctx(&[]);
+    let v = Registry::new()
+        .invoke(
+            &mut ctx,
+            "job.run",
+            json!({ "path": "corpus/block/job.json" }),
+        )
+        .unwrap();
+    v["value"]["files"][0]["text"].as_str().unwrap().to_owned()
+}
+
+fn verify_text(text: &str) -> Value {
+    let (mut ctx, _) = block_ctx(&[("in.nc", text.as_bytes().to_vec())]);
+    Registry::new()
+        .invoke(
+            &mut ctx,
+            "gcode.verify",
+            json!({ "gcode": ["in.nc"], "path": "corpus/block/job.json" }),
+        )
+        .unwrap()
+}
+
+/// The first blocking finding: (code, line).
+fn first_block(v: &Value) -> (String, u64) {
+    let d = v["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["severity"] == json!("error"))
+        .unwrap();
+    (
+        d["code"].as_str().unwrap().to_owned(),
+        d["location"]["line"].as_u64().unwrap(),
+    )
+}
+
+#[test]
+fn job_run_is_deterministic_and_returns_the_text_without_output() {
+    let a = posted_text();
+    assert_eq!(a, posted_text());
+    assert!(a.starts_with("(PathCraft job: block)\n"));
+    assert!(a.ends_with("G0 Z5\nM30\n"));
+}
+
+#[test]
+fn gcode_verify_passes_the_posted_program_and_catches_injected_faults() {
+    let good = posted_text();
+    assert_eq!(verify_text(&good)["value"]["pass"], json!(true));
+    let line_of = |t: &str, needle: &str| t.lines().position(|l| l == needle).unwrap() as u64 + 1;
+
+    // (c) a missing G21.
+    let bad = good.replacen("G21\n", "", 1);
+    let v = verify_text(&bad);
+    assert_eq!(v["value"]["pass"], json!(false));
+    assert_eq!(first_block(&v).0, "preamble");
+
+    // (d) F above max_cut (4000 mm/min).
+    let bad = good.replacen("F1200", "F5000", 1);
+    let v = verify_text(&bad);
+    assert_eq!(v["value"]["pass"], json!(false));
+    let codes: Vec<&str> = v["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["severity"] == json!("error"))
+        .map(|d| d["code"].as_str().unwrap())
+        .collect();
+    assert!(codes.contains(&"feed_limit"), "{codes:?}");
+
+    // (b) a rapid through the stock: the first pass at cutting depth as G0. (A rapid descent
+    // at the pass start is no fault: the start is outside the stock, so it moves in air.)
+    let bad = good.replacen("G1 X104 F1200\n", "G0 X104\n", 1);
+    let v = verify_text(&bad);
+    assert_eq!(v["value"]["pass"], json!(false));
+    let blocks: Vec<(String, u64)> = v["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["severity"] == json!("error"))
+        .map(|d| {
+            (
+                d["code"].as_str().unwrap().to_owned(),
+                d["location"]["line"].as_u64().unwrap_or(0),
+            )
+        })
+        .collect();
+    let line = line_of(&bad, "G0 X104");
+    assert!(
+        blocks
+            .iter()
+            .any(|(c, l)| (c == "rapid_contact" || c == "rapid_clearance") && *l == line),
+        "{blocks:?}"
+    );
+
+    // (a) a feed move 0.5 mm into the part (the faced level is the part top at -1).
+    // Z is modal: go back to the faced level right after, so only this move gouges.
+    let bad = good.replacen("G1 X104 F1200\n", "G1 X104 Z-1.5 F1200\nG1 Z-1\n", 1);
+    let v = verify_text(&bad);
+    assert_eq!(v["value"]["pass"], json!(false));
+    let line = line_of(&bad, "G1 X104 Z-1.5 F1200");
+    let gouge = v["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|d| d["code"] == json!("gouge") && d["location"]["line"] == json!(line));
+    let summary: Vec<String> = v["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["severity"] != json!("info"))
+        .map(|d| {
+            format!(
+                "{} {} line {} {}",
+                d["severity"], d["code"], d["location"]["line"], d["message"]
+            )
+        })
+        .collect();
+    assert!(gouge, "line {line}:\n{}", summary.join("\n"));
+}
+
+#[test]
+fn nothing_is_written_when_verification_fails() {
+    let good = posted_text();
+    let bad = good.replacen("G21\n", "", 1);
+    let (mut ctx, host) = block_ctx(&[]);
+    let (_, job) = block_files();
+    // A report that blocks, from the oracle itself.
+    let loaded = load::load_job(
+        &ctx,
+        &load::JobSource {
+            path: Some("corpus/block/job.json".into()),
+            job: None,
+        },
+    )
+    .unwrap();
+    let mut d = Vec::new();
+    let parts = pipeline::load_parts(&ctx, &loaded, &mut d).unwrap();
+    let c = pipeline::setup_context(&loaded, 0, &parts).unwrap();
+    let m = ctx.machines.get("generic-grbl-300x300").unwrap().clone();
+    let start = pathcraft_geom::Pose::new(Vec3::new(0.0, 0.0, 5.0), pathcraft_geom::UnitVec3::Z);
+    let input = pipeline::verify_input(&loaded, &m, 0, &c, &parts, start).unwrap();
+    let report = pathcraft_oracle::verify(bad.as_bytes(), &input);
+    assert!(!report.pass);
+    let e = commands::run::write_if_verified(
+        &mut ctx,
+        &report,
+        &["T1".into()],
+        &[(1, bad)],
+        Some("out.nc"),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "verification_failed");
+    assert!(!e.diagnostics.is_empty());
+    assert!(host.0.borrow().get("out.nc").is_none());
+    let _ = job;
 }

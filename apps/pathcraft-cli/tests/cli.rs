@@ -191,6 +191,8 @@ fn mcp_server_lists_tools_and_validates_a_job_in_its_root() {
         "job_validate",
         "part_import",
         "toolpath_generate",
+        "job_run",
+        "gcode_verify",
     ] {
         assert!(names.contains(&n), "{n} missing from {names:?}");
     }
@@ -265,5 +267,54 @@ fn mcp_and_cli_generate_the_same_value() {
     assert!(!err, "{v}");
     assert_eq!(v["value"], cli["value"]);
     assert_eq!(v["diagnostics"], cli["diagnostics"]);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn run_writes_a_verified_program_and_verify_reads_it() {
+    let d = tempdir("run");
+    block(&d);
+    let (code, v) = run(&d, &["run", "job.json", "-o", "out.nc"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["value"]["report"]["pass"], json!(true));
+    let text = std::fs::read_to_string(d.join("out.nc")).unwrap();
+    assert!(text.starts_with("(PathCraft job: block)\n") && text.ends_with("M30\n"));
+    let (code, v) = run(&d, &["verify", "out.nc", "--job", "job.json"]);
+    assert_eq!((code, v["value"]["pass"].clone()), (0, json!(true)), "{v}");
+    std::fs::write(d.join("bad.nc"), text.replacen("G21\n", "", 1)).unwrap();
+    let (code, v) = run(&d, &["verify", "bad.nc", "--job", "job.json"]);
+    assert_eq!((code, v["value"]["pass"].clone()), (1, json!(false)), "{v}");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// M0 exit criterion: `pathcraft-cli run` and the same call through MCP `job_run` produce
+/// byte-identical output, and both include a passing verify report.
+#[test]
+fn cli_run_and_mcp_job_run_write_identical_bytes() {
+    let d = tempdir("run-mcp");
+    block(&d);
+    let (code, cli) = run(&d, &["run", "job.json", "-o", "cli.nc"]);
+    assert_eq!(code, 0, "{cli}");
+    let (code, r) = mcp(
+        &["--root", d.to_str().unwrap()],
+        &[call_tool(
+            1,
+            "job_run",
+            json!({ "path": "job.json", "output": "mcp.nc" }),
+        )],
+    );
+    assert_eq!(code, 0);
+    let (err, v) = tool_result(&r[0]);
+    assert!(!err, "{v}");
+    assert_eq!(v["value"]["report"]["pass"], json!(true));
+    assert_eq!(cli["value"]["report"]["pass"], json!(true));
+    let a = std::fs::read(d.join("cli.nc")).unwrap();
+    let b = std::fs::read(d.join("mcp.nc")).unwrap();
+    assert_eq!(a, b);
+    assert_eq!(
+        v["value"]["files"][0]["sha256"],
+        cli["value"]["files"][0]["sha256"]
+    );
+    assert_eq!(v["value"]["report"], cli["value"]["report"]);
     std::fs::remove_dir_all(&d).unwrap();
 }

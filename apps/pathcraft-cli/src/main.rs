@@ -35,12 +35,18 @@ commands (each is one registry command):
   validate <job.json>                   job.validate
   import <part.stl> [--inch]            part.import
   generate <job.json> [--setup <id>]    toolpath.generate
+  run <job.json> [--setup <id>] [-o <out.nc>]
+                                        job.run: generate, post, verify; writes only a passing
+                                        program (one file per tool: out.T1.nc, ...)
+  verify <file.nc>... --job <job.json> [--setup <id>] [--tool <n>]...
+                                        gcode.verify (exit code 1 when it does not pass)
   call <id> [<params-json> | @<file>]   any registry command by id
   mcp [--root <dir>]...                 MCP server on stdin/stdout (every command is a tool)
 
 The machine library is read from --machines, else $PATHCRAFT_MACHINES, else ./machines.
 mcp reads and writes files only inside the --root directories; without one, file commands are
-refused. Output is JSON on stdout. Exit codes: 0 success, 1 the command failed, 2 bad usage.";
+refused. Output is JSON on stdout. Exit codes: 0 success, 1 the command failed or a verification did not
+pass, 2 bad usage.";
 
 /// Every friendly subcommand and the registry id it calls (a test checks they all exist).
 pub const SUBCOMMANDS: &[(&str, &str)] = &[
@@ -49,6 +55,8 @@ pub const SUBCOMMANDS: &[(&str, &str)] = &[
     ("validate", "job.validate"),
     ("import", "part.import"),
     ("generate", "toolpath.generate"),
+    ("run", "job.run"),
+    ("verify", "gcode.verify"),
 ];
 
 #[derive(Debug, PartialEq)]
@@ -90,6 +98,18 @@ fn parse(
     let machines = take_value(&mut args, "--machines")?;
     let setup = take_value(&mut args, "--setup")?;
     let inch = take_flag(&mut args, "--inch");
+    let output = match take_value(&mut args, "-o")? {
+        Some(o) => Some(o),
+        None => take_value(&mut args, "--output")?,
+    };
+    let job = take_value(&mut args, "--job")?;
+    let mut tools = Vec::new();
+    while let Some(t) = take_value(&mut args, "--tool")? {
+        tools.push(
+            t.parse::<u32>()
+                .map_err(|_| format!("--tool {t}: not a tool number"))?,
+        );
+    }
     if let Some(unknown) = args.iter().find(|a| a.starts_with("--")) {
         return Err(format!("unknown option {unknown}"));
     }
@@ -127,6 +147,30 @@ fn parse(
             }
             ("toolpath.generate".to_owned(), p)
         }
+        "run" => {
+            let mut p = json!({ "path": one("a job file")? });
+            if let Some(s) = setup.clone() {
+                p["setup"] = json!(s);
+            }
+            if let Some(o) = output.clone() {
+                p["output"] = json!(o);
+            }
+            ("job.run".to_owned(), p)
+        }
+        "verify" => {
+            if rest.is_empty() {
+                return Err("verify takes one or more G-code files".to_owned());
+            }
+            let job = job.clone().ok_or("verify needs --job <job.json>")?;
+            let mut p = json!({ "gcode": rest, "path": job });
+            if let Some(s) = setup.clone() {
+                p["setup"] = json!(s);
+            }
+            if !tools.is_empty() {
+                p["tools"] = json!(tools);
+            }
+            ("gcode.verify".to_owned(), p)
+        }
         "call" => {
             let (id, raw) = match rest.as_slice() {
                 [id] => (id.clone(), "{}".to_owned()),
@@ -150,7 +194,12 @@ fn parse(
             });
         }
     };
-    if (setup.is_some() && sub != "generate") || (inch && sub != "import") {
+    let setup_ok = matches!(sub.as_str(), "generate" | "run" | "verify");
+    if (setup.is_some() && !setup_ok)
+        || (inch && sub != "import")
+        || (output.is_some() && sub != "run")
+        || ((job.is_some() || !tools.is_empty()) && sub != "verify")
+    {
         return Err(format!("an option does not apply to {sub}"));
     }
     Ok(Call {
@@ -325,10 +374,18 @@ fn main() -> ExitCode {
     let registry = Registry::new();
     let mut ctx = Ctx::new(Box::new(host::FsHost), machines);
     let (out, code) = match invoke_guarded(&registry, &mut ctx, &call.id, call.params) {
-        Ok(v) => (
-            json!({ "ok": true, "value": v["value"], "diagnostics": v["diagnostics"] }),
-            ExitCode::SUCCESS,
-        ),
+        Ok(v) => {
+            // A verification that does not pass is a result, but scripts need to see it.
+            let failed = v["value"]["pass"] == json!(false);
+            (
+                json!({ "ok": true, "value": v["value"], "diagnostics": v["diagnostics"] }),
+                if failed {
+                    ExitCode::from(1)
+                } else {
+                    ExitCode::SUCCESS
+                },
+            )
+        }
         Err(e) => (json!({ "ok": false, "error": e }), ExitCode::from(1)),
     };
     println!(
@@ -414,6 +471,21 @@ mod tests {
     #[test]
     fn parses_subcommands() {
         assert_eq!(
+            p(&["run", "j.json", "-o", "out.nc", "--setup", "top"])
+                .unwrap()
+                .params,
+            json!({ "path": "j.json", "setup": "top", "output": "out.nc" })
+        );
+        let c = p(&[
+            "verify", "a.nc", "b.nc", "--job", "j.json", "--tool", "1", "--tool", "2",
+        ])
+        .unwrap();
+        assert_eq!(c.id, "gcode.verify");
+        assert_eq!(
+            c.params,
+            json!({ "gcode": ["a.nc", "b.nc"], "path": "j.json", "tools": [1, 2] })
+        );
+        assert_eq!(
             p(&["validate", "a/job.json"]).unwrap().params,
             json!({ "path": "a/job.json" })
         );
@@ -439,6 +511,11 @@ mod tests {
     fn bad_usage_is_an_error() {
         for args in [
             &[][..],
+            &["verify", "a.nc"],
+            &["verify", "--job", "j.json"],
+            &["verify", "a.nc", "--job", "j", "--tool", "x"],
+            &["run", "j.json", "--job", "k"],
+            &["validate", "j.json", "-o", "out.nc"],
             &["frobnicate"],
             &["validate"],
             &["validate", "a", "b"],

@@ -3,6 +3,7 @@
 pub mod job;
 pub mod meta;
 pub mod part;
+pub mod run;
 pub mod toolpath;
 
 use crate::Registry;
@@ -14,4 +15,6 @@ pub fn register(r: &mut Registry) {
     r.add::<job::Validate>();
     r.add::<part::Import>();
     r.add::<toolpath::Generate>();
+    r.add::<run::Run>();
+    r.add::<run::Verify>();
 }

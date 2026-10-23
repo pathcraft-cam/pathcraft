@@ -46,11 +46,14 @@ dependencies = [
 name = "pathcraft-engine"
 version = "0.0.0"
 dependencies = [
+ "pathcraft-gcode",
  "pathcraft-geom",
  "pathcraft-ir",
  "pathcraft-job",
  "pathcraft-linking",
  "pathcraft-mesh",
+ "pathcraft-oracle",
+ "pathcraft-post",
  "pathcraft-strategy",
  "pathcraft-tool",
  "schemars",
