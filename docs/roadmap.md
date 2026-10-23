@@ -1,7 +1,7 @@
 # pathcraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D3: v1 controllers; M1 posts LinuxCNC and
-> Smoothieware; alpha gate on the owner's Smoothieware machine)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D4: input formats; 3MF in M3; PCB workflow
+> without Gerber in v1.0)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -66,7 +66,7 @@ multi-axis-ready formats (pose IR, tool-axis policy, kinematic chains, joint-spa
 | ID | Work package | h |
 |---|---|---|
 | M0.1 | Repo skeleton (GitHub repository, CI split as above): Cargo workspace (`rust-version` = the pinned toolchain), lints (`clippy.toml`, `rustfmt.toml`), `deny.toml`, xtask (`ci`, `layers`, `assets`; the other commands land with the packages that need them), CI, `ATTRIBUTION.md` (seeded from `local/research/dependencies.md`), `CODEOWNERS`, `crates/` and `apps/` layout | 8 |
-| M0.2 | geom/mesh/tool minimal (Vec3, STL binary and ASCII, bbox, flat cutter) | 6 |
+| M0.2 | geom/mesh/tool minimal (Vec3, STL binary and ASCII with `units_in_file` and the bounding-box diagnostic, flat cutter) | 6 |
 | M0.3 | job + ir + machine JSON, schemas, including the multi-axis fields (§12) | 8 |
 | M0.4 | facing strategy + simple linking (retract to safe Z) | 6 |
 | M0.5 | GRBL post + fmt_fixed + preamble | 4 |
@@ -91,7 +91,7 @@ Exit criteria:
 
 ## M1 — 2.5D core (≈ 140 h)
 
-Blocked by: D4, D12
+Blocked by: D12
 
 Scope: profile (inside/outside, climb/conventional, tabs), offset pocketing with islands, zigzag
 clearing, drilling (G81/G82/G83 + expansion where unsupported), ramp/helix/plunge entry, lead-in
@@ -128,7 +128,7 @@ Exit criteria:
 
 Blocked by: D20
 
-Scope: STEP import (proposed, open: D20), ball and bull-nose cutters, drop-cutter
+Scope: STEP import (proposed, open: D20) and 3MF import, ball and bull-nose cutters, drop-cutter
 raster/parallel finishing, waterline, Z-level roughing with allowance, hemisphere and freeform corpus
 parts.
 
@@ -158,7 +158,7 @@ Blocked by: D1, D8, D23
 
 Scope: the committed v1 controllers (GRBL 1.1, Smoothieware, LinuxCNC) with goldens, plus each
 conditional one (grblHAL, Mach3/4, FluidNC) that the owner signs off; machine library (≥ 8 popular desktop
-machines); engraving (single-line font from the `PATHCRAFT_FONTS_DIR` build input, V-carve basic); PCB stock workflow (proposed, open: D4); docs site;
+machines); engraving (single-line font from the `PATHCRAFT_FONTS_DIR` build input, V-carve basic); PCB stock workflow (PCB blank material, isolation and engraving from SVG or DXF; Gerber import follows in v1.x); docs site;
 installers for Windows, macOS and Linux; MCP tool docs and an agent tutorial.
 
 Exit criteria:

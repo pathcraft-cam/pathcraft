@@ -125,7 +125,7 @@ set that applies here.
 | L0 | `crates/kin` | pathcraft-kin | kinematic chains, forward/inverse kinematics, rotary unwrapping |
 | L1 | `crates/job` | pathcraft-job | serde job model, machine definitions |
 | L1 | `crates/ir` | pathcraft-ir | machine-neutral toolpath IR |
-| L1 | `crates/import` | pathcraft-import | DXF, SVG, STEP (bytes in) |
+| L1 | `crates/import` | pathcraft-import | DXF, SVG, 3MF, STEP (bytes in) |
 | L2 | `crates/strategy` | pathcraft-strategy | one module per operation |
 | L3 | `crates/linking` | pathcraft-linking | leads, ramps, retracts, ordering |
 | L4 | `crates/post` | pathcraft-post | dialect-driven post processors |

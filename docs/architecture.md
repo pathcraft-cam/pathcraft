@@ -1,7 +1,7 @@
 # pathcraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D3: v1 controllers GRBL 1.1,
-> Smoothieware, LinuxCNC; grblHAL, Mach, FluidNC conditional)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D4: input formats and the
+> source-units rule; 3MF added)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -56,7 +56,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L0 | `pathcraft-kin` | Kinematic chains: linear and rotary joints, axis directions, pivots, limits. Forward and inverse kinematics, rotary unwrapping (§5.1) | geom |
 | L1 | `pathcraft-job` | Pure serde job model: parts, stock, setups, WCS, machine definition, tool library, operations (§3, §5) | L0 |
 | L1 | `pathcraft-ir` | Machine-neutral toolpath IR (§4) | L0 |
-| L1 | `pathcraft-import` | DXF, SVG and STEP to geom/mesh (proposed, open: D4; STEP: D20); tessellation. Takes `&[u8]`, never touches the file system | L0 |
+| L1 | `pathcraft-import` | DXF, SVG, 3MF and STEP to geom/mesh (STEP: proposed, open: D20); tessellation. Takes `&[u8]`, never touches the file system | L0 |
 | L2 | `pathcraft-strategy` | `facing`, `profile`, `pocket`, `drill`, `adaptive`, `dropcutter`, `waterline`, `zlevel`, … each in its own module behind a common `Strategy` trait | L0, L1 |
 | L3 | `pathcraft-linking` | Leads, ramps, helices, retract policy, ordering (TSP), keep-down links | L0–L2 |
 | L4 | `pathcraft-post` | Post processors: IR to joint values (inverse kinematics) to text, driven by dialect data (§6) | L0–L3 |
@@ -192,6 +192,13 @@ Job
 Rules:
 
 * Unknown fields are an error (`#[serde(deny_unknown_fields)]`), which follows from golden rule 2.
+* **Input formats and units.** v1 reads STL (M0, in `mesh`), DXF and SVG (M1), STEP and 3MF
+  (M3); Gerber and Excellon follow in v1.x. Every part has an explicit `units_in_file` (default mm),
+  and import converts to mm at the boundary (D2). Import always reports the part's bounding box
+  as a diagnostic. A DXF or SVG whose units cannot be determined (no `$INSUNITS`, ambiguous SVG
+  user units) is an error, never a guess. STL carries no units at all: an inch file read as mm
+  gives a part 25.4× too small that the oracle would verify against faithfully, so the unit must
+  be stated, and the bounding box lets the user see a wrong one.
 * **Rapid policy: strict.** XY rapids happen only at or above `safe_z`, whose default is the highest
   of stock top and fixture tops plus 5 mm (clamps often stand above the stock). Every G0 moves either
   only along the tool axis (a retract, or a descent that stops 1.0 mm above the simulated stock) or
