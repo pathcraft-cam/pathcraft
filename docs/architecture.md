@@ -1,13 +1,13 @@
 # pathcraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (xtask command list
-> matches M0.1, including `ci` and `assets`)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** major (§6.1–6.2 and §7.1–7.6
+> moved to [gcode.md](gcode.md), §8 to [oracle.md](oracle.md))
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
 work that depends on it is blocked (see AGENTS.md, "Owner questions"). Items marked **[ORACLE]**
-belong to the owner and cannot change without the owner's approval (see AGENTS.md rule 1 and the
-oracle section below).
+belong to the owner and cannot change without the owner's approval (see AGENTS.md rule 1 and
+[oracle.md](oracle.md)).
 
 ---
 
@@ -15,7 +15,7 @@ oracle section below).
 
 | Goal | How the architecture serves it |
 |---|---|
-| Safe, verified G-code | An independent oracle replays the *emitted text* and must pass every program before it is written out (§8). |
+| Safe, verified G-code | An independent oracle replays the *emitted text* and must pass every program before it is written out (§8, [oracle.md](oracle.md)). |
 | One feature surface for UI, CLI and MCP | Every capability is a registry command called by id (§9). |
 | Reviewable, layered code | Layered crates, checked by `cargo xtask layers` (§2). |
 | Reproducible output | Deterministic pipeline: same job + same version gives byte-identical G-code (§10). |
@@ -234,7 +234,7 @@ DrillCycle { holes: [Vec3], r_plane: f64, depth: f64, peck: Option<f64>, dwell: 
   tool axis turns along the great circle from the start axis to `to.axis`. Controllers interpolate
   *joints* linearly, which is a different path once a rotary joint moves. The post subdivides such
   moves until the joint-linear path is within `linearize_tol` of the IR path, and the oracle
-  checks the joint-linear path that was actually emitted (§8.2).
+  checks the joint-linear path that was actually emitted ([oracle.md](oracle.md) §2).
 
 Invariants (checked by `ir::validate`, which runs in debug and in the pipeline):
 
@@ -300,7 +300,7 @@ The same router with a 4th axis along X adds one axis and names it on the part s
   move returns `unsupported_axis_mode`.
 * `tool_change.procedure`: `m6` | `m6_then_probe` | `pause_m0` | `split_files`. GRBL 1.1 ignores or
   rejects M6 depending on version, so the default for GRBL is `split_files` (one file per tool).
-  See the tool-change rule in §6.1.
+  See the tool-change rule in [gcode.md](gcode.md) §1.
 * `wcs_hint` is optional. When present, the oracle checks the machine envelope in absolute
   machine coordinates. When absent, it checks only the *span* of the program against the axis
   travel and says so in the report.
@@ -350,7 +350,7 @@ Dialect {
   rotary: { words: [A | B | C], wrap: Continuous | Shortest | Signed,      # how the controller treats
             feed_mode: InverseTime | DegPerMin | None, tcp: None | G43_4 }, # rotary moves; empty = no rotaries
   # never emitted by any dialect: G28, G28.1, G30, G92, G10, G41/G42, R-format arcs, N numbers
-  # (semantics diverge across controllers; see §6.2)
+  # (semantics diverge across controllers; see gcode.md §2)
 }
 ```
 
@@ -380,79 +380,8 @@ Dialect {
   without G20, or a feed above machine limits all return `PostError` with the op id and IR
   index.
 
-### 6.1 Safe common subset (the default output)
-
-What every dialect emits unless its `Dialect` value enables more. It is engineering judgment
-[J] built on the controller documentation; §6.2 gives the hazards behind it. Tags and source
-keys are defined in §7.6.
-
-- **Motion** (proposed, open: D12). G0, G1, G2, G3, IJK center format only, with the I/J/K word for each plane axis always emitted explicitly (even when 0, which avoids GRBL error 35 when an offset is omitted [V] GR-IF).
-  - Arcs ≤ 180° per block. Split full circles (GR-FAQ advice [V]; GRBL has no P word [V]).
-  - Helical Z is allowed in G17.
-  - G18/G19 arcs are only emitted when the profile flag `arcs_xz_yz` is set (all listed controllers document G17–G19 except where noted). Otherwise linearize.
-- **Arc accuracy.** Guarantee |r_start − r_end| ≤ 0.001 mm (0.00004 in). That beats the strictest documented limit, NIST/Mach3 0.002 mm [V]. Linearize arcs with r < ~0.05 mm or r > ~5 m (helps with GRBL error 33 [V] GR-IF) [J].
-- **Modes.** G17, G20/G21, G90, G94, G54..G59. G91 is never used for toolpaths.
-- **Spindle and coolant.** M3 S…, M5, M7/M8, M9. Never M7 and M8 on the same line (grblHAL [V] GH-REF). M4 only on request.
-- **Program.** M0 (optional pause), and M30 at the end (also M2).
-- **Tool changes** (proposed, open: D13). By default, emit `M5`, a safe-Z retract, `(MSG, …)` or a comment, then `M0`. Emit `T… M6` only when the profile enables it (grblHAL with tool change, LinuxCNC, Mach, UCCNC, Centroid, MASSO, Carbide Motion).
-- **Never emitted by default.**
-  - G28/G30/G28.1, G92, G10.
-  - G41/G42 (CAM computes the compensated path) (proposed, open: D11).
-  - Canned cycles: drilling is expanded into G0/G1 moves.
-  - G64/G61, G43, R-format arcs.
-  - Expressions, parameters, O-words, `%`.
-  - Block delete `/`, N numbers, checksums.
-- **Formatting.**
-  - Uppercase.
-  - One space between words, or none.
-  - Fixed decimals: mm 3 dp (feed 1 dp), inch 4 dp (feed 2 dp). The feed decimals differ from
-    the `Dialect` example above (`feed: 0`); see the roadmap "Open" list.
-  - Always a leading digit (`0.5`, not `.5`). No trailing-zero requirement. No exponent notation (NIST number grammar has none [V] NIST §3.3.2.1).
-  - `-0.000` normalized to `0.000`.
-  - Lines ≤ 70 characters [J; GRBL's limit is undocumented, and the 128-character RX buffer is [V] GR-IF].
-  - Comments `( … )` only, with no nested `(` or `)` inside and ASCII only.
-  - LF line endings (NIST accepts CR, LF or both [V]).
-- **Safe-Z move.** Use `G53 G0 Z<machine_safe>` only on controllers that document G53: GRBL, grblHAL, LinuxCNC, Mach, UCCNC, Centroid, MASSO [V]. Not Carbide Motion (G53 not listed) [V] C3D, and not Marlin or Smoothie (different semantics). Otherwise retract to a work-Z clearance height. This differs from the postamble above, which retracts in the WCS; see the roadmap "Open" list.
-- **Motion words.** Repeat the motion word on every motion line. The modal form is legal per NIST [V], but this protects Marlin [V] and makes hand-editing safer [J].
-
-### 6.2 Cross-controller hazards
-
-Why the safe common subset (§6.1) and the "never emitted" list look the way they do. Each item
-is a documented divergence between controllers; a post that ignores one can crash a machine.
-
-1. **Leftover modal state.** NIST/LC M2/M30 do not reset G20/G21 or G43 [V] NIST, LC-M. Mach3 and Mach4 store the IJ mode in configuration [V] M3-MAN, M4-MAN. Mach4 recommends a safe start block at the start and after every tool change [V] M4-MAN.
-2. **G28 semantics diverge. Do not emit G28 in v1.**
-
-   | Controller | What G28 does |
-   |---|---|
-   | LinuxCNC, GRBL, grblHAL | Return to a stored position, via an intermediate point that has offsets applied [V] LC-G, GR-CMD, GH-REF |
-   | Mach4, Centroid | Intermediate point in work coordinates, so `G90 G28 Z0` plunges to work Z0 first [V] M4-MAN, CEN |
-   | Marlin, Smoothie (default) | Homing [V] MAR-G028, SMO |
-   | MASSO | Return to machine home [V] MASSO |
-
-   Use `G53 G0 Z<safe>` instead, where supported.
-3. **G28.1 semantics diverge.** It is "store position" in LinuxCNC and GRBL [V] LC-G, GR-CMD, and "home axes" in Mach3 and UCCNC [V] M3-MAN, UC-MAN. **Never emit it.**
-4. **G61 and G64 diverge.** In Marlin, G61 is "restore position" [V]. In Centroid, G64 toggles smoothing [V]. GRBL rejects G64 (not supported, error 20) [V] GR-CMD, GR-IF. **Emit G64 only for LinuxCNC and Mach3/4.**
-5. **Arc IJK mode.** Mach3 and Mach4 may be configured absolute [V]. GRBL, grblHAL and FluidNC support only G91.1 [V]. Centroid, UCCNC and MASSO have no G90.1/G91.1 words [V, absence], so emitting G91.1 there may error [U]. **Emit G91.1 only where it is listed.**
-6. **Canned cycles.**
-   - GRBL 1.1 rejects them with error 20 [V] GR-WIKI, GR-IF.
-   - Marlin "does not implement" them [V].
-   - Carbide Motion does not list them [V].
-   - grblHAL supports G73/G81/G82/G83 in core [V].
-   - The safe default is to **expand drilling into G0/G1 moves**. Canned cycles should be an opt-in per controller.
-7. **Comment syntax is not universal.**
-
-   | Syntax | Where it works |
-   |---|---|
-   | `( )` | NIST, LinuxCNC, Mach3, grblHAL, UCCNC, MASSO, ESP32 [V] |
-   | `;` | LinuxCNC, grblHAL, Centroid, Smoothie, ESP32 [V] |
-   | `//` | Mach3 [V] |
-
-   Centroid does not document `( )`, and UCCNC uses `;` as a function argument separator. **Default to `( )` and avoid `;`. Use a Centroid-specific `;` mode.** Never put `(` inside a comment (nesting is an error) [V] NIST.
-8. **R-format arcs.** R arcs near 180° and 360° are numerically unstable [V] NIST, GR-FAQ. UCCNC silently adjusts too-small R [V], and Marlin doesn't check IJ end points [V]. **Emit IJK only.**
-9. **TLO.** M6 does not apply TLO in LinuxCNC [V]. Carbide Motion ignores G43 [V]. MASSO has no G43 [V]. GRBL has only G43.1 [V]. **Emit G43 Hn only for LinuxCNC, Mach3/4, Centroid, UCCNC and PlanetCNC, and only when the user enables it.**
-10. **G0 is not always rapid.** Marlin aliases G0 to G1 [V].
-11. **M30 side effects.** It may return to machine origin in Carbide Motion [V]. Use a safe Z before M30 [J].
+The safe common subset every dialect emits by default, and the cross-controller hazards behind
+it, are in [gcode.md](gcode.md) §1–2.
 
 ---
 
@@ -471,7 +400,7 @@ other CAM programs (for `verify`).
   plus A/B/C in degrees for the axes the program uses.
   `Rapid{from,to}`, `Linear{from,to,f,feed_mode}`, `Arc{from,to,center,normal,ccw,turns,f}`,
   `Dwell`, `Spindle{rpm,dir}`, `ToolChange{t}`, `Coolant`, `Stop`, `End`, each with source line
-  and column. Turning joints into tool poses is the oracle's job (§8.2), not the parser's.
+  and column. Turning joints into tool poses is the oracle's job ([oracle.md](oracle.md) §2), not the parser's.
 * Rotary words and inverse-time feed (`G93`) are parsed in v1. How a controller wraps rotary
   angles is a dialect option. An arc block that also moves a rotary axis is an error.
 * Canned cycles G81/G82/G83/G73 are expanded into canonical rapids and feeds, so the simulator
@@ -482,342 +411,17 @@ other CAM programs (for `verify`).
 * The dialect is a parser option, because some semantics differ (e.g. GRBL's arc radius tolerance,
   or whether M6 is an error). The default is strict RS274NGC.
 
-The detailed rules below build on the controller documentation. Tags and source keys are defined
-in §7.6.
-
-### 7.1 Lexical layer
-
-- **Encoding.** ASCII. Accept UTF-8 only inside comments.
-- **Line endings.** CR, LF or CRLF [V] NIST §3.3.
-- **Line length.** Warn above 256 characters (NIST/LC [V]). Warn above a profile limit, e.g. 70 for GRBL-family [J].
-- **Whitespace.** Spaces and tabs are ignored outside comments, even inside numbers (`x +0. 12 34`) [V] NIST §3.3. *Strict mode* rejects whitespace inside numbers; it is legal but suspicious [J].
-- **Case.** Case-insensitive outside comments [V].
-- **Blank lines** are ignored [V].
-- **Block delete.** A leading `/` is accepted. Default: treat the line as executed and flag a warning [J] (the NIST default switch is off, so the line executes [V] NIST §2.2.2).
-- **Program markers.** `%` lines follow the NIST rule: the opening `%` must have a closing one, and content after the second `%` is ignored [V] NIST §3.1. Also accept Mach-style "a line starting with `%` is a comment" as a warning [V] M3-MAN.
-- **Line numbers.** `N` must come first after `/`. Accept up to 7 digits (GRBL range 1–9,999,999 [V] GR-IF) and `N<int>.<int>` (LinuxCNC [V] LC-OV). Warn above 5 digits (NIST [V]). N is not a word, and duplicates are allowed [V] NIST §3.3.1.
-- **Comments.**
-  - `( … )`: an unclosed `(` at end of line is an error, and a `(` nested inside a comment is an error [V] NIST §3.3.4.
-  - `;` runs to the end of the line [V] LC-OV, except inside parentheses [V] LC-OV.
-  - `(MSG, …)` is surfaced as a message [V] NIST.
-  - Optional dialects: `//` (Mach3 [V]) and `:` (Centroid visible comment [V]).
-  - Comments are preserved in the AST for round-tripping.
-- **Numbers.** `[+-]? digits* ('.' digits*)?` with at least one digit. No exponent [V] NIST §3.3.2.1. Parse with a decimal-exact parser (or f64, keeping the source text), keeping ~17 significant digits [V].
-- **Integer-valued words.** G, M, T, H, D, P-for-G10, L and N: values within 1e-4 of an integer are treated as integers [V] LC-OV. G and M take a single decimal digit (G91.1, G38.2, G59.3).
-- **Words.** A letter followed by a real value [V] NIST §3.3.2. Letters accepted: A B C D F G H I J K L M N P Q R S T X Y Z, plus U V W as an unsupported-axis warning.
-- **Unsupported constructs.** `#`, `[`, `O` (expressions, parameters, O-words) produce an **error "unsupported construct"** in v1. pathcraft never emits them, and silently mis-reading them is unsafe [J].
-- **Checksums.** A trailing `*<int>` (RepRap host protocol, [U]) is accepted and verified in a "marlin" read mode. Otherwise it is an error [J].
-
-### 7.2 Modal groups to model (NIST Table 4 [V], with LinuxCNC/GRBL additions [V] LC-OV, GR-CMD)
-
-| Group | Members | Default (pathcraft read-back assumption) |
-|---|---|---|
-| G0 (non-modal) | G4, G10, G28, G28.1, G30, G30.1, G53, G92, G92.1, G92.2, G92.3 | — |
-| G1 motion | G0, G1, G2, G3, G38.2–G38.5, G73, G80, G81–G89 | G0 (GRBL [V]) or G1 after M2 (NIST [V]). The file must set it before use. |
-| G2 plane | G17, G18, G19 | G17 |
-| G3 distance | G90, G91 | G90 |
-| G4 arc distance | G90.1, G91.1 | G91.1 (LC [V]). Warn if a file uses arcs without declaring it. |
-| G5 feed mode | G93, G94, G95 | G94 |
-| G6 units | G20, G21 | **No safe default.** Warn if motion appears before G20/G21 (Centroid default inch, GRBL default mm [V]). |
-| G7 cutter comp | G40, G41, G42, G41.1, G42.1 | G40 |
-| G8 tool length | G43, G43.1, G43.2, G49 | G49 |
-| G10 return mode | G98, G99 | G98 |
-| G12 coordinate system | G54–G59, G59.1–G59.3 | G54 |
-| G13 path control | G61, G61.1, G64 | Unknown (controller config) |
-| M4 stopping | M0, M1, M2, M30, M60 | — |
-| M6 tool change | M6 | — |
-| M7 spindle | M3, M4, M5 | M5 |
-| M8 coolant | M7, M8, M9 | M9. M7 and M8 may both be active [V] NIST, but **pathcraft rejects them on the same line** (grblHAL [V]). |
-| M9 overrides | M48, M49 | M48 |
-
-The reader keeps a state struct of these groups plus F, S, T, the current position, the WCS index, the last tool and the active H. Hand-edits are interpreted per controller profile, so a profile can mark a code "unsupported", which gives an error.
-
-### 7.3 Per-line semantics
-
-1. **Order.** Words may appear in any order [V] NIST §3.3.6. Execute in NIST Table 8 order [V] NIST §3.8:
-   1. comment
-   2. G93/G94
-   3. F
-   4. S
-   5. T
-   6. M6
-   7. M3/M4/M5
-   8. M7/M8/M9
-   9. M48/M49
-   10. G4
-   11. plane
-   12. units
-   13. G40–G42
-   14. G43/G49
-   15. WCS
-   16. G61/G64
-   17. G90/G91
-   18. G98/G99
-   19. G28/G30/G10/G92
-   20. motion (G53 modifier applies)
-   21. M0/M1/M2/M30
-
-   Note that **G20/G21 on the same line as coordinates takes effect before the motion.**
-2. **Modal motion.** A line with axis words and no motion G uses the current motion mode [V] NIST §3.3.7. Read this as a warning-free implicit G1/G0, but flag it in "marlin" mode [V] MAR-G080.
-3. **Axis words while G80 is active** are an error, unless a group 0 axis-using code is present [V] LC-G, NIST.
-4. **Group 0 plus group 1** on one line, both using axis words, is an error [V] NIST §3.4.
-5. **G53** applies to its line only, needs G0 or G1, and is an error with G41/G42 active [V] LC-G.
-6. **G2/G3.**
-   - The plane determines the axis and offset pairs: G17 → X Y with I J; G18 → X Z with I K; G19 → Y Z with J K [V] NIST.
-   - Center format errors [V] NIST, LC-G:
-     - both in-plane offsets missing;
-     - an offset for an axis outside the plane (warning);
-     - **radius mismatch above the profile tolerance**. Default 0.002 mm / 0.0002 in (NIST [V]). LinuxCNC mode uses LC-G's "(.05 inch/.5 mm) OR ((.0005 inch/.005mm) AND .1% of radius)" [V].
-   - Also error if G90.1 is active and an offset is missing [V] LC-G.
-   - R format errors: both plane axes omitted, or end point equal to start point [V] NIST. Warn when the sweep is within 165–195° or above 345° [V] NIST.
-   - P word: integer turns. GRBL profile gives an error [V] GR-WIKI.
-   - Zero radius is an error [J].
-7. **G93** with G1/G2/G3 and no F is an error [V] LC-G. A switch to G94 without F is an error per LinuxCNC [V] LC-G (lenient mode: warning).
-8. **Feed.** A feed move with F = 0 or F never set is an error [J; GRBL behaviour for this is [U]].
-9. **Repeated letters** on one line (other than G/M per group rules) are an error [V] NIST §3.3.5. More than 4 M words is an error [V].
-10. **G41/G42** are rejected in v1 (above; proposed, open: D11). If D11 allows them, these rules
-    apply: G41/G42 while compensation is already on is an error. G41/G42 in G19 is an error. An arc directly after G40 is an error [V] LC-G. Warn in all non-LinuxCNC profiles.
-11. **G28/G30** with G41/G42 active is an error [V] LC-G. In all profiles, emit a hazard warning that semantics differ by controller (§6.2).
-12. **M2/M30** apply the NIST reset list [V] NIST §3.6.1. Lines after the program end are ignored with a warning [V] NIST §3.1.
-13. **Unknown G/M codes** for the selected profile are an **error**, never a silent skip. This mirrors GRBL error 20 [V] GR-IF.
-14. **Coordinates.** Track absolute vs work coordinates. Under G91, axis words are increments; under G91.1, I/J/K are offsets from the start; under G90.1, they are absolute.
-
-### 7.4 Errors and warnings to raise (a minimal catalogue)
-
-| Code | Condition | Source |
-|---|---|---|
-| E-PAREN | `(` not closed by end of line, or `(` nested inside a comment | NIST §3.3.4 |
-| E-PERCENT | Opening `%` without a closing `%` | NIST §3.1 |
-| E-NUM | Malformed number: no digits, two decimal points | NIST §3.3.2.1 |
-| E-WORD | Unknown letter, or letter without a value | NIST §3.3 |
-| E-DUPWORD | Same letter twice; two G codes from one modal group; two M codes from one group; more than 4 M words | NIST §3.3.5; GRBL err 21 |
-| E-UNSUPPORTED | Code unsupported by the active profile | GR-IF err 20 |
-| E-G0G1 | Group 0 and group 1 on the same line, both using axis words | NIST §3.4 |
-| E-G80AXIS | Axis words while G80 is active | LC-G |
-| E-ARC-NOOFFSET | Missing in-plane I/J/K (or both under G90.1) | NIST; LC-G; GRBL err 35 |
-| E-ARC-RADIUS | Radius mismatch above tolerance | NIST §3.5.3.2; LC-G |
-| E-ARC-R | R arc with no in-plane end point, or end = start | NIST §3.5.3.1 |
-| E-ARC-P | P word on G2/G3 under the GRBL profile | GR-WIKI |
-| E-INVTIME-F | G93 motion without F | LC-G |
-| E-G53 | G53 without G0/G1, or with comp on | LC-G |
-| E-COMP | G41/G42 errors | LC-G |
-| E-UNITS-MID | G20/G21 changed after motion (configurable) | [J] |
-| E-CONSTRUCT | `#`, `[ ]`, O-words in v1 | [J] |
-| W-NOUNITS | Motion before any G20/G21 | [J]; CEN/GR-CMD defaults differ |
-| W-NOARCMODE | Arcs before G90.1/G91.1 on a Mach profile | M3-MAN, M4-MAN |
-| W-G28 | G28/G30/G28.1 present | §6.2 |
-| W-RARC | R-format arc near 180° or 360° | NIST |
-| W-LONGLINE | Line longer than the profile limit (256 NIST) | NIST; GR-IF err 11 |
-| W-NDIGITS | N with more than 5 digits | NIST §3.3.1 |
-| W-AFTEREND | Content after M2/M30 or after the second `%` | NIST §3.1 |
-| W-BLOCKDEL | `/` lines present | NIST §2.2.2 |
-| W-M7M8 | M7 and M8 on one line | GH-REF |
-
-### 7.5 Round-trip requirement
-
-The reader must parse every line pathcraft emits for every v1 profile with zero errors and zero warnings except W-G28 (never emitted). A golden test should run post → parse → re-simulate and compare positions within 1e-6 [J].
-
-### 7.6 Tags and source keys
-
-Tags in §6 and §7: **[V]** verified in the cited document, **[U]** unverified (not in official
-docs, or only in secondary sources), **[J]** engineering judgment with no document behind it.
-Sources were last checked on 2026-10-22.
-
-| Key | Source |
-|---|---|
-| NIST | Kramer, Proctor, Messina, *The NIST RS274NGC Interpreter – Version 3*, NISTIR 6556, 2000: https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=823374 |
-| LC-OV | LinuxCNC G-code overview: https://linuxcnc.org/docs/html/gcode/overview.html |
-| LC-G | LinuxCNC G-codes: https://linuxcnc.org/docs/html/gcode/g-code.html |
-| LC-M | LinuxCNC M-codes: https://linuxcnc.org/docs/html/gcode/m-code.html |
-| GR-CMD | GRBL v1.1 Commands (wiki): https://github.com/gnea/grbl/wiki/Grbl-v1.1-Commands |
-| GR-IF | GRBL v1.1 Interface (wiki): https://github.com/gnea/grbl/wiki/Grbl-v1.1-Interface |
-| GR-WIKI | GRBL wiki home: https://github.com/gnea/grbl/wiki |
-| GR-FAQ | GRBL FAQ: https://github.com/gnea/grbl/wiki/Frequently-Asked-Questions |
-| GH-REF | grblHAL G-code & M-code reference: https://grblhal.org/docs/reference/gcode/ |
-| ESP32 | Grbl_Esp32 wiki, Supported GCodes (FluidNC predecessor): https://github.com/bdring/Grbl_Esp32/wiki/Supported-GCodes |
-| M3-MAN | *Using Mach3Mill*, Rev 1.84: https://www.machsupport.com/wp-content/uploads/2013/02/Mach3Mill_1.84.pdf |
-| M4-MAN | *Mach4 CNC Controller Mill Programming Guide* v1.1 build 3775 (2014): http://www.machsupport.com/wp-content/uploads/2014/05/Mill%20GCode%20Programming.pdf |
-| UC-MAN | UCCNC users manual, manual 1.0047 for software 1.2113: https://www.cncdrive.com/UCCNC/UCCNC_usersmanual.pdf |
-| MAR-xxx | Marlin G-code pages, e.g. https://marlinfw.org/docs/gcode/G002-G003.html (the individual page is cited each time) |
-| SMO | Smoothieware supported G-codes: https://smoothieware.org/supported-g-codes |
-| MASSO | `G21` / `G17 G90 G94` / `G40 G80` / `G54` | **No G43/G49 or G91.1** [V, absence] MASSO. |
-| CEN | Centroid CNC12 v5.40+ Mill Operator Manual: https://www.centroidcnc.com/centroid_diy/downloads/operator_manuals/centroid-cnc12-mill-operator-manual.pdf (index: https://www.centroidcnc.com/centroid_diy/centroid_manuals.html) |
-| C3D | Carbide 3D, Supported G-codes (Carbide Motion): https://guides.carbide3d.com/faq/supported-gcodes/ |
+The detailed parser specification (lexical layer, modal groups, per-line semantics, the
+diagnostics catalogue and the round-trip requirement) is in [gcode.md](gcode.md) §3–7.
 
 ---
 
 ## 8. Oracle (`oracle/`, crate `pathcraft-oracle`) **[ORACLE]**
 
-The oracle judges programs. It never generates them. Its design priorities, in order: **independent,
-simple, correct, then fast.**
-
-### 8.1 Inputs
-
-```text
-verify(gcode_text, VerifyInput {
-    part: Mesh (in WCS),           stock: StockShape (in WCS),
-    tools: BTreeMap<u32, tool::Cutter>,    # by T number
-    kinematics: kin::Chain,        # data only; the oracle has its own forward kinematics
-    limits: Limits { axes: [min,max,max_feed] (linear and rotary), max_cut_feed, rpm: [min,max], wcs_origin: Option<Vec3> },
-    expect: Expectations { allowance_xy, allowance_z, scallop_max, safe_z, rapid_policy, ignore_regions: [] },
-    resolution: Resolution { cell: 0.05 mm, ... },   # from tolerances.json
-}) -> Report
-```
-
-The oracle has no `Job` type. The engine (or the CLI `verify` command) converts job data into these
-plain inputs. Because the oracle cannot see `Job`, it cannot share its bugs.
-
-### 8.2 Pipeline
-
-1. **Parse and interpret** with `pathcraft-gcode`. Any parse error fails the program. A word
-   for an axis the machine does not have fails it too.
-1b. **Forward kinematics** (`oracle::fk`, the oracle's own implementation). Every joint-space
-   event becomes a `PoseSegment` (tool tip and axis in the workpiece frame). Moves in which a
-   rotary joint changes are subdivided *in joint space*, as the controller interpolates them,
-   until the pose path deviates by less than `cell/20`; that bound is added to the check
-   tolerances. In v1 no rotary joint moves, so this step is the identity, but it runs and is
-   tested.
-2. **Static checks** over canonical events (no geometry):
-   * The preamble sets units, plane and distance mode explicitly before the first motion.
-   * `F` is set before the first feed move. Per-axis feed component `|Δxᵢ|/|Δx|·F ≤ axis.max_feed`.
-     `F ≤ max_cut_feed`.
-   * `S` is within `[min_rpm, max_rpm]` whenever the spindle is on. No feed move into stock with
-     the spindle off (checked in step 3).
-   * Every `T` used has a tool definition.
-   * Envelope: every endpoint, and the extreme points of every arc (axis-aligned bbox of the arc),
-     lies within the axis travel. Rotary joints stay within their `range`, and their feed
-     (deg/min, from `G93` blocks too) within `max_feed`. This is absolute if `wcs_origin` is known, otherwise a span check
-     plus a warning.
-3. **Simulation** through the `StockModel` trait:
-
-```rust
-pub trait StockModel {
-    fn from_stock(shape: &StockShape, res: &Resolution) -> Self;
-    /// Remove the volume swept by `cutter` moving along `seg` (tip and tool axis in the
-    /// workpiece frame); report contact. Motion the model cannot represent is an error.
-    fn sweep(&mut self, cutter: &CutterShape, seg: &PoseSegment) -> Result<Contact, Unsupported>;
-    // Contact { removed_volume, max_depth, cells }
-}
-/// Extra queries for models with one height per XY column (3-axis only).
-pub trait HeightField: StockModel {
-    fn height_at(&self, x: f64, y: f64) -> Option<f64>;
-}
-```
-
-   v1 implements **`Heightmap`**, a regular XY grid over the stock bbox plus the largest tool
-   radius. It stores one `f32` top-of-material per cell, sampled at the **cell centre**. It
-   returns `Unsupported` for any segment whose tool axis is not +Z. M6 adds `TriDexel` (dexels in
-   three directions, after Van Hook and Benouamer & Michelucci) behind the same trait; voxel
-   models may follow for 5-axis.
-
-   Sweep algorithm, deliberately simple and **exact at cell centres**:
-   * Arcs and helices are first split into chords with sagitta `≤ cell/20`, with z interpolated.
-     The chord error `ε_arc` is added to the check tolerances.
-   * For a line move from `a` to `b`, and for every cell `q` in the move's xy bbox grown by R:
-     `h[q] = min(h[q], min_{t∈[0,1]} z(t) + profile(ρ_q(t)))`, where `ρ_q(t) = |q − xy(t)|`
-     (only where `ρ ≤ R`). Every supported profile is convex and nondecreasing in ρ, and `ρ_q` is convex in t,
-     so this is a **1-D convex minimisation** with a single minimum. Flat cutters: closed form
-     (clip the segment to the disc around `q`, take the lower endpoint z). All others: golden-section
-     search to 1e-7 mm. No per-sample "stamping". Stamping leaves artificial scallops, and its error
-     analysis is harder to review.
-   * A second, independent implementation (dense stamping at spacing `cell/8`) is kept *in tests
-     only*. It must agree with the exact sweep within its own stated bound on random moves.
-   * Record removal per move, plus the line that last lowered each cell (for blame).
-   * **Rapids** (G0) are checked conservatively, because some controllers move axes
-     independently ("dog-leg") rather than in a straight line. The tool is swept over the
-     axis-aligned box spanned by start and end, at the *lower* of the two Z values. Any removal is
-     `rapid_contact`. Rapids that rotate a joint are swept over the whole angle interval (M6).
-   * A **feed move that removes material with the spindle off** is an error.
-   * **Shank/holder**: the shank (above flute length) is swept like a flat cutter of the shank
-     radius at `z_tip + flute_length`. Any removal is `shank_contact`.
-   * Fixtures (`KeepOut`) are a second heightmap of obstacles. Workpiece-frame fixtures turn
-     with the part; machine-frame ones do not (this matters from M6 on). Any tool, shank or holder contact
-     with them is `fixture_contact`.
-   * Cost is O(moves × bbox cells × search iterations). That is slow, and obviously correct.
-
-   **Known blind spot** (stated in every report): a defect is missed only if it contains no cell
-   centre. Maximum undetectable gouge depth: ball `≈ c²/(4R)` (0.0004 mm at c = 0.05 mm, R = 1.5);
-   V-bit of half-angle β: `c/(√2·tan β)` (**0.061 mm** for β = 30° at c = 0.05). V-bit and engraver
-   tools therefore get a finer grid (§8.3).
-
-4. **Comparison with the part**:
-   * `part_h[q]`: the part's upper envelope at cell centre `q` (the max z of all triangles covering `q`,
-     found by rasterising each triangle over the cells in its bbox). Cells outside the part get
-     `−∞` (stock should be fully removed there, down to the setup's floor if any).
-   * The comparison below is defined on height fields. Tri-dexel models get their own
-     comparison in M6; the report format stays the same.
-   * **Achievable surface** `ach[q]`: the best a 3-axis cutter can do. This is the morphological
-     *opening* of `part_h` by each finishing tool's profile, taking the minimum over tools:
-     `drop[p] = max_q (part_h[q] − profile(|q−p|))`, then `ach[q] = min_p (drop[p] + profile(|q−p|))`.
-     These are brute-force loops over neighbouring cells. This is how the oracle tells
-     "the tool physically cannot reach" from "the strategy missed it" without trusting the
-     strategy's warnings.
-   * **Gouge**: `stock_h[q] < part_h[q] − tol.gouge`. The report gives location, depth, and the
-     line of the move that caused it (the simulator records the last move that lowered each cell).
-   * **Unexpected leftover**: `stock_h[q] > max(part_h[q] + allowance_z, ach[q]) + scallop_max + tol.leftover`
-     and `q` not inside a declared `ignore_region`. A declared region is still *reported* (as info),
-     and the corpus tracks its area, so a strategy cannot quietly excuse itself.
-5. **Report** (JSON, deterministic): pass/fail, counts and the worst instances of every check,
-   coverage `%` (cells within tolerance of target), removed volume, max gouge, max leftover,
-   simulator resolution and sampling error bounds, runtime (informational, excluded from golden
-   comparisons).
-
-### 8.3 Proposed tolerances (`oracle/tolerances.json`) **[ORACLE] (proposed, open: D6)**
-
-| Quantity | Proposed value | Rationale |
-|---|---|---|
-| Heightmap cell size | **0.05 mm** (corpus and default verify) | Below desktop-mill repeatability (~0.02–0.05 mm), so the simulation is not the weakest link. Memory: 100×100 mm stock → 4 M cells × 4 B = 16 MB; 300×300 mm → 36 M cells = 144 MB. |
-| Cell-count cap | 64 M cells; above this, cell becomes 0.1 then 0.2 mm, *and the report says so* | Keeps verify usable for full-bed jobs. The coarsening is deterministic. |
-| Cell size for V-bit / engraver moves | **0.01 mm**, on tiles covering only the engraving region | Brings the V-bit blind depth to ≈ 0.012 mm at β = 30°, close to `tol.gouge`. |
-| Sweep accuracy | exact per cell (golden section to 1e-7 mm) | No sampling error term. |
-| Arc chordal error in sim | ≤ cell / 20 (0.0025 mm), added to check tolerances | The chord lies inside the arc. |
-| `tol.gouge` | **0.01 mm** | Gouges are the worst failure. At the corpus cell size this is the strictest value that still clears f32 noise and post rounding (0.001 mm). |
-| `tol.leftover` | **0.02 mm** above target (`target = part + allowance`, or the achievable surface) | Looser than gouge. Leftover material is a quality issue, not a safety one. |
-| `scallop_max` | from the operation (declared), default 0.01 mm for finishing | Scallops are expected. Their declared height is checked against the analytic formula. |
-| `tol.rapid_contact` | **0** removed cells (any contact is an error) | Rapids must never touch stock. |
-| Rapid clearance | Rapids across the part stay on or outside the clearance surface (`z ≥ safe_z` for a plane, `r ≥ safe_r` for a cylinder). Vertical G0 descents must stop ≥ **1.0 mm** above the simulated stock under the full tool footprint | "Rapid below safe Z" is an error, not a warning. A keep-down rapid policy is a later, opt-in mode (`rapid_policy = clearance(2.0 mm)`). |
-| Feed limits | exact (relative tolerance 1e-9 after unit conversion) | Hard machine limits. |
-| RPM limits | exact | Same. |
-| Envelope | exact (0 mm margin), tool tip position | Holder or stick-out envelope comes later with holder geometry. |
-| Post arc rounding | radius mismatch ≤ **0.001 mm** after rounding; IJK only, never R-format; ≤ 180° per block | Beats the strictest *documented* controller limit (NIST RS274NGC / Mach3: 0.002 mm). GRBL's limit is not documented. See §6.1. |
-| Analytic: volume | `|V_sim − V_true| ≤ √2·P·cell·d` (P = boundary length, d = depth) and ≤ 1 % | Derived from boundary-cell count. Typical observed error is far smaller. |
-| Analytic: scallop | `h_true − m·cell/2 − 1e-4 ≤ h_meas ≤ h_true + 1e-4` (`m` = surface slope at cusp) | A cusp between samples is under-measured by at most slope × half cell. |
-| Analytic: hole position | centroid of removed cells within **0.25 × cell** of nominal | Digitised-disk centroid error is a small fraction of a cell. |
-
-Rationale for "slow and simple": with a 6 mm tool at 0.05 mm, a 1 mm move touches ~3 k cells
-(≈ 30 golden-section iterations each for non-flat tools). A 10 m toolpath is therefore ~10⁹–10¹⁰
-operations, which is minutes per op single-threaded. The oracle may use `rayon` over *independent* work only
-(different moves cannot be parallelised because they conflict on cells; different *checks* and
-different *corpus cases* can). A faster path, such as exact per-cell segment minima, can be
-added later as a second implementation that must agree with the simple one.
-
-### 8.4 Analytic tests (known answers)
-
-* **Pocket volume**: rectangular, circular and island pockets with a flat end mill. Compare with
-  the closed-form volume (area minus corner fillets of radius R, times depth).
-* **Ball-end scallop** on a flat floor: `h = R − √(R² − (s/2)²)`. Stepover is chosen as a multiple
-  of the cell so cusps land on sample points.
-* **Scallop on a slope** θ: effective stepover `s/cos θ` for raster passes perpendicular to the slope.
-* **Hole positions**: drill a grid. Hole centres come from removed-cell centroids and from
-  the canonical event positions.
-* **Facing flatness**: max-min of `stock_h` over the faced area must be 0 (flat tool, same Z).
-* **Injected faults** (the M0 exit criteria): one feed move pushed 0.5 mm into a wall must give a
-  gouge at the right line; one G0 moved through stock must give a rapid-contact error at the right line;
-  a missing `G21` must fail; F above the limit must fail.
-
-### 8.5 Reference corpus (`corpus/`)
-
-Each part directory holds `part.stl` (and `part.step`/`part.dxf` when relevant), `expect.json`
-(applicable operations and their parameters, and **floors**: min coverage %, max leftover area,
-max runtime ×), and `README.md` (what it tests). Planned set: open pocket, pocket with 2 islands,
-slot narrower than the tool (must warn: unreachable), thin wall 0.8 mm, hole grid (5 diameters),
-chamfered block, hemisphere R25, engraved text (single-line font), stepped bosses, PCB isolation
-board (later).
-
-`cargo xtask verify-corpus` runs every part × every applicable op through
-engine → post → oracle and writes `target/corpus/report.json`. It fails if:
-any gouge, rapid, limit or envelope error; any metric worse than its floor; or any floor in the diff
-lower than on `main` (floors only rise; checked against `git show main:corpus/...`).
+The oracle judges programs; it never generates them. It replays the emitted G-code text against
+part and stock and must pass every program before it is written out. Its design priorities, in
+order: **independent, simple, correct, then fast.** The full design (inputs, pipeline, tolerances,
+analytic tests, reference corpus) is in [oracle.md](oracle.md), which belongs to the owner.
 
 ---
 

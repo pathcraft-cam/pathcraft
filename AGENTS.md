@@ -72,9 +72,8 @@ set that applies here.
    what landed and why, measured numbers (corpus coverage, runtimes, test counts), skipped
    checks, and what is still open. Open items that outlive your branch go into the "Open"
    list in [docs/roadmap.md](docs/roadmap.md), or into the questions file if they need the owner
-   (see "Owner questions"). Keep the tree building at every step. The progress docs
-   ([ROADMAP.md](ROADMAP.md), [docs/roadmap.md](docs/roadmap.md),
-   [docs/architecture.md](docs/architecture.md)) start with a status line:
+   (see "Owner questions"). Keep the tree building at every step. [ROADMAP.md](ROADMAP.md)
+   and every file in `docs/` start with a status line:
    `> **Last reviewed:** … · **Last updated:** … · **Change:** minor|major (what)`.
    Update "Last updated" and "Change" when you edit the doc, and "Last reviewed" when you check
    the whole doc against the code. The docs carry no revision history; that stays in git.
@@ -103,8 +102,8 @@ set that applies here.
 
 | You want to… | Look at |
 |---|---|
-| Understand the design | [docs/architecture.md](docs/architecture.md) |
-| Know what to build next | [docs/roadmap.md](docs/roadmap.md): work packages, "Blocked by" lines, "Open" list; `git branch --list` for claimed packages |
+| Understand the design | [docs/architecture.md](docs/architecture.md); the verifier in [docs/oracle.md](docs/oracle.md); G-code output and parser rules in [docs/gcode.md](docs/gcode.md) |
+| Know what to build next | [ROADMAP.md](ROADMAP.md) for the stage; [docs/roadmap.md](docs/roadmap.md): work packages, "Blocked by" lines, "Open" list; `git branch --list` for claimed packages |
 | Know what the owner decided | The docs. Text marked **(proposed, open: Dn)** is not decided yet (see "Owner questions") |
 | Know why something is the way it is | `git log -S '<text>'` or `git blame` on the doc line; the commit message says why |
 | Find the algorithm and its sources | `local/research/` (local, see "Local research notes"); the `//! Source:` note of the module |
@@ -113,7 +112,7 @@ set that applies here.
 | Add a controller | a `Dialect` value in `crates/post/src/dialects/`, golden tests, controller facts in `local/research/controller-dialects.md` |
 | Add a command | `crates/engine/src/commands/<area>.rs`, register it, add `docs()` examples (they run as tests) |
 | Check a G-code file | `pathcraft-cli verify file.nc --part part.stl --job job.json` |
-| Tolerances | `oracle/tolerances.json` — **owner only** |
+| Tolerances | `oracle/tolerances.json` and [docs/oracle.md](docs/oracle.md) §3 — **owner only** |
 
 ## Workspace map
 
@@ -163,7 +162,8 @@ main checkout (gitignored). From any worktree it is at
 `"$(git rev-parse --path-format=absolute --git-common-dir)/../local/questions.md"`. Decided
 rules live only in the tracked docs and config.
 
-- **Ask the owner** (never decide yourself): anything in `oracle/` or its tolerances; licenses
+- **Ask the owner** (never decide yourself): anything in `oracle/`, `docs/oracle.md` or the
+  tolerances; moving the project to the next stage (docs/roadmap.md, "Stages"); licenses
   outside the allowlist; patents; changes to a file format or schema version; the golden rules
   and other safety rules; spending money; pushing to `main`; destructive git operations
   (force-push, history rewrites, deleting branches you did not create); anything these rules do
@@ -211,7 +211,8 @@ carry the same ID (`M0.4-facing`). Commits that apply an owner answer use the qu
 - The oracle is never written by an agent that is also writing strategies, linking or posts in
   the same milestone. Oracle work packages land before the generator packages they judge, and
   are reviewed by the owner.
-- Never edit `oracle/`, `oracle/tolerances.json`, or corpus floors downward without owner approval.
+- Never edit `oracle/`, `oracle/tolerances.json`, `docs/oracle.md`, or corpus floors downward
+  without owner approval.
   Raising a floor is allowed and encouraged.
 - Do not regenerate goldens you did not intend to change. If `xtask golden` shows unrelated
   diffs, stop and investigate.

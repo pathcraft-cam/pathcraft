@@ -1,7 +1,7 @@
 # pathcraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (M0 xtask list
-> matches the architecture)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (stage gates;
+> references follow the split into gcode.md and oracle.md)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -23,7 +23,22 @@ milestone starts. An agent never starts a milestone whose line is not empty (AGE
 "Owner questions"); answering a question removes it here.
 
 Coverage below means the share of target cells within tolerance of the target surface (part +
-allowance, or the achievable surface). The oracle computes it (architecture §8).
+allowance, or the achievable surface). The oracle computes it ([oracle.md](oracle.md)).
+
+---
+
+## Stages
+
+The stage moves only when every item of its gate passes. Moving the stage is an owner decision;
+[ROADMAP.md](../ROADMAP.md) shows the current one.
+
+| Stage | Gate | Expected at |
+|---|---|---|
+| plan | Design and roadmap under owner review; no code | now |
+| pre-alpha | Every M0 exit criterion passes in CI | end of M0 |
+| alpha | Every M1 exit criterion passes, and the owner has cut at least 3 corpus 2.5D parts from verified pathcraft output on one GRBL-family machine without a surprise (sign-off noted in the commit that moves the stage) | end of M1 |
+| beta | Every M2–M4 exit criterion passes; every v1 operation is reachable from the UI, the CLI and MCP | end of M4 |
+| 1.0 | Every M5 exit criterion passes, including the owner's hardware sign-off per dialect family | end of M5 |
 
 ---
 
@@ -59,7 +74,7 @@ multi-axis-ready formats (pose IR, tool-axis policy, kinematic chains, joint-spa
 Exit criteria:
 - [ ] `pathcraft-cli run corpus/01-block/job.json -o out.nc` and the same call via MCP `job_run` produce byte-identical output, and both include a passing verify report.
 - [ ] Injected faults are caught at the correct source line: (a) a feed move 0.5 mm into a wall gives `gouge`; (b) a G0 through stock gives `rapid_contact`; (c) a missing G21 gives `preamble`; (d) F above `max_cut` gives `feed_limit`. Each is a test.
-- [ ] Analytic: facing flatness 0.000 mm; faced-volume error within the §8.3 bound on 3 stock sizes.
+- [ ] Analytic: facing flatness 0.000 mm; faced-volume error within the [oracle.md](oracle.md) §3 bound on 3 stock sizes.
 - [ ] 5 corpus parts × facing: 0 errors; coverage of the faced region = 100 %.
 - [ ] Determinism: goldens are identical on Linux, macOS, Windows and wasm32-wasip1, with 1 and 8 threads.
 - [ ] `cargo xtask layers` rejects a deliberately bad dependency (test fixture).
@@ -110,7 +125,7 @@ raster/parallel finishing, waterline, Z-level roughing with allowance, hemispher
 parts.
 
 Exit criteria:
-- [ ] Hemisphere R25, ball R3, stepover 1.0 mm: measured scallop within the §8.3 analytic band; coverage ≥ 99 % within scallop_max + tol.
+- [ ] Hemisphere R25, ball R3, stepover 1.0 mm: measured scallop within the [oracle.md](oracle.md) §3 analytic band; coverage ≥ 99 % within scallop_max + tol.
 - [ ] Drop-cutter vs oracle opening: max |CL-z − opening-z| ≤ 0.005 mm over 10⁴ random points on 5 meshes (flat, ball, bull).
 - [ ] Z-level roughing leaves allowance 0.3 ± 0.05 mm on all corpus 3D parts; 0 gouges.
 - [ ] Waterline on hemisphere: loop radii match analytic values ±0.005 mm at 10 Z levels.
@@ -156,7 +171,7 @@ local research notes, `local/research/controller-dialects.md`).
 
 Exit criteria:
 - [ ] Hex bar from round stock (6 faces at 60° indices): 0 errors; coverage ≥ 99.5 % on every face.
-- [ ] Tri-dexel and heightmap results agree within the §8.3 bounds on every M0–M3 corpus case (the 3-axis corpus serves as known answers).
+- [ ] Tri-dexel and heightmap results agree within the [oracle.md](oracle.md) §3 bounds on every M0–M3 corpus case (the 3-axis corpus serves as known answers).
 - [ ] Injected faults: an index rotation below the clearance cylinder gives an error at the right line; A outside its range gives `envelope`.
 - [ ] Round trip: IR pose → post (`ik`) → parser → `oracle::fk` reproduces every pose within 1e-6 mm.
 - [ ] Owner hardware sign-off on at least one 4th-axis controller (proposed, open: D22).
@@ -190,11 +205,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
   algorithm relies on them, and the controller facts in the dialect open items (FluidNC, GRBL M6,
   multi-axis support).
 - Feed decimals: the `Dialect` example in architecture §6 has `feed: 0`, the safe common subset
-  (§6.1) says 1 dp (mm) and 2 dp (inch). Settle before M0.5.
+  ([gcode.md](gcode.md) §1) says 1 dp (mm) and 2 dp (inch). Settle before M0.5.
 - Final retract: the postamble (architecture §6) retracts in the WCS, the safe common subset
-  (§6.1) uses `G53 G0 Z` where the controller documents G53. Settle before M0.5.
+  ([gcode.md](gcode.md) §1) uses `G53 G0 Z` where the controller documents G53. Settle before M0.5.
 - Patent freedom-to-operate review before adaptive Stage B (D21).
-- Owner review of the oracle sections of the architecture (§8), including the multi-axis changes.
+- Owner review of [oracle.md](oracle.md), including the multi-axis changes.
 
 ## Later (not scheduled)
 

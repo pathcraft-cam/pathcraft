@@ -1,0 +1,244 @@
+# G-code output and input rules
+
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** major (split out of the architecture §6 and §7)
+
+The detailed rules for the G-code pathcraft writes and reads. The post-processor design is in
+[architecture §6](architecture.md#6-post-processor-design-pathcraft-post-l4) and the parser
+design in [architecture §7](architecture.md#7-g-code-parser-pathcraft-gcode-l4-depends-on-geom-only);
+this file holds the safe output subset every dialect starts from (§1), the controller hazards
+behind it (§2), and the parser specification (§3–7). The detailed parser rules build on the
+controller documentation; tags and source keys are defined in §8. Section numbers (§n) refer to
+this file.
+
+## 1. Safe common subset (the default output)
+
+What every dialect emits unless its `Dialect` value enables more. It is engineering judgment
+[J] built on the controller documentation; §2 gives the hazards behind it. Tags and source
+keys are defined in §8.
+
+- **Motion** (proposed, open: D12). G0, G1, G2, G3, IJK center format only, with the I/J/K word for each plane axis always emitted explicitly (even when 0, which avoids GRBL error 35 when an offset is omitted [V] GR-IF).
+  - Arcs ≤ 180° per block. Split full circles (GR-FAQ advice [V]; GRBL has no P word [V]).
+  - Helical Z is allowed in G17.
+  - G18/G19 arcs are only emitted when the profile flag `arcs_xz_yz` is set (all listed controllers document G17–G19 except where noted). Otherwise linearize.
+- **Arc accuracy.** Guarantee |r_start − r_end| ≤ 0.001 mm (0.00004 in). That beats the strictest documented limit, NIST/Mach3 0.002 mm [V]. Linearize arcs with r < ~0.05 mm or r > ~5 m (helps with GRBL error 33 [V] GR-IF) [J].
+- **Modes.** G17, G20/G21, G90, G94, G54..G59. G91 is never used for toolpaths.
+- **Spindle and coolant.** M3 S…, M5, M7/M8, M9. Never M7 and M8 on the same line (grblHAL [V] GH-REF). M4 only on request.
+- **Program.** M0 (optional pause), and M30 at the end (also M2).
+- **Tool changes** (proposed, open: D13). By default, emit `M5`, a safe-Z retract, `(MSG, …)` or a comment, then `M0`. Emit `T… M6` only when the profile enables it (grblHAL with tool change, LinuxCNC, Mach, UCCNC, Centroid, MASSO, Carbide Motion).
+- **Never emitted by default.**
+  - G28/G30/G28.1, G92, G10.
+  - G41/G42 (CAM computes the compensated path) (proposed, open: D11).
+  - Canned cycles: drilling is expanded into G0/G1 moves.
+  - G64/G61, G43, R-format arcs.
+  - Expressions, parameters, O-words, `%`.
+  - Block delete `/`, N numbers, checksums.
+- **Formatting.**
+  - Uppercase.
+  - One space between words, or none.
+  - Fixed decimals: mm 3 dp (feed 1 dp), inch 4 dp (feed 2 dp). The feed decimals differ from
+    the `Dialect` example in architecture §6 (`feed: 0`); see the roadmap "Open" list.
+  - Always a leading digit (`0.5`, not `.5`). No trailing-zero requirement. No exponent notation (NIST number grammar has none [V] NIST §3.3.2.1).
+  - `-0.000` normalized to `0.000`.
+  - Lines ≤ 70 characters [J; GRBL's limit is undocumented, and the 128-character RX buffer is [V] GR-IF].
+  - Comments `( … )` only, with no nested `(` or `)` inside and ASCII only.
+  - LF line endings (NIST accepts CR, LF or both [V]).
+- **Safe-Z move.** Use `G53 G0 Z<machine_safe>` only on controllers that document G53: GRBL, grblHAL, LinuxCNC, Mach, UCCNC, Centroid, MASSO [V]. Not Carbide Motion (G53 not listed) [V] C3D, and not Marlin or Smoothie (different semantics). Otherwise retract to a work-Z clearance height. This differs from the postamble in architecture §6, which retracts in the WCS; see the roadmap "Open" list.
+- **Motion words.** Repeat the motion word on every motion line. The modal form is legal per NIST [V], but this protects Marlin [V] and makes hand-editing safer [J].
+
+## 2. Cross-controller hazards
+
+Why the safe common subset (§1) and the "never emitted" list look the way they do. Each item
+is a documented divergence between controllers; a post that ignores one can crash a machine.
+
+1. **Leftover modal state.** NIST/LC M2/M30 do not reset G20/G21 or G43 [V] NIST, LC-M. Mach3 and Mach4 store the IJ mode in configuration [V] M3-MAN, M4-MAN. Mach4 recommends a safe start block at the start and after every tool change [V] M4-MAN.
+2. **G28 semantics diverge. Do not emit G28 in v1.**
+
+   | Controller | What G28 does |
+   |---|---|
+   | LinuxCNC, GRBL, grblHAL | Return to a stored position, via an intermediate point that has offsets applied [V] LC-G, GR-CMD, GH-REF |
+   | Mach4, Centroid | Intermediate point in work coordinates, so `G90 G28 Z0` plunges to work Z0 first [V] M4-MAN, CEN |
+   | Marlin, Smoothie (default) | Homing [V] MAR-G028, SMO |
+   | MASSO | Return to machine home [V] MASSO |
+
+   Use `G53 G0 Z<safe>` instead, where supported.
+3. **G28.1 semantics diverge.** It is "store position" in LinuxCNC and GRBL [V] LC-G, GR-CMD, and "home axes" in Mach3 and UCCNC [V] M3-MAN, UC-MAN. **Never emit it.**
+4. **G61 and G64 diverge.** In Marlin, G61 is "restore position" [V]. In Centroid, G64 toggles smoothing [V]. GRBL rejects G64 (not supported, error 20) [V] GR-CMD, GR-IF. **Emit G64 only for LinuxCNC and Mach3/4.**
+5. **Arc IJK mode.** Mach3 and Mach4 may be configured absolute [V]. GRBL, grblHAL and FluidNC support only G91.1 [V]. Centroid, UCCNC and MASSO have no G90.1/G91.1 words [V, absence], so emitting G91.1 there may error [U]. **Emit G91.1 only where it is listed.**
+6. **Canned cycles.**
+   - GRBL 1.1 rejects them with error 20 [V] GR-WIKI, GR-IF.
+   - Marlin "does not implement" them [V].
+   - Carbide Motion does not list them [V].
+   - grblHAL supports G73/G81/G82/G83 in core [V].
+   - The safe default is to **expand drilling into G0/G1 moves**. Canned cycles should be an opt-in per controller.
+7. **Comment syntax is not universal.**
+
+   | Syntax | Where it works |
+   |---|---|
+   | `( )` | NIST, LinuxCNC, Mach3, grblHAL, UCCNC, MASSO, ESP32 [V] |
+   | `;` | LinuxCNC, grblHAL, Centroid, Smoothie, ESP32 [V] |
+   | `//` | Mach3 [V] |
+
+   Centroid does not document `( )`, and UCCNC uses `;` as a function argument separator. **Default to `( )` and avoid `;`. Use a Centroid-specific `;` mode.** Never put `(` inside a comment (nesting is an error) [V] NIST.
+8. **R-format arcs.** R arcs near 180° and 360° are numerically unstable [V] NIST, GR-FAQ. UCCNC silently adjusts too-small R [V], and Marlin doesn't check IJ end points [V]. **Emit IJK only.**
+9. **TLO.** M6 does not apply TLO in LinuxCNC [V]. Carbide Motion ignores G43 [V]. MASSO has no G43 [V]. GRBL has only G43.1 [V]. **Emit G43 Hn only for LinuxCNC, Mach3/4, Centroid, UCCNC and PlanetCNC, and only when the user enables it.**
+10. **G0 is not always rapid.** Marlin aliases G0 to G1 [V].
+11. **M30 side effects.** It may return to machine origin in Carbide Motion [V]. Use a safe Z before M30 [J].
+
+## 3. Lexical layer
+
+- **Encoding.** ASCII. Accept UTF-8 only inside comments.
+- **Line endings.** CR, LF or CRLF [V] NIST §3.3.
+- **Line length.** Warn above 256 characters (NIST/LC [V]). Warn above a profile limit, e.g. 70 for GRBL-family [J].
+- **Whitespace.** Spaces and tabs are ignored outside comments, even inside numbers (`x +0. 12 34`) [V] NIST §3.3. *Strict mode* rejects whitespace inside numbers; it is legal but suspicious [J].
+- **Case.** Case-insensitive outside comments [V].
+- **Blank lines** are ignored [V].
+- **Block delete.** A leading `/` is accepted. Default: treat the line as executed and flag a warning [J] (the NIST default switch is off, so the line executes [V] NIST §2.2.2).
+- **Program markers.** `%` lines follow the NIST rule: the opening `%` must have a closing one, and content after the second `%` is ignored [V] NIST §3.1. Also accept Mach-style "a line starting with `%` is a comment" as a warning [V] M3-MAN.
+- **Line numbers.** `N` must come first after `/`. Accept up to 7 digits (GRBL range 1–9,999,999 [V] GR-IF) and `N<int>.<int>` (LinuxCNC [V] LC-OV). Warn above 5 digits (NIST [V]). N is not a word, and duplicates are allowed [V] NIST §3.3.1.
+- **Comments.**
+  - `( … )`: an unclosed `(` at end of line is an error, and a `(` nested inside a comment is an error [V] NIST §3.3.4.
+  - `;` runs to the end of the line [V] LC-OV, except inside parentheses [V] LC-OV.
+  - `(MSG, …)` is surfaced as a message [V] NIST.
+  - Optional dialects: `//` (Mach3 [V]) and `:` (Centroid visible comment [V]).
+  - Comments are preserved in the AST for round-tripping.
+- **Numbers.** `[+-]? digits* ('.' digits*)?` with at least one digit. No exponent [V] NIST §3.3.2.1. Parse with a decimal-exact parser (or f64, keeping the source text), keeping ~17 significant digits [V].
+- **Integer-valued words.** G, M, T, H, D, P-for-G10, L and N: values within 1e-4 of an integer are treated as integers [V] LC-OV. G and M take a single decimal digit (G91.1, G38.2, G59.3).
+- **Words.** A letter followed by a real value [V] NIST §3.3.2. Letters accepted: A B C D F G H I J K L M N P Q R S T X Y Z, plus U V W as an unsupported-axis warning.
+- **Unsupported constructs.** `#`, `[`, `O` (expressions, parameters, O-words) produce an **error "unsupported construct"** in v1. pathcraft never emits them, and silently mis-reading them is unsafe [J].
+- **Checksums.** A trailing `*<int>` (RepRap host protocol, [U]) is accepted and verified in a "marlin" read mode. Otherwise it is an error [J].
+
+## 4. Modal groups to model (NIST Table 4 [V], with LinuxCNC/GRBL additions [V] LC-OV, GR-CMD)
+
+| Group | Members | Default (pathcraft read-back assumption) |
+|---|---|---|
+| G0 (non-modal) | G4, G10, G28, G28.1, G30, G30.1, G53, G92, G92.1, G92.2, G92.3 | — |
+| G1 motion | G0, G1, G2, G3, G38.2–G38.5, G73, G80, G81–G89 | G0 (GRBL [V]) or G1 after M2 (NIST [V]). The file must set it before use. |
+| G2 plane | G17, G18, G19 | G17 |
+| G3 distance | G90, G91 | G90 |
+| G4 arc distance | G90.1, G91.1 | G91.1 (LC [V]). Warn if a file uses arcs without declaring it. |
+| G5 feed mode | G93, G94, G95 | G94 |
+| G6 units | G20, G21 | **No safe default.** Warn if motion appears before G20/G21 (Centroid default inch, GRBL default mm [V]). |
+| G7 cutter comp | G40, G41, G42, G41.1, G42.1 | G40 |
+| G8 tool length | G43, G43.1, G43.2, G49 | G49 |
+| G10 return mode | G98, G99 | G98 |
+| G12 coordinate system | G54–G59, G59.1–G59.3 | G54 |
+| G13 path control | G61, G61.1, G64 | Unknown (controller config) |
+| M4 stopping | M0, M1, M2, M30, M60 | — |
+| M6 tool change | M6 | — |
+| M7 spindle | M3, M4, M5 | M5 |
+| M8 coolant | M7, M8, M9 | M9. M7 and M8 may both be active [V] NIST, but **pathcraft rejects them on the same line** (grblHAL [V]). |
+| M9 overrides | M48, M49 | M48 |
+
+The reader keeps a state struct of these groups plus F, S, T, the current position, the WCS index, the last tool and the active H. Hand-edits are interpreted per controller profile, so a profile can mark a code "unsupported", which gives an error.
+
+## 5. Per-line semantics
+
+1. **Order.** Words may appear in any order [V] NIST §3.3.6. Execute in NIST Table 8 order [V] NIST §3.8:
+   1. comment
+   2. G93/G94
+   3. F
+   4. S
+   5. T
+   6. M6
+   7. M3/M4/M5
+   8. M7/M8/M9
+   9. M48/M49
+   10. G4
+   11. plane
+   12. units
+   13. G40–G42
+   14. G43/G49
+   15. WCS
+   16. G61/G64
+   17. G90/G91
+   18. G98/G99
+   19. G28/G30/G10/G92
+   20. motion (G53 modifier applies)
+   21. M0/M1/M2/M30
+
+   Note that **G20/G21 on the same line as coordinates takes effect before the motion.**
+2. **Modal motion.** A line with axis words and no motion G uses the current motion mode [V] NIST §3.3.7. Read this as a warning-free implicit G1/G0, but flag it in "marlin" mode [V] MAR-G080.
+3. **Axis words while G80 is active** are an error, unless a group 0 axis-using code is present [V] LC-G, NIST.
+4. **Group 0 plus group 1** on one line, both using axis words, is an error [V] NIST §3.4.
+5. **G53** applies to its line only, needs G0 or G1, and is an error with G41/G42 active [V] LC-G.
+6. **G2/G3.**
+   - The plane determines the axis and offset pairs: G17 → X Y with I J; G18 → X Z with I K; G19 → Y Z with J K [V] NIST.
+   - Center format errors [V] NIST, LC-G:
+     - both in-plane offsets missing;
+     - an offset for an axis outside the plane (warning);
+     - **radius mismatch above the profile tolerance**. Default 0.002 mm / 0.0002 in (NIST [V]). LinuxCNC mode uses LC-G's "(.05 inch/.5 mm) OR ((.0005 inch/.005mm) AND .1% of radius)" [V].
+   - Also error if G90.1 is active and an offset is missing [V] LC-G.
+   - R format errors: both plane axes omitted, or end point equal to start point [V] NIST. Warn when the sweep is within 165–195° or above 345° [V] NIST.
+   - P word: integer turns. GRBL profile gives an error [V] GR-WIKI.
+   - Zero radius is an error [J].
+7. **G93** with G1/G2/G3 and no F is an error [V] LC-G. A switch to G94 without F is an error per LinuxCNC [V] LC-G (lenient mode: warning).
+8. **Feed.** A feed move with F = 0 or F never set is an error [J; GRBL behaviour for this is [U]].
+9. **Repeated letters** on one line (other than G/M per group rules) are an error [V] NIST §3.3.5. More than 4 M words is an error [V].
+10. **G41/G42** are rejected in v1 (architecture §7; proposed, open: D11). If D11 allows them, these rules
+    apply: G41/G42 while compensation is already on is an error. G41/G42 in G19 is an error. An arc directly after G40 is an error [V] LC-G. Warn in all non-LinuxCNC profiles.
+11. **G28/G30** with G41/G42 active is an error [V] LC-G. In all profiles, emit a hazard warning that semantics differ by controller (§2).
+12. **M2/M30** apply the NIST reset list [V] NIST §3.6.1. Lines after the program end are ignored with a warning [V] NIST §3.1.
+13. **Unknown G/M codes** for the selected profile are an **error**, never a silent skip. This mirrors GRBL error 20 [V] GR-IF.
+14. **Coordinates.** Track absolute vs work coordinates. Under G91, axis words are increments; under G91.1, I/J/K are offsets from the start; under G90.1, they are absolute.
+
+## 6. Errors and warnings to raise (a minimal catalogue)
+
+| Code | Condition | Source |
+|---|---|---|
+| E-PAREN | `(` not closed by end of line, or `(` nested inside a comment | NIST §3.3.4 |
+| E-PERCENT | Opening `%` without a closing `%` | NIST §3.1 |
+| E-NUM | Malformed number: no digits, two decimal points | NIST §3.3.2.1 |
+| E-WORD | Unknown letter, or letter without a value | NIST §3.3 |
+| E-DUPWORD | Same letter twice; two G codes from one modal group; two M codes from one group; more than 4 M words | NIST §3.3.5; GRBL err 21 |
+| E-UNSUPPORTED | Code unsupported by the active profile | GR-IF err 20 |
+| E-G0G1 | Group 0 and group 1 on the same line, both using axis words | NIST §3.4 |
+| E-G80AXIS | Axis words while G80 is active | LC-G |
+| E-ARC-NOOFFSET | Missing in-plane I/J/K (or both under G90.1) | NIST; LC-G; GRBL err 35 |
+| E-ARC-RADIUS | Radius mismatch above tolerance | NIST §3.5.3.2; LC-G |
+| E-ARC-R | R arc with no in-plane end point, or end = start | NIST §3.5.3.1 |
+| E-ARC-P | P word on G2/G3 under the GRBL profile | GR-WIKI |
+| E-INVTIME-F | G93 motion without F | LC-G |
+| E-G53 | G53 without G0/G1, or with comp on | LC-G |
+| E-COMP | G41/G42 errors | LC-G |
+| E-UNITS-MID | G20/G21 changed after motion (configurable) | [J] |
+| E-CONSTRUCT | `#`, `[ ]`, O-words in v1 | [J] |
+| W-NOUNITS | Motion before any G20/G21 | [J]; CEN/GR-CMD defaults differ |
+| W-NOARCMODE | Arcs before G90.1/G91.1 on a Mach profile | M3-MAN, M4-MAN |
+| W-G28 | G28/G30/G28.1 present | §2 |
+| W-RARC | R-format arc near 180° or 360° | NIST |
+| W-LONGLINE | Line longer than the profile limit (256 NIST) | NIST; GR-IF err 11 |
+| W-NDIGITS | N with more than 5 digits | NIST §3.3.1 |
+| W-AFTEREND | Content after M2/M30 or after the second `%` | NIST §3.1 |
+| W-BLOCKDEL | `/` lines present | NIST §2.2.2 |
+| W-M7M8 | M7 and M8 on one line | GH-REF |
+
+## 7. Round-trip requirement
+
+The reader must parse every line pathcraft emits for every v1 profile with zero errors and zero warnings except W-G28 (never emitted). A golden test should run post → parse → re-simulate and compare positions within 1e-6 [J].
+
+## 8. Tags and source keys
+
+Tags in this file: **[V]** verified in the cited document, **[U]** unverified (not in official
+docs, or only in secondary sources), **[J]** engineering judgment with no document behind it.
+Sources were last checked on 2026-10-22.
+
+| Key | Source |
+|---|---|
+| NIST | Kramer, Proctor, Messina, *The NIST RS274NGC Interpreter – Version 3*, NISTIR 6556, 2000: https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=823374 |
+| LC-OV | LinuxCNC G-code overview: https://linuxcnc.org/docs/html/gcode/overview.html |
+| LC-G | LinuxCNC G-codes: https://linuxcnc.org/docs/html/gcode/g-code.html |
+| LC-M | LinuxCNC M-codes: https://linuxcnc.org/docs/html/gcode/m-code.html |
+| GR-CMD | GRBL v1.1 Commands (wiki): https://github.com/gnea/grbl/wiki/Grbl-v1.1-Commands |
+| GR-IF | GRBL v1.1 Interface (wiki): https://github.com/gnea/grbl/wiki/Grbl-v1.1-Interface |
+| GR-WIKI | GRBL wiki home: https://github.com/gnea/grbl/wiki |
+| GR-FAQ | GRBL FAQ: https://github.com/gnea/grbl/wiki/Frequently-Asked-Questions |
+| GH-REF | grblHAL G-code & M-code reference: https://grblhal.org/docs/reference/gcode/ |
+| ESP32 | Grbl_Esp32 wiki, Supported GCodes (FluidNC predecessor): https://github.com/bdring/Grbl_Esp32/wiki/Supported-GCodes |
+| M3-MAN | *Using Mach3Mill*, Rev 1.84: https://www.machsupport.com/wp-content/uploads/2013/02/Mach3Mill_1.84.pdf |
+| M4-MAN | *Mach4 CNC Controller Mill Programming Guide* v1.1 build 3775 (2014): http://www.machsupport.com/wp-content/uploads/2014/05/Mill%20GCode%20Programming.pdf |
+| UC-MAN | UCCNC users manual, manual 1.0047 for software 1.2113: https://www.cncdrive.com/UCCNC/UCCNC_usersmanual.pdf |
+| MAR-xxx | Marlin G-code pages, e.g. https://marlinfw.org/docs/gcode/G002-G003.html (the individual page is cited each time) |
+| SMO | Smoothieware supported G-codes: https://smoothieware.org/supported-g-codes |
+| MASSO | `G21` / `G17 G90 G94` / `G40 G80` / `G54` | **No G43/G49 or G91.1** [V, absence] MASSO. |
+| CEN | Centroid CNC12 v5.40+ Mill Operator Manual: https://www.centroidcnc.com/centroid_diy/downloads/operator_manuals/centroid-cnc12-mill-operator-manual.pdf (index: https://www.centroidcnc.com/centroid_diy/centroid_manuals.html) |
+| C3D | Carbide 3D, Supported G-codes (Carbide Motion): https://guides.carbide3d.com/faq/supported-gcodes/ |

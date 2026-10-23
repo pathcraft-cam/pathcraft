@@ -23,8 +23,10 @@ that block it. Development starts with milestone M0 once those are answered.
 | Document | Contents |
 |---|---|
 | [ROADMAP.md](ROADMAP.md) | One-page summary: stage, headline numbers, milestones, what's next |
-| [docs/architecture.md](docs/architecture.md) | Crate layers, job model, toolpath IR, posts and the safe G-code subset, G-code parser, verifier, determinism |
-| [docs/roadmap.md](docs/roadmap.md) | Milestones M0–M7 with measurable exit criteria, blocking questions, open items |
+| [docs/architecture.md](docs/architecture.md) | Crate layers, job model, toolpath IR, posts, G-code parser, command registry, determinism, multi-axis design |
+| [docs/oracle.md](docs/oracle.md) | The verifier: inputs, pipeline, tolerances, analytic tests, reference corpus (owner-owned) |
+| [docs/gcode.md](docs/gcode.md) | Safe G-code output subset, cross-controller hazards, parser specification |
+| [docs/roadmap.md](docs/roadmap.md) | Stage gates, milestones M0–M7 with measurable exit criteria, blocking questions, open items |
 | [AGENTS.md](AGENTS.md) | Rules for everyone, human or AI agent, who changes this repository |
 
 The docs describe the current design. The history of how it got there is in the git log. The

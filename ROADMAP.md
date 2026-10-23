@@ -1,15 +1,18 @@
 # pathcraft roadmap
 
-**Stage: plan (Phase 1)** · next: M0, the walking skeleton with the oracle, once its owner questions are answered
+**Stage: plan (Phase 1)** · next: pre-alpha, at the end of M0 (the walking skeleton with the oracle), once its owner questions are answered
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** major (first version)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (stage gates; links to gcode.md and oracle.md)
 
 pathcraft turns parts (STL, STEP, DXF/SVG) into G-code that an independent simulator has verified
 against part and stock; a program that fails verification is never written out. v1.0 machines in
 3 axes; the 4th axis follows. This page is the summary. The detail is in:
 
 - [`docs/roadmap.md`](docs/roadmap.md): milestones M0–M7, work packages, exit criteria, "Blocked by" lines, the "Open" list
-- [`docs/architecture.md`](docs/architecture.md): how it is built, including the oracle (§8) and the safe G-code subset (§6)
+- [`docs/roadmap.md#stages`](docs/roadmap.md#stages): what each stage (plan, pre-alpha, alpha, beta, 1.0) requires
+- [`docs/architecture.md`](docs/architecture.md): how it is built
+- [`docs/oracle.md`](docs/oracle.md): the verifier every program must pass (owner-owned)
+- [`docs/gcode.md`](docs/gcode.md): the safe G-code subset, controller hazards and the parser specification
 - [`AGENTS.md`](AGENTS.md): the rules for everyone who changes the repository
 
 ## Headline numbers
