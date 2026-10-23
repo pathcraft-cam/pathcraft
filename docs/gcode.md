@@ -215,16 +215,28 @@ The reader keeps a state struct of these groups plus F, S, T, the current positi
 | E-G53 | G53 without G0/G1, or with comp on | LC-G |
 | E-COMP | G41/G42 or G41.1/G42.1 present | architecture §7 |
 | E-UNITS-MID | G20/G21 changed after motion (configurable) | [J] |
-| E-CONSTRUCT | `#`, `[ ]`, O-words in v1 | [J] |
+| E-CONSTRUCT | `#`, `[ ]`, O-words, `*` checksums in v1 | [J] |
+| E-FEED | Feed move with F never set or F = 0 (§5 item 8); negative values are E-VALUE | [J] |
+| E-ARC-ROTARY | Arc block with a rotary axis word | architecture §7 |
+| E-WCS-MID | WCS changed after motion (the new position is unknown to the reader) | [J] |
+| E-REFPOS | G28/G30 motion (the stored position is controller state) | [J]; §2 |
+| E-VALUE | Value out of range: negative F or S, non-integer T, G4 without P, P turns < 1, M6 without T | [J] |
+| E-LIMIT | Line length, line count or event count above the reader's caps | architecture §13 |
+| unsupported_axis_mode | A word for an axis the machine lacks (A/B/C; U/V/W in strict mode) | architecture §12 |
 | W-NOUNITS | Motion before any G20/G21 | [J]; CEN/GR-CMD defaults differ |
 | W-NOARCMODE | Arcs before G90.1/G91.1 on a Mach profile | M3-MAN, M4-MAN |
-| W-G28 | G28/G30/G28.1 present | §2 |
+| W-G28 | G28.1/G30.1 present (G28/G30 motion is E-REFPOS) | §2 |
 | W-RARC | R-format arc near 180° or 360° | NIST |
 | W-LONGLINE | Line longer than the profile limit (256 NIST) | NIST; GR-IF err 11 |
 | W-NDIGITS | N with more than 5 digits | NIST §3.3.1 |
 | W-AFTEREND | Content after M2/M30 or after the second `%` | NIST §3.1 |
 | W-BLOCKDEL | `/` lines present | NIST §2.2.2 |
 | W-M7M8 | M7 and M8 on one line | GH-REF |
+| W-PATHCTL | G61, G61.1 or G64 present (blending is controller configuration) | §2 item 4; oracle.md §2 |
+| W-UVW | U/V/W word, ignored (lenient mode only) | §3 |
+| W-PCTCOMMENT | Line starting with `%` plus text, read as a comment (lenient mode only) | M3-MAN |
+| W-ARC-OFFPLANE | Arc centre offset for the axis normal to the plane, ignored | NIST; LC-G |
+| W-LIMIT | More warnings than the reader lists; the rest are counted | [J] |
 
 ## 7. Round-trip requirement
 

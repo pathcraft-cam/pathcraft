@@ -1,0 +1,172 @@
+//! Dialect profiles, machine facts and caps: what the reader must know beyond the text.
+
+use crate::event::Joints;
+use pathcraft_geom::Vec3;
+
+/// The length unit of a program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Units {
+    Mm,
+    Inch,
+}
+
+impl Units {
+    pub fn to_mm(self) -> f64 {
+        match self {
+            Units::Mm => 1.0,
+            Units::Inch => 25.4,
+        }
+    }
+}
+
+/// A controller dialect as the reader sees it (architecture §7, gcode.md §3–5). The oracle
+/// passes the target controller's profile and reads strictly (oracle.md §2, step 1).
+///
+/// Codes that no profile accepts (G41/G42, G43, G10, G92, G38.x, canned cycles, M48/M49, and
+/// every unknown code) are listed in architecture §7; a flag here can only take a code away.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Profile {
+    /// Machine name of the profile, e.g. `grbl-1.1`.
+    pub id: &'static str,
+    /// Strict reading: whitespace inside a word, a `%` line with text, a unit change after
+    /// motion and U/V/W words are errors instead of being accepted (with a warning where
+    /// gcode.md §3 asks for one).
+    pub strict: bool,
+    /// The units assumed before G20/G21 (always with `W-NOUNITS` on the first motion).
+    pub default_units: Units,
+    /// Lines longer than this (in bytes) give `W-LONGLINE`.
+    pub line_len_warn: usize,
+    /// Largest accepted difference between the start and end radius of an arc in a mm program.
+    pub arc_tol_mm: f64,
+    /// The same in an inch program, in inches.
+    pub arc_tol_inch: f64,
+    /// G2/G3 accept a P word (number of turns).
+    pub arc_turns: bool,
+    /// The controller's arc distance mode is configuration, so arcs before G90.1/G91.1 give
+    /// `W-NOARCMODE` (Mach, gcode.md §2 item 5).
+    pub arc_mode_configurable: bool,
+    /// G90.1 (absolute arc centres) is supported.
+    pub g90_1: bool,
+    /// G93 (inverse-time feed) is supported.
+    pub g93: bool,
+    /// G95 (feed per revolution) is supported.
+    pub g95: bool,
+    /// G53 (move in machine coordinates) is supported.
+    pub g53: bool,
+    pub g61: bool,
+    pub g61_1: bool,
+    pub g64: bool,
+    /// G98/G99 (canned-cycle return mode) are accepted as modal state.
+    pub g98_g99: bool,
+    /// M1 (optional stop) is supported.
+    pub m1: bool,
+    /// M6 (tool change) is supported.
+    pub m6: bool,
+    /// M7 (mist coolant) is supported.
+    pub m7: bool,
+    /// M60 (pallet change stop) is supported.
+    pub m60: bool,
+}
+
+impl Profile {
+    /// Strict RS274NGC (NISTIR 6556) with the LinuxCNC additions of gcode.md §4: the default.
+    pub fn rs274ngc() -> Self {
+        Profile {
+            id: "rs274ngc",
+            strict: true,
+            default_units: Units::Mm,
+            line_len_warn: 256,
+            arc_tol_mm: 0.002,
+            arc_tol_inch: 0.0002,
+            arc_turns: true,
+            arc_mode_configurable: false,
+            g90_1: true,
+            g93: true,
+            g95: true,
+            g53: true,
+            g61: true,
+            g61_1: true,
+            g64: true,
+            g98_g99: true,
+            m1: true,
+            m6: true,
+            m7: true,
+            m60: true,
+        }
+    }
+
+    /// GRBL 1.1 as documented in gcode.md §1–5: G91.1 only (no G90.1), no P word on arcs
+    /// (GR-WIKI), no G64 (error 20), no canned cycles, no G95. M6 and M60 are not accepted:
+    /// PathCraft never sends M6 to GRBL (split files, gcode.md §1), and GRBL's M6 behaviour is
+    /// not verified. The arc tolerance is the NIST default, because GRBL's own is not documented
+    /// in gcode.md. The 70-character line warning is PathCraft's output limit for the GRBL
+    /// family [J].
+    pub fn grbl_1_1() -> Self {
+        Profile {
+            id: "grbl-1.1",
+            line_len_warn: 70,
+            arc_turns: false,
+            g90_1: false,
+            g95: false,
+            g61_1: false,
+            g64: false,
+            g98_g99: false,
+            m6: false,
+            m60: false,
+            ..Profile::rs274ngc()
+        }
+    }
+
+    /// The same profile with strict reading switched off (for preview and hand edits, never for
+    /// verification).
+    pub fn lenient(self) -> Self {
+        Profile {
+            strict: false,
+            ..self
+        }
+    }
+}
+
+/// Machine facts the text cannot carry.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Machine {
+    /// Where the program starts, in the program's WCS (mm and degrees). Its rotary fields say
+    /// which rotary axes the machine has: `None` means no such axis, and a word for it is
+    /// `unsupported_axis_mode`.
+    pub start: Joints,
+    /// The origin of the program's WCS in machine coordinates (mm), if known. G53 moves need it.
+    pub wcs_origin: Option<Vec3>,
+}
+
+impl Machine {
+    /// A 3-axis machine (no rotary axes) starting at `start`.
+    pub fn three_axis(start: Vec3) -> Self {
+        Machine {
+            start: Joints::xyz(start),
+            wcs_origin: None,
+        }
+    }
+}
+
+/// Caps on input-sized work (AGENTS.md rule 3). Exceeding one is an `E-LIMIT` error at the line
+/// where it happens, never a truncation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// Longest line, in bytes.
+    pub max_line_len: usize,
+    pub max_lines: usize,
+    pub max_events: usize,
+    /// Warnings listed; the rest are counted in one `W-LIMIT` warning.
+    pub max_warnings: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            max_line_len: 4096,
+            max_lines: 20_000_000,
+            max_events: 20_000_000,
+            max_warnings: 1000,
+        }
+    }
+}

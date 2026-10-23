@@ -9,3 +9,6 @@ publish.workspace = true
 [package.metadata.pathcraft]
 layer = 4
 allow = ["pathcraft-geom"]
+
+[dependencies]
+pathcraft-geom = { path = "../geom" }

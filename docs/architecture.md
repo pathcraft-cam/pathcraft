@@ -580,6 +580,41 @@ the oracle sees, so the parser is part of the oracle's trust boundary and owned 
 * The dialect is a parser option, because some semantics differ (e.g. GRBL's arc radius tolerance,
   or whether M6 is an error). The default is strict RS274NGC.
 
+**Interface (M0).** `gcode::read(text: &[u8], &Profile, &Machine, &Limits) -> Result<Program,
+Diagnostic>`; `Program { events, warnings }`; each `Event { kind, line, column }`. The first error
+ends the read; warnings come with the program. `gcode::lex` gives the lexical layer alone
+(blocks with words and comments). Every `Diagnostic` has a gcode.md §6 code, a 1-based line and
+a byte column (line 0: a bad `Profile` or `Machine` argument).
+
+* `Profile`: the dialect facts the reader needs (`rs274ngc()`, the default; `grbl_1_1()`), with
+  `strict` (oracle) or `.lenient()` (preview). Strict reading rejects whitespace inside a word, a
+  `%` line with text, a unit change after motion, and U/V/W words; lenient reading accepts them
+  with a warning (or, for units, silently, because it is legal G-code). Unknown and unsupported
+  codes are errors in both.
+* `Machine`: facts the text cannot carry. `start: Joints` is where the program starts (in its
+  WCS); its `a`/`b`/`c` fields say which rotary axes exist, and a word for a missing axis is
+  `unsupported_axis_mode` at the word, in every profile. `wcs_origin: Option<Vec3>` is the WCS
+  origin in machine coordinates; G53 moves are an error without it.
+* `Limits`: line length (4096 bytes), lines and events (20 million each), listed warnings
+  (1000, then one `W-LIMIT` with the count). Numbers above 1e9 in magnitude are `E-NUM`.
+* Events: `Rapid`, `Linear`, `Arc`, `Dwell`, `Spindle`, `ToolChange`, `Coolant`, `Stop` (M0, M1,
+  M60), `End` (M2, M30), `Message` (`(MSG, …)`), `StoreReference` (G28.1, G30.1), and `Mode`
+  for every modal word stated in the program (units, plane, distance, arc distance, feed mode,
+  WCS, path control, G40, G49, G80, G98/G99), so the oracle can check the preamble. `Linear` and
+  `Arc` carry `f` and `feed_mode`: mm/min under G94, 1/min under G93 (F required in the block),
+  mm/rev under G95. Changing the feed mode forgets F.
+* Arcs: `center` lies in the arc plane through the start; the sweep is in (0°, 360°], a full
+  turn when start and end are bit-equal in the plane, plus `turns` = P − 1. `ccw` is a positive
+  turn about `normal` (G17 +Z, G18 +Y with plane axes Z, X, G19 +X). R-format arcs are read
+  (NIST §3.5.3.1); a radius short of half the chord by at most the arc tolerance gives a half
+  circle. An arc block with any rotary word is `E-ARC-ROTARY`.
+* Words execute in NIST order (gcode.md §5); a word that has no effect in its block (e.g. `I`
+  on a G1, `P` on a G17) is `E-WORD`, never ignored.
+* Rejected in M0 because the reader would have to know controller state: G28/G30 motion
+  (`E-REFPOS`: the stored position), a WCS change after motion (`E-WCS-MID`), G43 tool length
+  offsets, G10 and G92 offsets, G38.x probing, and M48/M49. Canned cycles are `E-UNSUPPORTED`
+  until their expansion lands with drilling (M1).
+
 The detailed parser specification (lexical layer, modal groups, per-line semantics, the
 diagnostics catalogue and the round-trip requirement) is in [gcode.md](gcode.md) §3–7.
 

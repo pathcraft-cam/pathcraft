@@ -220,6 +220,13 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - MCP structured tool output (`outputSchema` from the registry's output schemas,
   `structuredContent`), once a client needs it; today results are JSON text (architecture §9).
 - PR template: the clean-room statement from CONTRIBUTING.md as a checkbox.
+- G-code reader: G53 moves need `Machine::wcs_origin`, and G28/G30 motion is rejected
+  (`E-REFPOS`). If D26 settles on `G53 G0 Z<safe>` for the final retract, the oracle must be
+  given the WCS origin, or the reader must learn a "machine-frame Z" event (owner review of
+  `crates/gcode`).
+- GRBL 1.1 reader facts to verify against GR-CMD before the oracle relies on them: M6 (rejected
+  for now), M1 (accepted), the arc radius tolerance (NIST 0.002 mm assumed), and the
+  70-character `W-LONGLINE` limit [J].
 - Arm runners (`ubuntu-24.04-arm`, `windows-11-arm`) in the main and nightly CI matrix may not be
   available to a private repository on the free plan; check the first run on `main` and adjust
   the matrix or the Tier 1/Tier 2 promise (owner decision).
