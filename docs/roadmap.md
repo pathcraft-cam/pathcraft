@@ -38,7 +38,7 @@ multi-axis-ready formats (pose IR, tool-axis policy, kinematic chains, joint-spa
 
 | ID | Work package | h |
 |---|---|---|
-| M0.1 | Repo skeleton: Cargo workspace, `rust-toolchain.toml`, lints (`clippy.toml`, `rustfmt.toml`), `deny.toml`, xtask (`ci`, `layers`), CI, `ATTRIBUTION.md` (replaces `docs/research/dependencies.md`), `CODEOWNERS` | 8 |
+| M0.1 | Repo skeleton: Cargo workspace, lints (`clippy.toml`, `rustfmt.toml`), `deny.toml`, xtask (`ci`, `layers`), CI, `ATTRIBUTION.md` (replaces `docs/research/dependencies.md`), `CODEOWNERS` | 8 |
 | M0.2 | geom/mesh/tool minimal (Vec3, STL binary and ASCII, bbox, flat cutter) | 6 |
 | M0.3 | job + ir + machine JSON, schemas, including the multi-axis fields (§12) | 8 |
 | M0.4 | facing strategy + simple linking (retract to safe Z) | 6 |
@@ -170,8 +170,6 @@ Exit criteria:
 
 Items that belong to no work package yet. Remove an item when a package takes it or it lands.
 
-- Repo skeleton extras for M0.1: devcontainer installs the pinned toolchain, `wasm32-unknown-unknown`,
-  `wasm32-wasip1`, `cargo-deny` and `wasmtime`.
 - Write the M0 exit criteria as tests (`#[ignore]` until they pass), so milestone status comes from
   test results.
 - Pull fuzzing forward: "every command survives empty or garbage params" in M0, gcode parser

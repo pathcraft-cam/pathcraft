@@ -1,0 +1,7 @@
+# Pinned so builds, goldens and determinism checks use the same compiler everywhere.
+# Raise the version deliberately, in its own commit.
+[toolchain]
+channel = "1.99.0"
+profile = "minimal"
+components = ["clippy", "rustfmt", "rust-src"]
+targets = ["wasm32-unknown-unknown", "wasm32-wasip1"]
