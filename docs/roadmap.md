@@ -1,6 +1,6 @@
 # pathcraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D5 answered; UI verification rules in M2)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D7 answered; M2 unblocked)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -64,7 +64,7 @@ multi-axis-ready formats (pose IR, tool-axis policy, kinematic chains, joint-spa
 
 | ID | Work package | h |
 |---|---|---|
-| M0.1 | Repo skeleton (GitHub repository, CI split as above): Cargo workspace (`rust-version` = the pinned toolchain), lints (`clippy.toml`, `rustfmt.toml`), `deny.toml`, xtask (`ci`, `layers`, `assets`; the other commands land with the packages that need them), CI, `ATTRIBUTION.md` (seeded from `local/research/dependencies.md`), `CODEOWNERS`, `crates/` and `apps/` layout | 8 |
+| M0.1 | Repo skeleton (GitHub repository, CI split as above): Cargo workspace (`rust-version` = the pinned toolchain), lints (`clippy.toml`, `rustfmt.toml`), `deny.toml` (licences, advisories, banned network crates), xtask (`ci`, `layers`, `assets`; the other commands land with the packages that need them), CI, `ATTRIBUTION.md` (seeded from `local/research/dependencies.md`), `CODEOWNERS`, `crates/` and `apps/` layout | 8 |
 | M0.2 | geom/mesh/tool minimal (Vec3, STL binary and ASCII with `units_in_file` and the bounding-box diagnostic, flat cutter) | 6 |
 | M0.3 | job + ir + machine JSON, schemas, including the multi-axis fields (§12) | 8 |
 | M0.4 | facing strategy + simple linking (retract to safe Z) | 6 |
@@ -108,7 +108,7 @@ Exit criteria:
 
 ## M2 — Desktop UI v1 (≈ 120 h)
 
-Blocked by: D7
+Blocked by: —
 
 Scope: egui/wgpu app (`apps/pathcraft` over `crates/ui-egui`). Job tree (setups → ops), part and stock view, toolpath preview coloured by
 move class, simulation playback from the oracle heightmap, verify report panel with click-to-locate,

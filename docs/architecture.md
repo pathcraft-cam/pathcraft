@@ -1,7 +1,7 @@
 # pathcraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D5: desktop UI workflow and its
-> four verification rules, §9.1)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D7: no network access, enforced
+> by `deny.toml`; local crash reports)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -20,6 +20,7 @@ belong to the owner and cannot change without the owner's approval (see AGENTS.m
 | Reviewable, layered code | Layered crates, checked by `cargo xtask layers` (§2). |
 | Reproducible output | Deterministic pipeline: same job + same version gives byte-identical G-code (§10). |
 | Browser build stays possible | L0–L5 and the oracle compile to `wasm32-unknown-unknown` (§11). |
+| Part files stay private | No network access at all: no telemetry, no update check, no remote MCP (§9, §13). Users' part files are often under NDA. |
 | Universal multi-axis CAM | pathcraft aims at 3-, 4- and 5-axis milling. v1.0 machines in 3 axes, but the v1 formats and interfaces already have their multi-axis shape: workpiece-frame poses with a tool-axis vector in the IR, a tool-axis policy per operation, kinematic chains as machine data, a clearance surface instead of a safe Z, joint-space G-code events, and a pose-based stock model (§12). Anything a build cannot machine is rejected with an error, never approximated. |
 
 Non-goals for v1.0: generating or verifying 4- and 5-axis toolpaths (M6 and later,
@@ -673,3 +674,10 @@ with a location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 
   validation, `ir::validate`, the post and the oracle alike.
 * The pipeline cannot write a program that failed verification. `job.run` returns the report and
   an error, and leaves the output file unwritten. `--unsafe-skip-verify` does not exist.
+* **No network.** The app, the CLI and the MCP server make no network calls: no telemetry, no
+  update check. `deny.toml` bans HTTP and network client crates (`reqwest`, `hyper`, `ureq`, …) in
+  every pathcraft crate, and tokio is used without its `net` feature, so a slip fails CI. An
+  update check would be a separate, opt-in owner decision.
+* **Crash reports** are written locally only: error, stack trace, pathcraft version and platform.
+  They contain no part data or file contents, and paths are reduced to file names. The user
+  decides whether to attach one to an issue.
