@@ -1,7 +1,7 @@
 # pathcraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D20: STEP via pinned truck with
-> a validation wrapper; native-only)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D8: v1 writes files only; no
+> machine sender)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -24,8 +24,11 @@ belong to the owner and cannot change without the owner's approval (see AGENTS.m
 | Universal multi-axis CAM | pathcraft aims at 3-, 4- and 5-axis milling. v1.0 machines in 3 axes, but the v1 formats and interfaces already have their multi-axis shape: workpiece-frame poses with a tool-axis vector in the IR, a tool-axis policy per operation, kinematic chains as machine data, a clearance surface instead of a safe Z, joint-space G-code events, and a pose-based stock model (§12). Anything a build cannot machine is rejected with an error, never approximated. |
 
 Non-goals for v1.0: generating or verifying 4- and 5-axis toolpaths (M6 and later,
-**(proposed, open: D22)**; the formats are ready for them, §12), lathe and mill-turn, a machine sender
-(**proposed, open: D8**), scripting inside posts, and cloud features.
+**(proposed, open: D22)**; the formats are ready for them, §12), lathe and mill-turn, a machine sender,
+scripting inside posts, and cloud features. v1 writes files only. A sender (streaming, jogging,
+probing, hold and resume) adds failure modes the oracle cannot see, such as lost bytes, buffer
+overruns or a resume from the wrong line; if one comes after 1.0, it is a separate crate, not
+reachable from MCP, with its own safety review and owner decision.
 
 ---
 
@@ -566,7 +569,7 @@ pub enum Location { Param(JsonPointer), Op(OpId), Point(Vec3), Region(Polygon), 
   * Commands that write files (`job.save`, `job.run` with an output path, `post.export`, …) carry
     MCP's `destructiveHint`, read-only ones `readOnlyHint`, so hosts can ask the user before a
     write.
-  * **No machine control.** The registry has no command that talks to a machine (D8), so the MCP
+  * **No machine control.** The registry has no command that talks to a machine (§1), so the MCP
     server cannot move one.
   Implementation: `rmcp` (official SDK, Apache-2.0/MIT, features `server` + `transport-io` only;
   its `auth` feature pulls C code). The SDK sits behind a thin adapter, so a hand-rolled stdio JSON-RPC

@@ -1,6 +1,6 @@
 # pathcraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D21: M4 builds adaptive Stage A only)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D8 answered; no sender in v1)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -162,7 +162,7 @@ Exit criteria:
 
 ## M5 — v1.0 release (≈ 100 h)
 
-Blocked by: D1, D8, D23
+Blocked by: D1, D23
 
 Scope: the committed v1 controllers (GRBL 1.1, Smoothieware, LinuxCNC) with goldens, plus each
 conditional one (grblHAL, Mach3/4, FluidNC) that the owner signs off; machine library (≥ 8 popular desktop
@@ -239,5 +239,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 - 3+2 indexed 5-axis (two-joint `ik`, holder collision); then simultaneous 5-axis (research
   first).
-- Machine sender (if D8 is answered "later"): separate L6 crate with its own safety review.
+- Machine sender (post-1.0 at the earliest): a separate crate, not reachable from MCP, with its own
+  safety review and owner decision (architecture §1).
 - Browser build (wasm UI via eframe web).
