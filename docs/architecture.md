@@ -1,7 +1,7 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D1: product name written PathCraft
-> in prose)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D22: 3-axis v1.0, then 4th axis
+> in M6–M7, then 5-axis)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -23,8 +23,8 @@ belong to the owner and cannot change without the owner's approval (see AGENTS.m
 | Part files stay private | No network access at all: no telemetry, no update check, no remote MCP (§9, §13). Users' part files are often under NDA. |
 | Universal multi-axis CAM | PathCraft aims at 3-, 4- and 5-axis milling. v1.0 machines in 3 axes, but the v1 formats and interfaces already have their multi-axis shape: workpiece-frame poses with a tool-axis vector in the IR, a tool-axis policy per operation, kinematic chains as machine data, a clearance surface instead of a safe Z, joint-space G-code events, and a pose-based stock model (§12). Anything a build cannot machine is rejected with an error, never approximated. |
 
-Non-goals for v1.0: generating or verifying 4- and 5-axis toolpaths (M6 and later,
-**(proposed, open: D22)**; the formats are ready for them, §12), lathe and mill-turn, a machine sender,
+Non-goals for v1.0: generating or verifying 4- and 5-axis toolpaths (M6 and later;
+the formats are ready for them, §12), lathe and mill-turn, a machine sender,
 scripting inside posts, and cloud features. v1 writes files only. A sender (streaming, jogging,
 probing, hold and resume) adds failure modes the oracle cannot see, such as lost bytes, buffer
 overruns or a resume from the wrong line; if one comes after 1.0, it is a separate crate, not
@@ -638,7 +638,10 @@ every Tier 1 platform plus `wasm32-wasip1` (via wasmtime).
 
 ## 12. Multi-axis design
 
-PathCraft targets 3-, 4- and 5-axis milling; v1.0 machines in 3 axes (**proposed, open: D22**). The rule
+PathCraft targets 3-, 4- and 5-axis milling; v1.0 machines in 3 axes, the 4th axis follows
+(M6 indexed, M7 wrapped and simultaneous), then 5-axis (3+2, then simultaneous). A released,
+proven 3-axis core comes before the tri-dexel oracle and rotary posts, and formats that are
+multi-axis from M0 need no migration later. The rule
 for v1: **every format and interface already has its multi-axis shape. The 3-axis
 implementation fills in one case and rejects the others with `unsupported_axis_mode`.** Later
 milestones add implementations, not file-format migrations.

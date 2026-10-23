@@ -2,7 +2,7 @@
 
 **Stage: plan (Phase 1)** · next: pre-alpha, at the end of M0 (the walking skeleton with the oracle), once its owner questions are answered
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D1 answered; name written PathCraft)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D22 answered; only D15 still open)
 
 PathCraft turns parts (STL, STEP, DXF/SVG) into G-code that an independent simulator has verified
 against part and stock; a program that fails verification is never written out. v1.0 machines in
@@ -37,7 +37,7 @@ M0 lands; they are measured by the oracle, never estimated.
 | M3 | 3D finishing and roughing, STEP and 3MF import | ≈ 160 h | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | ≈ 150 h | — |
 | M5 | v1.0 release: all v1 controllers, machine library, engraving, installers | ≈ 100 h | — |
-| M6 | Indexed 4th axis (3+1) | ≈ 130 h | D22 |
+| M6 | Indexed 4th axis (3+1) | ≈ 130 h | — |
 | M7 | Wrapped and simultaneous 4th axis | ≈ 160 h | — |
 
 ## What's next

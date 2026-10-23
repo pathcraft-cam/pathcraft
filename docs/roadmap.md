@@ -1,6 +1,7 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D1: name written PathCraft; M5 unblocked)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D22 answered; M6 sign-off on the owner's
+> Smoothieware rotary machine)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -50,7 +51,7 @@ The stage moves only when every item of its gate passes. Moving the stage is an 
 
 v1.0 (M0–M5) machines in 3 axes. From M0 on, every format and interface has its multi-axis
 shape ([architecture §12](architecture.md#12-multi-axis-design)). The 4th axis follows in M6 and
-M7 (proposed, open: D22).
+M7, then 5-axis.
 
 ## M0 — Walking skeleton + oracle (≈ 82 h)
 
@@ -177,9 +178,9 @@ Exit criteria:
 
 ## M6 — Indexed 4th axis, 3+1 (≈ 130 h, ±100 %)
 
-Blocked by: D22
+Blocked by: —
 
-Scope (proposed, open: D22): rotary workholding (chuck, tailstock as workpiece-frame fixtures),
+Scope: rotary workholding (chuck, tailstock as workpiece-frame fixtures),
 cylindrical clearance, the `Indexed` tool-axis policy (the existing 2.5D and 3D strategies run in
 the rotated workpiece frame), `kin::ik` for one part-side rotary joint, rotary post output for
 the v1 dialects that drive a 4th axis, tri-dexel stock model and holder/shank collision in the
@@ -191,7 +192,7 @@ Exit criteria:
 - [ ] Tri-dexel and heightmap results agree within the [oracle.md](oracle.md) §3 bounds on every M0–M3 corpus case (the 3-axis corpus serves as known answers).
 - [ ] Injected faults: an index rotation below the clearance cylinder gives an error at the right line; A outside its range gives `envelope`.
 - [ ] Round trip: IR pose → post (`ik`) → parser → `oracle::fk` reproduces every pose within 1e-6 mm.
-- [ ] Owner hardware sign-off on at least one 4th-axis controller (proposed, open: D22).
+- [ ] Owner hardware sign-off on the owner's Smoothieware machine with its rotary A axis. Before its rotary post is written, Smoothieware's rotary behaviour is verified on that machine (axis word, wrap and rollover, feed units for rotary moves) and recorded in gcode.md. LinuxCNC's simulator serves as the second reference.
 
 ## M7 — Wrapped and simultaneous 4th axis (≈ 160 h, ±100 %)
 
