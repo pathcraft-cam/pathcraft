@@ -13,10 +13,13 @@
 )]
 
 mod aabb;
+mod iso;
 pub mod m;
 mod vec;
 
 pub use aabb::Aabb3;
+pub use iso::Iso3;
+pub use iso::Rot3;
 pub use vec::Pose;
 pub use vec::UnitVec3;
 pub use vec::Vec3;
