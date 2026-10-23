@@ -66,9 +66,9 @@ and **pathcraft** for machine names (crates, binaries, file names, schema ids, p
      terms, with a DCO sign-off and the clean-room statement ([CONTRIBUTING.md](CONTRIBUTING.md));
      no CLA.
    - Only add dependencies with permissive licenses (such as MIT, Apache-2.0, BSD, ISC, Zlib,
-     BSL-1.0; no copyleft). Prefer dependencies that are themselves available under MIT. A
-     dependency that is Apache-2.0 only binds everyone who receives PathCraft under MIT, too, so
-     mark it as such in `ATTRIBUTION.md`. Verify licenses from the actual license files (not
+     BSL-1.0, Unicode-3.0; no copyleft). Prefer dependencies that are themselves available under
+     MIT. A dependency that is Apache-2.0 only binds everyone who receives PathCraft under MIT,
+     too, so mark it as such in `ATTRIBUTION.md`. Verify licenses from the actual license files (not
      memory, not just the `license` field), and record each one in `ATTRIBUTION.md`.
      `cargo deny check licenses` must pass.
 6. **Docs describe the present; git keeps the history.** Edit docs in place so they always

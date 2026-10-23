@@ -1,7 +1,7 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D24 opened: derive macros need
-> Unicode-3.0; M0.2: same-layer dependencies through `allow`)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D24: derive macros allowed;
+> M0.2: same-layer dependencies through `allow`)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -146,8 +146,8 @@ local/                  # gitignored: research notes (AGENTS.md, "Local research
 
 ## 3. Job model (`pathcraft-job`, L1)
 
-This crate holds pure data: `serde` + `schemars` derives **(proposed, open: D24)** and no
-behaviour beyond validation.
+This crate holds pure data: `serde` + `schemars` derives and no behaviour beyond
+validation.
 It is stored as JSON (`*.pcjob.json`). Internally every length is **millimetres**
 and every angle is **degrees** in files (radians in code), with no per-job unit setting. The UI
 shows mm by default, with a per-user inch preference; a post emits inch programs (G20) when the
@@ -702,7 +702,7 @@ with a location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 
   panic, so the guard is a safety net only; the lints and input rules are the real defence.
   `tests::every_command_survives_empty_params` runs every registry command with empty and garbage
   params and asserts an error, not a panic.
-* Errors are typed per crate (`thiserror` **(proposed, open: D24)**; until then hand-written). The engine maps them to `CommandError { code, message, location }`.
+* Errors are typed per crate (`thiserror`). The engine maps them to `CommandError { code, message, location }`.
 * Strategies return `Result<(Toolpath, Vec<Diagnostic>), StrategyError>`. Unreachable regions are
   `Diagnostic::warning("unreachable", Location::Region(..))`.
 * Multi-axis input that a build cannot machine (tool axis, axis mode, rotary motion, rotary

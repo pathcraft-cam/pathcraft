@@ -21,6 +21,10 @@ allow = [
     "ISC",
     "Zlib",
     "BSL-1.0",
+    # D24: Unicode License v3 is permissive (notice condition only). Every proc-macro crate
+    # reaches it through proc-macro2 -> unicode-ident, so serde derive, thiserror and schemars
+    # need it; the owner allowed it generally rather than per crate.
+    "Unicode-3.0",
 ]
 confidence-threshold = 0.93
 unused-allowed-license = "allow"
