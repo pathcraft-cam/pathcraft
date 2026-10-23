@@ -37,6 +37,18 @@ version = "0.0.0"
 [[package]]
 name = "pathcraft-engine"
 version = "0.0.0"
+dependencies = [
+ "pathcraft-geom",
+ "pathcraft-ir",
+ "pathcraft-job",
+ "pathcraft-linking",
+ "pathcraft-mesh",
+ "pathcraft-strategy",
+ "pathcraft-tool",
+ "schemars",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "pathcraft-gcode"

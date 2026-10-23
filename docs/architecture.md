@@ -1,7 +1,7 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (M0.12: kinematic conventions;
-> D25, D26 opened)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (M0.8: registry results, locations,
+> commands built so far; M0.12: kinematic conventions)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -593,7 +593,8 @@ pub trait Command: Send + Sync {
 }
 pub struct Output<T> { pub value: T, pub diagnostics: Vec<Diagnostic> }   // warnings never vanish
 pub struct Diagnostic { severity, code: &'static str, message, location: Option<Location> }
-pub enum Location { Param(JsonPointer), Op(OpId), Point(Vec3), Region(Polygon), GcodeLine(u32) }
+pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, Op(OpId), Point(Vec3),
+                    GcodeLine(u32) }   // Region(Polygon) joins with the first strategy that reports regions
 ```
 
 * The `Registry` erases types to `invoke(id, serde_json::Value) -> Result<Value, CommandError>`.
@@ -601,14 +602,24 @@ pub enum Location { Param(JsonPointer), Op(OpId), Point(Vec3), Region(Polygon), 
   serialises and dispatches by id, so no hidden fast path exists. A test asserts that every
   CLI subcommand and MCP tool maps to a registry id, and that every id is reachable from both.
 * **Examples are tests.** `docs().examples` (params + expected output or expected error code)
-  run in `cargo test -p pathcraft-engine`. The schema is produced by `schemars` and snapshot-tested.
+  run in `cargo test -p pathcraft-engine`. The schema is produced by `schemars` and snapshot-tested
+  (`schemas/commands.json`: every id with its docs, params and output schemas).
+* `invoke` returns `{ "value": …, "diagnostics": [ … ] }`; a failure is a `CommandError { code,
+  message, location, diagnostics }` that carries every problem found (all validation errors of a
+  job, for example). Job and part problems point into the file (`File` with a JSON pointer, or
+  line and column for syntax errors) or, for an inline job, into the params (`/job/…`).
 * `Ctx` holds a `Session` (open documents by handle, undo stack as a list of applied
   commands) and a `Host` trait for I/O (`read(path) -> bytes`, `write(path, bytes)`), provided by
   the front end. This keeps the engine free of `std::fs` (§11). MCP gets undo for free.
 * Initial ids (M0 in bold): **`command.list`**, **`command.describe`**, **`job.validate`**,
   **`job.run`** (generate + post + verify), **`gcode.verify`**, **`sim.render_png`**, **`part.import`**,
-  `job.new`, `job.open`, `job.save`, `op.add`, `op.update`, `op.remove`, `tool.add`,
-  `setup.set_stock`, `toolpath.generate`, `post.export`, `machine.list`, `post.list`.
+  **`toolpath.generate`**, `job.new`, `job.open`, `job.save`, `op.add`, `op.update`, `op.remove`,
+  `tool.add`, `setup.set_stock`, `post.export`, `machine.list`, `post.list`. Built so far:
+  `command.list`, `command.describe`, `job.validate`, `part.import` and `toolpath.generate`
+  (parts imported with their sha256 checked, strategy, linking, `ir::validate`; the program stays
+  in the session). `job.run`, `gcode.verify` and `sim.render_png` join with the post (M0.5), the
+  oracle (M0.7) and the renderer (M0.9); no command is registered before it works.
+* Part hashes use an in-crate SHA-256 (FIPS 180-4), so hashing adds no dependency.
 * Versioning: ids are stable. Breaking param changes bump `Command::VERSION` and keep the old one
   available for a release.
 * MCP: each command becomes one MCP tool (`.` → `_`), with the JSON schema as `inputSchema`, and docs

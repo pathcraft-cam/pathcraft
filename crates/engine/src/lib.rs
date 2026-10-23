@@ -1,4 +1,8 @@
-//! Command registry, session and pipeline.
+//! Command registry, session and pipeline (architecture §9).
+//!
+//! Every action of the UI, the CLI and the MCP server is a registry command, invoked by id with
+//! JSON params through `Registry::invoke`; there is no other path into the engine. Commands do
+//! I/O only through the front end's `Host`, so the engine never touches the file system (§11).
 #![forbid(unsafe_code)]
 #![deny(
     clippy::unwrap_used,
@@ -8,3 +12,314 @@
     clippy::todo,
     clippy::unimplemented
 )]
+// CommandError carries every diagnostic of a failed command; errors are the cold path, and
+// boxing them would only add indirection to every signature.
+#![allow(clippy::result_large_err)]
+
+pub mod commands;
+mod load;
+pub mod sha256;
+
+use pathcraft_job::Machine;
+use pathcraft_mesh::Mesh;
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::fmt;
+
+/// Error and diagnostic codes of the engine (job, strategy and import codes pass through).
+pub mod code {
+    pub use pathcraft_strategy::code::*;
+    pub const UNKNOWN_COMMAND: &str = "unknown_command";
+    pub const INVALID_PARAMS: &str = "invalid_params";
+    pub const INVALID_JOB: &str = "invalid_job";
+    pub const IMPORT_FAILED: &str = "import_failed";
+    pub const IO: &str = "io";
+    pub const PART_CHANGED: &str = "part_changed";
+    pub const BOUNDING_BOX: &str = "bounding_box";
+    pub const IMPORT_WARNING: &str = "import_warning";
+    pub const INVALID_TOOLPATH: &str = "invalid_toolpath";
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    Error,
+    Warning,
+    Info,
+}
+
+/// Where a diagnostic points.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Location {
+    /// A JSON pointer into the command's params.
+    Param { pointer: String },
+    /// A place in a file: a JSON pointer, or a line and column.
+    File {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pointer: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        line: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        column: Option<usize>,
+    },
+    /// An operation by id.
+    Op { op_id: String },
+    /// A point in the workpiece frame (mm).
+    Point { at: [f64; 3] },
+    /// A line of a G-code program (1-based).
+    GcodeLine { line: u32 },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Diagnostic {
+    pub severity: Severity,
+    pub code: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<Location>,
+}
+
+impl Diagnostic {
+    pub fn new(
+        severity: Severity,
+        code: &str,
+        message: impl Into<String>,
+        location: Option<Location>,
+    ) -> Self {
+        Diagnostic {
+            severity,
+            code: code.to_owned(),
+            message: message.into(),
+            location,
+        }
+    }
+}
+
+/// A command's result: the value plus every warning (warnings never vanish).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Output<T> {
+    pub value: T,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+impl<T> Output<T> {
+    pub fn new(value: T) -> Self {
+        Output {
+            value,
+            diagnostics: Vec::new(),
+        }
+    }
+}
+
+/// A failed command: a code the caller can act on, plus every problem found.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct CommandError {
+    pub code: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<Location>,
+    /// Further problems (all validation errors, warnings found before the failure).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+impl CommandError {
+    pub fn new(code: &str, message: impl Into<String>) -> Self {
+        CommandError {
+            code: code.to_owned(),
+            message: message.into(),
+            location: None,
+            diagnostics: Vec::new(),
+        }
+    }
+
+    pub fn at(mut self, location: Location) -> Self {
+        self.location = Some(location);
+        self
+    }
+}
+
+impl fmt::Display for CommandError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.code, self.message)
+    }
+}
+
+impl std::error::Error for CommandError {}
+
+/// I/O provided by the front end. Paths are as the user gave them; the host resolves them
+/// (and, for MCP, confines them to the workspace roots, §9).
+pub trait Host {
+    fn read(&self, path: &str) -> Result<Vec<u8>, String>;
+    /// Writes atomically (temporary file, then rename), so a failed command leaves no partial
+    /// output (§13).
+    fn write(&mut self, path: &str, bytes: &[u8]) -> Result<(), String>;
+}
+
+/// Open documents. Grows with the commands that need it (undo stack: M2).
+#[derive(Debug, Default)]
+pub struct Session {
+    /// Imported parts by path, in mm (file units converted).
+    pub parts: BTreeMap<String, Mesh>,
+    /// The last generated toolpath program, by job path or `<inline>`.
+    pub programs: BTreeMap<String, pathcraft_ir::Program>,
+}
+
+pub struct Ctx {
+    pub session: Session,
+    pub host: Box<dyn Host>,
+    /// The machine library by id (loaded by the front end).
+    pub machines: BTreeMap<String, Machine>,
+}
+
+impl Ctx {
+    pub fn new(host: Box<dyn Host>, machines: BTreeMap<String, Machine>) -> Self {
+        Ctx {
+            session: Session::default(),
+            host,
+            machines,
+        }
+    }
+
+    /// Reads a file through the host; errors carry the path.
+    pub fn read(&self, path: &str) -> Result<Vec<u8>, CommandError> {
+        self.host.read(path).map_err(|e| {
+            CommandError::new(code::IO, format!("cannot read {path}: {e}")).at(Location::File {
+                path: path.to_owned(),
+                pointer: None,
+                line: None,
+                column: None,
+            })
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Expect {
+    /// Success; the value must equal this when given.
+    Ok(Option<Value>),
+    /// Failure with this error code.
+    Error(String),
+}
+
+/// A documented example; every example runs as a test (§9).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Example {
+    pub title: String,
+    pub params: Value,
+    pub expect: Expect,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct CommandDocs {
+    pub summary: String,
+    /// Markdown.
+    pub body: String,
+    /// True when the command writes no files and changes nothing outside the session; MCP
+    /// marks it `readOnlyHint`, otherwise `destructiveHint`.
+    pub read_only: bool,
+    pub examples: Vec<Example>,
+}
+
+pub trait Command {
+    const ID: &'static str;
+    type Params: DeserializeOwned + JsonSchema;
+    type Output: Serialize + JsonSchema;
+    fn docs() -> CommandDocs;
+    fn run(ctx: &mut Ctx, params: Self::Params) -> Result<Output<Self::Output>, CommandError>;
+}
+
+type Invoke = fn(&mut Ctx, Value) -> Result<Value, CommandError>;
+
+/// A registered command with its type erased.
+pub struct Entry {
+    pub id: &'static str,
+    pub docs: CommandDocs,
+    pub params_schema: Value,
+    pub output_schema: Value,
+    invoke: Invoke,
+}
+
+fn invoke_typed<C: Command>(ctx: &mut Ctx, params: Value) -> Result<Value, CommandError> {
+    let params = if params.is_null() {
+        Value::Object(Default::default())
+    } else {
+        params
+    };
+    let p: C::Params = serde_json::from_value(params)
+        .map_err(|e| CommandError::new(code::INVALID_PARAMS, format!("{}: {e}", C::ID)))?;
+    let out = C::run(ctx, p)?;
+    serde_json::to_value(out)
+        .map_err(|e| CommandError::new(code::INVALID_PARAMS, format!("{}: output: {e}", C::ID)))
+}
+
+fn schema<T: JsonSchema>() -> Value {
+    serde_json::to_value(schemars::schema_for!(T)).unwrap_or(Value::Null)
+}
+
+/// Every command, by id in sorted order.
+pub struct Registry {
+    entries: BTreeMap<&'static str, Entry>,
+}
+
+impl Registry {
+    /// The registry with every command of this build.
+    pub fn new() -> Self {
+        let mut r = Registry {
+            entries: BTreeMap::new(),
+        };
+        commands::register(&mut r);
+        r
+    }
+
+    pub fn add<C: Command>(&mut self) {
+        self.entries.insert(
+            C::ID,
+            Entry {
+                id: C::ID,
+                docs: C::docs(),
+                params_schema: schema::<C::Params>(),
+                output_schema: schema::<Output<C::Output>>(),
+                invoke: invoke_typed::<C>,
+            },
+        );
+    }
+
+    pub fn entries(&self) -> impl Iterator<Item = &Entry> {
+        self.entries.values()
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Entry> {
+        self.entries.get(id)
+    }
+
+    /// Runs command `id` with JSON `params`; the result is `{ "value": …, "diagnostics": […] }`.
+    pub fn invoke(&self, ctx: &mut Ctx, id: &str, params: Value) -> Result<Value, CommandError> {
+        if id == commands::meta::LIST || id == commands::meta::DESCRIBE {
+            return commands::meta::run(self, id, params);
+        }
+        let entry = self.entries.get(id).ok_or_else(|| {
+            CommandError::new(
+                code::UNKNOWN_COMMAND,
+                format!("no command `{id}`; see command.list"),
+            )
+        })?;
+        (entry.invoke)(ctx, params)
+    }
+}
+
+impl Default for Registry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,108 @@
+//! `job.validate`.
+
+use crate::Command;
+use crate::CommandDocs;
+use crate::CommandError;
+use crate::Ctx;
+use crate::Example;
+use crate::Expect;
+use crate::Output;
+use crate::code;
+use crate::load::JobSource;
+use crate::load::load_job;
+use pathcraft_job::MachineSel;
+use schemars::JsonSchema;
+use serde::Serialize;
+
+pub struct Validate;
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct JobSummary {
+    /// The machine id.
+    pub machine: String,
+    pub tools: usize,
+    pub parts: usize,
+    pub setups: usize,
+    pub operations: usize,
+}
+
+impl Command for Validate {
+    const ID: &'static str = "job.validate";
+    type Params = JobSource;
+    type Output = JobSummary;
+
+    fn docs() -> CommandDocs {
+        CommandDocs {
+            summary: "Check a job file against pathcraft.job/1 and report every problem with its location.".into(),
+            body: "Give `path` or an inline `job`. On failure the error code is `invalid_job` and \
+                   `diagnostics` lists every problem with a JSON pointer (or line and column for \
+                   syntax errors). Multi-axis values this build cannot machine report \
+                   `unsupported_axis_mode`. Part files are not read."
+                .into(),
+            read_only: true,
+            examples: vec![
+                Example { title: "A valid facing job".into(), params: serde_json::json!({ "job": example_job() }), expect: Expect::Ok(None) },
+                Example {
+                    title: "An indexed tool axis is not machinable in v1".into(),
+                    params: serde_json::json!({ "job": example_job_with(|v| {
+                        v["setups"][0]["operations"][0]["tool_axis"] = serde_json::json!({ "indexed": { "joints": { "A": 90 } } });
+                    }) }),
+                    expect: Expect::Error(code::INVALID_JOB.into()),
+                },
+                Example { title: "Neither path nor job".into(), params: serde_json::json!({}), expect: Expect::Error(code::INVALID_PARAMS.into()) },
+            ],
+        }
+    }
+
+    fn run(ctx: &mut Ctx, p: JobSource) -> Result<Output<JobSummary>, CommandError> {
+        let loaded = load_job(ctx, &p)?;
+        let j = &loaded.job;
+        let machine = match &j.machine {
+            MachineSel::Ref { id } => id.clone(),
+            MachineSel::Inline(m) => m.id.clone(),
+        };
+        Ok(Output::new(JobSummary {
+            machine,
+            tools: j.tools.len(),
+            parts: j.parts.len(),
+            setups: j.setups.len(),
+            operations: j.setups.iter().map(|s| s.operations.len()).sum(),
+        }))
+    }
+}
+
+/// The example job of the docs: a 100 x 60 x 21 mm block faced 1 mm down with a 6 mm end mill.
+pub fn example_job() -> serde_json::Value {
+    example_job_with(|_| {})
+}
+
+pub fn example_job_with(edit: impl Fn(&mut serde_json::Value)) -> serde_json::Value {
+    let mut v = serde_json::json!({
+        "schema": "pathcraft.job/1",
+        "meta": { "name": "block" },
+        "machine": { "ref": { "id": "generic-grbl-300x300" } },
+        "tools": [{
+            "id": "flat6",
+            "tool": {
+                "number": 1, "name": "6 mm flat", "cutter": { "kind": "flat", "d": 6 },
+                "flute_length": 20, "shank_d": 6, "stickout": 30, "gauge_length": 70,
+                "flutes": 2, "center_cutting": true
+            }
+        }],
+        "parts": [{
+            "id": "block",
+            "source": { "path": "part.stl", "sha256": "0".repeat(64), "format": "stl" }
+        }],
+        "setups": [{
+            "id": "top",
+            "stock": { "shape": { "box": { "min": [0, 0, 0], "max": [100, 60, 21] } }, "material": "aluminium" },
+            "wcs": { "register": "G54", "origin": { "stock_corner": { "x": "min", "y": "min", "z": "top" } } },
+            "operations": [{
+                "id": "op-1", "tool": "flat6", "kind": { "facing": {} },
+                "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 }
+            }]
+        }]
+    });
+    edit(&mut v);
+    v
+}
