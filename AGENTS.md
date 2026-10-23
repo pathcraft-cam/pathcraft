@@ -179,8 +179,9 @@ rules live only in the tracked docs and config.
   policy, tolerances, licenses, patents), also keep one or two lines of reasoning next to the
   rule in the doc, so nobody undoes it without seeing why.
 - The questions file is not in git, so it has no history and no backup. Back it up
-  yourself if it matters. Once the project has a shared host (D18), open questions move to its
-  issue tracker; the rule "questions outside the repo, decisions in the docs" stays.
+  yourself if it matters. The repository is on GitHub (private for now), but open questions
+  stay in the local file until the owner decides to move them to its issue tracker; the rule
+  "questions outside the repo, decisions in the docs" stays.
 
 ## Local research notes
 

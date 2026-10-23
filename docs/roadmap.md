@@ -1,13 +1,19 @@
 # pathcraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D10 answered; removed from M0)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D18: GitHub, private first; CI split)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
 Exit criteria are measurable: corpus metrics, tests and gates, not impressions. "Gates green" means
 the full "before you finish" checklist in [AGENTS.md](../AGENTS.md) passes in CI on every Tier 1
-platform ([architecture §2](architecture.md#platforms-and-toolchain)), plus the wasm check
-(proposed, open: D18).
+platform ([architecture §2](architecture.md#platforms-and-toolchain)), plus the wasm check.
+
+CI is GitHub Actions; the repository is on GitHub, private for now. Every run includes
+`cargo xtask ci`, `cargo deny`, a DCO sign-off check, and Dependabot keeps Cargo dependencies
+current. While the repository is private, its Actions minutes are limited (macOS counts 10×),
+so pull requests run Linux x86_64, Windows x86_64 and wasm, and every push to `main` plus a
+nightly run covers the full Tier 1 and Tier 2 matrix. An exit criterion counts only once that
+full run is green. The split ends when the repository goes public.
 
 Estimates are **agent-hours** (one capable coding agent working with tool access, including test
 writing and review fixes). They are planning numbers with roughly ±50 % uncertainty. Parallel
@@ -48,7 +54,7 @@ M7 (proposed, open: D22).
 
 ## M0 — Walking skeleton + oracle (≈ 82 h)
 
-Blocked by: D15, D18
+Blocked by: D15
 
 Scope: cargo workspace, xtask (`ci`, `layers`, `wasm-check`, `golden`, `verify-corpus`, `floors`, `assets`), clippy and deny
 config, CI; command registry and JSON job file; STL import; flat end mill; **facing** operation;
@@ -58,7 +64,7 @@ multi-axis-ready formats (pose IR, tool-axis policy, kinematic chains, joint-spa
 
 | ID | Work package | h |
 |---|---|---|
-| M0.1 | Repo skeleton: Cargo workspace (`rust-version` = the pinned toolchain), lints (`clippy.toml`, `rustfmt.toml`), `deny.toml`, xtask (`ci`, `layers`, `assets`; the other commands land with the packages that need them), CI, `ATTRIBUTION.md` (seeded from `local/research/dependencies.md`), `CODEOWNERS`, `crates/` and `apps/` layout | 8 |
+| M0.1 | Repo skeleton (GitHub repository, CI split as above): Cargo workspace (`rust-version` = the pinned toolchain), lints (`clippy.toml`, `rustfmt.toml`), `deny.toml`, xtask (`ci`, `layers`, `assets`; the other commands land with the packages that need them), CI, `ATTRIBUTION.md` (seeded from `local/research/dependencies.md`), `CODEOWNERS`, `crates/` and `apps/` layout | 8 |
 | M0.2 | geom/mesh/tool minimal (Vec3, STL binary and ASCII, bbox, flat cutter) | 6 |
 | M0.3 | job + ir + machine JSON, schemas, including the multi-axis fields (§12) | 8 |
 | M0.4 | facing strategy + simple linking (retract to safe Z) | 6 |
@@ -195,8 +201,12 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 - Write the M0 exit criteria as tests (`#[ignore]` until they pass), so milestone status comes from
   test results.
-- PR template (with D18): the clean-room statement from CONTRIBUTING.md as a checkbox, a
+- PR template: the clean-room statement from CONTRIBUTING.md as a checkbox, a
   "sources consulted" field next to the `//! Source:` note (rule 5), and a DCO check in CI.
+- Making the repository public (owner decision; after the D1 trademark check): ends the CI split
+  and makes branch protection and required reviews free (D15).
+- Release signing (Apple developer account, Windows code-signing certificate) costs money: owner
+  decision before M5.
 - Pull fuzzing forward: "every command survives empty or garbage params" in M0, gcode parser
   fuzzing in M0 or M1 (the 24 h run stays in M5).
 - Generate simple corpus parts in code (`xtask gen-corpus`); keep real CAD files in a separate
