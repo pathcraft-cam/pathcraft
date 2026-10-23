@@ -1,6 +1,6 @@
 # G-code output and input rules
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D16: no combined XY+Z rapids)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D12: arcs only on dialects with verified arc semantics)
 
 The detailed rules for the G-code pathcraft writes and reads. The post-processor design is in
 [architecture §6](architecture.md#6-post-processor-design-pathcraft-post-l4) and the parser
@@ -16,7 +16,8 @@ What every dialect emits unless its `Dialect` value enables more. It is engineer
 [J] built on the controller documentation; §2 gives the hazards behind it. Tags and source
 keys are defined in §8.
 
-- **Motion** (proposed, open: D12). G0, G1, G2, G3, IJK center format only, with the I/J/K word for each plane axis always emitted explicitly (even when 0, which avoids GRBL error 35 when an offset is omitted [V] GR-IF).
+- **Motion.** G0, G1, G2, G3 (arcs only where the dialect's arc semantics are verified,
+  architecture §6), IJK center format only, with the I/J/K word for each plane axis always emitted explicitly (even when 0, which avoids GRBL error 35 when an offset is omitted [V] GR-IF).
   - Arcs ≤ 180° per block. Split full circles (GR-FAQ advice [V]; GRBL has no P word [V]).
   - Helical Z is allowed in G17.
   - G18/G19 arcs are only emitted when the profile flag `arcs_xz_yz` is set (all listed controllers document G17–G19 except where noted). Otherwise linearize.

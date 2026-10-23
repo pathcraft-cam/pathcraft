@@ -1,7 +1,7 @@
 # pathcraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D4: input formats and the
-> source-units rule; 3MF added)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D12: G17 arcs only on dialects
+> with verified arc semantics)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -445,7 +445,15 @@ Dialect {
   centre to output precision. If the radius mismatch exceeds the dialect's documented arc
   tolerance, it re-derives the centre, or splits or linearises the arc. The result must still
   pass the oracle.
-* **Linearisation** (arcs not in G17, helices on controllers that lack them; proposed, open: D12): chord error ≤
+* **Arc output.** G2/G3 only in the G17 plane, with incremental I/J (G91.1 where the dialect
+  supports it). A dialect enables arcs only once its arc semantics are verified: on for GRBL 1.1 and
+  LinuxCNC; off (linearised) for Smoothieware until the hardware check confirms incremental I/J
+  (v1 controllers above), and for each conditional dialect until its sign-off confirms them. If a
+  controller read I/J differently, every arc would cut in the wrong place, and the oracle, which
+  applies the dialect's documented semantics, could not catch it. A machine can also force
+  "linearise all" for controllers with poor arc handling.
+* **Linearisation** (arcs not in G17, helices on controllers that lack them, dialects without
+  verified arcs): chord error ≤
   `linearize_tol` (default 0.002 mm), always biased *outwards* from the part (safe side).
   Biasing outwards keeps chords from cutting into convex walls.
 * **Rotary output** (designed now, built in M6). Per block: inverse kinematics (§5.1), then

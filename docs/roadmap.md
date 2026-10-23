@@ -1,7 +1,6 @@
 # pathcraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D4: input formats; 3MF in M3; PCB workflow
-> without Gerber in v1.0)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D12 answered; M1 unblocked)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -91,7 +90,7 @@ Exit criteria:
 
 ## M1 — 2.5D core (≈ 140 h)
 
-Blocked by: D12
+Blocked by: —
 
 Scope: profile (inside/outside, climb/conventional, tabs), offset pocketing with islands, zigzag
 clearing, drilling (G81/G82/G83 + expansion where unsupported), ramp/helix/plunge entry, lead-in
