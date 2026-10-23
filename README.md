@@ -28,6 +28,7 @@ that block it. Development starts with milestone M0 once those are answered.
 | [docs/gcode.md](docs/gcode.md) | Safe G-code output subset, cross-controller hazards, parser specification |
 | [docs/roadmap.md](docs/roadmap.md) | Stage gates, milestones M0–M7 with measurable exit criteria, blocking questions, open items |
 | [AGENTS.md](AGENTS.md) | Rules for everyone, human or AI agent, who changes this repository |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Licence terms for contributions, DCO sign-off, clean-room statement |
 
 The docs describe the current design. The history of how it got there is in the git log. The
 research behind the design (papers, controller documentation, dependency licenses) is kept in
@@ -48,4 +49,5 @@ at your option. See also [NOTICE](NOTICE).
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in
 pathcraft by you, as defined in the Apache-2.0 license, shall be dual-licensed as above, without
-any additional terms or conditions.
+any additional terms or conditions. Commits are signed off under the Developer Certificate of
+Origin; see [CONTRIBUTING.md](CONTRIBUTING.md).

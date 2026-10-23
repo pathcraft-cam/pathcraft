@@ -60,7 +60,8 @@ set that applies here.
      *documentation* for dialect behaviour is fine.
    - pathcraft is dual-licensed **MIT OR Apache-2.0** (`LICENSE-MIT`, `LICENSE-APACHE`). Every
      crate declares `license = "MIT OR Apache-2.0"`. Contributions are accepted under the same
-     terms.
+     terms, with a DCO sign-off and the clean-room statement ([CONTRIBUTING.md](CONTRIBUTING.md));
+     no CLA.
    - Only add dependencies with permissive licenses (such as MIT, Apache-2.0, BSD, ISC, Zlib,
      BSL-1.0; no copyleft). Prefer dependencies that are themselves available under MIT. A
      dependency that is Apache-2.0 only binds everyone who receives pathcraft under MIT, too, so
@@ -198,7 +199,13 @@ history and no backup.
 
 Every commit subject starts with its work package ID: `M0.4: facing strategy`. Branch names
 carry the same ID (`M0.4-facing`). Commits that apply an owner answer use the question ID
-(`D6: ...`). Work that belongs to no package (typo fixes, doc cleanups) uses `chore:`.
+(`D6: ...`). Work that belongs to no package (typo fixes, doc cleanups) uses `chore:`. The rule
+applies to every commit, the owner's included.
+
+Every commit carries a `Signed-off-by:` line from the human who submits it (`git commit -s`,
+Developer Certificate of Origin, [CONTRIBUTING.md](CONTRIBUTING.md)). An agent never signs off on
+a human's behalf: it adds its `Co-Authored-By:` trailer, and the human signs off when they commit
+or when they review the agent's commits.
 
 ## Parallel agents
 
@@ -240,6 +247,6 @@ run the single steps.
       transcendental calls, and the result is recorded in `ATTRIBUTION.md`.
 - [ ] Docs changed in place to match the code; no stale text left behind. Status lines of the
       progress docs you changed are updated (golden rule 6).
-- [ ] Commit subjects start with the work package ID. The message body says what landed and
+- [ ] Commits are signed off by their human submitter. Commit subjects start with the work package ID. The message body says what landed and
       why, the numbers, skipped checks, and what is open. Lasting open items are in the roadmap
       "Open" list or the questions file.

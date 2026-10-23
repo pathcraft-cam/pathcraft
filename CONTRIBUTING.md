@@ -1,0 +1,33 @@
+# Contributing to pathcraft
+
+Thank you for helping. The rules for every change, by humans and AI agents alike, are in
+[AGENTS.md](AGENTS.md); read it before your first change. This file covers the legal side.
+
+## Licence: inbound = outbound
+
+pathcraft is dual-licensed under MIT OR Apache-2.0. Unless you explicitly state otherwise, any
+contribution you intentionally submit for inclusion in pathcraft, as defined in the Apache-2.0
+licence, is dual-licensed the same way, without any additional terms or conditions. There is no
+contributor licence agreement (CLA).
+
+## Sign-off (DCO)
+
+Every commit carries a `Signed-off-by:` line, which certifies the
+[Developer Certificate of Origin 1.1](https://developercertificate.org/): that you wrote the
+change or otherwise have the right to submit it under the project licence. Add it with
+`git commit -s`. The name and e-mail must be yours.
+
+Commits written with an AI agent also carry a `Co-Authored-By:` trailer for the agent. The human
+who submits the change signs off and is responsible for it, as for any other code they submit.
+
+## Clean room
+
+pathcraft is implemented from papers, textbooks, public specifications and controller
+documentation, never from the source code of copyleft CAM or firmware projects (AGENTS.md
+rule 5). With every change you confirm:
+
+> For this change I did not read the source code of copyleft CAM or firmware projects (such as
+> FreeCAD CAM, OpenCAMLib, GRBL, grblHAL, FluidNC, LinuxCNC, Marlin, PyCAM or CAMotics).
+
+Name the sources you used in the change: in the `//! Source:` note of an algorithm module, and in
+the commit message or pull request.

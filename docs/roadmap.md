@@ -1,6 +1,6 @@
 # pathcraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D6 answered; exact part check in M0.7, M0 ≈ 82 h)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D10 answered; removed from M0)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -48,7 +48,7 @@ M7 (proposed, open: D22).
 
 ## M0 — Walking skeleton + oracle (≈ 82 h)
 
-Blocked by: D10, D15, D18
+Blocked by: D15, D18
 
 Scope: cargo workspace, xtask (`ci`, `layers`, `wasm-check`, `golden`, `verify-corpus`, `floors`, `assets`), clippy and deny
 config, CI; command registry and JSON job file; STL import; flat end mill; **facing** operation;
@@ -195,12 +195,12 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 - Write the M0 exit criteria as tests (`#[ignore]` until they pass), so milestone status comes from
   test results.
+- PR template (with D18): the clean-room statement from CONTRIBUTING.md as a checkbox, a
+  "sources consulted" field next to the `//! Source:` note (rule 5), and a DCO check in CI.
 - Pull fuzzing forward: "every command survives empty or garbage params" in M0, gcode parser
   fuzzing in M0 or M1 (the 24 h run stays in M5).
 - Generate simple corpus parts in code (`xtask gen-corpus`); keep real CAD files in a separate
   corpus repository, fetched at pinned commits and sha256-verified, never committed here.
-- A "sources consulted" field in the PR template, next to the `//! Source:` note that AGENTS.md
-  rule 5 requires.
 - Verify the citations marked "Not verified" in `local/research/` before an
   algorithm relies on them, and the controller facts in the dialect open items (FluidNC, GRBL M6,
   multi-axis support).
