@@ -324,3 +324,6 @@ impl Default for Registry {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod corpus_tests;

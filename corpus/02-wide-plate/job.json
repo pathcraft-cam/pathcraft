@@ -1,0 +1,33 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": { "name": "02-wide-plate", "notes": "A thin 240 x 50 x 6 mm plate faced 2 mm in four levels, one-way passes along Y, WCS at the stock top centre." },
+  "machine": { "ref": { "id": "generic-grbl-300x300" } },
+  "tools": [
+    {
+      "id": "flat6",
+      "tool": {
+        "number": 1, "name": "6 mm flat", "cutter": { "kind": "flat", "d": 6 },
+        "flute_length": 20, "shank_d": 6, "stickout": 30, "gauge_length": 70,
+        "flutes": 2, "center_cutting": true
+      }
+    }
+  ],
+  "parts": [
+    { "id": "plate", "source": { "path": "part.stl", "sha256": "f513fb712c3cd38c75c379dff1dff2a6a6723684a82435a275279d6d60b50788", "format": "stl" } }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": { "shape": { "box": { "min": [0, 0, 0], "max": [240, 50, 8] } }, "material": { "plastic": { "kind": "HDPE" } } },
+      "wcs": { "register": "G54", "origin": "stock_top_center" },
+      "operations": [
+        {
+          "id": "face", "tool": "flat6", "kind": { "facing": { "pattern": "one_way", "angle": 90, "stepover": 0.5 } },
+          "feeds": { "rpm": 16000, "cut": 1500, "plunge": 400 },
+          "heights": { "step_down": 0.5 }
+        }
+      ]
+    }
+  ]
+}

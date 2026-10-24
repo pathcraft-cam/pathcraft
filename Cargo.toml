@@ -20,3 +20,9 @@ serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
 [profile.release]
 # The native front ends catch an escaped panic around command dispatch (architecture §13).
 panic = "unwind"
+
+# The oracle simulates millions of heightmap cells per program; the corpus tests verify dozens of
+# programs. Optimising it in test builds keeps `cargo test` fast. Rust never changes float
+# results with the optimisation level (no fast-math, no implicit FMA; architecture §10).
+[profile.dev.package.pathcraft-oracle]
+opt-level = 3

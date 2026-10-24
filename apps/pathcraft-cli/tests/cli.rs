@@ -318,3 +318,48 @@ fn cli_run_and_mcp_job_run_write_identical_bytes() {
     assert_eq!(v["value"]["report"], cli["value"]["report"]);
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+/// The M0 exit criterion on the committed corpus file itself:
+/// `pathcraft-cli run corpus/01-block/job.json -o out.nc` and MCP `job_run` write the same
+/// bytes, both with a passing report, and they equal the golden.
+#[test]
+fn corpus_01_block_cli_and_mcp_write_the_golden_bytes() {
+    let d = tempdir("corpus-01");
+    let ws = workspace().canonicalize().unwrap();
+    let job = ws.join("corpus/01-block/job.json");
+    let (code, cli) = run(
+        &ws,
+        &[
+            "run",
+            job.to_str().unwrap(),
+            "-o",
+            d.join("cli.nc").to_str().unwrap(),
+        ],
+    );
+    assert_eq!(code, 0, "{cli}");
+    let (code, r) = mcp(
+        &[
+            "--root",
+            ws.to_str().unwrap(),
+            "--root",
+            d.to_str().unwrap(),
+        ],
+        &[call_tool(
+            1,
+            "job_run",
+            json!({ "path": job.to_str().unwrap(), "output": d.join("mcp.nc").to_str().unwrap() }),
+        )],
+    );
+    assert_eq!(code, 0);
+    let (err, v) = tool_result(&r[0]);
+    assert!(!err, "{v}");
+    assert_eq!(v["value"]["report"]["pass"], json!(true));
+    assert_eq!(cli["value"]["report"]["pass"], json!(true));
+    let a = std::fs::read(d.join("cli.nc")).unwrap();
+    assert_eq!(a, std::fs::read(d.join("mcp.nc")).unwrap());
+    assert_eq!(
+        a,
+        std::fs::read(ws.join("tests/golden/01-block/expected.nc")).unwrap()
+    );
+    std::fs::remove_dir_all(&d).unwrap();
+}

@@ -239,8 +239,17 @@ Items that belong to no work package yet. Remove an item when a package takes it
   decision before M5.
 - Pull fuzzing forward: "every command survives empty or garbage params" in M0, gcode parser
   fuzzing in M0 or M1 (the 24 h run stays in M5).
-- Generate simple corpus parts in code (`xtask gen-corpus`); keep real CAD files in a separate
-  corpus repository, fetched at pinned commits and sha256-verified, never committed here.
+- Real CAD corpus parts (M1 on): keep them in a separate corpus repository, fetched at pinned
+  commits and sha256-verified, never committed here. The simple parts are generated in code
+  (`crates/engine/src/corpus_tests.rs`, written by `cargo xtask golden --bless`).
+- Corpus runtime floors: oracle.md §5 lists "max runtime ×" among the floors, but a runtime
+  ratio needs a reference (a baseline machine or a reference run); `verify-corpus` records the
+  runtimes in `target/corpus/report.json` without a floor until that is decided.
+- The `golden-wasip1` CI job (`cargo xtask golden --wasi`) and the macOS and arm64 golden runs
+  have run locally (Linux x86_64 and wasm32-wasip1 under wasmtime 49) but not yet on GitHub;
+  check the first run on `main`.
+- The corpus mutation test's dense reference measures gouge depth against a box part; parts
+  that are not boxes (M1) need a sampled point-in-solid reference, as oracle.md §4 describes.
 - Verify the citations marked "Not verified" in `local/research/` before an
   algorithm relies on them, and the controller facts in the dialect open items (FluidNC, GRBL M6,
   multi-axis support).

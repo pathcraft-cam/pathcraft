@@ -61,6 +61,19 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo xtask wasm-check
 
+  # Determinism (architecture §10): the corpus goldens built for wasm32-wasip1 and run under
+  # wasmtime must match the same files as every native platform (the gates job compares them
+  # natively through `cargo xtask ci`).
+  golden-wasip1:
+    name: goldens (wasm32-wasip1)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+      - uses: bytecodealliance/actions/wasmtime/setup@v1
+      - run: cargo xtask golden --wasi
+
   deny:
     runs-on: ubuntu-24.04
     steps:

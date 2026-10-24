@@ -24,8 +24,8 @@ against part and stock; a program that fails verification is never written out. 
 | Remaining to **4th axis** (M6–M7) | **~290 agent-hours** (±100 %) | estimated |
 | Owner questions blocking **M0** | **0** | counted from the M0 "Blocked by" line |
 
-Corpus coverage, gouge and rapid errors, and analytic checks become the headline numbers once
-M0 lands; they are measured by the oracle, never estimated.
+Corpus coverage, gouge and rapid errors, and analytic checks are measured by the oracle
+(`cargo xtask verify-corpus`), never estimated.
 
 ## Milestones
 

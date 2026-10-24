@@ -16,11 +16,10 @@ set that applies here.
 The name is written **PathCraft** in user-facing text (UI, window titles, installers, docs prose)
 and **pathcraft** for machine names (crates, binaries, file names, schema ids, paths).
 
-> **Status: Phase 1, M0 under way.** The Cargo workspace exists with empty crates; `cargo xtask`
-> has `ci`, `layers`, `wasm-check` and `assets`. The `oracle/` crate and `oracle/tolerances.json`
-> exist (M0.7); the `golden`, `verify-corpus` and `floors` commands are **planned**; they land
-> with their work packages in [docs/roadmap.md](docs/roadmap.md). `cargo xtask ci` names the gates it
-> cannot run yet; say in your commit message which ones you skipped.
+> **Status: Phase 1, M0 under way.** The Cargo workspace exists; `cargo xtask` has `ci`,
+> `layers`, `wasm-check`, `assets`, `golden`, `verify-corpus` and `floors`. The `oracle/` crate
+> and `oracle/tolerances.json` exist (M0.7). `cargo xtask ci` names any gate it did not run
+> (`--no-deny`); say in your commit message which ones you skipped.
 
 ## Golden rules
 

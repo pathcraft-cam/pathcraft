@@ -1,2 +1,7 @@
 # Shell scripts run inside Linux containers; CRLF breaks them.
 *.sh text eol=lf
+
+# Goldens and corpus parts are compared byte for byte on every platform (architecture §10);
+# no line-ending conversion on checkout.
+tests/golden/** -text
+corpus/** -text
