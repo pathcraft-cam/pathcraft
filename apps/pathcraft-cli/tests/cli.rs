@@ -363,3 +363,74 @@ fn corpus_01_block_cli_and_mcp_write_the_golden_bytes() {
     );
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+#[test]
+fn render_writes_a_png_of_the_setup_or_of_gcode_files() {
+    let d = tempdir("render");
+    block(&d);
+    let (code, v) = run(&d, &["render", "job.json", "-o", "stock.png"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["value"]["pass"], json!(true));
+    let png = std::fs::read(d.join("stock.png")).unwrap();
+    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert_eq!(v["value"]["sha256"], json!(sha256::hex(&png)));
+    assert_eq!(v["value"]["width"], json!(1024));
+    // No G-code is written by a render.
+    assert!(
+        !std::fs::read_dir(&d)
+            .unwrap()
+            .any(|f| { f.unwrap().path().extension().is_some_and(|e| e == "nc") })
+    );
+    // The posted program read back renders to the same bytes; a broken one fails with exit 1
+    // and is still drawn.
+    let (code, _) = run(&d, &["run", "job.json", "-o", "out.nc"]);
+    assert_eq!(code, 0);
+    let (code, v2) = run(
+        &d,
+        &["render", "job.json", "-o", "file.png", "--gcode", "out.nc"],
+    );
+    assert_eq!(code, 0, "{v2}");
+    assert_eq!(std::fs::read(d.join("file.png")).unwrap(), png);
+    let text = std::fs::read_to_string(d.join("out.nc")).unwrap();
+    std::fs::write(d.join("bad.nc"), text.replacen("G21\n", "", 1)).unwrap();
+    let (code, v3) = run(
+        &d,
+        &[
+            "render", "job.json", "-o", "bad.png", "--gcode", "bad.nc", "--size", "64",
+        ],
+    );
+    assert_eq!(
+        (code, v3["value"]["pass"].clone()),
+        (1, json!(false)),
+        "{v3}"
+    );
+    assert_eq!(v3["value"]["width"], json!(64));
+    assert!(d.join("bad.png").exists());
+    let (code, _) = run(&d, &["render", "job.json"]);
+    assert_eq!(code, 2, "-o is required");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn mcp_sim_render_png_returns_image_content() {
+    let d = tempdir("render-mcp");
+    block(&d);
+    let (code, r) = mcp(
+        &["--root", d.to_str().unwrap()],
+        &[call_tool(
+            1,
+            "sim_render_png",
+            json!({ "path": "job.json", "size": 32 }),
+        )],
+    );
+    assert_eq!(code, 0);
+    let (err, v) = tool_result(&r[0]);
+    assert!(!err, "{v}");
+    assert!(v["value"].get("png_base64").is_none());
+    let image = &r[0]["result"]["content"][1];
+    assert_eq!(image["type"], json!("image"));
+    assert_eq!(image["mimeType"], json!("image/png"));
+    // base64 of the PNG signature.
+    assert!(image["data"].as_str().unwrap().starts_with("iVBORw0KGgo"));
+    std::fs::remove_dir_all(&d).unwrap();
+}

@@ -2018,6 +2018,507 @@
   },
   {
     "docs": {
+      "body": "Runs the pipeline of `job.run` (or, with `gcode`, reads those files as `gcode.verify` does) and draws the oracle's final heightmap seen from above: +Y up, light from the north-west, uncut stock sand-coloured, cut stock blue from the stock bottom (dark) to its top (light), no stock dark grey. The picture is drawn whether or not the program passes, so a gouge can be seen; `pass` and the report say whether it did. No G-code is written. The bytes depend only on the inputs.",
+      "examples": [
+        {
+          "expect": {
+            "error": "io"
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "block",
+                  "source": {
+                    "format": "stl",
+                    "path": "part.stl",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "facing": {}
+                      },
+                      "tool": "flat6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            },
+            "output": "out.png"
+          },
+          "title": "A job whose part file is missing"
+        },
+        {
+          "expect": {
+            "error": "invalid_params"
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "block",
+                  "source": {
+                    "format": "stl",
+                    "path": "part.stl",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "facing": {}
+                      },
+                      "tool": "flat6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            },
+            "size": 0
+          },
+          "title": "An image size out of range"
+        }
+      ],
+      "read_only": false,
+      "summary": "Render the oracle's final stock model of a setup as a hillshade PNG."
+    },
+    "id": "sim.render_png",
+    "output_schema": {
+      "$defs": {
+        "Diagnostic": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Location"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            }
+          },
+          "required": [
+            "severity",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "Location": {
+          "description": "Where a diagnostic points.",
+          "oneOf": [
+            {
+              "description": "A JSON pointer into the command's params.",
+              "properties": {
+                "kind": {
+                  "const": "param",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A place in a file: a JSON pointer, or a line and column.",
+              "properties": {
+                "column": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "file",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An operation by id.",
+              "properties": {
+                "kind": {
+                  "const": "op",
+                  "type": "string"
+                },
+                "op_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "op_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A point in the workpiece frame (mm).",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "point",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A line of a G-code program (1-based).",
+              "properties": {
+                "kind": {
+                  "const": "gcode_line",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "line"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "RenderResult": {
+          "properties": {
+            "cell_mm": {
+              "description": "Heightmap cell size, mm, and cells per pixel along each side.",
+              "format": "double",
+              "type": "number"
+            },
+            "cells_per_pixel": {
+              "format": "double",
+              "type": "number"
+            },
+            "height": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "pass": {
+              "description": "Whether the oracle passed the program (the picture is drawn either way).",
+              "type": "boolean"
+            },
+            "path": {
+              "description": "Where the PNG was written, when `output` was given.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "png_base64": {
+              "description": "The PNG in base64, when nothing was written.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "report": {
+              "description": "The oracle's report (oracle.md §2)."
+            },
+            "sha256": {
+              "type": "string"
+            },
+            "width": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "width",
+            "height",
+            "cell_mm",
+            "cells_per_pixel",
+            "pass",
+            "sha256",
+            "report"
+          ],
+          "type": "object"
+        },
+        "Severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A command's result: the value plus every warning (warnings never vanish).",
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "type": "array"
+        },
+        "value": {
+          "$ref": "#/$defs/RenderResult"
+        }
+      },
+      "required": [
+        "value",
+        "diagnostics"
+      ],
+      "title": "Output",
+      "type": "object"
+    },
+    "params_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "gcode": {
+          "default": [],
+          "description": "G-code files to simulate instead of the setup's own program, in order (as for\n`gcode.verify`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "job": {
+          "default": null,
+          "description": "The job itself. Give this or `path`."
+        },
+        "output": {
+          "default": null,
+          "description": "Where to write the PNG. Without it the PNG comes back as `png_base64`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "default": null,
+          "description": "Path of the job file. Give this or `job`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "setup": {
+          "default": null,
+          "description": "The setup id. Default: the job's only setup.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size": {
+          "default": null,
+          "description": "Length of the longer image side in pixels, 1 to 4096 (default 1024). The image is never\nlarger than the heightmap (one pixel per cell at most).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tools": {
+          "default": [],
+          "description": "The T number loaded for each G-code file, in the same order (as for `gcode.verify`).",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "title": "RenderParams",
+      "type": "object"
+    }
+  },
+  {
+    "docs": {
       "body": "Imports the parts (a part whose sha256 differs from the job is an error), plans each enabled operation, links it with the strict rapid policy and checks the result with `ir::validate`. The program stays in the session; writing G-code needs the post and the verifier, which `job.run` adds.",
       "examples": [
         {

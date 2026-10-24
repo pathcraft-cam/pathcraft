@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (M0.1–M0.5, M0.8 and M0.12 landed; D25, D26 answered)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-24 · **Change:** minor (M0.9 done: render, crash reports)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -221,12 +221,12 @@ Items that belong to no work package yet. Remove an item when a package takes it
   `structuredContent`), once a client needs it; today results are JSON text (architecture §9).
 - PR template: the clean-room statement from CONTRIBUTING.md as a checkbox.
 - G-code reader: G53 moves need `Machine::wcs_origin`, and G28/G30 motion is rejected
-  (`E-REFPOS`). If D26 settles on `G53 G0 Z<safe>` for the final retract, the oracle must be
-  given the WCS origin, or the reader must learn a "machine-frame Z" event (owner review of
-  `crates/gcode`).
-- GRBL 1.1 reader facts to verify against GR-CMD before the oracle relies on them: M6 (rejected
-  for now), M1 (accepted), the arc radius tolerance (NIST 0.002 mm assumed), and the
-  70-character `W-LONGLINE` limit [J].
+  (`E-REFPOS`). PathCraft emits neither (D26: the final retract is `G0 Z<safe_z>` in the WCS),
+  so this only affects verifying hand-edited or foreign files.
+- GRBL 1.1 reader facts: GR-CMD lists M1 in the program-mode group and has no M6, matching the
+  reader (M1 accepted, M6 rejected). GR-CMD documents neither the arc radius tolerance (NIST
+  0.002 mm assumed) nor a line limit (70 characters, `W-LONGLINE`, is judgment [J]); find a
+  documented source or confirm on hardware before M5.
 - Arm runners (`ubuntu-24.04-arm`, `windows-11-arm`) in the main and nightly CI matrix may not be
   available to a private repository on the free plan; check the first run on `main` and adjust
   the matrix or the Tier 1/Tier 2 promise (owner decision).
@@ -239,17 +239,8 @@ Items that belong to no work package yet. Remove an item when a package takes it
   decision before M5.
 - Pull fuzzing forward: "every command survives empty or garbage params" in M0, gcode parser
   fuzzing in M0 or M1 (the 24 h run stays in M5).
-- Real CAD corpus parts (M1 on): keep them in a separate corpus repository, fetched at pinned
-  commits and sha256-verified, never committed here. The simple parts are generated in code
-  (`crates/engine/src/corpus_tests.rs`, written by `cargo xtask golden --bless`).
-- Corpus runtime floors: oracle.md §5 lists "max runtime ×" among the floors, but a runtime
-  ratio needs a reference (a baseline machine or a reference run); `verify-corpus` records the
-  runtimes in `target/corpus/report.json` without a floor until that is decided.
-- The `golden-wasip1` CI job (`cargo xtask golden --wasi`) and the macOS and arm64 golden runs
-  have run locally (Linux x86_64 and wasm32-wasip1 under wasmtime 49) but not yet on GitHub;
-  check the first run on `main`.
-- The corpus mutation test's dense reference measures gouge depth against a box part; parts
-  that are not boxes (M1) need a sampled point-in-solid reference, as oracle.md §4 describes.
+- Generate simple corpus parts in code (`xtask gen-corpus`); keep real CAD files in a separate
+  corpus repository, fetched at pinned commits and sha256-verified, never committed here.
 - Verify the citations marked "Not verified" in `local/research/` before an
   algorithm relies on them, and the controller facts in the dialect open items (FluidNC, GRBL M6,
   multi-axis support).

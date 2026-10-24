@@ -3,6 +3,7 @@
 pub mod job;
 pub mod meta;
 pub mod part;
+pub mod render;
 pub mod run;
 pub mod toolpath;
 
@@ -17,4 +18,5 @@ pub fn register(r: &mut Registry) {
     r.add::<toolpath::Generate>();
     r.add::<run::Run>();
     r.add::<run::Verify>();
+    r.add::<render::RenderPng>();
 }

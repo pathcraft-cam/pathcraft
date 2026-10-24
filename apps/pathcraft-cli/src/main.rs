@@ -40,12 +40,17 @@ commands (each is one registry command):
                                         program (one file per tool: out.T1.nc, ...)
   verify <file.nc>... --job <job.json> [--setup <id>] [--tool <n>]...
                                         gcode.verify (exit code 1 when it does not pass)
+  render <job.json> -o <out.png> [--setup <id>] [--gcode <file.nc>]... [--tool <n>]...
+         [--size <px>]                  sim.render_png: hillshade of the oracle's final stock
+                                        (of the setup's program, or of the --gcode files)
   call <id> [<params-json> | @<file>]   any registry command by id
   mcp [--root <dir>]...                 MCP server on stdin/stdout (every command is a tool)
 
 The machine library is read from --machines, else $PATHCRAFT_MACHINES, else ./machines.
 mcp reads and writes files only inside the --root directories; without one, file commands are
-refused. Output is JSON on stdout. Exit codes: 0 success, 1 the command failed or a verification did not
+refused. An internal error is reported as internal_panic and writes a crash report (no part
+data, paths reduced to file names) to $PATHCRAFT_CRASH_DIR, else pathcraft-crash in the
+temporary directory. Output is JSON on stdout. Exit codes: 0 success, 1 the command failed or a verification did not
 pass, 2 bad usage.";
 
 /// Every friendly subcommand and the registry id it calls (a test checks they all exist).
@@ -57,6 +62,7 @@ pub const SUBCOMMANDS: &[(&str, &str)] = &[
     ("generate", "toolpath.generate"),
     ("run", "job.run"),
     ("verify", "gcode.verify"),
+    ("render", "sim.render_png"),
 ];
 
 #[derive(Debug, PartialEq)]
@@ -110,6 +116,16 @@ fn parse(
                 .map_err(|_| format!("--tool {t}: not a tool number"))?,
         );
     }
+    let mut gcode = Vec::new();
+    while let Some(g) = take_value(&mut args, "--gcode")? {
+        gcode.push(g);
+    }
+    let size = take_value(&mut args, "--size")?
+        .map(|v| {
+            v.parse::<u32>()
+                .map_err(|_| format!("--size {v}: not a pixel count"))
+        })
+        .transpose()?;
     if let Some(unknown) = args.iter().find(|a| a.starts_with("--")) {
         return Err(format!("unknown option {unknown}"));
     }
@@ -171,6 +187,23 @@ fn parse(
             }
             ("gcode.verify".to_owned(), p)
         }
+        "render" => {
+            let out = output.clone().ok_or("render needs -o <out.png>")?;
+            let mut p = json!({ "path": one("a job file")?, "output": out });
+            if let Some(s) = setup.clone() {
+                p["setup"] = json!(s);
+            }
+            if !gcode.is_empty() {
+                p["gcode"] = json!(gcode);
+            }
+            if !tools.is_empty() {
+                p["tools"] = json!(tools);
+            }
+            if let Some(n) = size {
+                p["size"] = json!(n);
+            }
+            ("sim.render_png".to_owned(), p)
+        }
         "call" => {
             let (id, raw) = match rest.as_slice() {
                 [id] => (id.clone(), "{}".to_owned()),
@@ -194,11 +227,13 @@ fn parse(
             });
         }
     };
-    let setup_ok = matches!(sub.as_str(), "generate" | "run" | "verify");
+    let setup_ok = matches!(sub.as_str(), "generate" | "run" | "verify" | "render");
     if (setup.is_some() && !setup_ok)
         || (inch && sub != "import")
-        || (output.is_some() && sub != "run")
-        || ((job.is_some() || !tools.is_empty()) && sub != "verify")
+        || (output.is_some() && !matches!(sub.as_str(), "run" | "render"))
+        || (job.is_some() && sub != "verify")
+        || (!tools.is_empty() && !matches!(sub.as_str(), "verify" | "render"))
+        || ((!gcode.is_empty() || size.is_some()) && sub != "render")
     {
         return Err(format!("an option does not apply to {sub}"));
     }
@@ -344,6 +379,8 @@ fn load_machines(dir: &str) -> (BTreeMap<String, Machine>, Vec<String>) {
 }
 
 fn main() -> ExitCode {
+    // The last-resort guard's crash reports (architecture §13), for one-shot commands and mcp.
+    pathcraft_mcp::crash::install(pathcraft_mcp::crash::default_dir());
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "-h" || a == "--help") || args.is_empty() {
         println!("{USAGE}");
@@ -499,6 +536,20 @@ mod tests {
             (Some("m"), "toolpath.generate")
         );
         assert_eq!(c.params, json!({ "path": "j.json", "setup": "top" }));
+        let c = p(&[
+            "render", "j.json", "-o", "s.png", "--gcode", "a.nc", "--gcode", "b.nc", "--tool", "1",
+            "--tool", "2", "--size", "512",
+        ])
+        .unwrap();
+        assert_eq!(c.id, "sim.render_png");
+        assert_eq!(
+            c.params,
+            json!({ "path": "j.json", "output": "s.png", "gcode": ["a.nc", "b.nc"], "tools": [1, 2], "size": 512 })
+        );
+        assert_eq!(
+            p(&["render", "j.json", "-o", "s.png"]).unwrap().params,
+            json!({ "path": "j.json", "output": "s.png" })
+        );
         let c = p(&["call", "command.describe", "@params.json"]).unwrap();
         assert_eq!(c.params, json!({ "id": "job.validate" }));
         assert_eq!(
@@ -527,6 +578,10 @@ mod tests {
             &["--machines"],
             &["--colour", "list"],
             &["list", "extra"],
+            &["render", "j.json"],
+            &["render", "j.json", "-o", "s.png", "--size", "big"],
+            &["run", "j.json", "--gcode", "a.nc"],
+            &["verify", "a.nc", "--job", "j", "--size", "9"],
         ] {
             assert!(p(args).is_err(), "{args:?}");
         }
@@ -554,11 +609,102 @@ mod tests {
                 panic!("boom")
             }
         }
+        pathcraft_mcp::crash::install(crash_dir());
         let mut r = Registry::new();
         r.add::<Boom>();
         let mut ctx = Ctx::new(Box::new(host::FsHost), BTreeMap::new());
         let e = invoke_guarded(&r, &mut ctx, "test.boom", json!({})).unwrap_err();
         assert_eq!(e.code, "internal_panic");
         assert!(e.message.contains("boom"));
+        assert!(
+            e.message.contains("crash report was written"),
+            "{}",
+            e.message
+        );
+    }
+
+    /// One crash directory for this test process (the hook is installed once per process).
+    fn crash_dir() -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("pathcraft-cli-crash-{}", std::process::id()))
+    }
+
+    /// The real host, except that writing panics: an injected panic at the last step of
+    /// `job.run`, after verification.
+    struct PanicOnWrite;
+    impl pathcraft_engine::Host for PanicOnWrite {
+        fn read(&self, path: &str) -> Result<Vec<u8>, String> {
+            pathcraft_engine::Host::read(&host::FsHost, path)
+        }
+        fn write(&mut self, path: &str, _: &[u8]) -> Result<(), String> {
+            panic!("injected panic writing {path}")
+        }
+    }
+
+    #[test]
+    fn a_panic_in_job_run_writes_no_gcode_and_a_crash_report() {
+        use pathcraft_geom::Vec3;
+        pathcraft_mcp::crash::install(crash_dir());
+        let dir = std::env::temp_dir().join(format!("pathcraft-cli-panic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (lo, hi) = (Vec3::ZERO, Vec3::new(100.0, 60.0, 20.0));
+        let c = |i: usize| {
+            Vec3::new(
+                if i & 1 == 0 { lo.x } else { hi.x },
+                if i & 2 == 0 { lo.y } else { hi.y },
+                if i & 4 == 0 { lo.z } else { hi.z },
+            )
+        };
+        let tris = vec![
+            [0, 2, 3],
+            [0, 3, 1],
+            [4, 5, 7],
+            [4, 7, 6],
+            [0, 1, 5],
+            [0, 5, 4],
+            [2, 6, 7],
+            [2, 7, 3],
+            [0, 4, 6],
+            [0, 6, 2],
+            [1, 3, 7],
+            [1, 7, 5],
+        ];
+        let mesh = pathcraft_mesh::Mesh::new((0..8).map(c).collect(), tris).unwrap();
+        let stl = pathcraft_mesh::stl::write_binary(&mesh);
+        let job = pathcraft_engine::commands::job::example_job_with(|v| {
+            v["parts"][0]["source"]["sha256"] = json!(pathcraft_engine::sha256::hex(&stl))
+        });
+        std::fs::write(dir.join("part.stl"), &stl).unwrap();
+        std::fs::write(dir.join("job.json"), serde_json::to_vec(&job).unwrap()).unwrap();
+        let m = Machine::from_json(include_str!("../../../machines/generic-grbl-300x300.json"))
+            .unwrap();
+        let mut ctx = Ctx::new(Box::new(PanicOnWrite), BTreeMap::from([(m.id.clone(), m)]));
+        let out = dir.join("out.nc");
+        let e = invoke_guarded(
+            &Registry::new(),
+            &mut ctx,
+            "job.run",
+            json!({ "path": dir.join("job.json"), "output": out }),
+        )
+        .unwrap_err();
+        assert_eq!(e.code, "internal_panic", "{e:?}");
+        assert!(!out.exists(), "no G-code after a caught panic");
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            2,
+            "only the inputs"
+        );
+        // The report names the command and the error, with paths reduced to file names.
+        let report = std::fs::read_dir(crash_dir())
+            .unwrap()
+            .map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap())
+            .find(|t| t.contains("command: job.run"))
+            .unwrap();
+        assert!(
+            report.contains("error: injected panic writing out.nc"),
+            "{report}"
+        );
+        assert!(!report.contains(dir.to_str().unwrap()));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

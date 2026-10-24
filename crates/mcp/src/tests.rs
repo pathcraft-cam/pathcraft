@@ -389,3 +389,89 @@ fn no_root_refuses_every_read_and_write() {
     assert!(!d.join("g.txt").exists());
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+#[test]
+fn a_caught_panic_writes_a_local_crash_report() {
+    let dir = tempdir("crash");
+    crash::install(dir.clone());
+    let mut r = Registry::new();
+    r.add::<Boom>();
+    let mut ctx = Ctx::new(
+        Box::new(RootedHost::new::<PathBuf>(&[]).unwrap()),
+        BTreeMap::new(),
+    );
+    let e = invoke_guarded(
+        &r,
+        &mut ctx,
+        "test.boom",
+        json!({ "path": "/home/me/part.stl" }),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, INTERNAL_PANIC);
+    assert!(
+        e.message.contains("crash report was written"),
+        "{}",
+        e.message
+    );
+    // Other tests of this process may panic into the same directory; find this one's report.
+    let reports = || -> Vec<String> {
+        std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap())
+            .collect()
+    };
+    let text = reports()
+        .into_iter()
+        .find(|t| t.contains("command: test.boom"))
+        .unwrap();
+    assert!(text.starts_with("PathCraft crash report\n"));
+    assert!(text.contains("error: boom"));
+    assert!(text.contains("location: tests.rs:"), "{text}");
+    assert!(text.contains("backtrace:"));
+    // Params (and with them part paths or data) never reach the report.
+    assert!(!text.contains("part.stl"));
+    // A command that succeeds writes no report.
+    assert!(invoke_guarded(&r, &mut ctx, "command.list", json!({})).is_ok());
+    assert!(
+        reports()
+            .iter()
+            .all(|t| !t.contains("command: command.list"))
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+struct Picture;
+impl Command for Picture {
+    const ID: &'static str = "test.picture";
+    type Params = serde_json::Map<String, Value>;
+    type Output = Value;
+    fn docs() -> CommandDocs {
+        CommandDocs {
+            summary: "Returns a PNG.".into(),
+            body: String::new(),
+            read_only: true,
+            examples: vec![],
+        }
+    }
+    fn run(_: &mut Ctx, _: Self::Params) -> Result<pathcraft_engine::Output<Value>, CommandError> {
+        Ok(pathcraft_engine::Output::new(
+            json!({ "width": 1, "png_base64": "iVBORw0KGgo=" }),
+        ))
+    }
+}
+
+#[test]
+fn png_results_are_image_content() {
+    let mut r = Registry::new();
+    r.add::<Picture>();
+    let mut s = server_with(r, &[]);
+    let res = req(&mut s, 3, "tools/call", json!({ "name": "test_picture" }));
+    let content = res["result"]["content"].as_array().unwrap();
+    assert_eq!(content.len(), 2);
+    let text: Value = serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(text["value"], json!({ "width": 1 }));
+    assert_eq!(
+        content[1],
+        json!({ "type": "image", "data": "iVBORw0KGgo=", "mimeType": "image/png" })
+    );
+}

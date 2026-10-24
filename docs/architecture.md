@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (M0.5: GRBL post as built; D25, D26)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-24 · **Change:** minor (M0.9: sim.render_png and CLI render, MCP image content, crash reports of the panic guard)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -118,8 +118,8 @@ crates/{geom,mesh,tool,kin,job,ir,import,strategy,linking,post,gcode,engine,mcp,
 apps/pathcraft/         # desktop app (L7)
 apps/pathcraft-cli/     # CLI, including `pathcraft-cli mcp` (L7)
 oracle/                 # pathcraft-oracle crate + tolerances.json   [ORACLE]
-corpus/<part>/          # part.stl, job.json, expect.json, README.md (floors only rise)
-tests/golden/<case>/    # expected.nc (or expected.T<n>.nc), expected.verify.json
+corpus/<part>/          # reference parts + expect.json              (floors only rise)
+tests/golden/<case>/    # job.json, expected.nc, expected.verify.json
 machines/               # machine definition data (*.json)
 xtask/
 docs/                   # architecture, roadmap detail (one-page summary: ROADMAP.md)
@@ -677,9 +677,8 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   **`toolpath.generate`**, `job.new`, `job.open`, `job.save`, `op.add`, `op.update`, `op.remove`,
   `tool.add`, `setup.set_stock`, `post.export`, `machine.list`, `post.list`. Built so far:
   `command.list`, `command.describe`, `job.validate`, `part.import`, `toolpath.generate` (parts
-  imported with their sha256 checked, strategy, linking, `ir::validate`), `job.run` and
-  `gcode.verify`. `sim.render_png` joins with the renderer (M0.9); no command is registered
-  before it works.
+  imported with their sha256 checked, strategy, linking, `ir::validate`), `job.run`,
+  `gcode.verify` and `sim.render_png`.
 * **The pipeline** (`job.run`): generate, post for the machine's controller dialect, then the
   oracle on the posted text, every file of a split job as one sequence on one stock. The engine
   builds the oracle's plain inputs: the part moved into the WCS, the stock box, the reader
@@ -690,12 +689,22 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   `output` the text comes back in the result. In M0 the oracle judges one part per setup.
 * `gcode.verify` builds the same inputs for files given by path; a failed verification is a
   result (`pass: false`), not a command error.
+* `sim.render_png` runs the same pipeline (or, with `gcode`, reads files as `gcode.verify`
+  does) and draws the oracle's final heightmap (`verify_sequence_with_stock`, read only; the
+  engine simulates nothing itself) as a hillshade seen from above: +Y up, Horn's 3 × 3 slope,
+  Lambertian light from the north-west at 45°, uncut stock sand-coloured, cut stock blue from
+  the stock bottom to its top, no stock dark grey. The longer side has `size` pixels (default
+  1024, at most 4096) and never more pixels than heightmap cells. It draws failing programs too,
+  so a gouge can be seen, and reports `pass` and the oracle's report. It writes no G-code. The
+  PNG (RGB 8-bit, fixed filter and compression, no ancillary chunks) depends only on the
+  inputs; without `output` it comes back as `png_base64`.
 * Part hashes use an in-crate SHA-256 (FIPS 180-4), so hashing adds no dependency.
 * **CLI** (`pathcraft-cli`): each subcommand is one registry id: `list`, `describe <id>`,
   `validate <job>`, `import <stl> [--inch]`, `generate <job> [--setup <id>]`, and
   `run <job> [--setup <id>] [-o <out.nc>]`, `verify <file.nc>... --job <job> [--setup <id>]
-  [--tool <n>]...`, `call <id> [<json> | @<file>]` for any id, and `mcp [--root <dir>]...` for
-  the MCP server; `render` joins with its command. Output is JSON on stdout (`{"ok": true,
+  [--tool <n>]...`, `render <job> -o <out.png> [--setup <id>] [--gcode <file.nc>]...
+  [--tool <n>]... [--size <px>]`, `call <id> [<json> | @<file>]` for any id, and
+  `mcp [--root <dir>]...` for the MCP server. Output is JSON on stdout (`{"ok": true,
   "value", "diagnostics"}` or `{"ok": false, "error"}`); exit codes 0 success, 1 the command
   failed or a verification did not pass, 2 bad usage. The machine
   library is `--machines <dir>`, else `$PATHCRAFT_MACHINES`, else `./machines`; a machine file
@@ -706,7 +715,8 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
 * MCP (`pathcraft-mcp`, run as `pathcraft-cli [--machines <dir>] mcp [--root <dir>]...`): each
   command becomes one MCP tool (`.` → `_`, so `job.validate` is `job_validate`), with the params
   schema as `inputSchema` and the docs (summary, then body) as `description`. PNG outputs are
-  returned as MCP image content (with `sim.render_png`). Every registry command is exposed;
+  returned as MCP image content: a result's `png_base64` field leaves the text block and
+  becomes an `image` block (`image/png`). Every registry command is exposed;
   `Server::new` refuses to start if two ids map to the same tool name.
   * **Transport: stdio only**, started by the agent host as a local subprocess: one JSON-RPC
     2.0 message per line on stdin and stdout, nothing else on stdout (warnings go to stderr).
@@ -789,25 +799,9 @@ it: the oracle verifies every program on the platform that produced it.
 | IDs | Op ids and region ids are deterministic (sequential, or derived from the input). No UUIDv4. |
 | Inputs | Part files are hashed. Import is deterministic (stable triangle order). |
 
-Golden tests (`tests/golden/<case>/`) store the posted G-code (`expected.nc`, or
-`expected.T<n>.nc` per tool for a split job) and the oracle report without `runtime_ms`
-(`expected.verify.json`). A case named like a corpus part runs that part's `job.json` through
-`job.run`; other cases (post-only, later) add their own `job.json`. The comparison is an engine
-test (`crates/engine/src/corpus_tests.rs`), so `cargo test` runs it too. `cargo xtask golden`
-runs it with `RAYON_NUM_THREADS=1` and `=8`, `cargo xtask golden --bless` rewrites the goldens
-(and the corpus parts, which are generated by code), and the diff is reviewed in the PR.
-`.gitattributes` keeps both byte-exact on checkout. CI runs goldens on every Tier 1 platform
-(`cargo xtask ci`) plus `wasm32-wasip1` (`cargo xtask golden --wasi`, via wasmtime).
-
-The corpus ([oracle.md](oracle.md) §5): each `corpus/<part>/expect.json` names its job and
-holds floors, `min_<metric>` or `max_<metric>` for the metrics `coverage_pct`, `gouge_mm`,
-`leftover_mm` (the report's `max_gouge_mm` and `max_leftover_mm`) and `warnings` (count of
-`warn` findings). `cargo xtask verify-corpus` runs every job through `pathcraft-cli run` and
-fails on a failed run, a `block` finding or error diagnostic, a metric that misses its floor, or
-a floor weaker than (or removed compared with) the same file on `main` or `HEAD`; it writes
-`target/corpus/report.json` with the metrics and runtimes. `cargo xtask floors` shows floors
-next to the measured values, `--check` runs the lowering check alone, and `--raise` writes the
-measured values that are stricter; nothing writes a weaker floor.
+Golden tests (`tests/golden/<case>/`) store `job.json`, `expected.nc`, `expected.verify.json`.
+`cargo xtask golden --bless` rewrites them, and the diff is reviewed in the PR. CI runs goldens on
+every Tier 1 platform plus `wasm32-wasip1` (via wasmtime).
 
 ---
 
@@ -890,4 +884,8 @@ with a location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 
   feature, so a slip fails CI. An update check would be a separate, opt-in owner decision.
 * **Crash reports** are written locally only: error, stack trace, PathCraft version and platform.
   They contain no part data or file contents, and paths are reduced to file names. The user
-  decides whether to attach one to an issue.
+  decides whether to attach one to an issue. The CLI (and with it the MCP server) installs a
+  panic hook that records the panic on its thread; the guard (`pathcraft_mcp::invoke_guarded`)
+  writes one report per caught panic to `$PATHCRAFT_CRASH_DIR`, else `pathcraft-crash` in the
+  temporary directory, as `crash-<pid>-<n>.txt`, and the `internal_panic` message names it.
+  Command params never reach the report.

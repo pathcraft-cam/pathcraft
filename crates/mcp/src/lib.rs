@@ -21,6 +21,7 @@
 // The engine's CommandError carries every diagnostic; errors are the cold path.
 #![allow(clippy::result_large_err)]
 
+pub mod crash;
 pub mod host;
 
 use pathcraft_engine::CommandError;
@@ -40,6 +41,10 @@ use std::io::Write;
 /// The error code of a panic caught by the last-resort guard (AGENTS.md rule 3).
 pub const INTERNAL_PANIC: &str = "internal_panic";
 
+/// The result field that holds a PNG in base64 (`sim.render_png`); the server sends it as MCP
+/// image content.
+pub const PNG_FIELD: &str = "png_base64";
+
 /// Protocol revisions the server speaks, newest first; the first is offered to clients that ask
 /// for another one.
 pub const PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -57,23 +62,36 @@ pub mod rpc {
 }
 
 /// The last-resort guard (AGENTS.md rule 3) shared by the CLI and the MCP server: an escaped
-/// panic becomes `internal_panic`. Hosts write files only as a command's last step, so a panic
-/// leaves no partial output (§13).
+/// panic becomes `internal_panic`, and, once [`crash::install`] has run, a local crash report
+/// (§13). Hosts write files only as a command's last step, so a panic leaves no partial output,
+/// and the failed command writes nothing more.
 pub fn invoke_guarded(
     registry: &Registry,
     ctx: &mut Ctx,
     id: &str,
     params: Value,
 ) -> Result<Value, CommandError> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| registry.invoke(ctx, id, params))).unwrap_or_else(|payload| {
-        let what = payload
-            .downcast_ref::<&str>()
-            .map(|s| (*s).to_owned())
-            .or_else(|| payload.downcast_ref::<String>().cloned())
-            .unwrap_or_else(|| "unknown panic".to_owned());
+    // Drop whatever an earlier, already handled panic left on this thread.
+    let _ = crash::take();
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        registry.invoke(ctx, id, params)
+    }))
+    .unwrap_or_else(|payload| {
+        let info = crash::take().unwrap_or_else(|| crash::PanicInfo {
+            message: crash::payload_text(payload.as_ref()),
+            ..Default::default()
+        });
+        let report = match crash::write_report(id, &info) {
+            Some(path) => format!(" A crash report was written to {}.", path.display()),
+            None => String::new(),
+        };
         Err(CommandError::new(
             INTERNAL_PANIC,
-            format!("PathCraft hit an internal error in {id} and stopped without writing output: {what}. Please report it."),
+            format!(
+                "PathCraft hit an internal error in {id} and stopped without writing output: \
+                     {}. Please report it.{report}",
+                crash::sanitize(&info.message)
+            ),
         ))
     })
 }
@@ -286,8 +304,16 @@ impl Server {
             )
         })?;
         let args = p.get("arguments").cloned().unwrap_or(Value::Null);
+        let mut image = None;
         let (text, is_error) = match invoke_guarded(&self.registry, &mut self.ctx, id, args) {
-            Ok(v) => (serde_json::to_string(&v), false),
+            Ok(mut v) => {
+                // A PNG result goes out as image content, not as base64 inside the text.
+                image = v
+                    .get_mut("value")
+                    .and_then(Value::as_object_mut)
+                    .and_then(|o| o.remove(PNG_FIELD));
+                (serde_json::to_string(&v), false)
+            }
             Err(mut e) => {
                 if e.code == INTERNAL_PANIC {
                     // The session may be half-updated; start over from the files (§13).
@@ -308,7 +334,11 @@ impl Server {
                 format!("cannot encode the result: {e}"),
             )
         })?;
-        Ok(json!({ "content": [{ "type": "text", "text": text }], "isError": is_error }))
+        let mut content = vec![json!({ "type": "text", "text": text })];
+        if let Some(data) = image {
+            content.push(json!({ "type": "image", "data": data, "mimeType": "image/png" }));
+        }
+        Ok(json!({ "content": content, "isError": is_error }))
     }
 }
 

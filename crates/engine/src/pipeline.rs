@@ -504,3 +504,117 @@ pub(crate) fn report_diagnostics(
 pub(crate) fn report_value(report: &pathcraft_oracle::Report) -> serde_json::Value {
     serde_json::from_str(&report.to_json()).unwrap_or(serde_json::Value::Null)
 }
+
+/// A setup generated, posted and judged by the oracle; nothing is written yet.
+pub(crate) struct Checked {
+    pub generated: Generated,
+    pub dialect: String,
+    /// The file names the report uses (`T1`, `T2`, …), one per posted file.
+    pub names: Vec<String>,
+    /// The posted programs by T number.
+    pub files: Vec<(u32, String)>,
+    pub input: pathcraft_oracle::VerifyInput,
+    pub report: pathcraft_oracle::Report,
+    /// The oracle's final stock model; `None` when it could not model the stock.
+    pub stock: Option<pathcraft_oracle::heightmap::Heightmap>,
+}
+
+/// Generate, post and verify one setup (`job.run`, `sim.render_png`).
+pub(crate) fn check_setup(
+    ctx: &Ctx,
+    loaded: &Loaded,
+    setup: Option<&str>,
+) -> Result<Checked, CommandError> {
+    let g = generate(ctx, loaded, setup)?;
+    let machine = machine(ctx, loaded)?;
+    let (posted, dialect) = post(loaded, machine, &g)?;
+    let input = verify_input(
+        loaded,
+        machine,
+        g.setup_index,
+        &g.context,
+        &g.parts,
+        g.start,
+    )?;
+    let names: Vec<String> = posted.iter().map(|f| format!("T{}", f.tool)).collect();
+    let program_files: Vec<pathcraft_oracle::ProgramFile> = posted
+        .iter()
+        .zip(&names)
+        .map(|(f, n)| pathcraft_oracle::ProgramFile {
+            name: n.clone(),
+            text: f.text.clone().into_bytes(),
+            tool: Some(f.tool),
+        })
+        .collect();
+    let (report, stock) = pathcraft_oracle::verify_sequence_with_stock(&program_files, &input);
+    Ok(Checked {
+        generated: g,
+        dialect: dialect.id.to_owned(),
+        names,
+        files: posted.into_iter().map(|f| (f.tool, f.text)).collect(),
+        input,
+        report,
+        stock,
+    })
+}
+
+/// G-code files judged by the oracle against a setup (`gcode.verify`, `sim.render_png`).
+pub(crate) struct CheckedFiles {
+    pub input: pathcraft_oracle::VerifyInput,
+    pub report: pathcraft_oracle::Report,
+    pub stock: Option<pathcraft_oracle::heightmap::Heightmap>,
+    /// Import diagnostics of the parts, then the report as diagnostics.
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// Verifies the files at `gcode` (in order, one sequence) against a setup; `tools` gives the T
+/// number loaded for each file, or is empty.
+pub(crate) fn check_files(
+    ctx: &Ctx,
+    loaded: &Loaded,
+    setup: Option<&str>,
+    gcode: &[String],
+    tools: &[u32],
+) -> Result<CheckedFiles, CommandError> {
+    if gcode.is_empty() {
+        return Err(
+            CommandError::new(code::INVALID_PARAMS, "give at least one G-code file").at(
+                Location::Param {
+                    pointer: "/gcode".into(),
+                },
+            ),
+        );
+    }
+    if !tools.is_empty() && tools.len() != gcode.len() {
+        return Err(
+            CommandError::new(code::INVALID_PARAMS, "give one tool per file, or none").at(
+                Location::Param {
+                    pointer: "/tools".into(),
+                },
+            ),
+        );
+    }
+    let mut diagnostics: Vec<Diagnostic> = Vec::new();
+    let setup = setup_index(loaded, setup)?;
+    let parts = load_parts(ctx, loaded, &mut diagnostics)?;
+    let context = setup_context(loaded, setup, &parts)?;
+    let machine = machine(ctx, loaded)?;
+    let start = Pose::new(Vec3::new(0.0, 0.0, context.safe_z), UnitVec3::Z);
+    let input = verify_input(loaded, machine, setup, &context, &parts, start)?;
+    let mut files = Vec::new();
+    for (i, path) in gcode.iter().enumerate() {
+        files.push(pathcraft_oracle::ProgramFile {
+            name: path.clone(),
+            text: ctx.read(path)?,
+            tool: tools.get(i).copied(),
+        });
+    }
+    let (report, stock) = pathcraft_oracle::verify_sequence_with_stock(&files, &input);
+    diagnostics.extend(report_diagnostics(&report, gcode));
+    Ok(CheckedFiles {
+        input,
+        report,
+        stock,
+        diagnostics,
+    })
+}

@@ -5,7 +5,6 @@ use crate::Command;
 use crate::CommandDocs;
 use crate::CommandError;
 use crate::Ctx;
-use crate::Diagnostic;
 use crate::Example;
 use crate::Expect;
 use crate::Location;
@@ -194,33 +193,12 @@ impl Command for Run {
                 job: p.job,
             },
         )?;
-        let g = pipeline::generate(ctx, &loaded, p.setup.as_deref())?;
-        let machine = pipeline::machine(ctx, &loaded)?;
-        let (posted, dialect) = pipeline::post(&loaded, machine, &g)?;
-        let input = pipeline::verify_input(
-            &loaded,
-            machine,
-            g.setup_index,
-            &g.context,
-            &g.parts,
-            g.start,
-        )?;
-        let names: Vec<String> = posted.iter().map(|f| format!("T{}", f.tool)).collect();
-        let program_files: Vec<pathcraft_oracle::ProgramFile> = posted
-            .iter()
-            .zip(&names)
-            .map(|(f, n)| pathcraft_oracle::ProgramFile {
-                name: n.clone(),
-                text: f.text.clone().into_bytes(),
-                tool: Some(f.tool),
-            })
-            .collect();
-        let report = pathcraft_oracle::verify_sequence(&program_files, &input);
-        let files: Vec<(u32, String)> = posted.iter().map(|f| (f.tool, f.text.clone())).collect();
-        let written = write_if_verified(ctx, &report, &names, &files, p.output.as_deref())?;
+        let c = pipeline::check_setup(ctx, &loaded, p.setup.as_deref())?;
+        let (g, report) = (c.generated, c.report);
+        let written = write_if_verified(ctx, &report, &c.names, &c.files, p.output.as_deref())?;
         let mut diagnostics = g.diagnostics;
         diagnostics.extend(
-            pipeline::report_diagnostics(&report, &names)
+            pipeline::report_diagnostics(&report, &c.names)
                 .into_iter()
                 .filter(|d| d.severity != crate::Severity::Error),
         );
@@ -228,7 +206,7 @@ impl Command for Run {
         Ok(Output {
             value: RunResult {
                 setup: g.setup_id,
-                dialect: dialect.id.to_owned(),
+                dialect: c.dialect,
                 files: written,
                 report: pipeline::report_value(&report),
             },
@@ -260,24 +238,6 @@ impl Command for Verify {
     }
 
     fn run(ctx: &mut Ctx, p: VerifyParams) -> Result<Output<VerifyResult>, CommandError> {
-        if p.gcode.is_empty() {
-            return Err(
-                CommandError::new(code::INVALID_PARAMS, "give at least one G-code file").at(
-                    Location::Param {
-                        pointer: "/gcode".into(),
-                    },
-                ),
-            );
-        }
-        if !p.tools.is_empty() && p.tools.len() != p.gcode.len() {
-            return Err(
-                CommandError::new(code::INVALID_PARAMS, "give one tool per file, or none").at(
-                    Location::Param {
-                        pointer: "/tools".into(),
-                    },
-                ),
-            );
-        }
         let loaded = load_job(
             ctx,
             &JobSource {
@@ -285,32 +245,13 @@ impl Command for Verify {
                 job: p.job,
             },
         )?;
-        let mut diagnostics: Vec<Diagnostic> = Vec::new();
-        let setup = pipeline::setup_index(&loaded, p.setup.as_deref())?;
-        let parts = pipeline::load_parts(ctx, &loaded, &mut diagnostics)?;
-        let context = pipeline::setup_context(&loaded, setup, &parts)?;
-        let machine = pipeline::machine(ctx, &loaded)?;
-        let start = pathcraft_geom::Pose::new(
-            pathcraft_geom::Vec3::new(0.0, 0.0, context.safe_z),
-            pathcraft_geom::UnitVec3::Z,
-        );
-        let input = pipeline::verify_input(&loaded, machine, setup, &context, &parts, start)?;
-        let mut files = Vec::new();
-        for (i, path) in p.gcode.iter().enumerate() {
-            files.push(pathcraft_oracle::ProgramFile {
-                name: path.clone(),
-                text: ctx.read(path)?,
-                tool: p.tools.get(i).copied(),
-            });
-        }
-        let report = pathcraft_oracle::verify_sequence(&files, &input);
-        diagnostics.extend(pipeline::report_diagnostics(&report, &p.gcode));
+        let c = pipeline::check_files(ctx, &loaded, p.setup.as_deref(), &p.gcode, &p.tools)?;
         Ok(Output {
             value: VerifyResult {
-                pass: report.pass,
-                report: pipeline::report_value(&report),
+                pass: c.report.pass,
+                report: pipeline::report_value(&c.report),
             },
-            diagnostics,
+            diagnostics: c.diagnostics,
         })
     }
 }

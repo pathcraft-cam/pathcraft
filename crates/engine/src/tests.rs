@@ -151,6 +151,7 @@ fn command_list_and_describe() {
             "job.run",
             "job.validate",
             "part.import",
+            "sim.render_png",
             "toolpath.generate"
         ]
     );
@@ -534,4 +535,155 @@ fn nothing_is_written_when_verification_fails() {
     assert!(!e.diagnostics.is_empty());
     assert!(host.0.borrow().get("out.nc").is_none());
     let _ = job;
+}
+
+fn decode_png(bytes: &[u8]) -> (u32, u32, Vec<u8>) {
+    let mut d = png::Decoder::new(std::io::Cursor::new(bytes.to_vec()))
+        .read_info()
+        .unwrap();
+    let mut buf = vec![0; d.output_buffer_size().unwrap()];
+    let info = d.next_frame(&mut buf).unwrap();
+    assert_eq!(info.color_type, png::ColorType::Rgb);
+    buf.truncate(info.buffer_size());
+    (info.width, info.height, buf)
+}
+
+fn pixel(rgb: &[u8], w: u32, x: u32, y: u32) -> [u8; 3] {
+    let k = ((y * w + x) * 3) as usize;
+    [rgb[k], rgb[k + 1], rgb[k + 2]]
+}
+
+#[test]
+fn sim_render_png_draws_the_oracle_stock_deterministically() {
+    let (mut ctx, host) = block_ctx(&[]);
+    let r = Registry::new();
+    let params = json!({ "path": "corpus/block/job.json", "output": "out.png", "size": 400 });
+    let v = r
+        .invoke(&mut ctx, "sim.render_png", params.clone())
+        .unwrap();
+    let value = &v["value"];
+    assert_eq!(value["pass"], json!(true));
+    assert_eq!(value["report"]["pass"], json!(true));
+    let bytes = host.0.borrow().get("out.png").cloned().unwrap();
+    assert_eq!(value["sha256"], json!(sha256::hex(&bytes)));
+    assert!(value.get("png_base64").is_none());
+    let (w, h, rgb) = decode_png(&bytes);
+    assert_eq!(
+        (json!(w), json!(h)),
+        (value["width"].clone(), value["height"].clone())
+    );
+    assert_eq!(w, 400, "the longer side gets `size` pixels");
+    assert!(h < w && h > 200, "{w} x {h}");
+    // The middle of the stock is faced flat: the cut colour, lit by the elevation alone.
+    let mid = pixel(&rgb, w, w / 2, h / 2);
+    assert!(mid[2] > mid[0], "cut stock is blue: {mid:?}");
+    let flat = pixel(&rgb, w, w / 2 + 10, h / 2 + 5);
+    assert_eq!(mid, flat);
+    // The corner is outside the stock (the tool-radius margin): background.
+    assert_eq!(pixel(&rgb, w, 0, 0), [40, 44, 52]);
+    // Same inputs, same bytes; without `output` the PNG comes back in base64.
+    let again = r.invoke(&mut ctx, "sim.render_png", params).unwrap();
+    assert_eq!(again["value"]["sha256"], value["sha256"]);
+    let inline = r
+        .invoke(
+            &mut ctx,
+            "sim.render_png",
+            json!({ "path": "corpus/block/job.json", "size": 400 }),
+        )
+        .unwrap();
+    assert_eq!(inline["value"]["sha256"], value["sha256"]);
+    assert_eq!(inline["value"]["png_base64"], json!(base64::encode(&bytes)));
+    // No G-code is written.
+    assert_eq!(
+        host.0
+            .borrow()
+            .keys()
+            .filter(|k| k.ends_with(".nc"))
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn sim_render_png_of_gcode_files_shows_a_failing_program() {
+    let good = posted_text();
+    // A feed move 0.5 mm into the part: the oracle blocks it, and the render still draws it.
+    let bad = good.replacen("G1 X104 F1200\n", "G1 X104 Z-1.5 F1200\nG1 Z-1\n", 1);
+    let (mut ctx, host) =
+        block_ctx(&[("good.nc", good.into_bytes()), ("bad.nc", bad.into_bytes())]);
+    let r = Registry::new();
+    let render = |ctx: &mut Ctx, file: &str| {
+        r.invoke(
+            ctx,
+            "sim.render_png",
+            json!({ "path": "corpus/block/job.json", "gcode": [file], "output": format!("{file}.png"), "size": 300 }),
+        )
+        .unwrap()
+    };
+    let g = render(&mut ctx, "good.nc");
+    let b = render(&mut ctx, "bad.nc");
+    assert_eq!(g["value"]["pass"], json!(true));
+    assert_eq!(b["value"]["pass"], json!(false));
+    assert!(
+        b["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["code"] == json!("gouge"))
+    );
+    let files = host.0.borrow();
+    let (w, h, good_px) = decode_png(&files["good.nc.png"]);
+    let (w2, h2, bad_px) = decode_png(&files["bad.nc.png"]);
+    assert_eq!((w, h), (w2, h2));
+    assert_ne!(good_px, bad_px, "the gouge is visible");
+    // The setup's own program renders the same as its posted text read back.
+    drop(files);
+    let own = r
+        .invoke(
+            &mut ctx,
+            "sim.render_png",
+            json!({ "path": "corpus/block/job.json", "size": 300 }),
+        )
+        .unwrap();
+    assert_eq!(own["value"]["sha256"], g["value"]["sha256"]);
+}
+
+#[test]
+fn sim_render_png_refuses_bad_params() {
+    let (mut ctx, _) = block_ctx(&[]);
+    let r = Registry::new();
+    for (params, code, pointer) in [
+        (
+            json!({ "path": "corpus/block/job.json", "size": 4097 }),
+            "invalid_params",
+            "/size",
+        ),
+        (
+            json!({ "path": "corpus/block/job.json", "tools": [1] }),
+            "invalid_params",
+            "/tools",
+        ),
+        (
+            json!({ "path": "corpus/block/job.json", "gcode": ["a.nc"], "tools": [1, 2] }),
+            "invalid_params",
+            "/tools",
+        ),
+    ] {
+        let e = r.invoke(&mut ctx, "sim.render_png", params).unwrap_err();
+        assert_eq!(e.code, code);
+        assert_eq!(
+            e.location,
+            Some(Location::Param {
+                pointer: pointer.into()
+            })
+        );
+    }
+    let e = r
+        .invoke(
+            &mut ctx,
+            "sim.render_png",
+            json!({ "path": "corpus/block/job.json", "gcode": ["missing.nc"] }),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "io");
 }
