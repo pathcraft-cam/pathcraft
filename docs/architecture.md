@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (D27: additive schema changes extend version 1 before v1.0; D29: G61 in the preamble)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (D27, D29; DXF import built)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -238,6 +238,14 @@ Rules:
   user units) is an error, never a guess. STL carries no units at all: an inch file read as mm
   gives a part 25.4× too small that the oracle would verify against faithfully, so the unit must
   be stated, and the bounding box lets the user see a wrong one.
+* **Built (M1.3): DXF.** ASCII DXF only. The model-space `LINE`, `ARC`, `CIRCLE`, `LWPOLYLINE`
+  and 2D `POLYLINE` entities become closed loops and open curves (polylines with arcs, in mm, in
+  file order); loose pieces are chained at their endpoints within 1e-4 mm. `$INSUNITS` must say
+  inches (1) or millimetres (4) and agree with `units_in_file`. Annotations (`TEXT`,
+  `DIMENSION`, `HATCH`, …) and paper space are ignored with a warning; any other entity
+  (`SPLINE`, `ELLIPSE`, `INSERT`, …), a tilted object plane, a fitted or 3D polyline and binary
+  DXF are errors. Z values are ignored with a warning: depths come from the operation. Building
+  regions from the loops (nesting, crossings) belongs to the boolean operations (M1.2).
 * **STEP import** uses `truck-stepio` pinned to a git revision (its last release is from 2024),
   behind a `step` feature that is native-only in v1; the browser build reads STL and 3MF. truck is
   Apache-2.0 only, which `ATTRIBUTION.md` marks (AGENTS.md rule 5). A wrong mesh is as dangerous as a

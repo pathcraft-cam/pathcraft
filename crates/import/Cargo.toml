@@ -8,3 +8,7 @@ publish.workspace = true
 
 [package.metadata.pathcraft]
 layer = 1
+
+[dependencies]
+pathcraft-geom = { path = "../geom" }
+pathcraft-mesh = { path = "../mesh" }

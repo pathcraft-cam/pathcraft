@@ -135,6 +135,10 @@ dependencies = [
 [[package]]
 name = "pathcraft-import"
 version = "0.0.0"
+dependencies = [
+ "pathcraft-geom",
+ "pathcraft-mesh",
+]
 
 [[package]]
 name = "pathcraft-ir"
