@@ -11,6 +11,7 @@ use pathcraft_geom::Vec3;
 use pathcraft_job::DataError;
 use pathcraft_job::Job;
 use pathcraft_job::Part;
+use pathcraft_job::PartFormat;
 use pathcraft_mesh::Mesh;
 use pathcraft_mesh::stl;
 use schemars::JsonSchema;
@@ -152,6 +153,23 @@ pub(crate) fn load_part(
             msg,
             Some(loaded.locate(&format!("{at}/sha256"))),
         ));
+    }
+    match part.source.format {
+        PartFormat::Stl => {}
+        PartFormat::Dxf | PartFormat::Svg => {
+            return Err(CommandError::new(
+                code::UNSUPPORTED,
+                format!("{path}: 2D drawings are not read by this command yet (roadmap M1.6)"),
+            )
+            .at(loaded.locate(&format!("{at}/format"))));
+        }
+        PartFormat::Step | PartFormat::ThreeMf => {
+            return Err(CommandError::new(
+                code::UNSUPPORTED,
+                format!("{path}: STEP and 3MF are not imported yet (roadmap M3)"),
+            )
+            .at(loaded.locate(&format!("{at}/format"))));
+        }
     }
     let (mesh, d) = import_stl(&path, &bytes, part.units_in_file)?;
     diags.extend(d);

@@ -364,6 +364,28 @@ fn job_run_end_to_end_passes_the_oracle_and_writes() {
     );
 }
 
+/// Until M1.6, a job whose part is a 2D drawing fails at the part's format with
+/// `unsupported`, never by reading the drawing as STL.
+#[test]
+fn job_run_refuses_2d_parts_until_they_are_read() {
+    let dxf = b"0\nEOF\n".to_vec();
+    let hash = sha256::hex(&dxf);
+    let job = commands::job::example_job_with(|v| {
+        v["parts"][0]["source"] = json!({ "path": "plate.dxf", "sha256": hash, "format": "dxf" });
+    });
+    let mut ctx = ctx_with(&[
+        ("j/plate.dxf", dxf),
+        ("j/job.json", serde_json::to_vec_pretty(&job).unwrap()),
+    ]);
+    let e = Registry::new()
+        .invoke(&mut ctx, "job.run", json!({ "path": "j/job.json" }))
+        .unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED, "{e}");
+    assert!(e.to_string().contains("M1.6"), "{e}");
+    let at = serde_json::to_string(&e.location).unwrap();
+    assert!(at.contains("/parts/0/source/format"), "{at}");
+}
+
 /// A context with the block job, its part and whatever extra files a test adds.
 fn block_ctx(extra: &[(&str, Vec<u8>)]) -> (Ctx, MemHost) {
     let (mut files, _) = block_files();

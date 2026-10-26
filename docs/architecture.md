@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (D27, D29; DXF and SVG import built)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (D27, D29; DXF and SVG import; profile, pocket and drill in job/1)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -221,7 +221,8 @@ carry a `kind` field. A tool-library entry is `{ id, tool, presets }` with the p
 of `pathcraft-tool` inside. Part transforms are row-major 3×4 matrices (default identity; the
 linear part must have a positive determinant), WCS orientations row-major 3×3 rotations. A
 reference to a missing tool, part or machine is `unknown_reference`; values a build does not
-implement yet (other part formats, other selections, stock from a mesh) are `unsupported`.
+implement yet (STEP and 3MF parts, face and edge selections, stock from a mesh) are
+`unsupported`.
 v1 rejects with `unsupported_axis_mode`: a tool axis other than `{"fixed": [0, 0, 1]}`,
 rotary workholding, cylinder stock, cylindrical clearance, and a WCS orientation that tilts
 the tool axis.
@@ -236,6 +237,21 @@ the part top or the stock bottom is an error), `step_down` is a quarter of the e
 diameter and may not exceed the flute length. Levels are spread evenly and the last lands
 exactly on `bottom`; the outer passes are flush with the stock edges. An overrun shorter than the
 tool radius plunges into material and needs a centre-cutting tool.
+
+**Profile, pocket and drill** (M1, `job/1` extended under D27) read the curves of a 2D drawing
+(DXF or SVG), so their part must be one and `heights.bottom` is required (a drawing has no depth
+of its own); with several parts in the job, `geometry.part` names it. `geometry.select` is
+`all`, `curves` (indices over every curve of the file, closed and open, in the order they start
+in the file) or `regions` (indices over the regions the closed curves nest into, even-odd, in the
+order of their outer curves). Profile: `side` `outside` (default: the regions are what remains,
+so outer curves are cut outside and holes inside), `inside` (the regions are cut out) or `on`
+(the tool centre follows the curves, the only side for open ones); `direction` `climb`
+(default) or `conventional`; optional `tabs` (`count` per closed curve, `width` along it,
+`height` above the bottom). Pocket: `stepover` (fraction, default 0.4), `pattern` `offset`
+(default) or `zigzag` with its `angle`, `direction`. Drill: the centres of the full circles
+among the selected curves, optionally only `diameters` within [min, max]; `cycle` `simple`,
+`dwell { seconds }` or `peck { depth }` (G81/G82/G83 semantics, expanded to G0/G1 by default,
+§6); the R plane `clearance` mm above the top (default 2).
 
 Rules:
 

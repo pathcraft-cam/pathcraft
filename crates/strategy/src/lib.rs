@@ -104,8 +104,18 @@ pub trait Strategy {
 
 /// Plans one operation.
 pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
+    let not_yet = |name: &str, package: &str| {
+        Err(StrategyError::new(
+            code::UNSUPPORTED,
+            format!("{}/kind/{name}", ctx.op_pointer),
+            format!("the {name} strategy is not implemented yet (roadmap {package})"),
+        ))
+    };
     match kind {
         OpKind::Facing(f) => f.plan(ctx),
+        OpKind::Profile(_) => not_yet("profile", "M1.9"),
+        OpKind::Pocket(_) => not_yet("pocket", "M1.10"),
+        OpKind::Drill(_) => not_yet("drill", "M1.7"),
     }
 }
 

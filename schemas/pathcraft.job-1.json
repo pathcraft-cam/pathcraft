@@ -251,6 +251,21 @@
         "dialect"
       ]
     },
+    "CutDirection": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "conventional"
+          ]
+        },
+        {
+          "description": "The material is on the right of the tool's travel (clockwise around an outside\nprofile, with the spindle turning clockwise).",
+          "type": "string",
+          "const": "climb"
+        }
+      ]
+    },
     "Cutter": {
       "description": "The cutting shape. v1 implements the flat end mill; ball, bull-nose, V-bit, drill, chamfer and\nengraver follow with the strategies and oracle checks that use them (roadmap M3, M5).",
       "oneOf": [
@@ -278,6 +293,94 @@
     "DialectOverrides": {
       "type": "object",
       "additionalProperties": false
+    },
+    "Drill": {
+      "description": "Drills the centres of the full circles among the selected curves of a 2D part, down to\n`heights.bottom`.",
+      "type": "object",
+      "properties": {
+        "clearance": {
+          "description": "Height of the R plane above `heights.top` (mm), where each hole starts at feed.\nDefault: 2.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "cycle": {
+          "description": "Default: `simple`.",
+          "$ref": "#/$defs/DrillKind",
+          "default": "simple"
+        },
+        "diameters": {
+          "description": "Only circles with a diameter in [min, max] (mm) are drilled. Default: every circle.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        }
+      },
+      "additionalProperties": false
+    },
+    "DrillKind": {
+      "oneOf": [
+        {
+          "description": "Straight down and out (G81 semantics).",
+          "type": "string",
+          "const": "simple"
+        },
+        {
+          "description": "With a dwell at the bottom (G82 semantics).",
+          "type": "object",
+          "properties": {
+            "dwell": {
+              "type": "object",
+              "properties": {
+                "seconds": {
+                  "type": "number",
+                  "format": "double"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "seconds"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "dwell"
+          ]
+        },
+        {
+          "description": "Pecks of `depth` mm, retracting to the R plane after each (G83 semantics).",
+          "type": "object",
+          "properties": {
+            "peck": {
+              "type": "object",
+              "properties": {
+                "depth": {
+                  "type": "number",
+                  "format": "double"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "depth"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "peck"
+          ]
+        }
+      ]
     },
     "Entry": {
       "oneOf": [
@@ -1025,6 +1128,42 @@
           "required": [
             "facing"
           ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "profile": {
+              "$ref": "#/$defs/Profile"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "profile"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "pocket": {
+              "$ref": "#/$defs/Pocket"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "pocket"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "drill": {
+              "$ref": "#/$defs/Drill"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "drill"
+          ]
         }
       ]
     },
@@ -1163,6 +1302,96 @@
         "format"
       ]
     },
+    "Pocket": {
+      "description": "Clears the inside of the selected regions of a 2D part down to `heights.bottom`.",
+      "type": "object",
+      "properties": {
+        "angle": {
+          "description": "Pass direction of `zigzag` in degrees from +X, counter-clockwise seen from +Z.\nDefault: 0.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "direction": {
+          "description": "Default: `climb`.",
+          "$ref": "#/$defs/CutDirection",
+          "default": "climb"
+        },
+        "pattern": {
+          "description": "Default: `offset`.",
+          "$ref": "#/$defs/PocketPattern",
+          "default": "offset"
+        },
+        "stepover": {
+          "description": "Distance between passes as a fraction of the effective tool diameter, above 0 and at most\n1. Default: 0.4.",
+          "type": "number",
+          "format": "double",
+          "default": 0.4
+        }
+      },
+      "additionalProperties": false
+    },
+    "PocketPattern": {
+      "oneOf": [
+        {
+          "description": "Rings offset inwards from the boundary, and outwards from islands.",
+          "type": "string",
+          "const": "offset"
+        },
+        {
+          "description": "Parallel passes, then a finishing pass along the boundary.",
+          "type": "string",
+          "const": "zigzag"
+        }
+      ]
+    },
+    "Profile": {
+      "description": "Cuts along the selected curves of a 2D part: around regions (`outside`, `inside`) or on\nthe curves themselves (`on`).",
+      "type": "object",
+      "properties": {
+        "direction": {
+          "description": "Default: `climb`.",
+          "$ref": "#/$defs/CutDirection",
+          "default": "climb"
+        },
+        "side": {
+          "description": "Default: `outside`.",
+          "$ref": "#/$defs/ProfileSide",
+          "default": "outside"
+        },
+        "tabs": {
+          "description": "Bridges left standing on the last levels so the part stays attached. Default: none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Tabs"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ProfileSide": {
+      "oneOf": [
+        {
+          "description": "The tool stays outside the regions: the regions are the part that remains, so outer\nboundaries are cut outside and holes inside.",
+          "type": "string",
+          "const": "outside"
+        },
+        {
+          "description": "The tool stays inside the regions: they are cut out.",
+          "type": "string",
+          "const": "inside"
+        },
+        {
+          "description": "The tool centre follows the curves (also open ones).",
+          "type": "string",
+          "const": "on"
+        }
+      ]
+    },
     "Retract": {
       "type": "string",
       "enum": [
@@ -1240,6 +1469,7 @@
           ]
         },
         {
+          "description": "Curves of a 2D part by index: every curve of the file (closed and open) in the order it\nstarts in the file, from 0.",
           "type": "object",
           "properties": {
             "curves": {
@@ -1257,6 +1487,7 @@
           ]
         },
         {
+          "description": "Regions of a 2D part by index: the closed curves nested into regions (even-odd), in the\norder of their outer curves in the file, from 0.",
           "type": "object",
           "properties": {
             "regions": {
@@ -1547,6 +1778,33 @@
             "from_mesh"
           ]
         }
+      ]
+    },
+    "Tabs": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "description": "Tabs per closed curve, spaced evenly along it; at least 1.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "height": {
+          "description": "Height above `heights.bottom` (mm).",
+          "type": "number",
+          "format": "double"
+        },
+        "width": {
+          "description": "Length along the curve (mm), measured at the tool centre.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "width",
+        "height"
       ]
     },
     "Tool": {

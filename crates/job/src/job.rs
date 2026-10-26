@@ -381,6 +381,9 @@ impl Default for ToolAxis {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum OpKind {
     Facing(Facing),
+    Profile(Profile),
+    Pocket(Pocket),
+    Drill(Drill),
 }
 
 /// Flattens the stock top from `heights.top` down to `heights.bottom` over the stock outline.
@@ -418,6 +421,134 @@ pub enum FacingPattern {
     OneWay,
 }
 
+/// Cuts along the selected curves of a 2D part: around regions (`outside`, `inside`) or on
+/// the curves themselves (`on`).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Profile {
+    /// Default: `outside`.
+    #[serde(default)]
+    pub side: ProfileSide,
+    /// Default: `climb`.
+    #[serde(default)]
+    pub direction: CutDirection,
+    /// Bridges left standing on the last levels so the part stays attached. Default: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tabs: Option<Tabs>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProfileSide {
+    /// The tool stays outside the regions: the regions are the part that remains, so outer
+    /// boundaries are cut outside and holes inside.
+    #[default]
+    Outside,
+    /// The tool stays inside the regions: they are cut out.
+    Inside,
+    /// The tool centre follows the curves (also open ones).
+    On,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CutDirection {
+    /// The material is on the right of the tool's travel (clockwise around an outside
+    /// profile, with the spindle turning clockwise).
+    #[default]
+    Climb,
+    Conventional,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Tabs {
+    /// Tabs per closed curve, spaced evenly along it; at least 1.
+    pub count: u32,
+    /// Length along the curve (mm), measured at the tool centre.
+    pub width: f64,
+    /// Height above `heights.bottom` (mm).
+    pub height: f64,
+}
+
+/// Clears the inside of the selected regions of a 2D part down to `heights.bottom`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Pocket {
+    /// Distance between passes as a fraction of the effective tool diameter, above 0 and at most
+    /// 1. Default: 0.4.
+    #[serde(default = "pocket_stepover")]
+    pub stepover: f64,
+    /// Default: `offset`.
+    #[serde(default)]
+    pub pattern: PocketPattern,
+    /// Pass direction of `zigzag` in degrees from +X, counter-clockwise seen from +Z.
+    /// Default: 0.
+    #[serde(default)]
+    pub angle: f64,
+    /// Default: `climb`.
+    #[serde(default)]
+    pub direction: CutDirection,
+}
+
+impl Default for Pocket {
+    fn default() -> Self {
+        Pocket {
+            stepover: POCKET_STEPOVER,
+            pattern: PocketPattern::default(),
+            angle: 0.0,
+            direction: CutDirection::default(),
+        }
+    }
+}
+
+pub const POCKET_STEPOVER: f64 = 0.4;
+
+fn pocket_stepover() -> f64 {
+    POCKET_STEPOVER
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PocketPattern {
+    /// Rings offset inwards from the boundary, and outwards from islands.
+    #[default]
+    Offset,
+    /// Parallel passes, then a finishing pass along the boundary.
+    Zigzag,
+}
+
+/// Drills the centres of the full circles among the selected curves of a 2D part, down to
+/// `heights.bottom`.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Drill {
+    /// Default: `simple`.
+    #[serde(default)]
+    pub cycle: DrillKind,
+    /// Only circles with a diameter in [min, max] (mm) are drilled. Default: every circle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diameters: Option<[f64; 2]>,
+    /// Height of the R plane above `heights.top` (mm), where each hole starts at feed.
+    /// Default: 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clearance: Option<f64>,
+}
+
+pub const DRILL_CLEARANCE: f64 = 2.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum DrillKind {
+    /// Straight down and out (G81 semantics).
+    #[default]
+    Simple,
+    /// With a dwell at the bottom (G82 semantics).
+    Dwell { seconds: f64 },
+    /// Pecks of `depth` mm, retracting to the R plane after each (G83 semantics).
+    Peck { depth: f64 },
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GeometrySel {
@@ -436,7 +567,11 @@ pub enum Selection {
     All,
     Faces(Vec<u32>),
     Edges(Vec<u32>),
+    /// Curves of a 2D part by index: every curve of the file (closed and open) in the order it
+    /// starts in the file, from 0.
     Curves(Vec<u32>),
+    /// Regions of a 2D part by index: the closed curves nested into regions (even-odd), in the
+    /// order of their outer curves in the file, from 0.
     Regions(Vec<u32>),
 }
 

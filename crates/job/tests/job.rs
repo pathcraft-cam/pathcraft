@@ -271,6 +271,150 @@ fn references_ids_and_values_are_checked() {
     );
 }
 
+/// A drawing part and one 2D operation of `kind` on it.
+fn planar(kind: Value) -> Value {
+    let mut v = base();
+    v["parts"][0] = json!({
+        "id": "plate",
+        "source": { "path": "plate.dxf", "sha256": "0".repeat(64), "format": "dxf" }
+    });
+    v["setups"][0]["operations"][0]["kind"] = kind;
+    v["setups"][0]["operations"][0]["heights"] = json!({ "bottom": 15 });
+    v
+}
+
+fn planar_errors(kind: Value, edit: impl Fn(&mut Value)) -> Vec<(&'static str, String)> {
+    let mut v = planar(kind);
+    edit(&mut v);
+    match parse(&v) {
+        Ok(_) => vec![],
+        Err(es) => es
+            .into_iter()
+            .map(|e| (e.code, e.location.to_string()))
+            .collect(),
+    }
+}
+
+#[test]
+fn profile_pocket_and_drill_parse_with_defaults() {
+    let op = |v: &Value| parse(v).unwrap().setups[0].operations[0].kind.clone();
+    assert_eq!(
+        op(&planar(json!({ "profile": {} }))),
+        OpKind::Profile(Profile::default())
+    );
+    assert_eq!(
+        op(&planar(json!({ "pocket": {} }))),
+        OpKind::Pocket(Pocket {
+            stepover: 0.4,
+            pattern: PocketPattern::Offset,
+            angle: 0.0,
+            direction: CutDirection::Climb
+        })
+    );
+    assert_eq!(
+        op(&planar(json!({ "drill": {} }))),
+        OpKind::Drill(Drill::default())
+    );
+    let full = planar(json!({ "profile": {
+        "side": "inside", "direction": "conventional",
+        "tabs": { "count": 4, "width": 5, "height": 1.5 }
+    }}));
+    let job = parse(&full).unwrap();
+    assert_eq!(
+        parse(&serde_json::from_str(&job.to_json()).unwrap()).unwrap(),
+        job
+    );
+    let drill = planar(json!({ "drill": {
+        "cycle": { "peck": { "depth": 2 } }, "diameters": [3, 6.5], "clearance": 1
+    }}));
+    let OpKind::Drill(d) = op(&drill) else {
+        panic!()
+    };
+    assert_eq!(
+        (d.cycle, d.diameters, d.clearance),
+        (DrillKind::Peck { depth: 2.0 }, Some([3.0, 6.5]), Some(1.0))
+    );
+    for sel in [json!({ "curves": [0, 2] }), json!({ "regions": [1] })] {
+        let mut v = planar(json!({ "pocket": {} }));
+        v["setups"][0]["operations"][0]["geometry"] = json!({ "select": sel });
+        assert!(parse(&v).is_ok());
+    }
+    // SVG drawings work the same way.
+    let mut v = planar(json!({ "profile": {} }));
+    v["parts"][0]["source"]["format"] = json!("svg");
+    assert!(parse(&v).is_ok());
+}
+
+#[test]
+fn planar_operations_are_validated() {
+    let op = "/setups/0/operations/0";
+    assert_eq!(
+        planar_errors(
+            json!({ "profile": { "tabs": { "count": 0, "width": 0, "height": -1 } } }),
+            |_| {}
+        ),
+        vec![
+            ("invalid_value", format!("{op}/kind/profile/tabs/count")),
+            ("invalid_value", format!("{op}/kind/profile/tabs/width")),
+            ("invalid_value", format!("{op}/kind/profile/tabs/height")),
+        ]
+    );
+    assert_eq!(
+        planar_errors(json!({ "pocket": { "stepover": 0 } }), |_| {}),
+        one("invalid_value", &format!("{op}/kind/pocket/stepover"))
+    );
+    assert_eq!(
+        planar_errors(
+            json!({ "drill": { "cycle": { "dwell": { "seconds": 0 } } } }),
+            |_| {}
+        ),
+        one(
+            "invalid_value",
+            &format!("{op}/kind/drill/cycle/dwell/seconds")
+        )
+    );
+    assert_eq!(
+        planar_errors(json!({ "drill": { "diameters": [6, 3] } }), |_| {}),
+        one("invalid_value", &format!("{op}/kind/drill/diameters"))
+    );
+    // A 2D drawing has no depth: bottom is required.
+    assert_eq!(
+        planar_errors(json!({ "drill": {} }), |v| v["setups"][0]["operations"]
+            [0]["heights"] = json!({})),
+        one("invalid_value", &format!("{op}/heights/bottom"))
+    );
+    // Profile, pocket and drill need a 2D drawing, and select curves or regions.
+    assert_eq!(
+        planar_errors(
+            json!({ "pocket": {} }),
+            |v| v["parts"][0]["source"]["format"] = json!("stl")
+        ),
+        one("unsupported", &format!("{op}/geometry/part"))
+    );
+    assert_eq!(
+        planar_errors(json!({ "pocket": {} }), |v| v["setups"][0]["operations"]
+            [0]["geometry"] =
+            json!({ "select": { "edges": [1] } })),
+        one("unsupported", &format!("{op}/geometry/select"))
+    );
+    // With several parts the operation must name one.
+    assert_eq!(
+        planar_errors(json!({ "pocket": {} }), |v| {
+            let mut p = v["parts"][0].clone();
+            p["id"] = json!("other");
+            v["parts"].as_array_mut().unwrap().push(p);
+        }),
+        one("invalid_value", &format!("{op}/geometry/part"))
+    );
+    // Facing keeps working on any part and selects the whole stock only.
+    assert_eq!(
+        errors(|v| v["setups"][0]["operations"][0]["geometry"] =
+            json!({ "select": { "curves": [0] } })),
+        one("unsupported", &format!("{op}/geometry/select"))
+    );
+    assert!(errors(|v| v["parts"][0]["source"]["format"] = json!("dxf")).is_empty());
+}
+
 #[test]
 fn errors_are_reported_together() {
     let e = errors(|v| {
@@ -283,7 +427,7 @@ fn errors_are_reported_together() {
 #[test]
 fn parse_errors_have_lines_and_schema_errors_pointers() {
     let mut v = base();
-    v["setups"][0]["operations"][0]["kind"] = json!({ "pocket": {} });
+    v["setups"][0]["operations"][0]["kind"] = json!({ "adaptive": {} });
     let text = serde_json::to_string_pretty(&v).unwrap();
     let e = Job::from_json(&text, &library()).unwrap_err();
     assert_eq!(e[0].code, "parse");

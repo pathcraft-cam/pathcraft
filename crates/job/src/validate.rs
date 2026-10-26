@@ -175,11 +175,11 @@ impl Job {
         {
             e.invalid(ptr(at, "sha256"), "must be 64 lower-case hex digits");
         }
-        if s.format != PartFormat::Stl {
+        if matches!(s.format, PartFormat::Step | PartFormat::ThreeMf) {
             e.push(
                 code::UNSUPPORTED,
                 ptr(at, "format"),
-                "this build imports STL only (DXF and SVG: M1; STEP and 3MF: M3)",
+                "this build imports STL, DXF and SVG (STEP and 3MF: M3)",
             );
         }
     }
@@ -315,36 +315,125 @@ impl Job {
         }
 
         let kind = ptr(at, "kind");
-        match &op.kind {
+        let stepover = |e: &mut Errors, at: String, v: f64| {
+            if !(v > 0.0 && v <= 1.0) {
+                e.invalid(at, format!("must be above 0 and at most 1, is {v}"));
+            }
+        };
+        let planar = match &op.kind {
             OpKind::Facing(f) => {
                 let fa = ptr(&kind, "facing");
-                if !(f.stepover > 0.0 && f.stepover <= 1.0) {
-                    e.invalid(
-                        ptr(&fa, "stepover"),
-                        format!("must be above 0 and at most 1, is {}", f.stepover),
-                    );
-                }
+                stepover(e, ptr(&fa, "stepover"), f.stepover);
                 if let Some(o) = f.overrun {
                     e.non_negative(ptr(&fa, "overrun"), o);
                 }
+                false
             }
-        }
+            OpKind::Profile(p) => {
+                if let Some(t) = &p.tabs {
+                    let ta = ptr(&ptr(&kind, "profile"), "tabs");
+                    if t.count == 0 {
+                        e.invalid(ptr(&ta, "count"), "at least 1");
+                    }
+                    e.positive(ptr(&ta, "width"), t.width);
+                    e.positive(ptr(&ta, "height"), t.height);
+                }
+                true
+            }
+            OpKind::Pocket(p) => {
+                let pa = ptr(&kind, "pocket");
+                stepover(e, ptr(&pa, "stepover"), p.stepover);
+                if !p.angle.is_finite() {
+                    e.invalid(ptr(&pa, "angle"), "must be finite");
+                }
+                true
+            }
+            OpKind::Drill(d) => {
+                let da = ptr(&kind, "drill");
+                match d.cycle {
+                    DrillKind::Simple => {}
+                    DrillKind::Dwell { seconds } => {
+                        e.positive(ptr(&ptr(&ptr(&da, "cycle"), "dwell"), "seconds"), seconds)
+                    }
+                    DrillKind::Peck { depth } => {
+                        e.positive(ptr(&ptr(&ptr(&da, "cycle"), "peck"), "depth"), depth)
+                    }
+                }
+                if let Some([lo, hi]) = d.diameters {
+                    let dd = ptr(&da, "diameters");
+                    e.non_negative(ptr(&dd, 0), lo);
+                    e.positive(ptr(&dd, 1), hi);
+                    if lo > hi {
+                        e.invalid(dd, format!("min {lo} is above max {hi}"));
+                    }
+                }
+                if let Some(c) = d.clearance {
+                    e.positive(ptr(&da, "clearance"), c);
+                }
+                true
+            }
+        };
 
         let geo = ptr(at, "geometry");
-        if let Some(p) = &op.geometry.part
-            && self.part(p).is_none()
-        {
-            e.push(
-                code::UNKNOWN_REFERENCE,
-                ptr(&geo, "part"),
-                format!("no part `{p}`"),
-            );
-        }
-        if op.geometry.select != Selection::All {
+        let part = match &op.geometry.part {
+            Some(p) => {
+                let found = self.part(p);
+                if found.is_none() {
+                    e.push(
+                        code::UNKNOWN_REFERENCE,
+                        ptr(&geo, "part"),
+                        format!("no part `{p}`"),
+                    );
+                }
+                found
+            }
+            None => match self.parts.as_slice() {
+                [only] => Some(only),
+                _ if planar => {
+                    e.invalid(
+                        ptr(&geo, "part"),
+                        format!("required: the job has {} parts", self.parts.len()),
+                    );
+                    None
+                }
+                _ => None,
+            },
+        };
+        if planar {
+            // Profile, pocket and drill read the curves of a 2D drawing.
+            if let Some(p) = part
+                && !matches!(p.source.format, PartFormat::Dxf | PartFormat::Svg)
+            {
+                e.push(
+                    code::UNSUPPORTED,
+                    ptr(&geo, "part"),
+                    format!(
+                        "part `{}` is not a 2D drawing; profile, pocket and drill read DXF or SVG curves",
+                        p.id
+                    ),
+                );
+            }
+            if matches!(
+                op.geometry.select,
+                Selection::Faces(_) | Selection::Edges(_)
+            ) {
+                e.push(
+                    code::UNSUPPORTED,
+                    ptr(&geo, "select"),
+                    "faces and edges select 3D parts; a 2D drawing has curves and regions",
+                );
+            }
+            if op.heights.bottom.is_none() {
+                e.invalid(
+                    ptr(&ptr(at, "heights"), "bottom"),
+                    "required: a 2D drawing has no depth of its own",
+                );
+            }
+        } else if op.geometry.select != Selection::All {
             e.push(
                 code::UNSUPPORTED,
                 ptr(&geo, "select"),
-                "only `all` is implemented yet",
+                "facing works on the whole stock; only `all` applies",
             );
         }
 
