@@ -437,7 +437,9 @@ fn a_caught_panic_writes_a_local_crash_report() {
             .iter()
             .all(|t| !t.contains("command: command.list"))
     );
-    std::fs::remove_dir_all(&dir).unwrap();
+    // Best effort: another test of this process may be writing its report here right now
+    // (the panic hook is process-wide), which makes removal fail with "directory not empty".
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 struct Picture;
