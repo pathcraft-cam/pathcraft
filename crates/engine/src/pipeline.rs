@@ -377,6 +377,209 @@ fn planar_in_workpiece(
         .map(Some)
 }
 
+/// The finished shape the oracle judges a setup against, in the WCS (D30): the setup's
+/// `verify_part`; else the operations' one 3D part; else, when every operation works on a
+/// drawing, the part derived from them (`derive`). The note says which.
+fn verification_part(
+    loaded: &Loaded,
+    setup: usize,
+    context: &Context,
+    parts: &BTreeMap<String, PartGeom>,
+) -> Result<(Mesh, Diagnostic), CommandError> {
+    let job = &loaded.job;
+    let s = job
+        .setups
+        .get(setup)
+        .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no setup"))?;
+    let at = |field: &str| loaded.locate(&format!("/setups/{setup}{field}"));
+    let note =
+        |message: String| Diagnostic::new(Severity::Info, code::VERIFY_PART, message, Some(at("")));
+    let solid = |id: &str| -> Result<Mesh, CommandError> {
+        match parts.get(id) {
+            Some(PartGeom::Solid(m)) => {
+                let o = context.wcs_origin;
+                Mesh::new(
+                    m.vertices().iter().map(|&v| v - o).collect(),
+                    m.triangles().to_vec(),
+                )
+                .map_err(|e| {
+                    CommandError::new(code::IMPORT_FAILED, format!("part in the WCS: {e}"))
+                })
+            }
+            Some(PartGeom::Drawing { .. }) => Err(CommandError::new(
+                code::UNSUPPORTED,
+                format!("part `{id}` is a 2D drawing; `verify_part` names a 3D part (STL)"),
+            )
+            .at(at("/verify_part"))),
+            None => Err(CommandError::new(
+                code::UNKNOWN_REFERENCE,
+                format!("no geometry for part `{id}`"),
+            )),
+        }
+    };
+    if let Some(id) = &s.verify_part {
+        return Ok((
+            solid(id)?,
+            note(format!("verified against `verify_part` `{id}`")),
+        ));
+    }
+    let mut ids: Vec<&str> = s
+        .operations
+        .iter()
+        .filter_map(|o| op_part(job, o))
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let drawing = |id: &&str| matches!(parts.get(*id), Some(PartGeom::Drawing { .. }));
+    match ids.as_slice() {
+        [one] if !drawing(one) => Ok((
+            solid(one)?,
+            note(format!("verified against part `{one}`")),
+        )),
+        list if !list.is_empty() && list.iter().all(drawing) => {
+            let cuts = setup_cuts(loaded, setup, parts)?;
+            let mesh = crate::derive::derived_part(context.stock, &cuts).map_err(|e| {
+                CommandError::new(
+                    code::UNSUPPORTED,
+                    format!(
+                        "cannot derive the part to verify against: {e}; set the setup's `verify_part` to an STL of the finished shape"
+                    ),
+                )
+                .at(at("/verify_part"))
+            })?;
+            let n = mesh.triangle_count();
+            Ok((
+                mesh,
+                note(format!(
+                    "verified against a part derived from the drawing and the operations ({n} triangles); `verify_part` with a model of the finished shape checks more (D30)"
+                )),
+            ))
+        }
+        _ => Err(CommandError::new(
+            code::UNSUPPORTED,
+            "verification needs one finished shape per setup: the operations work on several parts or mix 3D parts and drawings; name it with `verify_part`",
+        )
+        .at(at(""))),
+    }
+}
+
+/// What each enabled operation of a setup on a drawing removes, for the derived part. Reads
+/// the job only (kind, selection, side, bottom), never the toolpaths.
+fn setup_cuts(
+    loaded: &Loaded,
+    setup: usize,
+    parts: &BTreeMap<String, PartGeom>,
+) -> Result<Vec<crate::derive::Cut>, CommandError> {
+    use crate::derive::Cut;
+    use crate::derive::Removal;
+    use pathcraft_job::OpKind;
+    use pathcraft_job::ProfileSide;
+    use pathcraft_strategy::planar;
+    let job = &loaded.job;
+    let Some(s) = job.setups.get(setup) else {
+        return Ok(Vec::new());
+    };
+    let bbox = |id: &str| -> Option<Aabb3> { parts.get(id).map(PartGeom::bbox) };
+    let fail = |e: StrategyError| strategy_error(loaded, e);
+    let mut cuts = Vec::new();
+    for (j, op) in s.operations.iter().enumerate() {
+        if !op.enabled {
+            continue;
+        }
+        let mut c = Context::from_job(job, setup, j, &bbox).map_err(fail)?;
+        let op_at = c.op_pointer.clone();
+        if let Some(p) = op_part(job, op).and_then(|id| parts.get(id)) {
+            c.planar = planar_in_workpiece(p, c.wcs_origin).map_err(|e| {
+                CommandError::new(
+                    code::INVALID_JOB,
+                    format!("the drawing in the workpiece frame: {e}"),
+                )
+                .at(loaded.locate(&format!("{op_at}/geometry/part")))
+            })?;
+        }
+        let ring = |pl: &pathcraft_geom::Polyline| {
+            pl.linearize(
+                crate::derive::LINEAR_TOL,
+                crate::derive::MAX_POINTS_PER_CURVE,
+            )
+            .map_err(|e| {
+                CommandError::new(code::TOO_LARGE, format!("the derived part: {e}"))
+                    .at(loaded.locate(&format!("{op_at}/geometry")))
+            })
+        };
+        let region_rings = |c: &Context| -> Result<Vec<Vec<pathcraft_geom::Vec2>>, CommandError> {
+            let mut out = Vec::new();
+            for r in planar::selected_regions(c, &c.select).map_err(fail)? {
+                for b in std::iter::once(r.outer()).chain(r.holes()) {
+                    out.push(ring(b)?);
+                }
+            }
+            Ok(out)
+        };
+        let bottom = c.heights.bottom;
+        let need_bottom = || {
+            bottom.ok_or_else(|| {
+                CommandError::new(code::INVALID_JOB, "this operation needs heights.bottom")
+                    .at(loaded.locate(&format!("{op_at}/heights/bottom")))
+            })
+        };
+        match &op.kind {
+            OpKind::Facing(_) => {
+                let Some(b) = bottom.or(c.part_top) else {
+                    return Err(CommandError::new(
+                        code::INVALID_JOB,
+                        "facing needs heights.bottom or a part",
+                    )
+                    .at(loaded.locate(&format!("{op_at}/heights/bottom"))));
+                };
+                cuts.push(Cut {
+                    removal: Removal::Everywhere,
+                    bottom: b,
+                });
+            }
+            OpKind::Pocket(_) => cuts.push(Cut {
+                removal: Removal::Inside(region_rings(&c)?),
+                bottom: need_bottom()?,
+            }),
+            OpKind::Profile(p) => {
+                let removal = match p.side {
+                    ProfileSide::Outside => Removal::Outside(region_rings(&c)?),
+                    ProfileSide::Inside => Removal::Inside(region_rings(&c)?),
+                    ProfileSide::On => {
+                        return Err(CommandError::new(
+                            code::UNSUPPORTED,
+                            "a part cannot be derived from a profile `on` the curves yet; set the setup's `verify_part`",
+                        )
+                        .at(loaded.locate(&format!("/setups/{setup}/verify_part"))));
+                    }
+                };
+                cuts.push(Cut {
+                    removal,
+                    bottom: need_bottom()?,
+                });
+            }
+            OpKind::Drill(d) => {
+                let b = need_bottom()?;
+                for (_, curve) in planar::selected_curves(&c, &c.select).map_err(fail)? {
+                    let Some((_, dia)) = planar::circle(curve) else {
+                        continue;
+                    };
+                    if let Some([lo, hi]) = d.diameters
+                        && (dia < lo - 1e-9 || dia > hi + 1e-9)
+                    {
+                        continue;
+                    }
+                    cuts.push(Cut {
+                        removal: Removal::Inside(vec![ring(curve)?]),
+                        bottom: b,
+                    });
+                }
+            }
+        }
+    }
+    Ok(cuts)
+}
+
 /// The oracle's plain inputs for one setup (oracle.md §1: the oracle never sees the job).
 pub(crate) fn verify_input(
     loaded: &Loaded,
@@ -385,61 +588,13 @@ pub(crate) fn verify_input(
     context: &Context,
     parts: &BTreeMap<String, PartGeom>,
     start: Pose,
-) -> Result<pathcraft_oracle::VerifyInput, CommandError> {
+) -> Result<(pathcraft_oracle::VerifyInput, Diagnostic), CommandError> {
     let job = &loaded.job;
     let s = job
         .setups
         .get(setup)
         .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no setup"))?;
-    // The oracle judges one finished shape per setup: `verify_part` (D30), else the operations'
-    // one part.
-    let part_id = match &s.verify_part {
-        Some(id) => id.clone(),
-        None => {
-            let mut ids: Vec<&String> = s
-                .operations
-                .iter()
-                .filter_map(|o| o.geometry.part.as_ref())
-                .collect();
-            ids.sort();
-            ids.dedup();
-            match (ids.as_slice(), job.parts.as_slice()) {
-                ([one], _) => (*one).clone(),
-                ([], [only]) => only.id.clone(),
-                _ => {
-                    return Err(CommandError::new(
-                        code::UNSUPPORTED,
-                        "verification needs exactly one part per setup in this build; name the finished shape with `verify_part`",
-                    )
-                    .at(loaded.locate(&format!("/setups/{setup}"))));
-                }
-            }
-        }
-    };
-    let mesh = match parts.get(&part_id) {
-        Some(PartGeom::Solid(m)) => m,
-        Some(PartGeom::Drawing { .. }) => {
-            return Err(CommandError::new(
-                code::UNSUPPORTED,
-                format!(
-                    "part `{part_id}` is a 2D drawing; the oracle checks against a 3D part. Set the setup's `verify_part` to an STL of the finished shape (deriving one from the drawing comes with roadmap M1.16)"
-                ),
-            )
-            .at(loaded.locate(&format!("/setups/{setup}/verify_part"))));
-        }
-        None => {
-            return Err(CommandError::new(
-                code::UNKNOWN_REFERENCE,
-                format!("no geometry for part `{part_id}`"),
-            ));
-        }
-    };
-    let o = context.wcs_origin;
-    let part = Mesh::new(
-        mesh.vertices().iter().map(|&v| v - o).collect(),
-        mesh.triangles().to_vec(),
-    )
-    .map_err(|e| CommandError::new(code::IMPORT_FAILED, format!("part in the WCS: {e}")))?;
+    let (part, note) = verification_part(loaded, setup, context, parts)?;
 
     let profile = match machine.controller.dialect.as_str() {
         "grbl-1.1" => pathcraft_gcode::Profile::grbl_1_1(),
@@ -498,7 +653,7 @@ pub(crate) fn verify_input(
     let tolerances = pathcraft_oracle::Tolerances::owner().map_err(|e| {
         CommandError::new(code::INVALID_TOOLPATH, format!("oracle tolerances: {e}"))
     })?;
-    Ok(pathcraft_oracle::VerifyInput {
+    let input = pathcraft_oracle::VerifyInput {
         part,
         stock: pathcraft_oracle::StockShape::Box {
             min: context.stock.min,
@@ -529,7 +684,8 @@ pub(crate) fn verify_input(
         resolution: pathcraft_oracle::Resolution::owner(&tolerances),
         start: start.p,
         tessellation_tol: None,
-    })
+    };
+    Ok((input, note))
 }
 
 /// The report as diagnostics: `block` findings are errors, `warn` warnings, metrics info.
@@ -582,10 +738,10 @@ pub(crate) fn check_setup(
     loaded: &Loaded,
     setup: Option<&str>,
 ) -> Result<Checked, CommandError> {
-    let g = generate(ctx, loaded, setup)?;
+    let mut g = generate(ctx, loaded, setup)?;
     let machine = machine(ctx, loaded)?;
     let (posted, dialect) = post(loaded, machine, &g)?;
-    let input = verify_input(
+    let (input, note) = verify_input(
         loaded,
         machine,
         g.setup_index,
@@ -604,6 +760,7 @@ pub(crate) fn check_setup(
         })
         .collect();
     let (report, stock) = pathcraft_oracle::verify_sequence_with_stock(&program_files, &input);
+    g.diagnostics.push(note);
     Ok(Checked {
         generated: g,
         dialect: dialect.id.to_owned(),
@@ -657,7 +814,8 @@ pub(crate) fn check_files(
     let context = setup_context(loaded, setup, &parts)?;
     let machine = machine(ctx, loaded)?;
     let start = Pose::new(Vec3::new(0.0, 0.0, context.safe_z), UnitVec3::Z);
-    let input = verify_input(loaded, machine, setup, &context, &parts, start)?;
+    let (input, note) = verify_input(loaded, machine, setup, &context, &parts, start)?;
+    diagnostics.push(note);
     let mut files = Vec::new();
     for (i, path) in gcode.iter().enumerate() {
         files.push(pathcraft_oracle::ProgramFile {

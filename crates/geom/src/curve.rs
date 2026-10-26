@@ -48,6 +48,9 @@ pub enum GeomError {
     },
     /// This curve encloses no area.
     Degenerate { curve: usize },
+    /// Splitting the plane into faces, or a face into triangles, failed near this point (a
+    /// numerical failure on near-degenerate input; never a silently wrong result).
+    Planar { at: Vec2 },
 }
 
 impl fmt::Display for GeomError {
@@ -79,6 +82,9 @@ impl fmt::Display for GeomError {
                 write!(f, "curves {first} and {second} cross or touch at {at}")
             }
             GeomError::Degenerate { curve } => write!(f, "curve {curve} encloses no area"),
+            GeomError::Planar { at } => {
+                write!(f, "splitting the plane into faces failed near {at}")
+            }
         }
     }
 }

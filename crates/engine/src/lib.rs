@@ -18,6 +18,7 @@
 
 mod base64;
 pub mod commands;
+mod derive;
 mod load;
 pub use load::PartGeom;
 mod pipeline;
@@ -44,6 +45,8 @@ pub mod code {
     pub const BOUNDING_BOX: &str = "bounding_box";
     pub const IMPORT_WARNING: &str = "import_warning";
     pub const INVALID_TOOLPATH: &str = "invalid_toolpath";
+    /// Which finished shape the oracle judged a setup against (D30).
+    pub const VERIFY_PART: &str = "verify_part";
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -457,22 +457,110 @@ fn job_run_profiles_a_dxf_part() {
     assert!(text.contains("Z-5"), "{text}");
 }
 
-/// Without `verify_part`, a setup cut only from a drawing has nothing to verify against yet
-/// (M1.16); the error names the field to set and nothing is written.
+/// Without `verify_part`, a setup cut only from a drawing is verified against the part derived
+/// from it (D30, M1.16), and the run says so.
 #[test]
-fn a_drawing_alone_needs_a_verify_part() {
+fn a_drawing_alone_is_verified_against_a_derived_part() {
     let (mut ctx, host) = plate_job(None, false);
-    let e = Registry::new()
+    let v = Registry::new()
         .invoke(
             &mut ctx,
             "job.run",
             json!({ "path": "j/job.json", "output": "out.nc" }),
         )
-        .unwrap_err();
-    // Two parts and no `verify_part`: which one is the finished shape is not known.
-    assert_eq!(e.code, code::UNSUPPORTED, "{e}");
-    assert!(e.to_string().contains("verify_part"), "{e}");
-    assert!(host.0.borrow().get("out.nc").is_none());
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(v["value"]["report"]["pass"], json!(true));
+    assert_eq!(v["value"]["report"]["metrics"]["part_closed"], json!(true));
+    assert_eq!(v["value"]["report"]["metrics"]["max_gouge_mm"], json!(0.0));
+    let notes: Vec<&str> = v["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["code"] == json!("verify_part"))
+        .map(|d| d["message"].as_str().unwrap())
+        .collect();
+    assert_eq!(notes.len(), 1);
+    assert!(
+        notes[0].contains("derived from the drawing"),
+        "{}",
+        notes[0]
+    );
+    // The profile only cuts a ring around the plate; the rest of the waste stays, which the
+    // derived part (everything outside the plate removed to the bottom) reports as leftover.
+    assert!(host.0.borrow().contains_key("out.nc"));
+}
+
+/// A pocket around a round island, and the island drilled through its middle, verified against
+/// the derived part: closed, no gouge.
+#[test]
+fn pocket_and_drill_pass_against_the_derived_part() {
+    let mut dxf = String::from_utf8(dxf_loop(&[
+        (0.0, 0.0),
+        (60.0, 0.0),
+        (60.0, 30.0),
+        (0.0, 30.0),
+    ]))
+    .unwrap();
+    dxf = dxf.replace(
+        "0\nENDSEC\n0\nEOF\n",
+        "0\nCIRCLE\n8\n0\n10\n30\n20\n15\n40\n6\n0\nENDSEC\n0\nEOF\n",
+    );
+    let dxf = dxf.into_bytes();
+    let hash = sha256::hex(&dxf);
+    let job = commands::job::example_job_with(|v| {
+        v["parts"] = json!([{ "id": "plate", "source": { "path": "plate.dxf", "sha256": hash, "format": "dxf" },
+            "transform": [[1,0,0,20],[0,1,0,15],[0,0,1,21]] }]);
+        v["setups"][0]["operations"] = json!([
+            { "id": "pocket", "tool": "flat6", "kind": { "pocket": {} },
+              "heights": { "bottom": -3.0 }, "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 },
+              "linking": { "entry": { "helix": { "r": 2.0, "angle": 3.0 } } } },
+            { "id": "drill", "tool": "flat6", "kind": { "drill": {} },
+              "heights": { "bottom": -10.0 }, "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 } }
+        ]);
+    });
+    let mut ctx = ctx_with(&[
+        ("j/plate.dxf", dxf),
+        ("j/job.json", serde_json::to_vec_pretty(&job).unwrap()),
+    ]);
+    let v = Registry::new()
+        .invoke(&mut ctx, "job.run", json!({ "path": "j/job.json" }))
+        .unwrap_or_else(|e| panic!("{e}\n{:#?}", e.diagnostics));
+    let r = &v["value"]["report"];
+    assert_eq!(r["pass"], json!(true), "{r:#}");
+    assert_eq!(r["metrics"]["part_closed"], json!(true));
+    assert_eq!(r["metrics"]["max_gouge_mm"], json!(0.0));
+}
+
+/// The derived part catches a program that cuts into the plate: the program made for the plate
+/// verified against the same plate drawn 5 mm further left gouges it.
+#[test]
+fn the_derived_part_catches_a_cut_into_the_plate() {
+    let (mut ctx, host) = plate_job(None, false);
+    Registry::new()
+        .invoke(
+            &mut ctx,
+            "job.run",
+            json!({ "path": "j/job.json", "output": "out.nc" }),
+        )
+        .unwrap();
+    let program = host.0.borrow().get("out.nc").cloned().unwrap();
+    let (mut ctx, host) = plate_job(
+        Some(json!([[1, 0, 0, 15], [0, 1, 0, 15], [0, 0, 1, 21]])),
+        false,
+    );
+    host.0.borrow_mut().insert("out.nc".into(), program);
+    let v = Registry::new()
+        .invoke(
+            &mut ctx,
+            "gcode.verify",
+            json!({ "path": "j/job.json", "gcode": ["out.nc"] }),
+        )
+        .unwrap();
+    assert_eq!(v["value"]["pass"], json!(false));
+    let gouge = v["value"]["report"]["metrics"]["max_gouge_mm"]
+        .as_f64()
+        .unwrap();
+    assert!((gouge - 5.0).abs() < 0.05, "{gouge}");
 }
 
 /// A drawing can turn about Z, scale and move; a tilt or a mirror is an error at the transform.
@@ -711,7 +799,7 @@ fn nothing_is_written_when_verification_fails() {
     let c = pipeline::setup_context(&loaded, 0, &parts).unwrap();
     let m = ctx.machines.get("generic-grbl-300x300").unwrap().clone();
     let start = pathcraft_geom::Pose::new(Vec3::new(0.0, 0.0, 5.0), pathcraft_geom::UnitVec3::Z);
-    let input = pipeline::verify_input(&loaded, &m, 0, &c, &parts, start).unwrap();
+    let (input, _) = pipeline::verify_input(&loaded, &m, 0, &c, &parts, start).unwrap();
     let report = pathcraft_oracle::verify(bad.as_bytes(), &input);
     assert!(!report.pass);
     let e = commands::run::write_if_verified(

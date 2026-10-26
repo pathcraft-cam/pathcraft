@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (M1.6: 2D parts in the engine, drawing transforms)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (M1.16: the derived verification part)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -53,7 +53,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 
 | Layer | Crate | Contents | May depend on |
 |---|---|---|---|
-| L0 | `pathcraft-geom` | `Vec2/Vec3` (f64, mm), `UnitVec3`, `Pose` (point + tool-axis vector), `Iso3` rigid transforms and rotations, polylines with arcs (bulge), polygons with holes, offsetting and regions from loops (PathCraft's own, see below), robust predicates, `libm` wrapper for deterministic trig | external only |
+| L0 | `pathcraft-geom` | `Vec2/Vec3` (f64, mm), `UnitVec3`, `Pose` (point + tool-axis vector), `Iso3` rigid transforms and rotations, polylines with arcs (bulge), polygons with holes, offsetting and regions from loops (PathCraft's own, see below), the planar arrangement of polygons (faces with holes) and ear-clipping triangulation, robust predicates, `libm` wrapper for deterministic trig | external only |
 | L0 | `pathcraft-mesh` | Indexed triangle mesh, STL read/write (binary and ASCII, from bytes), BVH, Z-slicing, upper-envelope height field | geom |
 | L0 | `pathcraft-tool` | Cutter shapes (flat, ball, bull, V-bit, drill, chamfer, engraver), holder stack, tool data types; *data plus profile function* | geom |
 | L0 | `pathcraft-kin` | Kinematic chains: linear and rotary joints, axis directions, pivots, limits. Forward and inverse kinematics, rotary unwrapping (§5.1) | geom |
@@ -249,9 +249,15 @@ removes down to its bottom (pocket and profile `inside`: their regions; profile 
 everything outside them; profile `on`: a band of the tool diameter along the curves; drill: the
 drawn circles; facing: everything above its bottom). That mesh comes from code separate from
 the strategies, but shares their reading of `side`, which is why a supplied part takes
-precedence. The report says which kind of part a pass was judged against. Until the derived
-part lands (M1.16), a setup cut only from drawings needs `verify_part`; without it `job.run`
-stops with `unsupported` at `/setups/n/verify_part` and writes nothing.
+precedence. The run says which part it judged against (a `verify_part` info diagnostic). The
+derived part is built in the engine (`derive.rs`): arcs become chords within 0.001 mm (inside
+the oracle's gouge and leftover tolerances), the stock rectangle is split by every removal
+polygon into faces, each face is left at the lowest bottom of the operations that hold it, and
+faces become top and bottom triangles with vertical walls between different heights. Every wall
+side is split at each height meeting that vertex, so each mesh edge has exactly two triangles,
+which the engine checks before the oracle does; where that is impossible (faces of different
+heights touching at a single point) and for profile `on`, the run stops with `unsupported` and
+asks for `verify_part`.
 
 **Profile, pocket and drill** (M1, `job/1` extended under D27) read the curves of a 2D drawing
 (DXF or SVG), so their part must be one and `heights.bottom` is required (a drawing has no depth

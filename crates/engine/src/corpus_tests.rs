@@ -343,7 +343,7 @@ fn case(e: &Entry) -> Case {
     let g = pipeline::generate(&ctx, &loaded, None).unwrap();
     let machine = pipeline::machine(&ctx, &loaded).unwrap();
     let (posted, _) = pipeline::post(&loaded, machine, &g).unwrap();
-    let input = pipeline::verify_input(
+    let (input, _) = pipeline::verify_input(
         &loaded,
         machine,
         g.setup_index,
