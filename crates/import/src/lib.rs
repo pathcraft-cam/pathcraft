@@ -12,6 +12,7 @@
 
 mod drawing;
 pub mod dxf;
+pub mod svg;
 
 pub use drawing::CHAIN_TOL;
 pub use drawing::Curve;

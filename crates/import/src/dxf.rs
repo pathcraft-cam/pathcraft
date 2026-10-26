@@ -21,12 +21,9 @@ use pathcraft_geom::m;
 use pathcraft_mesh::stl::Units;
 
 use crate::drawing::ChainError;
-use crate::drawing::Closed;
+use crate::drawing::Collector;
 use crate::drawing::Drawing;
-use crate::drawing::Piece;
 use crate::drawing::Warning;
-use crate::drawing::assemble;
-use crate::drawing::dedup;
 
 /// Coordinates beyond this (mm, after unit conversion) are rejected: no machine is a kilometre
 /// wide, and the bound keeps the arithmetic far from overflow.
@@ -331,16 +328,10 @@ const ANNOTATIONS: &[&str] = &[
 
 struct Reader {
     scale: f64,
-    pieces: Vec<Piece>,
-    closed: Vec<Closed>,
-    warnings: Vec<Warning>,
-    entities: usize,
-    vertices: usize,
-    max_vertices: usize,
+    c: Collector,
     z_ignored: usize,
     paper: usize,
     skipped: std::collections::BTreeMap<String, (usize, usize)>,
-    duplicates: usize,
 }
 
 impl Reader {
@@ -353,39 +344,20 @@ impl Reader {
     }
 
     fn count(&mut self, n: usize) -> Result<(), DxfError> {
-        self.vertices = self.vertices.saturating_add(n);
-        if self.vertices > self.max_vertices {
-            return Err(DxfError::TooLarge {
-                what: "vertices",
-                limit: self.max_vertices,
-            });
-        }
-        Ok(())
+        self.c.count(n).map_err(|limit| DxfError::TooLarge {
+            what: "vertices",
+            limit,
+        })
     }
 
+    /// A mirrored object plane reverses the turning direction of every arc.
     fn push(&mut self, mut vertices: Vec<Vertex>, closed: bool, line: usize, mirror: bool) {
         if mirror {
             for v in &mut vertices {
                 v.bulge = -v.bulge;
             }
         }
-        if !closed && let Some(last) = vertices.last_mut() {
-            last.bulge = 0.0;
-        }
-        self.duplicates += dedup(&mut vertices, closed);
-        if vertices.len() < 2 {
-            self.warnings.push(Warning {
-                line: Some(line),
-                message: "a curve of zero length is ignored".to_owned(),
-            });
-            return;
-        }
-        self.entities += 1;
-        if closed {
-            self.closed.push(Closed { vertices, line });
-        } else {
-            self.pieces.push(Piece { vertices, line });
-        }
+        self.c.push(vertices, closed, line);
     }
 
     fn entity(&mut self, e: &Entity, polyline_vertices: &[Entity]) -> Result<(), DxfError> {
@@ -519,7 +491,7 @@ impl Reader {
     fn width_warning(&mut self, e: &Entity, codes: &[i32]) -> Result<(), DxfError> {
         for &c in codes {
             if e.num(c)?.is_some_and(|w| w != 0.0) {
-                self.warnings.push(Warning {
+                self.c.warnings.push(Warning {
                     line: Some(e.line),
                     message: format!("{} width ignored; its centre line is used", e.kind),
                 });
@@ -651,16 +623,10 @@ pub fn read(
 
     let mut r = Reader {
         scale: file_units.to_mm(),
-        pieces: Vec::new(),
-        closed: Vec::new(),
-        warnings: Vec::new(),
-        entities: 0,
-        vertices: 0,
-        max_vertices: limits.max_vertices,
+        c: Collector::new(limits.max_vertices),
         z_ignored: 0,
         paper: 0,
         skipped: std::collections::BTreeMap::new(),
-        duplicates: 0,
     };
     for (name, body) in &sections {
         if *name != "ENTITIES" {
@@ -695,9 +661,9 @@ pub fn read(
         }
     }
 
-    let mut warnings = std::mem::take(&mut r.warnings);
+    let mut extra = Vec::new();
     for (kind, (count, line)) in &r.skipped {
-        warnings.push(Warning {
+        extra.push(Warning {
             line: Some(*line),
             message: format!(
                 "{count} {kind} entities carry no machinable geometry and are ignored"
@@ -705,13 +671,13 @@ pub fn read(
         });
     }
     if r.paper > 0 {
-        warnings.push(Warning {
+        extra.push(Warning {
             line: None,
             message: format!("{} paper-space entities are ignored", r.paper),
         });
     }
     if r.z_ignored > 0 {
-        warnings.push(Warning {
+        extra.push(Warning {
             line: None,
             message: format!(
                 "{} entities have a Z coordinate or elevation other than 0; it is ignored (depths come from the operation)",
@@ -719,19 +685,14 @@ pub fn read(
             ),
         });
     }
-    if r.duplicates > 0 {
-        warnings.push(Warning {
-            line: None,
-            message: format!("{} duplicate vertices merged", r.duplicates),
-        });
-    }
-    if r.entities == 0 {
+    if r.c.curves == 0 {
         return Err(DxfError::Empty);
     }
-    let entities = r.entities;
-    let (drawing, chain_warnings) = assemble(r.pieces, r.closed)
-        .map_err(|ChainError { line, error }| DxfError::Geometry { line, error })?;
-    warnings.extend(chain_warnings);
+    let entities = r.c.curves;
+    r.c.warnings.extend(extra);
+    let (drawing, warnings) =
+        r.c.finish()
+            .map_err(|ChainError { line, error }| DxfError::Geometry { line, error })?;
     Ok((
         drawing,
         DxfReport {

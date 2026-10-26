@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (D27, D29; DXF import built)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (D27, D29; DXF and SVG import built)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -246,6 +246,17 @@ Rules:
   (`SPLINE`, `ELLIPSE`, `INSERT`, …), a tilted object plane, a fitted or 3D polyline and binary
   DXF are errors. Z values are ignored with a warning: depths come from the operation. Building
   regions from the loops (nesting, crossings) belongs to the boolean operations (M1.2).
+* **Built (M1.4): SVG.** The root `width` and `height` must be in mm, cm or in (the unit family
+  agreeing with `units_in_file`) with a `viewBox` of the same scale on both axes; pixel or
+  unit-less sizes and a missing `viewBox` are errors, because exporters disagree on pixels per
+  inch. y is flipped so the part reads as on screen. `path` (all commands), `rect` (rounded
+  corners), `circle`, `ellipse`, `line`, `polyline` and `polygon` under `g`/`a` with `transform`s
+  become the same loops and curves as DXF; circular arcs under a similarity transform stay exact
+  arcs, Béziers, ellipses and skewed arcs become chords within 0.001 mm (with a warning).
+  `text`, `image`, `display: none` and shapes inside `defs` and other undrawn containers are
+  ignored with a warning; `use`, nested `svg` and units on shape attributes are errors. XML is
+  read with `roxmltree` (no DTDs), after a linear scan rejects element nesting deeper than 64,
+  because its parser recurses per level.
 * **STEP import** uses `truck-stepio` pinned to a git revision (its last release is from 2024),
   behind a `step` feature that is native-only in v1; the browser build reads STL and 3MF. truck is
   Apache-2.0 only, which `ATTRIBUTION.md` marks (AGENTS.md rule 5). A wrong mesh is as dangerous as a

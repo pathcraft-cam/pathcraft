@@ -10,5 +10,6 @@ publish.workspace = true
 layer = 1
 
 [dependencies]
+roxmltree = { version = "0.21.1", default-features = false, features = ["std", "positions"] }
 pathcraft-geom = { path = "../geom" }
 pathcraft-mesh = { path = "../mesh" }

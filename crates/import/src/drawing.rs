@@ -83,6 +83,76 @@ pub struct ChainError {
     pub error: GeomError,
 }
 
+/// Gathers the curves of one file: counts vertices against a limit, merges duplicate vertices
+/// and drops zero-length curves, each with a warning, then chains them.
+pub(crate) struct Collector {
+    pieces: Vec<Piece>,
+    closed: Vec<Closed>,
+    pub warnings: Vec<Warning>,
+    /// Curves kept so far.
+    pub curves: usize,
+    vertices: usize,
+    max_vertices: usize,
+    duplicates: usize,
+}
+
+impl Collector {
+    pub fn new(max_vertices: usize) -> Self {
+        Collector {
+            pieces: Vec::new(),
+            closed: Vec::new(),
+            warnings: Vec::new(),
+            curves: 0,
+            vertices: 0,
+            max_vertices,
+            duplicates: 0,
+        }
+    }
+
+    /// Reserves `n` vertices; `Err(limit)` when the file needs more than the limit.
+    pub fn count(&mut self, n: usize) -> Result<(), usize> {
+        self.vertices = self.vertices.saturating_add(n);
+        if self.vertices > self.max_vertices {
+            return Err(self.max_vertices);
+        }
+        Ok(())
+    }
+
+    /// Adds a curve read from `line`; an open curve's last bulge is cleared.
+    pub fn push(&mut self, mut vertices: Vec<Vertex>, closed: bool, line: usize) {
+        if !closed && let Some(last) = vertices.last_mut() {
+            last.bulge = 0.0;
+        }
+        self.duplicates += dedup(&mut vertices, closed);
+        if vertices.len() < 2 {
+            self.warnings.push(Warning {
+                line: Some(line),
+                message: "a curve of zero length is ignored".to_owned(),
+            });
+            return;
+        }
+        self.curves += 1;
+        if closed {
+            self.closed.push(Closed { vertices, line });
+        } else {
+            self.pieces.push(Piece { vertices, line });
+        }
+    }
+
+    /// Chains the pieces; the warnings gathered so far come first.
+    pub fn finish(mut self) -> Result<(Drawing, Vec<Warning>), ChainError> {
+        if self.duplicates > 0 {
+            self.warnings.push(Warning {
+                line: None,
+                message: format!("{} duplicate vertices merged", self.duplicates),
+            });
+        }
+        let (drawing, chain) = assemble(self.pieces, self.closed)?;
+        self.warnings.extend(chain);
+        Ok((drawing, self.warnings))
+    }
+}
+
 /// Collapses runs of vertices closer than [`MIN_SEGMENT`]; returns how many were removed. The
 /// bulge kept is the one of the last vertex of a run (the segment leaving it).
 pub(crate) fn dedup(vertices: &mut Vec<Vertex>, closed: bool) -> usize {
@@ -183,7 +253,7 @@ fn reverse(vertices: &[Vertex]) -> Vec<Vertex> {
 
 /// Joins pieces end to end into the longest chains it can, greedily in file order, and returns
 /// the drawing plus warnings about branch points (three or more ends meeting).
-pub(crate) fn assemble(
+fn assemble(
     pieces: Vec<Piece>,
     closed: Vec<Closed>,
 ) -> Result<(Drawing, Vec<Warning>), ChainError> {
