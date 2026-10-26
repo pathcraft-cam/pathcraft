@@ -1,3 +1,8 @@
+# Every text file is checked out with LF on every platform. rustfmt.toml sets
+# newline_style = "Unix", and the schema and command snapshots compare file text with LF output,
+# so a CRLF checkout (Windows git defaults to core.autocrlf=true) fails fmt and the tests.
+* text=auto eol=lf
+
 # Shell scripts run inside Linux containers; CRLF breaks them.
 *.sh text eol=lf
 
