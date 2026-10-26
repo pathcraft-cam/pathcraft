@@ -1,0 +1,310 @@
+use super::*;
+use crate::plan;
+use pathcraft_geom::Aabb3;
+use pathcraft_geom::Vertex;
+use pathcraft_geom::m;
+use pathcraft_job::Heights;
+use pathcraft_job::OpKind;
+use pathcraft_job::Selection;
+use pathcraft_job::ToolAxis;
+use pathcraft_tool::Cutter;
+use pathcraft_tool::Tool;
+
+fn tool(d: f64) -> Tool {
+    Tool {
+        number: 1,
+        name: "flat".into(),
+        cutter: Cutter::Flat { d },
+        measured_d: None,
+        flute_length: 20.0,
+        shank_d: d,
+        stickout: 30.0,
+        gauge_length: 70.0,
+        flutes: 2,
+        center_cutting: true,
+        max_ramp_angle: None,
+        holder: vec![],
+    }
+}
+
+fn v(x: f64, y: f64) -> Vec2 {
+    Vec2::new(x, y)
+}
+
+fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Polyline {
+    Polyline::new(
+        vec![
+            Vertex::line(v(x0, y0)),
+            Vertex::line(v(x1, y0)),
+            Vertex::line(v(x1, y1)),
+            Vertex::line(v(x0, y1)),
+        ],
+        true,
+    )
+    .unwrap()
+}
+
+fn circle(cx: f64, cy: f64, r: f64) -> Polyline {
+    Polyline::new(
+        vec![
+            Vertex::arc(v(cx + r, cy), 1.0),
+            Vertex::arc(v(cx - r, cy), 1.0),
+        ],
+        true,
+    )
+    .unwrap()
+}
+
+/// A 40 x 20 plate with a 10 mm hole at (20, 10), on stock 60 x 40 with its top at 0; a 6 mm
+/// tool, bottom at -6 (default step 1.5 mm: four levels).
+fn ctx(curves: Vec<Polyline>) -> Context {
+    Context {
+        op_pointer: "/setups/0/operations/0".into(),
+        setup_pointer: "/setups/0".into(),
+        tool: tool(6.0),
+        tool_axis: ToolAxis::default(),
+        stock: Aabb3 {
+            min: Vec3::new(-10.0, -10.0, -21.0),
+            max: Vec3::new(50.0, 30.0, 0.0),
+        },
+        wcs_origin: Vec3::ZERO,
+        part_top: Some(0.0),
+        heights: Heights {
+            bottom: Some(-6.0),
+            ..Heights::default()
+        },
+        safe_z: 5.0,
+        planar: Some(curves),
+        select: Selection::All,
+    }
+}
+
+fn plate() -> Context {
+    ctx(vec![rect(0.0, 0.0, 40.0, 20.0), circle(20.0, 10.0, 5.0)])
+}
+
+fn profile(side: ProfileSide, direction: CutDirection) -> OpKind {
+    OpKind::Profile(Profile {
+        side,
+        direction,
+        tabs: None,
+    })
+}
+
+/// Signed area of a chain's XY path (positive: counter-clockwise).
+fn area(c: &Chain) -> f64 {
+    c.points
+        .windows(2)
+        .map(|w| w[0].x * w[1].y - w[1].x * w[0].y)
+        .sum::<f64>()
+        / 2.0
+}
+
+/// Shortest distance from `p` to the edges of the 40 x 20 rectangle.
+fn rect_distance(p: Vec3) -> f64 {
+    let dx = (0.0 - p.x).max(p.x - 40.0).max(0.0);
+    let dy = (0.0 - p.y).max(p.y - 20.0).max(0.0);
+    if dx > 0.0 || dy > 0.0 {
+        (dx * dx + dy * dy).sqrt()
+    } else {
+        (p.x).min(40.0 - p.x).min(p.y).min(20.0 - p.y)
+    }
+}
+
+#[test]
+fn outside_climb_runs_clockwise_around_the_part_and_inside_its_hole_the_other_way() {
+    let p = plan(
+        &profile(ProfileSide::Outside, CutDirection::Climb),
+        &plate(),
+    )
+    .unwrap();
+    // Two loops (the outline and the hole), four levels each, depth first.
+    assert_eq!(p.toolpath.chains.len(), 8);
+    assert!(p.toolpath.reorder);
+    let z: Vec<f64> = p
+        .toolpath
+        .chains
+        .iter()
+        .take(4)
+        .map(|c| c.points[0].z)
+        .collect();
+    assert_eq!(z, [-1.5, -3.0, -4.5, -6.0]);
+    let tops: Vec<f64> = p
+        .toolpath
+        .chains
+        .iter()
+        .take(4)
+        .map(|c| c.material_top)
+        .collect();
+    assert_eq!(tops, [0.0, -1.5, -3.0, -4.5]);
+    let outline = &p.toolpath.chains[0];
+    // Clockwise, 3 mm off the outline everywhere (within the chord tolerance), closed.
+    assert!(area(outline) < 0.0);
+    assert_eq!(outline.points.first(), outline.points.last());
+    for q in &outline.points {
+        assert!(
+            (rect_distance(*q) - 3.0).abs() <= LINEARIZE_TOL + 1e-9,
+            "{q}"
+        );
+    }
+    // Area of the offset: 46 x 26 with the corners rounded by 3, less the chords' bites.
+    let expect = 40.0 * 20.0 + 2.0 * 3.0 * 60.0 + m::PI * 9.0;
+    assert!(
+        (area(outline).abs() - expect).abs() < 0.05,
+        "{}",
+        area(outline)
+    );
+    // The hole shrinks to radius 2 and is cut counter-clockwise (the part on the right).
+    let hole = &p.toolpath.chains[4];
+    assert!(area(hole) > 0.0);
+    for q in &hole.points {
+        assert!(((*q - Vec3::new(20.0, 10.0, q.z)).length() - 2.0).abs() <= 1e-9);
+    }
+    // Conventional reverses both.
+    let c = plan(
+        &profile(ProfileSide::Outside, CutDirection::Conventional),
+        &plate(),
+    )
+    .unwrap();
+    assert!(area(&c.toolpath.chains[0]) > 0.0 && area(&c.toolpath.chains[4]) < 0.0);
+}
+
+#[test]
+fn inside_cuts_within_the_region_and_reports_what_does_not_fit() {
+    let c = ctx(vec![rect(0.0, 0.0, 40.0, 20.0)]);
+    let p = plan(&profile(ProfileSide::Inside, CutDirection::Climb), &c).unwrap();
+    let l = &p.toolpath.chains[0];
+    // 34 x 14 with sharp corners, counter-clockwise (the surrounding material on the right).
+    assert!((area(l) - 34.0 * 14.0).abs() < 1e-9);
+    assert_eq!(l.points.len(), 5);
+    // A slot 4 mm wide is narrower than the 6 mm tool: a warning with its place, and nothing to cut.
+    let mut c = ctx(vec![rect(0.0, 0.0, 30.0, 4.0), rect(50.0, 0.0, 80.0, 20.0)]);
+    c.stock.max.x = 90.0;
+    let p = plan(&profile(ProfileSide::Inside, CutDirection::Climb), &c).unwrap();
+    assert_eq!(p.diagnostics.len(), 1);
+    assert_eq!(
+        (p.diagnostics[0].severity, p.diagnostics[0].code),
+        (Severity::Warning, code::UNREACHABLE)
+    );
+    assert!(
+        p.diagnostics[0].message.contains("region 0"),
+        "{}",
+        p.diagnostics[0].message
+    );
+    assert_eq!(p.toolpath.chains.len(), 4);
+    let c = ctx(vec![rect(0.0, 0.0, 30.0, 4.0)]);
+    let e = plan(&profile(ProfileSide::Inside, CutDirection::Climb), &c).unwrap_err();
+    assert_eq!(e.code, code::NOTHING_TO_CUT);
+    // allowance_xy moves the path further out.
+    let mut c = plate();
+    c.heights.allowance_xy = Some(0.5);
+    let p = plan(&profile(ProfileSide::Outside, CutDirection::Climb), &c).unwrap();
+    assert!((rect_distance(p.toolpath.chains[0].points[0]) - 3.5).abs() <= LINEARIZE_TOL + 1e-9);
+}
+
+#[test]
+fn on_follows_curves_open_and_closed() {
+    let line = Polyline::new(
+        vec![Vertex::line(v(0.0, 0.0)), Vertex::line(v(10.0, 5.0))],
+        false,
+    )
+    .unwrap();
+    let c = ctx(vec![line.clone(), rect(20.0, 0.0, 30.0, 10.0)]);
+    let p = plan(&profile(ProfileSide::On, CutDirection::Climb), &c).unwrap();
+    let first = &p.toolpath.chains[0];
+    assert_eq!((first.points[0].x, first.points[1].x), (0.0, 10.0));
+    // The closed curve runs clockwise for climb, as if the part were inside it.
+    assert!(area(&p.toolpath.chains[4]) < 0.0);
+    let p = plan(&profile(ProfileSide::On, CutDirection::Conventional), &c).unwrap();
+    assert_eq!(p.toolpath.chains[0].points[0].x, 10.0);
+    assert!(area(&p.toolpath.chains[4]) > 0.0);
+    // Open curves cannot be cut outside or inside.
+    let mut c = ctx(vec![line, rect(20.0, 0.0, 30.0, 10.0)]);
+    c.select = Selection::Curves(vec![0]);
+    let e = plan(&profile(ProfileSide::Outside, CutDirection::Climb), &c).unwrap_err();
+    assert_eq!(e.pointer, "/setups/0/operations/0/geometry/select/curves/0");
+}
+
+#[test]
+fn tabs_leave_spans_uncut_on_the_lowest_levels() {
+    let k = OpKind::Profile(Profile {
+        side: ProfileSide::Outside,
+        direction: CutDirection::Climb,
+        tabs: Some(Tabs {
+            count: 2,
+            width: 4.0,
+            height: 2.0,
+        }),
+    });
+    let c = ctx(vec![rect(0.0, 0.0, 40.0, 20.0)]);
+    let p = plan(&k, &c).unwrap();
+    let ch = &p.toolpath.chains;
+    // A level at the tab top (-4) is added; below it every level is two stretches.
+    let z: Vec<f64> = ch.iter().map(|c| c.points[0].z).collect();
+    assert_eq!(z, [-1.5, -3.0, -4.0, -4.5, -4.5, -6.0, -6.0]);
+    let len = |c: &Chain| {
+        c.points
+            .windows(2)
+            .map(|w| (w[1] - w[0]).length())
+            .sum::<f64>()
+    };
+    let full = len(&ch[0]);
+    let cut: f64 = ch[3..5].iter().map(len).sum();
+    assert!((full - cut - 2.0 * 4.0).abs() < 1e-6, "{full} {cut}");
+    // Each stretch is entered beside a tab: the highest material there is the tab top.
+    assert!(ch[3..].iter().all(|c| c.material_top == -4.0));
+    // The stretches start and end 4 mm apart, at the tabs' edges.
+    assert!(
+        ((ch[3].points.last().unwrap().xy() - ch[4].points[0].xy()).length() - 4.0).abs() < 1e-6
+    );
+    for bad in [
+        Tabs {
+            count: 2,
+            width: 4.0,
+            height: 6.0,
+        },
+        Tabs {
+            count: 20,
+            width: 9.0,
+            height: 1.0,
+        },
+    ] {
+        let k = OpKind::Profile(Profile {
+            side: ProfileSide::Outside,
+            direction: CutDirection::Climb,
+            tabs: Some(bad),
+        });
+        assert!(
+            plan(&k, &c)
+                .unwrap_err()
+                .pointer
+                .contains("/kind/profile/tabs/")
+        );
+    }
+}
+
+#[test]
+fn errors_name_the_field() {
+    let op = "/setups/0/operations/0";
+    let k = profile(ProfileSide::Outside, CutDirection::Climb);
+    let at = |c: &Context| plan(&k, c).unwrap_err().pointer;
+    let mut c = plate();
+    c.tool.center_cutting = false;
+    assert_eq!(at(&c), format!("{op}/tool"));
+    let mut c = plate();
+    c.heights.bottom = Some(-25.0);
+    assert_eq!(at(&c), format!("{op}/heights/bottom"));
+    let mut c = plate();
+    c.heights.bottom = None;
+    assert_eq!(at(&c), format!("{op}/heights/bottom"));
+    let mut c = plate();
+    c.heights.step_down = Some(30.0);
+    assert_eq!(at(&c), format!("{op}/heights/step_down"));
+    let mut c = plate();
+    c.planar = None;
+    assert_eq!(at(&c), format!("{op}/geometry/part"));
+    // Crossing curves make no regions.
+    let c = ctx(vec![rect(0.0, 0.0, 10.0, 10.0), rect(5.0, 5.0, 15.0, 15.0)]);
+    let e = plan(&k, &c).unwrap_err();
+    assert!(e.message.contains("curves 0 and 1 cross"), "{}", e.message);
+}

@@ -18,6 +18,7 @@ mod context;
 pub mod drill;
 pub mod facing;
 pub mod planar;
+pub mod profile;
 
 pub use context::Context;
 use pathcraft_geom::UnitVec3;
@@ -35,6 +36,8 @@ pub mod code {
     pub const NOT_DRILLED: &str = "not_drilled";
     /// A drawn hole is smaller than the tool that drills it.
     pub const HOLE_SMALLER_THAN_TOOL: &str = "hole_smaller_than_tool";
+    /// Geometry the tool cannot reach (narrower than the tool), reported with its location.
+    pub const UNREACHABLE: &str = "unreachable";
 }
 
 /// Cutting chains along a fixed tool axis.
@@ -126,7 +129,7 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
     };
     match kind {
         OpKind::Facing(f) => f.plan(ctx),
-        OpKind::Profile(_) => not_yet("profile", "M1.9"),
+        OpKind::Profile(p) => p.plan(ctx),
         OpKind::Pocket(_) => not_yet("pocket", "M1.10"),
         OpKind::Drill(d) => d.plan(ctx),
     }

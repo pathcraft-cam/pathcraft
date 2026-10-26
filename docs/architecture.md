@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (D27, D29; DXF and SVG import; profile, pocket and drill in job/1; drilling, ordering)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (D27, D29; DXF and SVG import; profile, pocket and drill in job/1; drilling, ordering, profile)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -255,7 +255,15 @@ above the top (default 2). **Built (M1.7):** the drill strategy writes the cycle
 moves, one chain per peck, each retracting fully to `safe_z` (strict rapid policy) and
 descending at rapid only to 1 mm above the previous peck; a dwell is a `G4`. The IR's `Cycle`
 item stays for dialects that opt in to canned cycles later. Selected curves that are not full
-circles, circles outside `diameters` and holes smaller than the tool are reported.
+circles, circles outside `diameters` and holes smaller than the tool are reported. **Built (M1.9): profile.**
+The tool centre runs on the regions offset by the tool radius plus `allowance_xy` (outwards for
+`outside`, inwards for `inside`), or on the curves for `on`; climb keeps the material that
+remains on the right of the travel. A region narrower than the tool is an `unreachable`
+warning with its extent. Levels are even (default step a quarter of the diameter) and depth
+first per loop; linking orders the loops. Tabs add a level at their top; below it each tab span
+is skipped and every stretch between tabs is its own chain, entered beside a tab. Arcs are
+chords within 0.002 mm until arc output lands, and each level enters by plunging until ramps
+land (M1.11), so the tool must cut at its centre.
 
 Rules:
 
