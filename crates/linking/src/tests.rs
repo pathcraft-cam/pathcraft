@@ -228,6 +228,7 @@ fn safe_z_must_clear_the_material() {
             points: vec![Vec3::new(0.0, 0.0, -1.0), Vec3::new(10.0, 0.0, -1.0)],
             material_top: 4.5,
             enters_material: false,
+            dwell: None,
         }],
     };
     let params = LinkParams {
@@ -260,6 +261,7 @@ fn a_start_above_or_below_safe_z_moves_along_the_axis_first() {
             points: vec![Vec3::new(10.0, 0.0, -1.0), Vec3::new(20.0, 0.0, -1.0)],
             material_top: 0.0,
             enters_material: false,
+            dwell: None,
         }],
     };
     let params = LinkParams {
@@ -284,4 +286,57 @@ fn a_start_above_or_below_safe_z_moves_along_the_axis_first() {
         assert_eq!(first, Vec3::new(0.0, 0.0, 5.0));
         assert_eq!(l.end.p, Vec3::new(20.0, 0.0, 5.0));
     }
+}
+
+/// A drilled hole (one point per chain) links to: up, across, rapid down to 1 mm above the
+/// material, plunge, dwell, straight up.
+#[test]
+fn a_drill_chain_plunges_dwells_and_retracts() {
+    let tp = Toolpath {
+        axis: UnitVec3::Z,
+        chains: vec![Chain {
+            points: vec![Vec3::new(10.0, 10.0, -8.0)],
+            material_top: 1.0,
+            enters_material: true,
+            dwell: Some(0.5),
+        }],
+    };
+    let params = LinkParams {
+        op_pointer: "/o".into(),
+        setup_pointer: "/s".into(),
+        safe_z: 5.0,
+        feeds: Feeds {
+            rpm: 1.0,
+            cut: 100.0,
+            plunge: 50.0,
+            ramp: None,
+            lead: None,
+        },
+        linking: Linking::default(),
+    };
+    let l = link(
+        &tp,
+        &params,
+        Pose::new(Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z),
+    )
+    .unwrap();
+    let steps: Vec<String> = l
+        .items
+        .iter()
+        .map(|i| match i {
+            Item::Move(m) => format!("{:?} {}", m.kind, m.to.p),
+            Item::Dwell { seconds } => format!("dwell {seconds}"),
+            other => format!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            "Rapid (10, 10, 5)",
+            "Rapid (10, 10, 2)",
+            "Feed { f: 50.0, class: Plunge } (10, 10, -8)",
+            "dwell 0.5",
+            "Rapid (10, 10, 5)",
+        ]
+    );
 }

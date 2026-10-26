@@ -3,6 +3,7 @@
 use crate::StrategyError;
 use crate::code;
 use pathcraft_geom::Aabb3;
+use pathcraft_geom::Polyline;
 use pathcraft_geom::Vec3;
 use pathcraft_job::Clearance;
 use pathcraft_job::Face;
@@ -11,6 +12,7 @@ use pathcraft_job::FixtureShape;
 use pathcraft_job::Heights;
 use pathcraft_job::Job;
 use pathcraft_job::ROT_IDENTITY;
+use pathcraft_job::Selection;
 use pathcraft_job::Side;
 use pathcraft_job::StockShape;
 use pathcraft_job::ToolAxis;
@@ -38,6 +40,12 @@ pub struct Context {
     pub heights: Heights,
     /// XY rapids happen at or above this height (architecture §3, rapid policy).
     pub safe_z: f64,
+    /// The curves of the operation's 2D drawing, every curve of the file in the order it starts
+    /// there, in the workpiece frame's XY plane. `None` for a 3D part; set by the caller after
+    /// `from_job`, which reads no files.
+    pub planar: Option<Vec<Polyline>>,
+    /// The operation's geometry selection (architecture §3).
+    pub select: Selection,
 }
 
 impl Context {
@@ -211,6 +219,8 @@ impl Context {
             part_top,
             heights: o.heights,
             safe_z,
+            planar: None,
+            select: o.geometry.select.clone(),
         })
     }
 }

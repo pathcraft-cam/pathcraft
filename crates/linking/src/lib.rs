@@ -152,6 +152,9 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
         for &q in rest {
             items.push(mv(cut, q));
         }
+        if let Some(seconds) = chain.dwell {
+            items.push(Item::Dwell { seconds });
+        }
         at = rest.last().copied().unwrap_or(start);
         // Full retract: straight up to safe_z.
         if at.z < safe {

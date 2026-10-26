@@ -250,8 +250,12 @@ so outer curves are cut outside and holes inside), `inside` (the regions are cut
 `height` above the bottom). Pocket: `stepover` (fraction, default 0.4), `pattern` `offset`
 (default) or `zigzag` with its `angle`, `direction`. Drill: the centres of the full circles
 among the selected curves, optionally only `diameters` within [min, max]; `cycle` `simple`,
-`dwell { seconds }` or `peck { depth }` (G81/G82/G83 semantics, expanded to G0/G1 by default,
-§6); the R plane `clearance` mm above the top (default 2).
+`dwell { seconds }` or `peck { depth }` (G81/G82/G83 semantics); the R plane `clearance` mm
+above the top (default 2). **Built (M1.7):** the drill strategy writes the cycles as plain
+moves, one chain per peck, each retracting fully to `safe_z` (strict rapid policy) and
+descending at rapid only to 1 mm above the previous peck; a dwell is a `G4`. The IR's `Cycle`
+item stays for dialects that opt in to canned cycles later. Selected curves that are not full
+circles, circles outside `diameters` and holes smaller than the tool are reported.
 
 Rules:
 

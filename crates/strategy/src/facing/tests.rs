@@ -37,6 +37,8 @@ fn ctx() -> Context {
         part_top: Some(-1.0),
         heights: Heights::default(),
         safe_z: 5.0,
+        planar: None,
+        select: Default::default(),
     }
 }
 

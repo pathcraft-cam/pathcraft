@@ -15,7 +15,9 @@
 )]
 
 mod context;
+pub mod drill;
 pub mod facing;
+pub mod planar;
 
 pub use context::Context;
 use pathcraft_geom::UnitVec3;
@@ -29,6 +31,10 @@ pub mod code {
     pub use pathcraft_job::code::*;
     /// The operation leaves nothing to cut.
     pub const NOTHING_TO_CUT: &str = "nothing_to_cut";
+    /// Selected curves a drill operation leaves out (not circles, outside the diameters).
+    pub const NOT_DRILLED: &str = "not_drilled";
+    /// A drawn hole is smaller than the tool that drills it.
+    pub const HOLE_SMALLER_THAN_TOOL: &str = "hole_smaller_than_tool";
 }
 
 /// Cutting chains along a fixed tool axis.
@@ -48,6 +54,8 @@ pub struct Chain {
     /// Whether the entry lowers the tool into material (it then needs a centre-cutting tool or
     /// a ramp).
     pub enters_material: bool,
+    /// Seconds to wait at the last point before leaving it (a drill dwell). Default: none.
+    pub dwell: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,7 +123,7 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
         OpKind::Facing(f) => f.plan(ctx),
         OpKind::Profile(_) => not_yet("profile", "M1.9"),
         OpKind::Pocket(_) => not_yet("pocket", "M1.10"),
-        OpKind::Drill(_) => not_yet("drill", "M1.7"),
+        OpKind::Drill(d) => d.plan(ctx),
     }
 }
 

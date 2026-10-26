@@ -203,6 +203,7 @@ impl Strategy for Facing {
                         points,
                         material_top,
                         enters_material,
+                        dwell: None,
                     });
                 }
                 FacingPattern::OneWay => {
@@ -211,6 +212,7 @@ impl Strategy for Facing {
                             points: vec![at(a, t, z), at(b, t, z)],
                             material_top,
                             enters_material,
+                            dwell: None,
                         });
                     }
                 }

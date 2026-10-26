@@ -113,7 +113,7 @@ the achievable surface cannot be measured yet.
 | M1.4 | import: SVG (`path`, basic shapes, `transform`, `viewBox` and physical units or an error), same output as DXF | 10 |
 | M1.5 | job: `profile`, `pocket` and `drill` operation kinds, 2D part sources and geometry selection (extends `job/1`, D27) | 6 |
 | M1.6 | engine, CLI and MCP: DXF/SVG `part.import`, 2D parts in `job.run` against the part the oracle verifies **(proposed, open: D30)** | 4 |
-| M1.7 | drilling strategy: hole detection from circles, `DrillCycle` in the IR, expansion to G0/G1 with pecks in the post | 8 |
+| M1.7 | drilling strategy: hole detection from circles, simple, dwell and peck cycles as plain moves (canned-cycle output, the IR's `Cycle`, stays opt-in for later) | 8 |
 | M1.8 | linking: ordering (nearest-neighbour, then 2-opt) for holes and regions | 6 |
 | M1.9 | profile strategy: inside/outside, climb/conventional, step-downs, tabs | 14 |
 | M1.10 | pocket strategy: offset pocketing with islands, zigzag clearing | 16 |
