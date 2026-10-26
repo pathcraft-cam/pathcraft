@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (D28: the owner writes the M1 oracle)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (D28: the owner writes the M1 oracle; D29 settled)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -245,11 +245,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Verify the citations marked "Not verified" in `local/research/` before an
   algorithm relies on them, and the controller facts in the dialect open items (FluidNC, GRBL M6,
   multi-axis support).
-- Path blending: LinuxCNC and Mach blend corners by their configuration (G64), so the cut path
-  can deviate from the programmed path the oracle checks. Decide whether the preamble sets
-  exact-path mode (G61) where documented, or whether a stated blend tolerance enters the check
-  tolerances. Until then the oracle treats G61/G64 as a `block` finding ([oracle.md](oracle.md) §2).
-  Settle before the LinuxCNC post (M1).
 - Patent freedom-to-operate review before adaptive Stage B (owner commissions it; spending).
 - Owner review of [oracle.md](oracle.md), including the multi-axis changes.
 - Oracle (M0.7) points for the owner, where oracle.md leaves the implementation a choice:

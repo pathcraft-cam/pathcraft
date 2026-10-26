@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (D27: additive schema changes extend version 1 before v1.0)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (D27: additive schema changes extend version 1 before v1.0; D29: G61 in the preamble)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -477,7 +477,7 @@ Dialect {
   line_numbers: Off | Every(n),  program_delims: Option<'%'>,
   preamble: [Word],   postamble: [Word],             # see below
   tool_change: M6 | M6Probe | PauseM0 | SplitFiles,
-  supports: { g43: bool, g64: Option<f64>, g91_1: bool, unit_words: bool, m7: bool, m8: bool, g53: bool },
+  supports: { g43: bool, g61: bool, g91_1: bool, unit_words: bool, m7: bool, m8: bool, g53: bool },
   rotary: { words: [A | B | C], wrap: Continuous | Shortest | Signed,      # how the controller treats
             feed_mode: InverseTime | DegPerMin | None, tcp: None | G43_4 }, # rotary moves; empty = no rotaries
   # never emitted by any dialect: G28, G28.1, G30, G92, G10, G41/G42, R-format arcs, N numbers
@@ -503,7 +503,8 @@ Dialect {
 * **Mandatory preamble** (golden rule 1). The writer *always* emits, in this order, before any
   motion: units (`G21`/`G20`), plane `G17`, absolute `G90`, arc mode `G91.1` where the dialect
   supports it, feed-per-minute `G94`, cancel comp `G40`, cancel canned `G80`, cancel TLO `G49`
-  where supported, WCS select (`G54`…). A post cannot turn these off. The oracle independently
+  where supported, exact path `G61` where the dialect documents it (D29, [gcode.md](gcode.md) §1),
+  WCS select (`G54`…). A post cannot turn these off. The oracle independently
   checks that units, plane and distance mode are set explicitly before the first motion.
 * **Postamble**: spindle off, coolant off, retract to `safe_z` with `G0` in the WCS on every
   controller (never `G28`, and no `G53` in v1), `M30` (or `M2`). Reason (D26): the oracle can
