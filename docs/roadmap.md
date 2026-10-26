@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (D28: the owner writes the M1 oracle; D29 settled)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (M1 work package table; D28, D29)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -102,6 +102,24 @@ the simulator, fixtures (`KeepOut`), the achievable surface and coverage against
 accepted where documented (D29). Agents write the generators. Until the oracle lands, they emit
 lines only (arcs linearised), the LinuxCNC post waits for it, and the coverage criteria against
 the achievable surface cannot be measured yet.
+
+| ID | Work package | h |
+|---|---|---|
+| M1.1 | geom 2D: `Vec2`, polylines with arcs (bulge), closed regions with holes, orientation, containment, deterministic arc linearisation within a tolerance | 10 |
+| M1.2 | geom offsets and booleans for regions with holes: dependency audit (licence, `std` transcendental calls, hash iteration, architecture §10) or a clean-room implementation, behind a small `geom` API | 12 |
+| M1.3 | import: DXF (ASCII; `LINE`, `ARC`, `CIRCLE`, `LWPOLYLINE`, `POLYLINE`; `$INSUNITS` or an error), chaining into closed regions and open curves, bounding-box diagnostic | 12 |
+| M1.4 | import: SVG (`path`, basic shapes, `transform`, `viewBox` and physical units or an error), same output as DXF | 10 |
+| M1.5 | job: `profile`, `pocket` and `drill` operation kinds, 2D part sources and geometry selection (extends `job/1`, D27) | 6 |
+| M1.6 | engine, CLI and MCP: DXF/SVG `part.import`, 2D parts in `job.run` | 4 |
+| M1.7 | drilling strategy: hole detection from circles, `DrillCycle` in the IR, expansion to G0/G1 with pecks in the post | 8 |
+| M1.8 | linking: ordering (nearest-neighbour, then 2-opt) for holes and regions | 6 |
+| M1.9 | profile strategy: inside/outside, climb/conventional, step-downs, tabs | 14 |
+| M1.10 | pocket strategy: offset pocketing with islands, zigzag clearing | 16 |
+| M1.11 | entries and leads: plunge, ramp, helix; lead-in and lead-out arcs (linearised until the oracle reads arcs) | 10 |
+| M1.12 | unreachable regions: corner-rest and narrow-slot warnings with locations | 6 |
+| M1.13 | posts: arc output (GRBL, LinuxCNC), LinuxCNC (after M1.15 accepts G61), Smoothieware (after the hardware check, architecture §6) | 8 |
+| M1.14 | corpus to 15 parts, goldens, injected-fault tests | 8 |
+| M1.15 | oracle, **owner** (D28): arcs and helices in the simulator, `KeepOut` fixtures, achievable surface and coverage against it, G61 accepted where documented (D29) | 16 |
 
 Exit criteria:
 - [ ] Corpus (15 parts) × applicable ops: 0 gouge, rapid, limit or envelope errors.
