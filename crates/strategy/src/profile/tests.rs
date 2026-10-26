@@ -147,7 +147,15 @@ fn outside_climb_runs_clockwise_around_the_part_and_inside_its_hole_the_other_wa
             "{q}"
         );
     }
-    // Area of the offset: 46 x 26 with the corners rounded by 3, less the chords' bites.
+    // No point of any edge comes closer to the part than the tool radius: the rounded corners
+    // are tangent polygons outside the arcs, not chords inside them.
+    for w in outline.points.windows(2) {
+        for k in 0..=20 {
+            let q = w[0] + (w[1] - w[0]) * (k as f64 / 20.0);
+            assert!(rect_distance(q) >= 3.0 - 1e-9, "{q}: {}", rect_distance(q));
+        }
+    }
+    // Area of the offset: 46 x 26 with the corners rounded by 3, give or take the edges.
     let expect = 40.0 * 20.0 + 2.0 * 3.0 * 60.0 + m::PI * 9.0;
     assert!(
         (area(outline).abs() - expect).abs() < 0.05,

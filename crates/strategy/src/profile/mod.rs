@@ -8,8 +8,9 @@
 //! conventional). Levels are spread evenly from the top to the bottom, as in facing; tabs are
 //! uncut spans of the lowest levels, spaced evenly along each loop.
 //!
-//! Arcs are replaced by chords within `LINEARIZE_TOL` until arc output lands (M1.13, after the
-//! oracle reads arcs, M1.15). A loop's levels form one group (depth first), so linking orders
+//! Arcs are replaced by straight edges within `LINEARIZE_TOL` until arc output lands (M1.13,
+//! after the oracle reads arcs, M1.15): chords where the remaining material is outside the
+//! arc, tangent polygons where it is inside, so the path never moves towards that material. A loop's levels form one group (depth first), so linking orders
 //! the loops. Each level enters by plunging at the loop's start point (ramps: M1.11), so the
 //! tool must cut at its centre.
 
@@ -30,6 +31,7 @@ use crate::fixed_axis;
 use crate::planar;
 use pathcraft_geom::OffsetLimits;
 use pathcraft_geom::Polyline;
+use pathcraft_geom::Side;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::Vec3;
 use pathcraft_job::CutDirection;
@@ -81,10 +83,17 @@ struct Path {
 }
 
 impl Path {
-    fn from(p: &Polyline, reverse: bool, budget: &mut usize) -> Result<Path, String> {
+    /// `avoid`: the side of travel where the material that remains lies; arcs bending towards
+    /// it are linearised outwards, so the chords never cut into it.
+    fn from(
+        p: &Polyline,
+        reverse: bool,
+        avoid: Option<Side>,
+        budget: &mut usize,
+    ) -> Result<Path, String> {
         let pl = if reverse { p.reversed() } else { p.clone() };
         let mut points = pl
-            .linearize(LINEARIZE_TOL, *budget)
+            .linearize_avoiding(LINEARIZE_TOL, *budget, avoid)
             .map_err(|e| e.to_string())?;
         if pl.is_closed()
             && let Some(&first) = points.first()
@@ -239,6 +248,8 @@ impl Strategy for Profile {
         let too_many = |m: String| StrategyError::new(code::TOO_LARGE, format!("{op}/geometry"), m);
         let mut paths: Vec<Path> = Vec::new();
         let climb = self.direction == CutDirection::Climb;
+        // Climb keeps the remaining material on the right of the travel, conventional on the left.
+        let keep = Some(if climb { Side::Right } else { Side::Left });
         match self.side {
             ProfileSide::Outside | ProfileSide::Inside => {
                 let regions = planar::selected_regions(ctx, &ctx.select)?;
@@ -272,7 +283,8 @@ impl Strategy for Profile {
                     let reverse = outside == climb;
                     for g in &grown {
                         for b in std::iter::once(g.outer()).chain(g.holes()) {
-                            paths.push(Path::from(b, reverse, &mut budget).map_err(too_many)?);
+                            paths
+                                .push(Path::from(b, reverse, keep, &mut budget).map_err(too_many)?);
                         }
                     }
                 }
@@ -287,7 +299,8 @@ impl Strategy for Profile {
                     } else {
                         !climb
                     };
-                    paths.push(Path::from(c, reverse, &mut budget).map_err(too_many)?);
+                    // On the curve itself both sides are cut; chords are as good as tangents.
+                    paths.push(Path::from(c, reverse, None, &mut budget).map_err(too_many)?);
                 }
             }
         }

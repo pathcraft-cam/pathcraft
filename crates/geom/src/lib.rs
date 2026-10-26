@@ -28,6 +28,7 @@ pub use curve::MIN_SEGMENT;
 pub use curve::Polyline;
 pub use curve::Region;
 pub use curve::Segment;
+pub use curve::Side;
 pub use curve::Vertex;
 pub use isect::POINT_EPS;
 pub use iso::Iso3;

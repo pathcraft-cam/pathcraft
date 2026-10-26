@@ -85,6 +85,13 @@ impl fmt::Display for GeomError {
 
 impl std::error::Error for GeomError {}
 
+/// A side of the direction of travel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+}
+
 /// A polyline vertex. `bulge` describes the segment from this vertex to the next:
 /// 0 is a straight line, otherwise tan(θ/4) of the arc's signed sweep θ (positive
 /// counter-clockwise; 1 is a half circle).
@@ -240,31 +247,61 @@ impl Segment {
     }
 
     /// Points from (excluding) `a` to (including) `b`, with every chord within `tol` of the arc.
-    fn push_points(&self, tol: f64, out: &mut Vec<Vec2>, limit: usize) -> Result<(), GeomError> {
-        let n = match self.arc() {
-            None => 1,
-            Some(g) => {
-                // Largest step whose sagitta r(1 − cos(φ/2)) stays within tol, at most a quarter turn.
-                let step = if tol >= g.radius {
-                    m::PI / 2.0
-                } else {
-                    (2.0 * m::acos(1.0 - tol / g.radius)).min(m::PI / 2.0)
-                };
-                let n = (g.sweep.abs() / step).ceil();
-                if !(n >= 1.0 && n <= limit as f64) {
-                    return Err(GeomError::TooManyPoints { limit });
-                }
-                n as usize
+    /// When `avoid` names the side of travel the centre lies on, the arc is replaced by a
+    /// circumscribed polygon instead (edges tangent to the arc, vertices outside it), so no
+    /// point comes closer to the centre than the radius; otherwise by inscribed chords.
+    fn push_points(
+        &self,
+        tol: f64,
+        out: &mut Vec<Vec2>,
+        limit: usize,
+        avoid: Option<Side>,
+    ) -> Result<(), GeomError> {
+        let Some(g) = self.arc() else {
+            if out.len() >= limit {
+                return Err(GeomError::TooManyPoints { limit });
             }
+            out.push(self.b);
+            return Ok(());
         };
-        if out.len().saturating_add(n) > limit {
+        // Counter-clockwise arcs have their centre on the left of the travel.
+        let centre_side = if g.sweep > 0.0 {
+            Side::Left
+        } else {
+            Side::Right
+        };
+        let outside = avoid == Some(centre_side);
+        // Largest step with the deviation within tol, at most a quarter turn: the sagitta
+        // r(1 − cos(φ/2)) for chords, r(1/cos(φ/2) − 1) for tangents.
+        let step = if tol >= g.radius {
+            m::PI / 2.0
+        } else if outside {
+            (2.0 * m::acos(g.radius / (g.radius + tol))).min(m::PI / 2.0)
+        } else {
+            (2.0 * m::acos(1.0 - tol / g.radius)).min(m::PI / 2.0)
+        };
+        let n = (g.sweep.abs() / step).ceil();
+        if !(n >= 1.0 && n <= limit as f64) {
             return Err(GeomError::TooManyPoints { limit });
         }
-        if let Some(g) = self.arc() {
-            let r0 = self.a - g.center;
-            let start = m::atan2(r0.y, r0.x);
+        let n = n as usize;
+        let needed = if outside { n + 1 } else { n };
+        if out.len().saturating_add(needed) > limit {
+            return Err(GeomError::TooManyPoints { limit });
+        }
+        let r0 = self.a - g.center;
+        let start = m::atan2(r0.y, r0.x);
+        let phi = g.sweep / n as f64;
+        if outside {
+            // Tangents at the n + 1 points meet halfway between them, at r / cos(φ/2).
+            let r_out = g.radius / m::cos(phi / 2.0);
+            for k in 0..n {
+                let t = start + phi * (k as f64 + 0.5);
+                out.push(g.center + Vec2::new(m::cos(t), m::sin(t)) * r_out);
+            }
+        } else {
             for k in 1..n {
-                let t = start + g.sweep * (k as f64 / n as f64);
+                let t = start + phi * k as f64;
                 out.push(g.center + Vec2::new(m::cos(t), m::sin(t)) * g.radius);
             }
         }
@@ -406,6 +443,19 @@ impl Polyline {
     /// The vertices as points, with each arc replaced by chords within `tol` of it. A closed
     /// polyline does not repeat its first point. Fails when more than `limit` points are needed.
     pub fn linearize(&self, tol: f64, limit: usize) -> Result<Vec<Vec2>, GeomError> {
+        self.linearize_avoiding(tol, limit, None)
+    }
+
+    /// Like [`Polyline::linearize`], but no point comes closer than the curve itself to
+    /// anything on the `avoid` side of the travel: arcs bending towards that side are replaced
+    /// by circumscribed polygons (deviating outwards by at most `tol`), the others by chords.
+    /// A tool centre path linearised this way never moves towards the material it must leave.
+    pub fn linearize_avoiding(
+        &self,
+        tol: f64,
+        limit: usize,
+        avoid: Option<Side>,
+    ) -> Result<Vec<Vec2>, GeomError> {
         if !(tol.is_finite() && tol > 0.0) {
             return Err(GeomError::BadTolerance);
         }
@@ -414,7 +464,7 @@ impl Polyline {
             out.push(v.p);
         }
         for s in self.segments() {
-            s.push_points(tol, &mut out, limit)?;
+            s.push_points(tol, &mut out, limit, avoid)?;
         }
         if self.closed {
             out.pop();
@@ -719,6 +769,39 @@ mod tests {
         }
         // A tolerance larger than the radius still gives a polygon (quarter-turn steps).
         assert_eq!(circle(1.0).linearize(5.0, 100).unwrap().len(), 4);
+    }
+
+    /// Avoiding the centre side, every point of every edge stays at or outside the radius and
+    /// within `tol` of it; the other side keeps the inscribed chords.
+    #[test]
+    fn circumscribed_linearisation_never_enters_the_circle() {
+        let tol = 0.002;
+        let c = circle(10.0); // counter-clockwise: the centre is on the left
+        let pts = c.linearize_avoiding(tol, 10_000, Some(Side::Left)).unwrap();
+        let n = pts.len();
+        for i in 0..n {
+            let (a, b) = (pts[i], pts[(i + 1) % n]);
+            // The closest point of the edge to the centre.
+            let d = b - a;
+            let t = (-a.dot(d) / d.dot(d)).clamp(0.0, 1.0);
+            let closest = (a + d * t).length();
+            assert!(closest >= 10.0 - 1e-12, "edge {i}: {closest}");
+            assert!(a.length() <= 10.0 + tol + 1e-12);
+        }
+        // The arc end points are kept exactly.
+        assert!(pts.contains(&v(10.0, 0.0)) && pts.contains(&v(-10.0, 0.0)));
+        // Avoiding the other side gives the plain chords.
+        assert_eq!(
+            c.linearize_avoiding(tol, 10_000, Some(Side::Right))
+                .unwrap(),
+            c.linearize(tol, 10_000).unwrap()
+        );
+        // Clockwise, the centre is on the right.
+        let cw = c
+            .reversed()
+            .linearize_avoiding(tol, 10_000, Some(Side::Right))
+            .unwrap();
+        assert!(cw.iter().all(|p| p.length() >= 10.0 - 1e-12));
     }
 
     #[test]

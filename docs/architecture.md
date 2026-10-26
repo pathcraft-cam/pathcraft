@@ -261,8 +261,11 @@ The tool centre runs on the regions offset by the tool radius plus `allowance_xy
 remains on the right of the travel. A region narrower than the tool is an `unreachable`
 warning with its extent. Levels are even (default step a quarter of the diameter) and depth
 first per loop; linking orders the loops. Tabs add a level at their top; below it each tab span
-is skipped and every stretch between tabs is its own chain, entered beside a tab. Arcs are
-chords within 0.002 mm until arc output lands, and each level enters by plunging until ramps
+is skipped and every stretch between tabs is its own chain, entered beside a tab. Arcs become
+straight edges within 0.002 mm until arc output lands: chords where the remaining material is
+outside the arc, tangent polygons where it is inside (a convex corner of an outside profile),
+so a path never moves towards the material it must leave (`geom::Polyline::linearize_avoiding`).
+Each level enters by plunging until ramps
 land (M1.11), so the tool must cut at its centre.
 
 Rules:
