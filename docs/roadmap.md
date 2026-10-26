@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-24 · **Change:** minor (M0.9 done: render, crash reports)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (done "Open" items removed: M0 exit-criterion tests, M0 fuzz tests)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -215,8 +215,6 @@ Exit criteria:
 
 Items that belong to no work package yet. Remove an item when a package takes it or it lands.
 
-- Write the M0 exit criteria as tests (`#[ignore]` until they pass), so milestone status comes from
-  test results.
 - MCP structured tool output (`outputSchema` from the registry's output schemas,
   `structuredContent`), once a client needs it; today results are JSON text (architecture §9).
 - PR template: the clean-room statement from CONTRIBUTING.md as a checkbox.
@@ -237,8 +235,8 @@ Items that belong to no work package yet. Remove an item when a package takes it
   acceptance; a real GRBL machine for the "parts cut" criterion).
 - Release signing (Apple developer account, Windows code-signing certificate) costs money: owner
   decision before M5.
-- Pull fuzzing forward: "every command survives empty or garbage params" in M0, gcode parser
-  fuzzing in M0 or M1 (the 24 h run stays in M5).
+- `cargo fuzz` targets for the gcode parser and the importers in M1, ahead of the 24 h run in
+  M5. M0 has seeded random-input tests (every command, STL, the parser).
 - Generate simple corpus parts in code (`xtask gen-corpus`); keep real CAD files in a separate
   corpus repository, fetched at pinned commits and sha256-verified, never committed here.
 - Verify the citations marked "Not verified" in `local/research/` before an
