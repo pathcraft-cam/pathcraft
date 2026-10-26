@@ -5,6 +5,9 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+# The cargo registry is a named volume (devcontainer.json), which Docker creates root-owned.
+sudo chown "$(id -un)":rustlang /usr/local/cargo/registry
+
 # Installs the channel, components and targets from rust-toolchain.toml.
 rustup toolchain install --no-self-update
 
