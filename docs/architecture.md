@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-24 · **Change:** minor (M0.9: sim.render_png and CLI render, MCP image content, crash reports of the panic guard)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (D27: additive schema changes extend version 1 before v1.0)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -158,7 +158,11 @@ happens only at the UI and post boundaries, so the engine has one code path.
 files, CLI and MCP, which speaks the same JSON.
 
 * Every file has a versioned `schema` field (`"pathcraft.job/1"`, `"pathcraft.machine/1"`, …).
-  Changing a format bumps the version (an owner decision, AGENTS.md).
+  Changing a format bumps the version (an owner decision, AGENTS.md). Until v1.0, an additive
+  change extends the current version instead (D27): a new enum variant or a new optional field
+  with a default, so every file that was valid stays valid with the same meaning. Changing a
+  meaning or a default, removing or renaming something, or making a field required is a format
+  change.
 * Writing is deterministic: keys in a fixed order (struct order, `BTreeMap`/`IndexMap`, never
   `HashMap`), so saving the same data twice gives the same bytes (§10).
 * Numbers round-trip exactly (`serde_json` feature `float_roundtrip`).
@@ -201,7 +205,7 @@ Job
 
 **Schema 1 in JSON.** The published schemas are `schemas/pathcraft.job-1.json` and
 `schemas/pathcraft.machine-1.json`, generated from the types; a test fails when they drift, and
-regenerating them is a format change. Enums are written externally tagged in snake_case
+regenerating them for anything but an additive change (D27) is a format change. Enums are written externally tagged in snake_case
 (`{"ref": {"id": "…"}}` or `{"inline": {…}}` for the machine, `{"fixed": [0, 0, 1]}` for the
 tool axis, `{"facing": {…}}` for the operation kind), except cutters and machine axes, which
 carry a `kind` field. A tool-library entry is `{ id, tool, presets }` with the physical `Tool`
@@ -264,7 +268,7 @@ Rules:
   `unsupported_axis_mode` with the JSON pointer. 4-axis support then adds behaviour, not a
   file-format migration.
 * `Operation.kind` is a closed, tagged enum. A new strategy adds a variant and a module, and
-  touches nothing else.
+  touches nothing else; the variant extends `pathcraft.job/1` (D27).
 * Part geometry is referenced by path + sha256. A mismatched hash is a warning when reading and
   an error when running a job, unless `--accept-changed-parts` is given.
 
