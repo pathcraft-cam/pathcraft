@@ -563,6 +563,34 @@ fn the_derived_part_catches_a_cut_into_the_plate() {
     assert!((gouge - 5.0).abs() < 0.05, "{gouge}");
 }
 
+/// Line leads on a profile: straight on along the end moves, through the waste, verified.
+#[test]
+fn line_leads_pass_verification() {
+    let (mut ctx, host) = plate_job(None, true);
+    let mut job: Value =
+        serde_json::from_slice(&host.0.borrow().get("j/job.json").cloned().unwrap()).unwrap();
+    job["setups"][0]["operations"][0]["linking"] = json!({ "lead_in": { "line": { "length": 5.0 } }, "lead_out": { "line": { "length": 5.0 } } });
+    host.0
+        .borrow_mut()
+        .insert("j/job.json".into(), serde_json::to_vec(&job).unwrap());
+    let v = Registry::new()
+        .invoke(&mut ctx, "job.run", json!({ "path": "j/job.json" }))
+        .unwrap_or_else(|e| panic!("{e}\n{:#?}", e.diagnostics));
+    assert_eq!(v["value"]["report"]["pass"], json!(true));
+    assert_eq!(v["value"]["report"]["metrics"]["max_gouge_mm"], json!(0.0));
+    // A lead longer than the room (here the 50 mm the strategy measures up to) is refused,
+    // with the room in the message.
+    job["setups"][0]["operations"][0]["linking"] =
+        json!({ "lead_in": { "line": { "length": 80.0 } } });
+    host.0
+        .borrow_mut()
+        .insert("j/job.json".into(), serde_json::to_vec(&job).unwrap());
+    let e = Registry::new()
+        .invoke(&mut ctx, "job.run", json!({ "path": "j/job.json" }))
+        .unwrap_err();
+    assert!(e.message.contains("room for"), "{e}");
+}
+
 /// A drawing can turn about Z, scale and move; a tilt or a mirror is an error at the transform.
 #[test]
 fn a_drawing_transform_must_keep_it_level() {

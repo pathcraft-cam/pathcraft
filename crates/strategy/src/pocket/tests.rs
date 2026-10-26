@@ -70,6 +70,7 @@ fn ctx(curves: Vec<Polyline>) -> Context {
         planar: Some(curves),
         select: Selection::All,
         wants_leads: false,
+        helix_r: None,
     }
 }
 
@@ -140,7 +141,10 @@ fn bottom_segments(p: &Plan) -> Vec<(Vec2, Vec2)> {
 /// its boundary. Coverage: every point of the region within the radius of the reachable
 /// centres (the region shrunk by the radius) is swept.
 fn check(curves: Vec<Polyline>, kind: OpKind, samples: usize) {
-    let c = ctx(curves.clone());
+    check_in(ctx(curves.clone()), curves, kind, samples);
+}
+
+fn check_in(c: Context, curves: Vec<Polyline>, kind: OpKind, samples: usize) {
     let r = 3.0;
     let p = plan(&kind, &c).unwrap();
     let region = &regions_from_loops(&curves).unwrap()[0];
@@ -333,4 +337,40 @@ fn errors_name_the_field() {
     let mut c = ctx(vec![rect(0.0, 0.0, 60.0, 40.0)]);
     c.heights.step_down = Some(1e-9);
     assert_eq!(at(&c), format!("{op}/heights/step_down"));
+}
+
+/// A helix entry needs room at every chain's start: zigzag passes, which start on the zone's
+/// edge, get an entry point in front with room for the helix, joined inside the zone; coverage
+/// and the no-gouge check still hold.
+#[test]
+fn zigzag_passes_get_room_for_a_helix() {
+    for curves in shapes() {
+        let k = OpKind::Pocket(Pocket {
+            stepover: 0.5,
+            pattern: PocketPattern::Zigzag,
+            angle: 30.0,
+            direction: CutDirection::Climb,
+        });
+        let mut c = ctx(curves.clone());
+        let plain = plan(&k, &c).unwrap();
+        assert!(plain.toolpath.chains.iter().any(|ch| ch.entry_room < 4.0));
+        c.helix_r = Some(2.0);
+        let p = plan(&k, &c).unwrap();
+        assert_eq!(p.toolpath.chains.len(), plain.toolpath.chains.len());
+        for ch in &p.toolpath.chains {
+            assert!(
+                ch.entry_room >= 4.0,
+                "{} at {} ({} points)",
+                ch.entry_room,
+                ch.points[0],
+                ch.points.len()
+            );
+        }
+        check_in(c, curves, k, 1500);
+    }
+    // No point of the zone has the room: the path is left as it is, and linking reports it.
+    let mut c = ctx(vec![rect(0.0, 0.0, 60.0, 9.0)]);
+    c.helix_r = Some(2.0);
+    let p = plan(&pocket(PocketPattern::Zigzag, 0.4), &c).unwrap();
+    assert!(p.toolpath.chains.iter().all(|ch| ch.entry_room < 4.0));
 }

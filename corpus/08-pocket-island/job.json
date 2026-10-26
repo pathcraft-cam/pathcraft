@@ -3,7 +3,7 @@
   "schema": "pathcraft.job/1",
   "meta": {
     "name": "08-pocket-island",
-    "notes": "A 70 x 50 mm pocket around a round island of 16 mm diameter, 3 mm deep, zigzag at 30 degrees, ramped entries."
+    "notes": "A 70 x 50 mm pocket around a round island of 16 mm diameter, 3 mm deep, zigzag at 30 degrees, helical entries."
   },
   "machine": {
     "ref": {
@@ -110,7 +110,8 @@
           },
           "linking": {
             "entry": {
-              "ramp": {
+              "helix": {
+                "r": 2,
                 "angle": 3
               }
             }

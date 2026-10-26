@@ -12,7 +12,11 @@
 //! Arcs become straight edges that never leave the zone (`linearize_avoiding`), until arc
 //! output lands (M1.13). Every link and connector is checked against the zone's edges; one
 //! that would cross them ends the chain instead. Each chain records how far its start is from
-//! the zone's edges, the room a helix entry may use (linking, M1.11).
+//! the zone's edges, the room a helix entry may use (linking, M1.11). With a helix entry, a path
+//! that starts with less room than the helix needs (zigzag passes start on the zone's edge) gets
+//! an entry point in front: the nearest point of a grid over the zone with the room that a
+//! straight move inside the zone reaches; a closed ring is first turned to start where that
+//! point is nearest.
 
 #[cfg(test)]
 mod tests;
@@ -91,6 +95,60 @@ impl Edges {
     fn blocks(&self, a: Vec2, b: Vec2) -> bool {
         self.0.iter().any(|&(c, d)| crosses(a, b, c, d))
     }
+
+    /// Distance from `p` to the nearest edge.
+    fn room(&self, p: Vec2) -> f64 {
+        self.0
+            .iter()
+            .map(|&(a, b)| seg_dist(p, a, b))
+            .fold(f64::INFINITY, f64::min)
+    }
+}
+
+/// Most grid points sampled when looking for a helix entry point.
+const MAX_ENTRY_SAMPLES: usize = 40_000;
+
+/// Points of the zone at least `need` from its edges, on a grid (spacing a quarter of `need`,
+/// coarser for large zones): the candidate helix entry points.
+fn roomy_points(zone: &[Region], edges: &Edges, need: f64) -> Vec<Vec2> {
+    let Some(bb) = zone
+        .iter()
+        .map(Region::bbox)
+        .reduce(pathcraft_geom::Aabb2::union)
+    else {
+        return Vec::new();
+    };
+    let size = bb.size();
+    let area = (size.x * size.y).max(0.0);
+    let step = (need / 4.0).max((area / MAX_ENTRY_SAMPLES as f64).sqrt());
+    if !(step.is_finite() && step > 0.0) {
+        return Vec::new();
+    }
+    let nx = ((size.x / step).floor() as usize).saturating_add(1);
+    let ny = ((size.y / step).floor() as usize).saturating_add(1);
+    let mut out = Vec::new();
+    for i in 0..nx {
+        for j in 0..ny {
+            let q = bb.min + Vec2::new(step * i as f64, step * j as f64);
+            if zone.iter().any(|z| z.contains(q)) && edges.room(q) >= need {
+                out.push(q);
+            }
+        }
+    }
+    out
+}
+
+/// The candidate nearest to `start` that a straight move inside the zone reaches, with its
+/// distance.
+fn entry_point(candidates: &[Vec2], edges: &Edges, start: Vec2) -> Option<(f64, Vec2)> {
+    let mut by_distance: Vec<(f64, Vec2)> = candidates
+        .iter()
+        .map(|&q| ((q - start).length(), q))
+        .collect();
+    by_distance.sort_by(|a, b| a.0.total_cmp(&b.0));
+    by_distance
+        .into_iter()
+        .find(|&(_, q)| !edges.blocks(q, start))
 }
 
 fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
@@ -293,18 +351,51 @@ impl Strategy for Pocket {
                     paths
                 }
             };
+            let mut paths = paths;
+            // A helix entry needs room at the start; zigzag passes start on the zone's edge.
+            // Such a path gets an entry point in front: the nearest point of the zone with the
+            // room, joined to the start by a move inside the zone.
+            if let Some(r) = ctx.helix_r
+                && r > 0.0
+            {
+                let need = 2.0 * r;
+                let roomy = roomy_points(&zone, &edges, need);
+                for p in &mut paths {
+                    let Some(&s) = p.first() else { continue };
+                    if edges.room(s) >= need {
+                        continue;
+                    }
+                    let closed = p.len() > 2 && p.first() == p.last();
+                    // A closed ring may start anywhere along it: try a few starts.
+                    let tries: Vec<usize> = if closed {
+                        let n = p.len() - 1;
+                        let k = n.min(64);
+                        (0..k).map(|i| i * n / k).collect()
+                    } else {
+                        vec![0]
+                    };
+                    let best = tries
+                        .iter()
+                        .filter_map(|&i| {
+                            let start = *p.get(i)?;
+                            let (d, q) = entry_point(&roomy, &edges, start)?;
+                            Some((d, i, q))
+                        })
+                        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+                    if let Some((_, i, q)) = best {
+                        if i > 0 {
+                            let mut rotated = p.get(i..).unwrap_or(&[]).to_vec();
+                            rotated.extend_from_slice(p.get(1..=i).unwrap_or(&[]));
+                            *p = rotated;
+                        }
+                        p.insert(0, q);
+                    }
+                }
+            }
             // Room for a helix at each path's start: its distance to the zone's edges.
             let rooms: Vec<f64> = paths
                 .iter()
-                .map(|p| {
-                    p.first().map_or(0.0, |&s| {
-                        edges
-                            .0
-                            .iter()
-                            .map(|&(a, b)| seg_dist(s, a, b))
-                            .fold(f64::INFINITY, f64::min)
-                    })
-                })
+                .map(|p| p.first().map_or(0.0, |&s| edges.room(s)))
                 .collect();
             let mut prev = ctx.stock.max.z.max(top);
             for &z in &levels {
@@ -318,6 +409,7 @@ impl Strategy for Pocket {
                         entry_room: if room.is_finite() { room } else { 0.0 },
                         waste: None,
                         lead_room: [0.0, 0.0],
+                        line_room: [0.0, 0.0],
                     });
                 }
                 prev = z;

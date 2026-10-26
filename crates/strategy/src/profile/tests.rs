@@ -77,6 +77,7 @@ fn ctx(curves: Vec<Polyline>) -> Context {
         planar: Some(curves),
         select: Selection::All,
         wants_leads: false,
+        helix_r: None,
     }
 }
 
@@ -396,4 +397,44 @@ fn lead_rooms_are_measured_when_leads_are_wanted() {
     // On a curve there is no waste side.
     let p = plan(&profile(ProfileSide::On, CutDirection::Climb), &c).unwrap();
     assert_eq!(p.toolpath.chains[0].waste, None);
+}
+
+/// With leads requested, every chain reports the room for a straight lead along its end moves.
+#[test]
+fn line_rooms_run_along_the_end_moves_until_the_part() {
+    let mut c = ctx(vec![rect(0.0, 0.0, 40.0, 20.0)]);
+    let p = plan(&profile(ProfileSide::Inside, CutDirection::Climb), &c).unwrap();
+    assert_eq!(p.toolpath.chains[0].line_room, [0.0, 0.0]);
+    c.wants_leads = true;
+    // Inside: the loop starts mid-edge at (20, 3); back along the first move and on along the
+    // last, the ray runs along the edge to the zone's corner, 17 mm (less the margin) away, and
+    // would then leave the zone. Sampled every 0.05 mm, so up to 0.05 mm short.
+    let p = plan(&profile(ProfileSide::Inside, CutDirection::Climb), &c).unwrap();
+    let want = 17.0 - crate::WALL_MARGIN;
+    for room in p.toolpath.chains[0].line_room {
+        assert!(room <= want + 1e-9 && room > want - 0.05 - 1e-9, "{room}");
+    }
+    // Outside a lone part the ray runs off into the waste: room up to the measuring limit.
+    let p = plan(&profile(ProfileSide::Outside, CutDirection::Climb), &c).unwrap();
+    for room in p.toolpath.chains[0].line_room {
+        assert!((room - 50.0).abs() < 1e-6, "{room}");
+    }
+    // Two parts, the second taller: from the first part's start (10, 13), on its top edge,
+    // the ray beyond the last move (+x) runs into the second part's offset at x = 30 − 3.001;
+    // back along the first move (−x) it runs off into the waste.
+    let mut c = ctx(vec![
+        rect(0.0, 0.0, 20.0, 10.0),
+        rect(30.0, -5.0, 50.0, 15.0),
+    ]);
+    c.wants_leads = true;
+    let p = plan(&profile(ProfileSide::Outside, CutDirection::Climb), &c).unwrap();
+    let ch = &p.toolpath.chains[0];
+    assert_eq!(ch.points[0].xy(), v(10.0, 13.0 + crate::WALL_MARGIN));
+    let want = 20.0 - 3.0 - crate::WALL_MARGIN;
+    assert!((ch.line_room[0] - 50.0).abs() < 1e-6, "{:?}", ch.line_room);
+    assert!(
+        ch.line_room[1] <= want + 1e-9 && ch.line_room[1] > want - 0.05 - 1e-9,
+        "{:?}",
+        ch.line_room
+    );
 }

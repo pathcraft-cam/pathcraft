@@ -81,6 +81,9 @@ pub struct Chain {
     /// The largest radius (mm) of a lead arc on the waste side, tangent to the first and to the
     /// last move, that keeps the tool off the part.
     pub lead_room: [f64; 2],
+    /// The longest straight lead (mm) along the first move, before it, and along the last move,
+    /// after it, that keeps the tool off the part.
+    pub line_room: [f64; 2],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -202,12 +202,6 @@ fn unsupported_linking_is_an_error() {
     };
     let start = Pose::new(Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z);
     assert!(link(&tp, &params, start).is_ok());
-    params.linking.lead_in = Some(pathcraft_job::Lead::Line { length: 2.0 });
-    let e = link(&tp, &params, start).unwrap_err();
-    assert_eq!(
-        (e.code, e.pointer.as_str()),
-        ("unsupported", "/setups/0/operations/0/linking/lead_in")
-    );
     // A ramp steeper than the tool allows, and a helix wider than the tool, are refused.
     params.linking = Linking {
         entry: Entry::Ramp { angle: 20.0 },
@@ -257,6 +251,7 @@ fn safe_z_must_clear_the_material() {
             entry_room: 0.0,
             waste: None,
             lead_room: [0.0, 0.0],
+            line_room: [0.0, 0.0],
         }],
         reorder: false,
     };
@@ -297,6 +292,7 @@ fn a_start_above_or_below_safe_z_moves_along_the_axis_first() {
             entry_room: 0.0,
             waste: None,
             lead_room: [0.0, 0.0],
+            line_room: [0.0, 0.0],
         }],
         reorder: false,
     };
@@ -341,6 +337,7 @@ fn a_drill_chain_plunges_dwells_and_retracts() {
             entry_room: 0.0,
             waste: None,
             lead_room: [0.0, 0.0],
+            line_room: [0.0, 0.0],
         }],
         reorder: false,
     };
@@ -403,6 +400,7 @@ fn groups_are_reordered_and_stay_together() {
                 entry_room: 0.0,
                 waste: None,
                 lead_room: [0.0, 0.0],
+                line_room: [0.0, 0.0],
             })
     };
     // Holes at x = 30, 10, 20 in that order; from x = 0 the short way is 10, 20, 30.
@@ -502,6 +500,7 @@ fn cut(room: f64) -> Toolpath {
             entry_room: room,
             waste: None,
             lead_room: [0.0, 0.0],
+            line_room: [0.0, 0.0],
         }],
         reorder: false,
     }
@@ -601,6 +600,7 @@ fn square_chain(room: f64) -> Toolpath {
             entry_room: 0.0,
             waste: Some(pathcraft_geom::Side::Left),
             lead_room: [room, room],
+            line_room: [room, room],
         }],
         reorder: false,
     }
@@ -643,7 +643,7 @@ fn arc_leads_run_on_the_waste_side_tangent_to_the_cut() {
     }
     // The lead-out leaves the last move (-x, ending at the start) the same way: centre (0, -2).
     assert!((outs.last().unwrap().xy() - Vec2::new(-2.0, -2.0)).length() < 1e-9);
-    // No room, no waste side, a line lead: errors.
+    // No room, no waste side: errors.
     let e = link(&square_chain(1.0), &params, start).unwrap_err();
     assert_eq!(e.pointer, "/o/linking/lead_in/arc/r");
     assert!(e.message.contains("room for 1.000 mm"), "{}", e.message);
@@ -655,9 +655,35 @@ fn arc_leads_run_on_the_waste_side_tangent_to_the_cut() {
             .message
             .contains("no waste side")
     );
-    params.linking.lead_out = Some(pathcraft_job::Lead::Line { length: 2.0 });
-    assert_eq!(
-        link(&square_chain(3.0), &params, start).unwrap_err().code,
-        "unsupported"
-    );
+}
+
+#[test]
+fn line_leads_extend_the_end_moves() {
+    let start = Pose::new(Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z);
+    let mut params = entry_params(Entry::Plunge, 90.0);
+    params.linking.lead_in = Some(pathcraft_job::Lead::Line { length: 2.0 });
+    params.linking.lead_out = Some(pathcraft_job::Lead::Line { length: 2.5 });
+    let l = link(&square_chain(3.0), &params, start).unwrap();
+    let m = feed_moves(&l);
+    // The first move runs up +y from (0, 0): the lead-in comes up the same line from (0, -2),
+    // where the tool plunges; the last move runs -x into (0, 0): the lead-out goes on to
+    // (-2.5, 0).
+    let plunge = m.iter().find(|x| x.0 == FeedClass::Plunge).unwrap().1;
+    assert_eq!(plunge, Vec3::new(0.0, -2.0, -2.0));
+    let ins: Vec<Vec3> = m
+        .iter()
+        .filter(|x| x.0 == FeedClass::LeadIn)
+        .map(|x| x.1)
+        .collect();
+    assert_eq!(ins, [Vec3::new(0.0, 0.0, -2.0)]);
+    let outs: Vec<Vec3> = m
+        .iter()
+        .filter(|x| x.0 == FeedClass::LeadOut)
+        .map(|x| x.1)
+        .collect();
+    assert_eq!(outs, [Vec3::new(-2.5, 0.0, -2.0)]);
+    // Longer than the room the strategy measured: an error naming the room.
+    let e = link(&square_chain(1.0), &params, start).unwrap_err();
+    assert_eq!(e.pointer, "/o/linking/lead_in/line/length");
+    assert!(e.message.contains("room for 1.000 mm"), "{}", e.message);
 }

@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (M1.14 landed: 15 corpus parts; zigzag helix in Open)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (zigzag helix entries and line leads landed)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -116,7 +116,7 @@ the achievable surface cannot be measured yet.
 | M1.8 | linking: ordering (nearest-neighbour, then 2-opt) for holes and regions | 6 |
 | M1.9 | profile strategy: inside/outside, climb/conventional, step-downs, tabs | 14 |
 | M1.10 | pocket strategy: offset pocketing with islands, zigzag clearing | 16 |
-| M1.11 | entries and leads: plunge, ramp, helix; lead-in and lead-out arcs on the waste side within the room the strategy measures (line leads: open) | 10 |
+| M1.11 | entries and leads: plunge, ramp, helix; lead-in and lead-out arcs on the waste side and straight leads along the end moves, within the room the strategy measures | 10 |
 | M1.12 | unreachable regions: corner-rest and narrow-slot warnings with locations | 6 |
 | M1.13 | posts: arc output (GRBL, LinuxCNC), LinuxCNC (after M1.15 accepts G61), Smoothieware (after the hardware check, architecture §6) | 8 |
 | M1.14 | corpus to 15 parts, goldens, injected-fault tests | 8 |
@@ -275,9 +275,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
   read as rapids whose footprint overlaps the stock or part box; `allowance_xy` as a dilation of
   the part's height field; ignore regions as XY rectangles; and the finding codes not named in
   oracle.md (`invalid_input`, `unsupported`, `gcode_warning`, `grid_coarsened`).
-- Helix entries for zigzag pockets: every zigzag pass starts on the zone's edge, where a helix
-  has no room, so linking asks for a ramp. A helix at the widest point of the zone with a link
-  into the first pass would allow it.
 - Derived verification part (M1.16) limits, each an `unsupported` error that asks for
   `verify_part`: profile `on` (needs the band of the tool diameter along the curves, from curve
   offsets), and faces left at different heights that touch at a single point (a manifold mesh
