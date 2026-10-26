@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (D27, D29; DXF and SVG import; profile, pocket and drill in job/1; drilling, ordering, profile)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (D27, D29; DXF and SVG import; profile, pocket and drill in job/1; drilling, ordering, profile, pocket)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -266,7 +266,15 @@ straight edges within 0.002 mm until arc output lands: chords where the remainin
 outside the arc, tangent polygons where it is inside (a convex corner of an outside profile),
 so a path never moves towards the material it must leave (`geom::Polyline::linearize_avoiding`).
 Each level enters by plunging until ramps
-land (M1.11), so the tool must cut at its centre.
+land (M1.11), so the tool must cut at its centre. **Built (M1.10): pocket.**
+The tool centre stays in the zone (the regions shrunk by the tool radius plus `allowance_xy`).
+`offset`: rings of the zone shrunk again by k·stepover, cut from the deepest outwards in one chain
+per level, each ring joined to the nearest point of the next ring out (a straight move that
+stays in the zone, because along the shortest path to a level set of the boundary distance
+that distance never drops below the level). `zigzag`: scan lines at `angle`, joined where the
+connector stays inside, then the zone's boundary as the finishing pass. Every link and
+connector is checked against the zone's edges; one that would cross them ends the chain
+instead. Regions are depth first; linking orders them.
 
 Rules:
 
