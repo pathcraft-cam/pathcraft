@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (M1.16 landed; derived-part limits in Open)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (M1.14 landed: 15 corpus parts; zigzag helix in Open)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -275,6 +275,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
   read as rapids whose footprint overlaps the stock or part box; `allowance_xy` as a dilation of
   the part's height field; ignore regions as XY rectangles; and the finding codes not named in
   oracle.md (`invalid_input`, `unsupported`, `gcode_warning`, `grid_coarsened`).
+- Helix entries for zigzag pockets: every zigzag pass starts on the zone's edge, where a helix
+  has no room, so linking asks for a ramp. A helix at the widest point of the zone with a link
+  into the first pass would allow it.
 - Derived verification part (M1.16) limits, each an `unsupported` error that asks for
   `verify_part`: profile `on` (needs the band of the tool diameter along the curves, from curve
   offsets), and faces left at different heights that touch at a single point (a manifold mesh

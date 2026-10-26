@@ -201,7 +201,7 @@ impl Strategy for Pocket {
             })
             .collect();
         let over = self.stepover * d;
-        let base = d / 2.0 + h.allowance_xy.unwrap_or(0.0);
+        let base = d / 2.0 + h.allowance_xy.unwrap_or(0.0) + crate::WALL_MARGIN;
         // Climb keeps the walls on the right: zone boundaries in their own direction (zone
         // on the left); conventional reverses them.
         let reverse = self.direction == CutDirection::Conventional;

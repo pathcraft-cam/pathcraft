@@ -319,7 +319,7 @@ impl Strategy for Profile {
         match self.side {
             ProfileSide::Outside | ProfileSide::Inside => {
                 let regions = planar::selected_regions(ctx, &ctx.select)?;
-                let off = d / 2.0 + h.allowance_xy.unwrap_or(0.0);
+                let off = d / 2.0 + h.allowance_xy.unwrap_or(0.0) + crate::WALL_MARGIN;
                 let outside = self.side == ProfileSide::Outside;
                 for (ri, r) in regions.iter().enumerate() {
                     let grown = r

@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (M1.16: the derived verification part)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (M1.14: wall margin, derived-part polygons and tiles)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -250,9 +250,13 @@ everything outside them; profile `on`: a band of the tool diameter along the cur
 drawn circles; facing: everything above its bottom). That mesh comes from code separate from
 the strategies, but shares their reading of `side`, which is why a supplied part takes
 precedence. The run says which part it judged against (a `verify_part` info diagnostic). The
-derived part is built in the engine (`derive.rs`): arcs become chords within 0.001 mm (inside
-the oracle's gouge and leftover tolerances), the stock rectangle is split by every removal
-polygon into faces, each face is left at the lowest bottom of the operations that hold it, and
+derived part is built in the engine (`derive.rs`): arcs become polygons within 0.001 mm that
+never enter the removed side, so a removal polygon holds everything the operation may cut (the
+derived part can come out smaller than drawn, which shows as one-cell leftover warnings along
+walls, never larger, which would be false gouges); the stock rectangle, cut into tiles of about
+5 mm so that no triangle spans a large face (the oracle rasterises each over its bounding box),
+is split by every removal polygon into faces, each face is left at the lowest bottom of the
+operations that hold it, and
 faces become top and bottom triangles with vertical walls between different heights. Every wall
 side is split at each height meeting that vertex, so each mesh edge has exactly two triangles,
 which the engine checks before the oracle does; where that is impossible (faces of different
@@ -277,7 +281,8 @@ moves, one chain per peck, each retracting fully to `safe_z` (strict rapid polic
 descending at rapid only to 1 mm above the previous peck; a dwell is a `G4`. The IR's `Cycle`
 item stays for dialects that opt in to canned cycles later. Selected curves that are not full
 circles, circles outside `diameters` and holes smaller than the tool are reported. **Built (M1.9): profile.**
-The tool centre runs on the regions offset by the tool radius plus `allowance_xy` (outwards for
+The tool centre runs on the regions offset by the tool radius plus `allowance_xy` plus the wall
+margin of 0.001 mm (outwards for
 `outside`, inwards for `inside`), or on the curves for `on`; climb keeps the material that
 remains on the right of the travel; closed loops start in the middle of their longest edge, never
 on a corner. A region narrower than the tool is an `unreachable`
@@ -289,7 +294,10 @@ outside the arc, tangent polygons where it is inside (a convex corner of an outs
 so a path never moves towards the material it must leave (`geom::Polyline::linearize_avoiding`).
 Each level enters by plunging until ramps
 land (M1.11), so the tool must cut at its centre. **Built (M1.10): pocket.**
-The tool centre stays in the zone (the regions shrunk by the tool radius plus `allowance_xy`).
+The tool centre stays in the zone (the regions shrunk by the tool radius plus `allowance_xy`
+plus the wall margin). The wall margin (`strategy::WALL_MARGIN`, 0.001 mm) is more than the
+post's rounding to 0.001 mm can move a path (up to 0.0007 mm), so no posted coordinate cuts into
+the part, even below the gouge tolerance; the material it leaves is far below `tol.leftover`.
 `offset`: rings of the zone shrunk again by k·stepover, cut from the deepest outwards in one chain
 per level, each ring joined to the nearest point of the next ring out (a straight move that
 stays in the zone, because along the shortest path to a level set of the boundary distance

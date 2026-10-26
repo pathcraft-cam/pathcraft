@@ -1,8 +1,8 @@
 # PathCraft roadmap
 
-**Stage: plan (Phase 1)** · next: pre-alpha (owner decision): M0 is on `main`, its exit criteria count once the full CI run there is green · M1 under way: 11 of 16 packages in
+**Stage: plan (Phase 1)** · next: pre-alpha (owner decision): M0 is on `main`, its exit criteria count once the full CI run there is green · M1 under way: 12 of 16 packages in
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (M1.16: derived verification part)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (M1.14: 2D corpus, oracle issues #12 and #13)
 
 PathCraft turns parts (STL, STEP, DXF/SVG) into G-code that an independent simulator has verified
 against part and stock; a program that fails verification is never written out. v1.0 machines in
@@ -19,7 +19,7 @@ against part and stock; a program that fails verification is never written out. 
 
 | Number | Value | Kind |
 |---|---|---|
-| Code | workspace skeleton, xtask gates, CI (M0.1); Vec3/Pose, STL import, flat cutter (M0.2); job, machine and IR formats with schemas (M0.3); facing strategy and linking (M0.4); G-code reader with joint-space events (M0.6); kinematics `fk`, `ik`, `unwrap` (M0.12); oracle for flat cutters: strict reading, static checks, heightmap, exact part check, report (M0.7, owner review pending); engine registry (M0.8; 8 commands now); CLI with the verified `job.run` pipeline, `render` (hillshade PNG of the oracle stock) and the panic guard with local crash reports (M0.9); GRBL post (M0.5); stdio MCP server, one tool per command, workspace roots (M0.10); 5 generated corpus parts with goldens, `verify-corpus` and floors, injected-fault and mutation tests (M0.11). Every M0 exit criterion has a test. M1: geom 2D curves with arcs, offsets and regions (M1.1, M1.2), DXF and SVG import (M1.3, M1.4), profile/pocket/drill in `job/1` (M1.5), drilling, ordering, profile with tabs, offset and zigzag pockets, ramp/helix entries and arc leads, unreachable-material warnings (M1.7–M1.12), tested against the definitions (offsets, coverage, no gouge); DXF/SVG parts in `part.import` and `job.run`, verified against the setup's `verify_part` (M1.6) or, without it, against a part derived from the drawing and the operations (M1.16). `cargo xtask ci` passes locally | measured |
+| Code | workspace skeleton, xtask gates, CI (M0.1); Vec3/Pose, STL import, flat cutter (M0.2); job, machine and IR formats with schemas (M0.3); facing strategy and linking (M0.4); G-code reader with joint-space events (M0.6); kinematics `fk`, `ik`, `unwrap` (M0.12); oracle for flat cutters: strict reading, static checks, heightmap, exact part check, report (M0.7, owner review pending); engine registry (M0.8; 8 commands now); CLI with the verified `job.run` pipeline, `render` (hillshade PNG of the oracle stock) and the panic guard with local crash reports (M0.9); GRBL post (M0.5); stdio MCP server, one tool per command, workspace roots (M0.10); 5 generated corpus parts with goldens, `verify-corpus` and floors, injected-fault and mutation tests (M0.11). Every M0 exit criterion has a test. M1: geom 2D curves with arcs, offsets and regions (M1.1, M1.2), DXF and SVG import (M1.3, M1.4), profile/pocket/drill in `job/1` (M1.5), drilling, ordering, profile with tabs, offset and zigzag pockets, ramp/helix entries and arc leads, unreachable-material warnings (M1.7–M1.12), tested against the definitions (offsets, coverage, no gouge); DXF/SVG parts in `part.import` and `job.run`, verified against the setup's `verify_part` (M1.6) or, without it, against a part derived from the drawing and the operations (M1.16); 10 generated 2D corpus parts (DXF in mm and inch, SVG; profile, pocket, drill, two tools) with goldens, floors and injected-fault tests, 15 in all (M1.14). `cargo xtask ci` passes locally | measured |
 | Remaining to **v1.0** (M0–M5, 3-axis) | **~774 agent-hours** (±50 %) | estimated; sum of the milestone estimates in [roadmap.md](docs/roadmap.md) |
 | Remaining to **4th axis** (M6–M7) | **~290 agent-hours** (±100 %) | estimated |
 | Owner questions open | **0** | counted from the issue tracker |
@@ -42,7 +42,8 @@ M0 lands; they are measured by the oracle, never estimated.
 
 ## What's next
 
-1. The 2D corpus parts (M1.14).
+1. Owner: the oracle issues from the 2D corpus (#12, f32 noise in the rapid checks; #13, the
+   grid gouge test at slanted walls).
 2. Owner: the M1 oracle (M1.15: arcs and helices, `KeepOut`, achievable surface, G61), then arc
    output and the LinuxCNC post (M1.13); the Smoothieware hardware check before its post.
 3. Owner: pre-alpha once the full CI run on `main` is green ([stages](docs/roadmap.md#stages)).

@@ -497,25 +497,33 @@ fn setup_cuts(
                 .at(loaded.locate(&format!("{op_at}/geometry/part")))
             })?;
         }
-        let ring = |pl: &pathcraft_geom::Polyline| {
-            pl.linearize(
+        // Arcs become polygons that never enter the removed side, so the removal polygon holds
+        // all the operation may cut: the derived part can be smaller than drawn (leftover
+        // warnings), never larger (false gouges).
+        let ring = |pl: &pathcraft_geom::Polyline, removed: pathcraft_geom::Side| {
+            pl.linearize_avoiding(
                 crate::derive::LINEAR_TOL,
                 crate::derive::MAX_POINTS_PER_CURVE,
+                Some(removed),
             )
             .map_err(|e| {
                 CommandError::new(code::TOO_LARGE, format!("the derived part: {e}"))
                     .at(loaded.locate(&format!("{op_at}/geometry")))
             })
         };
-        let region_rings = |c: &Context| -> Result<Vec<Vec<pathcraft_geom::Vec2>>, CommandError> {
+        // A region lies left of all its boundaries.
+        let region_rings = |c: &Context,
+                            removed: pathcraft_geom::Side|
+         -> Result<Vec<Vec<pathcraft_geom::Vec2>>, CommandError> {
             let mut out = Vec::new();
             for r in planar::selected_regions(c, &c.select).map_err(fail)? {
                 for b in std::iter::once(r.outer()).chain(r.holes()) {
-                    out.push(ring(b)?);
+                    out.push(ring(b, removed)?);
                 }
             }
             Ok(out)
         };
+        use pathcraft_geom::Side;
         let bottom = c.heights.bottom;
         let need_bottom = || {
             bottom.ok_or_else(|| {
@@ -538,13 +546,13 @@ fn setup_cuts(
                 });
             }
             OpKind::Pocket(_) => cuts.push(Cut {
-                removal: Removal::Inside(region_rings(&c)?),
+                removal: Removal::Inside(region_rings(&c, Side::Left)?),
                 bottom: need_bottom()?,
             }),
             OpKind::Profile(p) => {
                 let removal = match p.side {
-                    ProfileSide::Outside => Removal::Outside(region_rings(&c)?),
-                    ProfileSide::Inside => Removal::Inside(region_rings(&c)?),
+                    ProfileSide::Outside => Removal::Outside(region_rings(&c, Side::Right)?),
+                    ProfileSide::Inside => Removal::Inside(region_rings(&c, Side::Left)?),
                     ProfileSide::On => {
                         return Err(CommandError::new(
                             code::UNSUPPORTED,
@@ -569,8 +577,13 @@ fn setup_cuts(
                     {
                         continue;
                     }
+                    let inside = if curve.signed_area().unwrap_or(0.0) > 0.0 {
+                        Side::Left
+                    } else {
+                        Side::Right
+                    };
                     cuts.push(Cut {
-                        removal: Removal::Inside(vec![ring(curve)?]),
+                        removal: Removal::Inside(vec![ring(curve, inside)?]),
                         bottom: b,
                     });
                 }

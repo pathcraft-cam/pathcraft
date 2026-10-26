@@ -1,9 +1,10 @@
 //! The verification part of a setup cut from 2D drawings (D30): the stock minus what each
 //! operation removes down to its bottom, as a closed, edge-manifold mesh in the workpiece frame.
 //!
-//! Source: no published algorithm beyond its parts. The removal sets are polygons (arcs as
-//! chords within `LINEAR_TOL`). `geom::arrange` splits the stock rectangle by all of them into
-//! faces (de Berg et al., "Computational Geometry", §2.3); each face is left at the lowest bottom
+//! Source: no published algorithm beyond its parts. The removal sets are polygons (arcs within
+//! `LINEAR_TOL`, on the side away from the removal, so a removal polygon holds its true set).
+//! `geom::arrange` splits the stock rectangle by all of them into faces (de Berg et al.,
+//! "Computational Geometry", §2.3); each face is left at the lowest bottom
 //! of the operations whose set holds a point inside it, or at the stock top; faces become top and
 //! bottom triangles (`geom::triangulate`, ear clipping), and each edge between faces left at
 //! different heights a vertical wall. A wall's vertical sides are split at every height that
@@ -23,8 +24,14 @@ use pathcraft_geom::arrange;
 use pathcraft_geom::triangulate;
 use pathcraft_mesh::Mesh;
 
-/// Chord tolerance (mm) for arcs: well inside the oracle's gouge and leftover tolerances.
+/// How far (mm) the polygons replacing arcs may stray from them, always away from the removed
+/// side: well inside the oracle's tolerances. Finer polygons put fewer grid cells in the band
+/// between the drawn and the derived wall (one-cell leftover warnings) but make verification
+/// slower (more wall triangles near every move); 0.001 mm balances the two on the corpus.
 pub const LINEAR_TOL: f64 = 1e-3;
+/// Tile size (mm) of the stock, and the most tiles.
+const TILE: f64 = 5.0;
+const MAX_TILES: usize = 4096;
 /// Caps on input-sized work (AGENTS.md rule 3).
 pub const MAX_POINTS_PER_CURVE: usize = 200_000;
 pub const MAX_SEGMENTS: usize = 1_000_000;
@@ -93,6 +100,33 @@ pub fn derived_part(stock: Aabb3, cuts: &[Cut]) -> Result<Mesh, String> {
     for c in cuts {
         if let Removal::Inside(r) | Removal::Outside(r) = &c.removal {
             rings.extend(r.iter().cloned());
+        }
+    }
+    // Tiles keep every face, and so every triangle, small: ear clipping fans long slivers
+    // across a large face, and the oracle rasterises each triangle over its bounding box. Tile
+    // edges between faces left at one height make no walls.
+    let tile = TILE.max(((x1 - x0) * (y1 - y0) / MAX_TILES as f64).sqrt());
+    let (nx, ny) = (
+        ((x1 - x0) / tile).ceil().max(1.0) as usize,
+        ((y1 - y0) / tile).ceil().max(1.0) as usize,
+    );
+    let at = |i: usize, n: usize, a: f64, b: f64| {
+        if i >= n {
+            b
+        } else {
+            a + (b - a) * i as f64 / n as f64
+        }
+    };
+    for i in 0..nx {
+        for j in 0..ny {
+            let (ax, bx) = (at(i, nx, x0, x1), at(i + 1, nx, x0, x1));
+            let (ay, by) = (at(j, ny, y0, y1), at(j + 1, ny, y0, y1));
+            rings.push(vec![
+                Vec2::new(ax, ay),
+                Vec2::new(bx, ay),
+                Vec2::new(bx, by),
+                Vec2::new(ax, by),
+            ]);
         }
     }
     let arr = arrange(&rings, MAX_SEGMENTS).map_err(|e| format!("splitting the stock: {e}"))?;

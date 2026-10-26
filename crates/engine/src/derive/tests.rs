@@ -49,7 +49,10 @@ fn inside(r: Vec<Vec<Vec2>>, bottom: f64) -> Cut {
 fn untouched_stock_is_the_box() {
     let mesh = derived_part(stock(), &[]).unwrap();
     assert!((volume(&mesh) - 120_000.0).abs() < 1e-6);
-    assert_eq!(mesh.triangle_count(), 12);
+    // 20 x 12 tiles of 5 mm, two triangles each on top and bottom; walls on the sides.
+    let bbox = mesh.bbox();
+    assert_eq!((bbox.min, bbox.max), (stock().min, stock().max));
+    assert_eq!(mesh.triangle_count(), 2 * 2 * 20 * 12 + 2 * 2 * (20 + 12));
 }
 
 #[test]

@@ -1,0 +1,157 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": {
+    "name": "12-nested-pockets",
+    "notes": "A 60 x 40 mm pocket 3 mm deep and a 20 mm round pocket in its middle down to 8 mm, picked by curve."
+  },
+  "machine": {
+    "ref": {
+      "id": "generic-grbl-300x300"
+    }
+  },
+  "tools": [
+    {
+      "id": "flat6",
+      "tool": {
+        "number": 1,
+        "name": "6 mm flat",
+        "cutter": {
+          "kind": "flat",
+          "d": 6
+        },
+        "flute_length": 20,
+        "shank_d": 6,
+        "stickout": 30,
+        "gauge_length": 70,
+        "flutes": 2,
+        "center_cutting": true
+      }
+    }
+  ],
+  "parts": [
+    {
+      "id": "plate",
+      "source": {
+        "path": "part.dxf",
+        "sha256": "927434b7b9d64c7aa09195de4f7ff60cb6bb7a9c92d482b92105260ed1f8301b",
+        "format": "dxf"
+      },
+      "transform": [
+        [
+          1,
+          0,
+          0,
+          10
+        ],
+        [
+          0,
+          1,
+          0,
+          10
+        ],
+        [
+          0,
+          0,
+          1,
+          15
+        ]
+      ]
+    }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": {
+        "shape": {
+          "box": {
+            "min": [
+              0,
+              0,
+              0
+            ],
+            "max": [
+              80,
+              60,
+              15
+            ]
+          }
+        },
+        "material": "aluminium"
+      },
+      "wcs": {
+        "register": "G54",
+        "origin": {
+          "stock_corner": {
+            "x": "min",
+            "y": "min",
+            "z": "top"
+          }
+        }
+      },
+      "operations": [
+        {
+          "id": "outer",
+          "tool": "flat6",
+          "kind": {
+            "pocket": {}
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 1000,
+            "plunge": 300
+          },
+          "heights": {
+            "bottom": -3
+          },
+          "linking": {
+            "entry": {
+              "helix": {
+                "r": 2,
+                "angle": 3
+              }
+            }
+          },
+          "geometry": {
+            "select": {
+              "curves": [
+                0
+              ]
+            }
+          }
+        },
+        {
+          "id": "inner",
+          "tool": "flat6",
+          "kind": {
+            "pocket": {}
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 1000,
+            "plunge": 300
+          },
+          "heights": {
+            "bottom": -8,
+            "step_down": 2
+          },
+          "linking": {
+            "entry": {
+              "helix": {
+                "r": 2,
+                "angle": 3
+              }
+            }
+          },
+          "geometry": {
+            "select": {
+              "curves": [
+                1
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

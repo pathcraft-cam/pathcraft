@@ -420,6 +420,9 @@ impl Region {
     }
 }
 
+/// How close (mm) to their shared vertex two neighbouring segments may meet without crossing.
+const NEIGHBOUR_EPS: f64 = 1e-5;
+
 /// Builds regions from closed curves by even-odd nesting: a curve inside an even number of
 /// others is an outer boundary, the next level its holes, and so on. Curves that cross or
 /// touch (themselves or each other) are an error, with the indices and a meeting point.
@@ -448,10 +451,12 @@ pub fn regions_from_loops(loops: &[Polyline]) -> Result<Vec<Region>, GeomError> 
                 continue;
             };
             for (p, _, _) in intersections(si, sj) {
-                // Neighbours in one loop share a vertex; meeting only there is fine.
+                // Neighbours in one loop share a vertex; meeting only there is fine. Where they
+                // are tangent there (a line leaving an arc), the computed meeting point can lie
+                // about √ε × size from it, hence the wider tolerance.
                 if li == lj {
-                    let next = (ki + 1) % ni == *kj && (p - si.b).length() <= POINT_EPS;
-                    let prev = (kj + 1) % ni == *ki && (p - si.a).length() <= POINT_EPS;
+                    let next = (ki + 1) % ni == *kj && (p - si.b).length() <= NEIGHBOUR_EPS;
+                    let prev = (kj + 1) % ni == *ki && (p - si.a).length() <= NEIGHBOUR_EPS;
                     if next || prev {
                         continue;
                     }

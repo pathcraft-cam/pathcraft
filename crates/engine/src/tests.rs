@@ -451,7 +451,7 @@ fn job_run_profiles_a_dxf_part() {
             (a.min(x), b.max(x))
         });
     assert!(
-        (lo - 17.0).abs() < 1e-3 && (hi - 83.0).abs() < 1e-3,
+        (lo - 17.0).abs() < 2e-3 && (hi - 83.0).abs() < 2e-3,
         "{lo} {hi}"
     );
     assert!(text.contains("Z-5"), "{text}");

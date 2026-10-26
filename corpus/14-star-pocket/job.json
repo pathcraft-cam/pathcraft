@@ -1,0 +1,120 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": {
+    "name": "14-star-pocket",
+    "notes": "A five-pointed star pocket 2 mm deep with a 3 mm end mill; its sharp corners leave material the round tool cannot reach."
+  },
+  "machine": {
+    "ref": {
+      "id": "generic-grbl-300x300"
+    }
+  },
+  "tools": [
+    {
+      "id": "flat3",
+      "tool": {
+        "number": 1,
+        "name": "3 mm flat",
+        "cutter": {
+          "kind": "flat",
+          "d": 3
+        },
+        "flute_length": 12,
+        "shank_d": 3,
+        "stickout": 22,
+        "gauge_length": 62,
+        "flutes": 2,
+        "center_cutting": true
+      }
+    }
+  ],
+  "parts": [
+    {
+      "id": "plate",
+      "source": {
+        "path": "part.dxf",
+        "sha256": "1c6c8da433b16ddd73b5d6376d2b86551bca23cd4a90f9d9555516ce2690750c",
+        "format": "dxf"
+      },
+      "transform": [
+        [
+          1,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1,
+          8
+        ]
+      ]
+    }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": {
+        "shape": {
+          "box": {
+            "min": [
+              0,
+              0,
+              0
+            ],
+            "max": [
+              60,
+              60,
+              8
+            ]
+          }
+        },
+        "material": "aluminium"
+      },
+      "wcs": {
+        "register": "G54",
+        "origin": {
+          "stock_corner": {
+            "x": "min",
+            "y": "min",
+            "z": "top"
+          }
+        }
+      },
+      "operations": [
+        {
+          "id": "pocket",
+          "tool": "flat3",
+          "kind": {
+            "pocket": {}
+          },
+          "feeds": {
+            "rpm": 24000,
+            "cut": 600,
+            "plunge": 200
+          },
+          "heights": {
+            "bottom": -2,
+            "step_down": 1
+          },
+          "linking": {
+            "entry": {
+              "helix": {
+                "r": 1,
+                "angle": 3
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

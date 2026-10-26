@@ -266,10 +266,10 @@ fn rings_link_outwards_in_one_chain_per_level() {
             .all(|c| c.enters_material && c.group == 0)
     );
     assert_eq!(p.toolpath.chains[1].material_top, -1.5);
-    // The chain ends on the outermost ring: 3 mm inside the walls.
+    // The chain ends on the outermost ring: the radius and the wall margin inside the walls.
     let last = p.toolpath.chains[0].points.last().unwrap();
     let wall = last.x.min(60.0 - last.x).min(last.y).min(40.0 - last.y);
-    assert!((wall - 3.0).abs() < 1e-9, "{last}");
+    assert!((wall - 3.0 - crate::WALL_MARGIN).abs() < 1e-9, "{last}");
     // Conventional runs the rings the other way.
     let mut k = Pocket {
         stepover: 0.4,

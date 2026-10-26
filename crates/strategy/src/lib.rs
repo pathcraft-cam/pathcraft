@@ -29,6 +29,12 @@ use pathcraft_job::OpKind;
 use pathcraft_job::ToolAxis;
 use std::fmt;
 
+/// Profiles and pockets keep the tool this much (mm) further from the walls than its radius and
+/// the allowance. Posts round coordinates to 0.001 mm, which moves a path by up to 0.0007 mm;
+/// with this margin no rounded coordinate cuts into the part, not even below the gouge
+/// tolerance. The material left is far below `tol.leftover`.
+pub const WALL_MARGIN: f64 = 0.001;
+
 /// Error and diagnostic codes, shared with the job validation codes where they overlap.
 pub mod code {
     pub use pathcraft_job::code::*;

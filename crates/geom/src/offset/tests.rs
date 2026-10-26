@@ -350,3 +350,31 @@ fn hostile_curves_never_panic() {
         }
     }
 }
+
+/// A rounded rectangle whose lines leave its arcs tangentially: the line–circle solve finds the
+/// tangent point about 1.5e-7 mm from the shared vertex at this size (an inch drawing, 3 x 2
+/// inch with 1/4 inch radii, in mm). That is not a crossing.
+#[test]
+fn tangent_neighbours_do_not_cross() {
+    let q = 2f64.sqrt() - 1.0;
+    let pts = [
+        (0.25, 0.0, 0.0),
+        (2.75, 0.0, q),
+        (3.0, 0.25, 0.0),
+        (3.0, 1.75, q),
+        (2.75, 2.0, 0.0),
+        (0.25, 2.0, q),
+        (0.0, 1.75, 0.0),
+        (0.0, 0.25, q),
+    ];
+    for (scale, d) in [(1.0, 0.0), (25.4, 0.0), (25.4, 12.7)] {
+        let pl = Polyline::new(
+            pts.iter()
+                .map(|&(x, y, b)| Vertex::arc(Vec2::new(x * scale + d, y * scale + d), b))
+                .collect(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(regions_from_loops(&[pl]).unwrap().len(), 1, "{scale} {d}");
+    }
+}
