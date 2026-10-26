@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (done "Open" items removed: M0 exit-criterion tests, M0 fuzz tests)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (D28: the owner writes the M1 oracle)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -97,8 +97,11 @@ Scope: profile (inside/outside, climb/conventional, tabs), offset pocketing with
 clearing, drilling (G81/G82/G83 + expansion where unsupported), ramp/helix/plunge entry, lead-in
 and lead-out arcs, ordering (nearest-neighbour + 2-opt), DXF and SVG import, arcs in output,
 LinuxCNC and Smoothieware posts, corner-rest warnings (unreachable regions), corpus grows to 15 parts.
-Oracle (owner approval, lands before the generators it judges): arcs and helices in the simulator,
-fixtures (`KeepOut`), the achievable surface and coverage against it.
+Oracle (written by the owner, D28; lands before the generators it judges): arcs and helices in
+the simulator, fixtures (`KeepOut`), the achievable surface and coverage against it, and G61
+accepted where documented (D29). Agents write the generators. Until the oracle lands, they emit
+lines only (arcs linearised), the LinuxCNC post waits for it, and the coverage criteria against
+the achievable surface cannot be measured yet.
 
 Exit criteria:
 - [ ] Corpus (15 parts) × applicable ops: 0 gouge, rapid, limit or envelope errors.
