@@ -213,12 +213,17 @@ impl Strategy for Drill {
                     material_top: above,
                     enters_material: true,
                     dwell: if k + 1 == depths.len() { dwell } else { None },
+                    group: i,
                 });
                 above = z;
             }
         }
         Ok(Plan {
-            toolpath: Toolpath { axis, chains },
+            toolpath: Toolpath {
+                axis,
+                chains,
+                reorder: true,
+            },
             diagnostics,
         })
     }

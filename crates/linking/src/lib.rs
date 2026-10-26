@@ -15,8 +15,11 @@
     clippy::unimplemented
 )]
 
+pub mod order;
+
 use pathcraft_geom::Pose;
 use pathcraft_geom::UnitVec3;
+use pathcraft_geom::Vec2;
 use pathcraft_geom::Vec3;
 use pathcraft_ir::FeedClass;
 use pathcraft_ir::Item;
@@ -27,6 +30,7 @@ use pathcraft_job::Entry;
 use pathcraft_job::Feeds;
 use pathcraft_job::Linking;
 use pathcraft_job::Retract;
+use pathcraft_strategy::Chain;
 use pathcraft_strategy::StrategyError;
 use pathcraft_strategy::Toolpath;
 use pathcraft_strategy::code;
@@ -117,7 +121,7 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
 
     let mut items = Vec::new();
     let mut at = from.p;
-    for chain in &toolpath.chains {
+    for chain in ordered(toolpath, from.p) {
         let Some((&start, rest)) = chain.points.split_first() else {
             continue;
         };
@@ -166,6 +170,50 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
         items,
         end: Pose::new(at, UnitVec3::Z),
     })
+}
+
+/// The chains in linking order: as given, or with their groups reordered (nearest neighbour and
+/// 2-opt, `order`) when the toolpath allows it. Chains of a group stay together and in order.
+fn ordered(toolpath: &Toolpath, from: Vec3) -> Vec<&Chain> {
+    let chains = &toolpath.chains;
+    if !toolpath.reorder {
+        return chains.iter().collect();
+    }
+    // Groups: runs of consecutive chains with the same group id.
+    let mut groups: Vec<&[Chain]> = Vec::new();
+    let mut start = 0;
+    for i in 1..=chains.len() {
+        let split = i == chains.len()
+            || chains.get(i).map(|c| c.group) != chains.get(i - 1).map(|c| c.group);
+        if split {
+            if let Some(g) = chains.get(start..i) {
+                groups.push(g);
+            }
+            start = i;
+        }
+    }
+    let xy = |p: Vec3| Vec2::new(p.x, p.y);
+    let entries: Vec<Vec2> = groups
+        .iter()
+        .map(|g| {
+            g.first()
+                .and_then(|c| c.points.first())
+                .map_or(Vec2::ZERO, |p| xy(*p))
+        })
+        .collect();
+    let exits: Vec<Vec2> = groups
+        .iter()
+        .map(|g| {
+            g.last()
+                .and_then(|c| c.points.last())
+                .map_or(Vec2::ZERO, |p| xy(*p))
+        })
+        .collect();
+    order::order(xy(from), &entries, &exits)
+        .into_iter()
+        .filter_map(|i| groups.get(i))
+        .flat_map(|g| g.iter())
+        .collect()
 }
 
 #[cfg(test)]

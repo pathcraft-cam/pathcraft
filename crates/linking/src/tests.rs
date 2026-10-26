@@ -179,6 +179,7 @@ fn unsupported_linking_is_an_error() {
     let tp = Toolpath {
         axis: UnitVec3::Z,
         chains: vec![],
+        reorder: false,
     };
     let mut params = LinkParams {
         op_pointer: "/setups/0/operations/0".into(),
@@ -213,6 +214,7 @@ fn unsupported_linking_is_an_error() {
     let tilted = Toolpath {
         axis: UnitVec3::X,
         chains: vec![],
+        reorder: false,
     };
     assert_eq!(
         link(&tilted, &params, start).unwrap_err().code,
@@ -229,7 +231,9 @@ fn safe_z_must_clear_the_material() {
             material_top: 4.5,
             enters_material: false,
             dwell: None,
+            group: 0,
         }],
+        reorder: false,
     };
     let params = LinkParams {
         op_pointer: "/setups/0/operations/0".into(),
@@ -262,7 +266,9 @@ fn a_start_above_or_below_safe_z_moves_along_the_axis_first() {
             material_top: 0.0,
             enters_material: false,
             dwell: None,
+            group: 0,
         }],
+        reorder: false,
     };
     let params = LinkParams {
         op_pointer: "/o".into(),
@@ -299,7 +305,9 @@ fn a_drill_chain_plunges_dwells_and_retracts() {
             material_top: 1.0,
             enters_material: true,
             dwell: Some(0.5),
+            group: 0,
         }],
+        reorder: false,
     };
     let params = LinkParams {
         op_pointer: "/o".into(),
@@ -337,6 +345,83 @@ fn a_drill_chain_plunges_dwells_and_retracts() {
             "Feed { f: 50.0, class: Plunge } (10, 10, -8)",
             "dwell 0.5",
             "Rapid (10, 10, 5)",
+        ]
+    );
+}
+
+/// Reorderable groups are visited in a short order, and the chains of a group (the pecks of a
+/// hole) stay together and in order.
+#[test]
+fn groups_are_reordered_and_stay_together() {
+    let hole = |x: f64, g: usize| {
+        [-4.0, -8.0]
+            .into_iter()
+            .enumerate()
+            .map(move |(k, z)| Chain {
+                points: vec![Vec3::new(x, 0.0, z)],
+                material_top: if k == 0 { 1.0 } else { -4.0 },
+                enters_material: true,
+                dwell: None,
+                group: g,
+            })
+    };
+    // Holes at x = 30, 10, 20 in that order; from x = 0 the short way is 10, 20, 30.
+    let chains: Vec<Chain> = hole(30.0, 0)
+        .chain(hole(10.0, 1))
+        .chain(hole(20.0, 2))
+        .collect();
+    let params = LinkParams {
+        op_pointer: "/o".into(),
+        setup_pointer: "/s".into(),
+        safe_z: 5.0,
+        feeds: Feeds {
+            rpm: 1.0,
+            cut: 100.0,
+            plunge: 50.0,
+            ramp: None,
+            lead: None,
+        },
+        linking: Linking::default(),
+    };
+    let start = Pose::new(Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z);
+    let bottoms = |reorder: bool| -> Vec<(f64, f64)> {
+        let tp = Toolpath {
+            axis: UnitVec3::Z,
+            chains: chains.clone(),
+            reorder,
+        };
+        link(&tp, &params, start)
+            .unwrap()
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Move(m) if matches!(m.kind, MoveKind::Feed { .. }) => {
+                    Some((m.to.p.x, m.to.p.z))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(
+        bottoms(true),
+        [
+            (10.0, -4.0),
+            (10.0, -8.0),
+            (20.0, -4.0),
+            (20.0, -8.0),
+            (30.0, -4.0),
+            (30.0, -8.0)
+        ]
+    );
+    assert_eq!(
+        bottoms(false),
+        [
+            (30.0, -4.0),
+            (30.0, -8.0),
+            (10.0, -4.0),
+            (10.0, -8.0),
+            (20.0, -4.0),
+            (20.0, -8.0)
         ]
     );
 }

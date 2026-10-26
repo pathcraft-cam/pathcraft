@@ -87,7 +87,11 @@ impl Strategy for Facing {
             );
         }
 
-        let toolpath = |chains| Toolpath { axis, chains };
+        let toolpath = |chains| Toolpath {
+            axis,
+            chains,
+            reorder: false,
+        };
         if top - bottom <= EPS {
             return Ok(Plan {
                 toolpath: toolpath(vec![]),
@@ -204,6 +208,7 @@ impl Strategy for Facing {
                         material_top,
                         enters_material,
                         dwell: None,
+                        group: 0,
                     });
                 }
                 FacingPattern::OneWay => {
@@ -213,6 +218,7 @@ impl Strategy for Facing {
                             material_top,
                             enters_material,
                             dwell: None,
+                            group: 0,
                         });
                     }
                 }

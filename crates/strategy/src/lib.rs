@@ -42,6 +42,9 @@ pub mod code {
 pub struct Toolpath {
     pub axis: UnitVec3,
     pub chains: Vec<Chain>,
+    /// Whether linking may change the order of the groups (to shorten the rapids); the chains
+    /// of one group always stay together and in order.
+    pub reorder: bool,
 }
 
 /// One continuous cut: the tool enters at `points[0]` and feeds through every point.
@@ -56,6 +59,8 @@ pub struct Chain {
     pub enters_material: bool,
     /// Seconds to wait at the last point before leaving it (a drill dwell). Default: none.
     pub dwell: Option<f64>,
+    /// Consecutive chains with the same group belong together (the pecks of one hole).
+    pub group: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
