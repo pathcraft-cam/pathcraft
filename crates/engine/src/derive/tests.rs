@@ -118,20 +118,45 @@ fn cutting_through_splits_the_part() {
     assert!(derived_part(stock(), &all).is_err());
 }
 
+/// Faces left at different heights that touch at single points: each sheet gets its own copy
+/// of the shared vertex, and the part is a closed, edge-manifold solid of the right volume.
 #[test]
-fn regions_touching_at_a_corner_are_refused() {
-    // Two pockets of different depths meeting at one point: no manifold mesh without
-    // duplicating the vertex, so an error rather than a mesh the oracle would reject.
-    let cuts = vec![
-        inside(vec![rect(10.0, 10.0, 20.0, 20.0)], -5.0),
-        inside(vec![rect(20.0, 20.0, 30.0, 30.0)], -5.0),
-    ];
-    match derived_part(stock(), &cuts) {
-        Ok(mesh) => {
-            volume(&mesh);
-        }
-        Err(e) => assert!(e.contains("manifold"), "{e}"),
+fn regions_touching_at_a_corner_make_a_manifold_solid() {
+    // Two pockets meeting at a corner (the stock between them stays), at equal and at
+    // different depths, and a checkerboard of four.
+    for (d1, d2) in [(-5.0, -5.0), (-5.0, -9.0)] {
+        let cuts = vec![
+            inside(vec![rect(10.0, 10.0, 20.0, 20.0)], d1),
+            inside(vec![rect(20.0, 20.0, 30.0, 30.0)], d2),
+        ];
+        let mesh = derived_part(stock(), &cuts).unwrap();
+        let want = 120_000.0 + 100.0 * d1 + 100.0 * d2;
+        assert!(
+            (volume(&mesh) - want).abs() < 1e-6,
+            "{} vs {want}",
+            volume(&mesh)
+        );
     }
+    let mut cuts = Vec::new();
+    for (i, j) in [(0, 0), (1, 1), (2, 0), (0, 2), (2, 2), (1, 3), (3, 1)] {
+        let (x, y) = (10.0 + 8.0 * i as f64, 10.0 + 8.0 * j as f64);
+        cuts.push(inside(
+            vec![rect(x, y, x + 8.0, y + 8.0)],
+            -2.0 - (i + j) as f64,
+        ));
+    }
+    let mesh = derived_part(stock(), &cuts).unwrap();
+    let want = 120_000.0
+        - 64.0
+            * [0, 2, 2, 2, 4, 4, 4]
+                .iter()
+                .map(|k| 2.0 + *k as f64)
+                .sum::<f64>();
+    assert!(
+        (volume(&mesh) - want).abs() < 1e-6,
+        "{} vs {want}",
+        volume(&mesh)
+    );
 }
 
 /// Random rectangles and polygons with random bottoms: the mesh is closed and its volume matches
@@ -165,7 +190,6 @@ fn random_cuts_match_their_height_field() {
         }
         let mesh = match derived_part(s, &cuts) {
             Ok(m) => m,
-            Err(e) if e.contains("manifold") => continue,
             Err(e) => panic!("case {case}: {e}"),
         };
         // Midpoint rule on a 0.25 mm grid; the boundary cells bound the error.
@@ -186,6 +210,117 @@ fn random_cuts_match_their_height_field() {
         assert!(
             (got - sum).abs() < 0.01 * 120_000.0,
             "case {case}: {got} vs {sum}"
+        );
+    }
+}
+
+fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
+    let d = b - a;
+    let t = ((p - a).dot(d) / d.dot(d)).clamp(0.0, 1.0);
+    (p - (a + d * t)).length()
+}
+
+/// The band holds every point within the radius of the curve, and only a little more: a
+/// stadium and a square ring have their exact areas within the polygon tolerance, and on a
+/// zigzag with sharp turns every sampled point near the curve lies in some piece.
+#[test]
+fn bands_hold_the_swept_tool() {
+    let r = 3.0;
+    let depth = 5.0;
+    let removed = |rings: Vec<Vec<Vec2>>| {
+        let cuts: Vec<Cut> = rings.into_iter().map(|g| inside(vec![g], -depth)).collect();
+        (120_000.0 - volume(&derived_part(stock(), &cuts).unwrap())) / depth
+    };
+    // An open line 40 mm long: a stadium.
+    let a = removed(band(&[v(20.0, 30.0), v(60.0, 30.0)], false, r));
+    let want = 2.0 * r * 40.0 + m::PI * r * r;
+    assert!(a >= want - 1e-6 && a < want + 0.05, "{a} vs {want}");
+    // A closed 30 mm square: the square grown by r (rounded corners) less the square shrunk
+    // by r.
+    let sq = [v(30.0, 15.0), v(60.0, 15.0), v(60.0, 45.0), v(30.0, 45.0)];
+    let a = removed(band(&sq, true, r));
+    let want = (30.0 * 30.0 + 4.0 * 30.0 * r + m::PI * r * r) - 24.0 * 24.0;
+    assert!(a >= want - 1e-6 && a < want + 0.05, "{a} vs {want}");
+    // A zigzag with turns of up to 170 degrees, open.
+    let zig = [
+        v(10.0, 10.0),
+        v(40.0, 12.0),
+        v(12.0, 15.0),
+        v(50.0, 40.0),
+        v(52.0, 10.0),
+        v(90.0, 50.0),
+    ];
+    let rings = band(&zig, false, r);
+    let cuts: Vec<Cut> = rings.into_iter().map(|g| inside(vec![g], -depth)).collect();
+    let mut seed = 0x1234_5678_9abc_def1u64;
+    let mut rnd = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let mut near = 0;
+    for _ in 0..20_000 {
+        let p = v(rnd() * 100.0, rnd() * 60.0);
+        let d = zig
+            .windows(2)
+            .map(|w| seg_dist(p, w[0], w[1]))
+            .fold(f64::INFINITY, f64::min);
+        if d <= r {
+            near += 1;
+            assert!(
+                cuts.iter().any(|c| c.removes(p)),
+                "{p} at {d} is outside the band"
+            );
+        } else if d > r + 0.01 {
+            assert!(
+                !cuts.iter().any(|c| c.removes(p)),
+                "{p} at {d} is inside the band"
+            );
+        }
+    }
+    assert!(near > 1000, "{near}");
+    // The derived part from such a band is a closed solid.
+    volume(&derived_part(stock(), &cuts).unwrap());
+}
+
+/// Rectangles on a 5 mm grid at random depths touch at corners all the time: the part is always
+/// a closed manifold solid with the exact volume (the midpoint rule is exact on the grid).
+#[test]
+fn random_grid_pockets_touching_at_corners() {
+    let mut seed = 0xc0ff_ee00_1234_5678u64;
+    let mut rnd = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    for case in 0..60 {
+        let mut cuts = Vec::new();
+        for _ in 0..3 + case % 8 {
+            let mut g = |n: f64| (rnd() * n).floor() * 5.0;
+            let (x, y) = (g(19.0), g(11.0));
+            let (w, h) = (5.0 + g(3.0), 5.0 + g(3.0));
+            let depth = 1.0 + g(3.0);
+            cuts.push(inside(vec![rect(x, y, x + w, y + h)], -depth));
+        }
+        let mesh = derived_part(stock(), &cuts).unwrap_or_else(|e| panic!("case {case}: {e}"));
+        let mut want = 0.0;
+        for i in 0..40 {
+            for j in 0..24 {
+                let p = v(2.5 * i as f64 + 1.25, 2.5 * j as f64 + 1.25);
+                let h = cuts
+                    .iter()
+                    .filter(|c| c.removes(p))
+                    .map(|c| c.bottom)
+                    .fold(0.0, f64::min);
+                want += (h + 20.0) * 6.25;
+            }
+        }
+        assert!(
+            (volume(&mesh) - want).abs() < 1e-6,
+            "case {case}: {} vs {want}",
+            volume(&mesh)
         );
     }
 }

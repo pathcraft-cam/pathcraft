@@ -83,6 +83,221 @@ impl Cut {
     }
 }
 
+/// Polygons that together hold the band of radius `r` around the polyline through `pts`
+/// (closed back to its first point when `closed`): what a tool of radius `r` removes with its
+/// centre on the curve. A rectangle per segment, a circular sector on the outside of every
+/// turn, and half discs at the ends of an open curve. Every polygon is circumscribed (it holds
+/// its exact shape), so their union holds the band; each is a separate removal.
+pub fn band(pts: &[Vec2], closed: bool, r: f64) -> Vec<Vec<Vec2>> {
+    use pathcraft_geom::m;
+    let mut out = Vec::new();
+    if !(r.is_finite() && r > 0.0) {
+        return out;
+    }
+    // Distinct consecutive points.
+    let mut p: Vec<Vec2> = Vec::with_capacity(pts.len());
+    for &q in pts {
+        if p.last().is_none_or(|l: &Vec2| (*l - q).length() > 1e-9) {
+            p.push(q);
+        }
+    }
+    if closed
+        && p.len() > 1
+        && p.first()
+            .zip(p.last())
+            .is_some_and(|(a, b)| (*a - *b).length() <= 1e-9)
+    {
+        p.pop();
+    }
+    let n = p.len();
+    if n == 0 {
+        return out;
+    }
+    // Largest angle per edge of a polygon around an arc of radius r that stays within the
+    // chord tolerance outside it.
+    let max_step = 2.0 * m::acos(r / (r + LINEAR_TOL));
+    let sector = |c: Vec2, a0: f64, sweep: f64| -> Vec<Vec2> {
+        let k = ((sweep / max_step).ceil() as usize).clamp(1, 4096);
+        let d = sweep / k as f64;
+        let big = r / m::cos(d / 2.0);
+        let mut ring = vec![c];
+        for i in 0..=k {
+            let a = a0 + d * i as f64;
+            ring.push(c + Vec2::new(m::cos(a), m::sin(a)) * big);
+        }
+        ring
+    };
+    if n == 1 {
+        // A lone point: the whole disc, without the centre and the repeated end.
+        if let Some(&c) = p.first() {
+            let mut ring = sector(c, 0.0, 2.0 * m::PI);
+            ring.remove(0);
+            ring.pop();
+            out.push(ring);
+        }
+        return out;
+    }
+    let segs = if closed { n } else { n - 1 };
+    let dir = |i: usize| -> Vec2 {
+        let a = p.get(i % n).copied().unwrap_or_default();
+        let b = p.get((i + 1) % n).copied().unwrap_or_default();
+        let d = b - a;
+        d * (1.0 / d.length())
+    };
+    for i in 0..segs {
+        let a = p.get(i % n).copied().unwrap_or_default();
+        let b = p.get((i + 1) % n).copied().unwrap_or_default();
+        let nl = dir(i).perp() * r;
+        out.push(vec![a - nl, b - nl, b + nl, a + nl]);
+    }
+    let angle = |v: Vec2| m::atan2(v.y, v.x);
+    // Joints: the sector between the two segments' normals on the outside of the turn.
+    let joints: Vec<usize> = if closed {
+        (0..n).collect()
+    } else {
+        (1..n - 1).collect()
+    };
+    for j in joints {
+        let (din, dout) = (dir((j + n - 1) % n), dir(j));
+        let (cross, dot) = (din.cross(dout), din.dot(dout));
+        let turn = m::atan2(cross.abs(), dot);
+        if turn <= 1e-12 {
+            continue;
+        }
+        let c = p.get(j).copied().unwrap_or_default();
+        let a0 = if cross > 0.0 {
+            angle(-din.perp()) // turning left: the gap is on the right
+        } else {
+            angle(dout.perp())
+        };
+        out.push(sector(c, a0, turn));
+    }
+    if !closed {
+        let (Some(&a), Some(&b)) = (p.first(), p.last()) else {
+            return out;
+        };
+        out.push(sector(a, angle(dir(0).perp()), m::PI));
+        out.push(sector(b, angle(-dir(n - 2).perp()), m::PI));
+    }
+    out
+}
+
+/// A vertex where faces left at different heights touch at a point: its out-going edges in
+/// angular order, and per height the sheet of every sector (sector i lies counter-clockwise
+/// after edge i). Sectors joined by material just below or just above a height share a sheet;
+/// each sheet gets its own copy of the vertex at that height, so that every vertical edge there
+/// belongs to exactly two walls.
+struct Pinch {
+    angles: Vec<f64>,
+    targets: Vec<u32>,
+    sheets: BTreeMap<u64, Vec<u32>>,
+}
+
+impl Pinch {
+    /// The sector holding direction `angle` (radians).
+    fn sector_of(&self, angle: f64) -> usize {
+        let n = self.angles.len();
+        self.angles
+            .iter()
+            .rposition(|&a| a <= angle)
+            .unwrap_or(n.saturating_sub(1))
+    }
+
+    /// The sector left of the edge to `w`.
+    fn left_of(&self, w: u32) -> usize {
+        self.targets.iter().position(|&t| t == w).unwrap_or(0)
+    }
+
+    /// The sector right of the edge to `w`.
+    fn right_of(&self, w: u32) -> usize {
+        let n = self.targets.len().max(1);
+        (self.left_of(w) + n - 1) % n
+    }
+}
+
+/// The pinches of the arrangement, by vertex. `height` gives a face's height (`None`: the
+/// unbounded face); `at` the heights meeting at each vertex.
+fn pinches(
+    arr: &pathcraft_geom::Arrangement,
+    at: &[Vec<f64>],
+    height: &dyn Fn(Option<u32>) -> f64,
+) -> BTreeMap<u32, Pinch> {
+    let pts = &arr.vertices;
+    let pos = |v: u32| pts.get(v as usize).copied().unwrap_or_default();
+    // Out-going edges of every vertex: (angle, other end, face on the left).
+    let mut out: Vec<Vec<(f64, u32, Option<u32>)>> = vec![Vec::new(); pts.len()];
+    for e in &arr.edges {
+        for (from, to, left) in [(e.a, e.b, e.left), (e.b, e.a, e.right)] {
+            let d = pos(to) - pos(from);
+            if let Some(list) = out.get_mut(from as usize) {
+                list.push((pathcraft_geom::m::atan2(d.y, d.x), to, left));
+            }
+        }
+    }
+    let mut result = BTreeMap::new();
+    for (v, list) in out.iter_mut().enumerate() {
+        if list.len() < 4 {
+            continue;
+        }
+        list.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let n = list.len();
+        let h: Vec<f64> = list.iter().map(|e| height(e.2)).collect();
+        let Some(levels) = at.get(v) else { continue };
+        let solid_at = |t: f64| -> Vec<bool> { h.iter().map(|&x| x > t).collect() };
+        let runs = |m: &[bool]| {
+            let starts = (0..n)
+                .filter(|&i| m.get(i) == Some(&true) && m.get((i + n - 1) % n) == Some(&false))
+                .count();
+            if starts == 0 && m.iter().all(|&x| x) {
+                1
+            } else {
+                starts
+            }
+        };
+        let mids: Vec<f64> = levels.windows(2).map(|w| (w[0] + w[1]) / 2.0).collect();
+        if !mids.iter().any(|&t| runs(&solid_at(t)) > 1) {
+            continue;
+        }
+        let mut sheets = BTreeMap::new();
+        for (k, &z) in levels.iter().enumerate() {
+            let mut parent: Vec<usize> = (0..n).collect();
+            fn root(p: &mut [usize], mut i: usize) -> usize {
+                for _ in 0..p.len() {
+                    let Some(&q) = p.get(i) else { break };
+                    if q == i {
+                        break;
+                    }
+                    i = q;
+                }
+                i
+            }
+            let below = k.checked_sub(1).and_then(|j| mids.get(j));
+            for &t in below.into_iter().chain(mids.get(k)) {
+                let m = solid_at(t);
+                for i in 0..n {
+                    if m.get(i) == Some(&true) && m.get((i + 1) % n) == Some(&true) {
+                        let (a, b) = (root(&mut parent, i), root(&mut parent, (i + 1) % n));
+                        if let Some(p) = parent.get_mut(a.max(b)) {
+                            *p = a.min(b);
+                        }
+                    }
+                }
+            }
+            let ids: Vec<u32> = (0..n).map(|i| root(&mut parent, i) as u32).collect();
+            sheets.insert(z.to_bits(), ids);
+        }
+        result.insert(
+            v as u32,
+            Pinch {
+                angles: list.iter().map(|e| e.0).collect(),
+                targets: list.iter().map(|e| e.1).collect(),
+                sheets,
+            },
+        );
+    }
+    result
+}
+
 /// The part left of the box `stock` (workpiece frame) by `cuts`. Errors say what went wrong in
 /// words; nothing is approximated silently.
 pub fn derived_part(stock: Aabb3, cuts: &[Cut]) -> Result<Mesh, String> {
@@ -192,10 +407,26 @@ pub fn derived_part(stock: Aabb3, cuts: &[Cut]) -> Result<Mesh, String> {
         list.dedup();
     }
 
+    let pinches = pinches(&arr, &at, &|f| face_h(f).unwrap_or(zb));
+    // The sheet of a 2D vertex at height z for the sector a triangle or wall lies in: 0 except
+    // at pinches.
+    let sheet = |v: u32, z: f64, sector: usize| -> u32 {
+        pinches
+            .get(&v)
+            .and_then(|p| p.sheets.get(&z.to_bits()))
+            .and_then(|s| s.get(sector))
+            .copied()
+            .unwrap_or(0)
+    };
+    let sector_towards = |v: u32, d: Vec2| -> usize {
+        pinches
+            .get(&v)
+            .map_or(0, |p| p.sector_of(pathcraft_geom::m::atan2(d.y, d.x)))
+    };
     let mut verts: Vec<Vec3> = Vec::new();
-    let mut ids: BTreeMap<(u32, u64), u32> = BTreeMap::new();
-    let mut vid = |v: u32, z: f64| -> u32 {
-        *ids.entry((v, z.to_bits())).or_insert_with(|| {
+    let mut ids: BTreeMap<(u32, u64, u32), u32> = BTreeMap::new();
+    let mut vid = |v: u32, z: f64, sheet: u32| -> u32 {
+        *ids.entry((v, z.to_bits(), sheet)).or_insert_with(|| {
             let p = pts.get(v as usize).copied().unwrap_or_default();
             verts.push(Vec3::new(p.x, p.y, z));
             (verts.len() - 1) as u32
@@ -206,9 +437,21 @@ pub fn derived_part(stock: Aabb3, cuts: &[Cut]) -> Result<Mesh, String> {
         let Some(h) = face_h(Some(f as u32)) else {
             continue;
         };
-        for &[a, b, c] in t {
-            out.push([vid(a, h), vid(b, h), vid(c, h)]);
-            out.push([vid(a, zb), vid(c, zb), vid(b, zb)]);
+        for tri in t {
+            let corner = |i: u32| pts.get(i as usize).copied().unwrap_or_default();
+            let mid = (corner(tri[0]) + corner(tri[1]) + corner(tri[2])) * (1.0 / 3.0);
+            let s = tri.map(|v| sector_towards(v, mid - corner(v)));
+            let [a, b, c] = *tri;
+            out.push([
+                vid(a, h, sheet(a, h, s[0])),
+                vid(b, h, sheet(b, h, s[1])),
+                vid(c, h, sheet(c, h, s[2])),
+            ]);
+            out.push([
+                vid(a, zb, sheet(a, zb, s[0])),
+                vid(c, zb, sheet(c, zb, s[2])),
+                vid(b, zb, sheet(b, zb, s[1])),
+            ]);
         }
     }
     for e in &arr.edges {
@@ -228,6 +471,19 @@ pub fn derived_part(stock: Aabb3, cuts: &[Cut]) -> Result<Mesh, String> {
                 .unwrap_or_default()
         };
         let (cu, cv) = (chain(u), chain(v));
+        // The higher face's sector at each end: left of u → v at u, right of v → u at v.
+        let (su, sv) = (
+            pinches.get(&u).map_or(0, |p| p.left_of(v)),
+            pinches.get(&v).map_or(0, |p| p.right_of(u)),
+        );
+        let mut vid = |w: u32, z: f64| {
+            let s = if w == u {
+                sheet(u, z, su)
+            } else {
+                sheet(v, z, sv)
+            };
+            vid(w, z, s)
+        };
         let (mut i, mut j) = (0usize, 0usize);
         while i + 1 < cu.len() || j + 1 < cv.len() {
             let (Some(&zu), Some(&zv)) = (cu.get(i), cv.get(j)) else {

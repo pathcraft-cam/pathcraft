@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (helix entry points for pockets)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (derived part: profile `on`, pinch vertices)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -259,9 +259,12 @@ is split by every removal polygon into faces, each face is left at the lowest bo
 operations that hold it, and
 faces become top and bottom triangles with vertical walls between different heights. Every wall
 side is split at each height meeting that vertex, so each mesh edge has exactly two triangles,
-which the engine checks before the oracle does; where that is impossible (faces of different
-heights touching at a single point) and for profile `on`, the run stops with `unsupported` and
-asks for `verify_part`.
+which the engine checks before the oracle does. Where faces left at different heights touch at a
+single point, the sectors around it that material joins just below or above a height share a
+copy of the vertex at that height, one copy per such sheet. Profile `on` removes a band built
+from overlapping circumscribed pieces (a rectangle per segment, a circular sector outside every
+turn, half discs at open ends), each a removal of its own. Tabs and allowances leave material
+the derived part calls removed: leftover warnings, never missed gouges.
 
 **Profile, pocket and drill** (M1, `job/1` extended under D27) read the curves of a 2D drawing
 (DXF or SVG), so their part must be one and `heights.bottom` is required (a drawing has no depth

@@ -591,6 +591,33 @@ fn line_leads_pass_verification() {
     assert!(e.message.contains("room for"), "{e}");
 }
 
+/// A profile `on` the curves is verified against the part derived from the band the tool
+/// sweeps along them.
+#[test]
+fn a_profile_on_the_curves_passes_against_the_derived_part() {
+    let (mut ctx, host) = plate_job(None, false);
+    let mut job: Value =
+        serde_json::from_slice(&host.0.borrow().get("j/job.json").cloned().unwrap()).unwrap();
+    job["setups"][0]["operations"][0]["kind"] = json!({ "profile": { "side": "on" } });
+    host.0
+        .borrow_mut()
+        .insert("j/job.json".into(), serde_json::to_vec(&job).unwrap());
+    let v = Registry::new()
+        .invoke(&mut ctx, "job.run", json!({ "path": "j/job.json" }))
+        .unwrap_or_else(|e| panic!("{e}\n{:#?}", e.diagnostics));
+    let r = &v["value"]["report"];
+    assert_eq!(r["pass"], json!(true), "{r:#}");
+    assert_eq!(r["metrics"]["max_gouge_mm"], json!(0.0));
+    assert!(
+        v["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["code"] == json!("verify_part")
+                && d["message"].as_str().unwrap().contains("derived"))
+    );
+}
+
 /// A drawing can turn about Z, scale and move; a tilt or a mirror is an error at the transform.
 #[test]
 fn a_drawing_transform_must_keep_it_level() {

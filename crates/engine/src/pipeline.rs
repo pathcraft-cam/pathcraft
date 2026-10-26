@@ -554,11 +554,31 @@ fn setup_cuts(
                     ProfileSide::Outside => Removal::Outside(region_rings(&c, Side::Right)?),
                     ProfileSide::Inside => Removal::Inside(region_rings(&c, Side::Left)?),
                     ProfileSide::On => {
-                        return Err(CommandError::new(
-                            code::UNSUPPORTED,
-                            "a part cannot be derived from a profile `on` the curves yet; set the setup's `verify_part`",
-                        )
-                        .at(loaded.locate(&format!("/setups/{setup}/verify_part"))));
+                        // The band the tool sweeps with its centre on the curves; chords stay
+                        // within LINEAR_TOL of the arcs, so the band is grown by that much.
+                        let b = need_bottom()?;
+                        let r = c.tool.effective_diameter() / 2.0 + crate::derive::LINEAR_TOL;
+                        for (_, curve) in planar::selected_curves(&c, &c.select).map_err(fail)? {
+                            let pts = curve
+                                .linearize(
+                                    crate::derive::LINEAR_TOL,
+                                    crate::derive::MAX_POINTS_PER_CURVE,
+                                )
+                                .map_err(|e| {
+                                    CommandError::new(
+                                        code::TOO_LARGE,
+                                        format!("the derived part: {e}"),
+                                    )
+                                    .at(loaded.locate(&format!("{op_at}/geometry")))
+                                })?;
+                            for ring in crate::derive::band(&pts, curve.is_closed(), r) {
+                                cuts.push(Cut {
+                                    removal: Removal::Inside(vec![ring]),
+                                    bottom: b,
+                                });
+                            }
+                        }
+                        continue;
                     }
                 };
                 cuts.push(Cut {

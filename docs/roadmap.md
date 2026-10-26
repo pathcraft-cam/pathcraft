@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (zigzag helix entries and line leads landed)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (zigzag helix entries, line leads, derived-part limits lifted)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -275,11 +275,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
   read as rapids whose footprint overlaps the stock or part box; `allowance_xy` as a dilation of
   the part's height field; ignore regions as XY rectangles; and the finding codes not named in
   oracle.md (`invalid_input`, `unsupported`, `gcode_warning`, `grid_coarsened`).
-- Derived verification part (M1.16) limits, each an `unsupported` error that asks for
-  `verify_part`: profile `on` (needs the band of the tool diameter along the curves, from curve
-  offsets), and faces left at different heights that touch at a single point (a manifold mesh
-  needs one vertex copy per sheet there). Tabs and allowances leave material the derived part
-  calls removed: leftover warnings, never missed gouges.
 
 ## Later (not scheduled)
 
