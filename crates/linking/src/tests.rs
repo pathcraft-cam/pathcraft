@@ -1,5 +1,6 @@
 use super::*;
 use pathcraft_geom::Aabb3;
+use pathcraft_geom::Vec2;
 use pathcraft_geom::m;
 use pathcraft_ir::AxisMode;
 use pathcraft_ir::Block;
@@ -201,7 +202,7 @@ fn unsupported_linking_is_an_error() {
     };
     let start = Pose::new(Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z);
     assert!(link(&tp, &params, start).is_ok());
-    params.linking.lead_in = Some(pathcraft_job::Lead::Arc { r: 2.0 });
+    params.linking.lead_in = Some(pathcraft_job::Lead::Line { length: 2.0 });
     let e = link(&tp, &params, start).unwrap_err();
     assert_eq!(
         (e.code, e.pointer.as_str()),
@@ -254,6 +255,8 @@ fn safe_z_must_clear_the_material() {
             dwell: None,
             group: 0,
             entry_room: 0.0,
+            waste: None,
+            lead_room: [0.0, 0.0],
         }],
         reorder: false,
     };
@@ -292,6 +295,8 @@ fn a_start_above_or_below_safe_z_moves_along_the_axis_first() {
             dwell: None,
             group: 0,
             entry_room: 0.0,
+            waste: None,
+            lead_room: [0.0, 0.0],
         }],
         reorder: false,
     };
@@ -334,6 +339,8 @@ fn a_drill_chain_plunges_dwells_and_retracts() {
             dwell: Some(0.5),
             group: 0,
             entry_room: 0.0,
+            waste: None,
+            lead_room: [0.0, 0.0],
         }],
         reorder: false,
     };
@@ -394,6 +401,8 @@ fn groups_are_reordered_and_stay_together() {
                 dwell: None,
                 group: g,
                 entry_room: 0.0,
+                waste: None,
+                lead_room: [0.0, 0.0],
             })
     };
     // Holes at x = 30, 10, 20 in that order; from x = 0 the short way is 10, 20, 30.
@@ -491,6 +500,8 @@ fn cut(room: f64) -> Toolpath {
             dwell: None,
             group: 0,
             entry_room: room,
+            waste: None,
+            lead_room: [0.0, 0.0],
         }],
         reorder: false,
     }
@@ -569,4 +580,84 @@ fn a_helix_needs_room_at_the_entry() {
             .all(|x| (x.1 - Vec3::new(0.0, 1.5, x.1.z)).xy().length() <= 1.5 + 1e-9 || x.1.x > 0.0)
     );
     assert_eq!(m.last().unwrap().1, Vec3::new(50.0, 0.0, -3.0));
+}
+
+/// A clockwise square at depth with the waste on the left (an outside climb profile).
+fn square_chain(room: f64) -> Toolpath {
+    Toolpath {
+        axis: UnitVec3::Z,
+        chains: vec![Chain {
+            points: vec![
+                Vec3::new(0.0, 0.0, -2.0),
+                Vec3::new(0.0, 10.0, -2.0),
+                Vec3::new(10.0, 10.0, -2.0),
+                Vec3::new(10.0, 0.0, -2.0),
+                Vec3::new(0.0, 0.0, -2.0),
+            ],
+            material_top: 0.0,
+            enters_material: true,
+            dwell: None,
+            group: 0,
+            entry_room: 0.0,
+            waste: Some(pathcraft_geom::Side::Left),
+            lead_room: [room, room],
+        }],
+        reorder: false,
+    }
+}
+
+#[test]
+fn arc_leads_run_on_the_waste_side_tangent_to_the_cut() {
+    let start = Pose::new(Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z);
+    let mut params = entry_params(Entry::Plunge, 90.0);
+    params.linking.lead_in = Some(pathcraft_job::Lead::Arc { r: 2.0 });
+    params.linking.lead_out = Some(pathcraft_job::Lead::Arc { r: 2.0 });
+    let l = link(&square_chain(3.0), &params, start).unwrap();
+    let m = feed_moves(&l);
+    let ins: Vec<Vec3> = m
+        .iter()
+        .filter(|x| x.0 == FeedClass::LeadIn)
+        .map(|x| x.1)
+        .collect();
+    let outs: Vec<Vec3> = m
+        .iter()
+        .filter(|x| x.0 == FeedClass::LeadOut)
+        .map(|x| x.1)
+        .collect();
+    assert!(!ins.is_empty() && !outs.is_empty());
+    // The first move goes up +y; the waste is on its left (-x). The lead-in arc's centre is at
+    // (-2, 0); it starts a quarter turn back, at (-2, -2), and ends on the cut's start.
+    let plunge = m.iter().find(|x| x.0 == FeedClass::Plunge).unwrap().1;
+    assert!(
+        (plunge - Vec3::new(-2.0, -2.0, -2.0)).length() < 1e-9,
+        "{plunge}"
+    );
+    assert_eq!(*ins.last().unwrap(), Vec3::new(0.0, 0.0, -2.0));
+    // Each arc lies on its circle (chords at most 0.002 mm inside it), on the waste side.
+    for (pts, centre) in [(&ins, Vec2::new(-2.0, 0.0)), (&outs, Vec2::new(0.0, -2.0))] {
+        for q in pts.iter() {
+            assert!(q.x <= 1e-9, "{q}");
+            let d = (q.xy() - centre).length();
+            assert!((2.0 - 0.002 - 1e-9..=2.0 + 1e-9).contains(&d), "{q}");
+        }
+    }
+    // The lead-out leaves the last move (-x, ending at the start) the same way: centre (0, -2).
+    assert!((outs.last().unwrap().xy() - Vec2::new(-2.0, -2.0)).length() < 1e-9);
+    // No room, no waste side, a line lead: errors.
+    let e = link(&square_chain(1.0), &params, start).unwrap_err();
+    assert_eq!(e.pointer, "/o/linking/lead_in/arc/r");
+    assert!(e.message.contains("room for 1.000 mm"), "{}", e.message);
+    let mut no_side = square_chain(3.0);
+    no_side.chains[0].waste = None;
+    assert!(
+        link(&no_side, &params, start)
+            .unwrap_err()
+            .message
+            .contains("no waste side")
+    );
+    params.linking.lead_out = Some(pathcraft_job::Lead::Line { length: 2.0 });
+    assert_eq!(
+        link(&square_chain(3.0), &params, start).unwrap_err().code,
+        "unsupported"
+    );
 }

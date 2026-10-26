@@ -46,6 +46,8 @@ pub struct Context {
     pub planar: Option<Vec<Polyline>>,
     /// The operation's geometry selection (architecture §3).
     pub select: Selection,
+    /// Whether the operation asks for lead-ins or lead-outs (strategies then measure the room).
+    pub wants_leads: bool,
 }
 
 impl Context {
@@ -221,6 +223,7 @@ impl Context {
             safe_z,
             planar: None,
             select: o.geometry.select.clone(),
+            wants_leads: o.linking.lead_in.is_some() || o.linking.lead_out.is_some(),
         })
     }
 }

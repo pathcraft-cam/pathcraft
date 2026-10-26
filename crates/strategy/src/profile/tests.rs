@@ -76,6 +76,7 @@ fn ctx(curves: Vec<Polyline>) -> Context {
         safe_z: 5.0,
         planar: Some(curves),
         select: Selection::All,
+        wants_leads: false,
     }
 }
 
@@ -166,7 +167,12 @@ fn outside_climb_runs_clockwise_around_the_part_and_inside_its_hole_the_other_wa
     let hole = &p.toolpath.chains[4];
     assert!(area(hole) > 0.0);
     for q in &hole.points {
-        assert!(((*q - Vec3::new(20.0, 10.0, q.z)).length() - 2.0).abs() <= 1e-9);
+        // On the circle, or on a chord's midpoint (the start) at most 0.002 mm inside it.
+        let r = (*q - Vec3::new(20.0, 10.0, q.z)).length();
+        assert!(
+            (2.0 - LINEARIZE_TOL - 1e-9..=2.0 + 1e-9).contains(&r),
+            "{r}"
+        );
     }
     // Conventional reverses both.
     let c = plan(
@@ -184,7 +190,9 @@ fn inside_cuts_within_the_region_and_reports_what_does_not_fit() {
     let l = &p.toolpath.chains[0];
     // 34 x 14 with sharp corners, counter-clockwise (the surrounding material on the right).
     assert!((area(l) - 34.0 * 14.0).abs() < 1e-9);
-    assert_eq!(l.points.len(), 5);
+    // Started in the middle of a long edge (17, 3), not on a corner.
+    assert_eq!(l.points.len(), 6);
+    assert_eq!(l.points[0].xy(), v(20.0, 3.0));
     // A slot 4 mm wide is narrower than the 6 mm tool: a warning with its place, and nothing to cut.
     let mut c = ctx(vec![rect(0.0, 0.0, 30.0, 4.0), rect(50.0, 0.0, 80.0, 20.0)]);
     c.stock.max.x = 90.0;
@@ -355,4 +363,28 @@ fn inside_corners_of_an_outside_profile_are_reported() {
         "{}",
         p.diagnostics[0].message
     );
+}
+
+/// With leads requested, every chain reports the room for a lead arc on its waste side.
+#[test]
+fn lead_rooms_are_measured_when_leads_are_wanted() {
+    let mut c = ctx(vec![rect(0.0, 0.0, 40.0, 20.0)]);
+    let p = plan(&profile(ProfileSide::Inside, CutDirection::Climb), &c).unwrap();
+    assert!(p.toolpath.chains.iter().all(|c| c.lead_room == [0.0, 0.0]));
+    c.wants_leads = true;
+    let p = plan(&profile(ProfileSide::Inside, CutDirection::Climb), &c).unwrap();
+    let ch = &p.toolpath.chains[0];
+    assert_eq!(ch.waste, Some(Side::Left));
+    // Inside the 34 x 14 zone, from (20, 3): a tangent disc into it touches the far edge at r 7.
+    assert!(
+        (ch.lead_room[0] - 7.0).abs() < 1e-6 && (ch.lead_room[1] - 7.0).abs() < 1e-6,
+        "{:?}",
+        ch.lead_room
+    );
+    // Outside a lone part there is room up to the measuring limit.
+    let p = plan(&profile(ProfileSide::Outside, CutDirection::Climb), &c).unwrap();
+    assert_eq!(p.toolpath.chains[0].lead_room, [50.0, 50.0]);
+    // On a curve there is no waste side.
+    let p = plan(&profile(ProfileSide::On, CutDirection::Climb), &c).unwrap();
+    assert_eq!(p.toolpath.chains[0].waste, None);
 }

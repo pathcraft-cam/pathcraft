@@ -316,6 +316,8 @@ impl Strategy for Pocket {
                         dwell: None,
                         group: ri,
                         entry_room: if room.is_finite() { room } else { 0.0 },
+                        waste: None,
+                        lead_room: [0.0, 0.0],
                     });
                 }
                 prev = z;

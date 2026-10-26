@@ -61,7 +61,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L1 | `pathcraft-ir` | Machine-neutral toolpath IR (§4) | L0 |
 | L1 | `pathcraft-import` | DXF, SVG, 3MF and STEP (§3) to geom/mesh; tessellation. Takes `&[u8]`, never touches the file system | L0 |
 | L2 | `pathcraft-strategy` | `facing`, `profile`, `pocket`, `drill`, `adaptive`, `dropcutter`, `waterline`, `zlevel`, … each in its own module behind a common `Strategy` trait | L0, L1 |
-| L3 | `pathcraft-linking` | Leads, ramps, helices, retract policy, ordering (TSP: nearest neighbour on a bucket grid, then 2-opt up to 3000 groups, open path from the tool's position; built M1.8), entries (built M1.11: a ramp descends along the chain's own path and retraces at depth; a helix through the start, tangent to the first move, needs the room the strategy reports and a radius below the tool's; a tool that cannot plunge needs one of them), keep-down links | L0–L2 |
+| L3 | `pathcraft-linking` | Leads, ramps, helices, retract policy, ordering (TSP: nearest neighbour on a bucket grid, then 2-opt up to 3000 groups, open path from the tool's position; built M1.8), entries (built M1.11: a ramp descends along the chain's own path and retraces at depth; a helix through the start, tangent to the first move, needs the room the strategy reports and a radius below the tool's; a tool that cannot plunge needs one of them; quarter-arc leads on the waste side of outside and inside profiles, within the room the strategy measures for each chain end), keep-down links | L0–L2 |
 | L4 | `pathcraft-post` | Post processors: IR to joint values (inverse kinematics) to text, driven by dialect data (§6) | L0–L3 |
 | L4 | `pathcraft-gcode` | G-code lexer, parser and modal interpreter producing canonical motions (§7) | **L0 only** |
 | L4½ | `pathcraft-oracle` (in `oracle/`) | Simulator, verifier, analytic checks (§8) | **geom, mesh, tool, kin, gcode only** |
@@ -258,7 +258,8 @@ item stays for dialects that opt in to canned cycles later. Selected curves that
 circles, circles outside `diameters` and holes smaller than the tool are reported. **Built (M1.9): profile.**
 The tool centre runs on the regions offset by the tool radius plus `allowance_xy` (outwards for
 `outside`, inwards for `inside`), or on the curves for `on`; climb keeps the material that
-remains on the right of the travel. A region narrower than the tool is an `unreachable`
+remains on the right of the travel; closed loops start in the middle of their longest edge, never
+on a corner. A region narrower than the tool is an `unreachable`
 warning with its extent. Levels are even (default step a quarter of the diameter) and depth
 first per loop; linking orders the loops. Tabs add a level at their top; below it each tab span
 is skipped and every stretch between tabs is its own chain, entered beside a tab. Arcs become

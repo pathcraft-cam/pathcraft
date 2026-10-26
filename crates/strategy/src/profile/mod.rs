@@ -32,6 +32,7 @@ use crate::planar;
 use crate::rest;
 use pathcraft_geom::OffsetLimits;
 use pathcraft_geom::Polyline;
+use pathcraft_geom::Region;
 use pathcraft_geom::Side;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::Vec3;
@@ -96,10 +97,31 @@ impl Path {
         let mut points = pl
             .linearize_avoiding(LINEARIZE_TOL, *budget, avoid)
             .map_err(|e| e.to_string())?;
-        if pl.is_closed()
-            && let Some(&first) = points.first()
-        {
-            points.push(first);
+        if pl.is_closed() {
+            // Start in the middle of the longest edge, not on a corner: an entry, a ramp or a
+            // lead arc there has room on both sides.
+            let n = points.len();
+            let longest = (0..n)
+                .max_by(|&i, &j| {
+                    let len = |k: usize| match (points.get(k), points.get((k + 1) % n)) {
+                        (Some(a), Some(b)) => (*b - *a).length(),
+                        _ => 0.0,
+                    };
+                    len(i).total_cmp(&len(j)).then(j.cmp(&i))
+                })
+                .unwrap_or(0);
+            if let (Some(&a), Some(&b)) = (points.get(longest), points.get((longest + 1) % n)) {
+                let mid = (a + b) * 0.5;
+                let mut rotated = Vec::with_capacity(n + 2);
+                rotated.push(mid);
+                for k in 1..=n {
+                    if let Some(&q) = points.get((longest + k) % n) {
+                        rotated.push(q);
+                    }
+                }
+                rotated.push(mid);
+                points = rotated;
+            }
         }
         *budget = budget.saturating_sub(points.len());
         Ok(Path {
@@ -165,6 +187,54 @@ impl Path {
         out
     }
 }
+
+/// Largest radius (mm, up to 10 times the reach of any sane lead) of an arc on the `side` of
+/// the direction `dir` at `p`, tangent there, whose whole disc stays where `allowed` holds and
+/// clear of `edges`: the room for a lead arc. Found by bisection (deterministic).
+pub(crate) fn lead_room(
+    p: Vec2,
+    dir: Vec2,
+    side: Side,
+    edges: &[(Vec2, Vec2)],
+    allowed: &dyn Fn(Vec2) -> bool,
+) -> f64 {
+    let len = dir.length();
+    if len <= EPS {
+        return 0.0;
+    }
+    let left = dir.perp() * (1.0 / len);
+    let n = if side == Side::Left { left } else { -left };
+    let free = |rho: f64| {
+        let c = p + n * rho;
+        let clear = edges.iter().all(|&(a, b)| {
+            let d = b - a;
+            let dd = d.dot(d);
+            let t = if dd > 0.0 {
+                ((c - a).dot(d) / dd).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            (c - (a + d * t)).length() >= rho - 1e-6
+        });
+        clear && allowed(c)
+    };
+    let (mut lo, mut hi) = (0.0, LEAD_ROOM_MAX);
+    if free(hi) {
+        return hi;
+    }
+    for _ in 0..50 {
+        let mid = 0.5 * (lo + hi);
+        if free(mid) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
+
+/// Lead rooms are not measured beyond this (mm).
+const LEAD_ROOM_MAX: f64 = 50.0;
 
 impl Strategy for Profile {
     fn plan(&self, ctx: &Context) -> Result<Plan, StrategyError> {
@@ -241,6 +311,8 @@ impl Strategy for Profile {
         let mut budget = MAX_POINTS;
         let too_many = |m: String| StrategyError::new(code::TOO_LARGE, format!("{op}/geometry"), m);
         let mut paths: Vec<Path> = Vec::new();
+        // The tool-centre areas the paths bound (for measuring room for leads).
+        let mut sets: Vec<Region> = Vec::new();
         let climb = self.direction == CutDirection::Climb;
         // Climb keeps the remaining material on the right of the travel, conventional on the left.
         let keep = Some(if climb { Side::Right } else { Side::Left });
@@ -306,6 +378,7 @@ impl Strategy for Profile {
                     // material on the right: for `outside` that is the region (reverse), for
                     // `inside` it is the surrounding material (keep).
                     let reverse = outside == climb;
+                    sets.extend(grown.iter().cloned());
                     for g in &grown {
                         for b in std::iter::once(g.outer()).chain(g.holes()) {
                             paths
@@ -336,6 +409,47 @@ impl Strategy for Profile {
                 "no curves to profile among the selection".to_owned(),
             );
         }
+
+        // Room for leads, measured only when the operation asks for them.
+        let waste = match self.side {
+            ProfileSide::On => None,
+            _ => Some(if climb { Side::Left } else { Side::Right }),
+        };
+        let edges: Vec<(Vec2, Vec2)> = if ctx.wants_leads && waste.is_some() {
+            paths
+                .iter()
+                .flat_map(|p| {
+                    p.points
+                        .windows(2)
+                        .filter_map(|w| Some((*w.first()?, *w.get(1)?)))
+                })
+                .collect()
+        } else {
+            vec![]
+        };
+        let outside = self.side == ProfileSide::Outside;
+        let rooms = |pts: &[Vec3]| -> [f64; 2] {
+            let Some(side) = waste else { return [0.0, 0.0] };
+            if edges.is_empty() {
+                return [0.0, 0.0];
+            }
+            let at = |p: Vec3, q: Vec3| {
+                lead_room(p.xy(), q.xy() - p.xy(), side, &edges, &|c| {
+                    let inside = sets.iter().any(|r| r.contains(c));
+                    if outside { !inside } else { inside }
+                })
+            };
+            match (pts.first(), pts.get(1), pts.len()) {
+                (Some(&a), Some(&b), n) if n >= 2 => {
+                    let (Some(&y), Some(&z)) = (pts.get(n - 2), pts.get(n - 1)) else {
+                        return [0.0, 0.0];
+                    };
+                    // The lead-out leaves along the last move: measured looking back.
+                    [at(a, b), at(z, z + (z - y))]
+                }
+                _ => [0.0, 0.0],
+            }
+        };
 
         let mut chains = Vec::new();
         for (gi, path) in paths.iter().enumerate() {
@@ -369,13 +483,17 @@ impl Strategy for Profile {
                 let lift = |p: Vec2| Vec3::new(p.x, p.y, z);
                 let below_tabs = tab_top.is_some_and(|t| z < t - EPS) && !spans.is_empty();
                 if !below_tabs {
+                    let points: Vec<Vec3> = path.points.iter().map(|&p| lift(p)).collect();
+                    let lead_room = rooms(&points);
                     chains.push(Chain {
-                        points: path.points.iter().map(|&p| lift(p)).collect(),
+                        points,
                         material_top: prev,
                         enters_material: true,
                         dwell: None,
                         group: gi,
                         entry_room: 0.0,
+                        waste,
+                        lead_room,
                     });
                 } else {
                     // Cut between the tabs; each stretch is entered beside a tab, whose top is
@@ -392,14 +510,18 @@ impl Strategy for Profile {
                         } else {
                             next
                         };
-                        let pts = path.between(&cum, s0, s1);
+                        let points: Vec<Vec3> =
+                            path.between(&cum, s0, s1).into_iter().map(lift).collect();
+                        let lead_room = rooms(&points);
                         chains.push(Chain {
-                            points: pts.into_iter().map(lift).collect(),
+                            points,
                             material_top: entry_top,
                             enters_material: true,
                             dwell: None,
                             group: gi,
                             entry_room: 0.0,
+                            waste,
+                            lead_room,
                         });
                     }
                 }

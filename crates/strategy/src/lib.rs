@@ -69,6 +69,12 @@ pub struct Chain {
     /// How far (mm) the tool centre may move from the entry point, at the chain's depth, without
     /// leaving the area it is allowed in; 0 when unknown. A helix entry needs it.
     pub entry_room: f64,
+    /// The side of the travel where the waste is (where a lead may go); `None` when there is
+    /// no such side (on a curve, inside a pocket).
+    pub waste: Option<pathcraft_geom::Side>,
+    /// The largest radius (mm) of a lead arc on the waste side, tangent to the first and to the
+    /// last move, that keeps the tool off the part.
+    pub lead_room: [f64; 2],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -378,6 +378,7 @@ fn facing_end_to_end() {
         safe_z: 5.0,
         planar: None,
         select: Default::default(),
+        wants_leads: false,
     };
     let f = Facing {
         stepover: 0.6,

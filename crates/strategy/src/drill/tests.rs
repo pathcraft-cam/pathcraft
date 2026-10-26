@@ -74,6 +74,7 @@ fn ctx() -> Context {
             circle(50.0, 20.0, 10.0),
         ]),
         select: Selection::All,
+        wants_leads: false,
     }
 }
 

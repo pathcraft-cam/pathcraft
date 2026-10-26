@@ -19,6 +19,7 @@ mod entry;
 pub mod order;
 
 use pathcraft_geom::Pose;
+use pathcraft_geom::Side;
 use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::Vec3;
@@ -29,6 +30,7 @@ use pathcraft_ir::MoveKind;
 use pathcraft_ir::Shape;
 use pathcraft_job::Entry;
 use pathcraft_job::Feeds;
+use pathcraft_job::Lead;
 use pathcraft_job::Linking;
 use pathcraft_job::Retract;
 use pathcraft_strategy::Chain;
@@ -114,11 +116,13 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
             }
         }
     }
-    if p.linking.lead_in.is_some() {
-        return unsupported("lead_in", "a lead-in");
-    }
-    if p.linking.lead_out.is_some() {
-        return unsupported("lead_out", "a lead-out");
+    for (name, lead) in [
+        ("lead_in", &p.linking.lead_in),
+        ("lead_out", &p.linking.lead_out),
+    ] {
+        if let Some(Lead::Line { .. }) = lead {
+            return unsupported(name, "a line lead (use an arc lead)");
+        }
     }
     match p.linking.retract {
         Retract::Full => {}
@@ -158,8 +162,33 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
 
     let mut items = Vec::new();
     let mut at = from.p;
+    let lead_feed = MoveKind::Feed {
+        f: p.feeds.lead.unwrap_or(p.feeds.cut),
+        class: FeedClass::LeadIn,
+    };
     for chain in ordered(toolpath, from.p) {
-        let Some((&start, rest)) = chain.points.split_first() else {
+        // The chain with its leads: lead-in arc, the cut, lead-out arc.
+        let (lead_in, lead_out) = leads(chain, &p.linking, op)?;
+        let n_in = lead_in.len();
+        let n_cut = chain.points.len();
+        let mut path: Vec<Vec3> = lead_in;
+        path.extend(chain.points.iter().copied());
+        path.extend(lead_out);
+        // The kind of the move that ends at point k: the move onto the cut's first point is
+        // still the lead-in.
+        let kind_of = |k: usize| {
+            if n_in > 0 && k <= n_in {
+                lead_feed
+            } else if k < n_in + n_cut {
+                cut
+            } else {
+                MoveKind::Feed {
+                    f: p.feeds.lead.unwrap_or(p.feeds.cut),
+                    class: FeedClass::LeadOut,
+                }
+            }
+        };
+        let Some((&start, rest)) = path.split_first() else {
             continue;
         };
         let floor = chain.material_top + RAPID_STANDOFF;
@@ -188,7 +217,7 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
             items.push(rapid(at));
         }
         if start.z < at.z {
-            let pts = &chain.points;
+            let pts = &path;
             match p.linking.entry {
                 // A single point (a drilled hole) is always a plunge.
                 _ if pts.len() < 2 || !chain.enters_material => {
@@ -238,8 +267,8 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
                 }
             }
         }
-        for &q in rest {
-            items.push(mv(cut, q));
+        for (k, &q) in rest.iter().enumerate() {
+            items.push(mv(kind_of(k + 1), q));
         }
         if let Some(seconds) = chain.dwell {
             items.push(Item::Dwell { seconds });
@@ -255,6 +284,107 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
         items,
         end: Pose::new(at, UnitVec3::Z),
     })
+}
+
+/// The lead arcs of `chain` (points before its first and after its last point), quarter
+/// circles on its waste side, tangent to its first and last moves. A lead that does not fit the
+/// room the strategy measured is an error.
+fn leads(chain: &Chain, l: &Linking, op: &str) -> Result<(Vec<Vec3>, Vec<Vec3>), StrategyError> {
+    let mut out = (Vec::new(), Vec::new());
+    for (k, lead) in [&l.lead_in, &l.lead_out].into_iter().enumerate() {
+        let Some(Lead::Arc { r }) = lead else {
+            continue;
+        };
+        let r = *r;
+        let name = if k == 0 { "lead_in" } else { "lead_out" };
+        let at = format!("{op}/linking/{name}/arc/r");
+        let (Some(side), Some(&room)) = (chain.waste, chain.lead_room.get(k)) else {
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                at,
+                "this operation has no waste side for a lead (only outside and inside profiles do)",
+            ));
+        };
+        let n = chain.points.len();
+        let (a, b) = if k == 0 {
+            (chain.points.first(), chain.points.get(1))
+        } else {
+            (
+                n.checked_sub(1).and_then(|i| chain.points.get(i)),
+                n.checked_sub(2).and_then(|i| chain.points.get(i)),
+            )
+        };
+        let (Some(&p), Some(&q)) = (a, b) else {
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                at,
+                "a lead needs a chain with a move",
+            ));
+        };
+        if room < r {
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                at,
+                format!(
+                    "a lead arc of radius {r} mm does not fit at {p}; there is room for {room:.3} mm"
+                ),
+            ));
+        }
+        // Direction of travel at that end, and the waste-side normal.
+        let dir = if k == 0 { q - p } else { p - q };
+        let len = Vec2::new(dir.x, dir.y).length();
+        if len <= 1e-9 {
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                at,
+                "the chain's end move has no length",
+            ));
+        }
+        let u = Vec2::new(dir.x, dir.y) * (1.0 / len);
+        let left = u.perp();
+        let nrm = if side == Side::Left { left } else { -left };
+        let centre = Vec2::new(p.x, p.y) + nrm * r;
+        // Quarter turn: counter-clockwise when the centre is on the left.
+        let turn = if side == Side::Left { 1.0 } else { -1.0 };
+        let steps = lead_steps(r);
+        let arc: Vec<Vec3> = (0..=steps)
+            .map(|i| {
+                // From the point a quarter turn before (lead-in) up to the end, or from the end
+                // on for a quarter turn (lead-out).
+                let t = if k == 0 {
+                    i as f64 / steps as f64 - 1.0
+                } else {
+                    i as f64 / steps as f64
+                };
+                let ang = turn * t * pathcraft_geom::m::PI / 2.0;
+                let (s, c) = (pathcraft_geom::m::sin(ang), pathcraft_geom::m::cos(ang));
+                let from = -nrm; // centre to the end point
+                let v = Vec2::new(from.x * c - from.y * s, from.x * s + from.y * c);
+                let q = centre + v * r;
+                Vec3::new(q.x, q.y, p.z)
+            })
+            .collect();
+        if k == 0 {
+            let mut arc = arc;
+            arc.pop(); // the chain's first point follows
+            out.0 = arc;
+        } else {
+            out.1 = arc.into_iter().skip(1).collect();
+        }
+    }
+    Ok(out)
+}
+
+/// Chords per quarter circle of radius `r`, each within 0.002 mm of the arc (inside it, in the
+/// room the strategy measured).
+fn lead_steps(r: f64) -> usize {
+    let tol = 0.002;
+    let step = if tol >= r {
+        pathcraft_geom::m::PI / 2.0
+    } else {
+        2.0 * pathcraft_geom::m::acos(1.0 - tol / r)
+    };
+    ((pathcraft_geom::m::PI / 2.0 / step).ceil() as usize).clamp(1, 10_000)
 }
 
 /// The chains in linking order: as given, or with their groups reordered (nearest neighbour and

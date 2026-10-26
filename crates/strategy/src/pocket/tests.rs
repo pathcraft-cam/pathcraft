@@ -69,6 +69,7 @@ fn ctx(curves: Vec<Polyline>) -> Context {
         safe_z: 5.0,
         planar: Some(curves),
         select: Selection::All,
+        wants_leads: false,
     }
 }
 

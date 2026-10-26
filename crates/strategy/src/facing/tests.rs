@@ -39,6 +39,7 @@ fn ctx() -> Context {
         safe_z: 5.0,
         planar: None,
         select: Default::default(),
+        wants_leads: false,
     }
 }
 
