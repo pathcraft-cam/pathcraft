@@ -106,7 +106,7 @@ the achievable surface cannot be measured yet.
 | ID | Work package | h |
 |---|---|---|
 | M1.1 | geom 2D: `Vec2`, polylines with arcs (bulge), closed regions with holes, orientation, containment, deterministic arc linearisation within a tolerance | 10 |
-| M1.2 | geom offsets and booleans for regions with holes: dependency audit (licence, `std` transcendental calls, hash iteration, architecture §10) or a clean-room implementation, behind a small `geom` API | 12 |
+| M1.2 | geom offsets of regions with holes (arcs kept), regions from loops (crossing check, even-odd nesting); own implementation after the dependency audit (architecture §2) | 12 |
 | M1.3 | import: DXF (ASCII; `LINE`, `ARC`, `CIRCLE`, `LWPOLYLINE`, `POLYLINE`; `$INSUNITS` or an error), chaining into closed regions and open curves, bounding-box diagnostic | 12 |
 | M1.4 | import: SVG (`path`, basic shapes, `transform`, `viewBox` and physical units or an error), same output as DXF | 10 |
 | M1.5 | job: `profile`, `pocket` and `drill` operation kinds, 2D part sources and geometry selection (extends `job/1`, D27) | 6 |

@@ -1,0 +1,516 @@
+//! Offsetting closed curves with arcs, and building regions from loops.
+//!
+//! Source: X.-Z. Liu, J.-H. Yong, G.-Q. Zheng, J.-G. Sun, "An offset algorithm for polyline
+//! curves", Computers in Industry 58 (2007) 240–254: offset every line and arc segment (an arc
+//! keeps its centre, its radius changes by the offset distance, and it degenerates when the
+//! radius would reach zero), close the gaps at convex corners with arcs around the original
+//! vertex, split the raw offset curves at all their mutual intersections, discard every piece
+//! closer to the original curves than the offset distance, and join the rest end to end into
+//! closed curves. Regions from loops use the even-odd nesting rule (a loop inside an even number
+//! of other loops is an outer boundary).
+
+use crate::Aabb2;
+use crate::GeomError;
+use crate::Polyline;
+use crate::Region;
+use crate::Segment;
+use crate::Vec2;
+use crate::Vertex;
+use crate::isect::Grid;
+use crate::isect::POINT_EPS;
+use crate::isect::Seg;
+use crate::isect::intersections;
+use crate::m;
+
+/// Pieces whose ends are this close (mm) are joined when stitching; shorter pieces are dropped.
+const STITCH_EPS: f64 = 1e-6;
+
+/// A kept piece at least this close to the offset distance (mm) is certainly valid: its
+/// shortfall is rounding. Pieces between this and the keep tolerance (1e-6 mm) are uncertain:
+/// at a very shallow corner the invalid overlap of two raw offsets falls short of the distance
+/// by only about d·θ²/8 for a turn of θ, which no fixed tolerance separates from rounding.
+const ROUNDING: f64 = 1e-9;
+
+/// A piece of a raw offset curve that survived pruning.
+#[derive(Debug, Clone, Copy)]
+struct Piece {
+    seg: Segment,
+    /// Position of its raw segment in the raw curve.
+    seq: usize,
+    certain: bool,
+}
+
+/// Work limits for offsetting; exceeding one is [`GeomError::TooComplex`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OffsetLimits {
+    /// Raw offset segments, joins included.
+    pub max_segments: usize,
+    pub max_intersections: usize,
+}
+
+impl Default for OffsetLimits {
+    fn default() -> Self {
+        OffsetLimits {
+            max_segments: 1_000_000,
+            max_intersections: 5_000_000,
+        }
+    }
+}
+
+/// A raw offset segment and its place in the raw curve (for stitching preferences).
+struct Raw {
+    seg: Seg,
+    seq: usize,
+}
+
+/// The raw offset of one segment to the left by `dl`; `None` when an arc shrinks to its centre.
+fn offset_segment(s: &Seg, dl: f64) -> Option<Seg> {
+    match s.arc {
+        None => {
+            let d = s.b - s.a;
+            let n = d.perp() * (dl / d.length());
+            Some(Seg::new(Segment {
+                a: s.a + n,
+                b: s.b + n,
+                bulge: 0.0,
+            }))
+        }
+        Some((c, r, _, sweep)) => {
+            // Left of a counter-clockwise arc is towards its centre.
+            let r2 = r - dl * sweep.signum();
+            let k = r2 / r;
+            let a = c + (s.a - c) * k;
+            let b = c + (s.b - c) * k;
+            if r2 > POINT_EPS {
+                Some(Seg::new(Segment {
+                    a,
+                    b,
+                    bulge: s.bulge,
+                }))
+            } else if r2 < -POINT_EPS && (b - a).length() > POINT_EPS {
+                // Inverted past the centre: a placeholder line, which pruning removes.
+                Some(Seg::new(Segment { a, b, bulge: 0.0 }))
+            } else {
+                None
+            }
+        }
+    }
+}
+
+/// The raw offset curve of one closed boundary: offset segments and the joins between them.
+fn raw_curve(
+    boundary: &Polyline,
+    dl: f64,
+    out: &mut Vec<Raw>,
+    limit: usize,
+) -> Result<(), GeomError> {
+    let segs: Vec<Seg> = boundary.segments().map(Seg::new).collect();
+    let n = segs.len();
+    let offs: Vec<Option<Seg>> = segs.iter().map(|s| offset_segment(s, dl)).collect();
+    // Start and end of each raw segment; a collapsed arc is a point at its centre.
+    let ends = |i: usize| -> Option<(Vec2, Vec2)> {
+        let s = segs.get(i)?;
+        match offs.get(i)? {
+            Some(o) => Some((o.a, o.b)),
+            None => s.arc.map(|(c, ..)| (c, c)),
+        }
+    };
+    for i in 0..n {
+        if let Some(Some(o)) = offs.get(i) {
+            push(out, *o, limit)?;
+        }
+        let j = (i + 1) % n;
+        let (Some((_, e)), Some((s2, _)), Some(si), Some(sj)) =
+            (ends(i), ends(j), segs.get(i), segs.get(j))
+        else {
+            continue;
+        };
+        if (e - s2).length() <= POINT_EPS {
+            continue;
+        }
+        let v = sj.a;
+        let (_, t_in) = si.tangents();
+        let (t_out, _) = sj.tangents();
+        let cross = t_in.cross(t_out);
+        let u_turn = cross.abs() <= 1e-12 && t_in.dot(t_out) < 0.0;
+        let gap = cross * dl < 0.0 || u_turn;
+        let join = if gap {
+            let (pe, ps) = (e - v, s2 - v);
+            let mut ang = m::atan2(pe.cross(ps), pe.dot(ps));
+            if u_turn {
+                ang = -dl.signum() * m::PI;
+            }
+            Segment {
+                a: e,
+                b: s2,
+                bulge: m::tan(ang / 4.0),
+            }
+        } else {
+            Segment {
+                a: e,
+                b: s2,
+                bulge: 0.0,
+            }
+        };
+        push(out, Seg::new(join), limit)?;
+    }
+    Ok(())
+}
+
+fn push(out: &mut Vec<Raw>, seg: Seg, limit: usize) -> Result<(), GeomError> {
+    if out.len() >= limit {
+        return Err(GeomError::TooComplex { limit });
+    }
+    let seq = out.len();
+    out.push(Raw { seg, seq });
+    Ok(())
+}
+
+/// Offsets closed boundaries to their left by `dl` (mm; negative: to the right) and returns
+/// the resulting closed curves. Every curve of the input is offset together, so a hole and an
+/// outer boundary that meet merge correctly.
+pub fn offset_loops(
+    boundaries: &[Polyline],
+    dl: f64,
+    limits: OffsetLimits,
+) -> Result<Vec<Polyline>, GeomError> {
+    if !dl.is_finite() {
+        return Err(GeomError::BadTolerance);
+    }
+    if boundaries.iter().any(|b| !b.is_closed()) {
+        return Err(GeomError::NotClosed);
+    }
+    if dl == 0.0 {
+        return Ok(boundaries.to_vec());
+    }
+    let dist = dl.abs();
+    let mut raw: Vec<Raw> = Vec::new();
+    for b in boundaries {
+        raw_curve(b, dl, &mut raw, limits.max_segments)?;
+    }
+
+    // Split points per raw segment: (parameter, point).
+    let mut splits: Vec<Vec<(f64, Vec2)>> = raw
+        .iter()
+        .map(|r| vec![(0.0, r.seg.a), (1.0, r.seg.b)])
+        .collect();
+    let boxes: Vec<Aabb2> = raw.iter().map(|r| r.seg.bbox()).collect();
+    let grid = Grid::new(&boxes, POINT_EPS, 0.0);
+    let mut count = 0usize;
+    for (i, ri) in raw.iter().enumerate() {
+        let Some(bi) = boxes.get(i) else { continue };
+        let q = Aabb2 {
+            min: bi.min - Vec2::new(POINT_EPS, POINT_EPS),
+            max: bi.max + Vec2::new(POINT_EPS, POINT_EPS),
+        };
+        for j in grid.query(q) {
+            let j = j as usize;
+            if j <= i {
+                continue;
+            }
+            let Some(rj) = raw.get(j) else { continue };
+            for (p, u, v) in intersections(&ri.seg, &rj.seg) {
+                count += 1;
+                if count > limits.max_intersections {
+                    return Err(GeomError::TooComplex {
+                        limit: limits.max_intersections,
+                    });
+                }
+                if let Some(s) = splits.get_mut(i) {
+                    s.push((u, p));
+                }
+                if let Some(s) = splits.get_mut(j) {
+                    s.push((v, p));
+                }
+            }
+        }
+    }
+
+    // Pieces between consecutive split points, kept when no original curve is closer than
+    // the offset distance.
+    let originals: Vec<Seg> = boundaries
+        .iter()
+        .flat_map(|b| b.segments().map(Seg::new).collect::<Vec<_>>())
+        .collect();
+    let obox: Vec<Aabb2> = originals.iter().map(|s| s.bbox()).collect();
+    let ogrid = Grid::new(&obox, dist, 0.0);
+    let tol = 1e-6 + 1e-9 * dist;
+    let mut pieces: Vec<Piece> = Vec::new();
+    for (k, r) in raw.iter().enumerate() {
+        let Some(sp) = splits.get_mut(k) else {
+            continue;
+        };
+        sp.sort_by(|x, y| x.0.total_cmp(&y.0));
+        sp.dedup_by(|x, y| (x.1 - y.1).length() <= POINT_EPS);
+        for w in sp.windows(2) {
+            let (Some(&(t0, p0)), Some(&(t1, p1))) = (w.first(), w.get(1)) else {
+                continue;
+            };
+            if (p1 - p0).length() <= STITCH_EPS {
+                continue;
+            }
+            let mid = r.seg.at((t0 + t1) / 2.0);
+            let near = ogrid.query(Aabb2 { min: mid, max: mid });
+            let closest = near
+                .iter()
+                .filter_map(|&o| originals.get(o as usize))
+                .map(|o| o.distance(mid))
+                .fold(f64::INFINITY, f64::min);
+            if closest >= dist - tol {
+                let certain = closest >= dist - ROUNDING;
+                pieces.push(Piece {
+                    seg: r.seg.sub(t0, t1, p0, p1),
+                    seq: r.seq,
+                    certain,
+                });
+            }
+        }
+    }
+    stitch(pieces)
+}
+
+/// Joins pieces end to end into closed curves, preferring the piece that followed in the raw
+/// curve, then certain pieces. A chain of uncertain pieces only is the numerical residue of a
+/// shallow corner and is dropped; any other chain that cannot close is an error.
+/// Degenerate curves (zero area) are dropped too.
+fn stitch(pieces: Vec<Piece>) -> Result<Vec<Polyline>, GeomError> {
+    let starts: Vec<Aabb2> = pieces
+        .iter()
+        .map(|p| Aabb2 {
+            min: p.seg.a,
+            max: p.seg.a,
+        })
+        .collect();
+    let grid = Grid::new(&starts, STITCH_EPS, 0.0);
+    let mut used = vec![false; pieces.len()];
+    let mut out = Vec::new();
+    // Certain pieces first, so every chain that can close starts on solid ground.
+    let order = (0..pieces.len())
+        .filter(|&i| pieces.get(i).is_some_and(|p| p.certain))
+        .chain((0..pieces.len()).filter(|&i| pieces.get(i).is_some_and(|p| !p.certain)));
+    for first in order {
+        if used.get(first).copied().unwrap_or(true) {
+            continue;
+        }
+        let Some(&p0) = pieces.get(first) else {
+            continue;
+        };
+        if let Some(u) = used.get_mut(first) {
+            *u = true;
+        }
+        let mut chain = vec![p0];
+        let mut seq = p0.seq;
+        let mut end = p0.seg.b;
+        let mut closed = true;
+        // Every step uses up one piece, so this ends.
+        loop {
+            if (end - p0.seg.a).length() <= STITCH_EPS {
+                break;
+            }
+            let cands: Vec<usize> = grid
+                .query(Aabb2 { min: end, max: end })
+                .into_iter()
+                .map(|c| c as usize)
+                .filter(|&c| {
+                    !used.get(c).copied().unwrap_or(true)
+                        && pieces
+                            .get(c)
+                            .is_some_and(|p| (p.seg.a - end).length() <= STITCH_EPS)
+                })
+                .collect();
+            let pick = |want: &dyn Fn(&Piece) -> bool| {
+                cands
+                    .iter()
+                    .copied()
+                    .find(|&c| pieces.get(c).is_some_and(want))
+            };
+            let next = pick(&|p| p.certain && p.seq == seq + 1)
+                .or_else(|| pick(&|p| p.certain))
+                .or_else(|| pick(&|p| p.seq == seq + 1))
+                .or_else(|| cands.first().copied());
+            let Some(next) = next else {
+                closed = false;
+                break;
+            };
+            if let Some(u) = used.get_mut(next) {
+                *u = true;
+            }
+            let Some(&p) = pieces.get(next) else {
+                break;
+            };
+            chain.push(p);
+            seq = p.seq;
+            end = p.seg.b;
+        }
+        // Uncertain pieces alone, closed or not, are the residue of a shallow corner.
+        if chain.iter().all(|p| !p.certain) {
+            continue;
+        }
+        if !closed {
+            return Err(GeomError::OffsetFailed { at: end });
+        }
+        let vertices: Vec<Vertex> = chain
+            .iter()
+            .map(|p| Vertex::arc(p.seg.a, p.seg.bulge))
+            .collect();
+        if let Ok(p) = Polyline::new(vertices, true)
+            && p.signed_area().is_some_and(|a| a.abs() > 1e-9)
+        {
+            out.push(p);
+        }
+    }
+    Ok(out)
+}
+
+/// Groups closed curves into regions: counter-clockwise curves are outer boundaries,
+/// clockwise ones holes of the smallest outer boundary containing them.
+fn group(loops: Vec<Polyline>) -> Result<Vec<Region>, GeomError> {
+    let (mut outers, mut holes): (Vec<Polyline>, Vec<Polyline>) = (Vec::new(), Vec::new());
+    for l in loops {
+        if l.signed_area().unwrap_or(0.0) > 0.0 {
+            outers.push(l);
+        } else {
+            holes.push(l);
+        }
+    }
+    let mut assigned: Vec<Vec<Polyline>> = vec![Vec::new(); outers.len()];
+    for h in holes {
+        let probe = interior_probe(&h);
+        let owner = outers
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| o.contains(probe))
+            .min_by(|x, y| {
+                let ax = x.1.signed_area().unwrap_or(0.0);
+                let ay = y.1.signed_area().unwrap_or(0.0);
+                ax.total_cmp(&ay)
+            })
+            .map(|(i, _)| i);
+        match owner.and_then(|i| assigned.get_mut(i)) {
+            Some(list) => list.push(h),
+            None => return Err(GeomError::OffsetFailed { at: probe }),
+        }
+    }
+    outers
+        .into_iter()
+        .zip(assigned)
+        .map(|(o, h)| Region::new(o, h))
+        .collect()
+}
+
+/// A point on the curve (the middle of its first segment): inside every curve that contains
+/// the curve, when curves do not cross.
+fn interior_probe(p: &Polyline) -> Vec2 {
+    p.segments()
+        .next()
+        .map_or(Vec2::ZERO, |s| Seg::new(s).at(0.5))
+}
+
+impl Region {
+    /// The region grown by `delta` mm (shrunk when negative). Shrinking can split a region or
+    /// make it vanish (an empty result); growing can merge holes away. The region must be valid
+    /// (no crossing boundaries, as [`regions_from_loops`] guarantees); for an invalid one the
+    /// result is an error, never a wrong region.
+    pub fn offset(&self, delta: f64, limits: OffsetLimits) -> Result<Vec<Region>, GeomError> {
+        let mut boundaries = vec![self.outer().clone()];
+        boundaries.extend(self.holes().iter().cloned());
+        // Every boundary has the region on its left; growing moves them to the right.
+        let loops = offset_loops(&boundaries, -delta, limits)?;
+        group(loops)
+    }
+}
+
+/// Builds regions from closed curves by even-odd nesting: a curve inside an even number of
+/// others is an outer boundary, the next level its holes, and so on. Curves that cross or
+/// touch (themselves or each other) are an error, with the indices and a meeting point.
+pub fn regions_from_loops(loops: &[Polyline]) -> Result<Vec<Region>, GeomError> {
+    if loops.iter().any(|l| !l.is_closed()) {
+        return Err(GeomError::NotClosed);
+    }
+    // Every segment with its loop and position.
+    let mut segs: Vec<(Seg, usize, usize, usize)> = Vec::new();
+    for (li, l) in loops.iter().enumerate() {
+        let n = l.vertices().len();
+        for (k, s) in l.segments().enumerate() {
+            segs.push((Seg::new(s), li, k, n));
+        }
+    }
+    let boxes: Vec<Aabb2> = segs.iter().map(|s| s.0.bbox()).collect();
+    let grid = Grid::new(&boxes, POINT_EPS, 0.0);
+    for (i, (si, li, ki, ni)) in segs.iter().enumerate() {
+        let Some(bi) = boxes.get(i) else { continue };
+        for j in grid.query(*bi) {
+            let j = j as usize;
+            if j <= i {
+                continue;
+            }
+            let Some((sj, lj, kj, _)) = segs.get(j) else {
+                continue;
+            };
+            for (p, _, _) in intersections(si, sj) {
+                // Neighbours in one loop share a vertex; meeting only there is fine.
+                if li == lj {
+                    let next = (ki + 1) % ni == *kj && (p - si.b).length() <= POINT_EPS;
+                    let prev = (kj + 1) % ni == *ki && (p - si.a).length() <= POINT_EPS;
+                    if next || prev {
+                        continue;
+                    }
+                }
+                return Err(GeomError::Crossing {
+                    first: *li,
+                    second: *lj,
+                    at: p,
+                });
+            }
+        }
+    }
+    // Nesting depth and immediate parent of every loop.
+    let areas: Vec<f64> = loops
+        .iter()
+        .map(|l| l.signed_area().unwrap_or(0.0).abs())
+        .collect();
+    if let Some(i) = areas.iter().position(|a| a.is_nan() || *a <= 0.0) {
+        return Err(GeomError::Degenerate { curve: i });
+    }
+    let mut parent: Vec<Option<usize>> = vec![None; loops.len()];
+    let mut depth = vec![0usize; loops.len()];
+    for (i, l) in loops.iter().enumerate() {
+        let probe = interior_probe(l);
+        for (j, o) in loops.iter().enumerate() {
+            if i != j && o.contains(probe) {
+                if let Some(d) = depth.get_mut(i) {
+                    *d += 1;
+                }
+                let smaller = parent
+                    .get(i)
+                    .copied()
+                    .flatten()
+                    .is_none_or(|p| areas.get(j) < areas.get(p));
+                if smaller && let Some(slot) = parent.get_mut(i) {
+                    *slot = Some(j);
+                }
+            }
+        }
+    }
+    let mut regions: Vec<(usize, Polyline, Vec<Polyline>)> = Vec::new();
+    for (i, l) in loops.iter().enumerate() {
+        if depth.get(i).is_some_and(|d| d % 2 == 0) {
+            regions.push((i, l.clone(), Vec::new()));
+        }
+    }
+    for (i, l) in loops.iter().enumerate() {
+        if depth.get(i).is_some_and(|d| d % 2 == 1)
+            && let Some(p) = parent.get(i).copied().flatten()
+            && let Some(r) = regions.iter_mut().find(|r| r.0 == p)
+        {
+            r.2.push(l.clone());
+        }
+    }
+    regions
+        .into_iter()
+        .map(|(_, o, h)| Region::new(o, h))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

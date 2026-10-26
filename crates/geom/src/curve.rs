@@ -33,8 +33,21 @@ pub enum GeomError {
     ZeroArea,
     /// Linearising would need more points than the caller allows.
     TooManyPoints { limit: usize },
-    /// A tolerance must be finite and positive.
+    /// A tolerance must be finite and positive (an offset distance finite).
     BadTolerance,
+    /// The work would exceed this limit (offset segments or intersections).
+    TooComplex { limit: usize },
+    /// Offsetting could not close a curve near this point (a numerical failure; never a
+    /// silently wrong result).
+    OffsetFailed { at: Vec2 },
+    /// Two curves (or one curve with itself, when equal) cross or touch at this point.
+    Crossing {
+        first: usize,
+        second: usize,
+        at: Vec2,
+    },
+    /// This curve encloses no area.
+    Degenerate { curve: usize },
 }
 
 impl fmt::Display for GeomError {
@@ -53,6 +66,19 @@ impl fmt::Display for GeomError {
                 write!(f, "linearising needs more than {limit} points")
             }
             GeomError::BadTolerance => write!(f, "the tolerance must be finite and positive"),
+            GeomError::TooComplex { limit } => {
+                write!(f, "the geometry needs more than {limit} pieces")
+            }
+            GeomError::OffsetFailed { at } => {
+                write!(f, "offsetting failed to close a curve near {at}")
+            }
+            GeomError::Crossing { first, second, at } if first == second => {
+                write!(f, "curve {first} crosses or touches itself at {at}")
+            }
+            GeomError::Crossing { first, second, at } => {
+                write!(f, "curves {first} and {second} cross or touch at {at}")
+            }
+            GeomError::Degenerate { curve } => write!(f, "curve {curve} encloses no area"),
         }
     }
 }

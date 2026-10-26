@@ -53,7 +53,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 
 | Layer | Crate | Contents | May depend on |
 |---|---|---|---|
-| L0 | `pathcraft-geom` | `Vec2/Vec3` (f64, mm), `UnitVec3`, `Pose` (point + tool-axis vector), `Iso3` rigid transforms and rotations, polylines with arcs (bulge), polygons with holes, offsetting (wrapper over the chosen offset crate), robust predicates, `libm` wrapper for deterministic trig | external only |
+| L0 | `pathcraft-geom` | `Vec2/Vec3` (f64, mm), `UnitVec3`, `Pose` (point + tool-axis vector), `Iso3` rigid transforms and rotations, polylines with arcs (bulge), polygons with holes, offsetting and regions from loops (PathCraft's own, see below), robust predicates, `libm` wrapper for deterministic trig | external only |
 | L0 | `pathcraft-mesh` | Indexed triangle mesh, STL read/write (binary and ASCII, from bytes), BVH, Z-slicing, upper-envelope height field | geom |
 | L0 | `pathcraft-tool` | Cutter shapes (flat, ball, bull, V-bit, drill, chamfer, engraver), holder stack, tool data types; *data plus profile function* | geom |
 | L0 | `pathcraft-kin` | Kinematic chains: linear and rotary joints, axis directions, pivots, limits. Forward and inverse kinematics, rotary unwrapping (§5.1) | geom |
@@ -84,6 +84,15 @@ Notes on how this refines the proposed layers:
 * **The oracle is a side column.** It ranks above `gcode` and below `engine`, with a hard
   allow-list of `{geom, mesh, tool, kin, gcode}`. The engine depends on the oracle so that every
   generated program is verified before it is returned.
+* **Offsets are PathCraft's own** (`geom::offset`, after Liu, Yong, Zheng and Sun, "An offset
+  algorithm for polyline curves", 2007). The audited crates did not fit §10: `cavalier_contours`
+  calls `std` transcendentals throughout and iterates hash maps, `i_overlay` works on integers,
+  turns arcs into chords and calls `std` `log2` and `cos`. Arcs stay arcs (profiles can be cut
+  with G2/G3), and every result is checked against the definition of an offset in property
+  tests. Pieces of the raw offset whose distance to the original falls short by less than
+  1e-6 mm are "uncertain" (the overlap at a very shallow corner falls short by only about
+  d·θ²/8); chains made only of them are dropped, any other chain that fails to close is an
+  error, never a wrong region.
 * **Common-mode risk with `tool`.** The oracle uses only the *data types* from `pathcraft-tool`.
   It re-derives the cutter's lower-envelope profile with its own small function
   (`oracle::profile`), so a bug in `tool::Cutter::profile` cannot hide itself. `xtask layers`
