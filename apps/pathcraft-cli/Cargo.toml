@@ -1,0 +1,20 @@
+[package]
+name = "pathcraft-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.pathcraft]
+layer = 7
+
+[dependencies]
+pathcraft-engine = { path = "../../crates/engine" }
+pathcraft-job = { path = "../../crates/job" }
+pathcraft-mcp = { path = "../../crates/mcp" }
+serde_json.workspace = true
+
+[dev-dependencies]
+pathcraft-geom = { path = "../../crates/geom" }
+pathcraft-mesh = { path = "../../crates/mesh" }

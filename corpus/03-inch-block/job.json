@@ -1,0 +1,36 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": { "name": "03-inch-block", "notes": "A 4 x 2 x 1 inch block from an STL in inches, faced 0.8 mm with a 1/4 inch end mill." },
+  "machine": { "ref": { "id": "generic-grbl-300x300" } },
+  "tools": [
+    {
+      "id": "quarter",
+      "tool": {
+        "number": 3, "name": "1/4 inch flat", "cutter": { "kind": "flat", "d": 6.35 },
+        "flute_length": 19.05, "shank_d": 6.35, "stickout": 25, "gauge_length": 65,
+        "flutes": 3, "center_cutting": true
+      }
+    }
+  ],
+  "parts": [
+    {
+      "id": "block",
+      "source": { "path": "part.stl", "sha256": "e9246b2ea89c48aa94576fc63f6d98737658f8ab450c433b30f90bde1572517a", "format": "stl" },
+      "units_in_file": "inch"
+    }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": { "shape": { "box": { "min": [0, 0, 0], "max": [101.6, 50.8, 26.2] } }, "material": { "wood": { "kind": "maple" } } },
+      "wcs": { "register": "G54", "origin": { "stock_corner": { "x": "max", "y": "max", "z": "top" } } },
+      "operations": [
+        {
+          "id": "face", "tool": "quarter", "kind": { "facing": { "stepover": 0.45 } },
+          "feeds": { "rpm": 20000, "cut": 2000, "plunge": 500 }
+        }
+      ]
+    }
+  ]
+}

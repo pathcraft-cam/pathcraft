@@ -1,0 +1,864 @@
+use super::*;
+use pathcraft_geom::UnitVec3;
+use pathcraft_geom::Vec3;
+
+fn machine() -> Machine {
+    Machine::three_axis(Vec3::new(0.0, 0.0, 50.0))
+}
+
+fn run_with(text: &str, profile: &Profile, m: &Machine) -> Result<Program, Diagnostic> {
+    read(text.as_bytes(), profile, m, &Limits::default())
+}
+
+fn run(text: &str) -> Result<Program, Diagnostic> {
+    run_with(text, &Profile::rs274ngc(), &machine())
+}
+
+fn ok(text: &str) -> Program {
+    match run(text) {
+        Ok(p) => p,
+        Err(e) => panic!("unexpected error {e}\n{text}"),
+    }
+}
+
+/// The error code and line of a failing program.
+fn fails(text: &str) -> (&'static str, usize) {
+    fails_with(text, &Profile::rs274ngc())
+}
+
+fn fails_with(text: &str, profile: &Profile) -> (&'static str, usize) {
+    match run_with(text, profile, &machine()) {
+        Ok(p) => panic!("expected an error, got {:?}\n{text}", p.events),
+        Err(e) => (e.code, e.line),
+    }
+}
+
+fn warnings(p: &Program) -> Vec<&'static str> {
+    p.warnings.iter().map(|w| w.code).collect()
+}
+
+fn moves(p: &Program) -> Vec<&EventKind> {
+    p.events
+        .iter()
+        .map(|e| &e.kind)
+        .filter(|k| {
+            matches!(
+                k,
+                EventKind::Rapid { .. } | EventKind::Linear { .. } | EventKind::Arc { .. }
+            )
+        })
+        .collect()
+}
+
+fn end_of(k: &EventKind) -> Vec3 {
+    match k {
+        EventKind::Rapid { to, .. } | EventKind::Linear { to, .. } | EventKind::Arc { to, .. } => {
+            to.xyz
+        }
+        _ => panic!("not a move"),
+    }
+}
+
+fn close(a: Vec3, b: Vec3) -> bool {
+    (a - b).length() < 1e-9
+}
+
+// ---- Lexer ----
+
+#[test]
+fn lexer_words_comments_and_case() {
+    let l = lex(
+        b"n10 g1 x1.5 Y-.5 (a comment) z+2 ; tail\n",
+        &Profile::rs274ngc(),
+        &Limits::default(),
+    )
+    .unwrap();
+    let b = &l.blocks[0];
+    assert_eq!(b.line_number, Some(10.0));
+    let letters: Vec<u8> = b.words.iter().map(|w| w.letter).collect();
+    assert_eq!(letters, b"GXYZ");
+    assert_eq!(b.words[2].value, -0.5);
+    assert_eq!(b.words[1].column, 8);
+    assert_eq!(b.comments.len(), 2);
+    assert_eq!(b.comments[0].text, "a comment");
+    assert_eq!(b.comments[1].kind, CommentKind::Semicolon);
+}
+
+#[test]
+fn lexer_errors_carry_line_and_column() {
+    let cases: &[(&str, &str, usize)] = &[
+        ("G1 X1..2", code::E_NUM, 1),
+        ("G1 X", code::E_WORD, 1),
+        ("G1 X-", code::E_NUM, 1),
+        ("G1 E5", code::E_WORD, 1),
+        ("G1 X1 (open", code::E_PAREN, 1),
+        ("G1 (a (b) c)", code::E_PAREN, 1),
+        ("G1 X1 )", code::E_PAREN, 1),
+        ("G1 X#1", code::E_CONSTRUCT, 1),
+        ("G1 X[1+2]", code::E_CONSTRUCT, 1),
+        ("O100 sub", code::E_CONSTRUCT, 1),
+        ("G1 X1 *42", code::E_CONSTRUCT, 1),
+        ("G1 X1 N10", code::E_WORD, 1),
+        ("G1 X1 \u{e9}", code::E_WORD, 1),
+        ("N12345678 G0", code::E_NUM, 1),
+        ("G1 X1e5", code::E_WORD, 1),
+        ("G1 X99999999999", code::E_NUM, 1),
+    ];
+    for &(text, c, col_line) in cases {
+        let full = format!("G21\n\n{text}\n");
+        let (got, line) = fails(&full);
+        assert_eq!((got, line), (c, 2 + col_line), "{text}");
+    }
+    let e = run("G21\nG0 X1 Y2 Q\n").unwrap_err();
+    assert_eq!((e.line, e.column), (2, 10));
+}
+
+#[test]
+fn whitespace_inside_numbers_strict_and_lenient() {
+    assert_eq!(fails("G21 G90\nG0 X 1\n").0, code::E_NUM);
+    assert_eq!(fails("G21 G90\nG0 X1 0\n").0, code::E_NUM);
+    let p = run_with(
+        "G21 G90\nG0 x +0. 12 34\n",
+        &Profile::rs274ngc().lenient(),
+        &machine(),
+    )
+    .unwrap();
+    assert!(close(end_of(moves(&p)[0]), Vec3::new(0.1234, 0.0, 50.0)));
+}
+
+#[test]
+fn line_endings_cr_lf_crlf() {
+    let p = ok("G21 G90\rG0 X1\r\nG0 X2\nG0 X3");
+    assert_eq!(moves(&p).len(), 3);
+    assert_eq!(p.events.last().unwrap().line, 4);
+}
+
+#[test]
+fn utf8_only_in_comments() {
+    ok("G21 (Fräser ø6)\n");
+    assert_eq!(
+        run_with("G21 (\u{ff})\n", &Profile::rs274ngc(), &machine()).map(|_| ()),
+        Ok(())
+    );
+    let mut bad = b"G21 (".to_vec();
+    bad.extend([0xff, b')', b'\n']);
+    let e = read(&bad, &Profile::rs274ngc(), &machine(), &Limits::default()).unwrap_err();
+    assert_eq!(e.code, code::E_WORD);
+}
+
+#[test]
+fn percent_delimiters() {
+    let p = ok("%\nG21 G90\nG0 X1\n%\nG0 X99 garbage\n");
+    assert_eq!(moves(&p).len(), 1);
+    assert_eq!(warnings(&p), [code::W_AFTEREND]);
+    assert_eq!(fails("%\nG21\nG0 X1\n"), (code::E_PERCENT, 1));
+    assert_eq!(fails("G21\n%\n"), (code::E_PERCENT, 2));
+    assert_eq!(fails("%header\nG21\n").0, code::E_PERCENT);
+    let p = run_with("%header\nG21\n", &Profile::rs274ngc().lenient(), &machine()).unwrap();
+    assert_eq!(warnings(&p), [code::W_PCTCOMMENT]);
+}
+
+#[test]
+fn line_numbers() {
+    let p = ok("N1 G21\nN123456 G90\nN10.5 G17\n");
+    assert_eq!(warnings(&p), [code::W_NDIGITS]);
+    assert_eq!(p.warnings[0].line, 2);
+    assert_eq!(fails("N-1 G21\n").0, code::E_NUM);
+}
+
+#[test]
+fn caps_are_errors_with_lines() {
+    let lim = Limits {
+        max_line_len: 20,
+        max_lines: 3,
+        max_events: 3,
+        max_warnings: 2,
+    };
+    let rd = |t: &str| read(t.as_bytes(), &Profile::rs274ngc(), &machine(), &lim);
+    let e = rd("G21\nG0 X1 Y1 Z1 (a long comment)\n").unwrap_err();
+    assert_eq!((e.code, e.line), (code::E_LIMIT, 2));
+    let e = rd("G21\n\n\n\n").unwrap_err();
+    assert_eq!((e.code, e.line), (code::E_LIMIT, 4));
+    let e = rd("G21 G90\nG0 X1\nG0 X2 Y1\n").unwrap_err();
+    assert_eq!((e.code, e.line), (code::E_LIMIT, 3));
+    let p = rd("/G21\n/G90\n/G17\n").unwrap();
+    assert_eq!(
+        warnings(&p),
+        [code::W_BLOCKDEL, code::W_BLOCKDEL, code::W_LIMIT]
+    );
+}
+
+// ---- Words and modal groups ----
+
+#[test]
+fn duplicate_words_and_modal_group_conflicts() {
+    assert_eq!(fails("G21\nG0 X1 X2\n"), (code::E_DUPWORD, 2));
+    assert_eq!(fails("G21\nG0 G1 X1\n"), (code::E_DUPWORD, 2));
+    assert_eq!(fails("G20 G21\n"), (code::E_DUPWORD, 1));
+    assert_eq!(fails("G90 G91\n"), (code::E_DUPWORD, 1));
+    assert_eq!(fails("M3 M5\n"), (code::E_DUPWORD, 1));
+    assert_eq!(fails("M7 M9\n"), (code::E_DUPWORD, 1));
+    assert_eq!(fails("M3 M7 M0 M6 M48\n").0, code::E_DUPWORD);
+    // G and M of different groups on one line are fine.
+    ok("G21 G17 G90 G94 G54 G40 G49 G80\nT1 M6 M3 S1000 M8\n");
+}
+
+#[test]
+fn unknown_and_rejected_codes() {
+    let cases: &[(&str, &str)] = &[
+        ("G21\nG68 X0 Y0 R45\n", code::E_UNSUPPORTED),
+        ("G21\nG51 P2\n", code::E_UNSUPPORTED),
+        ("G21\nG1.5\n", code::E_UNSUPPORTED),
+        ("G21\nM98 P100\n", code::E_UNSUPPORTED),
+        ("G21\nG41 D1\n", code::E_COMP),
+        ("G21\nG42.1 D6\n", code::E_COMP),
+        ("G21\nG43 H1\n", code::E_UNSUPPORTED),
+        ("G21\nG92 X0\n", code::E_UNSUPPORTED),
+        ("G21\nG10 L2 P1 X0\n", code::E_UNSUPPORTED),
+        ("G21\nG81 X0 Y0 Z-1 R1 F100\n", code::E_UNSUPPORTED),
+        ("G21\nG38.2 Z-10 F10\n", code::E_UNSUPPORTED),
+        ("G21\nM48\n", code::E_UNSUPPORTED),
+        ("G21\nG28 G0 X1\n", code::E_G0G1),
+    ];
+    for &(text, c) in cases {
+        assert_eq!(fails(text), (c, 2), "{text}");
+    }
+}
+
+#[test]
+fn unused_words_are_errors() {
+    assert_eq!(fails("G21 G90\nG0 X1 I5\n"), (code::E_WORD, 2));
+    assert_eq!(fails("G21\nG17 P3\n"), (code::E_WORD, 2));
+    assert_eq!(fails("G21\nL2\n"), (code::E_WORD, 2));
+}
+
+#[test]
+fn axis_words_need_a_motion_mode() {
+    assert_eq!(fails("G21\nX1\n"), (code::E_G80AXIS, 2));
+    assert_eq!(fails("G21\nG0 X1\nG80 X2\n"), (code::E_G80AXIS, 3));
+    assert_eq!(fails("G21\nG0 X1\nG80\nX2\n"), (code::E_G80AXIS, 4));
+    // Modal motion: axis words alone continue G1.
+    let p = ok("G21 G90 F100\nG1 X1\nY2\n");
+    assert_eq!(moves(&p).len(), 2);
+    assert!(matches!(moves(&p)[1], EventKind::Linear { .. }));
+}
+
+// ---- Interpretation ----
+
+#[test]
+fn units_inch_converted_to_mm() {
+    let p = ok("G20 G90 G94\nG1 X1 Y-0.5 F10\n");
+    match moves(&p)[0] {
+        EventKind::Linear {
+            to, f, feed_mode, ..
+        } => {
+            assert!(close(to.xyz, Vec3::new(25.4, -12.7, 50.0)));
+            assert!((f - 254.0).abs() < 1e-9);
+            assert_eq!(*feed_mode, FeedMode::PerMinute);
+        }
+        k => panic!("{k:?}"),
+    }
+    // G20 on the line of the coordinates applies before the motion (NIST §3.8).
+    let p = ok("G21 G90\nG20 G0 X1\n");
+    assert!(close(end_of(moves(&p)[0]), Vec3::new(25.4, 0.0, 50.0)));
+}
+
+#[test]
+fn units_change_after_motion() {
+    assert_eq!(fails("G21 G90\nG0 X1\nG20\n"), (code::E_UNITS_MID, 3));
+    ok("G21 G90\nG0 X1\nG21\n");
+    run_with(
+        "G21 G90\nG0 X1\nG20\n",
+        &Profile::rs274ngc().lenient(),
+        &machine(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn incremental_mode() {
+    let p = ok("G21 G91\nG0 X1 Y1\nG0 X1 Z-5\nG90 G0 X0\n");
+    let ends: Vec<Vec3> = moves(&p).into_iter().map(end_of).collect();
+    assert!(close(ends[0], Vec3::new(1.0, 1.0, 50.0)));
+    assert!(close(ends[1], Vec3::new(2.0, 1.0, 45.0)));
+    assert!(close(ends[2], Vec3::new(0.0, 1.0, 45.0)));
+    // `from` chains to the previous `to`.
+    match moves(&p)[1] {
+        EventKind::Rapid { from, .. } => assert!(close(from.xyz, ends[0])),
+        k => panic!("{k:?}"),
+    }
+}
+
+fn arc_of(p: &Program) -> (Joints, Joints, Vec3, UnitVec3, bool, u32) {
+    match moves(p).last().unwrap() {
+        EventKind::Arc {
+            from,
+            to,
+            center,
+            normal,
+            ccw,
+            turns,
+            ..
+        } => (*from, *to, *center, *normal, *ccw, *turns),
+        k => panic!("{k:?}"),
+    }
+}
+
+#[test]
+fn arcs_ijk_incremental() {
+    let p = ok("G21 G17 G90 G94 F100\nG0 X10 Y0 Z0\nG3 X0 Y10 I-10 J0\n");
+    let (from, to, c, n, ccw, turns) = arc_of(&p);
+    assert!(close(from.xyz, Vec3::new(10.0, 0.0, 0.0)));
+    assert!(close(to.xyz, Vec3::new(0.0, 10.0, 0.0)));
+    assert!(close(c, Vec3::ZERO));
+    assert!(n.approx_eq(UnitVec3::Z, 1e-12));
+    assert!(ccw);
+    assert_eq!(turns, 0);
+    // Helix with turns, I/J incremental from the start (G91.1).
+    let p = ok("G21 G17 G90 G91.1 G94 F100\nG0 X5 Y0 Z0\nG2 Z-3 I-5 P3\n");
+    let (_, to, c, _, ccw, turns) = arc_of(&p);
+    assert!(close(to.xyz, Vec3::new(5.0, 0.0, -3.0)));
+    assert!(close(c, Vec3::new(0.0, 0.0, 0.0)));
+    assert!(!ccw);
+    assert_eq!(turns, 2);
+}
+
+#[test]
+fn arcs_absolute_centres_g90_1() {
+    let p = ok("G21 G17 G90 G90.1 F100\nG0 X10 Y0 Z0\nG3 X0 Y10 I0 J0\n");
+    assert!(close(arc_of(&p).2, Vec3::ZERO));
+    assert_eq!(
+        fails("G21 G17 G90 G90.1 F100\nG0 X10 Y0 Z0\nG3 X0 Y10 I0\n"),
+        (code::E_ARC_NOOFFSET, 3)
+    );
+    assert_eq!(
+        fails_with("G90.1\n", &Profile::grbl_1_1()),
+        (code::E_UNSUPPORTED, 1)
+    );
+}
+
+#[test]
+fn arc_planes() {
+    // G18: plane Z-X, normal +Y; G3 from +X to +Z... turns positively about +Y: Z→X.
+    let p = ok("G21 G18 G90 F100\nG0 X0 Y0 Z10\nG3 X10 Z0 I0 K-10\n");
+    let (_, _, c, n, ccw, _) = arc_of(&p);
+    assert!(close(c, Vec3::ZERO));
+    assert!(n.approx_eq(UnitVec3::Y, 1e-12));
+    assert!(ccw);
+    let p = ok("G21 G19 G90 F100\nG0 X0 Y10 Z0\nG2 Y0 Z10 J-10 K0\n");
+    let (_, _, c, n, ccw, _) = arc_of(&p);
+    assert!(close(c, Vec3::ZERO));
+    assert!(n.approx_eq(UnitVec3::X, 1e-12));
+    assert!(!ccw);
+    // An offset normal to the plane is ignored with a warning.
+    let p = ok("G21 G17 G90 F100\nG0 X10 Y0 Z0\nG3 X0 Y10 I-10 K4\n");
+    assert_eq!(warnings(&p), [code::W_ARC_OFFPLANE]);
+}
+
+#[test]
+fn arc_errors() {
+    let pre = "G21 G17 G90 F100\nG0 X10 Y0 Z0\n";
+    let f = |s: &str| fails(&format!("{pre}{s}\n"));
+    assert_eq!(f("G3 X0 Y10"), (code::E_ARC_NOOFFSET, 3));
+    assert_eq!(f("G3 X0 Y10.01 I-10"), (code::E_ARC_RADIUS, 3));
+    assert_eq!(f("G3 X0 Y10 I0 J0"), (code::E_ARC_RADIUS, 3));
+    assert_eq!(f("G3 X0 Y10 R10 I-10"), (code::E_ARC_R, 3));
+    assert_eq!(f("G3 X10 Y0 R5"), (code::E_ARC_R, 3));
+    assert_eq!(f("G3 X0 Y10 R1"), (code::E_ARC_RADIUS, 3));
+    assert_eq!(f("G3 X0 Y10 I-10 A5").0, code::UNSUPPORTED_AXIS_MODE);
+    assert_eq!(f("G3 X0 Y10 I-10 P0"), (code::E_VALUE, 3));
+    assert_eq!(
+        fails_with(&format!("{pre}G3 X10 Y0 I-10 P2\n"), &Profile::grbl_1_1()),
+        (code::E_ARC_P, 3)
+    );
+    // Within the tolerance (0.002 mm) is accepted.
+    ok(&format!("{pre}G3 X0 Y10.0015 I-10\n"));
+    // A full circle: end = start.
+    let p = ok(&format!("{pre}G2 I-10\n"));
+    let (from, to, _, _, _, _) = arc_of(&p);
+    assert_eq!(from, to);
+}
+
+#[test]
+fn arc_with_rotary_word_is_an_error() {
+    let m = Machine {
+        start: Joints {
+            a: Some(0.0),
+            ..Joints::xyz(Vec3::ZERO)
+        },
+        wcs_origin: None,
+    };
+    let e = run_with(
+        "G21 G17 G90 F100\nG0 X10\nG3 X0 Y10 I-10 A90\n",
+        &Profile::rs274ngc(),
+        &m,
+    )
+    .unwrap_err();
+    assert_eq!((e.code, e.line), (code::E_ARC_ROTARY, 3));
+}
+
+#[test]
+fn r_format_arcs() {
+    let pre = "G21 G17 G90 F100\nG0 X1 Y0 Z0\n";
+    let p = ok(&format!("{pre}G3 X0 Y1 R1\n"));
+    assert!(close(arc_of(&p).2, Vec3::ZERO));
+    assert!(p.warnings.is_empty());
+    // Negative R: the long way round; centre on the other side.
+    let p = ok(&format!("{pre}G3 X0 Y1 R-1\n"));
+    assert!(close(arc_of(&p).2, Vec3::new(1.0, 1.0, 0.0)));
+    let p = ok(&format!("{pre}G2 X0 Y1 R1\n"));
+    assert!(close(arc_of(&p).2, Vec3::new(1.0, 1.0, 0.0)));
+    // Half circle: ill-conditioned.
+    let p = ok(&format!("{pre}G2 X-1 Y0 R1\n"));
+    assert_eq!(warnings(&p), [code::W_RARC]);
+    assert!(close(arc_of(&p).2, Vec3::ZERO));
+}
+
+#[test]
+fn wcs_and_planes_are_reported_as_modes() {
+    let p = ok("G21 G18 G90 G55\nG19\nG17\n");
+    let modes: Vec<Mode> = p
+        .events
+        .iter()
+        .filter_map(|e| match e.kind {
+            EventKind::Mode(m) => Some(m),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        modes,
+        [
+            Mode::Plane(Plane::Zx),
+            Mode::Units(Units::Mm),
+            Mode::Wcs(2),
+            Mode::Distance(Distance::Absolute),
+            Mode::Plane(Plane::Yz),
+            Mode::Plane(Plane::Xy),
+        ]
+    );
+    let p = ok("G59.3\n");
+    assert!(matches!(p.events[0].kind, EventKind::Mode(Mode::Wcs(9))));
+    // Switching WCS after motion would make the position unknown.
+    assert_eq!(fails("G21 G90 G54\nG0 X1\nG55\n"), (code::E_WCS_MID, 3));
+    ok("G21 G90 G54\nG0 X1\nG54\n");
+}
+
+#[test]
+fn g53_needs_the_wcs_origin() {
+    assert_eq!(fails("G21 G90\nG53 G0 Z-1\n"), (code::E_G53, 2));
+    let m = Machine {
+        wcs_origin: Some(Vec3::new(-100.0, -100.0, -50.0)),
+        ..machine()
+    };
+    let p = run_with("G21 G90\nG53 G0 Z-1\n", &Profile::rs274ngc(), &m).unwrap();
+    assert!(close(end_of(moves(&p)[0]), Vec3::new(0.0, 0.0, 49.0)));
+    assert_eq!(
+        run_with("G21 G90\nG53 G2 X1 I1\n", &Profile::rs274ngc(), &m)
+            .unwrap_err()
+            .code,
+        code::E_G53
+    );
+    assert_eq!(
+        run_with("G21 G91\nG53 G0 Z-1\n", &Profile::rs274ngc(), &m)
+            .unwrap_err()
+            .code,
+        code::E_G53
+    );
+}
+
+#[test]
+fn feeds() {
+    assert_eq!(fails("G21 G90\nG1 X1\n"), (code::E_FEED, 2));
+    assert_eq!(fails("G21 G90 F0\nG1 X1\n"), (code::E_FEED, 2));
+    assert_eq!(fails("G21 G90\nG1 X1 F-5\n"), (code::E_VALUE, 2));
+    // Inverse time: F per block.
+    let p = ok("G21 G90 G93\nG1 X1 F2\n");
+    match moves(&p)[0] {
+        EventKind::Linear { f, feed_mode, .. } => {
+            assert_eq!((*f, *feed_mode), (2.0, FeedMode::InverseTime));
+        }
+        k => panic!("{k:?}"),
+    }
+    assert_eq!(
+        fails("G21 G90 G93\nG1 X1 F2\nG1 X2\n"),
+        (code::E_INVTIME_F, 3)
+    );
+    // Leaving G93 forgets F.
+    assert_eq!(
+        fails("G21 G90 G93\nG1 X1 F2\nG94\nG1 X2\n"),
+        (code::E_FEED, 4)
+    );
+    ok("G21 G90 G93\nG1 X1 F2\nG94 F100\nG1 X2\n");
+}
+
+#[test]
+fn rotary_words_become_joints() {
+    let m = Machine {
+        start: Joints {
+            a: Some(0.0),
+            ..Joints::xyz(Vec3::new(0.0, 0.0, 50.0))
+        },
+        wcs_origin: None,
+    };
+    let p = run_with(
+        "G21 G90 G94\nG0 A90\nG1 X10 A-30.5 F500\nG91 G0 A400\n",
+        &Profile::rs274ngc(),
+        &m,
+    )
+    .unwrap();
+    let mv = moves(&p);
+    match (mv[0], mv[1], mv[2]) {
+        (
+            EventKind::Rapid { to: t0, .. },
+            EventKind::Linear { from, to: t1, .. },
+            EventKind::Rapid { to: t2, .. },
+        ) => {
+            assert_eq!(t0.a, Some(90.0));
+            assert_eq!(from.a, Some(90.0));
+            assert_eq!(t1.a, Some(-30.5));
+            assert_eq!(t1.b, None);
+            assert_eq!(t2.a, Some(369.5));
+        }
+        k => panic!("{k:?}"),
+    }
+    // Inch mode does not scale degrees.
+    let p = run_with("G20 G90\nG0 A10\n", &Profile::rs274ngc(), &m).unwrap();
+    match moves(&p)[0] {
+        EventKind::Rapid { to, .. } => assert_eq!(to.a, Some(10.0)),
+        k => panic!("{k:?}"),
+    }
+}
+
+/// M0 exit criterion (architecture §12): an A word on a machine without an A axis.
+#[test]
+fn a_word_on_machine_without_a_is_unsupported_axis_mode() {
+    let text = "G21 G17 G90 G94 G54\nG0 Z5\nG0 X10 A90\n";
+    for profile in [
+        Profile::rs274ngc(),
+        Profile::grbl_1_1(),
+        Profile::grbl_1_1().lenient(),
+    ] {
+        let e = run_with(text, &profile, &machine()).unwrap_err();
+        assert_eq!(
+            (e.code, e.line, e.column),
+            ("unsupported_axis_mode", 3, 8),
+            "{}",
+            profile.id
+        );
+    }
+}
+
+#[test]
+fn uvw_words() {
+    assert_eq!(fails("G21 G90\nG0 U1\n"), (code::UNSUPPORTED_AXIS_MODE, 2));
+    let p = run_with(
+        "G21 G90\nG0 X1 W1\n",
+        &Profile::rs274ngc().lenient(),
+        &machine(),
+    )
+    .unwrap();
+    assert_eq!(warnings(&p), [code::W_UVW]);
+}
+
+#[test]
+fn spindle_coolant_tool_dwell_stops() {
+    let p = ok("G21\nT3 M6\nS12000 M3\nS9000\nM8\nM7\nG4 P1.5\nM9\nM5\nM1\nM0\nM2\n");
+    let kinds: Vec<EventKind> = p
+        .events
+        .iter()
+        .map(|e| e.kind.clone())
+        .filter(|k| !matches!(k, EventKind::Mode(_)))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            EventKind::ToolChange { t: 3 },
+            EventKind::Spindle {
+                rpm: 12000.0,
+                dir: SpindleDir::Cw
+            },
+            EventKind::Spindle {
+                rpm: 9000.0,
+                dir: SpindleDir::Cw
+            },
+            EventKind::Coolant {
+                flood: true,
+                mist: false
+            },
+            EventKind::Coolant {
+                flood: true,
+                mist: true
+            },
+            EventKind::Dwell { seconds: 1.5 },
+            EventKind::Coolant {
+                flood: false,
+                mist: false
+            },
+            EventKind::Spindle {
+                rpm: 0.0,
+                dir: SpindleDir::Off
+            },
+            EventKind::Stop(StopKind::OptionalPause),
+            EventKind::Stop(StopKind::Pause),
+            EventKind::End(EndKind::M2),
+        ]
+    );
+    assert_eq!(fails("G21\nM6\n"), (code::E_VALUE, 2));
+    assert_eq!(fails("G21\nT1.5\n"), (code::E_VALUE, 2));
+    assert_eq!(fails("G21\nG4\n"), (code::E_VALUE, 2));
+    assert_eq!(fails("G21\nS-1\n"), (code::E_VALUE, 2));
+    assert_eq!(
+        fails_with("G21\nT1 M6\n", &Profile::grbl_1_1()),
+        (code::E_UNSUPPORTED, 2)
+    );
+}
+
+#[test]
+fn messages() {
+    let p = ok("G21 (MSG, change to the 3 mm cutter)\n(not a message)\n");
+    let msgs: Vec<&EventKind> = p
+        .events
+        .iter()
+        .map(|e| &e.kind)
+        .filter(|k| matches!(k, EventKind::Message(_)))
+        .collect();
+    assert_eq!(
+        msgs,
+        [&EventKind::Message("change to the 3 mm cutter".to_owned())]
+    );
+}
+
+// ---- Warnings (gcode.md §6) ----
+
+#[test]
+fn every_warning_code() {
+    let w = |t: &str, p: &Profile| warnings(&run_with(t, p, &machine()).unwrap());
+    let ngc = Profile::rs274ngc();
+    assert_eq!(w("G90\nG0 X1\n", &ngc), [code::W_NOUNITS]);
+    let mach_like = Profile {
+        arc_mode_configurable: true,
+        ..Profile::rs274ngc()
+    };
+    assert_eq!(
+        w("G21 G90 F100\nG0 X1\nG2 X-1 I-1\n", &mach_like),
+        [code::W_NOARCMODE]
+    );
+    assert!(w("G21 G90 G91.1 F100\nG0 X1\nG2 X-1 I-1\n", &mach_like).is_empty());
+    assert_eq!(w("G21\nG28.1\n", &ngc), [code::W_G28]);
+    assert_eq!(w("G21\nG30.1\n", &ngc), [code::W_G28]);
+    // G28/G30 motion is W-G28 too (owner decision); the oracle blocks on it.
+    assert_eq!(w("G21\nG0 Z5\nG28\n", &ngc), [code::W_G28]);
+    assert_eq!(w("G21\nG30\n", &ngc), [code::W_G28]);
+    assert_eq!(
+        w("G21 G90 F100\nG0 X1 Y0\nG2 X-1 Y0 R1\n", &ngc),
+        [code::W_RARC]
+    );
+    let long = format!("G21 ({})\n", "x".repeat(80));
+    assert_eq!(w(&long, &Profile::grbl_1_1()), [code::W_LONGLINE]);
+    assert!(w(&long, &ngc).is_empty());
+    assert_eq!(w("N123456 G21\n", &ngc), [code::W_NDIGITS]);
+    assert_eq!(w("G21\nM30\nG0 X5\n", &ngc), [code::W_AFTEREND]);
+    assert_eq!(w("/G21\n", &ngc), [code::W_BLOCKDEL]);
+    assert_eq!(w("G21\nM7 M8\n", &ngc), [code::W_M7M8]);
+    assert_eq!(w("G61\n", &ngc), [code::W_PATHCTL]);
+    assert_eq!(w("G64 P0.01\n", &ngc), [code::W_PATHCTL]);
+    assert_eq!(
+        fails_with("G64\n", &Profile::grbl_1_1()).0,
+        code::E_UNSUPPORTED
+    );
+    assert_eq!(w("G21 G90\nG0 V1\n", &ngc.clone().lenient()), [code::W_UVW]);
+    assert_eq!(
+        w("%Mach\nG21\n", &ngc.clone().lenient()),
+        [code::W_PCTCOMMENT]
+    );
+    assert_eq!(
+        w("G21 G90 F100\nG0 X1\nG2 X-1 I-1 K2\n", &ngc),
+        [code::W_ARC_OFFPLANE]
+    );
+}
+
+#[test]
+fn content_after_m30_is_ignored_not_lexed() {
+    let p = ok("G21\nM30\n(unclosed\n#garbage\n");
+    assert_eq!(warnings(&p), [code::W_AFTEREND]);
+    assert_eq!(p.warnings[0].line, 3);
+}
+
+#[test]
+fn bad_arguments_are_errors() {
+    let p = Profile {
+        arc_tol_mm: f64::NAN,
+        ..Profile::rs274ngc()
+    };
+    assert_eq!(run_with("G21\n", &p, &machine()).unwrap_err().line, 0);
+    let m = Machine::three_axis(Vec3::new(f64::INFINITY, 0.0, 0.0));
+    assert_eq!(
+        run_with("G21\n", &Profile::rs274ngc(), &m)
+            .unwrap_err()
+            .code,
+        code::E_VALUE
+    );
+}
+
+// ---- Programs ----
+
+const FACING: &str = "\
+(PathCraft facing, GRBL 1.1)
+G21 G17 G90 G94 G54
+G40 G49 G80
+M3 S18000
+G0 Z10.000
+G0 X-3.000 Y-3.000
+G0 Z1.000
+G1 Z-0.500 F300.0
+G1 X53.000 F1200.0
+G1 Y2.000
+G1 X-3.000
+G1 Y7.000
+G1 X53.000
+G0 Z10.000
+M5
+M30
+";
+
+#[test]
+fn grbl_facing_program_round_trip() {
+    for profile in [Profile::grbl_1_1(), Profile::rs274ngc()] {
+        let p = run_with(FACING, &profile, &machine()).unwrap();
+        assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+        let mv = moves(&p);
+        assert_eq!(mv.len(), 10);
+        let expect = [
+            (0.0, 0.0, 10.0),
+            (-3.0, -3.0, 10.0),
+            (-3.0, -3.0, 1.0),
+            (-3.0, -3.0, -0.5),
+            (53.0, -3.0, -0.5),
+            (53.0, 2.0, -0.5),
+            (-3.0, 2.0, -0.5),
+            (-3.0, 7.0, -0.5),
+            (53.0, 7.0, -0.5),
+            (53.0, 7.0, 10.0),
+        ];
+        let mut prev = Vec3::new(0.0, 0.0, 50.0);
+        for (k, &(x, y, z)) in mv.iter().zip(&expect) {
+            let (from, to) = match k {
+                EventKind::Rapid { from, to } | EventKind::Linear { from, to, .. } => (from, to),
+                k => panic!("{k:?}"),
+            };
+            assert!(close(from.xyz, prev));
+            assert!(close(to.xyz, Vec3::new(x, y, z)));
+            assert_eq!(to.a, None);
+            prev = to.xyz;
+        }
+        match mv[4] {
+            EventKind::Linear { f, .. } => assert_eq!(*f, 1200.0),
+            k => panic!("{k:?}"),
+        }
+        // NIST §3.8 order: G94 (column 13) comes before G17 and G21.
+        let first = p.events.first().unwrap();
+        assert_eq!((first.line, first.column), (2, 13));
+        assert_eq!(
+            first.kind,
+            EventKind::Mode(Mode::FeedMode(FeedMode::PerMinute))
+        );
+        assert!(
+            p.events
+                .iter()
+                .any(|e| e.kind == EventKind::Mode(Mode::Units(Units::Mm))
+                    && (e.line, e.column) == (2, 1))
+        );
+        assert!(matches!(
+            p.events.last().unwrap().kind,
+            EventKind::End(EndKind::M30)
+        ));
+        assert!(p.events.iter().any(|e| e.kind
+            == EventKind::Spindle {
+                rpm: 18000.0,
+                dir: SpindleDir::Cw
+            }));
+    }
+}
+
+#[test]
+fn hostile_bytes_never_panic() {
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut rnd = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let arcs = "%\nG20 G18 G91 G91.1 G93\nG0 X1 Y2 Z3\nG2 X1 Z1 I0.5 K0.5 F3\nG90 G17 G94 F10\nG3 X0 Y0 R2\nG3 I1 P3 (MSG, hi)\nG64 P0.1\nT2 M6 M3 S100 M7 M8\nG4 P1\nM30\n%\n";
+    let rotary = "G21 G90\nG0 A10 B20 C30\nG1 X1 A-5 F100\nG19 G2 Y1 Z1 J1 K0\nG53 G0 Z0\nM2\n";
+    let samples = [FACING, arcs, rotary];
+    let m = Machine {
+        start: Joints {
+            a: Some(0.0),
+            b: Some(0.0),
+            c: Some(0.0),
+            ..Joints::xyz(Vec3::ZERO)
+        },
+        wcs_origin: Some(Vec3::new(1.0, 2.0, 3.0)),
+    };
+    let profiles = [
+        Profile::rs274ngc(),
+        Profile::grbl_1_1().lenient(),
+        Profile {
+            arc_mode_configurable: true,
+            ..Profile::rs274ngc().lenient()
+        },
+    ];
+    let lim = Limits::default();
+    let try_all = |b: &[u8]| {
+        for p in &profiles {
+            let _ = read(b, p, &m, &lim);
+            let _ = read(b, p, &machine(), &lim);
+            let _ = lex(b, p, &lim);
+        }
+    };
+    for base in samples {
+        let base = base.as_bytes();
+        for cut in 0..base.len() {
+            try_all(&base[..cut]);
+        }
+        for _ in 0..2000 {
+            let mut b = base.to_vec();
+            for _ in 0..1 + rnd() % 4 {
+                let i = (rnd() % b.len() as u64) as usize;
+                b[i] = if rnd() % 2 == 0 {
+                    rnd() as u8
+                } else {
+                    b"GMXYZIJKRPFSTABCN0123456789.-+ ()%;/\n"[(rnd() % 37) as usize]
+                };
+            }
+            try_all(&b);
+        }
+    }
+    for len in 0..300 {
+        let b: Vec<u8> = (0..len).map(|_| rnd() as u8).collect();
+        try_all(&b);
+    }
+    // Extremes: huge numbers in incremental mode, deep lines.
+    try_all(format!("G21 G91\n{}", "G0 X999999999\n".repeat(2000)).as_bytes());
+    try_all(&[b'('; 10_000]);
+    try_all(&[b'\r'; 10_000]);
+}
+
+#[test]
+fn reference_moves_lose_the_position() {
+    let p = ok("G21 G90\nG0 X1 Y2 Z5\nG28 Z10\nM30\n");
+    let kinds: Vec<&EventKind> = p.events.iter().map(|e| &e.kind).collect();
+    // The intermediate point is a known rapid; the stored position is not.
+    let i = kinds
+        .iter()
+        .position(|k| matches!(k, EventKind::ReferenceMove { slot: 28 }))
+        .unwrap();
+    assert!(
+        matches!(kinds[i - 1], EventKind::Rapid { to, .. } if to.xyz == Vec3::new(1.0, 2.0, 10.0))
+    );
+    assert_eq!(warnings(&p), [code::W_G28]);
+    // Any motion after it starts from an unknown position.
+    assert_eq!(fails("G21 G90\nG28\nG0 X1\n"), (code::E_REFPOS, 3));
+    assert_eq!(fails("G21 G90\nG30\nG30\n"), (code::E_REFPOS, 3));
+}

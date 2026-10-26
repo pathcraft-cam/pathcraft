@@ -1,0 +1,17 @@
+[package]
+name = "pathcraft-tool"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.pathcraft]
+layer = 0
+# The other L0 crates build on geom (architecture §2).
+allow = ["pathcraft-geom"]
+
+[dependencies]
+pathcraft-geom = { path = "../geom" }
+schemars.workspace = true
+serde.workspace = true

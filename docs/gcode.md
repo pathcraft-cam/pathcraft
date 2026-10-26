@@ -1,6 +1,6 @@
 # G-code output and input rules
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D1: product name written PathCraft in prose)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (GRBL 1.1 preamble words [V]; D25, D26)
 
 The detailed rules for the G-code PathCraft writes and reads. The post-processor design is in
 [architecture §6](architecture.md#6-post-processor-design-pathcraft-post-l4) and the parser
@@ -23,6 +23,8 @@ keys are defined in §8.
   - G18/G19 arcs are only emitted when the profile flag `arcs_xz_yz` is set (all listed controllers document G17–G19 except where noted). Otherwise linearize.
 - **Arc accuracy.** Guarantee |r_start − r_end| ≤ 0.001 mm (0.00004 in). That beats the strictest documented limit, NIST/Mach3 0.002 mm [V]. Linearize arcs with r < ~0.05 mm or r > ~5 m (helps with GRBL error 33 [V] GR-IF) [J].
 - **Modes.** G17, G20/G21, G90, G94, G54..G59. G91 is never used for toolpaths.
+  GRBL 1.1 lists G40, G43.1 and G49, G80, G91.1 and G93/G94 among its modal groups [V] GR-CMD,
+  so its preamble carries every mandatory word: `G21`, `G17 G90 G91.1 G94`, `G40 G80 G49`, `G54`.
 - **Spindle and coolant.** M3 S…, M5, M7/M8, M9. Never M7 and M8 on the same line (grblHAL [V] GH-REF). M4 only on request.
 - **Program.** M0 (optional pause), and M30 at the end (also M2).
 - **Tool changes.** Default: split files, one file per tool with the full preamble (architecture §5).
@@ -40,14 +42,17 @@ keys are defined in §8.
 - **Formatting.**
   - Uppercase.
   - One space between words, or none.
-  - Fixed decimals: mm 3 dp (feed 1 dp), inch 4 dp (feed 2 dp). The feed decimals differ from
-    the `Dialect` example in architecture §6 (`feed: 0`); see the roadmap "Open" list.
+  - Fixed decimals: mm 3 dp (feed 1 dp), inch 4 dp (feed 2 dp) (D25, architecture §6).
   - Always a leading digit (`0.5`, not `.5`). No trailing-zero requirement. No exponent notation (NIST number grammar has none [V] NIST §3.3.2.1).
   - `-0.000` normalized to `0.000`.
   - Lines ≤ 70 characters [J; GRBL's limit is undocumented, and the 128-character RX buffer is [V] GR-IF].
   - Comments `( … )` only, with no nested `(` or `)` inside and ASCII only.
   - LF line endings (NIST accepts CR, LF or both [V]).
-- **Safe-Z move.** Use `G53 G0 Z<machine_safe>` only on controllers that document G53: GRBL, grblHAL, LinuxCNC, Mach, UCCNC, Centroid, MASSO [V]. Not Carbide Motion (G53 not listed) [V] C3D, and not Marlin or Smoothie (different semantics). Otherwise retract to a work-Z clearance height. This differs from the postamble in architecture §6, which retracts in the WCS; see the roadmap "Open" list.
+- **Safe-Z move.** Retract with `G0 Z<safe_z>` in the WCS on every controller (D26,
+  architecture §6): the oracle verifies it in the workpiece frame. `G53 G0 Z<machine_safe>` is
+  documented on GRBL, grblHAL, LinuxCNC, Mach, UCCNC, Centroid and MASSO [V], not on Carbide
+  Motion [V] C3D, and differs on Marlin and Smoothie; it is not emitted in v1 and could become a
+  per-machine opt-in after the WCS retract.
 - **Rapids.** Every `G0` moves only along Z or only in XY at safe Z, never both (architecture §3,
   "Rapid policy"), so a controller that moves axes independently during G0 ([oracle.md](oracle.md) §2) cannot
   dog-leg into stock or fixtures.
@@ -68,7 +73,7 @@ is a documented divergence between controllers; a post that ignores one can cras
    | Marlin, Smoothie (default) | Homing [V] MAR-G028, SMO |
    | MASSO | Return to machine home [V] MASSO |
 
-   Use `G53 G0 Z<safe>` instead, where supported.
+   Retract with `G0 Z<safe_z>` in the WCS instead (D26).
 3. **G28.1 semantics diverge.** It is "store position" in LinuxCNC and GRBL [V] LC-G, GR-CMD, and "home axes" in Mach3 and UCCNC [V] M3-MAN, UC-MAN. **Never emit it.**
 4. **G61 and G64 diverge.** In Marlin, G61 is "restore position" [V]. In Centroid, G64 toggles smoothing [V]. GRBL rejects G64 (not supported, error 20) [V] GR-CMD, GR-IF. **Emit G64 only for LinuxCNC and Mach3/4.**
 5. **Arc IJK mode.** Mach3 and Mach4 may be configured absolute [V]. GRBL, grblHAL and FluidNC support only G91.1 [V]. Centroid, UCCNC and MASSO have no G90.1/G91.1 words [V, absence], so emitting G91.1 there may error [U]. **Emit G91.1 only where it is listed.**
@@ -134,7 +139,7 @@ is a documented divergence between controllers; a post that ignores one can cras
 | M4 stopping | M0, M1, M2, M30, M60 | — |
 | M6 tool change | M6 | — |
 | M7 spindle | M3, M4, M5 | M5 |
-| M8 coolant | M7, M8, M9 | M9. M7 and M8 may both be active [V] NIST, but **PathCraft rejects them on the same line** (grblHAL [V]). |
+| M8 coolant | M7, M8, M9 | M9. M7 and M8 may both be active [V] NIST. PathCraft never writes them on the same line (grblHAL [V]); the reader warns (W-M7M8, owner decision). |
 | M9 overrides | M48, M49 | M48 |
 
 The reader keeps a state struct of these groups plus F, S, T, the current position, the WCS index, the last tool and the active H. Hand-edits are interpreted per controller profile, so a profile can mark a code "unsupported", which gives an error.
@@ -210,16 +215,28 @@ The reader keeps a state struct of these groups plus F, S, T, the current positi
 | E-G53 | G53 without G0/G1, or with comp on | LC-G |
 | E-COMP | G41/G42 or G41.1/G42.1 present | architecture §7 |
 | E-UNITS-MID | G20/G21 changed after motion (configurable) | [J] |
-| E-CONSTRUCT | `#`, `[ ]`, O-words in v1 | [J] |
+| E-CONSTRUCT | `#`, `[ ]`, O-words, `*` checksums in v1 | [J] |
+| E-FEED | Feed move with F never set or F = 0 (§5 item 8); negative values are E-VALUE | [J] |
+| E-ARC-ROTARY | Arc block with a rotary axis word | architecture §7 |
+| E-WCS-MID | WCS changed after motion (the new position is unknown to the reader) | [J] |
+| E-REFPOS | Motion after a G28/G30 move (it starts from a stored position, which is controller state) | [J]; §2 |
+| E-VALUE | Value out of range: negative F or S, non-integer T, G4 without P, P turns < 1, M6 without T | [J] |
+| E-LIMIT | Line length, line count or event count above the reader's caps | architecture §13 |
+| unsupported_axis_mode | A word for an axis the machine lacks (A/B/C; U/V/W in strict mode) | architecture §12 |
 | W-NOUNITS | Motion before any G20/G21 | [J]; CEN/GR-CMD defaults differ |
 | W-NOARCMODE | Arcs before G90.1/G91.1 on a Mach profile | M3-MAN, M4-MAN |
-| W-G28 | G28/G30/G28.1 present | §2 |
+| W-G28 | G28, G30, G28.1 or G30.1 present; the oracle blocks on it (owner decision). A G28/G30 move emits its intermediate point as a rapid, then a `ReferenceMove`; the position after it is unknown | §2 |
 | W-RARC | R-format arc near 180° or 360° | NIST |
 | W-LONGLINE | Line longer than the profile limit (256 NIST) | NIST; GR-IF err 11 |
 | W-NDIGITS | N with more than 5 digits | NIST §3.3.1 |
 | W-AFTEREND | Content after M2/M30 or after the second `%` | NIST §3.1 |
 | W-BLOCKDEL | `/` lines present | NIST §2.2.2 |
 | W-M7M8 | M7 and M8 on one line | GH-REF |
+| W-PATHCTL | G61, G61.1 or G64 present (blending is controller configuration) | §2 item 4; oracle.md §2 |
+| W-UVW | U/V/W word, ignored (lenient mode only) | §3 |
+| W-PCTCOMMENT | Line starting with `%` plus text, read as a comment (lenient mode only) | M3-MAN |
+| W-ARC-OFFPLANE | Arc centre offset for the axis normal to the plane, ignored | NIST; LC-G |
+| W-LIMIT | More warnings than the reader lists; the rest are counted | [J] |
 
 ## 7. Round-trip requirement
 

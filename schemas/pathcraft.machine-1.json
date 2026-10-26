@@ -1,0 +1,434 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Machine",
+  "description": "A machine: axes, kinematic chain, limits, spindle, tool change and controller.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "description": "Optional JSON Schema reference for editors.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "axes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Axis"
+      }
+    },
+    "controller": {
+      "$ref": "#/$defs/Controller"
+    },
+    "feeds": {
+      "$ref": "#/$defs/MachineFeeds"
+    },
+    "id": {
+      "type": "string"
+    },
+    "kinematics": {
+      "$ref": "#/$defs/Kinematics"
+    },
+    "name": {
+      "type": "string"
+    },
+    "notes": {
+      "description": "Free text. Default: empty.",
+      "type": "string"
+    },
+    "schema": {
+      "description": "Always `pathcraft.machine/1`.",
+      "type": "string"
+    },
+    "spindle": {
+      "$ref": "#/$defs/Spindle"
+    },
+    "tool_change": {
+      "$ref": "#/$defs/ToolChange"
+    },
+    "wcs_hint": {
+      "description": "Machine coordinates of each WCS origin, when known; the oracle then checks the envelope in\nmachine coordinates (architecture §5). Default: none.",
+      "type": "object",
+      "properties": {
+        "G54": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "G55": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "G56": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "G57": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "G58": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "G59": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "id",
+    "name",
+    "axes",
+    "kinematics",
+    "feeds",
+    "spindle",
+    "tool_change",
+    "controller"
+  ],
+  "$defs": {
+    "Axis": {
+      "description": "One machine axis (a joint of the kinematic chain).",
+      "oneOf": [
+        {
+          "description": "Moves the tool relative to the workpiece along `dir`, from `min` to `max` (mm).",
+          "type": "object",
+          "properties": {
+            "dir": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            },
+            "kind": {
+              "type": "string",
+              "const": "linear"
+            },
+            "max": {
+              "type": "number",
+              "format": "double"
+            },
+            "max_accel": {
+              "description": "mm/s².",
+              "type": "number",
+              "format": "double"
+            },
+            "max_feed": {
+              "description": "mm/min.",
+              "type": "number",
+              "format": "double"
+            },
+            "min": {
+              "type": "number",
+              "format": "double"
+            },
+            "name": {
+              "description": "Axis letter: X, Y or Z.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "name",
+            "dir",
+            "min",
+            "max",
+            "max_feed",
+            "max_accel"
+          ]
+        },
+        {
+          "description": "Turns about the line through `pivot` (machine coordinates) along `dir`, positive by the\nright-hand rule.",
+          "type": "object",
+          "properties": {
+            "dir": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            },
+            "kind": {
+              "type": "string",
+              "const": "rotary"
+            },
+            "max_accel": {
+              "description": "deg/s².",
+              "type": "number",
+              "format": "double"
+            },
+            "max_feed": {
+              "description": "deg/min.",
+              "type": "number",
+              "format": "double"
+            },
+            "name": {
+              "description": "Axis letter: A, B or C.",
+              "type": "string"
+            },
+            "pivot": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            },
+            "range": {
+              "$ref": "#/$defs/RotaryRange"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "name",
+            "dir",
+            "pivot",
+            "range",
+            "max_feed",
+            "max_accel"
+          ]
+        }
+      ]
+    },
+    "Continuous": {
+      "type": "string",
+      "enum": [
+        "continuous"
+      ]
+    },
+    "Controller": {
+      "type": "object",
+      "properties": {
+        "dialect": {
+          "description": "Dialect id, such as `grbl-1.1`; the engine checks it against the posts it has.",
+          "type": "string"
+        },
+        "overrides": {
+          "description": "Per-machine changes to the dialect. None are defined yet. Default: empty.",
+          "$ref": "#/$defs/DialectOverrides",
+          "default": {}
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dialect"
+      ]
+    },
+    "DialectOverrides": {
+      "type": "object",
+      "additionalProperties": false
+    },
+    "Kinematics": {
+      "description": "The serial chain (architecture §5.1), each side ordered from the machine base outwards.\nLinear axes are listed on the tool side by G-code convention.",
+      "type": "object",
+      "properties": {
+        "part_side": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tool_side": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "part_side",
+        "tool_side"
+      ]
+    },
+    "MachineFeeds": {
+      "description": "Feed limits, mm/min.",
+      "type": "object",
+      "properties": {
+        "max_cut": {
+          "description": "Highest feed for cutting moves.",
+          "type": "number",
+          "format": "double"
+        },
+        "max_plunge": {
+          "description": "Highest feed for plunges along the tool axis.",
+          "type": "number",
+          "format": "double"
+        },
+        "rapid_estimate": {
+          "description": "Rapid speed for cycle-time estimates only.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "max_cut",
+        "max_plunge",
+        "rapid_estimate"
+      ]
+    },
+    "RotaryRange": {
+      "anyOf": [
+        {
+          "description": "`\"continuous\"`: unlimited rotation.",
+          "$ref": "#/$defs/Continuous"
+        },
+        {
+          "description": "Limits in degrees.",
+          "type": "object",
+          "properties": {
+            "max": {
+              "type": "number",
+              "format": "double"
+            },
+            "min": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "required": [
+            "min",
+            "max"
+          ]
+        }
+      ]
+    },
+    "Spindle": {
+      "type": "object",
+      "properties": {
+        "control": {
+          "$ref": "#/$defs/SpindleControl"
+        },
+        "directions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SpindleDir"
+          }
+        },
+        "max_rpm": {
+          "type": "number",
+          "format": "double"
+        },
+        "min_rpm": {
+          "type": "number",
+          "format": "double"
+        },
+        "spinup_s": {
+          "description": "Seconds to reach speed; the post dwells this long after starting the spindle.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "control",
+        "min_rpm",
+        "max_rpm",
+        "directions",
+        "spinup_s"
+      ]
+    },
+    "SpindleControl": {
+      "oneOf": [
+        {
+          "description": "Speed set by the program (S word).",
+          "type": "string",
+          "const": "pwm"
+        },
+        {
+          "description": "On and off by the program; speed set by hand.",
+          "type": "string",
+          "const": "on_off"
+        },
+        {
+          "description": "Started and set by hand.",
+          "type": "string",
+          "const": "manual"
+        }
+      ]
+    },
+    "SpindleDir": {
+      "type": "string",
+      "enum": [
+        "cw",
+        "ccw"
+      ]
+    },
+    "ToolChange": {
+      "type": "object",
+      "properties": {
+        "procedure": {
+          "description": "Default: `split_files`, one file per tool (architecture §5).",
+          "$ref": "#/$defs/ToolChangeProcedure",
+          "default": "split_files"
+        },
+        "type": {
+          "$ref": "#/$defs/ToolChangeKind"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ]
+    },
+    "ToolChangeKind": {
+      "type": "string",
+      "enum": [
+        "manual",
+        "automatic"
+      ]
+    },
+    "ToolChangeProcedure": {
+      "type": "string",
+      "enum": [
+        "split_files",
+        "m6",
+        "m6_then_probe",
+        "pause_m0"
+      ]
+    }
+  }
+}

@@ -1,8 +1,8 @@
 # PathCraft roadmap
 
-**Stage: plan (Phase 1)** · next: pre-alpha, at the end of M0 (the walking skeleton with the oracle), once its owner questions are answered
+**Stage: plan (Phase 1)** · next: pre-alpha, at the end of M0 (the walking skeleton with the oracle), every M0 package is in, M0.7 (oracle) in owner review; the exit criteria count once CI is green on `main`
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (oracle staged across M0, M1, M3 and M5; estimates updated)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (M0.11 listed; "What's next" after M0)
 
 PathCraft turns parts (STL, STEP, DXF/SVG) into G-code that an independent simulator has verified
 against part and stock; a program that fails verification is never written out. v1.0 machines in
@@ -19,10 +19,10 @@ against part and stock; a program that fails verification is never written out. 
 
 | Number | Value | Kind |
 |---|---|---|
-| Code | none yet | measured |
+| Code | workspace skeleton, xtask gates, CI (M0.1); Vec3/Pose, STL import, flat cutter (M0.2); job, machine and IR formats with schemas (M0.3); facing strategy and linking (M0.4); G-code reader with joint-space events (M0.6); kinematics `fk`, `ik`, `unwrap` (M0.12); oracle for flat cutters: strict reading, static checks, heightmap, exact part check, report (M0.7, owner review pending); engine registry (M0.8; 8 commands now); CLI with the verified `job.run` pipeline, `render` (hillshade PNG of the oracle stock) and the panic guard with local crash reports (M0.9); GRBL post (M0.5); stdio MCP server, one tool per command, workspace roots (M0.10); 5 generated corpus parts with goldens, `verify-corpus` and floors, injected-fault and mutation tests (M0.11). Every M0 exit criterion has a test, and `cargo xtask ci` passes locally | measured |
 | Remaining to **v1.0** (M0–M5, 3-axis) | **~762 agent-hours** (±50 %) | estimated; sum of the milestone estimates in [roadmap.md](docs/roadmap.md) |
 | Remaining to **4th axis** (M6–M7) | **~290 agent-hours** (±100 %) | estimated |
-| Owner questions blocking **M0** | **1** (D15) | counted from the M0 "Blocked by" line |
+| Owner questions blocking **M0** | **0** | counted from the M0 "Blocked by" line |
 
 Corpus coverage, gouge and rapid errors, and analytic checks become the headline numbers once
 M0 lands; they are measured by the oracle, never estimated.
@@ -31,7 +31,7 @@ M0 lands; they are measured by the oracle, never estimated.
 
 | Milestone | Scope | Estimate | Blocked by |
 |---|---|---|---|
-| M0 | Walking skeleton: facing, GRBL post, G-code parser, heightmap oracle, CLI, MCP | ≈ 78 h | D15 |
+| M0 | Walking skeleton: facing, GRBL post, G-code parser, heightmap oracle, CLI, MCP | ≈ 78 h | — |
 | M1 | 2.5D core: profile, pocket, zigzag, drilling, entries, ordering, DXF/SVG, LinuxCNC and Smoothieware posts | ≈ 146 h | — |
 | M2 | Desktop UI v1 | ≈ 120 h | — |
 | M3 | 3D finishing and roughing, STEP and 3MF import | ≈ 166 h | — |
@@ -42,6 +42,8 @@ M0 lands; they are measured by the oracle, never estimated.
 
 ## What's next
 
-1. Answer the owner questions that block M0.
-2. M0.1: repository skeleton (Cargo workspace, lints, `deny.toml`, xtask, CI, `ATTRIBUTION.md`).
-3. The oracle work package (M0.7) lands before the generators it judges.
+1. Owner review of the oracle (M0.7), then the M0 branches merge to `main`; the M0 exit criteria
+   count once the full CI run there is green.
+2. Pre-alpha (owner decision, [stages](docs/roadmap.md#stages)).
+3. M1 work package table; its oracle scope (arcs, `KeepOut` fixtures, achievable surface) lands
+   before the generators it judges.

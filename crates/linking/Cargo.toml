@@ -1,0 +1,20 @@
+[package]
+name = "pathcraft-linking"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.pathcraft]
+layer = 3
+
+[dependencies]
+pathcraft-geom = { path = "../geom" }
+pathcraft-ir = { path = "../ir" }
+pathcraft-job = { path = "../job" }
+pathcraft-strategy = { path = "../strategy" }
+pathcraft-tool = { path = "../tool" }
+
+[dev-dependencies]
+serde_json.workspace = true

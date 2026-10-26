@@ -1,0 +1,26 @@
+[package]
+name = "pathcraft-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.pathcraft]
+layer = 5
+
+[dependencies]
+pathcraft-geom = { path = "../geom" }
+pathcraft-ir = { path = "../ir" }
+pathcraft-job = { path = "../job" }
+pathcraft-linking = { path = "../linking" }
+pathcraft-mesh = { path = "../mesh" }
+pathcraft-strategy = { path = "../strategy" }
+pathcraft-tool = { path = "../tool" }
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+pathcraft-gcode = { path = "../gcode" }
+pathcraft-oracle = { path = "../../oracle" }
+pathcraft-post = { path = "../post" }
+png = { version = "0.18.1", default-features = false }

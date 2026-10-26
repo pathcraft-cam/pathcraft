@@ -1,0 +1,7 @@
+# The oracle, its design document and its reader (the G-code parser) belong to the owner
+# (AGENTS.md rule 1; D15). Branch protection on main requires the owner's review for these
+# paths; while the repository is private on GitHub's free plan, GitHub does not enforce this.
+/oracle/          @p3rd1x
+/docs/oracle.md   @p3rd1x
+/crates/gcode/    @p3rd1x
+/.github/CODEOWNERS @p3rd1x

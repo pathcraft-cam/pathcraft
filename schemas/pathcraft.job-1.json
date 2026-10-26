@@ -1,0 +1,1970 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Job",
+  "description": "A job: machine, tools, parts and setups with their operations.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "description": "Optional JSON Schema reference for editors.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "machine": {
+      "$ref": "#/$defs/MachineSel"
+    },
+    "meta": {
+      "$ref": "#/$defs/Meta",
+      "default": {
+        "name": ""
+      }
+    },
+    "parts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Part"
+      }
+    },
+    "schema": {
+      "description": "Always `pathcraft.job/1`.",
+      "type": "string"
+    },
+    "setups": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Setup"
+      }
+    },
+    "tools": {
+      "description": "The job's tool library (copied from the user's library).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ToolEntry"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "machine",
+    "tools",
+    "parts",
+    "setups"
+  ],
+  "$defs": {
+    "Axis": {
+      "description": "One machine axis (a joint of the kinematic chain).",
+      "oneOf": [
+        {
+          "description": "Moves the tool relative to the workpiece along `dir`, from `min` to `max` (mm).",
+          "type": "object",
+          "properties": {
+            "dir": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            },
+            "kind": {
+              "type": "string",
+              "const": "linear"
+            },
+            "max": {
+              "type": "number",
+              "format": "double"
+            },
+            "max_accel": {
+              "description": "mm/s².",
+              "type": "number",
+              "format": "double"
+            },
+            "max_feed": {
+              "description": "mm/min.",
+              "type": "number",
+              "format": "double"
+            },
+            "min": {
+              "type": "number",
+              "format": "double"
+            },
+            "name": {
+              "description": "Axis letter: X, Y or Z.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "name",
+            "dir",
+            "min",
+            "max",
+            "max_feed",
+            "max_accel"
+          ]
+        },
+        {
+          "description": "Turns about the line through `pivot` (machine coordinates) along `dir`, positive by the\nright-hand rule.",
+          "type": "object",
+          "properties": {
+            "dir": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            },
+            "kind": {
+              "type": "string",
+              "const": "rotary"
+            },
+            "max_accel": {
+              "description": "deg/s².",
+              "type": "number",
+              "format": "double"
+            },
+            "max_feed": {
+              "description": "deg/min.",
+              "type": "number",
+              "format": "double"
+            },
+            "name": {
+              "description": "Axis letter: A, B or C.",
+              "type": "string"
+            },
+            "pivot": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            },
+            "range": {
+              "$ref": "#/$defs/RotaryRange"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "name",
+            "dir",
+            "pivot",
+            "range",
+            "max_feed",
+            "max_accel"
+          ]
+        }
+      ]
+    },
+    "Clearance": {
+      "description": "The clearance surface. Heights are in the workpiece frame along the tool axis.",
+      "oneOf": [
+        {
+          "description": "`safe_z` default: the highest of stock top and fixture tops plus 5 mm; `clearance_z`\ndefault: `safe_z` (architecture §3, rapid policy).",
+          "type": "object",
+          "properties": {
+            "plane": {
+              "type": "object",
+              "properties": {
+                "clearance_z": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "format": "double"
+                },
+                "safe_z": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "format": "double"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "plane"
+          ]
+        },
+        {
+          "description": "About the rotary axis (roadmap M6).",
+          "type": "object",
+          "properties": {
+            "cylinder": {
+              "type": "object",
+              "properties": {
+                "clearance_r": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "safe_r": {
+                  "type": "number",
+                  "format": "double"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "clearance_r",
+                "safe_r"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "cylinder"
+          ]
+        }
+      ]
+    },
+    "Continuous": {
+      "type": "string",
+      "enum": [
+        "continuous"
+      ]
+    },
+    "Controller": {
+      "type": "object",
+      "properties": {
+        "dialect": {
+          "description": "Dialect id, such as `grbl-1.1`; the engine checks it against the posts it has.",
+          "type": "string"
+        },
+        "overrides": {
+          "description": "Per-machine changes to the dialect. None are defined yet. Default: empty.",
+          "$ref": "#/$defs/DialectOverrides",
+          "default": {}
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dialect"
+      ]
+    },
+    "Cutter": {
+      "description": "The cutting shape. v1 implements the flat end mill; ball, bull-nose, V-bit, drill, chamfer and\nengraver follow with the strategies and oracle checks that use them (roadmap M3, M5).",
+      "oneOf": [
+        {
+          "description": "Flat end mill of diameter `d` (mm).",
+          "type": "object",
+          "properties": {
+            "d": {
+              "type": "number",
+              "format": "double"
+            },
+            "kind": {
+              "type": "string",
+              "const": "flat"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "d"
+          ]
+        }
+      ]
+    },
+    "DialectOverrides": {
+      "type": "object",
+      "additionalProperties": false
+    },
+    "Entry": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "plunge"
+          ]
+        },
+        {
+          "description": "Ramp at `angle` degrees.",
+          "type": "object",
+          "properties": {
+            "ramp": {
+              "type": "object",
+              "properties": {
+                "angle": {
+                  "type": "number",
+                  "format": "double"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "angle"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "ramp"
+          ]
+        },
+        {
+          "description": "Helix of radius `r` (mm) at `angle` degrees.",
+          "type": "object",
+          "properties": {
+            "helix": {
+              "type": "object",
+              "properties": {
+                "angle": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "r": {
+                  "type": "number",
+                  "format": "double"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "r",
+                "angle"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "helix"
+          ]
+        }
+      ]
+    },
+    "Face": {
+      "type": "string",
+      "enum": [
+        "top",
+        "bottom"
+      ]
+    },
+    "Facing": {
+      "description": "Flattens the stock top from `heights.top` down to `heights.bottom` over the stock outline.",
+      "type": "object",
+      "properties": {
+        "angle": {
+          "description": "Pass direction in degrees from +X, counter-clockwise seen from +Z. Default: 0.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "overrun": {
+          "description": "How far each pass runs past the stock edge (mm). Default: the tool radius plus 1 mm.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "pattern": {
+          "description": "Default: `zigzag`.",
+          "$ref": "#/$defs/FacingPattern",
+          "default": "zigzag"
+        },
+        "stepover": {
+          "description": "Distance between passes as a fraction of the effective tool diameter, above 0 and at most\n1. Default: 0.6.",
+          "type": "number",
+          "format": "double",
+          "default": 0.6
+        }
+      },
+      "additionalProperties": false
+    },
+    "FacingPattern": {
+      "oneOf": [
+        {
+          "description": "Alternating directions, staying down between passes.",
+          "type": "string",
+          "const": "zigzag"
+        },
+        {
+          "description": "Every pass in the same direction, retracting between passes.",
+          "type": "string",
+          "const": "one_way"
+        }
+      ]
+    },
+    "FeedPreset": {
+      "type": "object",
+      "properties": {
+        "cut": {
+          "description": "mm/min.",
+          "type": "number",
+          "format": "double"
+        },
+        "material": {
+          "$ref": "#/$defs/Material"
+        },
+        "plunge": {
+          "description": "mm/min.",
+          "type": "number",
+          "format": "double"
+        },
+        "rpm": {
+          "type": "number",
+          "format": "double"
+        },
+        "step_down": {
+          "description": "mm.",
+          "type": "number",
+          "format": "double"
+        },
+        "step_over": {
+          "description": "mm.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "material",
+        "rpm",
+        "cut",
+        "plunge",
+        "step_down",
+        "step_over"
+      ]
+    },
+    "Feeds": {
+      "description": "Spindle speed and feeds (mm/min).",
+      "type": "object",
+      "properties": {
+        "cut": {
+          "type": "number",
+          "format": "double"
+        },
+        "lead": {
+          "description": "Default: `cut`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "plunge": {
+          "type": "number",
+          "format": "double"
+        },
+        "ramp": {
+          "description": "Default: `plunge`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "rpm": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "rpm",
+        "cut",
+        "plunge"
+      ]
+    },
+    "Fixture": {
+      "description": "A region links and rapids must avoid.",
+      "type": "object",
+      "properties": {
+        "frame": {
+          "description": "Default: `workpiece` (turns with the part).",
+          "$ref": "#/$defs/FixtureFrame",
+          "default": "workpiece"
+        },
+        "name": {
+          "type": "string"
+        },
+        "shape": {
+          "$ref": "#/$defs/FixtureShape"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "shape"
+      ]
+    },
+    "FixtureFrame": {
+      "type": "string",
+      "enum": [
+        "workpiece",
+        "machine"
+      ]
+    },
+    "FixtureShape": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "box": {
+              "type": "object",
+              "properties": {
+                "max": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "format": "double"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3
+                },
+                "min": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "format": "double"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "min",
+                "max"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "box"
+          ]
+        }
+      ]
+    },
+    "GeometrySel": {
+      "type": "object",
+      "properties": {
+        "part": {
+          "description": "A `parts[].id`. Default: the setup's only part.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "select": {
+          "description": "Default: `all`.",
+          "$ref": "#/$defs/Selection",
+          "default": "all"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Heights": {
+      "description": "Overrides, measured along the tool axis (mm). Unset heights are derived from stock and part.",
+      "type": "object",
+      "properties": {
+        "allowance_xy": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "allowance_z": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "bottom": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "step_down": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "top": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false
+    },
+    "HolderSection": {
+      "description": "One section of the holder stack: a cone frustum from `z0` (diameter `d0`) to `z1` (`d1`).",
+      "type": "object",
+      "properties": {
+        "d0": {
+          "type": "number",
+          "format": "double"
+        },
+        "d1": {
+          "type": "number",
+          "format": "double"
+        },
+        "z0": {
+          "type": "number",
+          "format": "double"
+        },
+        "z1": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "z0",
+        "z1",
+        "d0",
+        "d1"
+      ]
+    },
+    "Kinematics": {
+      "description": "The serial chain (architecture §5.1), each side ordered from the machine base outwards.\nLinear axes are listed on the tool side by G-code convention.",
+      "type": "object",
+      "properties": {
+        "part_side": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tool_side": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "part_side",
+        "tool_side"
+      ]
+    },
+    "Lead": {
+      "oneOf": [
+        {
+          "description": "Tangent arc of radius `r` (mm).",
+          "type": "object",
+          "properties": {
+            "arc": {
+              "type": "object",
+              "properties": {
+                "r": {
+                  "type": "number",
+                  "format": "double"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "r"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "arc"
+          ]
+        },
+        {
+          "description": "Tangent line of length `length` (mm).",
+          "type": "object",
+          "properties": {
+            "line": {
+              "type": "object",
+              "properties": {
+                "length": {
+                  "type": "number",
+                  "format": "double"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "length"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "line"
+          ]
+        }
+      ]
+    },
+    "Linking": {
+      "type": "object",
+      "properties": {
+        "entry": {
+          "description": "Default: `plunge`.",
+          "$ref": "#/$defs/Entry",
+          "default": "plunge"
+        },
+        "lead_in": {
+          "description": "Default: none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Lead"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lead_out": {
+          "description": "Default: none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Lead"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "retract": {
+          "description": "Default: `full`.",
+          "$ref": "#/$defs/Retract",
+          "default": "full"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Machine": {
+      "description": "A machine: axes, kinematic chain, limits, spindle, tool change and controller.",
+      "type": "object",
+      "properties": {
+        "$schema": {
+          "description": "Optional JSON Schema reference for editors.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "axes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Axis"
+          }
+        },
+        "controller": {
+          "$ref": "#/$defs/Controller"
+        },
+        "feeds": {
+          "$ref": "#/$defs/MachineFeeds"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kinematics": {
+          "$ref": "#/$defs/Kinematics"
+        },
+        "name": {
+          "type": "string"
+        },
+        "notes": {
+          "description": "Free text. Default: empty.",
+          "type": "string"
+        },
+        "schema": {
+          "description": "Always `pathcraft.machine/1`.",
+          "type": "string"
+        },
+        "spindle": {
+          "$ref": "#/$defs/Spindle"
+        },
+        "tool_change": {
+          "$ref": "#/$defs/ToolChange"
+        },
+        "wcs_hint": {
+          "description": "Machine coordinates of each WCS origin, when known; the oracle then checks the envelope in\nmachine coordinates (architecture §5). Default: none.",
+          "type": "object",
+          "properties": {
+            "G54": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            },
+            "G55": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            },
+            "G56": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            },
+            "G57": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            },
+            "G58": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            },
+            "G59": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "name",
+        "axes",
+        "kinematics",
+        "feeds",
+        "spindle",
+        "tool_change",
+        "controller"
+      ]
+    },
+    "MachineFeeds": {
+      "description": "Feed limits, mm/min.",
+      "type": "object",
+      "properties": {
+        "max_cut": {
+          "description": "Highest feed for cutting moves.",
+          "type": "number",
+          "format": "double"
+        },
+        "max_plunge": {
+          "description": "Highest feed for plunges along the tool axis.",
+          "type": "number",
+          "format": "double"
+        },
+        "rapid_estimate": {
+          "description": "Rapid speed for cycle-time estimates only.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "max_cut",
+        "max_plunge",
+        "rapid_estimate"
+      ]
+    },
+    "MachineSel": {
+      "description": "The machine, by id from the machine library or as an inline copy (for portability).",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "id"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "ref"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "inline": {
+              "$ref": "#/$defs/Machine"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "inline"
+          ]
+        }
+      ]
+    },
+    "Material": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "aluminium",
+            "pcb"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "plastic": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "plastic"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "wood": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "wood"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "other": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "other"
+          ]
+        }
+      ]
+    },
+    "Meta": {
+      "description": "No timestamps or user names, so saving is deterministic (architecture §10).",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Default: empty.",
+          "type": "string",
+          "default": ""
+        },
+        "notes": {
+          "description": "Default: empty.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "OpKind": {
+      "description": "The operation and its parameters; one variant per strategy module.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "facing": {
+              "$ref": "#/$defs/Facing"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "facing"
+          ]
+        }
+      ]
+    },
+    "Operation": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Default: true.",
+          "type": "boolean",
+          "default": true
+        },
+        "feeds": {
+          "$ref": "#/$defs/Feeds"
+        },
+        "geometry": {
+          "description": "Default: the whole part.",
+          "$ref": "#/$defs/GeometrySel",
+          "default": {
+            "select": "all"
+          }
+        },
+        "heights": {
+          "description": "Default: every height derived.",
+          "$ref": "#/$defs/Heights",
+          "default": {}
+        },
+        "id": {
+          "description": "Stable and user-visible, such as `op-3`.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/OpKind"
+        },
+        "linking": {
+          "description": "Default: plunge entry, no leads, full retract.",
+          "$ref": "#/$defs/Linking",
+          "default": {
+            "entry": "plunge",
+            "retract": "full"
+          }
+        },
+        "name": {
+          "description": "Default: empty.",
+          "type": "string",
+          "default": ""
+        },
+        "tool": {
+          "description": "A `tools[].id`.",
+          "type": "string"
+        },
+        "tool_axis": {
+          "description": "Default: `{\"fixed\": [0, 0, 1]}`.",
+          "$ref": "#/$defs/ToolAxis",
+          "default": {
+            "fixed": [
+              0.0,
+              0.0,
+              1.0
+            ]
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "tool",
+        "kind",
+        "feeds"
+      ]
+    },
+    "Part": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/PartSource"
+        },
+        "transform": {
+          "description": "Row-major 3×4 affine transform from file coordinates (after unit conversion) to the\njob frame. Default: identity.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "maxItems": 4,
+            "minItems": 4
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "units_in_file": {
+          "description": "Units of the coordinates in the file; STL has none of its own. Default: `mm`.",
+          "$ref": "#/$defs/Units",
+          "default": "mm"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "source"
+      ]
+    },
+    "PartFormat": {
+      "type": "string",
+      "enum": [
+        "stl",
+        "step",
+        "3mf",
+        "dxf",
+        "svg"
+      ]
+    },
+    "PartSource": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "$ref": "#/$defs/PartFormat"
+        },
+        "path": {
+          "description": "Relative to the job file.",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "Lower-case hex SHA-256 of the file.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256",
+        "format"
+      ]
+    },
+    "Retract": {
+      "type": "string",
+      "enum": [
+        "full",
+        "minimum",
+        "keep_down"
+      ]
+    },
+    "RotaryRange": {
+      "anyOf": [
+        {
+          "description": "`\"continuous\"`: unlimited rotation.",
+          "$ref": "#/$defs/Continuous"
+        },
+        {
+          "description": "Limits in degrees.",
+          "type": "object",
+          "properties": {
+            "max": {
+              "type": "number",
+              "format": "double"
+            },
+            "min": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "required": [
+            "min",
+            "max"
+          ]
+        }
+      ]
+    },
+    "Selection": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "all"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "faces": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "faces"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "edges": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "edges"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "curves": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "curves"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "regions": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "regions"
+          ]
+        }
+      ]
+    },
+    "Setup": {
+      "type": "object",
+      "properties": {
+        "clearance": {
+          "description": "Default: `plane` with derived heights.",
+          "$ref": "#/$defs/Clearance",
+          "default": {
+            "plane": {}
+          }
+        },
+        "fixtures": {
+          "description": "Clamps, vise jaws, chuck, tailstock. Default: none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Fixture"
+          }
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "description": "Default: empty.",
+          "type": "string",
+          "default": ""
+        },
+        "operations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Operation"
+          }
+        },
+        "stock": {
+          "$ref": "#/$defs/Stock"
+        },
+        "wcs": {
+          "$ref": "#/$defs/Wcs"
+        },
+        "workholding": {
+          "description": "Default: `table`.",
+          "$ref": "#/$defs/Workholding",
+          "default": "table"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "stock",
+        "wcs",
+        "operations"
+      ]
+    },
+    "Side": {
+      "type": "string",
+      "enum": [
+        "min",
+        "max"
+      ]
+    },
+    "Spindle": {
+      "type": "object",
+      "properties": {
+        "control": {
+          "$ref": "#/$defs/SpindleControl"
+        },
+        "directions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SpindleDir"
+          }
+        },
+        "max_rpm": {
+          "type": "number",
+          "format": "double"
+        },
+        "min_rpm": {
+          "type": "number",
+          "format": "double"
+        },
+        "spinup_s": {
+          "description": "Seconds to reach speed; the post dwells this long after starting the spindle.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "control",
+        "min_rpm",
+        "max_rpm",
+        "directions",
+        "spinup_s"
+      ]
+    },
+    "SpindleControl": {
+      "oneOf": [
+        {
+          "description": "Speed set by the program (S word).",
+          "type": "string",
+          "const": "pwm"
+        },
+        {
+          "description": "On and off by the program; speed set by hand.",
+          "type": "string",
+          "const": "on_off"
+        },
+        {
+          "description": "Started and set by hand.",
+          "type": "string",
+          "const": "manual"
+        }
+      ]
+    },
+    "SpindleDir": {
+      "type": "string",
+      "enum": [
+        "cw",
+        "ccw"
+      ]
+    },
+    "Stock": {
+      "type": "object",
+      "properties": {
+        "material": {
+          "$ref": "#/$defs/Material"
+        },
+        "shape": {
+          "$ref": "#/$defs/StockShape"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "shape",
+        "material"
+      ]
+    },
+    "StockShape": {
+      "description": "Coordinates are in the job frame, mm.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "box": {
+              "type": "object",
+              "properties": {
+                "max": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "format": "double"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3
+                },
+                "min": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "format": "double"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "min",
+                "max"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "box"
+          ]
+        },
+        {
+          "description": "Round stock about `axis` (rotary work, roadmap M6).",
+          "type": "object",
+          "properties": {
+            "cylinder": {
+              "type": "object",
+              "properties": {
+                "axis": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "format": "double"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3
+                },
+                "center": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "format": "double"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3
+                },
+                "length": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "radius": {
+                  "type": "number",
+                  "format": "double"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "axis",
+                "center",
+                "radius",
+                "length"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "cylinder"
+          ]
+        },
+        {
+          "description": "The part's bounding box grown by `offset` on every side.",
+          "type": "object",
+          "properties": {
+            "from_part": {
+              "type": "object",
+              "properties": {
+                "offset": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "part": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "part",
+                "offset"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "from_part"
+          ]
+        },
+        {
+          "description": "A stock mesh file (roadmap M4, rest machining).",
+          "type": "object",
+          "properties": {
+            "from_mesh": {
+              "type": "object",
+              "properties": {
+                "source": {
+                  "$ref": "#/$defs/PartSource"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "source"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "from_mesh"
+          ]
+        }
+      ]
+    },
+    "Tool": {
+      "description": "A tool's physical data (architecture §3, \"Tool\"). The library entry around it (id, feed\npresets per material) belongs to the job model.",
+      "type": "object",
+      "properties": {
+        "center_cutting": {
+          "description": "Whether the tool cuts at its centre (can plunge).",
+          "type": "boolean"
+        },
+        "cutter": {
+          "description": "Cutting shape. v1: `flat`.",
+          "$ref": "#/$defs/Cutter"
+        },
+        "flute_length": {
+          "description": "Length of the cutting flutes (mm).",
+          "type": "number",
+          "format": "double"
+        },
+        "flutes": {
+          "description": "Number of flutes.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "gauge_length": {
+          "description": "Length from the spindle nose to the tip (mm).",
+          "type": "number",
+          "format": "double"
+        },
+        "holder": {
+          "description": "Holder sections from the tip upwards, starting at or above `stickout`. Default: none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HolderSection"
+          }
+        },
+        "max_ramp_angle": {
+          "description": "Steepest ramp into material, degrees from the plane normal to the tool axis.\nDefault: 90 for centre-cutting tools, 0 otherwise.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "measured_d": {
+          "description": "Measured cutting diameter (mm); replaces the nominal one everywhere when set.\nDefault: none.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "name": {
+          "type": "string"
+        },
+        "number": {
+          "description": "The T word.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "shank_d": {
+          "description": "Shank diameter (mm).",
+          "type": "number",
+          "format": "double"
+        },
+        "stickout": {
+          "description": "Length from the holder face to the tip (mm).",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "number",
+        "name",
+        "cutter",
+        "flute_length",
+        "shank_d",
+        "stickout",
+        "gauge_length",
+        "flutes",
+        "center_cutting"
+      ]
+    },
+    "ToolAxis": {
+      "description": "How the tool axis is chosen (architecture §12). v1 machines `fixed` +Z only.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "fixed": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "fixed"
+          ]
+        },
+        {
+          "description": "Rotary joints set to fixed angles (degrees) for the whole operation (roadmap M6).",
+          "type": "object",
+          "properties": {
+            "indexed": {
+              "type": "object",
+              "properties": {
+                "joints": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "number",
+                    "format": "double"
+                  }
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "joints"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "indexed"
+          ]
+        },
+        {
+          "description": "Geometry wrapped around `joint` (roadmap M7).",
+          "type": "object",
+          "properties": {
+            "wrapped": {
+              "type": "object",
+              "properties": {
+                "joint": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "joint"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "wrapped"
+          ]
+        },
+        {
+          "description": "The axis may change on every move (roadmap M7); the policies are defined then.",
+          "type": "object",
+          "properties": {
+            "simultaneous": {
+              "type": "object",
+              "properties": {
+                "policy": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "policy"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "simultaneous"
+          ]
+        }
+      ]
+    },
+    "ToolChange": {
+      "type": "object",
+      "properties": {
+        "procedure": {
+          "description": "Default: `split_files`, one file per tool (architecture §5).",
+          "$ref": "#/$defs/ToolChangeProcedure",
+          "default": "split_files"
+        },
+        "type": {
+          "$ref": "#/$defs/ToolChangeKind"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ]
+    },
+    "ToolChangeKind": {
+      "type": "string",
+      "enum": [
+        "manual",
+        "automatic"
+      ]
+    },
+    "ToolChangeProcedure": {
+      "type": "string",
+      "enum": [
+        "split_files",
+        "m6",
+        "m6_then_probe",
+        "pause_m0"
+      ]
+    },
+    "ToolEntry": {
+      "description": "A tool library entry: the physical tool plus the job-level data.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "presets": {
+          "description": "Feeds and speeds per material. Default: none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FeedPreset"
+          }
+        },
+        "tool": {
+          "$ref": "#/$defs/Tool"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "tool"
+      ]
+    },
+    "Units": {
+      "type": "string",
+      "enum": [
+        "mm",
+        "inch"
+      ]
+    },
+    "Wcs": {
+      "description": "The workpiece frame (all rotary joints at 0).",
+      "type": "object",
+      "properties": {
+        "orientation": {
+          "description": "Row-major rotation from the job frame to the workpiece frame. Default: identity.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "maxItems": 3,
+            "minItems": 3
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "origin": {
+          "$ref": "#/$defs/WcsOrigin"
+        },
+        "register": {
+          "$ref": "#/$defs/WcsRegister"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "register",
+        "origin"
+      ]
+    },
+    "WcsOrigin": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "stock_top_center"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "stock_corner": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "$ref": "#/$defs/Side"
+                },
+                "y": {
+                  "$ref": "#/$defs/Side"
+                },
+                "z": {
+                  "$ref": "#/$defs/Face"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "x",
+                "y",
+                "z"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "stock_corner"
+          ]
+        },
+        {
+          "description": "A point given in the job frame, belonging to `part`.",
+          "type": "object",
+          "properties": {
+            "part_point": {
+              "type": "object",
+              "properties": {
+                "part": {
+                  "type": "string"
+                },
+                "point": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "format": "double"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "part",
+                "point"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "part_point"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "explicit": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "explicit"
+          ]
+        }
+      ]
+    },
+    "WcsRegister": {
+      "type": "string",
+      "enum": [
+        "G54",
+        "G55",
+        "G56",
+        "G57",
+        "G58",
+        "G59"
+      ]
+    },
+    "Workholding": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "table"
+          ]
+        },
+        {
+          "description": "The part turns with `joint`; `pivot` is the measured axis position, overriding the\nmachine's nominal one (roadmap M6).",
+          "type": "object",
+          "properties": {
+            "rotary": {
+              "type": "object",
+              "properties": {
+                "joint": {
+                  "type": "string"
+                },
+                "pivot": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "number",
+                    "format": "double"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "joint"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "rotary"
+          ]
+        }
+      ]
+    }
+  }
+}

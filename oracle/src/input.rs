@@ -1,0 +1,151 @@
+//! The oracle's plain inputs (docs/oracle.md §1). There is no `Job` type here: the engine or the
+//! CLI converts job data into these, so the oracle cannot share the job model's bugs.
+
+use crate::tolerances::Tolerances;
+use pathcraft_gcode::Profile;
+use pathcraft_geom::UnitVec3;
+use pathcraft_geom::Vec3;
+use pathcraft_kin::Chain;
+use pathcraft_mesh::Mesh;
+use pathcraft_tool::Tool;
+use std::collections::BTreeMap;
+
+/// Everything the oracle needs besides the program text.
+#[derive(Debug, Clone)]
+pub struct VerifyInput {
+    /// The part, in the WCS: exactly the mesh the job used.
+    pub part: Mesh,
+    /// The stock, in the WCS.
+    pub stock: StockShape,
+    /// The target controller's parser profile; the oracle always reads it strictly.
+    pub dialect: Profile,
+    /// Tools by T number (data only).
+    pub tools: BTreeMap<u32, Tool>,
+    /// The machine's kinematic chain (data only; the oracle has its own forward kinematics).
+    pub kinematics: Chain,
+    pub limits: Limits,
+    pub expect: Expectations,
+    pub resolution: Resolution,
+    /// Where the tool tip is when a program starts, in the WCS (mm). Rotary axes start at 0.
+    /// The text cannot say where the tool is before its first move.
+    pub start: Vec3,
+    /// The importer's tessellation tolerance (mm), when known; stated in the report.
+    pub tessellation_tol: Option<f64>,
+}
+
+/// The stock shape in the WCS.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum StockShape {
+    /// An axis-aligned box.
+    Box { min: Vec3, max: Vec3 },
+    /// A cylinder (rotary stock, M6): `base` is the centre of one end face. Not supported by the
+    /// heightmap; a job with it gets an `unsupported_axis_mode` finding.
+    Cylinder {
+        base: Vec3,
+        axis: UnitVec3,
+        radius: f64,
+        length: f64,
+    },
+}
+
+/// Machine limits.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Limits {
+    /// Travel and feed per axis, by G-code letter.
+    pub axes: Vec<AxisLimit>,
+    /// Largest cutting feed at the tool tip (mm/min).
+    pub max_cut_feed: f64,
+    /// Spindle speed range while the spindle is on (rpm).
+    pub rpm_min: f64,
+    pub rpm_max: f64,
+    /// The WCS origin in machine coordinates (mm), if known. Without it the envelope is checked
+    /// as a span only, with a warning.
+    pub wcs_origin: Option<Vec3>,
+}
+
+/// One machine axis: travel in machine coordinates (mm for X/Y/Z, degrees for A/B/C; `None` for
+/// no limit, such as a continuous rotary) and its largest feed (mm/min or deg/min).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AxisLimit {
+    pub name: char,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub max_feed: f64,
+}
+
+/// What the result should look like.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Expectations {
+    /// Radial stock to leave on the part (mm).
+    pub allowance_xy: f64,
+    /// Axial stock to leave on the part (mm).
+    pub allowance_z: f64,
+    /// Declared scallop height (mm); see [`Tolerances::scallop_max_default_mm`].
+    pub scallop_max: f64,
+    /// The clearance surface rapids across the work must stay on or outside.
+    pub clearance: Clearance,
+    pub rapid_policy: RapidPolicy,
+    /// Regions whose leftover the job declares acceptable; reported as metrics, never hidden.
+    pub ignore_regions: Vec<IgnoreRegion>,
+}
+
+/// The clearance surface (architecture §12).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Clearance {
+    /// `z ≥ z` in the WCS.
+    Plane { z: f64 },
+    /// `r ≥ radius` around a line (rotary work, M6): unsupported in M0.
+    Cylinder {
+        point: Vec3,
+        axis: UnitVec3,
+        radius: f64,
+    },
+}
+
+/// How rapids may travel (oracle.md §3, "Rapid clearance").
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RapidPolicy {
+    /// Rapids across the work stay on or outside the clearance surface.
+    Retract,
+    /// Keep-down rapids with a stated clearance above the stock: a later, opt-in mode
+    /// (unsupported in M0).
+    KeepDown { clearance: f64 },
+}
+
+/// An axis-aligned rectangle in the WCS XY plane (mm).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct IgnoreRegion {
+    pub min_x: f64,
+    pub min_y: f64,
+    pub max_x: f64,
+    pub max_y: f64,
+}
+
+impl IgnoreRegion {
+    pub fn contains(&self, x: f64, y: f64) -> bool {
+        (self.min_x..=self.max_x).contains(&x) && (self.min_y..=self.max_y).contains(&y)
+    }
+}
+
+/// Simulator resolution.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Resolution {
+    /// Heightmap cell size (mm) before any coarsening by the cell cap.
+    pub cell: f64,
+}
+
+impl Resolution {
+    /// The owner's resolution from `oracle/tolerances.json`.
+    pub fn owner(t: &Tolerances) -> Resolution {
+        Resolution { cell: t.cell_mm }
+    }
+}
+
+/// One file of a split job: its text and the tool loaded for it. `tool: None` means the file
+/// selects its tool with M6, or the job has exactly one tool.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProgramFile {
+    pub name: String,
+    pub text: Vec<u8>,
+    pub tool: Option<u32>,
+}

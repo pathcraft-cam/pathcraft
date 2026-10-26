@@ -16,11 +16,10 @@ set that applies here.
 The name is written **PathCraft** in user-facing text (UI, window titles, installers, docs prose)
 and **pathcraft** for machine names (crates, binaries, file names, schema ids, paths).
 
-> **Status: Phase 1, plan only.** There is no Cargo workspace yet. The crates, `cargo xtask`
-> commands, `cargo deny` config, `ATTRIBUTION.md`, `CODEOWNERS` and `oracle/tolerances.json`
-> named below are **planned**. Work package **M0.1** in [docs/roadmap.md](docs/roadmap.md)
-> creates them. Until it lands, run only the checklist items whose tools exist, and say in your
-> commit message which ones you skipped.
+> **Status: Phase 1, M0 under way.** The Cargo workspace exists; `cargo xtask` has `ci`,
+> `layers`, `wasm-check`, `assets`, `golden`, `verify-corpus` and `floors`. The `oracle/` crate
+> and `oracle/tolerances.json` exist (M0.7). `cargo xtask ci` names any gate it did not run
+> (`--no-deny`); say in your commit message which ones you skipped.
 
 ## Golden rules
 
@@ -66,10 +65,10 @@ and **pathcraft** for machine names (crates, binaries, file names, schema ids, p
      terms, with a DCO sign-off and the clean-room statement ([CONTRIBUTING.md](CONTRIBUTING.md));
      no CLA.
    - Only add dependencies with permissive licenses (such as MIT, Apache-2.0, BSD, ISC, Zlib,
-     BSL-1.0; no copyleft). Prefer dependencies that are themselves available under MIT. A
-     dependency that is Apache-2.0 only binds everyone who receives PathCraft under MIT, too, so
-     mark it as such in `ATTRIBUTION.md`. Verify licenses from the actual license files (not
-     memory, not just the `license` field), and record each one in `ATTRIBUTION.md`.
+     BSL-1.0, Unicode-3.0; no copyleft). Prefer dependencies that are themselves available under
+     MIT. A dependency that is Apache-2.0 only binds everyone who receives PathCraft under MIT,
+     too, so mark it as such in `ATTRIBUTION.md`. Verify licenses from the actual license files
+     (not memory, not just the `license` field), and record each one in `ATTRIBUTION.md`.
      `cargo deny check licenses` must pass.
 6. **Docs describe the present; git keeps the history.** Edit docs in place so they always
    state the current design. There is no devlog. The record of a change is its commit message:
@@ -226,7 +225,8 @@ or when they review the agent's commits.
   are reviewed by the owner.
 - Never edit `oracle/`, `oracle/tolerances.json`, `docs/oracle.md`, or corpus floors downward
   without owner approval.
-  Raising a floor is allowed and encouraged.
+  Raising a floor is allowed and encouraged. Changes to `crates/gcode/`, the oracle's reader,
+  merge only after the owner's review (`.github/CODEOWNERS`; docs/oracle.md, "Enforcement").
 - Do not regenerate goldens you did not intend to change. If `xtask golden` shows unrelated
   diffs, stop and investigate.
 - Rebase before you finish. Do not force-push shared branches.

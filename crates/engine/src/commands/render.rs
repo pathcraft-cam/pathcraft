@@ -1,0 +1,313 @@
+//! `sim.render_png`: a hillshade PNG of the oracle's final stock model, for a setup's own
+//! program or for given G-code files. The picture shows what the oracle simulated; it is not a
+//! second simulator.
+//!
+//! Source: B. K. P. Horn, "Hill shading and the reflectance map", Proc. IEEE 69(1), 1981: the
+//! slope of each sample from the 3 × 3 neighbourhood (Horn's weighted differences), Lambertian
+//! shading for a light from the north-west at 45° elevation; PNG encoding by the `png` crate
+//! (W3C PNG specification, RGB 8-bit, no ancillary chunks, so the bytes depend only on the
+//! pixels).
+
+use crate::Command;
+use crate::CommandDocs;
+use crate::CommandError;
+use crate::Ctx;
+use crate::Example;
+use crate::Expect;
+use crate::Location;
+use crate::Output;
+use crate::base64;
+use crate::code;
+use crate::load::JobSource;
+use crate::load::load_job;
+use crate::pipeline;
+use crate::sha256;
+use pathcraft_oracle::heightmap::Heightmap;
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde::Serialize;
+use serde_json::Value;
+
+pub const NO_STOCK_MODEL: &str = "no_stock_model";
+
+/// Default and largest length of the image's longer side, in pixels.
+pub const DEFAULT_SIZE: u32 = 1024;
+pub const MAX_SIZE: u32 = 4096;
+
+pub struct RenderPng;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RenderParams {
+    /// Path of the job file. Give this or `job`.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// The job itself. Give this or `path`.
+    #[serde(default)]
+    pub job: Option<Value>,
+    /// The setup id. Default: the job's only setup.
+    #[serde(default)]
+    pub setup: Option<String>,
+    /// G-code files to simulate instead of the setup's own program, in order (as for
+    /// `gcode.verify`).
+    #[serde(default)]
+    pub gcode: Vec<String>,
+    /// The T number loaded for each G-code file, in the same order (as for `gcode.verify`).
+    #[serde(default)]
+    pub tools: Vec<u32>,
+    /// Where to write the PNG. Without it the PNG comes back as `png_base64`.
+    #[serde(default)]
+    pub output: Option<String>,
+    /// Length of the longer image side in pixels, 1 to 4096 (default 1024). The image is never
+    /// larger than the heightmap (one pixel per cell at most).
+    #[serde(default)]
+    pub size: Option<u32>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct RenderResult {
+    pub width: u32,
+    pub height: u32,
+    /// Heightmap cell size, mm, and cells per pixel along each side.
+    pub cell_mm: f64,
+    pub cells_per_pixel: f64,
+    /// Whether the oracle passed the program (the picture is drawn either way).
+    pub pass: bool,
+    pub sha256: String,
+    /// Where the PNG was written, when `output` was given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// The PNG in base64, when nothing was written.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub png_base64: Option<String>,
+    /// The oracle's report (oracle.md §2).
+    pub report: Value,
+}
+
+/// An RGB image, rows from the top (+Y) down.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub rgb: Vec<u8>,
+}
+
+const BACKGROUND: [f64; 3] = [40.0, 44.0, 52.0];
+/// Stock no move has cut.
+const UNCUT: [f64; 3] = [214.0, 196.0, 160.0];
+/// Cut stock, from the stock bottom to its top.
+const CUT_LOW: [f64; 3] = [60.0, 100.0, 165.0];
+const CUT_HIGH: [f64; 3] = [175.0, 205.0, 235.0];
+/// Unit vector towards the light: azimuth 315° (north-west), elevation 45°.
+const LIGHT: [f64; 3] = [-0.5, 0.5, std::f64::consts::FRAC_1_SQRT_2];
+const AMBIENT: f64 = 0.3;
+
+/// Pixels per side for `n` cells when the longer side has `long` cells and gets `size` pixels.
+fn pixels(n: usize, long: usize, size: u32) -> u32 {
+    let size = size as usize;
+    if long <= size {
+        return n as u32;
+    }
+    (n.saturating_mul(size) / long).clamp(1, size) as u32
+}
+
+/// Hillshade of the stock model. `top` is the stock's initial top (for the colour ramp). The
+/// image has at most `size` pixels on its longer side and never more pixels than cells.
+pub fn hillshade(hm: &Heightmap, top: f64, size: u32) -> Image {
+    let g = hm.grid;
+    let size = size.clamp(1, MAX_SIZE);
+    let long = g.nx.max(g.ny).max(1);
+    let (w, h) = (pixels(g.nx, long, size), pixels(g.ny, long, size));
+    let bottom = hm.bottom();
+    let span = (top - bottom).max(1e-9);
+    // Height of a cell for shading: through-cuts sit at the bottom; no stock is `None`.
+    let at = |i: i64, j: i64| -> Option<f64> {
+        let (i, j) = (usize::try_from(i).ok()?, usize::try_from(j).ok()?);
+        let (z, _) = hm.cell(i, j)?;
+        let z = f64::from(z);
+        z.is_finite().then(|| z.max(bottom))
+    };
+    // Neighbour distance: one pixel's worth of cells, so slopes match the image scale.
+    let step = (g.nx / (w as usize).max(1)).max(1) as i64;
+    let run = 8.0 * step as f64 * g.cell;
+    let mut rgb = Vec::with_capacity((w as usize).saturating_mul(h as usize).saturating_mul(3));
+    for py in 0..h as usize {
+        // Pixel row 0 is the top of the picture: the largest Y.
+        let j = (g.ny.saturating_sub(1)).saturating_sub(py * g.ny / h as usize) as i64;
+        for px in 0..w as usize {
+            let i = (px * g.nx / w as usize) as i64;
+            let colour = match (at(i, j), hm.cell(i as usize, j as usize)) {
+                (Some(z), Some((_, tag))) => {
+                    let n = |di: i64, dj: i64| at(i + di * step, j + dj * step).unwrap_or(z);
+                    let dzdx = ((n(1, 1) + 2.0 * n(1, 0) + n(1, -1))
+                        - (n(-1, 1) + 2.0 * n(-1, 0) + n(-1, -1)))
+                        / run;
+                    let dzdy = ((n(-1, 1) + 2.0 * n(0, 1) + n(1, 1))
+                        - (n(-1, -1) + 2.0 * n(0, -1) + n(1, -1)))
+                        / run;
+                    let lambert = (-dzdx * LIGHT[0] - dzdy * LIGHT[1] + LIGHT[2])
+                        / (1.0 + dzdx * dzdx + dzdy * dzdy).sqrt();
+                    let light = AMBIENT + (1.0 - AMBIENT) * lambert.max(0.0);
+                    let base = if tag == 0 {
+                        UNCUT
+                    } else {
+                        let t = ((z - bottom) / span).clamp(0.0, 1.0);
+                        [0, 1, 2].map(|k| CUT_LOW[k] + t * (CUT_HIGH[k] - CUT_LOW[k]))
+                    };
+                    base.map(|c| c * light)
+                }
+                _ => BACKGROUND,
+            };
+            rgb.extend(colour.map(|c| c.round().clamp(0.0, 255.0) as u8));
+        }
+    }
+    Image {
+        width: w,
+        height: h,
+        rgb,
+    }
+}
+
+/// The image as PNG bytes: fixed filter and compression, no ancillary chunks.
+pub fn encode_png(img: &Image) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    {
+        let mut e = png::Encoder::new(&mut out, img.width, img.height);
+        e.set_color(png::ColorType::Rgb);
+        e.set_depth(png::BitDepth::Eight);
+        e.set_compression(png::Compression::Balanced);
+        e.set_filter(png::Filter::Paeth);
+        let mut w = e.write_header().map_err(|e| e.to_string())?;
+        w.write_image_data(&img.rgb).map_err(|e| e.to_string())?;
+        w.finish().map_err(|e| e.to_string())?;
+    }
+    Ok(out)
+}
+
+impl Command for RenderPng {
+    const ID: &'static str = "sim.render_png";
+    type Params = RenderParams;
+    type Output = RenderResult;
+
+    fn docs() -> CommandDocs {
+        CommandDocs {
+            summary: "Render the oracle's final stock model of a setup as a hillshade PNG.".into(),
+            body: "Runs the pipeline of `job.run` (or, with `gcode`, reads those files as \
+                   `gcode.verify` does) and draws the oracle's final heightmap seen from above: \
+                   +Y up, light from the north-west, uncut stock sand-coloured, cut stock blue \
+                   from the stock bottom (dark) to its top (light), no stock dark grey. The \
+                   picture is drawn whether or not the program passes, so a gouge can be seen; \
+                   `pass` and the report say whether it did. No G-code is written. The bytes \
+                   depend only on the inputs."
+                .into(),
+            read_only: false,
+            examples: vec![
+                Example {
+                    title: "A job whose part file is missing".into(),
+                    params: serde_json::json!({ "job": crate::commands::job::example_job(), "output": "out.png" }),
+                    expect: Expect::Error(code::IO.into()),
+                },
+                Example {
+                    title: "An image size out of range".into(),
+                    params: serde_json::json!({ "job": crate::commands::job::example_job(), "size": 0 }),
+                    expect: Expect::Error(code::INVALID_PARAMS.into()),
+                },
+            ],
+        }
+    }
+
+    fn run(ctx: &mut Ctx, p: RenderParams) -> Result<Output<RenderResult>, CommandError> {
+        let size = p.size.unwrap_or(DEFAULT_SIZE);
+        if !(1..=MAX_SIZE).contains(&size) {
+            return Err(CommandError::new(
+                code::INVALID_PARAMS,
+                format!("size {size} is not between 1 and {MAX_SIZE} pixels"),
+            )
+            .at(Location::Param {
+                pointer: "/size".into(),
+            }));
+        }
+        let loaded = load_job(
+            ctx,
+            &JobSource {
+                path: p.path,
+                job: p.job,
+            },
+        )?;
+        let (input, report, stock, diagnostics) = if p.gcode.is_empty() {
+            if !p.tools.is_empty() {
+                return Err(CommandError::new(
+                    code::INVALID_PARAMS,
+                    "tools apply to G-code files only",
+                )
+                .at(Location::Param {
+                    pointer: "/tools".into(),
+                }));
+            }
+            let c = pipeline::check_setup(ctx, &loaded, p.setup.as_deref())?;
+            let mut d = c.generated.diagnostics;
+            d.extend(pipeline::report_diagnostics(&c.report, &c.names));
+            (c.input, c.report, c.stock, d)
+        } else {
+            let c = pipeline::check_files(ctx, &loaded, p.setup.as_deref(), &p.gcode, &p.tools)?;
+            (c.input, c.report, c.stock, c.diagnostics)
+        };
+        let Some(hm) = stock else {
+            let mut e = CommandError::new(
+                NO_STOCK_MODEL,
+                "the oracle could not model the stock, so there is nothing to draw",
+            );
+            e.diagnostics = diagnostics;
+            return Err(e);
+        };
+        let top = match input.stock {
+            pathcraft_oracle::StockShape::Box { max, .. } => max.z,
+            pathcraft_oracle::StockShape::Cylinder { .. } => {
+                return Err(CommandError::new(
+                    code::UNSUPPORTED_AXIS_MODE,
+                    "cylindrical stock has no top view (tri-dexel: roadmap M6)",
+                ));
+            }
+        };
+        let img = hillshade(&hm, top, size);
+        let bytes = encode_png(&img)
+            .map_err(|e| CommandError::new(code::INVALID_PARAMS, format!("PNG encoding: {e}")))?;
+        if let Some(path) = &p.output {
+            ctx.host.write(path, &bytes).map_err(|e| {
+                CommandError::new(code::IO, e).at(Location::File {
+                    path: path.clone(),
+                    pointer: None,
+                    line: None,
+                    column: None,
+                })
+            })?;
+        }
+        Ok(Output {
+            value: RenderResult {
+                width: img.width,
+                height: img.height,
+                cell_mm: hm.grid.cell,
+                cells_per_pixel: hm.grid.nx as f64 / f64::from(img.width.max(1)),
+                pass: report.pass,
+                sha256: sha256::hex(&bytes),
+                png_base64: p.output.is_none().then(|| base64::encode(&bytes)),
+                path: p.output,
+                report: pipeline::report_value(&report),
+            },
+            diagnostics,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pixel_counts_keep_the_aspect_and_never_upscale() {
+        assert_eq!(pixels(200, 200, 1024), 200);
+        assert_eq!(pixels(2000, 2000, 1000), 1000);
+        assert_eq!(pixels(1200, 2000, 1000), 600);
+        assert_eq!(pixels(1, 2000, 10), 1);
+    }
+}

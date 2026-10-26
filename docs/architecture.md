@@ -1,7 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (oracle finding severities;
-> `max_ramp_angle` tool field; parser in the oracle's trust boundary)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-24 · **Change:** minor (M0.9: sim.render_png and CLI render, MCP image content, crash reports of the panic guard)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -99,12 +98,18 @@ Notes on how this refines the proposed layers:
 ### `cargo xtask layers`
 
 * Reads `cargo metadata`. Each workspace crate declares
-  `[package.metadata.pathcraft] layer = N` (and `allow = [...]` for the oracle and gcode).
+  `[package.metadata.pathcraft] layer = N` (and `allow = [...]` for the oracle and gcode). The
+  oracle is `layer = 4.5`; dev tools such as xtask declare `layer = "dev"` and are exempt.
 * Fails if any normal or build dependency points to a crate of equal or higher layer, or
-  outside an allow-list.
+  outside an allow-list. A crate named in the `allow` list may share the layer: the other L0
+  crates list `pathcraft-geom`, their base.
 * Also fails if an L0–L5 or oracle crate depends on a crate on the "native-only" list (`tokio`,
   `wgpu`, `rfd`, `serialport`, …). See §11. Nothing below L6 depends on egui, eframe, winit or rfd.
 * `crates/` holds L0–L6; `apps/` holds the L7 binaries.
+* The method deny-list is the crate's `deny_calls = [...]` metadata; the grep flags `.name(` and
+  `::name(` outside line comments.
+* Every crate's licence field is `MIT OR Apache-2.0`, and each crate root carries the lint header
+  of §13.
 
 ### Workspace layout
 
@@ -140,7 +145,8 @@ local/                  # gitignored: research notes (AGENTS.md, "Local research
 
 ## 3. Job model (`pathcraft-job`, L1)
 
-This crate holds pure data: `serde` + `schemars` derives and no behaviour beyond validation.
+This crate holds pure data: `serde` + `schemars` derives and no behaviour beyond
+validation.
 It is stored as JSON (`*.pcjob.json`). Internally every length is **millimetres**
 and every angle is **degrees** in files (radians in code), with no per-job unit setting. The UI
 shows mm by default, with a per-user inch preference; a post emits inch programs (G20) when the
@@ -192,6 +198,31 @@ Job
           │            along the tool axis, or radially for Wrapped)
           └─ linking: { entry: Plunge|Ramp{angle}|Helix{r,angle}, lead_in, lead_out, retract: Full|Minimum|KeepDown }
 ```
+
+**Schema 1 in JSON.** The published schemas are `schemas/pathcraft.job-1.json` and
+`schemas/pathcraft.machine-1.json`, generated from the types; a test fails when they drift, and
+regenerating them is a format change. Enums are written externally tagged in snake_case
+(`{"ref": {"id": "…"}}` or `{"inline": {…}}` for the machine, `{"fixed": [0, 0, 1]}` for the
+tool axis, `{"facing": {…}}` for the operation kind), except cutters and machine axes, which
+carry a `kind` field. A tool-library entry is `{ id, tool, presets }` with the physical `Tool`
+of `pathcraft-tool` inside. Part transforms are row-major 3×4 matrices (default identity; the
+linear part must have a positive determinant), WCS orientations row-major 3×3 rotations. A
+reference to a missing tool, part or machine is `unknown_reference`; values a build does not
+implement yet (other part formats, other selections, stock from a mesh) are `unsupported`.
+v1 rejects with `unsupported_axis_mode`: a tool axis other than `{"fixed": [0, 0, 1]}`,
+rotary workholding, cylinder stock, cylindrical clearance, and a WCS orientation that tilts
+the tool axis.
+
+**Facing** (M0) flattens the stock top over the stock outline from `heights.top` to
+`heights.bottom`: `stepover` (fraction of the effective diameter, 0 < s ≤ 1, default 0.6),
+`pattern` (`zigzag` default, or `one_way`), `angle` (pass direction in degrees from +X,
+default 0) and `overrun` (mm past the stock edge, default tool radius + 1 mm). Defaults of the
+heights: `top` is the stock top (a lower `top` is an error, because the first level would cut
+deeper than one step), `bottom` is the part top plus `allowance_z` (an explicit `bottom` below
+the part top or the stock bottom is an error), `step_down` is a quarter of the effective
+diameter and may not exceed the flute length. Levels are spread evenly and the last lands
+exactly on `bottom`; the outer passes are flush with the stock edges. An overrun shorter than the
+tool radius plunges into material and needs a centre-cutting tool.
 
 Rules:
 
@@ -252,6 +283,11 @@ Tool { id, number: u32 (T word), name,
        holder: [HolderSection { z0, z1, d0, d1 }],       # collision seam, unused in v1 checks except clearance
        presets: [FeedPreset { material, rpm, cut, plunge, step_down, step_over }] }
 ```
+
+`pathcraft-tool` holds the physical data (`Tool` without `id` and `presets`). The job model's
+tool-library entry adds those two, because a preset names a job `material` and L0 cannot depend
+on L1. v1 implements the `Flat` cutter; the other shapes come with the strategies and oracle
+checks that use them (M3, M5).
 
 `Cutter::profile(r) -> Option<z>` gives the height of the cutter's lower envelope above the tip at
 radial distance `r`. Every strategy and the simulator reason with this one function (the oracle
@@ -366,7 +402,9 @@ The same router with a 4th axis along X adds one axis and names it on the part s
 * `axes[*].kind`: `linear` | `rotary`. A rotary axis has `dir` (positive rotation by the
   right-hand rule), `pivot` (a point on the axis, in machine coordinates; nominal, a setup can
   override it with a measured value), `range` (`{ "min", "max" }` in degrees, or `"continuous"`),
-  and feeds in deg/min.
+  and feeds in deg/min. Linear axes carry `min` and `max` in mm. Axis letters are X, Y, Z for
+  linear and A, B, C for rotary axes; every axis appears once in the chain, linear ones on the
+  tool side. `controller.overrides` defines no keys yet, so any key is an error.
 * v1 reads and validates every machine definition, rotary axes included, so a 4-axis machine
   can run 3-axis jobs. v1 posts never emit rotary words. A job that would need a rotary joint to
   move returns `unsupported_axis_mode`.
@@ -405,6 +443,15 @@ unwrap(prev: Joints, next: Joints) -> Joints             # continuous rotaries: 
   `IkError::Singular`. It never picks an arbitrary angle.
 * v1 builds the data types, the full `fk` and an `ik` for chains without rotary motion. `fk` is
   tested against hand-computed 4- and 5-axis poses, so the oracle's interface is final before M6.
+* **Conventions** (product of exponentials, each joint's screw given in the zero
+  configuration). Joint values are what G-code commands: linear in mm relative to the WCS,
+  rotary in radians in code (degrees in files). With every joint at 0 the tool tip is at the WCS
+  origin with axis +Z, and the workpiece frame is the WCS. `Machine::chain(wcs_origin)` converts
+  a machine definition: the WCS origin in machine coordinates (from `wcs_hint` or a measurement)
+  moves rotary pivots and linear travel limits into WCS terms; without it linear limits are
+  unknown, and a machine with rotary axes is an error. v1 chains have exactly three linear joints
+  with independent directions. `ik` without rotary motion keeps every rotary at its previous
+  value and returns `NeedsRotaryMotion` when the pose's tool axis would need another value.
 
 ---
 
@@ -419,7 +466,7 @@ unwrap(prev: Joints, next: Joints) -> Joints             # continuous rotaries: 
 Dialect {
   id: "grbl-1.1" | "smoothieware" | "linuxcnc" | ...,
   units: Mm | Inch,                         # program units; IR is always mm
-  decimals: { mm: 3, inch: 4, deg: 3, feed: 0, rpm: 0 },
+  decimals: { mm: 3, inch: 4, deg: 3, feed_mm: 1, feed_inch: 2, rpm: 0 },
   arcs: { ijk: true, r: false, planes: [G17], max_radius, min_radius, linearize_tol: 0.002 },
   canned_cycles: { g81, g82, g83, g73 } -> bool,     # false ⇒ expand to G0/G1 (default: false everywhere; opt-in per machine)
   comments: Paren | Semicolon | None,  max_line_len: Option<usize>,
@@ -454,8 +501,24 @@ Dialect {
   supports it, feed-per-minute `G94`, cancel comp `G40`, cancel canned `G80`, cancel TLO `G49`
   where supported, WCS select (`G54`…). A post cannot turn these off. The oracle independently
   checks that units, plane and distance mode are set explicitly before the first motion.
-* **Postamble**: spindle off, coolant off, retract to safe Z with `G0` in the WCS (never `G28` by
-  default), `M30` (or `M2`).
+* **Postamble**: spindle off, coolant off, retract to `safe_z` with `G0` in the WCS on every
+  controller (never `G28`, and no `G53` in v1), `M30` (or `M2`). Reason (D26): the oracle can
+  verify a retract in the workpiece frame without the machine's `wcs_hint`, and a per-machine
+  `G53` height could drive into a limit switch if wrong. A `G53 G0 Z<machine_safe>` after the
+  WCS retract is a possible later opt-in per machine (a format change, owner decision).
+* **Built (M0.5): the GRBL 1.1 post.** The writer validates the IR, turns every pose into joint
+  values with `kin::ik` on the machine's chain (the envelope is checked when `wcs_hint` gives the
+  WCS origin), and writes: three header comments (job, tool, "set Z zero for this tool"), the
+  preamble as `G21` / `G17 G90 G91.1 G94` / `G40 G80 G49` / `G54`, a first `G0 Z<start>`, the
+  items (only changed axis words, the motion word on every line, `F` when it changes), and the
+  postamble `M5` / `M9` / `G0 Z<safe_z>` / `M30`. Split-file tool changes give one file per
+  tool. A feed is checked as written against `max_plunge` for a pure descent along the tool axis
+  and `max_cut` otherwise; the spindle speed against its range and direction. Arc output, drill
+  cycle expansion and pauses return `unsupported` until M1; nothing is dropped.
+* **Feed decimals** (D25): `F` has 1 decimal in mm and 2 in inch, trailing zeros trimmed
+  (`F1200`, `F333.3`). Integer feeds would round inch feeds by up to 4 % and computed feeds
+  (feed modulation, inverse time) up, past limits the oracle checks exactly; so the post
+  rounds to nearest and checks the rounded feed against the machine limit before writing it.
 * **Number formatting**: a single function `fmt_fixed(x, decimals)` built on Rust's `core::fmt`,
   which formats exactly and the same on every platform. Negative zero becomes `0`.
   Trailing zeros are trimmed per dialect.
@@ -492,7 +555,8 @@ it, are in [gcode.md](gcode.md) §1–2.
 
 The parser reads arbitrary text. That covers PathCraft's own output, hand edits, and files from
 other CAM programs (for `verify`). It is also the oracle's reader: a parser change can change what
-the oracle sees, so the parser is part of the oracle's trust boundary **(proposed, open: D15)**.
+the oracle sees, so the parser is part of the oracle's trust boundary and owned like it
+([oracle.md](oracle.md), "Enforcement").
 
 * Lexer: words `[A-Z][+-]?number`, comments `( … )` and `; …`, optional `N` numbers, `%`
   delimiters, block delete `/`, case-insensitive. Rejects: NaN or garbage numbers, duplicate words
@@ -516,6 +580,44 @@ the oracle sees, so the parser is part of the oracle's trust boundary **(propose
 * The dialect is a parser option, because some semantics differ (e.g. GRBL's arc radius tolerance,
   or whether M6 is an error). The default is strict RS274NGC.
 
+**Interface (M0).** `gcode::read(text: &[u8], &Profile, &Machine, &Limits) -> Result<Program,
+Diagnostic>`; `Program { events, warnings }`; each `Event { kind, line, column }`. The first error
+ends the read; warnings come with the program. `gcode::lex` gives the lexical layer alone
+(blocks with words and comments). Every `Diagnostic` has a gcode.md §6 code, a 1-based line and
+a byte column (line 0: a bad `Profile` or `Machine` argument).
+
+* `Profile`: the dialect facts the reader needs (`rs274ngc()`, the default; `grbl_1_1()`), with
+  `strict` (oracle) or `.lenient()` (preview). Strict reading rejects whitespace inside a word, a
+  `%` line with text, a unit change after motion, and U/V/W words; lenient reading accepts them
+  with a warning (or, for units, silently, because it is legal G-code). Unknown and unsupported
+  codes are errors in both.
+* `Machine`: facts the text cannot carry. `start: Joints` is where the program starts (in its
+  WCS); its `a`/`b`/`c` fields say which rotary axes exist, and a word for a missing axis is
+  `unsupported_axis_mode` at the word, in every profile. `wcs_origin: Option<Vec3>` is the WCS
+  origin in machine coordinates; G53 moves are an error without it.
+* `Limits`: line length (4096 bytes), lines and events (20 million each), listed warnings
+  (1000, then one `W-LIMIT` with the count). Numbers above 1e9 in magnitude are `E-NUM`.
+* Events: `Rapid`, `Linear`, `Arc`, `Dwell`, `Spindle`, `ToolChange`, `Coolant`, `Stop` (M0, M1,
+  M60), `End` (M2, M30), `Message` (`(MSG, …)`), `StoreReference` (G28.1, G30.1), and `Mode`
+  for every modal word stated in the program (units, plane, distance, arc distance, feed mode,
+  WCS, path control, G40, G49, G80, G98/G99), so the oracle can check the preamble. `Linear` and
+  `Arc` carry `f` and `feed_mode`: mm/min under G94, 1/min under G93 (F required in the block),
+  mm/rev under G95. Changing the feed mode forgets F.
+* Arcs: `center` lies in the arc plane through the start; the sweep is in (0°, 360°], a full
+  turn when start and end are bit-equal in the plane, plus `turns` = P − 1. `ccw` is a positive
+  turn about `normal` (G17 +Z, G18 +Y with plane axes Z, X, G19 +X). R-format arcs are read
+  (NIST §3.5.3.1); a radius short of half the chord by at most the arc tolerance gives a half
+  circle. An arc block with any rotary word is `E-ARC-ROTARY`.
+* Words execute in NIST order (gcode.md §5); a word that has no effect in its block (e.g. `I`
+  on a G1, `P` on a G17) is `E-WORD`, never ignored.
+* G28/G30 motion is `W-G28` (owner decision; the oracle blocks on it, oracle.md §2): the move to
+  an intermediate point is emitted as a rapid, then a `ReferenceMove` event; the position after
+  it is controller state, so any later motion is `E-REFPOS`. M7 and M8 on one line is `W-M7M8`.
+* Rejected in M0 because the reader would have to know controller state: a WCS change after
+  motion (`E-WCS-MID`), G43 tool length
+  offsets, G10 and G92 offsets, G38.x probing, and M48/M49. Canned cycles are `E-UNSUPPORTED`
+  until their expansion lands with drilling (M1).
+
 The detailed parser specification (lexical layer, modal groups, per-line semantics, the
 diagnostics catalogue and the round-trip requirement) is in [gcode.md](gcode.md) §3–7.
 
@@ -529,6 +631,13 @@ order: **independent, simple, correct, then fast.** Each finding is `block` (saf
 fails and no file is written), `warn` (quality: the file is written, the warning stays visible) or
 `metric` (a number the corpus floors compare). The full design (inputs, pipeline, severities,
 tolerances, analytic tests, reference corpus) is in [oracle.md](oracle.md), which belongs to the owner.
+
+M0 implements it for flat cutters and 3-axis line moves: `verify` and `verify_sequence` (a split
+job on one stock model), strict reading, static checks, the closed-mesh check, the heightmap with
+the closed-form sweep and its order-dependent checks (rapid contact and clearance, shank, ramp
+angle, cutting with the spindle off), the exact part check, the comparison with part + allowance,
+and the JSON report. Arcs and fixtures (M1), other cutters (M3, M5), the achievable surface (M1)
+and rotary motion (M6) are `block` findings (`unsupported`, `unsupported_axis_mode`).
 
 ---
 
@@ -544,41 +653,111 @@ pub trait Command: Send + Sync {
 }
 pub struct Output<T> { pub value: T, pub diagnostics: Vec<Diagnostic> }   // warnings never vanish
 pub struct Diagnostic { severity, code: &'static str, message, location: Option<Location> }
-pub enum Location { Param(JsonPointer), Op(OpId), Point(Vec3), Region(Polygon), GcodeLine(u32) }
+pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, Op(OpId), Point(Vec3),
+                    GcodeLine(u32) }   // Region(Polygon) joins with the first strategy that reports regions
 ```
 
 * The `Registry` erases types to `invoke(id, serde_json::Value) -> Result<Value, CommandError>`.
   **UI, CLI and MCP all go through `invoke`.** The UI's typed helper `ctx.call::<C>(params)`
   serialises and dispatches by id, so no hidden fast path exists. A test asserts that every
-  CLI subcommand and MCP tool maps to a registry id, and that every id is reachable from both.
+  CLI subcommand and MCP tool maps to a registry id, and that every id is reachable from both
+  (`call` in the CLI, one tool per id in MCP).
 * **Examples are tests.** `docs().examples` (params + expected output or expected error code)
-  run in `cargo test -p pathcraft-engine`. The schema is produced by `schemars` and snapshot-tested.
+  run in `cargo test -p pathcraft-engine`. The schema is produced by `schemars` and snapshot-tested
+  (`schemas/commands.json`: every id with its docs, params and output schemas).
+* `invoke` returns `{ "value": …, "diagnostics": [ … ] }`; a failure is a `CommandError { code,
+  message, location, diagnostics }` that carries every problem found (all validation errors of a
+  job, for example). Job and part problems point into the file (`File` with a JSON pointer, or
+  line and column for syntax errors) or, for an inline job, into the params (`/job/…`).
 * `Ctx` holds a `Session` (open documents by handle, undo stack as a list of applied
   commands) and a `Host` trait for I/O (`read(path) -> bytes`, `write(path, bytes)`), provided by
   the front end. This keeps the engine free of `std::fs` (§11). MCP gets undo for free.
 * Initial ids (M0 in bold): **`command.list`**, **`command.describe`**, **`job.validate`**,
   **`job.run`** (generate + post + verify), **`gcode.verify`**, **`sim.render_png`**, **`part.import`**,
-  `job.new`, `job.open`, `job.save`, `op.add`, `op.update`, `op.remove`, `tool.add`,
-  `setup.set_stock`, `toolpath.generate`, `post.export`, `machine.list`, `post.list`.
+  **`toolpath.generate`**, `job.new`, `job.open`, `job.save`, `op.add`, `op.update`, `op.remove`,
+  `tool.add`, `setup.set_stock`, `post.export`, `machine.list`, `post.list`. Built so far:
+  `command.list`, `command.describe`, `job.validate`, `part.import`, `toolpath.generate` (parts
+  imported with their sha256 checked, strategy, linking, `ir::validate`), `job.run`,
+  `gcode.verify` and `sim.render_png`.
+* **The pipeline** (`job.run`): generate, post for the machine's controller dialect, then the
+  oracle on the posted text, every file of a split job as one sequence on one stock. The engine
+  builds the oracle's plain inputs: the part moved into the WCS, the stock box, the reader
+  profile of the dialect, the tools by T number, the machine chain and limits, `safe_z` as the
+  clearance plane, the setup's largest allowances, and the owner's tolerances. Any `block`
+  finding fails the command with `verification_failed` and every finding as a diagnostic, and no
+  file is written; files are written only after every file of the setup has passed. Without
+  `output` the text comes back in the result. In M0 the oracle judges one part per setup.
+* `gcode.verify` builds the same inputs for files given by path; a failed verification is a
+  result (`pass: false`), not a command error.
+* `sim.render_png` runs the same pipeline (or, with `gcode`, reads files as `gcode.verify`
+  does) and draws the oracle's final heightmap (`verify_sequence_with_stock`, read only; the
+  engine simulates nothing itself) as a hillshade seen from above: +Y up, Horn's 3 × 3 slope,
+  Lambertian light from the north-west at 45°, uncut stock sand-coloured, cut stock blue from
+  the stock bottom to its top, no stock dark grey. The longer side has `size` pixels (default
+  1024, at most 4096) and never more pixels than heightmap cells. It draws failing programs too,
+  so a gouge can be seen, and reports `pass` and the oracle's report. It writes no G-code. The
+  PNG (RGB 8-bit, fixed filter and compression, no ancillary chunks) depends only on the
+  inputs; without `output` it comes back as `png_base64`.
+* Part hashes use an in-crate SHA-256 (FIPS 180-4), so hashing adds no dependency.
+* **CLI** (`pathcraft-cli`): each subcommand is one registry id: `list`, `describe <id>`,
+  `validate <job>`, `import <stl> [--inch]`, `generate <job> [--setup <id>]`, and
+  `run <job> [--setup <id>] [-o <out.nc>]`, `verify <file.nc>... --job <job> [--setup <id>]
+  [--tool <n>]...`, `render <job> -o <out.png> [--setup <id>] [--gcode <file.nc>]...
+  [--tool <n>]... [--size <px>]`, `call <id> [<json> | @<file>]` for any id, and
+  `mcp [--root <dir>]...` for the MCP server. Output is JSON on stdout (`{"ok": true,
+  "value", "diagnostics"}` or `{"ok": false, "error"}`); exit codes 0 success, 1 the command
+  failed or a verification did not pass, 2 bad usage. The machine
+  library is `--machines <dir>`, else `$PATHCRAFT_MACHINES`, else `./machines`; a machine file
+  that does not load is a warning on stderr. The host writes files atomically (temporary file,
+  then rename), and the panic guard turns an escaped panic into `internal_panic`.
 * Versioning: ids are stable. Breaking param changes bump `Command::VERSION` and keep the old one
   available for a release.
-* MCP: each command becomes one MCP tool (`.` → `_`), with the JSON schema as `inputSchema`, and docs
-  as `description`. PNG outputs are returned as MCP image content. Every registry command is
-  exposed.
-  * **Transport: stdio only** (`pathcraft-cli mcp`, started by the agent host as a local
-    subprocess). There is no network listener, so there is nothing to authenticate. A remote
-    transport (streamable HTTP) needs its own authentication design and is a separate decision.
-  * **File access** is confined to the workspace roots given on the command line. Paths are
-    resolved (symlinks, `..`) before the root check, so nothing reaches outside a root. Without a
-    root, file commands are refused; there is no fallback to the current directory.
+* MCP (`pathcraft-mcp`, run as `pathcraft-cli [--machines <dir>] mcp [--root <dir>]...`): each
+  command becomes one MCP tool (`.` → `_`, so `job.validate` is `job_validate`), with the params
+  schema as `inputSchema` and the docs (summary, then body) as `description`. PNG outputs are
+  returned as MCP image content: a result's `png_base64` field leaves the text block and
+  becomes an `image` block (`image/png`). Every registry command is exposed;
+  `Server::new` refuses to start if two ids map to the same tool name.
+  * **Transport: stdio only**, started by the agent host as a local subprocess: one JSON-RPC
+    2.0 message per line on stdin and stdout, nothing else on stdout (warnings go to stderr).
+    There is no network listener, so there is nothing to authenticate. A remote transport
+    (streamable HTTP) needs its own authentication design and is a separate decision.
+  * **Protocol:** `initialize` (revisions 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05;
+    a client asking for another one is offered 2025-11-25; capability `tools` only), `ping`,
+    `tools/list` (all tools at once, no cursor) and `tools/call`. Notifications are accepted and
+    never answered; calls run one at a time, so there is nothing to cancel. Requests before
+    `initialize` are served, not refused. Malformed input gets a JSON-RPC error and the server
+    keeps reading: not JSON (-32700), batches, non-objects, a bad `id` or `jsonrpc` (-32600), an
+    unknown method (-32601), bad params or an unknown tool (-32602). A line longer than 16 MiB
+    is discarded with an error, so input never sizes an allocation beyond that; EOF ends the
+    server with exit code 0.
+  * **Results:** `tools/call` goes through `Registry::invoke` inside the same last-resort guard
+    as the CLI (`pathcraft_mcp::invoke_guarded`). Success is a text content block with the
+    `{"value", "diagnostics"}` JSON and `isError: false`; a command error is a text block with
+    the `CommandError` JSON (`code`, `message`, `location`, `diagnostics`) and `isError: true`,
+    so an agent sees the same codes and locations as a CLI user. After an `internal_panic` the
+    session is cleared (an `info` diagnostic `session_reset` says so), because a half-run command
+    may have left it inconsistent; parts and programs load again from their files.
+  * **File access** is confined to the workspace roots given with `--root` (`RootedHost`).
+    Roots are canonicalised at start; a missing root is a usage error. Paths are resolved
+    (symlinks, `..`) before the root check: a read canonicalises the file, a write canonicalises
+    the parent directory and writes the file name inside it (atomically, as the CLI does; a
+    write over a symlink replaces the link, never its target). A relative path is taken
+    relative to the first root, never to the current directory. Without a root, every file read
+    and write is refused. The `initialize` instructions name the roots. The machine library is
+    loaded at start from `--machines` (as for the CLI), not through the roots.
   * Commands that write files (`job.save`, `job.run` with an output path, `post.export`, …) carry
     MCP's `destructiveHint`, read-only ones `readOnlyHint`, so hosts can ask the user before a
-    write.
+    write. Every tool carries `openWorldHint: false`.
   * **No machine control.** The registry has no command that talks to a machine (§1), so the MCP
     server cannot move one.
-  Implementation: `rmcp` (official SDK, Apache-2.0/MIT, features `server` + `transport-io` only;
-  its `auth` feature pulls C code). The SDK sits behind a thin adapter, so a hand-rolled stdio JSON-RPC
-  loop can replace it if rmcp's fast release cadence becomes a burden.
+  Implementation: a hand-rolled, synchronous stdio JSON-RPC loop in `pathcraft-mcp`, with no
+  dependency beyond the engine and `serde_json`. The official SDK `rmcp` was the first choice,
+  but its stdio transport (`transport-io`, 3.7.0) enables tokio's `net` feature, which
+  `deny.toml` bans (§13), and even without it the SDK pulls tokio, futures, tracing, uuid and
+  chrono under an Apache-2.0-only licence for four methods. The loop is small enough to keep
+  current with the spec; adopting rmcp later only replaces `serve` behind the same `Server`.
+  Structured tool output (`outputSchema`, `structuredContent`) is not sent yet.
 
 ### 9.1 Desktop UI (`pathcraft-ui-egui`, L6)
 
@@ -683,7 +862,8 @@ with a location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 
   limits. Exceeding a cap is an error with a location, never a silent truncation.
 * **Last-resort guard.** The native front ends (`apps/*`) wrap `Registry::invoke` in
   `catch_unwind` (release profile keeps `panic = "unwind"`). An escaped panic becomes
-  `CommandError { code: "internal_panic" }`, and the session is restored from before the command.
+  `CommandError { code: "internal_panic" }`, and the session is not trusted afterwards: the MCP
+  server clears it (§9; the CLI runs one command per process).
   The `Host` writes output files atomically (temporary file, then rename) as a command's last
   step, so a panic can never leave partial G-code behind. wasm builds abort on
   panic, so the guard is a safety net only; the lints and input rules are the real defence.
@@ -700,8 +880,12 @@ with a location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 
   an error, and leaves the output file unwritten. `--unsafe-skip-verify` does not exist.
 * **No network.** The app, the CLI and the MCP server make no network calls: no telemetry, no
   update check. `deny.toml` bans HTTP and network client crates (`reqwest`, `hyper`, `ureq`, …) in
-  every PathCraft crate, and tokio is used without its `net` feature, so a slip fails CI. An
-  update check would be a separate, opt-in owner decision.
+  every PathCraft crate, and tokio, if a front end ever uses it, runs without its `net`
+  feature, so a slip fails CI. An update check would be a separate, opt-in owner decision.
 * **Crash reports** are written locally only: error, stack trace, PathCraft version and platform.
   They contain no part data or file contents, and paths are reduced to file names. The user
-  decides whether to attach one to an issue.
+  decides whether to attach one to an issue. The CLI (and with it the MCP server) installs a
+  panic hook that records the panic on its thread; the guard (`pathcraft_mcp::invoke_guarded`)
+  writes one report per caught panic to `$PATHCRAFT_CRASH_DIR`, else `pathcraft-crash` in the
+  temporary directory, as `crash-<pid>-<n>.txt`, and the `internal_panic` message names it.
+  Command params never reach the report.

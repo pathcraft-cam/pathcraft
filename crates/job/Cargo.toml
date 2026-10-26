@@ -1,0 +1,18 @@
+[package]
+name = "pathcraft-job"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.pathcraft]
+layer = 1
+
+[dependencies]
+pathcraft-geom = { path = "../geom" }
+pathcraft-kin = { path = "../kin" }
+pathcraft-tool = { path = "../tool" }
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true

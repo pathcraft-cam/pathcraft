@@ -1,0 +1,37 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": { "name": "04-offset-wcs", "notes": "A finely tessellated 90 x 90 x 15 mm block moved by its part transform, faced 1.5 mm in two levels with 30 degree zigzag passes; the WCS origin is an explicit point inside the stock." },
+  "machine": { "ref": { "id": "generic-grbl-300x300" } },
+  "tools": [
+    {
+      "id": "flat8",
+      "tool": {
+        "number": 2, "name": "8 mm flat", "cutter": { "kind": "flat", "d": 8 },
+        "flute_length": 22, "shank_d": 8, "stickout": 32, "gauge_length": 72,
+        "flutes": 3, "center_cutting": true
+      }
+    }
+  ],
+  "parts": [
+    {
+      "id": "tile",
+      "source": { "path": "part.stl", "sha256": "41f1dd389a551c02e902546456f857abebbdddbbcebf4ee17c2f72003fdce87c", "format": "stl" },
+      "transform": [[1, 0, 0, 30], [0, 1, 0, 20], [0, 0, 1, -15]]
+    }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": { "shape": { "box": { "min": [30, 20, -15], "max": [120, 110, 1.5] } }, "material": "aluminium" },
+      "wcs": { "register": "G54", "origin": { "explicit": [40, 30, 0] } },
+      "operations": [
+        {
+          "id": "face", "tool": "flat8", "kind": { "facing": { "angle": 30 } },
+          "feeds": { "rpm": 15000, "cut": 1000, "plunge": 250 },
+          "heights": { "step_down": 1.0 }
+        }
+      ]
+    }
+  ]
+}

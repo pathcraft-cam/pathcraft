@@ -1,0 +1,57 @@
+//! The oracle: an independent simulator and verifier that judges every G-code program before it
+//! may be written (docs/oracle.md, architecture §8). It never generates programs.
+//!
+//! Design priorities, in order: independent, simple, correct, then fast. The oracle reads the
+//! emitted text through `pathcraft-gcode` only, turns joint values into poses with its own
+//! forward kinematics ([`fk`]), re-derives the cutter shape itself ([`profile`]), and uses the
+//! tool and kinematics crates for their data types alone (`cargo xtask layers` checks a deny-list
+//! of their methods).
+//!
+//! Entry points: [`verify`] for one program and [`verify_sequence`] for a split job (one file per
+//! tool, verified as one sequence on one stock model, oracle.md §1). Both return a [`Report`];
+//! a program passes only when the report has no `block` finding.
+//!
+//! M0 scope (roadmap M0.7): flat cutters, 3-axis line moves. Arcs, fixtures, the achievable
+//! surface, other cutter shapes and rotary motion are explicit `block` findings
+//! (`unsupported`, `unsupported_axis_mode`), never a silent pass.
+#![forbid(unsafe_code)]
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::todo,
+    clippy::unimplemented,
+    clippy::indexing_slicing
+)]
+
+pub mod exact;
+pub mod fk;
+pub mod heightmap;
+mod input;
+pub mod profile;
+mod report;
+pub mod solid;
+mod tolerances;
+mod verify;
+
+pub use input::AxisLimit;
+pub use input::Clearance;
+pub use input::Expectations;
+pub use input::IgnoreRegion;
+pub use input::Limits;
+pub use input::ProgramFile;
+pub use input::RapidPolicy;
+pub use input::Resolution;
+pub use input::StockShape;
+pub use input::VerifyInput;
+pub use report::FileReport;
+pub use report::Finding;
+pub use report::Metrics;
+pub use report::Report;
+pub use report::Severity;
+pub use report::code;
+pub use tolerances::Tolerances;
+pub use verify::verify;
+pub use verify::verify_sequence;
+pub use verify::verify_sequence_with_stock;

@@ -1,0 +1,60 @@
+# cargo deny check (AGENTS.md rule 5; architecture §13). Changes to the licence allow-list are an
+# owner decision (AGENTS.md, "Owner questions").
+
+[graph]
+all-features = false
+
+[advisories]
+version = 2
+yanked = "deny"
+ignore = []
+
+[licenses]
+version = 2
+# Permissive licences only; no copyleft. A crate under several licences passes if one of them
+# is allowed (memchr: Unlicense OR MIT passes through MIT).
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "BSL-1.0",
+    # D24: Unicode License v3 is permissive (notice condition only). Every proc-macro crate
+    # reaches it through proc-macro2 -> unicode-ident, so serde derive, thiserror and schemars
+    # need it; the owner allowed it generally rather than per crate.
+    "Unicode-3.0",
+]
+confidence-threshold = 0.93
+unused-allowed-license = "allow"
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Workspace crates refer to each other by path.
+allow-wildcard-paths = true
+# No network: the app, the CLI and the MCP server make no network calls (architecture §13).
+deny = [
+    { crate = "reqwest", reason = "no network calls" },
+    { crate = "hyper", reason = "no network calls" },
+    { crate = "h2", reason = "no network calls" },
+    { crate = "h3", reason = "no network calls" },
+    { crate = "quinn", reason = "no network calls" },
+    { crate = "ureq", reason = "no network calls" },
+    { crate = "isahc", reason = "no network calls" },
+    { crate = "curl", reason = "no network calls" },
+    { crate = "attohttpc", reason = "no network calls" },
+    { crate = "surf", reason = "no network calls" },
+    { crate = "minreq", reason = "no network calls" },
+    { crate = "native-tls", reason = "no network calls" },
+    { crate = "openssl", reason = "no network calls" },
+    { crate = "rustls", reason = "no network calls" },
+]
+# tokio, if the MCP server uses it, runs without its network feature.
+features = [{ crate = "tokio", deny = ["net"] }]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

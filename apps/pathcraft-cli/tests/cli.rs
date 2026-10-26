@@ -1,0 +1,436 @@
+//! The real binary on real files: exit codes and JSON output.
+
+use pathcraft_engine::commands::job::example_job_with;
+use pathcraft_engine::sha256;
+use pathcraft_geom::Vec3;
+use pathcraft_mesh::Mesh;
+use serde_json::Value;
+use serde_json::json;
+use std::path::Path;
+use std::path::PathBuf;
+use std::process::Command;
+
+fn workspace() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn run(dir: &Path, args: &[&str]) -> (i32, Value) {
+    let out = Command::new(env!("CARGO_BIN_EXE_pathcraft-cli"))
+        .args(["--machines", workspace().join("machines").to_str().unwrap()])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    let code = out.status.code().unwrap();
+    let json = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+    (code, json)
+}
+
+fn block(dir: &Path) {
+    let (lo, hi) = (Vec3::ZERO, Vec3::new(100.0, 60.0, 20.0));
+    let c = |i: usize| {
+        Vec3::new(
+            if i & 1 == 0 { lo.x } else { hi.x },
+            if i & 2 == 0 { lo.y } else { hi.y },
+            if i & 4 == 0 { lo.z } else { hi.z },
+        )
+    };
+    let tris = vec![
+        [0, 2, 3],
+        [0, 3, 1],
+        [4, 5, 7],
+        [4, 7, 6],
+        [0, 1, 5],
+        [0, 5, 4],
+        [2, 6, 7],
+        [2, 7, 3],
+        [0, 4, 6],
+        [0, 6, 2],
+        [1, 3, 7],
+        [1, 7, 5],
+    ];
+    let stl = pathcraft_mesh::stl::write_binary(&Mesh::new((0..8).map(c).collect(), tris).unwrap());
+    let job = example_job_with(|v| v["parts"][0]["source"]["sha256"] = json!(sha256::hex(&stl)));
+    std::fs::write(dir.join("part.stl"), &stl).unwrap();
+    std::fs::write(
+        dir.join("job.json"),
+        serde_json::to_vec_pretty(&job).unwrap(),
+    )
+    .unwrap();
+}
+
+fn tempdir(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("pathcraft-cli-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+#[test]
+fn validate_import_and_generate() {
+    let d = tempdir("ok");
+    block(&d);
+    let (code, v) = run(&d, &["validate", "job.json"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["value"]["operations"], json!(1));
+    let (code, v) = run(&d, &["import", "part.stl"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["value"]["bbox"]["size"], json!([100.0, 60.0, 20.0]));
+    assert_eq!(v["diagnostics"][0]["code"], json!("bounding_box"));
+    let (code, v) = run(&d, &["generate", "job.json"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["value"]["operations"][0]["chains"], json!(1));
+    let (code, v) = run(&d, &["call", "command.list"]);
+    assert_eq!(code, 0);
+    assert!(v["value"].as_array().unwrap().len() >= 5);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn failures_are_json_with_exit_code_1_and_usage_errors_exit_2() {
+    let d = tempdir("bad");
+    let (code, v) = run(&d, &["validate", "missing.json"]);
+    assert_eq!(code, 1);
+    assert_eq!(v["ok"], json!(false));
+    assert_eq!(v["error"]["code"], json!("io"));
+    let (code, _) = run(&d, &["frobnicate"]);
+    assert_eq!(code, 2);
+    std::fs::write(d.join("garbage.stl"), [0u8, 1, 2, 3]).unwrap();
+    let (code, v) = run(&d, &["import", "garbage.stl"]);
+    assert_eq!(
+        (code, v["error"]["code"].clone()),
+        (1, json!("import_failed"))
+    );
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// Runs `pathcraft-cli mcp` with `args`, sends `requests` one per line, closes stdin and returns
+/// the responses by id.
+fn mcp(args: &[&str], requests: &[Value]) -> (i32, Vec<Value>) {
+    use std::io::Write;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pathcraft-cli"))
+        .args([
+            "--machines",
+            workspace().join("machines").to_str().unwrap(),
+            "mcp",
+        ])
+        .args(args)
+        .current_dir(std::env::temp_dir())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    for r in requests {
+        writeln!(stdin, "{r}").unwrap();
+    }
+    drop(stdin);
+    let out = child.wait_with_output().unwrap();
+    let lines = out
+        .stdout
+        .split(|b| *b == b'\n')
+        .filter(|l| !l.is_empty())
+        .map(|l| serde_json::from_slice(l).unwrap())
+        .collect();
+    (out.status.code().unwrap(), lines)
+}
+
+fn call_tool(id: i64, name: &str, args: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": { "name": name, "arguments": args } })
+}
+
+fn tool_result(r: &Value) -> (bool, Value) {
+    let res = &r["result"];
+    (
+        res["isError"].as_bool().unwrap(),
+        serde_json::from_str(res["content"][0]["text"].as_str().unwrap()).unwrap(),
+    )
+}
+
+#[test]
+fn mcp_server_lists_tools_and_validates_a_job_in_its_root() {
+    let base = tempdir("mcp");
+    let d = base.join("ws");
+    std::fs::create_dir_all(&d).unwrap();
+    block(&d);
+    block(&base); // a valid job outside the root, reached by `../job.json`
+    let root = d.to_str().unwrap();
+    let (code, r) = mcp(
+        &["--root", root],
+        &[
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "protocolVersion": "2025-06-18", "capabilities": {},
+                "clientInfo": { "name": "test", "version": "0" } } }),
+            json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+            call_tool(3, "job_validate", json!({ "path": "job.json" })),
+            call_tool(
+                4,
+                "job_validate",
+                json!({ "path": d.join("job.json").to_str().unwrap() }),
+            ),
+            call_tool(5, "job_validate", json!({ "path": "../job.json" })),
+        ],
+    );
+    assert_eq!(code, 0);
+    assert_eq!(r.len(), 5, "{r:?}");
+    assert_eq!(r[0]["id"], json!(1));
+    assert_eq!(r[0]["result"]["protocolVersion"], json!("2025-06-18"));
+    assert!(
+        r[0]["result"]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("workspace roots")
+    );
+    let tools = r[1]["result"]["tools"].as_array().unwrap();
+    let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    for n in [
+        "command_list",
+        "command_describe",
+        "job_validate",
+        "part_import",
+        "toolpath_generate",
+        "job_run",
+        "gcode_verify",
+    ] {
+        assert!(names.contains(&n), "{n} missing from {names:?}");
+    }
+    for i in [2, 3] {
+        let (err, v) = tool_result(&r[i]);
+        assert!(!err, "{v}");
+        assert_eq!(v["value"]["operations"], json!(1));
+    }
+    let (err, v) = tool_result(&r[4]);
+    assert!(err);
+    assert_eq!(v["code"], json!("io"));
+    assert!(
+        v["message"]
+            .as_str()
+            .unwrap()
+            .contains("outside the workspace roots"),
+        "{v}"
+    );
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn mcp_without_a_root_refuses_files_and_survives_garbage() {
+    let d = tempdir("mcp-noroot");
+    block(&d);
+    let (code, r) = mcp(
+        &[],
+        &[
+            json!("just a string"),
+            call_tool(
+                1,
+                "job_validate",
+                json!({ "path": d.join("job.json").to_str().unwrap() }),
+            ),
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "ping" }),
+        ],
+    );
+    assert_eq!(code, 0);
+    assert_eq!(r[0]["error"]["code"], json!(-32600));
+    let (err, v) = tool_result(&r[1]);
+    assert!(err);
+    assert!(
+        v["message"]
+            .as_str()
+            .unwrap()
+            .contains("without a workspace root")
+    );
+    assert_eq!(r[2]["result"], json!({}));
+    // A root that does not exist is a usage error.
+    let (code, _) = mcp(&["--root", d.join("missing").to_str().unwrap()], &[]);
+    assert_eq!(code, 2);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// Until `job.run` exists (M0.5), the M0 exit criterion "CLI and MCP give the same output" is
+/// checked on `toolpath.generate`.
+#[test]
+fn mcp_and_cli_generate_the_same_value() {
+    let d = tempdir("mcp-same");
+    block(&d);
+    let (code, cli) = run(&d, &["generate", "job.json"]);
+    assert_eq!(code, 0, "{cli}");
+    let (_, r) = mcp(
+        &["--root", d.to_str().unwrap()],
+        &[call_tool(
+            1,
+            "toolpath_generate",
+            json!({ "path": "job.json" }),
+        )],
+    );
+    let (err, v) = tool_result(&r[0]);
+    assert!(!err, "{v}");
+    assert_eq!(v["value"], cli["value"]);
+    assert_eq!(v["diagnostics"], cli["diagnostics"]);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn run_writes_a_verified_program_and_verify_reads_it() {
+    let d = tempdir("run");
+    block(&d);
+    let (code, v) = run(&d, &["run", "job.json", "-o", "out.nc"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["value"]["report"]["pass"], json!(true));
+    let text = std::fs::read_to_string(d.join("out.nc")).unwrap();
+    assert!(text.starts_with("(PathCraft job: block)\n") && text.ends_with("M30\n"));
+    let (code, v) = run(&d, &["verify", "out.nc", "--job", "job.json"]);
+    assert_eq!((code, v["value"]["pass"].clone()), (0, json!(true)), "{v}");
+    std::fs::write(d.join("bad.nc"), text.replacen("G21\n", "", 1)).unwrap();
+    let (code, v) = run(&d, &["verify", "bad.nc", "--job", "job.json"]);
+    assert_eq!((code, v["value"]["pass"].clone()), (1, json!(false)), "{v}");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// M0 exit criterion: `pathcraft-cli run` and the same call through MCP `job_run` produce
+/// byte-identical output, and both include a passing verify report.
+#[test]
+fn cli_run_and_mcp_job_run_write_identical_bytes() {
+    let d = tempdir("run-mcp");
+    block(&d);
+    let (code, cli) = run(&d, &["run", "job.json", "-o", "cli.nc"]);
+    assert_eq!(code, 0, "{cli}");
+    let (code, r) = mcp(
+        &["--root", d.to_str().unwrap()],
+        &[call_tool(
+            1,
+            "job_run",
+            json!({ "path": "job.json", "output": "mcp.nc" }),
+        )],
+    );
+    assert_eq!(code, 0);
+    let (err, v) = tool_result(&r[0]);
+    assert!(!err, "{v}");
+    assert_eq!(v["value"]["report"]["pass"], json!(true));
+    assert_eq!(cli["value"]["report"]["pass"], json!(true));
+    let a = std::fs::read(d.join("cli.nc")).unwrap();
+    let b = std::fs::read(d.join("mcp.nc")).unwrap();
+    assert_eq!(a, b);
+    assert_eq!(
+        v["value"]["files"][0]["sha256"],
+        cli["value"]["files"][0]["sha256"]
+    );
+    assert_eq!(v["value"]["report"], cli["value"]["report"]);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// The M0 exit criterion on the committed corpus file itself:
+/// `pathcraft-cli run corpus/01-block/job.json -o out.nc` and MCP `job_run` write the same
+/// bytes, both with a passing report, and they equal the golden.
+#[test]
+fn corpus_01_block_cli_and_mcp_write_the_golden_bytes() {
+    let d = tempdir("corpus-01");
+    let ws = workspace().canonicalize().unwrap();
+    let job = ws.join("corpus/01-block/job.json");
+    let (code, cli) = run(
+        &ws,
+        &[
+            "run",
+            job.to_str().unwrap(),
+            "-o",
+            d.join("cli.nc").to_str().unwrap(),
+        ],
+    );
+    assert_eq!(code, 0, "{cli}");
+    let (code, r) = mcp(
+        &[
+            "--root",
+            ws.to_str().unwrap(),
+            "--root",
+            d.to_str().unwrap(),
+        ],
+        &[call_tool(
+            1,
+            "job_run",
+            json!({ "path": job.to_str().unwrap(), "output": d.join("mcp.nc").to_str().unwrap() }),
+        )],
+    );
+    assert_eq!(code, 0);
+    let (err, v) = tool_result(&r[0]);
+    assert!(!err, "{v}");
+    assert_eq!(v["value"]["report"]["pass"], json!(true));
+    assert_eq!(cli["value"]["report"]["pass"], json!(true));
+    let a = std::fs::read(d.join("cli.nc")).unwrap();
+    assert_eq!(a, std::fs::read(d.join("mcp.nc")).unwrap());
+    assert_eq!(
+        a,
+        std::fs::read(ws.join("tests/golden/01-block/expected.nc")).unwrap()
+    );
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn render_writes_a_png_of_the_setup_or_of_gcode_files() {
+    let d = tempdir("render");
+    block(&d);
+    let (code, v) = run(&d, &["render", "job.json", "-o", "stock.png"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["value"]["pass"], json!(true));
+    let png = std::fs::read(d.join("stock.png")).unwrap();
+    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert_eq!(v["value"]["sha256"], json!(sha256::hex(&png)));
+    assert_eq!(v["value"]["width"], json!(1024));
+    // No G-code is written by a render.
+    assert!(
+        !std::fs::read_dir(&d)
+            .unwrap()
+            .any(|f| { f.unwrap().path().extension().is_some_and(|e| e == "nc") })
+    );
+    // The posted program read back renders to the same bytes; a broken one fails with exit 1
+    // and is still drawn.
+    let (code, _) = run(&d, &["run", "job.json", "-o", "out.nc"]);
+    assert_eq!(code, 0);
+    let (code, v2) = run(
+        &d,
+        &["render", "job.json", "-o", "file.png", "--gcode", "out.nc"],
+    );
+    assert_eq!(code, 0, "{v2}");
+    assert_eq!(std::fs::read(d.join("file.png")).unwrap(), png);
+    let text = std::fs::read_to_string(d.join("out.nc")).unwrap();
+    std::fs::write(d.join("bad.nc"), text.replacen("G21\n", "", 1)).unwrap();
+    let (code, v3) = run(
+        &d,
+        &[
+            "render", "job.json", "-o", "bad.png", "--gcode", "bad.nc", "--size", "64",
+        ],
+    );
+    assert_eq!(
+        (code, v3["value"]["pass"].clone()),
+        (1, json!(false)),
+        "{v3}"
+    );
+    assert_eq!(v3["value"]["width"], json!(64));
+    assert!(d.join("bad.png").exists());
+    let (code, _) = run(&d, &["render", "job.json"]);
+    assert_eq!(code, 2, "-o is required");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn mcp_sim_render_png_returns_image_content() {
+    let d = tempdir("render-mcp");
+    block(&d);
+    let (code, r) = mcp(
+        &["--root", d.to_str().unwrap()],
+        &[call_tool(
+            1,
+            "sim_render_png",
+            json!({ "path": "job.json", "size": 32 }),
+        )],
+    );
+    assert_eq!(code, 0);
+    let (err, v) = tool_result(&r[0]);
+    assert!(!err, "{v}");
+    assert!(v["value"].get("png_base64").is_none());
+    let image = &r[0]["result"]["content"][1];
+    assert_eq!(image["type"], json!("image"));
+    assert_eq!(image["mimeType"], json!("image/png"));
+    // base64 of the PNG signature.
+    assert!(image["data"].as_str().unwrap().starts_with("iVBORw0KGgo"));
+    std::fs::remove_dir_all(&d).unwrap();
+}

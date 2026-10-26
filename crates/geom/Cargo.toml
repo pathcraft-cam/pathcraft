@@ -1,0 +1,13 @@
+[package]
+name = "pathcraft-geom"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.pathcraft]
+layer = 0
+
+[dependencies]
+libm.workspace = true

@@ -13,7 +13,7 @@ file formats.
 
 ## Status
 
-**Phase 1: plan only. There is no code yet, and nothing here is usable for machining.**
+**Phase 1: M0 under way. The workspace skeleton exists, but nothing here is usable for machining yet.**
 The design is under owner review. Points that still wait for an owner decision are marked
 **(proposed, open: Dn)** in the docs, and each milestone in the roadmap lists the questions
 that block it. Development starts with milestone M0 once those are answered.

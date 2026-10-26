@@ -1,7 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (oracle split into stages: M0.7
-> smaller, oracle scope added to M1, M3 and M5; path blending in "Open")
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (done "Open" items removed: M0 exit-criterion tests, M0 fuzz tests)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -55,7 +54,7 @@ M7, then 5-axis.
 
 ## M0 — Walking skeleton + oracle (≈ 78 h)
 
-Blocked by: D15
+Blocked by: —
 
 Scope: cargo workspace, xtask (`ci`, `layers`, `wasm-check`, `golden`, `verify-corpus`, `floors`, `assets`), clippy and deny
 config, CI; command registry and JSON job file; STL import; flat end mill; **facing** operation;
@@ -216,28 +215,33 @@ Exit criteria:
 
 Items that belong to no work package yet. Remove an item when a package takes it or it lands.
 
-- Write the M0 exit criteria as tests (`#[ignore]` until they pass), so milestone status comes from
-  test results.
-- PR template: the clean-room statement from CONTRIBUTING.md as a checkbox, and a DCO check in
-  CI.
+- MCP structured tool output (`outputSchema` from the registry's output schemas,
+  `structuredContent`), once a client needs it; today results are JSON text (architecture §9).
+- PR template: the clean-room statement from CONTRIBUTING.md as a checkbox.
+- G-code reader: G53 moves need `Machine::wcs_origin`, and G28/G30 motion is rejected
+  (`E-REFPOS`). PathCraft emits neither (D26: the final retract is `G0 Z<safe_z>` in the WCS),
+  so this only affects verifying hand-edited or foreign files.
+- GRBL 1.1 reader facts: GR-CMD lists M1 in the program-mode group and has no M6, matching the
+  reader (M1 accepted, M6 rejected). GR-CMD documents neither the arc radius tolerance (NIST
+  0.002 mm assumed) nor a line limit (70 characters, `W-LONGLINE`, is judgment [J]); find a
+  documented source or confirm on hardware before M5.
+- Arm runners (`ubuntu-24.04-arm`, `windows-11-arm`) in the main and nightly CI matrix may not be
+  available to a private repository on the free plan; check the first run on `main` and adjust
+  the matrix or the Tier 1/Tier 2 promise (owner decision).
 - Making the repository public (owner decision; after the D1 trademark check): ends the CI split
-  and makes branch protection and required reviews free (D15).
+  and makes the `CODEOWNERS` review and branch protection on `main` enforced (D15).
 - GRBL 1.1 sign-off path: the owner has no GRBL hardware yet and GRBL has no official simulator.
   Decide before M5 (for example an Arduino Uno with a CNC shield running GRBL 1.1, ~€20–30, for
   acceptance; a real GRBL machine for the "parts cut" criterion).
 - Release signing (Apple developer account, Windows code-signing certificate) costs money: owner
   decision before M5.
-- Pull fuzzing forward: "every command survives empty or garbage params" in M0, gcode parser
-  fuzzing in M0 or M1 (the 24 h run stays in M5).
+- `cargo fuzz` targets for the gcode parser and the importers in M1, ahead of the 24 h run in
+  M5. M0 has seeded random-input tests (every command, STL, the parser).
 - Generate simple corpus parts in code (`xtask gen-corpus`); keep real CAD files in a separate
   corpus repository, fetched at pinned commits and sha256-verified, never committed here.
 - Verify the citations marked "Not verified" in `local/research/` before an
   algorithm relies on them, and the controller facts in the dialect open items (FluidNC, GRBL M6,
   multi-axis support).
-- Feed decimals: the `Dialect` example in architecture §6 has `feed: 0`, the safe common subset
-  ([gcode.md](gcode.md) §1) says 1 dp (mm) and 2 dp (inch). Settle before M0.5.
-- Final retract: the postamble (architecture §6) retracts in the WCS, the safe common subset
-  ([gcode.md](gcode.md) §1) uses `G53 G0 Z` where the controller documents G53. Settle before M0.5.
 - Path blending: LinuxCNC and Mach blend corners by their configuration (G64), so the cut path
   can deviate from the programmed path the oracle checks. Decide whether the preamble sets
   exact-path mode (G61) where documented, or whether a stated blend tolerance enters the check
@@ -245,6 +249,14 @@ Items that belong to no work package yet. Remove an item when a package takes it
   Settle before the LinuxCNC post (M1).
 - Patent freedom-to-operate review before adaptive Stage B (owner commissions it; spending).
 - Owner review of [oracle.md](oracle.md), including the multi-axis changes.
+- Oracle (M0.7) points for the owner, where oracle.md leaves the implementation a choice:
+  the per-triangle depth of the exact check (how deep the part surface reaches into the cutter;
+  it can under-read an inside-corner gouge by up to √2); the extra inputs `start` (tool position
+  before the first move) and the per-file tool of a split job; which parser warnings besides
+  those listed in §2 step 1 block (`W-LIMIT` does, the others warn); "rapids across the part"
+  read as rapids whose footprint overlaps the stock or part box; `allowance_xy` as a dilation of
+  the part's height field; ignore regions as XY rectangles; and the finding codes not named in
+  oracle.md (`invalid_input`, `unsupported`, `gcode_warning`, `grid_coarsened`).
 
 ## Later (not scheduled)
 
