@@ -13,13 +13,31 @@
 )]
 
 mod aabb;
+mod curve;
+mod isect;
 mod iso;
 pub mod m;
+mod offset;
 mod vec;
+mod vec2;
 
 pub use aabb::Aabb3;
+pub use curve::ArcGeom;
+pub use curve::GeomError;
+pub use curve::MIN_SEGMENT;
+pub use curve::Polyline;
+pub use curve::Region;
+pub use curve::Segment;
+pub use curve::Side;
+pub use curve::Vertex;
+pub use isect::POINT_EPS;
 pub use iso::Iso3;
 pub use iso::Rot3;
+pub use offset::OffsetLimits;
+pub use offset::offset_loops;
+pub use offset::regions_from_loops;
 pub use vec::Pose;
 pub use vec::UnitVec3;
 pub use vec::Vec3;
+pub use vec2::Aabb2;
+pub use vec2::Vec2;

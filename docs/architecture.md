@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-24 · **Change:** minor (M0.9: sim.render_png and CLI render, MCP image content, crash reports of the panic guard)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (D27, D29; DXF and SVG import; profile, pocket and drill in job/1; drilling, ordering, profile, pocket, unreachable material, entries)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -53,7 +53,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 
 | Layer | Crate | Contents | May depend on |
 |---|---|---|---|
-| L0 | `pathcraft-geom` | `Vec2/Vec3` (f64, mm), `UnitVec3`, `Pose` (point + tool-axis vector), `Iso3` rigid transforms and rotations, polylines with arcs (bulge), polygons with holes, offsetting (wrapper over the chosen offset crate), robust predicates, `libm` wrapper for deterministic trig | external only |
+| L0 | `pathcraft-geom` | `Vec2/Vec3` (f64, mm), `UnitVec3`, `Pose` (point + tool-axis vector), `Iso3` rigid transforms and rotations, polylines with arcs (bulge), polygons with holes, offsetting and regions from loops (PathCraft's own, see below), robust predicates, `libm` wrapper for deterministic trig | external only |
 | L0 | `pathcraft-mesh` | Indexed triangle mesh, STL read/write (binary and ASCII, from bytes), BVH, Z-slicing, upper-envelope height field | geom |
 | L0 | `pathcraft-tool` | Cutter shapes (flat, ball, bull, V-bit, drill, chamfer, engraver), holder stack, tool data types; *data plus profile function* | geom |
 | L0 | `pathcraft-kin` | Kinematic chains: linear and rotary joints, axis directions, pivots, limits. Forward and inverse kinematics, rotary unwrapping (§5.1) | geom |
@@ -61,7 +61,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L1 | `pathcraft-ir` | Machine-neutral toolpath IR (§4) | L0 |
 | L1 | `pathcraft-import` | DXF, SVG, 3MF and STEP (§3) to geom/mesh; tessellation. Takes `&[u8]`, never touches the file system | L0 |
 | L2 | `pathcraft-strategy` | `facing`, `profile`, `pocket`, `drill`, `adaptive`, `dropcutter`, `waterline`, `zlevel`, … each in its own module behind a common `Strategy` trait | L0, L1 |
-| L3 | `pathcraft-linking` | Leads, ramps, helices, retract policy, ordering (TSP), keep-down links | L0–L2 |
+| L3 | `pathcraft-linking` | Leads, ramps, helices, retract policy, ordering (TSP: nearest neighbour on a bucket grid, then 2-opt up to 3000 groups, open path from the tool's position; built M1.8), entries (built M1.11: a ramp descends along the chain's own path and retraces at depth; a helix through the start, tangent to the first move, needs the room the strategy reports and a radius below the tool's; a tool that cannot plunge needs one of them; quarter-arc leads on the waste side of outside and inside profiles, within the room the strategy measures for each chain end), keep-down links | L0–L2 |
 | L4 | `pathcraft-post` | Post processors: IR to joint values (inverse kinematics) to text, driven by dialect data (§6) | L0–L3 |
 | L4 | `pathcraft-gcode` | G-code lexer, parser and modal interpreter producing canonical motions (§7) | **L0 only** |
 | L4½ | `pathcraft-oracle` (in `oracle/`) | Simulator, verifier, analytic checks (§8) | **geom, mesh, tool, kin, gcode only** |
@@ -84,6 +84,15 @@ Notes on how this refines the proposed layers:
 * **The oracle is a side column.** It ranks above `gcode` and below `engine`, with a hard
   allow-list of `{geom, mesh, tool, kin, gcode}`. The engine depends on the oracle so that every
   generated program is verified before it is returned.
+* **Offsets are PathCraft's own** (`geom::offset`, after Liu, Yong, Zheng and Sun, "An offset
+  algorithm for polyline curves", 2007). The audited crates did not fit §10: `cavalier_contours`
+  calls `std` transcendentals throughout and iterates hash maps, `i_overlay` works on integers,
+  turns arcs into chords and calls `std` `log2` and `cos`. Arcs stay arcs (profiles can be cut
+  with G2/G3), and every result is checked against the definition of an offset in property
+  tests. Pieces of the raw offset whose distance to the original falls short by less than
+  1e-6 mm are "uncertain" (the overlap at a very shallow corner falls short by only about
+  d·θ²/8); chains made only of them are dropped, any other chain that fails to close is an
+  error, never a wrong region.
 * **Common-mode risk with `tool`.** The oracle uses only the *data types* from `pathcraft-tool`.
   It re-derives the cutter's lower-envelope profile with its own small function
   (`oracle::profile`), so a bug in `tool::Cutter::profile` cannot hide itself. `xtask layers`
@@ -158,7 +167,11 @@ happens only at the UI and post boundaries, so the engine has one code path.
 files, CLI and MCP, which speaks the same JSON.
 
 * Every file has a versioned `schema` field (`"pathcraft.job/1"`, `"pathcraft.machine/1"`, …).
-  Changing a format bumps the version (an owner decision, AGENTS.md).
+  Changing a format bumps the version (an owner decision, AGENTS.md). Until v1.0, an additive
+  change extends the current version instead (D27): a new enum variant or a new optional field
+  with a default, so every file that was valid stays valid with the same meaning. Changing a
+  meaning or a default, removing or renaming something, or making a field required is a format
+  change.
 * Writing is deterministic: keys in a fixed order (struct order, `BTreeMap`/`IndexMap`, never
   `HashMap`), so saving the same data twice gives the same bytes (§10).
 * Numbers round-trip exactly (`serde_json` feature `float_roundtrip`).
@@ -201,14 +214,15 @@ Job
 
 **Schema 1 in JSON.** The published schemas are `schemas/pathcraft.job-1.json` and
 `schemas/pathcraft.machine-1.json`, generated from the types; a test fails when they drift, and
-regenerating them is a format change. Enums are written externally tagged in snake_case
+regenerating them for anything but an additive change (D27) is a format change. Enums are written externally tagged in snake_case
 (`{"ref": {"id": "…"}}` or `{"inline": {…}}` for the machine, `{"fixed": [0, 0, 1]}` for the
 tool axis, `{"facing": {…}}` for the operation kind), except cutters and machine axes, which
 carry a `kind` field. A tool-library entry is `{ id, tool, presets }` with the physical `Tool`
 of `pathcraft-tool` inside. Part transforms are row-major 3×4 matrices (default identity; the
 linear part must have a positive determinant), WCS orientations row-major 3×3 rotations. A
 reference to a missing tool, part or machine is `unknown_reference`; values a build does not
-implement yet (other part formats, other selections, stock from a mesh) are `unsupported`.
+implement yet (STEP and 3MF parts, face and edge selections, stock from a mesh) are
+`unsupported`.
 v1 rejects with `unsupported_axis_mode`: a tool axis other than `{"fixed": [0, 0, 1]}`,
 rotary workholding, cylinder stock, cylindrical clearance, and a WCS orientation that tilts
 the tool axis.
@@ -224,6 +238,50 @@ diameter and may not exceed the flute length. Levels are spread evenly and the l
 exactly on `bottom`; the outer passes are flush with the stock edges. An overrun shorter than the
 tool radius plunges into material and needs a centre-cutting tool.
 
+**Profile, pocket and drill** (M1, `job/1` extended under D27) read the curves of a 2D drawing
+(DXF or SVG), so their part must be one and `heights.bottom` is required (a drawing has no depth
+of its own); with several parts in the job, `geometry.part` names it. `geometry.select` is
+`all`, `curves` (indices over every curve of the file, closed and open, in the order they start
+in the file) or `regions` (indices over the regions the closed curves nest into, even-odd, in the
+order of their outer curves). Profile: `side` `outside` (default: the regions are what remains,
+so outer curves are cut outside and holes inside), `inside` (the regions are cut out) or `on`
+(the tool centre follows the curves, the only side for open ones); `direction` `climb`
+(default) or `conventional`; optional `tabs` (`count` per closed curve, `width` along it,
+`height` above the bottom). Pocket: `stepover` (fraction, default 0.4), `pattern` `offset`
+(default) or `zigzag` with its `angle`, `direction`. Drill: the centres of the full circles
+among the selected curves, optionally only `diameters` within [min, max]; `cycle` `simple`,
+`dwell { seconds }` or `peck { depth }` (G81/G82/G83 semantics); the R plane `clearance` mm
+above the top (default 2). **Built (M1.7):** the drill strategy writes the cycles as plain
+moves, one chain per peck, each retracting fully to `safe_z` (strict rapid policy) and
+descending at rapid only to 1 mm above the previous peck; a dwell is a `G4`. The IR's `Cycle`
+item stays for dialects that opt in to canned cycles later. Selected curves that are not full
+circles, circles outside `diameters` and holes smaller than the tool are reported. **Built (M1.9): profile.**
+The tool centre runs on the regions offset by the tool radius plus `allowance_xy` (outwards for
+`outside`, inwards for `inside`), or on the curves for `on`; climb keeps the material that
+remains on the right of the travel; closed loops start in the middle of their longest edge, never
+on a corner. A region narrower than the tool is an `unreachable`
+warning with its extent. Levels are even (default step a quarter of the diameter) and depth
+first per loop; linking orders the loops. Tabs add a level at their top; below it each tab span
+is skipped and every stretch between tabs is its own chain, entered beside a tab. Arcs become
+straight edges within 0.002 mm until arc output lands: chords where the remaining material is
+outside the arc, tangent polygons where it is inside (a convex corner of an outside profile),
+so a path never moves towards the material it must leave (`geom::Polyline::linearize_avoiding`).
+Each level enters by plunging until ramps
+land (M1.11), so the tool must cut at its centre. **Built (M1.10): pocket.**
+The tool centre stays in the zone (the regions shrunk by the tool radius plus `allowance_xy`).
+`offset`: rings of the zone shrunk again by k·stepover, cut from the deepest outwards in one chain
+per level, each ring joined to the nearest point of the next ring out (a straight move that
+stays in the zone, because along the shortest path to a level set of the boundary distance
+that distance never drops below the level). `zigzag`: scan lines at `angle`, joined where the
+connector stays inside, then the zone's boundary as the finishing pass. Every link and
+connector is checked against the zone's edges; one that would cross them ends the chain
+instead. Regions are depth first; linking orders them. **Built (M1.12): unreachable material.** A
+round tool of radius r inside a region reaches its opening, (T ⊖ r) ⊕ r, and working around it
+leaves its closing, (T ⊕ r) ⊖ r (T: the region with the allowance applied). Pocket and inside
+profile report every piece of T minus the opening, outside profile every piece of the closing
+minus T, larger than 0.1 mm², as an `unreachable` warning with its area and a point in it; a
+region too narrow for the tool at all is one warning on its own.
+
 Rules:
 
 * Unknown fields are an error (`#[serde(deny_unknown_fields)]`), which follows from golden rule 2.
@@ -234,6 +292,25 @@ Rules:
   user units) is an error, never a guess. STL carries no units at all: an inch file read as mm
   gives a part 25.4× too small that the oracle would verify against faithfully, so the unit must
   be stated, and the bounding box lets the user see a wrong one.
+* **Built (M1.3): DXF.** ASCII DXF only. The model-space `LINE`, `ARC`, `CIRCLE`, `LWPOLYLINE`
+  and 2D `POLYLINE` entities become closed loops and open curves (polylines with arcs, in mm, in
+  file order); loose pieces are chained at their endpoints within 1e-4 mm. `$INSUNITS` must say
+  inches (1) or millimetres (4) and agree with `units_in_file`. Annotations (`TEXT`,
+  `DIMENSION`, `HATCH`, …) and paper space are ignored with a warning; any other entity
+  (`SPLINE`, `ELLIPSE`, `INSERT`, …), a tilted object plane, a fitted or 3D polyline and binary
+  DXF are errors. Z values are ignored with a warning: depths come from the operation. Building
+  regions from the loops (nesting, crossings) belongs to the boolean operations (M1.2).
+* **Built (M1.4): SVG.** The root `width` and `height` must be in mm, cm or in (the unit family
+  agreeing with `units_in_file`) with a `viewBox` of the same scale on both axes; pixel or
+  unit-less sizes and a missing `viewBox` are errors, because exporters disagree on pixels per
+  inch. y is flipped so the part reads as on screen. `path` (all commands), `rect` (rounded
+  corners), `circle`, `ellipse`, `line`, `polyline` and `polygon` under `g`/`a` with `transform`s
+  become the same loops and curves as DXF; circular arcs under a similarity transform stay exact
+  arcs, Béziers, ellipses and skewed arcs become chords within 0.001 mm (with a warning).
+  `text`, `image`, `display: none` and shapes inside `defs` and other undrawn containers are
+  ignored with a warning; `use`, nested `svg` and units on shape attributes are errors. XML is
+  read with `roxmltree` (no DTDs), after a linear scan rejects element nesting deeper than 64,
+  because its parser recurses per level.
 * **STEP import** uses `truck-stepio` pinned to a git revision (its last release is from 2024),
   behind a `step` feature that is native-only in v1; the browser build reads STL and 3MF. truck is
   Apache-2.0 only, which `ATTRIBUTION.md` marks (AGENTS.md rule 5). A wrong mesh is as dangerous as a
@@ -264,7 +341,7 @@ Rules:
   `unsupported_axis_mode` with the JSON pointer. 4-axis support then adds behaviour, not a
   file-format migration.
 * `Operation.kind` is a closed, tagged enum. A new strategy adds a variant and a module, and
-  touches nothing else.
+  touches nothing else; the variant extends `pathcraft.job/1` (D27).
 * Part geometry is referenced by path + sha256. A mismatched hash is a warning when reading and
   an error when running a job, unless `--accept-changed-parts` is given.
 
@@ -473,7 +550,7 @@ Dialect {
   line_numbers: Off | Every(n),  program_delims: Option<'%'>,
   preamble: [Word],   postamble: [Word],             # see below
   tool_change: M6 | M6Probe | PauseM0 | SplitFiles,
-  supports: { g43: bool, g64: Option<f64>, g91_1: bool, unit_words: bool, m7: bool, m8: bool, g53: bool },
+  supports: { g43: bool, g61: bool, g91_1: bool, unit_words: bool, m7: bool, m8: bool, g53: bool },
   rotary: { words: [A | B | C], wrap: Continuous | Shortest | Signed,      # how the controller treats
             feed_mode: InverseTime | DegPerMin | None, tcp: None | G43_4 }, # rotary moves; empty = no rotaries
   # never emitted by any dialect: G28, G28.1, G30, G92, G10, G41/G42, R-format arcs, N numbers
@@ -499,7 +576,8 @@ Dialect {
 * **Mandatory preamble** (golden rule 1). The writer *always* emits, in this order, before any
   motion: units (`G21`/`G20`), plane `G17`, absolute `G90`, arc mode `G91.1` where the dialect
   supports it, feed-per-minute `G94`, cancel comp `G40`, cancel canned `G80`, cancel TLO `G49`
-  where supported, WCS select (`G54`…). A post cannot turn these off. The oracle independently
+  where supported, exact path `G61` where the dialect documents it (D29, [gcode.md](gcode.md) §1),
+  WCS select (`G54`…). A post cannot turn these off. The oracle independently
   checks that units, plane and distance mode are set explicitly before the first motion.
 * **Postamble**: spindle off, coolant off, retract to `safe_z` with `G0` in the WCS on every
   controller (never `G28`, and no `G53` in v1), `M30` (or `M2`). Reason (D26): the oracle can

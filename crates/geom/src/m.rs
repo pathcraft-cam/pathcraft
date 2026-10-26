@@ -16,6 +16,18 @@ pub fn atan2(y: f64, x: f64) -> f64 {
     libm::atan2(y, x)
 }
 
+pub fn tan(x: f64) -> f64 {
+    libm::tan(x)
+}
+
+pub fn atan(x: f64) -> f64 {
+    libm::atan(x)
+}
+
+pub fn acos(x: f64) -> f64 {
+    libm::acos(x)
+}
+
 pub fn deg_to_rad(deg: f64) -> f64 {
     deg * (PI / 180.0)
 }

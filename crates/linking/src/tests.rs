@@ -1,5 +1,7 @@
 use super::*;
 use pathcraft_geom::Aabb3;
+use pathcraft_geom::Vec2;
+use pathcraft_geom::m;
 use pathcraft_ir::AxisMode;
 use pathcraft_ir::Block;
 use pathcraft_ir::OpRef;
@@ -62,6 +64,8 @@ fn program(extra_op: serde_json::Value) -> (Program, Context, Vec<Chain>) {
         safe_z: ctx.safe_z,
         feeds: op.feeds,
         linking: op.linking.clone(),
+        ramp_limit: ctx.tool.ramp_limit(),
+        tool_radius: ctx.tool.effective_diameter() / 2.0,
     };
     let start = Pose::new(Vec3::new(0.0, 0.0, ctx.safe_z), UnitVec3::Z);
     let linked = link(&plan.toolpath, &params, start).unwrap();
@@ -179,6 +183,7 @@ fn unsupported_linking_is_an_error() {
     let tp = Toolpath {
         axis: UnitVec3::Z,
         chains: vec![],
+        reorder: false,
     };
     let mut params = LinkParams {
         op_pointer: "/setups/0/operations/0".into(),
@@ -192,14 +197,32 @@ fn unsupported_linking_is_an_error() {
             lead: None,
         },
         linking: Linking::default(),
+        ramp_limit: 90.0,
+        tool_radius: 3.0,
     };
     let start = Pose::new(Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z);
     assert!(link(&tp, &params, start).is_ok());
-    params.linking.entry = Entry::Ramp { angle: 3.0 };
+    params.linking.lead_in = Some(pathcraft_job::Lead::Line { length: 2.0 });
     let e = link(&tp, &params, start).unwrap_err();
     assert_eq!(
         (e.code, e.pointer.as_str()),
-        ("unsupported", "/setups/0/operations/0/linking/entry")
+        ("unsupported", "/setups/0/operations/0/linking/lead_in")
+    );
+    // A ramp steeper than the tool allows, and a helix wider than the tool, are refused.
+    params.linking = Linking {
+        entry: Entry::Ramp { angle: 20.0 },
+        ..Linking::default()
+    };
+    params.ramp_limit = 10.0;
+    assert_eq!(
+        link(&tp, &params, start).unwrap_err().pointer,
+        "/setups/0/operations/0/linking/entry/ramp/angle"
+    );
+    params.ramp_limit = 90.0;
+    params.linking.entry = Entry::Helix { r: 3.0, angle: 5.0 };
+    assert_eq!(
+        link(&tp, &params, start).unwrap_err().pointer,
+        "/setups/0/operations/0/linking/entry/helix/r"
     );
     params.linking = Linking {
         retract: Retract::KeepDown,
@@ -213,6 +236,7 @@ fn unsupported_linking_is_an_error() {
     let tilted = Toolpath {
         axis: UnitVec3::X,
         chains: vec![],
+        reorder: false,
     };
     assert_eq!(
         link(&tilted, &params, start).unwrap_err().code,
@@ -228,7 +252,13 @@ fn safe_z_must_clear_the_material() {
             points: vec![Vec3::new(0.0, 0.0, -1.0), Vec3::new(10.0, 0.0, -1.0)],
             material_top: 4.5,
             enters_material: false,
+            dwell: None,
+            group: 0,
+            entry_room: 0.0,
+            waste: None,
+            lead_room: [0.0, 0.0],
         }],
+        reorder: false,
     };
     let params = LinkParams {
         op_pointer: "/setups/0/operations/0".into(),
@@ -242,6 +272,8 @@ fn safe_z_must_clear_the_material() {
             lead: None,
         },
         linking: Linking::default(),
+        ramp_limit: 90.0,
+        tool_radius: 3.0,
     };
     let e = link(
         &tp,
@@ -260,7 +292,13 @@ fn a_start_above_or_below_safe_z_moves_along_the_axis_first() {
             points: vec![Vec3::new(10.0, 0.0, -1.0), Vec3::new(20.0, 0.0, -1.0)],
             material_top: 0.0,
             enters_material: false,
+            dwell: None,
+            group: 0,
+            entry_room: 0.0,
+            waste: None,
+            lead_room: [0.0, 0.0],
         }],
+        reorder: false,
     };
     let params = LinkParams {
         op_pointer: "/o".into(),
@@ -274,6 +312,8 @@ fn a_start_above_or_below_safe_z_moves_along_the_axis_first() {
             lead: None,
         },
         linking: Linking::default(),
+        ramp_limit: 90.0,
+        tool_radius: 3.0,
     };
     for z in [50.0, 2.0] {
         let l = link(&tp, &params, Pose::new(Vec3::new(0.0, 0.0, z), UnitVec3::Z)).unwrap();
@@ -284,4 +324,340 @@ fn a_start_above_or_below_safe_z_moves_along_the_axis_first() {
         assert_eq!(first, Vec3::new(0.0, 0.0, 5.0));
         assert_eq!(l.end.p, Vec3::new(20.0, 0.0, 5.0));
     }
+}
+
+/// A drilled hole (one point per chain) links to: up, across, rapid down to 1 mm above the
+/// material, plunge, dwell, straight up.
+#[test]
+fn a_drill_chain_plunges_dwells_and_retracts() {
+    let tp = Toolpath {
+        axis: UnitVec3::Z,
+        chains: vec![Chain {
+            points: vec![Vec3::new(10.0, 10.0, -8.0)],
+            material_top: 1.0,
+            enters_material: true,
+            dwell: Some(0.5),
+            group: 0,
+            entry_room: 0.0,
+            waste: None,
+            lead_room: [0.0, 0.0],
+        }],
+        reorder: false,
+    };
+    let params = LinkParams {
+        op_pointer: "/o".into(),
+        setup_pointer: "/s".into(),
+        safe_z: 5.0,
+        feeds: Feeds {
+            rpm: 1.0,
+            cut: 100.0,
+            plunge: 50.0,
+            ramp: None,
+            lead: None,
+        },
+        linking: Linking::default(),
+        ramp_limit: 90.0,
+        tool_radius: 3.0,
+    };
+    let l = link(
+        &tp,
+        &params,
+        Pose::new(Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z),
+    )
+    .unwrap();
+    let steps: Vec<String> = l
+        .items
+        .iter()
+        .map(|i| match i {
+            Item::Move(m) => format!("{:?} {}", m.kind, m.to.p),
+            Item::Dwell { seconds } => format!("dwell {seconds}"),
+            other => format!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            "Rapid (10, 10, 5)",
+            "Rapid (10, 10, 2)",
+            "Feed { f: 50.0, class: Plunge } (10, 10, -8)",
+            "dwell 0.5",
+            "Rapid (10, 10, 5)",
+        ]
+    );
+}
+
+/// Reorderable groups are visited in a short order, and the chains of a group (the pecks of a
+/// hole) stay together and in order.
+#[test]
+fn groups_are_reordered_and_stay_together() {
+    let hole = |x: f64, g: usize| {
+        [-4.0, -8.0]
+            .into_iter()
+            .enumerate()
+            .map(move |(k, z)| Chain {
+                points: vec![Vec3::new(x, 0.0, z)],
+                material_top: if k == 0 { 1.0 } else { -4.0 },
+                enters_material: true,
+                dwell: None,
+                group: g,
+                entry_room: 0.0,
+                waste: None,
+                lead_room: [0.0, 0.0],
+            })
+    };
+    // Holes at x = 30, 10, 20 in that order; from x = 0 the short way is 10, 20, 30.
+    let chains: Vec<Chain> = hole(30.0, 0)
+        .chain(hole(10.0, 1))
+        .chain(hole(20.0, 2))
+        .collect();
+    let params = LinkParams {
+        op_pointer: "/o".into(),
+        setup_pointer: "/s".into(),
+        safe_z: 5.0,
+        feeds: Feeds {
+            rpm: 1.0,
+            cut: 100.0,
+            plunge: 50.0,
+            ramp: None,
+            lead: None,
+        },
+        linking: Linking::default(),
+        ramp_limit: 90.0,
+        tool_radius: 3.0,
+    };
+    let start = Pose::new(Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z);
+    let bottoms = |reorder: bool| -> Vec<(f64, f64)> {
+        let tp = Toolpath {
+            axis: UnitVec3::Z,
+            chains: chains.clone(),
+            reorder,
+        };
+        link(&tp, &params, start)
+            .unwrap()
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Move(m) if matches!(m.kind, MoveKind::Feed { .. }) => {
+                    Some((m.to.p.x, m.to.p.z))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(
+        bottoms(true),
+        [
+            (10.0, -4.0),
+            (10.0, -8.0),
+            (20.0, -4.0),
+            (20.0, -8.0),
+            (30.0, -4.0),
+            (30.0, -8.0)
+        ]
+    );
+    assert_eq!(
+        bottoms(false),
+        [
+            (30.0, -4.0),
+            (30.0, -8.0),
+            (10.0, -4.0),
+            (10.0, -8.0),
+            (20.0, -4.0),
+            (20.0, -8.0)
+        ]
+    );
+}
+
+fn entry_params(entry: Entry, ramp_limit: f64) -> LinkParams {
+    LinkParams {
+        op_pointer: "/o".into(),
+        setup_pointer: "/s".into(),
+        safe_z: 5.0,
+        feeds: Feeds {
+            rpm: 1.0,
+            cut: 100.0,
+            plunge: 50.0,
+            ramp: Some(80.0),
+            lead: None,
+        },
+        linking: Linking {
+            entry,
+            ..Linking::default()
+        },
+        ramp_limit,
+        tool_radius: 3.0,
+    }
+}
+
+/// A cut along x at depth -3, entering material, with `room` for a helix.
+fn cut(room: f64) -> Toolpath {
+    Toolpath {
+        axis: UnitVec3::Z,
+        chains: vec![Chain {
+            points: vec![Vec3::new(0.0, 0.0, -3.0), Vec3::new(50.0, 0.0, -3.0)],
+            material_top: 0.0,
+            enters_material: true,
+            dwell: None,
+            group: 0,
+            entry_room: room,
+            waste: None,
+            lead_room: [0.0, 0.0],
+        }],
+        reorder: false,
+    }
+}
+
+fn feed_moves(l: &Linked) -> Vec<(FeedClass, Vec3)> {
+    l.items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Move(Move {
+                kind: MoveKind::Feed { class, .. },
+                to,
+                ..
+            }) => Some((*class, to.p)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_tool_that_cannot_plunge_needs_a_ramp_or_helix() {
+    let start = Pose::new(Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z);
+    let e = link(&cut(0.0), &entry_params(Entry::Plunge, 0.0), start).unwrap_err();
+    assert_eq!(
+        (e.code, e.pointer.as_str()),
+        ("invalid_value", "/o/linking/entry")
+    );
+    // Ramping at 3° (its limit) works: the descent from 1 mm above the material to -3 runs
+    // 4 / tan 3° ≈ 76.3 mm, longer than the 50 mm cut, so it turns back once.
+    let l = link(
+        &cut(0.0),
+        &entry_params(Entry::Ramp { angle: 3.0 }, 3.0),
+        start,
+    )
+    .unwrap();
+    let m = feed_moves(&l);
+    let ramps: Vec<&(FeedClass, Vec3)> = m.iter().filter(|(c, _)| *c == FeedClass::Ramp).collect();
+    assert_eq!(ramps.len(), 2);
+    let (s, c) = m::sin_cos_deg(3.0);
+    assert!(
+        (ramps[0].1 - Vec3::new(50.0, 0.0, 1.0 - 50.0 * s / c)).length() < 1e-12,
+        "{}",
+        ramps[0].1
+    );
+    assert_eq!(ramps[1].1.z, -3.0);
+    // Then back to the start at depth, then the cut itself.
+    let rest: Vec<Vec3> = m.iter().skip(2).map(|x| x.1).collect();
+    assert_eq!(rest.first().copied(), Some(Vec3::new(0.0, 0.0, -3.0)));
+    assert_eq!(rest.last().copied(), Some(Vec3::new(50.0, 0.0, -3.0)));
+    // Ramp moves use the ramp feed.
+    assert!(l.items.iter().any(|i| matches!(i, Item::Move(Move { kind: MoveKind::Feed { f, class: FeedClass::Ramp }, .. }) if *f == 80.0)));
+}
+
+#[test]
+fn a_helix_needs_room_at_the_entry() {
+    let start = Pose::new(Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z);
+    let e = link(
+        &cut(2.0),
+        &entry_params(Entry::Helix { r: 1.5, angle: 5.0 }, 90.0),
+        start,
+    )
+    .unwrap_err();
+    assert_eq!(e.pointer, "/o/linking/entry/helix/r");
+    assert!(e.message.contains("needs 3 mm of room"), "{}", e.message);
+    let l = link(
+        &cut(3.0),
+        &entry_params(Entry::Helix { r: 1.5, angle: 5.0 }, 90.0),
+        start,
+    )
+    .unwrap();
+    let m = feed_moves(&l);
+    // Down on the helix (ramp class), one flat circle (cut class), then the cut.
+    assert!(m.iter().take_while(|x| x.0 == FeedClass::Ramp).count() > 4);
+    assert!(
+        m.iter()
+            .all(|x| (x.1 - Vec3::new(0.0, 1.5, x.1.z)).xy().length() <= 1.5 + 1e-9 || x.1.x > 0.0)
+    );
+    assert_eq!(m.last().unwrap().1, Vec3::new(50.0, 0.0, -3.0));
+}
+
+/// A clockwise square at depth with the waste on the left (an outside climb profile).
+fn square_chain(room: f64) -> Toolpath {
+    Toolpath {
+        axis: UnitVec3::Z,
+        chains: vec![Chain {
+            points: vec![
+                Vec3::new(0.0, 0.0, -2.0),
+                Vec3::new(0.0, 10.0, -2.0),
+                Vec3::new(10.0, 10.0, -2.0),
+                Vec3::new(10.0, 0.0, -2.0),
+                Vec3::new(0.0, 0.0, -2.0),
+            ],
+            material_top: 0.0,
+            enters_material: true,
+            dwell: None,
+            group: 0,
+            entry_room: 0.0,
+            waste: Some(pathcraft_geom::Side::Left),
+            lead_room: [room, room],
+        }],
+        reorder: false,
+    }
+}
+
+#[test]
+fn arc_leads_run_on_the_waste_side_tangent_to_the_cut() {
+    let start = Pose::new(Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z);
+    let mut params = entry_params(Entry::Plunge, 90.0);
+    params.linking.lead_in = Some(pathcraft_job::Lead::Arc { r: 2.0 });
+    params.linking.lead_out = Some(pathcraft_job::Lead::Arc { r: 2.0 });
+    let l = link(&square_chain(3.0), &params, start).unwrap();
+    let m = feed_moves(&l);
+    let ins: Vec<Vec3> = m
+        .iter()
+        .filter(|x| x.0 == FeedClass::LeadIn)
+        .map(|x| x.1)
+        .collect();
+    let outs: Vec<Vec3> = m
+        .iter()
+        .filter(|x| x.0 == FeedClass::LeadOut)
+        .map(|x| x.1)
+        .collect();
+    assert!(!ins.is_empty() && !outs.is_empty());
+    // The first move goes up +y; the waste is on its left (-x). The lead-in arc's centre is at
+    // (-2, 0); it starts a quarter turn back, at (-2, -2), and ends on the cut's start.
+    let plunge = m.iter().find(|x| x.0 == FeedClass::Plunge).unwrap().1;
+    assert!(
+        (plunge - Vec3::new(-2.0, -2.0, -2.0)).length() < 1e-9,
+        "{plunge}"
+    );
+    assert_eq!(*ins.last().unwrap(), Vec3::new(0.0, 0.0, -2.0));
+    // Each arc lies on its circle (chords at most 0.002 mm inside it), on the waste side.
+    for (pts, centre) in [(&ins, Vec2::new(-2.0, 0.0)), (&outs, Vec2::new(0.0, -2.0))] {
+        for q in pts.iter() {
+            assert!(q.x <= 1e-9, "{q}");
+            let d = (q.xy() - centre).length();
+            assert!((2.0 - 0.002 - 1e-9..=2.0 + 1e-9).contains(&d), "{q}");
+        }
+    }
+    // The lead-out leaves the last move (-x, ending at the start) the same way: centre (0, -2).
+    assert!((outs.last().unwrap().xy() - Vec2::new(-2.0, -2.0)).length() < 1e-9);
+    // No room, no waste side, a line lead: errors.
+    let e = link(&square_chain(1.0), &params, start).unwrap_err();
+    assert_eq!(e.pointer, "/o/linking/lead_in/arc/r");
+    assert!(e.message.contains("room for 1.000 mm"), "{}", e.message);
+    let mut no_side = square_chain(3.0);
+    no_side.chains[0].waste = None;
+    assert!(
+        link(&no_side, &params, start)
+            .unwrap_err()
+            .message
+            .contains("no waste side")
+    );
+    params.linking.lead_out = Some(pathcraft_job::Lead::Line { length: 2.0 });
+    assert_eq!(
+        link(&square_chain(3.0), &params, start).unwrap_err().code,
+        "unsupported"
+    );
 }

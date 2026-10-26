@@ -1,6 +1,6 @@
 # G-code output and input rules
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (GRBL 1.1 preamble words [V]; D25, D26)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (D29: G61 exact path in the preamble where documented)
 
 The detailed rules for the G-code PathCraft writes and reads. The post-processor design is in
 [architecture §6](architecture.md#6-post-processor-design-pathcraft-post-l4) and the parser
@@ -25,6 +25,12 @@ keys are defined in §8.
 - **Modes.** G17, G20/G21, G90, G94, G54..G59. G91 is never used for toolpaths.
   GRBL 1.1 lists G40, G43.1 and G49, G80, G91.1 and G93/G94 among its modal groups [V] GR-CMD,
   so its preamble carries every mandatory word: `G21`, `G17 G90 G91.1 G94`, `G40 G80 G49`, `G54`.
+  - **Exact path (D29).** On dialects that document G61 as exact-path mode (LinuxCNC, Mach3/4)
+    the preamble sets `G61`. Reason: their default blending (G64) lets the cut path deviate
+    from the programmed path by an amount set in the controller's configuration, which the
+    oracle cannot see; with G61 the programmed path the oracle checks is the cut path. Corners
+    are slower. GRBL, grblHAL and Smoothieware get neither word (GRBL rejects G64; its junction
+    deviation changes speed, not the path).
 - **Spindle and coolant.** M3 S…, M5, M7/M8, M9. Never M7 and M8 on the same line (grblHAL [V] GH-REF). M4 only on request.
 - **Program.** M0 (optional pause), and M30 at the end (also M2).
 - **Tool changes.** Default: split files, one file per tool with the full preamble (architecture §5).
@@ -36,7 +42,7 @@ keys are defined in §8.
   - G41/G42 (CAM computes the compensated path; tool wear is handled by the measured diameter,
     architecture §3).
   - Canned cycles: drilling is expanded into G0/G1 moves.
-  - G64/G61, G43, R-format arcs.
+  - G64, G61 outside the preamble rule above, G43, R-format arcs.
   - Expressions, parameters, O-words, `%`.
   - Block delete `/`, N numbers, checksums.
 - **Formatting.**
@@ -75,7 +81,7 @@ is a documented divergence between controllers; a post that ignores one can cras
 
    Retract with `G0 Z<safe_z>` in the WCS instead (D26).
 3. **G28.1 semantics diverge.** It is "store position" in LinuxCNC and GRBL [V] LC-G, GR-CMD, and "home axes" in Mach3 and UCCNC [V] M3-MAN, UC-MAN. **Never emit it.**
-4. **G61 and G64 diverge.** In Marlin, G61 is "restore position" [V]. In Centroid, G64 toggles smoothing [V]. GRBL rejects G64 (not supported, error 20) [V] GR-CMD, GR-IF. **Emit G64 only for LinuxCNC and Mach3/4.**
+4. **G61 and G64 diverge.** In Marlin, G61 is "restore position" [V]. In Centroid, G64 toggles smoothing [V]. GRBL rejects G64 (not supported, error 20) [V] GR-CMD, GR-IF. **Never emit G64; emit G61 only where documented as exact path (LinuxCNC, Mach3/4; §1, D29).**
 5. **Arc IJK mode.** Mach3 and Mach4 may be configured absolute [V]. GRBL, grblHAL and FluidNC support only G91.1 [V]. Centroid, UCCNC and MASSO have no G90.1/G91.1 words [V, absence], so emitting G91.1 there may error [U]. **Emit G91.1 only where it is listed.**
 6. **Canned cycles.**
    - GRBL 1.1 rejects them with error 20 [V] GR-WIKI, GR-IF.

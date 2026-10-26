@@ -1,6 +1,7 @@
 //! The published JSON Schemas in `schemas/` match the types. Regenerate them after an intended
-//! format change with `PATHCRAFT_BLESS=1 cargo test -p pathcraft-job --test schema`; changing a
-//! format is an owner decision (AGENTS.md, "Owner questions").
+//! change with `PATHCRAFT_BLESS=1 cargo test -p pathcraft-job --test schema`. Additive changes
+//! extend the current version before v1.0; any other change is a format change and an owner
+//! decision (D27; AGENTS.md, "Owner questions").
 
 use std::path::PathBuf;
 
@@ -15,7 +16,7 @@ fn check(file: &str, generated: String) {
     let committed = std::fs::read_to_string(&path).unwrap_or_default();
     assert!(
         committed == generated,
-        "{} is out of date; regenerate it with PATHCRAFT_BLESS=1 (format change: owner decision)",
+        "{} is out of date; regenerate it with PATHCRAFT_BLESS=1 (only additive changes are free: D27)",
         path.display()
     );
 }

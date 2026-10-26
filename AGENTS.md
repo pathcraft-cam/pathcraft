@@ -166,7 +166,7 @@ config: questions outside the repo, decisions in the docs.
 
 - **Ask the owner** (never decide yourself): anything in `oracle/`, `docs/oracle.md` or the
   tolerances; moving the project to the next stage (docs/roadmap.md, "Stages"); licenses
-  outside the allowlist; patents; changes to a file format or schema version; the golden rules
+  outside the allowlist; patents; changes to a file format or schema version (additive changes before v1.0 excepted, D27); the golden rules
   and other safety rules; spending money; pushing to `main`; destructive git operations
   (force-push, history rewrites, deleting branches you did not create); anything these rules do
   not cover.

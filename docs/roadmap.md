@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (done "Open" items removed: M0 exit-criterion tests, M0 fuzz tests)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (D30 opened: verification part of 2D jobs)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -97,8 +97,31 @@ Scope: profile (inside/outside, climb/conventional, tabs), offset pocketing with
 clearing, drilling (G81/G82/G83 + expansion where unsupported), ramp/helix/plunge entry, lead-in
 and lead-out arcs, ordering (nearest-neighbour + 2-opt), DXF and SVG import, arcs in output,
 LinuxCNC and Smoothieware posts, corner-rest warnings (unreachable regions), corpus grows to 15 parts.
-Oracle (owner approval, lands before the generators it judges): arcs and helices in the simulator,
-fixtures (`KeepOut`), the achievable surface and coverage against it.
+Oracle (written by the owner, D28; lands before the generators it judges): arcs and helices in
+the simulator, fixtures (`KeepOut`), the achievable surface and coverage against it, and G61
+accepted where documented (D29). What a 2D job is verified against (a part derived from the
+drawing, a supplied STL, or both) is **(proposed, open: D30)**; it blocks M1.6 and the 2D corpus
+parts, not the strategies. Agents write the generators. Until the oracle lands, they emit
+lines only (arcs linearised), the LinuxCNC post waits for it, and the coverage criteria against
+the achievable surface cannot be measured yet.
+
+| ID | Work package | h |
+|---|---|---|
+| M1.1 | geom 2D: `Vec2`, polylines with arcs (bulge), closed regions with holes, orientation, containment, deterministic arc linearisation within a tolerance | 10 |
+| M1.2 | geom offsets of regions with holes (arcs kept), regions from loops (crossing check, even-odd nesting); own implementation after the dependency audit (architecture §2) | 12 |
+| M1.3 | import: DXF (ASCII; `LINE`, `ARC`, `CIRCLE`, `LWPOLYLINE`, `POLYLINE`; `$INSUNITS` or an error), chaining into closed regions and open curves, bounding-box diagnostic | 12 |
+| M1.4 | import: SVG (`path`, basic shapes, `transform`, `viewBox` and physical units or an error), same output as DXF | 10 |
+| M1.5 | job: `profile`, `pocket` and `drill` operation kinds, 2D part sources and geometry selection (extends `job/1`, D27) | 6 |
+| M1.6 | engine, CLI and MCP: DXF/SVG `part.import`, 2D parts in `job.run` against the part the oracle verifies **(proposed, open: D30)** | 4 |
+| M1.7 | drilling strategy: hole detection from circles, simple, dwell and peck cycles as plain moves (canned-cycle output, the IR's `Cycle`, stays opt-in for later) | 8 |
+| M1.8 | linking: ordering (nearest-neighbour, then 2-opt) for holes and regions | 6 |
+| M1.9 | profile strategy: inside/outside, climb/conventional, step-downs, tabs | 14 |
+| M1.10 | pocket strategy: offset pocketing with islands, zigzag clearing | 16 |
+| M1.11 | entries and leads: plunge, ramp, helix; lead-in and lead-out arcs on the waste side within the room the strategy measures (line leads: open) | 10 |
+| M1.12 | unreachable regions: corner-rest and narrow-slot warnings with locations | 6 |
+| M1.13 | posts: arc output (GRBL, LinuxCNC), LinuxCNC (after M1.15 accepts G61), Smoothieware (after the hardware check, architecture §6) | 8 |
+| M1.14 | corpus to 15 parts, goldens, injected-fault tests (2D parts wait for D30) | 8 |
+| M1.15 | oracle, **owner** (D28): arcs and helices in the simulator, `KeepOut` fixtures, achievable surface and coverage against it, G61 accepted where documented (D29) | 16 |
 
 Exit criteria:
 - [ ] Corpus (15 parts) × applicable ops: 0 gouge, rapid, limit or envelope errors.
@@ -242,11 +265,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Verify the citations marked "Not verified" in `local/research/` before an
   algorithm relies on them, and the controller facts in the dialect open items (FluidNC, GRBL M6,
   multi-axis support).
-- Path blending: LinuxCNC and Mach blend corners by their configuration (G64), so the cut path
-  can deviate from the programmed path the oracle checks. Decide whether the preamble sets
-  exact-path mode (G61) where documented, or whether a stated blend tolerance enters the check
-  tolerances. Until then the oracle treats G61/G64 as a `block` finding ([oracle.md](oracle.md) §2).
-  Settle before the LinuxCNC post (M1).
 - Patent freedom-to-operate review before adaptive Stage B (owner commissions it; spending).
 - Owner review of [oracle.md](oracle.md), including the multi-axis changes.
 - Oracle (M0.7) points for the owner, where oracle.md leaves the implementation a choice:

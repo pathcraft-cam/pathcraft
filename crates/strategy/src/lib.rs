@@ -15,7 +15,12 @@
 )]
 
 mod context;
+pub mod drill;
 pub mod facing;
+pub mod planar;
+pub mod pocket;
+pub mod profile;
+pub mod rest;
 
 pub use context::Context;
 use pathcraft_geom::UnitVec3;
@@ -29,6 +34,12 @@ pub mod code {
     pub use pathcraft_job::code::*;
     /// The operation leaves nothing to cut.
     pub const NOTHING_TO_CUT: &str = "nothing_to_cut";
+    /// Selected curves a drill operation leaves out (not circles, outside the diameters).
+    pub const NOT_DRILLED: &str = "not_drilled";
+    /// A drawn hole is smaller than the tool that drills it.
+    pub const HOLE_SMALLER_THAN_TOOL: &str = "hole_smaller_than_tool";
+    /// Geometry the tool cannot reach (narrower than the tool), reported with its location.
+    pub const UNREACHABLE: &str = "unreachable";
 }
 
 /// Cutting chains along a fixed tool axis.
@@ -36,6 +47,9 @@ pub mod code {
 pub struct Toolpath {
     pub axis: UnitVec3,
     pub chains: Vec<Chain>,
+    /// Whether linking may change the order of the groups (to shorten the rapids); the chains
+    /// of one group always stay together and in order.
+    pub reorder: bool,
 }
 
 /// One continuous cut: the tool enters at `points[0]` and feeds through every point.
@@ -48,6 +62,19 @@ pub struct Chain {
     /// Whether the entry lowers the tool into material (it then needs a centre-cutting tool or
     /// a ramp).
     pub enters_material: bool,
+    /// Seconds to wait at the last point before leaving it (a drill dwell). Default: none.
+    pub dwell: Option<f64>,
+    /// Consecutive chains with the same group belong together (the pecks of one hole).
+    pub group: usize,
+    /// How far (mm) the tool centre may move from the entry point, at the chain's depth, without
+    /// leaving the area it is allowed in; 0 when unknown. A helix entry needs it.
+    pub entry_room: f64,
+    /// The side of the travel where the waste is (where a lead may go); `None` when there is
+    /// no such side (on a curve, inside a pocket).
+    pub waste: Option<pathcraft_geom::Side>,
+    /// The largest radius (mm) of a lead arc on the waste side, tangent to the first and to the
+    /// last move, that keeps the tool off the part.
+    pub lead_room: [f64; 2],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,6 +133,9 @@ pub trait Strategy {
 pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
     match kind {
         OpKind::Facing(f) => f.plan(ctx),
+        OpKind::Profile(p) => p.plan(ctx),
+        OpKind::Pocket(p) => p.plan(ctx),
+        OpKind::Drill(d) => d.plan(ctx),
     }
 }
 

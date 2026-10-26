@@ -376,6 +376,9 @@ fn facing_end_to_end() {
         part_top: Some(-1.0),
         heights: Heights::default(),
         safe_z: 5.0,
+        planar: None,
+        select: Default::default(),
+        wants_leads: false,
     };
     let f = Facing {
         stepover: 0.6,
@@ -397,6 +400,8 @@ fn facing_end_to_end() {
         safe_z: 5.0,
         feeds,
         linking: Linking::default(),
+        ramp_limit: 90.0,
+        tool_radius: 3.0,
     };
     let linked = pathcraft_linking::link(&plan.toolpath, &params, at(0.0, 0.0, 5.0)).unwrap();
     let mut items = head(1);

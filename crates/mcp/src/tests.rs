@@ -414,10 +414,12 @@ fn a_caught_panic_writes_a_local_crash_report() {
         e.message
     );
     // Other tests of this process may panic into the same directory; find this one's report.
+    // Reports are written atomically (a temporary file, then a rename), so a listing can name
+    // another test's temporary file that is gone a moment later: skip what cannot be read.
     let reports = || -> Vec<String> {
         std::fs::read_dir(&dir)
             .unwrap()
-            .map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap())
+            .filter_map(|f| std::fs::read_to_string(f.ok()?.path()).ok())
             .collect()
     };
     let text = reports()
@@ -437,7 +439,9 @@ fn a_caught_panic_writes_a_local_crash_report() {
             .iter()
             .all(|t| !t.contains("command: command.list"))
     );
-    std::fs::remove_dir_all(&dir).unwrap();
+    // Best effort: another test of this process may be writing its report here right now
+    // (the panic hook is process-wide), which makes removal fail with "directory not empty".
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 struct Picture;

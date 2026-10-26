@@ -31,7 +31,7 @@ impl Units {
         }
     }
 
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Units::Millimetres => "mm",
             Units::Inches => "inch",

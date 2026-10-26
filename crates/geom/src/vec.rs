@@ -40,6 +40,11 @@ impl Vec3 {
         self.dot(self).sqrt()
     }
 
+    /// The x and y components (the plane of 2D geometry).
+    pub fn xy(self) -> crate::Vec2 {
+        crate::Vec2::new(self.x, self.y)
+    }
+
     pub fn min(self, o: Vec3) -> Vec3 {
         Vec3::new(self.x.min(o.x), self.y.min(o.y), self.z.min(o.z))
     }

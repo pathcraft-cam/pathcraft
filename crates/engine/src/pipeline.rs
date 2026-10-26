@@ -176,6 +176,8 @@ pub(crate) fn generate(
             safe_z: c.safe_z,
             feeds: op.feeds,
             linking: op.linking.clone(),
+            ramp_limit: c.tool.ramp_limit(),
+            tool_radius: c.tool.effective_diameter() / 2.0,
         };
         let linked = pathcraft_linking::link(&plan.toolpath, &params, at).map_err(fail)?;
         let mut items = Vec::new();

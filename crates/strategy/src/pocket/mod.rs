@@ -1,0 +1,504 @@
+//! Pocket: clear the inside of 2D regions, islands left standing, down to the bottom.
+//!
+//! Source: offset (contour-parallel) pocketing and direction-parallel (zigzag) pocketing as
+//! surveyed in M. Held, "On the Computational Geometry of Pocket Machining", LNCS 500, Springer
+//! 1991, ch. 1–2. The tool centre stays in the region shrunk by the tool radius plus
+//! `allowance_xy` (the "zone", via `geom::Region::offset`). Offset rings are the zone shrunk
+//! again by k·stepover; a ring is linked to the next ring out by a straight move to its nearest
+//! point, which stays in the zone because the distance to the boundary never drops below the
+//! next ring's along the shortest path to it. Zigzag cuts scan lines across the zone and
+//! finishes with the zone's boundary.
+//!
+//! Arcs become straight edges that never leave the zone (`linearize_avoiding`), until arc
+//! output lands (M1.13). Every link and connector is checked against the zone's edges; one
+//! that would cross them ends the chain instead. Each chain records how far its start is from
+//! the zone's edges, the room a helix entry may use (linking, M1.11).
+
+#[cfg(test)]
+mod tests;
+
+use crate::Chain;
+use crate::Context;
+use crate::Diagnostic;
+use crate::Plan;
+use crate::Severity;
+use crate::Strategy;
+use crate::StrategyError;
+use crate::Toolpath;
+use crate::code;
+use crate::facing::DEFAULT_STEP_DOWN;
+use crate::fixed_axis;
+use crate::planar;
+use crate::profile::LINEARIZE_TOL;
+use crate::rest;
+use pathcraft_geom::OffsetLimits;
+use pathcraft_geom::Polyline;
+use pathcraft_geom::Region;
+use pathcraft_geom::Side;
+use pathcraft_geom::Vec2;
+use pathcraft_geom::Vec3;
+use pathcraft_geom::m;
+use pathcraft_job::CutDirection;
+use pathcraft_job::Pocket;
+use pathcraft_job::PocketPattern;
+
+/// Caps on input-sized work (AGENTS.md rule 3).
+pub const MAX_LEVELS: usize = 10_000;
+pub const MAX_RINGS: usize = 100_000;
+pub const MAX_LINES: usize = 100_000;
+pub const MAX_POINTS: usize = 5_000_000;
+
+const EPS: f64 = 1e-9;
+
+/// A closed path of the tool centre, first point repeated at the end.
+#[derive(Debug, Clone)]
+struct Ring {
+    depth: usize,
+    points: Vec<Vec2>,
+}
+
+fn closed_points(p: &Polyline, reverse: bool, budget: &mut usize) -> Result<Vec<Vec2>, String> {
+    let pl = if reverse { p.reversed() } else { p.clone() };
+    // The zone is on the left of its boundaries; its walls and islands on the right.
+    let avoid = if reverse { Side::Left } else { Side::Right };
+    let mut pts = pl
+        .linearize_avoiding(LINEARIZE_TOL, *budget, Some(avoid))
+        .map_err(|e| e.to_string())?;
+    if let Some(&f) = pts.first() {
+        pts.push(f);
+    }
+    *budget = budget.saturating_sub(pts.len());
+    Ok(pts)
+}
+
+/// Whether segments `ab` and `cd` cross at a point that is not an end of `ab`.
+fn crosses(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> bool {
+    let r = b - a;
+    let s = d - c;
+    let den = r.cross(s);
+    if den.abs() <= EPS * r.length() * s.length() {
+        return false; // parallel: never a crossing for these short links
+    }
+    let t = (c - a).cross(s) / den;
+    let u = (c - a).cross(r) / den;
+    t > 1e-7 && t < 1.0 - 1e-7 && (-1e-12..=1.0 + 1e-12).contains(&u)
+}
+
+/// The zone's edges, for crossing checks.
+struct Edges(Vec<(Vec2, Vec2)>);
+
+impl Edges {
+    fn blocks(&self, a: Vec2, b: Vec2) -> bool {
+        self.0.iter().any(|&(c, d)| crosses(a, b, c, d))
+    }
+}
+
+fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
+    let d = b - a;
+    let dd = d.dot(d);
+    let t = if dd > 0.0 {
+        ((p - a).dot(d) / dd).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (p - (a + d * t)).length()
+}
+
+/// Nearest point to `p` on the closed path `pts`: (distance, segment index, point).
+fn nearest(pts: &[Vec2], p: Vec2) -> Option<(f64, usize, Vec2)> {
+    let mut best: Option<(f64, usize, Vec2)> = None;
+    for (i, w) in pts.windows(2).enumerate() {
+        let (Some(&a), Some(&b)) = (w.first(), w.get(1)) else {
+            continue;
+        };
+        let d = b - a;
+        let dd = d.dot(d);
+        let t = if dd > 0.0 {
+            ((p - a).dot(d) / dd).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let q = a + d * t;
+        let dist = (q - p).length();
+        if best.is_none_or(|(bd, _, _)| dist < bd) {
+            best = Some((dist, i, q));
+        }
+    }
+    best
+}
+
+/// The closed path `pts` started at point `q` on segment `i`, ending at `q` again.
+fn rotate(pts: &[Vec2], i: usize, q: Vec2) -> Vec<Vec2> {
+    let n = pts.len().saturating_sub(1); // without the repeated first point
+    let mut out = Vec::with_capacity(n + 2);
+    out.push(q);
+    for k in 1..=n {
+        if let Some(&p) = pts.get((i + k) % n)
+            && (p - q).length() > EPS
+        {
+            out.push(p);
+        }
+    }
+    if out.last().is_none_or(|l| (*l - q).length() > EPS) {
+        out.push(q);
+    }
+    out
+}
+
+impl Strategy for Pocket {
+    fn plan(&self, ctx: &Context) -> Result<Plan, StrategyError> {
+        let op = ctx.op_pointer.as_str();
+        let axis = fixed_axis(&ctx.tool_axis, op)?;
+        let err = |code, field: &str, msg: String| {
+            Err(StrategyError::new(code, format!("{op}{field}"), msg))
+        };
+        let h = ctx.heights;
+        let top = h.top.unwrap_or(ctx.stock.max.z);
+        let Some(bottom) = h.bottom else {
+            return err(
+                code::INVALID_VALUE,
+                "/heights/bottom",
+                "required: a 2D drawing has no depth of its own".to_owned(),
+            );
+        };
+        let bottom = bottom + h.allowance_z.unwrap_or(0.0);
+        if bottom >= top - EPS {
+            return err(
+                code::INVALID_VALUE,
+                "/heights/bottom",
+                format!("{bottom} (with allowance_z) is not below the top {top}"),
+            );
+        }
+        let d = ctx.tool.effective_diameter();
+        if top - bottom > ctx.tool.flute_length {
+            return err(
+                code::INVALID_VALUE,
+                "/heights/bottom",
+                format!(
+                    "the pocket is {} mm deep, more than the flute length {} mm",
+                    top - bottom,
+                    ctx.tool.flute_length
+                ),
+            );
+        }
+        let step = h.step_down.unwrap_or(DEFAULT_STEP_DOWN * d);
+        let n = ((top - bottom) / step - EPS).ceil().max(1.0);
+        if !(n.is_finite() && n <= MAX_LEVELS as f64) {
+            return err(
+                code::TOO_LARGE,
+                "/heights/step_down",
+                format!("more than {MAX_LEVELS} levels"),
+            );
+        }
+        let n = n as usize;
+        let levels: Vec<f64> = (1..=n)
+            .map(|k| {
+                if k == n {
+                    bottom
+                } else {
+                    top - (top - bottom) * (k as f64 / n as f64)
+                }
+            })
+            .collect();
+        let over = self.stepover * d;
+        let base = d / 2.0 + h.allowance_xy.unwrap_or(0.0);
+        // Climb keeps the walls on the right: zone boundaries in their own direction (zone
+        // on the left); conventional reverses them.
+        let reverse = self.direction == CutDirection::Conventional;
+
+        let regions = planar::selected_regions(ctx, &ctx.select)?;
+        let mut diagnostics = Vec::new();
+        let mut chains = Vec::new();
+        let mut budget = MAX_POINTS;
+        let geo = |e: String| StrategyError::new(code::INVALID_VALUE, format!("{op}/geometry"), e);
+        let big = |e: String| StrategyError::new(code::TOO_LARGE, format!("{op}/geometry"), e);
+        for (ri, region) in regions.iter().enumerate() {
+            let zone = region
+                .offset(-base, OffsetLimits::default())
+                .map_err(|e| geo(format!("region {ri}: {e}")))?;
+            if zone.is_empty() {
+                let b = region.bbox();
+                diagnostics.push(Diagnostic {
+                    severity: Severity::Warning,
+                    code: code::UNREACHABLE,
+                    pointer: format!("{op}/geometry"),
+                    message: format!(
+                        "region {ri} ({} to {}) is narrower than the tool ({d} mm) plus allowance; it is not cut",
+                        b.min, b.max
+                    ),
+                });
+                continue;
+            }
+            // What the round tool cannot reach: the region (less the allowance) minus the zone
+            // grown back by the radius.
+            let allowance = h.allowance_xy.unwrap_or(0.0);
+            let target = if allowance > 0.0 {
+                region
+                    .offset(-allowance, OffsetLimits::default())
+                    .map_err(|e| geo(format!("region {ri}: {e}")))?
+            } else {
+                vec![region.clone()]
+            };
+            let reached =
+                rest::opening(&target, d / 2.0).map_err(|e| geo(format!("region {ri}: {e}")))?;
+            diagnostics.extend(rest::report(
+                &rest::pieces(&target, &reached, d / 2.0),
+                &format!("{op}/geometry"),
+                &format!("of region {ri} the tool cannot reach, left uncut"),
+            ));
+            let mut rings: Vec<Ring> = Vec::new();
+            let mut edges = Vec::new();
+            for z in &zone {
+                for b in std::iter::once(z.outer()).chain(z.holes()) {
+                    let pts = closed_points(b, reverse, &mut budget).map_err(big)?;
+                    edges.extend(
+                        pts.windows(2)
+                            .filter_map(|w| Some((*w.first()?, *w.get(1)?))),
+                    );
+                    rings.push(Ring {
+                        depth: 0,
+                        points: pts,
+                    });
+                }
+            }
+            let edges = Edges(edges);
+            let paths = match self.pattern {
+                PocketPattern::Offset => {
+                    let mut k = 1;
+                    loop {
+                        if rings.len() > MAX_RINGS {
+                            return Err(big(format!("more than {MAX_RINGS} rings")));
+                        }
+                        let inner = region
+                            .offset(-(base + over * k as f64), OffsetLimits::default())
+                            .map_err(|e| geo(format!("region {ri}: {e}")))?;
+                        if inner.is_empty() {
+                            break;
+                        }
+                        for z in &inner {
+                            for b in std::iter::once(z.outer()).chain(z.holes()) {
+                                let points = closed_points(b, reverse, &mut budget).map_err(big)?;
+                                rings.push(Ring { depth: k, points });
+                            }
+                        }
+                        k += 1;
+                    }
+                    offset_paths(&rings, &edges)
+                }
+                PocketPattern::Zigzag => {
+                    let mut paths =
+                        zigzag_paths(&zone, &edges, over, self.angle, &mut budget).map_err(big)?;
+                    // The finishing pass along the zone's boundary.
+                    paths.extend(rings.iter().map(|r| r.points.clone()));
+                    paths
+                }
+            };
+            // Room for a helix at each path's start: its distance to the zone's edges.
+            let rooms: Vec<f64> = paths
+                .iter()
+                .map(|p| {
+                    p.first().map_or(0.0, |&s| {
+                        edges
+                            .0
+                            .iter()
+                            .map(|&(a, b)| seg_dist(s, a, b))
+                            .fold(f64::INFINITY, f64::min)
+                    })
+                })
+                .collect();
+            let mut prev = ctx.stock.max.z.max(top);
+            for &z in &levels {
+                for (p, &room) in paths.iter().zip(&rooms) {
+                    chains.push(Chain {
+                        points: p.iter().map(|q| Vec3::new(q.x, q.y, z)).collect(),
+                        material_top: prev,
+                        enters_material: true,
+                        dwell: None,
+                        group: ri,
+                        entry_room: if room.is_finite() { room } else { 0.0 },
+                        waste: None,
+                        lead_room: [0.0, 0.0],
+                    });
+                }
+                prev = z;
+            }
+        }
+        if chains.is_empty() {
+            return err(
+                code::NOTHING_TO_CUT,
+                "/geometry",
+                "no region of the selection is wide enough for the tool".to_owned(),
+            );
+        }
+        Ok(Plan {
+            toolpath: Toolpath {
+                axis,
+                chains,
+                reorder: true,
+            },
+            diagnostics,
+        })
+    }
+}
+
+/// Offset rings into chains: from each deepest uncut ring outwards, every ring linked to the
+/// nearest point of the next ring out, until that ring is cut already or the link would cross
+/// the zone's edges.
+fn offset_paths(rings: &[Ring], edges: &Edges) -> Vec<Vec<Vec2>> {
+    let mut order: Vec<usize> = (0..rings.len()).collect();
+    // Deepest first; equal depths in the order they were made.
+    order.sort_by(|&a, &b| {
+        let da = rings.get(a).map_or(0, |r| r.depth);
+        let db = rings.get(b).map_or(0, |r| r.depth);
+        db.cmp(&da).then(a.cmp(&b))
+    });
+    let mut done = vec![false; rings.len()];
+    let mut out = Vec::new();
+    for &start in &order {
+        if done.get(start).copied().unwrap_or(true) {
+            continue;
+        }
+        let Some(first) = rings.get(start) else {
+            continue;
+        };
+        if let Some(f) = done.get_mut(start) {
+            *f = true;
+        }
+        let mut path = first.points.clone();
+        let mut depth = first.depth;
+        while depth > 0 {
+            let Some(&p) = path.last() else { break };
+            // The nearest point among the rings one step out.
+            let target = rings
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.depth == depth - 1)
+                .filter_map(|(j, r)| nearest(&r.points, p).map(|n| (j, n)))
+                .min_by(|a, b| a.1.0.total_cmp(&b.1.0).then(a.0.cmp(&b.0)));
+            let Some((j, (_, seg, q))) = target else {
+                break;
+            };
+            if done.get(j).copied().unwrap_or(true) || edges.blocks(p, q) {
+                break;
+            }
+            let Some(next) = rings.get(j) else { break };
+            if let Some(f) = done.get_mut(j) {
+                *f = true;
+            }
+            path.extend(rotate(&next.points, seg, q));
+            depth = next.depth;
+        }
+        out.push(path);
+    }
+    out
+}
+
+/// Scan lines at `angle` degrees, `step` apart, across the zone, joined into zigzags where the
+/// connector between two lines stays inside the zone.
+fn zigzag_paths(
+    zone: &[Region],
+    edges: &Edges,
+    step: f64,
+    angle: f64,
+    budget: &mut usize,
+) -> Result<Vec<Vec<Vec2>>, String> {
+    let (sin, cos) = m::sin_cos_deg(angle);
+    let u = Vec2::new(cos, sin); // along the lines
+    let w = Vec2::new(-sin, cos); // across them
+    let (mut t0, mut t1) = (f64::INFINITY, f64::NEG_INFINITY);
+    for &(a, _) in &edges.0 {
+        t0 = t0.min(a.dot(w));
+        t1 = t1.max(a.dot(w));
+    }
+    if t1.is_nan() || t1 <= t0 {
+        return Ok(vec![]);
+    }
+    let count = ((t1 - t0) / step).ceil().max(1.0);
+    if count.is_nan() || count > MAX_LINES as f64 {
+        return Err(format!("more than {MAX_LINES} scan lines"));
+    }
+    let count = count as usize;
+    // Intervals of every line, in order along u.
+    let mut lines: Vec<Vec<(Vec2, Vec2)>> = Vec::with_capacity(count);
+    for k in 0..count {
+        let t = t0 + (t1 - t0) * (k as f64 + 0.5) / count as f64;
+        let mut xs: Vec<f64> = Vec::new();
+        for &(a, b) in &edges.0 {
+            let (ta, tb) = (a.dot(w), b.dot(w));
+            if (ta > t) != (tb > t) {
+                let f = (t - ta) / (tb - ta);
+                xs.push((a + (b - a) * f).dot(u));
+            }
+        }
+        xs.sort_by(f64::total_cmp);
+        let at = |s: f64| u * s + w * t;
+        let ivs: Vec<(Vec2, Vec2)> = xs
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .filter(|[s0, s1]| s1 - s0 > EPS)
+            .map(|[s0, s1]| (at(*s0), at(*s1)))
+            // Only intervals that are really inside (the even-odd rule on one ring set).
+            .filter(|(a, b)| zone.iter().any(|z| z.contains((*a + *b) * 0.5)))
+            .collect();
+        lines.push(ivs);
+    }
+    let mut used: Vec<Vec<bool>> = lines.iter().map(|l| vec![false; l.len()]).collect();
+    let mut out = Vec::new();
+    for k in 0..lines.len() {
+        for i in 0..lines.get(k).map_or(0, Vec::len) {
+            if used.get(k).and_then(|u| u.get(i)).copied().unwrap_or(true) {
+                continue;
+            }
+            // A new zigzag from this interval: alternate direction line by line.
+            let mut path: Vec<Vec2> = Vec::new();
+            let (mut line, mut idx, mut forward) = (k, i, true);
+            loop {
+                if let Some(f) = used.get_mut(line).and_then(|u| u.get_mut(idx)) {
+                    *f = true;
+                }
+                let Some(&(a, b)) = lines.get(line).and_then(|l| l.get(idx)) else {
+                    break;
+                };
+                let (s, e) = if forward { (a, b) } else { (b, a) };
+                path.push(s);
+                path.push(e);
+                // The nearest unused interval start on the next line, joined if the
+                // connector stays inside.
+                let next = lines.get(line + 1).and_then(|l| {
+                    l.iter()
+                        .enumerate()
+                        .filter(|(j, _)| {
+                            !used
+                                .get(line + 1)
+                                .and_then(|u| u.get(*j))
+                                .copied()
+                                .unwrap_or(true)
+                        })
+                        .map(|(j, &(a2, b2))| {
+                            let s2 = if forward { b2 } else { a2 };
+                            (j, (s2 - e).length(), s2)
+                        })
+                        .min_by(|x, y| x.1.total_cmp(&y.1).then(x.0.cmp(&y.0)))
+                });
+                match next {
+                    Some((j, _, s2))
+                        if !edges.blocks(e, s2)
+                            && zone.iter().any(|z| z.contains((e + s2) * 0.5)) =>
+                    {
+                        line += 1;
+                        idx = j;
+                        forward = !forward;
+                    }
+                    _ => break,
+                }
+            }
+            *budget = budget.saturating_sub(path.len());
+            if *budget == 0 {
+                return Err(format!("more than {MAX_POINTS} points"));
+            }
+            out.push(path);
+        }
+    }
+    Ok(out)
+}
