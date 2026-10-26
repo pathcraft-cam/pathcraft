@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (D27, D29; DXF and SVG import; profile, pocket and drill in job/1; drilling, ordering, profile, pocket, unreachable material, entries)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (D30: what 2D jobs are verified against)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -237,6 +237,17 @@ the part top or the stock bottom is an error), `step_down` is a quarter of the e
 diameter and may not exceed the flute length. Levels are spread evenly and the last lands
 exactly on `bottom`; the outer passes are flush with the stock edges. An overrun shorter than the
 tool radius plunges into material and needs a centre-cutting tool.
+
+**What a 2D job is verified against** (D30). The oracle judges every program against a closed
+part mesh (oracle.md §1), and a drawing is not a solid. A setup's `verify_part` names a 3D part
+(STL) of the finished shape, and when given it is what the oracle sees: modelled independently
+of the strategies, it catches their mistakes, including a misread `side`. Without it the engine
+derives the part from the drawing and the operations: the stock minus what each operation
+removes down to its bottom (pocket and profile `inside`: their regions; profile `outside`:
+everything outside them; profile `on`: a band of the tool diameter along the curves; drill: the
+drawn circles; facing: everything above its bottom). That mesh comes from code separate from
+the strategies, but shares their reading of `side`, which is why a supplied part takes
+precedence. The report says which kind of part a pass was judged against.
 
 **Profile, pocket and drill** (M1, `job/1` extended under D27) read the curves of a 2D drawing
 (DXF or SVG), so their part must be one and `heights.bottom` is required (a drawing has no depth
