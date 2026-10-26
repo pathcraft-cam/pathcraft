@@ -250,6 +250,18 @@ impl Job {
             );
         }
 
+        if let Some(id) = &s.verify_part {
+            let at = ptr(at, "verify_part");
+            match self.part(id) {
+                None => e.push(code::UNKNOWN_REFERENCE, at, format!("no part `{id}`")),
+                Some(p) if p.source.format != PartFormat::Stl => e.push(
+                    code::UNSUPPORTED,
+                    at,
+                    format!("part `{id}` is not a 3D part; verify_part names an STL of the finished shape"),
+                ),
+                Some(_) => {}
+            }
+        }
         match &s.workholding {
             Workholding::Table => {}
             Workholding::Rotary { .. } => e.push(

@@ -7,6 +7,8 @@ use crate::Location;
 use crate::Severity;
 use crate::code;
 use crate::sha256;
+use pathcraft_geom::Aabb3;
+use pathcraft_geom::Polyline;
 use pathcraft_geom::Vec3;
 use pathcraft_job::DataError;
 use pathcraft_job::Job;
@@ -132,7 +134,7 @@ pub(crate) fn load_part(
     index: usize,
     part: &Part,
     strict: bool,
-) -> Result<(Mesh, Vec<Diagnostic>), CommandError> {
+) -> Result<(PartGeom, Vec<Diagnostic>), CommandError> {
     let path = sibling(loaded.path.as_deref(), &part.source.path);
     let at = format!("/parts/{index}/source");
     let bytes = ctx.read(&path)?;
@@ -155,25 +157,203 @@ pub(crate) fn load_part(
         ));
     }
     match part.source.format {
-        PartFormat::Stl => {}
-        PartFormat::Dxf | PartFormat::Svg => {
-            return Err(CommandError::new(
-                code::UNSUPPORTED,
-                format!("{path}: 2D drawings are not read by this command yet (roadmap M1.6)"),
-            )
-            .at(loaded.locate(&format!("{at}/format"))));
+        PartFormat::Stl => {
+            let (mesh, d) = import_stl(&path, &bytes, part.units_in_file)?;
+            diags.extend(d);
+            Ok((PartGeom::Solid(transform(&mesh, &part.transform)?), diags))
         }
-        PartFormat::Step | PartFormat::ThreeMf => {
-            return Err(CommandError::new(
-                code::UNSUPPORTED,
-                format!("{path}: STEP and 3MF are not imported yet (roadmap M3)"),
-            )
-            .at(loaded.locate(&format!("{at}/format"))));
+        PartFormat::Dxf | PartFormat::Svg => {
+            let (curves, d) =
+                import_drawing(&path, &bytes, part.source.format, part.units_in_file)?;
+            diags.extend(d);
+            let (curves, z) = transform_drawing(curves, &part.transform).map_err(|m| {
+                CommandError::new(code::UNSUPPORTED, format!("{path}: {m}"))
+                    .at(loaded.locate(&format!("/parts/{index}/transform")))
+            })?;
+            Ok((PartGeom::Drawing { curves, z }, diags))
+        }
+        PartFormat::Step | PartFormat::ThreeMf => Err(CommandError::new(
+            code::UNSUPPORTED,
+            format!("{path}: STEP and 3MF are not imported yet (roadmap M3)"),
+        )
+        .at(loaded.locate(&format!("{at}/format")))),
+    }
+}
+
+/// A part as imported, in the job frame: a solid, or the curves of a 2D drawing lying in the
+/// plane at height `z` (2D operations take their depths from the job, not from the drawing).
+#[derive(Debug, Clone, PartialEq)]
+pub enum PartGeom {
+    Solid(Mesh),
+    Drawing { curves: Vec<Polyline>, z: f64 },
+}
+
+impl PartGeom {
+    /// The bounding box; a drawing's is flat, at its plane.
+    pub fn bbox(&self) -> Aabb3 {
+        match self {
+            PartGeom::Solid(m) => m.bbox(),
+            PartGeom::Drawing { curves, z } => {
+                let b = curves
+                    .iter()
+                    .map(Polyline::bbox)
+                    .reduce(pathcraft_geom::Aabb2::union);
+                match b {
+                    Some(b) => Aabb3 {
+                        min: Vec3::new(b.min.x, b.min.y, *z),
+                        max: Vec3::new(b.max.x, b.max.y, *z),
+                    },
+                    None => Aabb3 {
+                        min: Vec3::new(0.0, 0.0, *z),
+                        max: Vec3::new(0.0, 0.0, *z),
+                    },
+                }
+            }
         }
     }
-    let (mesh, d) = import_stl(&path, &bytes, part.units_in_file)?;
-    diags.extend(d);
-    Ok((transform(&mesh, &part.transform)?, diags))
+}
+
+/// Reads a DXF or SVG drawing: every curve in the order it starts in the file (the job's curve
+/// indices), plus the bounding-box diagnostic and import warnings.
+pub(crate) fn import_drawing(
+    path: &str,
+    bytes: &[u8],
+    format: PartFormat,
+    units: pathcraft_job::Units,
+) -> Result<(Vec<Polyline>, Vec<Diagnostic>), CommandError> {
+    let at_line = |line: Option<usize>| Location::File {
+        path: path.to_owned(),
+        pointer: None,
+        line,
+        column: None,
+    };
+    let units = match units {
+        pathcraft_job::Units::Mm => stl::Units::Millimetres,
+        pathcraft_job::Units::Inch => stl::Units::Inches,
+    };
+    let (drawing, summary, warnings) = match format {
+        PartFormat::Dxf => {
+            let (d, r) =
+                pathcraft_import::dxf::read(bytes, units, pathcraft_import::dxf::Limits::default())
+                    .map_err(|e| {
+                        let line = match &e {
+                            pathcraft_import::dxf::DxfError::Syntax { line, .. }
+                            | pathcraft_import::dxf::DxfError::BadNumber { line, .. }
+                            | pathcraft_import::dxf::DxfError::UnitsUnsupported { line, .. }
+                            | pathcraft_import::dxf::DxfError::UnitsMismatch { line, .. }
+                            | pathcraft_import::dxf::DxfError::Unsupported { line, .. }
+                            | pathcraft_import::dxf::DxfError::OutOfRange { line }
+                            | pathcraft_import::dxf::DxfError::Geometry { line, .. } => Some(*line),
+                            _ => None,
+                        };
+                        CommandError::new(code::IMPORT_FAILED, format!("{path}: {e}"))
+                            .at(at_line(line))
+                    })?;
+            (d, r.to_string(), r.warnings)
+        }
+        _ => {
+            let (d, r) =
+                pathcraft_import::svg::read(bytes, units, pathcraft_import::svg::Limits::default())
+                    .map_err(|e| {
+                        let line = match &e {
+                            pathcraft_import::svg::SvgError::Xml { line, .. }
+                            | pathcraft_import::svg::SvgError::Syntax { line, .. }
+                            | pathcraft_import::svg::SvgError::Unsupported { line, .. }
+                            | pathcraft_import::svg::SvgError::OutOfRange { line }
+                            | pathcraft_import::svg::SvgError::Geometry { line, .. }
+                            | pathcraft_import::svg::SvgError::TooDeep { line, .. } => Some(*line),
+                            _ => None,
+                        };
+                        CommandError::new(code::IMPORT_FAILED, format!("{path}: {e}"))
+                            .at(at_line(line))
+                    })?;
+            (d, r.to_string(), r.warnings)
+        }
+    };
+    let mut all: Vec<(usize, bool, Polyline)> = drawing
+        .loops
+        .into_iter()
+        .map(|c| (c.line, false, c.polyline))
+        .chain(
+            drawing
+                .curves
+                .into_iter()
+                .map(|c| (c.line, true, c.polyline)),
+        )
+        .collect();
+    // File order; at one line, closed before open (a stable, documented tie-break).
+    all.sort_by_key(|c| (c.0, c.1));
+    let curves: Vec<Polyline> = all.into_iter().map(|c| c.2).collect();
+    let bbox = curves
+        .iter()
+        .map(Polyline::bbox)
+        .reduce(pathcraft_geom::Aabb2::union);
+    let size = bbox.map(|b| b.size()).unwrap_or_default();
+    let mut diags = vec![Diagnostic::new(
+        Severity::Info,
+        code::BOUNDING_BOX,
+        match bbox {
+            Some(b) => format!(
+                "{path}: {summary}; {} curves, bounding box {} to {} mm, size {} x {} mm",
+                curves.len(),
+                b.min,
+                b.max,
+                size.x,
+                size.y
+            ),
+            None => format!("{path}: {summary}; no curves"),
+        },
+        Some(at_line(None)),
+    )];
+    for w in &warnings {
+        diags.push(Diagnostic::new(
+            Severity::Warning,
+            code::IMPORT_WARNING,
+            format!("{path}: {w}"),
+            Some(at_line(w.line)),
+        ));
+    }
+    Ok((curves, diags))
+}
+
+/// Places a drawing in the job frame. Only a rotation about Z, a uniform scale and a
+/// translation keep its arcs circular and its plane level; anything else is an error.
+pub(crate) fn transform_drawing(
+    curves: Vec<Polyline>,
+    t: &[[f64; 4]; 3],
+) -> Result<(Vec<Polyline>, f64), String> {
+    let [r0, r1, r2] = t;
+    let (a, b, c, d) = (r0[0], r0[1], r1[0], r1[1]);
+    let flat = r0[2] == 0.0 && r1[2] == 0.0 && r2[0] == 0.0 && r2[1] == 0.0;
+    let s1 = (a * a + c * c).sqrt();
+    let s2 = (b * b + d * d).sqrt();
+    let similar = (s1 - s2).abs() <= 1e-9 * s1.max(s2) && (a * b + c * d).abs() <= 1e-9 * s1 * s2;
+    if !flat || !similar || a * d - b * c <= 0.0 {
+        return Err(
+            "a 2D drawing's transform must turn it about Z, scale it uniformly and move it; it cannot tilt, stretch or mirror it"
+                .to_owned(),
+        );
+    }
+    let z = r2[3];
+    if *t == pathcraft_job::IDENTITY {
+        return Ok((curves, z));
+    }
+    let map = |p: pathcraft_geom::Vec2| {
+        pathcraft_geom::Vec2::new(a * p.x + b * p.y + r0[3], c * p.x + d * p.y + r1[3])
+    };
+    let out = curves
+        .into_iter()
+        .map(|pl| {
+            let vs = pl
+                .vertices()
+                .iter()
+                .map(|v| pathcraft_geom::Vertex::arc(map(v.p), v.bulge))
+                .collect();
+            Polyline::new(vs, pl.is_closed())
+                .map_err(|e| format!("the transformed drawing is invalid: {e}"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((out, z))
 }
 
 /// Reads STL bytes; the report becomes the bounding-box diagnostic plus import warnings.

@@ -77,6 +77,15 @@ fn validate_import_and_generate() {
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["value"]["bbox"]["size"], json!([100.0, 60.0, 20.0]));
     assert_eq!(v["diagnostics"][0]["code"], json!("bounding_box"));
+    std::fs::write(
+        d.join("plate.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="10mm" viewBox="0 0 40 10"><rect width="40" height="10"/></svg>"#,
+    )
+    .unwrap();
+    let (code, v) = run(&d, &["import", "plate.svg"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["value"]["curves"], json!(1));
+    assert_eq!(v["value"]["bbox"]["size"], json!([40.0, 10.0, 0.0]));
     let (code, v) = run(&d, &["generate", "job.json"]);
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["value"]["operations"][0]["chains"], json!(1));

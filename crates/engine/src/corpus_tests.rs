@@ -14,6 +14,7 @@
 
 use super::*;
 use pathcraft_geom::Vec3;
+use pathcraft_mesh::Mesh;
 use pathcraft_oracle::ProgramFile;
 use pathcraft_oracle::Report;
 use pathcraft_oracle::code as oc;

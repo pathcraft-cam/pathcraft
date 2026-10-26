@@ -19,11 +19,11 @@
 mod base64;
 pub mod commands;
 mod load;
+pub use load::PartGeom;
 mod pipeline;
 pub mod sha256;
 
 use pathcraft_job::Machine;
-use pathcraft_mesh::Mesh;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
@@ -168,7 +168,7 @@ pub trait Host {
 #[derive(Debug, Default)]
 pub struct Session {
     /// Imported parts by path, in mm (file units converted).
-    pub parts: BTreeMap<String, Mesh>,
+    pub parts: BTreeMap<String, PartGeom>,
     /// The last generated toolpath program, by job path or `<inline>`.
     pub programs: BTreeMap<String, pathcraft_ir::Program>,
 }

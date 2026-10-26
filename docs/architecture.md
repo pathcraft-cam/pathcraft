@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (D30: what 2D jobs are verified against)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (M1.6: 2D parts in the engine, drawing transforms)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -219,7 +219,9 @@ regenerating them for anything but an additive change (D27) is a format change. 
 tool axis, `{"facing": {…}}` for the operation kind), except cutters and machine axes, which
 carry a `kind` field. A tool-library entry is `{ id, tool, presets }` with the physical `Tool`
 of `pathcraft-tool` inside. Part transforms are row-major 3×4 matrices (default identity; the
-linear part must have a positive determinant), WCS orientations row-major 3×3 rotations. A
+linear part must have a positive determinant; a drawing's may only turn it about Z, scale it
+uniformly and move it, so its arcs stay circular and its plane level, anything else is
+`unsupported`), WCS orientations row-major 3×3 rotations. A
 reference to a missing tool, part or machine is `unknown_reference`; values a build does not
 implement yet (STEP and 3MF parts, face and edge selections, stock from a mesh) are
 `unsupported`.
@@ -247,7 +249,9 @@ removes down to its bottom (pocket and profile `inside`: their regions; profile 
 everything outside them; profile `on`: a band of the tool diameter along the curves; drill: the
 drawn circles; facing: everything above its bottom). That mesh comes from code separate from
 the strategies, but shares their reading of `side`, which is why a supplied part takes
-precedence. The report says which kind of part a pass was judged against.
+precedence. The report says which kind of part a pass was judged against. Until the derived
+part lands (M1.16), a setup cut only from drawings needs `verify_part`; without it `job.run`
+stops with `unsupported` at `/setups/n/verify_part` and writes nothing.
 
 **Profile, pocket and drill** (M1, `job/1` extended under D27) read the curves of a 2D drawing
 (DXF or SVG), so their part must be one and `heights.bottom` is required (a drawing has no depth
@@ -765,7 +769,8 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   **`job.run`** (generate + post + verify), **`gcode.verify`**, **`sim.render_png`**, **`part.import`**,
   **`toolpath.generate`**, `job.new`, `job.open`, `job.save`, `op.add`, `op.update`, `op.remove`,
   `tool.add`, `setup.set_stock`, `post.export`, `machine.list`, `post.list`. Built so far:
-  `command.list`, `command.describe`, `job.validate`, `part.import`, `toolpath.generate` (parts
+  `command.list`, `command.describe`, `job.validate`, `part.import` (STL, DXF, SVG; the format
+  from the extension), `toolpath.generate` (parts
   imported with their sha256 checked, strategy, linking, `ir::validate`), `job.run`,
   `gcode.verify` and `sim.render_png`.
 * **The pipeline** (`job.run`): generate, post for the machine's controller dialect, then the

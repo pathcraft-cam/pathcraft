@@ -415,6 +415,32 @@ fn planar_operations_are_validated() {
     assert!(errors(|v| v["parts"][0]["source"]["format"] = json!("dxf")).is_empty());
 }
 
+/// D30: `verify_part` names an STL part of the job.
+#[test]
+fn verify_part_names_a_3d_part() {
+    let k = json!({ "profile": {} });
+    let stl = json!({
+        "id": "finished",
+        "source": { "path": "finished.stl", "sha256": "0".repeat(64), "format": "stl" }
+    });
+    assert!(
+        planar_errors(k.clone(), |v| {
+            v["parts"].as_array_mut().unwrap().push(stl.clone());
+            v["setups"][0]["operations"][0]["geometry"] = json!({ "part": "plate" });
+            v["setups"][0]["verify_part"] = json!("finished");
+        })
+        .is_empty()
+    );
+    assert_eq!(
+        planar_errors(k.clone(), |v| v["setups"][0]["verify_part"] = json!("nope")),
+        one("unknown_reference", "/setups/0/verify_part")
+    );
+    assert_eq!(
+        planar_errors(k, |v| v["setups"][0]["verify_part"] = json!("plate")),
+        one("unsupported", "/setups/0/verify_part")
+    );
+}
+
 #[test]
 fn errors_are_reported_together() {
     let e = errors(|v| {

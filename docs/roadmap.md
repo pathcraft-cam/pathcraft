@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (D30: verification part of 2D jobs; M1.16)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (M1.6 landed)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 

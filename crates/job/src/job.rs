@@ -166,6 +166,11 @@ pub struct Setup {
     /// Default: `plane` with derived heights.
     #[serde(default)]
     pub clearance: Clearance,
+    /// A 3D part (`parts[].id`, STL) of the finished shape that the oracle verifies this
+    /// setup's programs against (D30). Default: the operations' part, or for 2D drawings a part
+    /// derived from the drawing and the operations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verify_part: Option<String>,
     pub operations: Vec<Operation>,
 }
 

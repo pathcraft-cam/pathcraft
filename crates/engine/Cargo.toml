@@ -11,6 +11,7 @@ layer = 5
 
 [dependencies]
 pathcraft-geom = { path = "../geom" }
+pathcraft-import = { path = "../import" }
 pathcraft-ir = { path = "../ir" }
 pathcraft-job = { path = "../job" }
 pathcraft-linking = { path = "../linking" }
