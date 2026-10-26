@@ -29,6 +29,7 @@ use crate::code;
 use crate::facing::DEFAULT_STEP_DOWN;
 use crate::fixed_axis;
 use crate::planar;
+use crate::rest;
 use pathcraft_geom::OffsetLimits;
 use pathcraft_geom::Polyline;
 use pathcraft_geom::Side;
@@ -277,6 +278,37 @@ impl Strategy for Profile {
                             ),
                         });
                     }
+                    // Corners the round tool cannot follow: inside, the region's convex corners
+                    // keep material; outside, its inside corners do.
+                    let a = h.allowance_xy.unwrap_or(0.0);
+                    let geo = |e: pathcraft_geom::GeomError| {
+                        StrategyError::new(
+                            code::INVALID_VALUE,
+                            format!("{op}/geometry"),
+                            format!("region {ri}: {e}"),
+                        )
+                    };
+                    let target = if a > 0.0 {
+                        r.offset(if outside { a } else { -a }, OffsetLimits::default())
+                            .map_err(geo)?
+                    } else {
+                        vec![r.clone()]
+                    };
+                    let rad = d / 2.0;
+                    let left = if grown.is_empty() {
+                        vec![] // already reported as too narrow
+                    } else if outside {
+                        rest::pieces(&rest::closing(&target, rad).map_err(geo)?, &target, rad)
+                    } else {
+                        rest::pieces(&target, &rest::opening(&target, rad).map_err(geo)?, rad)
+                    };
+                    diagnostics.extend(rest::report(
+                        &left,
+                        &format!("{op}/geometry"),
+                        &format!(
+                            "of material at region {ri} the tool cannot reach, left on the part"
+                        ),
+                    ));
                     // Boundaries have the region on their left. Climb keeps the remaining
                     // material on the right: for `outside` that is the region (reverse), for
                     // `inside` it is the surrounding material (keep).

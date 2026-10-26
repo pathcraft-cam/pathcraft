@@ -20,6 +20,7 @@ pub mod facing;
 pub mod planar;
 pub mod pocket;
 pub mod profile;
+pub mod rest;
 
 pub use context::Context;
 use pathcraft_geom::UnitVec3;

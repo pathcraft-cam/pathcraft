@@ -286,8 +286,25 @@ fn rings_link_outwards_in_one_chain_per_level() {
 fn narrow_regions_are_reported() {
     let c = ctx(vec![rect(0.0, 0.0, 30.0, 4.0), rect(40.0, 0.0, 80.0, 30.0)]);
     let p = plan(&pocket(PocketPattern::Offset, 0.4), &c).unwrap();
-    assert_eq!(p.diagnostics.len(), 1);
-    assert_eq!(p.diagnostics[0].code, code::UNREACHABLE);
+    // The slot, then the four corners of the wide pocket, each about r²(1 − π/4) = 1.93 mm².
+    assert_eq!(p.diagnostics.len(), 5);
+    assert!(p.diagnostics.iter().all(|d| d.code == code::UNREACHABLE));
+    assert!(p.diagnostics[0].message.contains("region 0"));
+    for d in &p.diagnostics[1..] {
+        assert!(
+            d.message.contains("of region 1 the tool cannot reach"),
+            "{}",
+            d.message
+        );
+        let a: f64 = d
+            .message
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!((a - 1.93).abs() < 0.1, "{a}");
+    }
     assert!(p.toolpath.chains.iter().all(|c| c.group == 1));
     let c = ctx(vec![rect(0.0, 0.0, 30.0, 4.0)]);
     assert_eq!(

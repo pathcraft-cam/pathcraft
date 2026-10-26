@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (D27, D29; DXF and SVG import; profile, pocket and drill in job/1; drilling, ordering, profile, pocket)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (D27, D29; DXF and SVG import; profile, pocket and drill in job/1; drilling, ordering, profile, pocket, unreachable material)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -274,7 +274,12 @@ stays in the zone, because along the shortest path to a level set of the boundar
 that distance never drops below the level). `zigzag`: scan lines at `angle`, joined where the
 connector stays inside, then the zone's boundary as the finishing pass. Every link and
 connector is checked against the zone's edges; one that would cross them ends the chain
-instead. Regions are depth first; linking orders them.
+instead. Regions are depth first; linking orders them. **Built (M1.12): unreachable material.** A
+round tool of radius r inside a region reaches its opening, (T ⊖ r) ⊕ r, and working around it
+leaves its closing, (T ⊕ r) ⊖ r (T: the region with the allowance applied). Pocket and inside
+profile report every piece of T minus the opening, outside profile every piece of the closing
+minus T, larger than 0.1 mm², as an `unreachable` warning with its area and a point in it; a
+region too narrow for the tool at all is one warning on its own.
 
 Rules:
 

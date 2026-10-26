@@ -30,6 +30,7 @@ use crate::facing::DEFAULT_STEP_DOWN;
 use crate::fixed_axis;
 use crate::planar;
 use crate::profile::LINEARIZE_TOL;
+use crate::rest;
 use pathcraft_geom::OffsetLimits;
 use pathcraft_geom::Polyline;
 use pathcraft_geom::Region;
@@ -224,6 +225,23 @@ impl Strategy for Pocket {
                 });
                 continue;
             }
+            // What the round tool cannot reach: the region (less the allowance) minus the zone
+            // grown back by the radius.
+            let allowance = h.allowance_xy.unwrap_or(0.0);
+            let target = if allowance > 0.0 {
+                region
+                    .offset(-allowance, OffsetLimits::default())
+                    .map_err(|e| geo(format!("region {ri}: {e}")))?
+            } else {
+                vec![region.clone()]
+            };
+            let reached =
+                rest::opening(&target, d / 2.0).map_err(|e| geo(format!("region {ri}: {e}")))?;
+            diagnostics.extend(rest::report(
+                &rest::pieces(&target, &reached, d / 2.0),
+                &format!("{op}/geometry"),
+                &format!("of region {ri} the tool cannot reach, left uncut"),
+            ));
             let mut rings: Vec<Ring> = Vec::new();
             let mut edges = Vec::new();
             for z in &zone {

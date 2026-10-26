@@ -189,7 +189,13 @@ fn inside_cuts_within_the_region_and_reports_what_does_not_fit() {
     let mut c = ctx(vec![rect(0.0, 0.0, 30.0, 4.0), rect(50.0, 0.0, 80.0, 20.0)]);
     c.stock.max.x = 90.0;
     let p = plan(&profile(ProfileSide::Inside, CutDirection::Climb), &c).unwrap();
-    assert_eq!(p.diagnostics.len(), 1);
+    // The slot, then the four corners of the other cut-out, which keep material.
+    assert_eq!(p.diagnostics.len(), 5);
+    assert!(
+        p.diagnostics[1..]
+            .iter()
+            .all(|d| d.message.contains("left on the part"))
+    );
     assert_eq!(
         (p.diagnostics[0].severity, p.diagnostics[0].code),
         (Severity::Warning, code::UNREACHABLE)
@@ -315,4 +321,37 @@ fn errors_name_the_field() {
     let c = ctx(vec![rect(0.0, 0.0, 10.0, 10.0), rect(5.0, 5.0, 15.0, 15.0)]);
     let e = plan(&k, &c).unwrap_err();
     assert!(e.message.contains("curves 0 and 1 cross"), "{}", e.message);
+}
+
+/// Cutting around an L-shaped part leaves material in its one inside corner, reported there.
+#[test]
+fn inside_corners_of_an_outside_profile_are_reported() {
+    let l = Polyline::new(
+        [
+            (0.0, 0.0),
+            (40.0, 0.0),
+            (40.0, 10.0),
+            (10.0, 10.0),
+            (10.0, 20.0),
+            (0.0, 20.0),
+        ]
+        .iter()
+        .map(|&(x, y)| Vertex::line(v(x, y)))
+        .collect(),
+        true,
+    )
+    .unwrap();
+    let p = plan(
+        &profile(ProfileSide::Outside, CutDirection::Climb),
+        &ctx(vec![l]),
+    )
+    .unwrap();
+    assert_eq!(p.diagnostics.len(), 1, "{:?}", p.diagnostics);
+    assert!(
+        p.diagnostics[0]
+            .message
+            .contains("left on the part near (10."),
+        "{}",
+        p.diagnostics[0].message
+    );
 }
