@@ -304,7 +304,8 @@ fn errors_name_the_field() {
     let at = |c: &Context| plan(&k, c).unwrap_err().pointer;
     let mut c = plate();
     c.tool.center_cutting = false;
-    assert_eq!(at(&c), format!("{op}/tool"));
+    // A tool that cannot plunge is fine here; linking needs a ramp or helix for it.
+    assert!(plan(&k, &c).is_ok());
     let mut c = plate();
     c.heights.bottom = Some(-25.0);
     assert_eq!(at(&c), format!("{op}/heights/bottom"));

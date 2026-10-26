@@ -15,6 +15,7 @@
     clippy::unimplemented
 )]
 
+mod entry;
 pub mod order;
 
 use pathcraft_geom::Pose;
@@ -48,6 +49,10 @@ pub struct LinkParams {
     pub safe_z: f64,
     pub feeds: Feeds,
     pub linking: Linking,
+    /// The tool's steepest ramp into material, degrees (90: it can plunge).
+    pub ramp_limit: f64,
+    /// The tool's effective radius (mm).
+    pub tool_radius: f64,
 }
 
 /// The linked moves and the pose they end at (on `safe_z`).
@@ -76,10 +81,38 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
             format!("{what} is not implemented yet (roadmap M1)"),
         ))
     };
+    let entry_at = |field: &str| format!("{op}/linking/entry{field}");
     match p.linking.entry {
         Entry::Plunge => {}
-        Entry::Ramp { .. } => return unsupported("entry", "ramp entry"),
-        Entry::Helix { .. } => return unsupported("entry", "helix entry"),
+        Entry::Ramp { angle } | Entry::Helix { angle, .. } if angle > p.ramp_limit => {
+            let which = if matches!(p.linking.entry, Entry::Ramp { .. }) {
+                "ramp"
+            } else {
+                "helix"
+            };
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                entry_at(&format!("/{which}/angle")),
+                format!(
+                    "{angle}° is steeper than this tool can ramp ({}°)",
+                    p.ramp_limit
+                ),
+            ));
+        }
+        Entry::Ramp { .. } => {}
+        Entry::Helix { r, .. } => {
+            // A helix no wider than the tool leaves no core standing in its middle.
+            if r >= p.tool_radius {
+                return Err(StrategyError::new(
+                    code::INVALID_VALUE,
+                    entry_at("/helix/r"),
+                    format!(
+                        "a helix of radius {r} mm would leave a core; it must be below the tool radius {}",
+                        p.tool_radius
+                    ),
+                ));
+            }
+        }
     }
     if p.linking.lead_in.is_some() {
         return unsupported("lead_in", "a lead-in");
@@ -118,6 +151,10 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
         f: p.feeds.cut,
         class: FeedClass::Cut,
     };
+    let ramp = MoveKind::Feed {
+        f: p.feeds.ramp.unwrap_or(p.feeds.plunge),
+        class: FeedClass::Ramp,
+    };
 
     let mut items = Vec::new();
     let mut at = from.p;
@@ -151,7 +188,55 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
             items.push(rapid(at));
         }
         if start.z < at.z {
-            items.push(mv(plunge, start));
+            let pts = &chain.points;
+            match p.linking.entry {
+                // A single point (a drilled hole) is always a plunge.
+                _ if pts.len() < 2 || !chain.enters_material => {
+                    if chain.enters_material && p.ramp_limit < 90.0 {
+                        return Err(StrategyError::new(
+                            code::INVALID_VALUE,
+                            entry_at(""),
+                            "this tool cannot plunge into material (it does not cut at its centre)",
+                        ));
+                    }
+                    items.push(mv(plunge, start));
+                }
+                Entry::Plunge => {
+                    if p.ramp_limit < 90.0 {
+                        return Err(StrategyError::new(
+                            code::INVALID_VALUE,
+                            entry_at(""),
+                            "this tool cannot plunge into material (it does not cut at its centre); use a ramp or helix entry",
+                        ));
+                    }
+                    items.push(mv(plunge, start));
+                }
+                Entry::Ramp { angle } => {
+                    let (down, back) = entry::ramp(pts, at.z, angle).map_err(|m| {
+                        StrategyError::new(code::INVALID_VALUE, entry_at("/ramp/angle"), m)
+                    })?;
+                    items.extend(down.into_iter().map(|q| mv(ramp, q)));
+                    items.extend(back.into_iter().map(|q| mv(cut, q)));
+                }
+                Entry::Helix { r, angle } => {
+                    if chain.entry_room < 2.0 * r {
+                        return Err(StrategyError::new(
+                            code::INVALID_VALUE,
+                            entry_at("/helix/r"),
+                            format!(
+                                "a helix of radius {r} mm needs {} mm of room at the entry {start}; there is {:.3} mm (use a ramp)",
+                                2.0 * r,
+                                chain.entry_room
+                            ),
+                        ));
+                    }
+                    let (down, flat) = entry::helix(pts, at.z, r, angle).map_err(|m| {
+                        StrategyError::new(code::INVALID_VALUE, entry_at("/helix"), m)
+                    })?;
+                    items.extend(down.into_iter().map(|q| mv(ramp, q)));
+                    items.extend(flat.into_iter().map(|q| mv(cut, q)));
+                }
+            }
         }
         for &q in rest {
             items.push(mv(cut, q));

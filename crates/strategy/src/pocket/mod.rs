@@ -11,8 +11,8 @@
 //!
 //! Arcs become straight edges that never leave the zone (`linearize_avoiding`), until arc
 //! output lands (M1.13). Every link and connector is checked against the zone's edges; one
-//! that would cross them ends the chain instead (the next starts with a plunge). Each chain
-//! enters by plunging (ramps and helices: M1.11), so the tool must cut at its centre.
+//! that would cross them ends the chain instead. Each chain records how far its start is from
+//! the zone's edges, the room a helix entry may use (linking, M1.11).
 
 #[cfg(test)]
 mod tests;
@@ -93,6 +93,17 @@ impl Edges {
     }
 }
 
+fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
+    let d = b - a;
+    let dd = d.dot(d);
+    let t = if dd > 0.0 {
+        ((p - a).dot(d) / dd).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (p - (a + d * t)).length()
+}
+
 /// Nearest point to `p` on the closed path `pts`: (distance, segment index, point).
 fn nearest(pts: &[Vec2], p: Vec2) -> Option<(f64, usize, Vec2)> {
     let mut best: Option<(f64, usize, Vec2)> = None;
@@ -141,13 +152,6 @@ impl Strategy for Pocket {
         let err = |code, field: &str, msg: String| {
             Err(StrategyError::new(code, format!("{op}{field}"), msg))
         };
-        if ctx.tool.ramp_limit() < 90.0 {
-            return err(
-                code::INVALID_VALUE,
-                "/tool",
-                "a pocket enters by plunging (ramps and helices come with M1.11); this tool cannot cut at its centre".to_owned(),
-            );
-        }
         let h = ctx.heights;
         let top = h.top.unwrap_or(ctx.stock.max.z);
         let Some(bottom) = h.bottom else {
@@ -289,15 +293,29 @@ impl Strategy for Pocket {
                     paths
                 }
             };
+            // Room for a helix at each path's start: its distance to the zone's edges.
+            let rooms: Vec<f64> = paths
+                .iter()
+                .map(|p| {
+                    p.first().map_or(0.0, |&s| {
+                        edges
+                            .0
+                            .iter()
+                            .map(|&(a, b)| seg_dist(s, a, b))
+                            .fold(f64::INFINITY, f64::min)
+                    })
+                })
+                .collect();
             let mut prev = ctx.stock.max.z.max(top);
             for &z in &levels {
-                for p in &paths {
+                for (p, &room) in paths.iter().zip(&rooms) {
                     chains.push(Chain {
                         points: p.iter().map(|q| Vec3::new(q.x, q.y, z)).collect(),
                         material_top: prev,
                         enters_material: true,
                         dwell: None,
                         group: ri,
+                        entry_room: if room.is_finite() { room } else { 0.0 },
                     });
                 }
                 prev = z;

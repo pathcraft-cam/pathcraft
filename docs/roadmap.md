@@ -117,7 +117,7 @@ the achievable surface cannot be measured yet.
 | M1.8 | linking: ordering (nearest-neighbour, then 2-opt) for holes and regions | 6 |
 | M1.9 | profile strategy: inside/outside, climb/conventional, step-downs, tabs | 14 |
 | M1.10 | pocket strategy: offset pocketing with islands, zigzag clearing | 16 |
-| M1.11 | entries and leads: plunge, ramp, helix; lead-in and lead-out arcs (linearised until the oracle reads arcs) | 10 |
+| M1.11 | entries and leads: plunge, ramp, helix (built); lead-in and lead-out arcs (open: they need room on the waste side, which strategies must report) | 10 |
 | M1.12 | unreachable regions: corner-rest and narrow-slot warnings with locations | 6 |
 | M1.13 | posts: arc output (GRBL, LinuxCNC), LinuxCNC (after M1.15 accepts G61), Smoothieware (after the hardware check, architecture §6) | 8 |
 | M1.14 | corpus to 15 parts, goldens, injected-fault tests (2D parts wait for D30) | 8 |

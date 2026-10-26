@@ -214,6 +214,7 @@ impl Strategy for Drill {
                     enters_material: true,
                     dwell: if k + 1 == depths.len() { dwell } else { None },
                     group: i,
+                    entry_room: 0.0,
                 });
                 above = z;
             }

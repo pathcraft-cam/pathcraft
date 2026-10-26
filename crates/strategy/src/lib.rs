@@ -66,6 +66,9 @@ pub struct Chain {
     pub dwell: Option<f64>,
     /// Consecutive chains with the same group belong together (the pecks of one hole).
     pub group: usize,
+    /// How far (mm) the tool centre may move from the entry point, at the chain's depth, without
+    /// leaving the area it is allowed in; 0 when unknown. A helix entry needs it.
+    pub entry_room: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

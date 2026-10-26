@@ -209,6 +209,7 @@ impl Strategy for Facing {
                         enters_material,
                         dwell: None,
                         group: 0,
+                        entry_room: 0.0,
                     });
                 }
                 FacingPattern::OneWay => {
@@ -219,6 +220,7 @@ impl Strategy for Facing {
                             enters_material,
                             dwell: None,
                             group: 0,
+                            entry_room: 0.0,
                         });
                     }
                 }

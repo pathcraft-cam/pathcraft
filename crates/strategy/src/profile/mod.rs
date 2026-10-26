@@ -11,8 +11,8 @@
 //! Arcs are replaced by straight edges within `LINEARIZE_TOL` until arc output lands (M1.13,
 //! after the oracle reads arcs, M1.15): chords where the remaining material is outside the
 //! arc, tangent polygons where it is inside, so the path never moves towards that material. A loop's levels form one group (depth first), so linking orders
-//! the loops. Each level enters by plunging at the loop's start point (ramps: M1.11), so the
-//! tool must cut at its centre.
+//! the loops. Linking enters each level at the loop's start (plunge, or a ramp along the loop;
+//! a helix has no room on the wall).
 
 #[cfg(test)]
 mod tests;
@@ -173,13 +173,6 @@ impl Strategy for Profile {
         let err = |code, field: &str, msg: String| {
             Err(StrategyError::new(code, format!("{op}{field}"), msg))
         };
-        if ctx.tool.ramp_limit() < 90.0 {
-            return err(
-                code::INVALID_VALUE,
-                "/tool",
-                "a profile enters by plunging (ramps come with M1.11); this tool cannot cut at its centre".to_owned(),
-            );
-        }
         let h = ctx.heights;
         let top = h.top.unwrap_or(ctx.stock.max.z);
         let Some(bottom) = h.bottom else {
@@ -382,6 +375,7 @@ impl Strategy for Profile {
                         enters_material: true,
                         dwell: None,
                         group: gi,
+                        entry_room: 0.0,
                     });
                 } else {
                     // Cut between the tabs; each stretch is entered beside a tab, whose top is
@@ -405,6 +399,7 @@ impl Strategy for Profile {
                             enters_material: true,
                             dwell: None,
                             group: gi,
+                            entry_room: 0.0,
                         });
                     }
                 }
