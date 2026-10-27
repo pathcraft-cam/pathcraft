@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (D30 opened: verification part of 2D jobs)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (zigzag helix entries, line leads, derived-part limits lifted)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -89,7 +89,7 @@ Exit criteria:
 - [ ] `kin::fk` and `oracle::fk` each match 10 hand-computed poses (4th axis along X; AC trunnion) within 1e-9 mm and 1e-9 rad.
 - [ ] Oracle self-tests ([oracle.md](oracle.md) §4): the metamorphic tests pass, and the mutation detection rate is 100 % for `block` defects deeper than 2 × `tol.gouge` on the 5 corpus parts.
 
-## M1 — 2.5D core (≈ 146 h)
+## M1 — 2.5D core (≈ 158 h)
 
 Blocked by: —
 
@@ -99,9 +99,8 @@ and lead-out arcs, ordering (nearest-neighbour + 2-opt), DXF and SVG import, arc
 LinuxCNC and Smoothieware posts, corner-rest warnings (unreachable regions), corpus grows to 15 parts.
 Oracle (written by the owner, D28; lands before the generators it judges): arcs and helices in
 the simulator, fixtures (`KeepOut`), the achievable surface and coverage against it, and G61
-accepted where documented (D29). What a 2D job is verified against (a part derived from the
-drawing, a supplied STL, or both) is **(proposed, open: D30)**; it blocks M1.6 and the 2D corpus
-parts, not the strategies. Agents write the generators. Until the oracle lands, they emit
+accepted where documented (D29). A 2D job is verified against the 3D part named by the setup's `verify_part` when given, else
+against a part derived from the drawing and the operations (D30). Agents write the generators. Until the oracle lands, they emit
 lines only (arcs linearised), the LinuxCNC post waits for it, and the coverage criteria against
 the achievable surface cannot be measured yet.
 
@@ -112,15 +111,16 @@ the achievable surface cannot be measured yet.
 | M1.3 | import: DXF (ASCII; `LINE`, `ARC`, `CIRCLE`, `LWPOLYLINE`, `POLYLINE`; `$INSUNITS` or an error), chaining into closed regions and open curves, bounding-box diagnostic | 12 |
 | M1.4 | import: SVG (`path`, basic shapes, `transform`, `viewBox` and physical units or an error), same output as DXF | 10 |
 | M1.5 | job: `profile`, `pocket` and `drill` operation kinds, 2D part sources and geometry selection (extends `job/1`, D27) | 6 |
-| M1.6 | engine, CLI and MCP: DXF/SVG `part.import`, 2D parts in `job.run` against the part the oracle verifies **(proposed, open: D30)** | 4 |
+| M1.6 | engine, CLI and MCP: DXF/SVG `part.import`, 2D parts in `job.run`, the setup's `verify_part` (D30) | 4 |
 | M1.7 | drilling strategy: hole detection from circles, simple, dwell and peck cycles as plain moves (canned-cycle output, the IR's `Cycle`, stays opt-in for later) | 8 |
 | M1.8 | linking: ordering (nearest-neighbour, then 2-opt) for holes and regions | 6 |
 | M1.9 | profile strategy: inside/outside, climb/conventional, step-downs, tabs | 14 |
 | M1.10 | pocket strategy: offset pocketing with islands, zigzag clearing | 16 |
-| M1.11 | entries and leads: plunge, ramp, helix; lead-in and lead-out arcs on the waste side within the room the strategy measures (line leads: open) | 10 |
+| M1.11 | entries and leads: plunge, ramp, helix; lead-in and lead-out arcs on the waste side and straight leads along the end moves, within the room the strategy measures | 10 |
 | M1.12 | unreachable regions: corner-rest and narrow-slot warnings with locations | 6 |
 | M1.13 | posts: arc output (GRBL, LinuxCNC), LinuxCNC (after M1.15 accepts G61), Smoothieware (after the hardware check, architecture §6) | 8 |
-| M1.14 | corpus to 15 parts, goldens, injected-fault tests (2D parts wait for D30) | 8 |
+| M1.14 | corpus to 15 parts, goldens, injected-fault tests | 8 |
+| M1.16 | derived verification part (D30): the stock minus what each 2D operation removes, as a closed mesh (polygon booleans on regions with arcs, conforming edges, walls between depths) | 12 |
 | M1.15 | oracle, **owner** (D28): arcs and helices in the simulator, `KeepOut` fixtures, achievable surface and coverage against it, G61 accepted where documented (D29) | 16 |
 
 Exit criteria:

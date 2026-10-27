@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (D27, D29; DXF and SVG import; profile, pocket and drill in job/1; drilling, ordering, profile, pocket, unreachable material, entries)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (derived part: profile `on`, pinch vertices)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -53,7 +53,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 
 | Layer | Crate | Contents | May depend on |
 |---|---|---|---|
-| L0 | `pathcraft-geom` | `Vec2/Vec3` (f64, mm), `UnitVec3`, `Pose` (point + tool-axis vector), `Iso3` rigid transforms and rotations, polylines with arcs (bulge), polygons with holes, offsetting and regions from loops (PathCraft's own, see below), robust predicates, `libm` wrapper for deterministic trig | external only |
+| L0 | `pathcraft-geom` | `Vec2/Vec3` (f64, mm), `UnitVec3`, `Pose` (point + tool-axis vector), `Iso3` rigid transforms and rotations, polylines with arcs (bulge), polygons with holes, offsetting and regions from loops (PathCraft's own, see below), the planar arrangement of polygons (faces with holes) and ear-clipping triangulation, robust predicates, `libm` wrapper for deterministic trig | external only |
 | L0 | `pathcraft-mesh` | Indexed triangle mesh, STL read/write (binary and ASCII, from bytes), BVH, Z-slicing, upper-envelope height field | geom |
 | L0 | `pathcraft-tool` | Cutter shapes (flat, ball, bull, V-bit, drill, chamfer, engraver), holder stack, tool data types; *data plus profile function* | geom |
 | L0 | `pathcraft-kin` | Kinematic chains: linear and rotary joints, axis directions, pivots, limits. Forward and inverse kinematics, rotary unwrapping (§5.1) | geom |
@@ -61,7 +61,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L1 | `pathcraft-ir` | Machine-neutral toolpath IR (§4) | L0 |
 | L1 | `pathcraft-import` | DXF, SVG, 3MF and STEP (§3) to geom/mesh; tessellation. Takes `&[u8]`, never touches the file system | L0 |
 | L2 | `pathcraft-strategy` | `facing`, `profile`, `pocket`, `drill`, `adaptive`, `dropcutter`, `waterline`, `zlevel`, … each in its own module behind a common `Strategy` trait | L0, L1 |
-| L3 | `pathcraft-linking` | Leads, ramps, helices, retract policy, ordering (TSP: nearest neighbour on a bucket grid, then 2-opt up to 3000 groups, open path from the tool's position; built M1.8), entries (built M1.11: a ramp descends along the chain's own path and retraces at depth; a helix through the start, tangent to the first move, needs the room the strategy reports and a radius below the tool's; a tool that cannot plunge needs one of them; quarter-arc leads on the waste side of outside and inside profiles, within the room the strategy measures for each chain end), keep-down links | L0–L2 |
+| L3 | `pathcraft-linking` | Leads, ramps, helices, retract policy, ordering (TSP: nearest neighbour on a bucket grid, then 2-opt up to 3000 groups, open path from the tool's position; built M1.8), entries (built M1.11: a ramp descends along the chain's own path and retraces at depth; a helix through the start, tangent to the first move, needs the room the strategy reports and a radius below the tool's; a tool that cannot plunge needs one of them; quarter-arc leads on the waste side of outside and inside profiles, and straight leads along the first and last moves, each within the room the strategy measures for each chain end), keep-down links | L0–L2 |
 | L4 | `pathcraft-post` | Post processors: IR to joint values (inverse kinematics) to text, driven by dialect data (§6) | L0–L3 |
 | L4 | `pathcraft-gcode` | G-code lexer, parser and modal interpreter producing canonical motions (§7) | **L0 only** |
 | L4½ | `pathcraft-oracle` (in `oracle/`) | Simulator, verifier, analytic checks (§8) | **geom, mesh, tool, kin, gcode only** |
@@ -219,7 +219,9 @@ regenerating them for anything but an additive change (D27) is a format change. 
 tool axis, `{"facing": {…}}` for the operation kind), except cutters and machine axes, which
 carry a `kind` field. A tool-library entry is `{ id, tool, presets }` with the physical `Tool`
 of `pathcraft-tool` inside. Part transforms are row-major 3×4 matrices (default identity; the
-linear part must have a positive determinant), WCS orientations row-major 3×3 rotations. A
+linear part must have a positive determinant; a drawing's may only turn it about Z, scale it
+uniformly and move it, so its arcs stay circular and its plane level, anything else is
+`unsupported`), WCS orientations row-major 3×3 rotations. A
 reference to a missing tool, part or machine is `unknown_reference`; values a build does not
 implement yet (STEP and 3MF parts, face and edge selections, stock from a mesh) are
 `unsupported`.
@@ -237,6 +239,32 @@ the part top or the stock bottom is an error), `step_down` is a quarter of the e
 diameter and may not exceed the flute length. Levels are spread evenly and the last lands
 exactly on `bottom`; the outer passes are flush with the stock edges. An overrun shorter than the
 tool radius plunges into material and needs a centre-cutting tool.
+
+**What a 2D job is verified against** (D30). The oracle judges every program against a closed
+part mesh (oracle.md §1), and a drawing is not a solid. A setup's `verify_part` names a 3D part
+(STL) of the finished shape, and when given it is what the oracle sees: modelled independently
+of the strategies, it catches their mistakes, including a misread `side`. Without it the engine
+derives the part from the drawing and the operations: the stock minus what each operation
+removes down to its bottom (pocket and profile `inside`: their regions; profile `outside`:
+everything outside them; profile `on`: a band of the tool diameter along the curves; drill: the
+drawn circles; facing: everything above its bottom). That mesh comes from code separate from
+the strategies, but shares their reading of `side`, which is why a supplied part takes
+precedence. The run says which part it judged against (a `verify_part` info diagnostic). The
+derived part is built in the engine (`derive.rs`): arcs become polygons within 0.001 mm that
+never enter the removed side, so a removal polygon holds everything the operation may cut (the
+derived part can come out smaller than drawn, which shows as one-cell leftover warnings along
+walls, never larger, which would be false gouges); the stock rectangle, cut into tiles of about
+5 mm so that no triangle spans a large face (the oracle rasterises each over its bounding box),
+is split by every removal polygon into faces, each face is left at the lowest bottom of the
+operations that hold it, and
+faces become top and bottom triangles with vertical walls between different heights. Every wall
+side is split at each height meeting that vertex, so each mesh edge has exactly two triangles,
+which the engine checks before the oracle does. Where faces left at different heights touch at a
+single point, the sectors around it that material joins just below or above a height share a
+copy of the vertex at that height, one copy per such sheet. Profile `on` removes a band built
+from overlapping circumscribed pieces (a rectangle per segment, a circular sector outside every
+turn, half discs at open ends), each a removal of its own. Tabs and allowances leave material
+the derived part calls removed: leftover warnings, never missed gouges.
 
 **Profile, pocket and drill** (M1, `job/1` extended under D27) read the curves of a 2D drawing
 (DXF or SVG), so their part must be one and `heights.bottom` is required (a drawing has no depth
@@ -256,7 +284,8 @@ moves, one chain per peck, each retracting fully to `safe_z` (strict rapid polic
 descending at rapid only to 1 mm above the previous peck; a dwell is a `G4`. The IR's `Cycle`
 item stays for dialects that opt in to canned cycles later. Selected curves that are not full
 circles, circles outside `diameters` and holes smaller than the tool are reported. **Built (M1.9): profile.**
-The tool centre runs on the regions offset by the tool radius plus `allowance_xy` (outwards for
+The tool centre runs on the regions offset by the tool radius plus `allowance_xy` plus the wall
+margin of 0.001 mm (outwards for
 `outside`, inwards for `inside`), or on the curves for `on`; climb keeps the material that
 remains on the right of the travel; closed loops start in the middle of their longest edge, never
 on a corner. A region narrower than the tool is an `unreachable`
@@ -268,14 +297,20 @@ outside the arc, tangent polygons where it is inside (a convex corner of an outs
 so a path never moves towards the material it must leave (`geom::Polyline::linearize_avoiding`).
 Each level enters by plunging until ramps
 land (M1.11), so the tool must cut at its centre. **Built (M1.10): pocket.**
-The tool centre stays in the zone (the regions shrunk by the tool radius plus `allowance_xy`).
+The tool centre stays in the zone (the regions shrunk by the tool radius plus `allowance_xy`
+plus the wall margin). The wall margin (`strategy::WALL_MARGIN`, 0.001 mm) is more than the
+post's rounding to 0.001 mm can move a path (up to 0.0007 mm), so no posted coordinate cuts into
+the part, even below the gouge tolerance; the material it leaves is far below `tol.leftover`.
 `offset`: rings of the zone shrunk again by k·stepover, cut from the deepest outwards in one chain
 per level, each ring joined to the nearest point of the next ring out (a straight move that
 stays in the zone, because along the shortest path to a level set of the boundary distance
 that distance never drops below the level). `zigzag`: scan lines at `angle`, joined where the
 connector stays inside, then the zone's boundary as the finishing pass. Every link and
 connector is checked against the zone's edges; one that would cross them ends the chain
-instead. Regions are depth first; linking orders them. **Built (M1.12): unreachable material.** A
+instead. With a helix entry, a path that starts with less room than 2r (zigzag passes start on
+the zone's edge) gets an entry point in front: the nearest grid point of the zone with that room
+that a straight move inside the zone reaches (closed rings are turned to start where it is
+nearest); where none exists, linking reports it. Regions are depth first; linking orders them. **Built (M1.12): unreachable material.** A
 round tool of radius r inside a region reaches its opening, (T ⊖ r) ⊕ r, and working around it
 leaves its closing, (T ⊕ r) ⊖ r (T: the region with the allowance applied). Pocket and inside
 profile report every piece of T minus the opening, outside profile every piece of the closing
@@ -754,7 +789,8 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   **`job.run`** (generate + post + verify), **`gcode.verify`**, **`sim.render_png`**, **`part.import`**,
   **`toolpath.generate`**, `job.new`, `job.open`, `job.save`, `op.add`, `op.update`, `op.remove`,
   `tool.add`, `setup.set_stock`, `post.export`, `machine.list`, `post.list`. Built so far:
-  `command.list`, `command.describe`, `job.validate`, `part.import`, `toolpath.generate` (parts
+  `command.list`, `command.describe`, `job.validate`, `part.import` (STL, DXF, SVG; the format
+  from the extension), `toolpath.generate` (parts
   imported with their sha256 checked, strategy, linking, `ir::validate`), `job.run`,
   `gcode.verify` and `sim.render_png`.
 * **The pipeline** (`job.run`): generate, post for the machine's controller dialect, then the

@@ -77,6 +77,7 @@ fn ctx(curves: Vec<Polyline>) -> Context {
         planar: Some(curves),
         select: Selection::All,
         wants_leads: false,
+        helix_r: None,
     }
 }
 
@@ -139,12 +140,13 @@ fn outside_climb_runs_clockwise_around_the_part_and_inside_its_hole_the_other_wa
         .collect();
     assert_eq!(tops, [0.0, -1.5, -3.0, -4.5]);
     let outline = &p.toolpath.chains[0];
-    // Clockwise, 3 mm off the outline everywhere (within the chord tolerance), closed.
+    // Clockwise, the radius and the wall margin off the outline everywhere (within the chord
+    // tolerance), closed.
     assert!(area(outline) < 0.0);
     assert_eq!(outline.points.first(), outline.points.last());
     for q in &outline.points {
         assert!(
-            (rect_distance(*q) - 3.0).abs() <= LINEARIZE_TOL + 1e-9,
+            (rect_distance(*q) - 3.0 - crate::WALL_MARGIN).abs() <= LINEARIZE_TOL + 1e-9,
             "{q}"
         );
     }
@@ -156,21 +158,25 @@ fn outside_climb_runs_clockwise_around_the_part_and_inside_its_hole_the_other_wa
             assert!(rect_distance(q) >= 3.0 - 1e-9, "{q}: {}", rect_distance(q));
         }
     }
-    // Area of the offset: 46 x 26 with the corners rounded by 3, give or take the edges.
-    let expect = 40.0 * 20.0 + 2.0 * 3.0 * 60.0 + m::PI * 9.0;
+    // Area of the offset: the rectangle grown by the radius and the margin, its corners rounded
+    // by them, give or take the edges.
+    let r = 3.0 + crate::WALL_MARGIN;
+    let expect = 40.0 * 20.0 + 2.0 * r * 60.0 + m::PI * r * r;
     assert!(
         (area(outline).abs() - expect).abs() < 0.05,
         "{}",
         area(outline)
     );
-    // The hole shrinks to radius 2 and is cut counter-clockwise (the part on the right).
+    // The hole shrinks to radius 2 (less the margin) and is cut counter-clockwise (the part on
+    // the right).
     let hole = &p.toolpath.chains[4];
     assert!(area(hole) > 0.0);
+    let want = 2.0 - crate::WALL_MARGIN;
     for q in &hole.points {
         // On the circle, or on a chord's midpoint (the start) at most 0.002 mm inside it.
         let r = (*q - Vec3::new(20.0, 10.0, q.z)).length();
         assert!(
-            (2.0 - LINEARIZE_TOL - 1e-9..=2.0 + 1e-9).contains(&r),
+            (want - LINEARIZE_TOL - 1e-9..=want + 1e-9).contains(&r),
             "{r}"
         );
     }
@@ -188,11 +194,13 @@ fn inside_cuts_within_the_region_and_reports_what_does_not_fit() {
     let c = ctx(vec![rect(0.0, 0.0, 40.0, 20.0)]);
     let p = plan(&profile(ProfileSide::Inside, CutDirection::Climb), &c).unwrap();
     let l = &p.toolpath.chains[0];
-    // 34 x 14 with sharp corners, counter-clockwise (the surrounding material on the right).
-    assert!((area(l) - 34.0 * 14.0).abs() < 1e-9);
-    // Started in the middle of a long edge (17, 3), not on a corner.
+    // 34 x 14 (less the wall margin) with sharp corners, counter-clockwise (the surrounding
+    // material on the right).
+    let m = crate::WALL_MARGIN;
+    assert!((area(l) - (34.0 - 2.0 * m) * (14.0 - 2.0 * m)).abs() < 1e-9);
+    // Started in the middle of a long edge, not on a corner.
     assert_eq!(l.points.len(), 6);
-    assert_eq!(l.points[0].xy(), v(20.0, 3.0));
+    assert_eq!(l.points[0].xy(), v(20.0, 3.0 + m));
     // A slot 4 mm wide is narrower than the 6 mm tool: a warning with its place, and nothing to cut.
     let mut c = ctx(vec![rect(0.0, 0.0, 30.0, 4.0), rect(50.0, 0.0, 80.0, 20.0)]);
     c.stock.max.x = 90.0;
@@ -375,9 +383,11 @@ fn lead_rooms_are_measured_when_leads_are_wanted() {
     let p = plan(&profile(ProfileSide::Inside, CutDirection::Climb), &c).unwrap();
     let ch = &p.toolpath.chains[0];
     assert_eq!(ch.waste, Some(Side::Left));
-    // Inside the 34 x 14 zone, from (20, 3): a tangent disc into it touches the far edge at r 7.
+    // Inside the 34 x 14 zone (less the margin), from (20, 3): a tangent disc into it touches
+    // the far edge at r 7 (less the margin).
+    let r = 7.0 - crate::WALL_MARGIN;
     assert!(
-        (ch.lead_room[0] - 7.0).abs() < 1e-6 && (ch.lead_room[1] - 7.0).abs() < 1e-6,
+        (ch.lead_room[0] - r).abs() < 1e-6 && (ch.lead_room[1] - r).abs() < 1e-6,
         "{:?}",
         ch.lead_room
     );
@@ -387,4 +397,44 @@ fn lead_rooms_are_measured_when_leads_are_wanted() {
     // On a curve there is no waste side.
     let p = plan(&profile(ProfileSide::On, CutDirection::Climb), &c).unwrap();
     assert_eq!(p.toolpath.chains[0].waste, None);
+}
+
+/// With leads requested, every chain reports the room for a straight lead along its end moves.
+#[test]
+fn line_rooms_run_along_the_end_moves_until_the_part() {
+    let mut c = ctx(vec![rect(0.0, 0.0, 40.0, 20.0)]);
+    let p = plan(&profile(ProfileSide::Inside, CutDirection::Climb), &c).unwrap();
+    assert_eq!(p.toolpath.chains[0].line_room, [0.0, 0.0]);
+    c.wants_leads = true;
+    // Inside: the loop starts mid-edge at (20, 3); back along the first move and on along the
+    // last, the ray runs along the edge to the zone's corner, 17 mm (less the margin) away, and
+    // would then leave the zone. Sampled every 0.05 mm, so up to 0.05 mm short.
+    let p = plan(&profile(ProfileSide::Inside, CutDirection::Climb), &c).unwrap();
+    let want = 17.0 - crate::WALL_MARGIN;
+    for room in p.toolpath.chains[0].line_room {
+        assert!(room <= want + 1e-9 && room > want - 0.05 - 1e-9, "{room}");
+    }
+    // Outside a lone part the ray runs off into the waste: room up to the measuring limit.
+    let p = plan(&profile(ProfileSide::Outside, CutDirection::Climb), &c).unwrap();
+    for room in p.toolpath.chains[0].line_room {
+        assert!((room - 50.0).abs() < 1e-6, "{room}");
+    }
+    // Two parts, the second taller: from the first part's start (10, 13), on its top edge,
+    // the ray beyond the last move (+x) runs into the second part's offset at x = 30 − 3.001;
+    // back along the first move (−x) it runs off into the waste.
+    let mut c = ctx(vec![
+        rect(0.0, 0.0, 20.0, 10.0),
+        rect(30.0, -5.0, 50.0, 15.0),
+    ]);
+    c.wants_leads = true;
+    let p = plan(&profile(ProfileSide::Outside, CutDirection::Climb), &c).unwrap();
+    let ch = &p.toolpath.chains[0];
+    assert_eq!(ch.points[0].xy(), v(10.0, 13.0 + crate::WALL_MARGIN));
+    let want = 20.0 - 3.0 - crate::WALL_MARGIN;
+    assert!((ch.line_room[0] - 50.0).abs() < 1e-6, "{:?}", ch.line_room);
+    assert!(
+        ch.line_room[1] <= want + 1e-9 && ch.line_room[1] > want - 0.05 - 1e-9,
+        "{:?}",
+        ch.line_room
+    );
 }

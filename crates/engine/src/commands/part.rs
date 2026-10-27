@@ -8,7 +8,10 @@ use crate::Example;
 use crate::Expect;
 use crate::Output;
 use crate::code;
+use crate::load::PartGeom;
+use crate::load::import_drawing;
 use crate::load::import_stl;
+use pathcraft_job::PartFormat;
 use pathcraft_job::Units;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -19,9 +22,10 @@ pub struct Import;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ImportParams {
-    /// An STL file (binary or ASCII).
+    /// An STL (binary or ASCII), DXF or SVG file; the extension names the format.
     pub path: String,
-    /// STL carries no units; state them. Default: `mm`.
+    /// The file's units where it does not state them (STL never does; DXF `$INSUNITS` and SVG
+    /// lengths with units win, a contradiction is an error). Default: `mm`.
     #[serde(default)]
     pub units_in_file: Units,
 }
@@ -36,9 +40,17 @@ pub struct Bbox {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ImportSummary {
     pub path: String,
-    pub triangles: usize,
-    pub vertices: usize,
-    /// In mm, after unit conversion.
+    /// Triangles of a 3D part.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub triangles: Option<usize>,
+    /// Vertices of a 3D part.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vertices: Option<usize>,
+    /// Curves of a 2D drawing, closed and open, in the order they start in the file (the
+    /// indices a job's `geometry.select.curves` uses).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub curves: Option<usize>,
+    /// In mm, after unit conversion; a drawing's is flat (z = 0).
     pub bbox: Bbox,
     pub sha256: String,
 }
@@ -50,29 +62,70 @@ impl Command for Import {
 
     fn docs() -> CommandDocs {
         CommandDocs {
-            summary: "Import an STL part and report its size; the bounding box is always reported.".into(),
+            summary: "Import an STL part or a DXF/SVG drawing and report its size; the bounding box is always reported.".into(),
             body: "STL has no units, so `units_in_file` must be right: an inch file read as mm is \
                    25.4 times too small, and the bounding box (an `info` diagnostic) is how you see \
-                   it. The part stays in the session for later commands."
+                   it. A drawing reports its curves; anything it skips or joins is a warning. The \
+                   part stays in the session for later commands."
                 .into(),
             read_only: true,
-            examples: vec![Example {
-                title: "A missing file".into(),
-                params: serde_json::json!({ "path": "no/such/part.stl" }),
-                expect: Expect::Error(code::IO.into()),
-            }],
+            examples: vec![
+                Example {
+                    title: "A missing file".into(),
+                    params: serde_json::json!({ "path": "no/such/part.stl" }),
+                    expect: Expect::Error(code::IO.into()),
+                },
+                Example {
+                    title: "An unknown extension".into(),
+                    params: serde_json::json!({ "path": "part.obj" }),
+                    expect: Expect::Error(code::UNSUPPORTED.into()),
+                },
+            ],
         }
     }
 
     fn run(ctx: &mut Ctx, p: ImportParams) -> Result<Output<ImportSummary>, CommandError> {
+        let ext = p
+            .path
+            .rsplit_once('.')
+            .map(|(_, e)| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        let format = match ext.as_str() {
+            "stl" => PartFormat::Stl,
+            "dxf" => PartFormat::Dxf,
+            "svg" => PartFormat::Svg,
+            _ => {
+                return Err(CommandError::new(
+                    code::UNSUPPORTED,
+                    format!(
+                        "{}: the extension names no format this command reads (stl, dxf, svg)",
+                        p.path
+                    ),
+                ));
+            }
+        };
         let bytes = ctx.read(&p.path)?;
-        let (mesh, diagnostics) = import_stl(&p.path, &bytes, p.units_in_file)?;
-        let b = mesh.bbox();
+        let (part, diagnostics) = match format {
+            PartFormat::Stl => {
+                let (mesh, d) = import_stl(&p.path, &bytes, p.units_in_file)?;
+                (PartGeom::Solid(mesh), d)
+            }
+            _ => {
+                let (curves, d) = import_drawing(&p.path, &bytes, format, p.units_in_file)?;
+                (PartGeom::Drawing { curves, z: 0.0 }, d)
+            }
+        };
+        let b = part.bbox();
         let s = b.size();
+        let (triangles, vertices, curves) = match &part {
+            PartGeom::Solid(m) => (Some(m.triangle_count()), Some(m.vertices().len()), None),
+            PartGeom::Drawing { curves, .. } => (None, None, Some(curves.len())),
+        };
         let value = ImportSummary {
             path: p.path.clone(),
-            triangles: mesh.triangle_count(),
-            vertices: mesh.vertices().len(),
+            triangles,
+            vertices,
+            curves,
             bbox: Bbox {
                 min: [b.min.x, b.min.y, b.min.z],
                 max: [b.max.x, b.max.y, b.max.z],
@@ -80,7 +133,7 @@ impl Command for Import {
             },
             sha256: crate::sha256::hex(&bytes),
         };
-        ctx.session.parts.insert(p.path, mesh);
+        ctx.session.parts.insert(p.path, part);
         Ok(Output { value, diagnostics })
     }
 }

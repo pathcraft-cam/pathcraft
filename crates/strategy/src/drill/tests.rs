@@ -75,6 +75,7 @@ fn ctx() -> Context {
         ]),
         select: Selection::All,
         wants_leads: false,
+        helix_r: None,
     }
 }
 

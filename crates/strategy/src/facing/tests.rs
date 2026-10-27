@@ -40,6 +40,7 @@ fn ctx() -> Context {
         planar: None,
         select: Default::default(),
         wants_leads: false,
+        helix_r: None,
     }
 }
 

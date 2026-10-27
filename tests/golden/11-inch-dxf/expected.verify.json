@@ -1,0 +1,336 @@
+{
+  "blind_spot": "Heightmap blind spot: a defect that contains no cell centre is missed by the grid. Gouges are also checked without the grid (exact part check); for leftover and coverage the blind spot remains (up to half a cell wide on walls parallel to the grid).",
+  "counts": {
+    "unexpected_leftover": 40
+  },
+  "files": [
+    {
+      "counts": {
+        "unexpected_leftover": 40
+      },
+      "moves": 1122,
+      "name": "T1",
+      "pass": true,
+      "removed_volume_mm3": 9590.824999998653
+    }
+  ],
+  "findings": [
+    {
+      "at": [
+        18.075,
+        12.775,
+        0.0
+      ],
+      "code": "unexpected_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.0025000000000000005",
+      "file": 0,
+      "line": 0,
+      "message": "unexpected leftover: 0.0025000000000000005 mm², up to 2.5 mm above the target",
+      "severity": "warn",
+      "value": 2.5
+    },
+    {
+      "at": [
+        83.525,
+        12.775,
+        0.0
+      ],
+      "code": "unexpected_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.0025000000000000005",
+      "file": 0,
+      "line": 0,
+      "message": "unexpected leftover: 0.0025000000000000005 mm², up to 2.5 mm above the target",
+      "severity": "warn",
+      "value": 2.5
+    },
+    {
+      "at": [
+        17.575,
+        12.875,
+        0.0
+      ],
+      "code": "unexpected_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.0025000000000000005",
+      "file": 0,
+      "line": 0,
+      "message": "unexpected leftover: 0.0025000000000000005 mm², up to 2.5 mm above the target",
+      "severity": "warn",
+      "value": 2.5
+    },
+    {
+      "at": [
+        84.025,
+        12.875,
+        0.0
+      ],
+      "code": "unexpected_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.0025000000000000005",
+      "file": 0,
+      "line": 0,
+      "message": "unexpected leftover: 0.0025000000000000005 mm², up to 2.5 mm above the target",
+      "severity": "warn",
+      "value": 2.5
+    },
+    {
+      "at": [
+        17.375,
+        12.925,
+        0.0
+      ],
+      "code": "unexpected_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.0025000000000000005",
+      "file": 0,
+      "line": 0,
+      "message": "unexpected leftover: 0.0025000000000000005 mm², up to 2.5 mm above the target",
+      "severity": "warn",
+      "value": 2.5
+    },
+    {
+      "at": [
+        84.22500000000001,
+        12.925,
+        0.0
+      ],
+      "code": "unexpected_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.0025000000000000005",
+      "file": 0,
+      "line": 0,
+      "message": "unexpected leftover: 0.0025000000000000005 mm², up to 2.5 mm above the target",
+      "severity": "warn",
+      "value": 2.5
+    },
+    {
+      "at": [
+        15.925,
+        13.525,
+        0.0
+      ],
+      "code": "unexpected_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.0025000000000000005",
+      "file": 0,
+      "line": 0,
+      "message": "unexpected leftover: 0.0025000000000000005 mm², up to 2.5 mm above the target",
+      "severity": "warn",
+      "value": 2.5
+    },
+    {
+      "at": [
+        85.67500000000001,
+        13.525,
+        0.0
+      ],
+      "code": "unexpected_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.0025000000000000005",
+      "file": 0,
+      "line": 0,
+      "message": "unexpected leftover: 0.0025000000000000005 mm², up to 2.5 mm above the target",
+      "severity": "warn",
+      "value": 2.5
+    },
+    {
+      "at": [
+        14.925,
+        14.225000000000001,
+        0.0
+      ],
+      "code": "unexpected_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.0025000000000000005",
+      "file": 0,
+      "line": 0,
+      "message": "unexpected leftover: 0.0025000000000000005 mm², up to 2.5 mm above the target",
+      "severity": "warn",
+      "value": 2.5
+    },
+    {
+      "at": [
+        86.67500000000001,
+        14.225000000000001,
+        0.0
+      ],
+      "code": "unexpected_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.0025000000000000005",
+      "file": 0,
+      "line": 0,
+      "message": "unexpected leftover: 0.0025000000000000005 mm², up to 2.5 mm above the target",
+      "severity": "warn",
+      "value": 2.5
+    },
+    {
+      "at": [
+        14.225000000000001,
+        14.925,
+        0.0
+      ],
+      "code": "unexpected_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.0025000000000000005",
+      "file": 0,
+      "line": 0,
+      "message": "unexpected leftover: 0.0025000000000000005 mm², up to 2.5 mm above the target",
+      "severity": "warn",
+      "value": 2.5
+    },
+    {
+      "at": [
+        87.375,
+        14.925,
+        0.0
+      ],
+      "code": "unexpected_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.0025000000000000005",
+      "file": 0,
+      "line": 0,
+      "message": "unexpected leftover: 0.0025000000000000005 mm², up to 2.5 mm above the target",
+      "severity": "warn",
+      "value": 2.5
+    },
+    {
+      "at": [
+        13.525,
+        15.925,
+        0.0
+      ],
+      "code": "unexpected_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.0025000000000000005",
+      "file": 0,
+      "line": 0,
+      "message": "unexpected leftover: 0.0025000000000000005 mm², up to 2.5 mm above the target",
+      "severity": "warn",
+      "value": 2.5
+    },
+    {
+      "at": [
+        88.075,
+        15.925,
+        0.0
+      ],
+      "code": "unexpected_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.0025000000000000005",
+      "file": 0,
+      "line": 0,
+      "message": "unexpected leftover: 0.0025000000000000005 mm², up to 2.5 mm above the target",
+      "severity": "warn",
+      "value": 2.5
+    },
+    {
+      "at": [
+        12.925,
+        17.375,
+        0.0
+      ],
+      "code": "unexpected_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.0025000000000000005",
+      "file": 0,
+      "line": 0,
+      "message": "unexpected leftover: 0.0025000000000000005 mm², up to 2.5 mm above the target",
+      "severity": "warn",
+      "value": 2.5
+    },
+    {
+      "at": [
+        88.67500000000001,
+        17.375,
+        0.0
+      ],
+      "code": "unexpected_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.0025000000000000005",
+      "file": 0,
+      "line": 0,
+      "message": "unexpected leftover: 0.0025000000000000005 mm², up to 2.5 mm above the target",
+      "severity": "warn",
+      "value": 2.5
+    },
+    {
+      "at": [
+        12.875,
+        17.575,
+        0.0
+      ],
+      "code": "unexpected_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.0025000000000000005",
+      "file": 0,
+      "line": 0,
+      "message": "unexpected leftover: 0.0025000000000000005 mm², up to 2.5 mm above the target",
+      "severity": "warn",
+      "value": 2.5
+    },
+    {
+      "at": [
+        88.72500000000001,
+        17.575,
+        0.0
+      ],
+      "code": "unexpected_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.0025000000000000005",
+      "file": 0,
+      "line": 0,
+      "message": "unexpected leftover: 0.0025000000000000005 mm², up to 2.5 mm above the target",
+      "severity": "warn",
+      "value": 2.5
+    },
+    {
+      "at": [
+        12.775,
+        18.075,
+        0.0
+      ],
+      "code": "unexpected_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.0025000000000000005",
+      "file": 0,
+      "line": 0,
+      "message": "unexpected leftover: 0.0025000000000000005 mm², up to 2.5 mm above the target",
+      "severity": "warn",
+      "value": 2.5
+    },
+    {
+      "at": [
+        88.825,
+        18.075,
+        0.0
+      ],
+      "code": "unexpected_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.0025000000000000005",
+      "file": 0,
+      "line": 0,
+      "message": "unexpected leftover: 0.0025000000000000005 mm², up to 2.5 mm above the target",
+      "severity": "warn",
+      "value": 2.5
+    }
+  ],
+  "metrics": {
+    "achievable_surface": false,
+    "cell_coarsened": false,
+    "cell_mm": 0.05,
+    "coverage_pct": 99.99866666666667,
+    "fk_subdivision_mm": 0.0,
+    "grid_cells": 3434400,
+    "ignored_leftover_area_mm2": 0.0,
+    "max_gouge_mm": 0.0,
+    "max_leftover_mm": 2.5,
+    "part_closed": true,
+    "removed_volume_mm3": 9590.825000000003,
+    "sweep_error_mm": 0.0,
+    "tol_gouge_mm": 0.01,
+    "tol_leftover_mm": 0.02
+  },
+  "pass": true
+}

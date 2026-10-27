@@ -18,12 +18,13 @@
 
 mod base64;
 pub mod commands;
+mod derive;
 mod load;
+pub use load::PartGeom;
 mod pipeline;
 pub mod sha256;
 
 use pathcraft_job::Machine;
-use pathcraft_mesh::Mesh;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
@@ -44,6 +45,8 @@ pub mod code {
     pub const BOUNDING_BOX: &str = "bounding_box";
     pub const IMPORT_WARNING: &str = "import_warning";
     pub const INVALID_TOOLPATH: &str = "invalid_toolpath";
+    /// Which finished shape the oracle judged a setup against (D30).
+    pub const VERIFY_PART: &str = "verify_part";
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -168,7 +171,7 @@ pub trait Host {
 #[derive(Debug, Default)]
 pub struct Session {
     /// Imported parts by path, in mm (file units converted).
-    pub parts: BTreeMap<String, Mesh>,
+    pub parts: BTreeMap<String, PartGeom>,
     /// The last generated toolpath program, by job path or `<inline>`.
     pub programs: BTreeMap<String, pathcraft_ir::Program>,
 }

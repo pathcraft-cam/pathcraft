@@ -14,6 +14,7 @@
 
 use super::*;
 use pathcraft_geom::Vec3;
+use pathcraft_mesh::Mesh;
 use pathcraft_oracle::ProgramFile;
 use pathcraft_oracle::Report;
 use pathcraft_oracle::code as oc;
@@ -105,35 +106,228 @@ fn lattice_box(min: Vec3, max: Vec3, n: [u32; 3]) -> Mesh {
     Mesh::new(vertices, triangles).unwrap()
 }
 
+/// A corpus part as its generator writes it (file units, before the job's transform).
+enum Source {
+    Stl(fn() -> Mesh),
+    Dxf(fn() -> String),
+    Svg(fn() -> String),
+}
+
+impl Source {
+    fn file(&self) -> &'static str {
+        match self {
+            Source::Stl(_) => "part.stl",
+            Source::Dxf(_) => "part.dxf",
+            Source::Svg(_) => "part.svg",
+        }
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        match self {
+            Source::Stl(f) => pathcraft_mesh::stl::write_binary(&f()),
+            Source::Dxf(f) | Source::Svg(f) => f().into_bytes(),
+        }
+    }
+}
+
 struct Entry {
     name: &'static str,
-    /// The part as the generator writes it (file units, before the job's transform).
-    part: fn() -> Mesh,
+    part: Source,
+}
+
+/// A DXF (R12-style ENTITIES only, `$INSUNITS` `units`: 1 inch, 4 mm) of closed LWPOLYLINEs
+/// (`(x, y, bulge)` vertices) and CIRCLEs (`(x, y, r)`).
+fn dxf(units: u8, polys: &[Vec<(f64, f64, f64)>], circles: &[(f64, f64, f64)]) -> String {
+    let mut t = format!(
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n{units}\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n"
+    );
+    for p in polys {
+        t += &format!("0\nLWPOLYLINE\n8\n0\n90\n{}\n70\n1\n", p.len());
+        for &(x, y, b) in p {
+            t += &format!("10\n{x}\n20\n{y}\n");
+            if b != 0.0 {
+                t += &format!("42\n{b}\n");
+            }
+        }
+    }
+    for &(x, y, r) in circles {
+        t += &format!("0\nCIRCLE\n8\n0\n10\n{x}\n20\n{y}\n40\n{r}\n");
+    }
+    t += "0\nENDSEC\n0\nEOF\n";
+    t
+}
+
+/// tan(90° / 4): the bulge of a quarter circle, counter-clockwise.
+fn quarter() -> f64 {
+    2f64.sqrt() - 1.0
+}
+
+/// A counter-clockwise rectangle from (x, y), w × h, with corner radius r (0: sharp).
+fn rounded_rect(x: f64, y: f64, w: f64, h: f64, r: f64) -> Vec<(f64, f64, f64)> {
+    if r == 0.0 {
+        return vec![
+            (x, y, 0.0),
+            (x + w, y, 0.0),
+            (x + w, y + h, 0.0),
+            (x, y + h, 0.0),
+        ];
+    }
+    let q = quarter();
+    vec![
+        (x + r, y, 0.0),
+        (x + w - r, y, q),
+        (x + w, y + r, 0.0),
+        (x + w, y + h - r, q),
+        (x + w - r, y + h, 0.0),
+        (x + r, y + h, q),
+        (x, y + h - r, 0.0),
+        (x, y + r, q),
+    ]
+}
+
+/// A slot of length l (centre to centre) and width w along x from (x, y), as two half circles.
+fn slot(x: f64, y: f64, l: f64, w: f64) -> Vec<(f64, f64, f64)> {
+    let r = w / 2.0;
+    vec![
+        (x, y - r, 0.0),
+        (x + l, y - r, 1.0),
+        (x + l, y + r, 0.0),
+        (x, y + r, 1.0),
+    ]
+}
+
+/// A star with `n` points, outer radius `ro`, inner `ri`, centred at (cx, cy); the angles come
+/// from exact rotations of a unit vector so the output is the same everywhere.
+fn star(cx: f64, cy: f64, n: usize, ro: f64, ri: f64) -> Vec<(f64, f64, f64)> {
+    (0..2 * n)
+        .map(|k| {
+            let (s, c) = pathcraft_geom::m::sin_cos_deg(90.0 + 180.0 * k as f64 / n as f64);
+            let r = if k % 2 == 0 { ro } else { ri };
+            (cx + r * c, cy + r * s, 0.0)
+        })
+        .collect()
 }
 
 const ENTRIES: &[Entry] = &[
     Entry {
         name: "01-block",
-        part: || lattice_box(Vec3::ZERO, Vec3::new(100.0, 60.0, 20.0), [1, 1, 1]),
+        part: Source::Stl(|| lattice_box(Vec3::ZERO, Vec3::new(100.0, 60.0, 20.0), [1, 1, 1])),
     },
     Entry {
         name: "02-wide-plate",
-        part: || lattice_box(Vec3::ZERO, Vec3::new(240.0, 50.0, 6.0), [12, 5, 1]),
+        part: Source::Stl(|| lattice_box(Vec3::ZERO, Vec3::new(240.0, 50.0, 6.0), [12, 5, 1])),
     },
     Entry {
         // In inches (`units_in_file: inch`).
         name: "03-inch-block",
-        part: || lattice_box(Vec3::ZERO, Vec3::new(4.0, 2.0, 1.0), [1, 1, 1]),
+        part: Source::Stl(|| lattice_box(Vec3::ZERO, Vec3::new(4.0, 2.0, 1.0), [1, 1, 1])),
     },
     Entry {
         name: "04-offset-wcs",
-        part: || lattice_box(Vec3::ZERO, Vec3::new(90.0, 90.0, 15.0), [9, 9, 3]),
+        part: Source::Stl(|| lattice_box(Vec3::ZERO, Vec3::new(90.0, 90.0, 15.0), [9, 9, 3])),
     },
     Entry {
         name: "05-two-tools",
-        part: || lattice_box(Vec3::ZERO, Vec3::new(120.0, 80.0, 30.0), [1, 1, 1]),
+        part: Source::Stl(|| lattice_box(Vec3::ZERO, Vec3::new(120.0, 80.0, 30.0), [1, 1, 1])),
     },
 ];
+
+/// The 2D corpus (M1.14): drawings generated here, cut by profile, pocket and drill, verified
+/// against the part derived from the drawing (D30).
+const ENTRIES_2D: &[Entry] = &[
+    Entry {
+        name: "06-profile-plate",
+        part: Source::Dxf(|| dxf(4, &[rounded_rect(0.0, 0.0, 80.0, 50.0, 8.0)], &[])),
+    },
+    Entry {
+        name: "07-pocket-rect",
+        part: Source::Dxf(|| dxf(4, &[rounded_rect(0.0, 0.0, 60.0, 40.0, 4.0)], &[])),
+    },
+    Entry {
+        name: "08-pocket-island",
+        part: Source::Dxf(|| {
+            dxf(
+                4,
+                &[rounded_rect(0.0, 0.0, 70.0, 50.0, 6.0)],
+                &[(35.0, 25.0, 8.0)],
+            )
+        }),
+    },
+    Entry {
+        name: "09-drill-grid",
+        part: Source::Dxf(|| {
+            let mut holes = Vec::new();
+            for j in 0..3 {
+                for i in 0..4 {
+                    holes.push((10.0 + 20.0 * i as f64, 10.0 + 15.0 * j as f64, 3.25));
+                }
+            }
+            dxf(4, &[rounded_rect(0.0, 0.0, 80.0, 50.0, 0.0)], &holes)
+        }),
+    },
+    Entry {
+        name: "10-svg-bracket",
+        part: Source::Svg(|| {
+            concat!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="74mm" height="44mm" viewBox="0 0 74 44">"#,
+                "\n",
+                r#"<path d="M 7 2 L 67 2 A 5 5 0 0 1 72 7 L 72 37 A 5 5 0 0 1 67 42 L 7 42 A 5 5 0 0 1 2 37 L 2 7 A 5 5 0 0 1 7 2 Z"/>"#,
+                "\n",
+                r#"<circle cx="17" cy="22" r="6"/>"#,
+                "\n",
+                r#"<circle cx="57" cy="22" r="6"/>"#,
+                "\n</svg>\n"
+            )
+            .to_owned()
+        }),
+    },
+    Entry {
+        // In inches (`$INSUNITS` 1).
+        name: "11-inch-dxf",
+        part: Source::Dxf(|| dxf(1, &[rounded_rect(0.0, 0.0, 3.0, 2.0, 0.25)], &[])),
+    },
+    Entry {
+        name: "12-nested-pockets",
+        part: Source::Dxf(|| {
+            dxf(
+                4,
+                &[rounded_rect(0.0, 0.0, 60.0, 40.0, 5.0)],
+                &[(30.0, 20.0, 10.0)],
+            )
+        }),
+    },
+    Entry {
+        name: "13-slot-inside",
+        part: Source::Dxf(|| dxf(4, &[slot(0.0, 0.0, 40.0, 10.0)], &[])),
+    },
+    Entry {
+        name: "14-star-pocket",
+        part: Source::Dxf(|| dxf(4, &[star(30.0, 30.0, 5, 25.0, 12.0)], &[])),
+    },
+    Entry {
+        name: "15-plate-two-tools",
+        part: Source::Dxf(|| {
+            dxf(
+                4,
+                &[
+                    rounded_rect(0.0, 0.0, 90.0, 60.0, 6.0),
+                    rounded_rect(20.0, 15.0, 50.0, 30.0, 5.0),
+                ],
+                &[
+                    (8.0, 8.0, 3.5),
+                    (82.0, 8.0, 3.5),
+                    (8.0, 52.0, 3.5),
+                    (82.0, 52.0, 3.5),
+                ],
+            )
+        }),
+    },
+];
+
+/// Every corpus entry, 3D then 2D.
+fn all_entries() -> impl Iterator<Item = &'static Entry> {
+    ENTRIES.iter().chain(ENTRIES_2D)
+}
 
 fn job_path(e: &Entry) -> String {
     format!("corpus/{}/job.json", e.name)
@@ -149,10 +343,10 @@ fn corpus_directories_match_the_entries() {
         .map(|d| d.file_name().to_string_lossy().into_owned())
         .collect();
     dirs.sort();
-    let names: Vec<&str> = ENTRIES.iter().map(|e| e.name).collect();
+    let names: Vec<&str> = all_entries().map(|e| e.name).collect();
     assert_eq!(dirs, names);
-    for e in ENTRIES {
-        for f in ["job.json", "expect.json", "README.md", "part.stl"] {
+    for e in all_entries() {
+        for f in ["job.json", "expect.json", "README.md", e.part.file()] {
             assert!(
                 root().join("corpus").join(e.name).join(f).is_file(),
                 "corpus/{}/{f} is missing",
@@ -167,11 +361,11 @@ fn corpus_directories_match_the_entries() {
 #[test]
 fn corpus_parts_are_generated_by_code() {
     let mut stale = Vec::new();
-    for e in ENTRIES {
+    for e in all_entries() {
         let dir = root().join("corpus").join(e.name);
-        let stl = pathcraft_mesh::stl::write_binary(&(e.part)());
+        let stl = e.part.bytes();
         let hash = sha256::hex(&stl);
-        let committed = std::fs::read(dir.join("part.stl")).unwrap_or_default();
+        let committed = std::fs::read(dir.join(e.part.file())).unwrap_or_default();
         let job_text = std::fs::read_to_string(dir.join("job.json")).unwrap();
         let job: Value = serde_json::from_str(&job_text).unwrap();
         let recorded = job["parts"][0]["source"]["sha256"]
@@ -182,7 +376,7 @@ fn corpus_parts_are_generated_by_code() {
             continue;
         }
         if bless() {
-            std::fs::write(dir.join("part.stl"), &stl).unwrap();
+            std::fs::write(dir.join(e.part.file()), &stl).unwrap();
             std::fs::write(dir.join("job.json"), job_text.replace(&recorded, &hash)).unwrap();
         } else {
             stale.push(e.name);
@@ -262,7 +456,7 @@ fn first_difference(want: &str, got: &str) -> String {
 #[test]
 fn goldens_match() {
     let mut diffs = Vec::new();
-    for e in ENTRIES {
+    for e in all_entries() {
         let (files, report) = run_entry(e);
         assert_eq!(report["pass"], json!(true), "{}", e.name);
         let dir = root().join("tests/golden").join(e.name);
@@ -342,7 +536,7 @@ fn case(e: &Entry) -> Case {
     let g = pipeline::generate(&ctx, &loaded, None).unwrap();
     let machine = pipeline::machine(&ctx, &loaded).unwrap();
     let (posted, _) = pipeline::post(&loaded, machine, &g).unwrap();
-    let input = pipeline::verify_input(
+    let (input, _) = pipeline::verify_input(
         &loaded,
         machine,
         g.setup_index,
@@ -605,6 +799,91 @@ fn injected_faults(e: &Entry) {
     assert_eq!(checked, 5 * c.files.len());
 }
 
+/// The last feed move that reaches the lowest level of a program (a plunge counts), and that
+/// level.
+fn last_lowest_g1(text: &str, pos: &[(Vec3, Vec3)]) -> (usize, f64) {
+    let feeds: Vec<usize> = text
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| l.starts_with("G1 "))
+        .map(|(i, _)| i)
+        .collect();
+    let z = feeds
+        .iter()
+        .map(|&i| pos[i].1.z)
+        .fold(f64::INFINITY, f64::min);
+    (*feeds.iter().rfind(|&&i| pos[i].1.z == z).unwrap(), z)
+}
+
+/// M1.14: faults injected into the 2D corpus programs are `block` findings at their line,
+/// judged against the part derived from the drawing: (a) the deepest feed pushed 0.5 mm into
+/// the floor, (b) the same move as a rapid, (c) a missing G21, (d) F above max_cut.
+fn injected_faults_2d(e: &Entry) {
+    let c = case(e);
+    let mut checked = 0;
+    for (k, file) in c.files.iter().enumerate() {
+        let good = String::from_utf8(file.text.clone()).unwrap();
+        let start = if k == 0 {
+            c.input.start
+        } else {
+            Vec3::new(0.0, 0.0, c.safe_z)
+        };
+        let pos = positions(&good, start);
+        let base = verify_with(&c, k, &good);
+        assert!(base.pass, "{} file {k}: {:?}", c.name, blocks(&base));
+        let lines: Vec<&str> = good.lines().collect();
+        let mut expect = |what: &str, text: String, codes: &[&str], line: usize| {
+            let rep = verify_with(&c, k, &text);
+            assert!(
+                !rep.pass && caught_at(&rep, codes, k, line),
+                "{} file {k}: {what} not caught at line {line} as {codes:?}: {:?}",
+                c.name,
+                blocks(&rep)
+            );
+            checked += 1;
+        };
+        let (i, level) = last_lowest_g1(&good, &pos);
+        let lowered = set_word(lines[i], 'Z', level - 0.5);
+        expect(
+            "a feed 0.5 mm into the floor",
+            replace_line(&good, i, &[lowered, format!("G1 Z{}", num(level))]),
+            &[oc::GOUGE],
+            i + 1,
+        );
+        let to = pos[i].1;
+        let rapid = format!("G0 X{} Y{} Z{}", num(to.x), num(to.y), num(to.z));
+        expect(
+            "the same move as a rapid",
+            replace_line(&good, i, &[rapid]),
+            &[oc::RAPID_CONTACT, oc::RAPID_CLEARANCE],
+            i + 1,
+        );
+        let g21 = lines.iter().position(|l| *l == "G21").unwrap();
+        let mut removed = lines.clone();
+        removed.remove(g21);
+        let motion = removed
+            .iter()
+            .position(|l| l.starts_with("G0 ") || l.starts_with("G1 "))
+            .unwrap();
+        expect(
+            "a missing G21",
+            format!("{}\n", removed.join("\n")),
+            &[oc::PREAMBLE],
+            motion + 1,
+        );
+        let f = lines.iter().position(|l| l.contains(" F")).unwrap();
+        let fast = set_word(lines[f], 'F', c.max_cut + 1.0);
+        expect(
+            "F above max_cut",
+            replace_line(&good, f, &[fast]),
+            &[oc::FEED_LIMIT],
+            f + 1,
+        );
+    }
+    println!("{}: {checked} injected faults caught at their line", e.name);
+    assert_eq!(checked, 4 * c.files.len());
+}
+
 /// Mutation test (oracle.md §4) on the corpus programs: perturb a passing program, classify the
 /// mutant with a dense reference check independent of the oracle, and require every `block`
 /// defect deeper than 2 × tol.gouge to be caught at the mutated line; a mutant that moves the
@@ -858,4 +1137,32 @@ per_entry! {
     c03_inch_block: 2,
     c04_offset_wcs: 3,
     c05_two_tools: 4,
+}
+
+/// One test per 2D corpus entry (M1.14).
+macro_rules! per_entry_2d {
+    ($($test:ident: $index:expr),* $(,)?) => {
+        mod per_entry_2d {
+            use super::*;
+            $(
+                #[test]
+                fn $test() {
+                    injected_faults_2d(&ENTRIES_2D[$index]);
+                }
+            )*
+        }
+    };
+}
+
+per_entry_2d! {
+    c06_profile_plate: 0,
+    c07_pocket_rect: 1,
+    c08_pocket_island: 2,
+    c09_drill_grid: 3,
+    c10_svg_bracket: 4,
+    c11_inch_dxf: 5,
+    c12_nested_pockets: 6,
+    c13_slot_inside: 7,
+    c14_star_pocket: 8,
+    c15_plate_two_tools: 9,
 }

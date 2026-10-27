@@ -212,6 +212,7 @@ impl Strategy for Facing {
                         entry_room: 0.0,
                         waste: None,
                         lead_room: [0.0, 0.0],
+                        line_room: [0.0, 0.0],
                     });
                 }
                 FacingPattern::OneWay => {
@@ -225,6 +226,7 @@ impl Strategy for Facing {
                             entry_room: 0.0,
                             waste: None,
                             lead_room: [0.0, 0.0],
+                            line_room: [0.0, 0.0],
                         });
                     }
                 }

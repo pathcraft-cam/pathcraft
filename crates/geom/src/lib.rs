@@ -13,15 +13,21 @@
 )]
 
 mod aabb;
+mod arrange;
 mod curve;
 mod isect;
 mod iso;
 pub mod m;
 mod offset;
+mod triangulate;
 mod vec;
 mod vec2;
 
 pub use aabb::Aabb3;
+pub use arrange::Arrangement;
+pub use arrange::Edge;
+pub use arrange::Face;
+pub use arrange::arrange;
 pub use curve::ArcGeom;
 pub use curve::GeomError;
 pub use curve::MIN_SEGMENT;
@@ -36,6 +42,7 @@ pub use iso::Rot3;
 pub use offset::OffsetLimits;
 pub use offset::offset_loops;
 pub use offset::regions_from_loops;
+pub use triangulate::triangulate;
 pub use vec::Pose;
 pub use vec::UnitVec3;
 pub use vec::Vec3;

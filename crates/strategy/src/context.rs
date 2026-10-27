@@ -48,6 +48,9 @@ pub struct Context {
     pub select: Selection,
     /// Whether the operation asks for lead-ins or lead-outs (strategies then measure the room).
     pub wants_leads: bool,
+    /// The radius of the operation's helix entry, if it asks for one (pockets then make room
+    /// for it where a path starts without).
+    pub helix_r: Option<f64>,
 }
 
 impl Context {
@@ -224,6 +227,10 @@ impl Context {
             planar: None,
             select: o.geometry.select.clone(),
             wants_leads: o.linking.lead_in.is_some() || o.linking.lead_out.is_some(),
+            helix_r: match o.linking.entry {
+                pathcraft_job::Entry::Helix { r, .. } => Some(r),
+                _ => None,
+            },
         })
     }
 }

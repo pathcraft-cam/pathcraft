@@ -116,14 +116,6 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
             }
         }
     }
-    for (name, lead) in [
-        ("lead_in", &p.linking.lead_in),
-        ("lead_out", &p.linking.lead_out),
-    ] {
-        if let Some(Lead::Line { .. }) = lead {
-            return unsupported(name, "a line lead (use an arc lead)");
-        }
-    }
     match p.linking.retract {
         Retract::Full => {}
         Retract::Minimum => return unsupported("retract", "minimum retract"),
@@ -292,11 +284,25 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
 fn leads(chain: &Chain, l: &Linking, op: &str) -> Result<(Vec<Vec3>, Vec<Vec3>), StrategyError> {
     let mut out = (Vec::new(), Vec::new());
     for (k, lead) in [&l.lead_in, &l.lead_out].into_iter().enumerate() {
-        let Some(Lead::Arc { r }) = lead else {
-            continue;
-        };
-        let r = *r;
         let name = if k == 0 { "lead_in" } else { "lead_out" };
+        let r = match lead {
+            None => continue,
+            Some(Lead::Arc { r }) => *r,
+            Some(Lead::Line { length }) => {
+                let line = line_lead(
+                    chain,
+                    k,
+                    *length,
+                    &format!("{op}/linking/{name}/line/length"),
+                )?;
+                if k == 0 {
+                    out.0 = line;
+                } else {
+                    out.1 = line;
+                }
+                continue;
+            }
+        };
         let at = format!("{op}/linking/{name}/arc/r");
         let (Some(side), Some(&room)) = (chain.waste, chain.lead_room.get(k)) else {
             return Err(StrategyError::new(
@@ -373,6 +379,49 @@ fn leads(chain: &Chain, l: &Linking, op: &str) -> Result<(Vec<Vec3>, Vec<Vec3>),
         }
     }
     Ok(out)
+}
+
+/// A straight lead of `length` along the chain's first move, ending at its first point
+/// (`k` = 0), or along its last move, starting at its last point (`k` = 1); the point beyond
+/// the chain's end. It must fit the room the strategy measured.
+fn line_lead(chain: &Chain, k: usize, length: f64, at: &str) -> Result<Vec<Vec3>, StrategyError> {
+    let n = chain.points.len();
+    let (end, next) = if k == 0 {
+        (chain.points.first(), chain.points.get(1))
+    } else {
+        (
+            n.checked_sub(1).and_then(|i| chain.points.get(i)),
+            n.checked_sub(2).and_then(|i| chain.points.get(i)),
+        )
+    };
+    let (Some(&p), Some(&q)) = (end, next) else {
+        return Err(StrategyError::new(
+            code::INVALID_VALUE,
+            at,
+            "a lead needs a chain with a move",
+        ));
+    };
+    let room = chain.line_room.get(k).copied().unwrap_or(0.0);
+    if room < length {
+        return Err(StrategyError::new(
+            code::INVALID_VALUE,
+            at,
+            format!(
+                "a line lead {length} mm long does not fit at {p}; there is room for {room:.3} mm"
+            ),
+        ));
+    }
+    let away = Vec2::new(p.x - q.x, p.y - q.y);
+    let len = away.length();
+    if len <= 1e-9 {
+        return Err(StrategyError::new(
+            code::INVALID_VALUE,
+            at,
+            "the chain's end move has no length",
+        ));
+    }
+    let e = away * (length / len);
+    Ok(vec![Vec3::new(p.x + e.x, p.y + e.y, p.z)])
 }
 
 /// Chords per quarter circle of radius `r`, each within 0.002 mm of the arc (inside it, in the

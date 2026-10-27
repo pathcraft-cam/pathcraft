@@ -1,0 +1,120 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": {
+    "name": "11-inch-dxf",
+    "notes": "A 3 x 2 inch pocket with 1/4 inch corner radii from a DXF in inches, 2.5 mm deep."
+  },
+  "machine": {
+    "ref": {
+      "id": "generic-grbl-300x300"
+    }
+  },
+  "tools": [
+    {
+      "id": "flat6",
+      "tool": {
+        "number": 1,
+        "name": "6 mm flat",
+        "cutter": {
+          "kind": "flat",
+          "d": 6
+        },
+        "flute_length": 20,
+        "shank_d": 6,
+        "stickout": 30,
+        "gauge_length": 70,
+        "flutes": 2,
+        "center_cutting": true
+      }
+    }
+  ],
+  "parts": [
+    {
+      "id": "plate",
+      "source": {
+        "path": "part.dxf",
+        "sha256": "337103cf22a599d22245a4e2d4407631e9d244ab4b3575921dfa6934dd0e1051",
+        "format": "dxf"
+      },
+      "transform": [
+        [
+          1,
+          0,
+          0,
+          12.7
+        ],
+        [
+          0,
+          1,
+          0,
+          12.7
+        ],
+        [
+          0,
+          0,
+          1,
+          10
+        ]
+      ],
+      "units_in_file": "inch"
+    }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": {
+        "shape": {
+          "box": {
+            "min": [
+              0,
+              0,
+              0
+            ],
+            "max": [
+              100,
+              75,
+              10
+            ]
+          }
+        },
+        "material": "aluminium"
+      },
+      "wcs": {
+        "register": "G54",
+        "origin": {
+          "stock_corner": {
+            "x": "min",
+            "y": "min",
+            "z": "top"
+          }
+        }
+      },
+      "operations": [
+        {
+          "id": "pocket",
+          "tool": "flat6",
+          "kind": {
+            "pocket": {}
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 1000,
+            "plunge": 300
+          },
+          "heights": {
+            "bottom": -2.5
+          },
+          "linking": {
+            "entry": {
+              "helix": {
+                "r": 2,
+                "angle": 3
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

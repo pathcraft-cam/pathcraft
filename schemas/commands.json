@@ -1721,7 +1721,7 @@
   },
   {
     "docs": {
-      "body": "STL has no units, so `units_in_file` must be right: an inch file read as mm is 25.4 times too small, and the bounding box (an `info` diagnostic) is how you see it. The part stays in the session for later commands.",
+      "body": "STL has no units, so `units_in_file` must be right: an inch file read as mm is 25.4 times too small, and the bounding box (an `info` diagnostic) is how you see it. A drawing reports its curves; anything it skips or joins is a warning. The part stays in the session for later commands.",
       "examples": [
         {
           "expect": {
@@ -1731,10 +1731,19 @@
             "path": "no/such/part.stl"
           },
           "title": "A missing file"
+        },
+        {
+          "expect": {
+            "error": "unsupported"
+          },
+          "params": {
+            "path": "part.obj"
+          },
+          "title": "An unknown extension"
         }
       ],
       "read_only": true,
-      "summary": "Import an STL part and report its size; the bounding box is always reported."
+      "summary": "Import an STL part or a DXF/SVG drawing and report its size; the bounding box is always reported."
     },
     "id": "part.import",
     "output_schema": {
@@ -1809,7 +1818,16 @@
           "properties": {
             "bbox": {
               "$ref": "#/$defs/Bbox",
-              "description": "In mm, after unit conversion."
+              "description": "In mm, after unit conversion; a drawing's is flat (z = 0)."
+            },
+            "curves": {
+              "description": "Curves of a 2D drawing, closed and open, in the order they start in the file (the\nindices a job's `geometry.select.curves` uses).",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "path": {
               "type": "string"
@@ -1818,20 +1836,26 @@
               "type": "string"
             },
             "triangles": {
+              "description": "Triangles of a 3D part.",
               "format": "uint",
               "minimum": 0,
-              "type": "integer"
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "vertices": {
+              "description": "Vertices of a 3D part.",
               "format": "uint",
               "minimum": 0,
-              "type": "integer"
+              "type": [
+                "integer",
+                "null"
+              ]
             }
           },
           "required": [
             "path",
-            "triangles",
-            "vertices",
             "bbox",
             "sha256"
           ],
@@ -2000,13 +2024,13 @@
       "additionalProperties": false,
       "properties": {
         "path": {
-          "description": "An STL file (binary or ASCII).",
+          "description": "An STL (binary or ASCII), DXF or SVG file; the extension names the format.",
           "type": "string"
         },
         "units_in_file": {
           "$ref": "#/$defs/Units",
           "default": "mm",
-          "description": "STL carries no units; state them. Default: `mm`."
+          "description": "The file's units where it does not state them (STL never does; DXF `$INSUNITS` and SVG\nlengths with units win, a contradiction is an error). Default: `mm`."
         }
       },
       "required": [

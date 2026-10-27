@@ -217,6 +217,7 @@ impl Strategy for Drill {
                     entry_room: 0.0,
                     waste: None,
                     lead_room: [0.0, 0.0],
+                    line_room: [0.0, 0.0],
                 });
                 above = z;
             }

@@ -104,6 +104,7 @@ version = "0.0.0"
 dependencies = [
  "pathcraft-gcode",
  "pathcraft-geom",
+ "pathcraft-import",
  "pathcraft-ir",
  "pathcraft-job",
  "pathcraft-linking",

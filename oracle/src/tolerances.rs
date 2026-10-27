@@ -30,6 +30,9 @@ pub struct Tolerances {
     pub rapid_contact_cells: u64,
     /// How far above the simulated stock a vertical G0 descent must stop (mm).
     pub rapid_standoff_mm: f64,
+    /// Height differences below this (mm) are noise, not contact: half the post resolution,
+    /// far above the f32 rounding of stock heights (rapid checks, issue #12).
+    pub height_noise_mm: f64,
     /// Relative tolerance of feed limits after unit conversion.
     pub feed_relative: f64,
     pub ramp_angle_deg: f64,

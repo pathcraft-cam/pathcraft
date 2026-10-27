@@ -423,11 +423,13 @@ impl Heightmap {
     }
 
     /// Rapid contact: the tool (cutter and shank) swept over the XY box spanned by start and end
-    /// at the lower of the two tip heights. Does not change the stock.
+    /// at the lower of the two tip heights. Stock reaching at most `noise` into the tool is not
+    /// contact (f32 heights and post rounding). Does not change the stock.
     pub fn rapid_contact(
         &self,
         cutter: &CutterShape,
         seg: &PoseSegment,
+        noise: f64,
     ) -> Result<RapidContact, Unsupported> {
         require_z(seg)?;
         let (a, b) = (seg.from.p, seg.to.p);
@@ -456,9 +458,9 @@ impl Heightmap {
                     continue;
                 }
                 let d = box_dist(x, y, x0, x1, y0, y1);
-                let pen = if d <= r && h > zl {
+                let pen = if d <= r && h > zl + noise {
                     h - zl
-                } else if d <= rs && h > zl + fl {
+                } else if d <= rs && h > zl + fl + noise {
                     h - zl - fl
                 } else {
                     continue;

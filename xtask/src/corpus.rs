@@ -12,7 +12,8 @@ use std::collections::BTreeMap;
 
 /// The metrics a floor may name, read from a `job.run` result.
 /// `gouge_mm` and `leftover_mm` are the report's `max_gouge_mm` and `max_leftover_mm`;
-/// `warnings` counts the report's `warn` findings.
+/// `warnings` counts the report's `warn` findings, from its per-code `counts` (the findings
+/// list itself is capped).
 pub const METRICS: &[&str] = &["coverage_pct", "gouge_mm", "leftover_mm", "warnings"];
 
 /// Measured metrics of one corpus part.
@@ -149,13 +150,24 @@ pub fn measure(result: &Value) -> Result<Measured, String> {
     ] {
         m.insert(metric.to_owned(), num(&metrics[name], name)?);
     }
-    let warnings = report["findings"]
+    let findings = report["findings"]
         .as_array()
-        .ok_or("the report has no findings")?
-        .iter()
-        .filter(|f| f["severity"] == "warn")
-        .count();
-    m.insert("warnings".to_owned(), warnings as f64);
+        .ok_or("the report has no findings")?;
+    let counts = report["counts"]
+        .as_object()
+        .ok_or("the report has no counts")?;
+    // A code's severity is that of its findings; the counts are not capped.
+    let mut warnings = 0.0;
+    for (code, n) in counts {
+        let warn = findings
+            .iter()
+            .find(|f| f["code"].as_str() == Some(code.as_str()))
+            .is_some_and(|f| f["severity"] == "warn");
+        if warn {
+            warnings += num(n, code)?;
+        }
+    }
+    m.insert("warnings".to_owned(), warnings);
     Ok(m)
 }
 
@@ -227,11 +239,17 @@ mod tests {
     fn measure_reads_a_run_result() {
         let r = json!({ "value": { "report": {
             "metrics": { "coverage_pct": 100.0, "max_gouge_mm": 0.0, "max_leftover_mm": 0.0 },
-            "findings": [{ "severity": "warn" }, { "severity": "metric" }]
+            "findings": [
+                { "code": "unexpected_leftover", "severity": "warn" },
+                { "code": "gouge", "severity": "block" },
+                { "code": "coverage", "severity": "metric" }
+            ],
+            "counts": { "unexpected_leftover": 48, "gouge": 1 }
         } } });
         let m = measure(&r).unwrap();
         assert_eq!(m["coverage_pct"], 100.0);
-        assert_eq!(m["warnings"], 1.0);
+        // The counts, not the (capped) findings list.
+        assert_eq!(m["warnings"], 48.0);
         assert!(measure(&json!({})).is_err());
     }
 }

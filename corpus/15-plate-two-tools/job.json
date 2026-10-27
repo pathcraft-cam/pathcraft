@@ -1,0 +1,210 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": {
+    "name": "15-plate-two-tools",
+    "notes": "A plate in one setup with two tools: faced 0.5 mm with a 10 mm end mill, then a pocket, four corner holes and the outline with two tabs with a 6 mm end mill."
+  },
+  "machine": {
+    "ref": {
+      "id": "generic-grbl-300x300"
+    }
+  },
+  "tools": [
+    {
+      "id": "flat10",
+      "tool": {
+        "number": 1,
+        "name": "10 mm flat",
+        "cutter": {
+          "kind": "flat",
+          "d": 10
+        },
+        "flute_length": 25,
+        "shank_d": 10,
+        "stickout": 35,
+        "gauge_length": 75,
+        "flutes": 2,
+        "center_cutting": true
+      }
+    },
+    {
+      "id": "flat6",
+      "tool": {
+        "number": 2,
+        "name": "6 mm flat",
+        "cutter": {
+          "kind": "flat",
+          "d": 6
+        },
+        "flute_length": 20,
+        "shank_d": 6,
+        "stickout": 30,
+        "gauge_length": 70,
+        "flutes": 2,
+        "center_cutting": true
+      }
+    }
+  ],
+  "parts": [
+    {
+      "id": "plate",
+      "source": {
+        "path": "part.dxf",
+        "sha256": "867796f6305e3fcb4b4e290c7d62bea8a564e974720245c69047a41abdef5cf4",
+        "format": "dxf"
+      },
+      "transform": [
+        [
+          1,
+          0,
+          0,
+          1.5
+        ],
+        [
+          0,
+          1,
+          0,
+          1.5
+        ],
+        [
+          0,
+          0,
+          1,
+          11.5
+        ]
+      ]
+    }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": {
+        "shape": {
+          "box": {
+            "min": [
+              0,
+              0,
+              0
+            ],
+            "max": [
+              93,
+              63,
+              12
+            ]
+          }
+        },
+        "material": "aluminium"
+      },
+      "wcs": {
+        "register": "G54",
+        "origin": {
+          "stock_corner": {
+            "x": "min",
+            "y": "min",
+            "z": "top"
+          }
+        }
+      },
+      "operations": [
+        {
+          "id": "face",
+          "tool": "flat10",
+          "kind": {
+            "facing": {}
+          },
+          "feeds": {
+            "rpm": 14000,
+            "cut": 1500,
+            "plunge": 300
+          },
+          "heights": {}
+        },
+        {
+          "id": "pocket",
+          "tool": "flat6",
+          "kind": {
+            "pocket": {}
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 1000,
+            "plunge": 300
+          },
+          "heights": {
+            "bottom": -4
+          },
+          "linking": {
+            "entry": {
+              "helix": {
+                "r": 2,
+                "angle": 3
+              }
+            }
+          },
+          "geometry": {
+            "select": {
+              "curves": [
+                1
+              ]
+            }
+          }
+        },
+        {
+          "id": "holes",
+          "tool": "flat6",
+          "kind": {
+            "drill": {}
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 1000,
+            "plunge": 300
+          },
+          "heights": {
+            "bottom": -8
+          },
+          "geometry": {
+            "select": {
+              "curves": [
+                2,
+                3,
+                4,
+                5
+              ]
+            }
+          }
+        },
+        {
+          "id": "outline",
+          "tool": "flat6",
+          "kind": {
+            "profile": {
+              "tabs": {
+                "count": 2,
+                "width": 6,
+                "height": 2
+              }
+            }
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 1000,
+            "plunge": 300
+          },
+          "heights": {
+            "bottom": -8,
+            "step_down": 2
+          },
+          "geometry": {
+            "select": {
+              "curves": [
+                0
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

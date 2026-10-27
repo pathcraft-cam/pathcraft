@@ -48,6 +48,9 @@ pub enum GeomError {
     },
     /// This curve encloses no area.
     Degenerate { curve: usize },
+    /// Splitting the plane into faces, or a face into triangles, failed near this point (a
+    /// numerical failure on near-degenerate input; never a silently wrong result).
+    Planar { at: Vec2 },
 }
 
 impl fmt::Display for GeomError {
@@ -79,6 +82,9 @@ impl fmt::Display for GeomError {
                 write!(f, "curves {first} and {second} cross or touch at {at}")
             }
             GeomError::Degenerate { curve } => write!(f, "curve {curve} encloses no area"),
+            GeomError::Planar { at } => {
+                write!(f, "splitting the plane into faces failed near {at}")
+            }
         }
     }
 }
@@ -397,6 +403,17 @@ impl Polyline {
         bb
     }
 
+    /// The curve moved by `d`, checked again (a far move can round a short segment away).
+    pub fn translated(&self, d: Vec2) -> Result<Polyline, GeomError> {
+        Polyline::new(
+            self.vertices
+                .iter()
+                .map(|v| Vertex::arc(v.p + d, v.bulge))
+                .collect(),
+            self.closed,
+        )
+    }
+
     /// The same curve traversed the other way.
     pub fn reversed(&self) -> Polyline {
         let n = self.vertices.len();
@@ -533,6 +550,24 @@ mod tests {
 
     fn v(x: f64, y: f64) -> Vec2 {
         Vec2::new(x, y)
+    }
+
+    #[test]
+    fn translated_moves_every_vertex_and_keeps_bulges() {
+        let c = Polyline::new(
+            vec![
+                Vertex::arc(v(1.0, 0.0), 1.0),
+                Vertex::arc(v(-1.0, 0.0), 1.0),
+            ],
+            true,
+        )
+        .unwrap();
+        let t = c.translated(v(10.0, -5.0)).unwrap();
+        assert_eq!(t.vertices()[0], Vertex::arc(v(11.0, -5.0), 1.0));
+        assert_eq!(t.vertices()[1], Vertex::arc(v(9.0, -5.0), 1.0));
+        assert!((t.signed_area().unwrap() - c.signed_area().unwrap()).abs() < 1e-12);
+        // A move that loses the coordinates to rounding is an error, not a broken curve.
+        assert!(square(1e-3).translated(v(1e15, 0.0)).is_err());
     }
 
     fn square(s: f64) -> Polyline {

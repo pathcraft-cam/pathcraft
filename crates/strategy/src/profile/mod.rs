@@ -235,6 +235,62 @@ pub(crate) fn lead_room(
 
 /// Lead rooms are not measured beyond this (mm).
 const LEAD_ROOM_MAX: f64 = 50.0;
+/// Sampling step (mm) along a line lead's ray.
+const LINE_STEP: f64 = 0.05;
+
+/// Whether the segment `a b` crosses `c d` beyond `a`, inside `c d` (touching an end of `c d`,
+/// a path vertex, is left to the side test).
+fn meets_beyond_start(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> bool {
+    let r = b - a;
+    let s = d - c;
+    let den = r.cross(s);
+    if den.abs() <= EPS * r.length() * s.length() {
+        return false; // parallel: running along a path is not leaving the waste side
+    }
+    let t = (c - a).cross(s) / den;
+    let u = (c - a).cross(r) / den;
+    t > 1e-9 && t <= 1.0 && u > 1e-9 && u < 1.0 - 1e-9
+}
+
+/// Longest straight lead (mm, up to `LEAD_ROOM_MAX`) from `p` in the direction `away`: the ray
+/// may cross none of the tool paths `edges` beyond `p`, and every sample along it (every
+/// `LINE_STEP`) lies where `allowed` holds or on a path. The room for a line lead.
+pub(crate) fn line_room(
+    p: Vec2,
+    away: Vec2,
+    edges: &[(Vec2, Vec2)],
+    allowed: &dyn Fn(Vec2) -> bool,
+) -> f64 {
+    let len = away.length();
+    if len <= EPS {
+        return 0.0;
+    }
+    let u = away * (1.0 / len);
+    let near_path = |c: Vec2| {
+        edges.iter().any(|&(a, b)| {
+            let d = b - a;
+            let dd = d.dot(d);
+            let t = if dd > 0.0 {
+                ((c - a).dot(d) / dd).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            (c - (a + d * t)).length() <= 1e-6
+        })
+    };
+    let steps = (LEAD_ROOM_MAX / LINE_STEP) as usize;
+    let mut good = 0.0;
+    for k in 1..=steps {
+        let t = LINE_STEP * k as f64;
+        let c = p + u * t;
+        let crossed = edges.iter().any(|&(a, b)| meets_beyond_start(p, c, a, b));
+        if crossed || !(allowed(c) || near_path(c)) {
+            break;
+        }
+        good = t;
+    }
+    good
+}
 
 impl Strategy for Profile {
     fn plan(&self, ctx: &Context) -> Result<Plan, StrategyError> {
@@ -319,7 +375,7 @@ impl Strategy for Profile {
         match self.side {
             ProfileSide::Outside | ProfileSide::Inside => {
                 let regions = planar::selected_regions(ctx, &ctx.select)?;
-                let off = d / 2.0 + h.allowance_xy.unwrap_or(0.0);
+                let off = d / 2.0 + h.allowance_xy.unwrap_or(0.0) + crate::WALL_MARGIN;
                 let outside = self.side == ProfileSide::Outside;
                 for (ri, r) in regions.iter().enumerate() {
                     let grown = r
@@ -450,6 +506,29 @@ impl Strategy for Profile {
                 _ => [0.0, 0.0],
             }
         };
+        let line_rooms = |pts: &[Vec3]| -> [f64; 2] {
+            if waste.is_none() || edges.is_empty() {
+                return [0.0, 0.0];
+            }
+            let at = |p: Vec3, away: Vec2| {
+                line_room(p.xy(), away, &edges, &|c| {
+                    let inside = sets.iter().any(|r| r.contains(c));
+                    if outside { !inside } else { inside }
+                })
+            };
+            let n = pts.len();
+            match (
+                pts.first(),
+                pts.get(1),
+                n.checked_sub(2).and_then(|i| pts.get(i)),
+                pts.last(),
+            ) {
+                (Some(&a), Some(&b), Some(&y), Some(&z)) if n >= 2 => {
+                    [at(a, a.xy() - b.xy()), at(z, z.xy() - y.xy())]
+                }
+                _ => [0.0, 0.0],
+            }
+        };
 
         let mut chains = Vec::new();
         for (gi, path) in paths.iter().enumerate() {
@@ -485,6 +564,7 @@ impl Strategy for Profile {
                 if !below_tabs {
                     let points: Vec<Vec3> = path.points.iter().map(|&p| lift(p)).collect();
                     let lead_room = rooms(&points);
+                    let line_room = line_rooms(&points);
                     chains.push(Chain {
                         points,
                         material_top: prev,
@@ -494,6 +574,7 @@ impl Strategy for Profile {
                         entry_room: 0.0,
                         waste,
                         lead_room,
+                        line_room,
                     });
                 } else {
                     // Cut between the tabs; each stretch is entered beside a tab, whose top is
@@ -513,6 +594,7 @@ impl Strategy for Profile {
                         let points: Vec<Vec3> =
                             path.between(&cum, s0, s1).into_iter().map(lift).collect();
                         let lead_room = rooms(&points);
+                        let line_room = line_rooms(&points);
                         chains.push(Chain {
                             points,
                             material_top: entry_top,
@@ -522,6 +604,7 @@ impl Strategy for Profile {
                             entry_room: 0.0,
                             waste,
                             lead_room,
+                            line_room,
                         });
                     }
                 }

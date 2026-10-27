@@ -1,0 +1,13 @@
+{
+  "floors": {
+    "max_gouge_mm": 0.0,
+    "max_leftover_mm": 2.5,
+    "max_warnings": 40.0,
+    "min_coverage_pct": 99.99866666666667
+  },
+  "job": "job.json",
+  "operations": [
+    "pocket"
+  ],
+  "schema": "pathcraft.corpus-expect/1"
+}

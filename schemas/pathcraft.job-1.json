@@ -1540,6 +1540,13 @@
         "stock": {
           "$ref": "#/$defs/Stock"
         },
+        "verify_part": {
+          "description": "A 3D part (`parts[].id`, STL) of the finished shape that the oracle verifies this\nsetup's programs against (D30). Default: the operations' part, or for 2D drawings a part\nderived from the drawing and the operations.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "wcs": {
           "$ref": "#/$defs/Wcs"
         },
