@@ -132,8 +132,7 @@
             "plunge": 300
           },
           "heights": {
-            "bottom": -4,
-            "step_down": 2
+            "bottom": -4
           },
           "linking": {
             "entry": {

@@ -336,3 +336,96 @@ fn envelope_and_span_checks() {
     assert_eq!(r.count(code::ENVELOPE_SPAN_ONLY), 1);
     assert_eq!(r.count(code::ENVELOPE), 1, "{:?}", blocks(&r));
 }
+
+/// Issue #12: stock heights are f32, so a floor cut at −6.667 is stored as −6.66699982. A
+/// retract straight up from it, and a descent stopping exactly 1 mm above it, are within
+/// `height_noise_mm` of the limits and pass; real contact and a short descent still fail.
+#[test]
+fn rapids_at_non_binary_depths_clear_f32_noise() {
+    let part = box_mesh(v(0.0, 0.0, -10.0), v(20.0, 20.0, -8.0));
+    let inp = input(part, v(0.0, 0.0, -10.0), v(20.0, 20.0, 0.0));
+    let floor = |extra: Vec<String>| {
+        let mut b = vec![
+            "G0 X5 Y10".to_owned(),
+            "G0 Z1".to_owned(),
+            "G1 Z-6.667 F300".to_owned(),
+            "G1 X15 F1000".to_owned(),
+        ];
+        b.extend(extra);
+        program(&b)
+    };
+    let good = floor(vec![
+        "G0 Z5".to_owned(),
+        "G0 X10 Y10".to_owned(),
+        "G0 Z-5.667".to_owned(),
+        "G1 Z-6.667 F300".to_owned(),
+        "G1 X5 F1000".to_owned(),
+    ]);
+    let r = verify(&text(&good), &inp);
+    assert!(r.pass, "{:?}", blocks(&r));
+    assert_eq!(r.count(code::RAPID_CONTACT), 0);
+    assert_eq!(r.count(code::RAPID_CLEARANCE), 0);
+    // A rapid 0.002 mm into the floor is contact (and so is the retract that follows it, from
+    // the same depth).
+    let bad = "G0 X5".to_owned();
+    let lines = floor(vec!["G1 Z-6.669 F300".to_owned(), bad.clone()]);
+    let r = verify(&text(&lines), &inp);
+    let rc: Vec<_> = r.with_code(code::RAPID_CONTACT).collect();
+    assert!(!rc.is_empty(), "{:?}", blocks(&r));
+    assert_eq!(rc[0].line, line_of(&lines, &bad));
+    assert!((rc[0].value.unwrap() - 0.002).abs() < 1e-5);
+    // A descent stopping 0.99 mm above the floor is too close.
+    let bad = "G0 Z-5.677".to_owned();
+    let lines = floor(vec![
+        "G0 Z5".to_owned(),
+        "G0 X10 Y10".to_owned(),
+        bad.clone(),
+    ]);
+    let r = verify(&text(&lines), &inp);
+    let f: Vec<_> = r.with_code(code::RAPID_CLEARANCE).collect();
+    assert_eq!(f.len(), 1, "{:?}", blocks(&r));
+    assert_eq!(f[0].line, line_of(&lines, &bad));
+}
+
+/// Issue #13: along a wall that does not run with the grid, posting at 0.001 mm resolution puts
+/// the cut a fraction of a micrometre into the part, and a cell centre in that sliver used to
+/// read as a full-depth heightmap gouge. Within `tol.gouge` of the surface it is no gouge; a
+/// cut 0.05 mm too close still is, in both finders.
+#[test]
+fn a_sub_micron_overcut_at_a_slanted_wall_is_no_gouge() {
+    for deg in [7.0, 23.0, 41.0] {
+        let (s, c) = pathcraft_geom::m::sin_cos_deg(deg);
+        let rot = move |x: f64, y: f64| {
+            let (dx, dy) = (x - 25.0, y - 10.0);
+            (25.0 + c * dx - s * dy, 10.0 + s * dx + c * dy)
+        };
+        let part = map_mesh(&box_mesh(v(5.0, 5.0, -10.0), v(45.0, 15.0, 0.0)), rot);
+        let inp = input(part, v(-10.0, -10.0, -10.0), v(60.0, 30.0, 0.0));
+        // The 6 mm cutter's edge at y = tool centre + 3; the wall is y = 5.
+        for (y, gouge) in [("2.0004", false), ("2.05", true)] {
+            let body = vec![
+                format!("G0 X-4 Y{y}"),
+                "G0 Z1".to_owned(),
+                "G1 Z-5 F300".to_owned(),
+                "G1 X54 F1000".to_owned(),
+                "G0 Z5".to_owned(),
+            ];
+            let lines = map_program(&program(&body), (0.0, 0.0), rot);
+            let r = verify(&text(&lines), &inp);
+            if gouge {
+                assert!(!r.pass, "{deg}°");
+                for finder in ["exact", "heightmap"] {
+                    assert!(
+                        r.with_code(code::GOUGE)
+                            .any(|f| f.detail.as_deref() == Some(finder)),
+                        "{deg}°: no {finder} gouge: {:?}",
+                        blocks(&r)
+                    );
+                }
+            } else {
+                assert_eq!(r.count(code::GOUGE), 0, "{deg}°: {:?}", blocks(&r));
+                assert!(r.pass, "{deg}°: {:?}", blocks(&r));
+            }
+        }
+    }
+}

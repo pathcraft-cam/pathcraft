@@ -1,6 +1,6 @@
 # Oracle (`oracle/`, crate `pathcraft-oracle`) **[ORACLE]**
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-23 · **Change:** minor (D15: CODEOWNERS and branch
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (#12, #13, owner-approved, written by an agent for owner review: `height_noise_mm` in the rapid checks; grid gouges within `tol.gouge` of the surface left to the exact check; before that, D15: CODEOWNERS and branch
 > protection enforce ownership; before that, major, owner-approved: finding severities, part mesh rule, ramp-angle check, strict dialect reading, order-independent sweep,
 > achievable-surface cost, metamorphic and mutation tests)
 
@@ -174,8 +174,13 @@ pub trait HeightField: StockModel {
      leftover test against `part_h + allowance_z` alone (see the cost note in §3). This is how the oracle tells
      "the tool physically cannot reach" from "the strategy missed it" without trusting the
      strategy's warnings.
-   * **Gouge**: `stock_h[q] < part_h[q] − tol.gouge`. The report gives location, depth, and the
-     line of the move that caused it (the move that produced the cell's final height, step 3).
+   * **Gouge**: `stock_h[q] < part_h[q] − tol.gouge`, unless the cut point (the cell centre at
+     `stock_h[q]`, and halfway up to `part_h[q]`) lies within `tol.gouge` of the part surface:
+     that is no gouge by the definition in step 3b, and walls are judged by the exact check.
+     Without this, a sub-micron overcut from post rounding beside a wall that does not run along
+     the grid read as a full-depth gouge wherever a cell centre fell into it (#13). The report
+     gives location, depth, and the line of the move that caused it (the move that produced the
+     cell's final height, step 3).
    * **Unexpected leftover**: `stock_h[q] > max(part_h[q] + allowance_z, ach[q]) + scallop_max + tol.leftover`
      and `q` not inside a declared `ignore_region`. A declared region is still *reported* (as info),
      and the corpus tracks its area, so a strategy cannot quietly excuse itself.
@@ -213,6 +218,7 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 | `tol.leftover` | **0.02 mm** above target (`target = part + allowance`, or the achievable surface) | Looser than gouge. Leftover material is a quality issue, not a safety one. |
 | `scallop_max` | from the operation (declared), default 0.01 mm for finishing | Scallops are expected. Their declared height is checked against the analytic formula. |
 | `tol.rapid_contact` | **0** removed cells (any contact is an error) | Rapids must never touch stock. |
+| Height noise (`height_noise_mm`) | **0.0005 mm**: stock reaching at most this into a rapid is no contact, and a descent may stop this much short of the standoff | Half the post resolution: two programs closer than that cannot be told apart in the G-code, so they must not be judged apart. Far above the f32 rounding of stock heights (≈ 1e-5 mm at 100 mm), which made a retract from a floor at −6.667 "touch" it (#12). |
 | Rapid clearance | Rapids across the part stay on or outside the clearance surface (`z ≥ safe_z` for a plane, `r ≥ safe_r` for a cylinder). Vertical G0 descents must stop ≥ **1.0 mm** above the simulated stock under the full tool footprint | "Rapid below safe Z" is an error, not a warning. A keep-down rapid policy is a later, opt-in mode (`rapid_policy = clearance(2.0 mm)`). |
 | Feed limits | exact (relative tolerance 1e-9 after unit conversion) | Hard machine limits. |
 | Ramp angle | exact, against the tool's `max_ramp_angle` | A tool data limit, like the feed limits. |

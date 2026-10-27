@@ -30,6 +30,7 @@ use pathcraft_gcode::FeedMode;
 use pathcraft_gcode::Joints;
 use pathcraft_gcode::Mode;
 use pathcraft_gcode::SpindleDir;
+use pathcraft_geom::Vec3;
 use pathcraft_geom::m;
 use std::collections::BTreeMap;
 
@@ -807,7 +808,7 @@ impl<'a> Run<'a> {
         let (fi, line, column) = (st.fi, ev.line, ev.column);
         let at = |f: Finding| f.at_line(fi, line, column);
         let Some(hm) = &self.hm else { return };
-        match hm.rapid_contact(&tool.shape, s) {
+        match hm.rapid_contact(&tool.shape, s, self.tol.height_noise_mm) {
             Err(u) => {
                 col.push(at(Finding::new(u.code, Severity::Block, u.message)));
                 return;
@@ -835,7 +836,7 @@ impl<'a> Run<'a> {
         if a.x == b.x && a.y == b.y {
             if b.z < a.z
                 && let Some(top) = hm.max_under(b.x, b.y, r)
-                && b.z < top + self.tol.rapid_standoff_mm
+                && b.z < top + self.tol.rapid_standoff_mm - self.tol.height_noise_mm
             {
                 col.push(
                     at(Finding::new(
@@ -1042,7 +1043,19 @@ impl<'a> Run<'a> {
                 removed += h0 - h.max(bottom);
                 let ph = part_h.get(k).map_or(f64::NEG_INFINITY, |&p| p as f64);
                 let mut ok = true;
-                if tag != 0 && ph.is_finite() && h < ph - self.tol.gouge_mm {
+                // A cell centre within tol.gouge of the part surface is not a gouge (the
+                // definition in §2 step 3b): sub-micron overcuts at walls that do not run along
+                // the grid would otherwise read as full-depth gouges (issue #13). The exact part
+                // check judges walls.
+                let near_surface = |ex: &ExactPart| {
+                    let d = |z: f64| ex.bvh().distance(Vec3::new(g.cx(i), g.cy(j), z));
+                    d(h).max(d((h + ph) / 2.0)) <= self.tol.gouge_mm
+                };
+                if tag != 0
+                    && ph.is_finite()
+                    && h < ph - self.tol.gouge_mm
+                    && !self.exact.as_ref().is_some_and(near_surface)
+                {
                     ok = false;
                     let depth = ph - h;
                     let entry = gouges.entry(tag).or_insert((0.0, [0.0; 3]));

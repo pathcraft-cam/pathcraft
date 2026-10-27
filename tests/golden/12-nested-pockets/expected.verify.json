@@ -8,10 +8,10 @@
       "counts": {
         "unexpected_leftover": 96
       },
-      "moves": 3942,
+      "moves": 5010,
       "name": "T1",
       "pass": true,
-      "removed_volume_mm3": 8705.779999996055
+      "removed_volume_mm3": 8705.779999996057
     }
   ],
   "findings": [
