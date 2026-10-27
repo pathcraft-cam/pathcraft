@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (derived part: profile `on`, pinch vertices)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (verified output enforced by type)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -992,6 +992,12 @@ with a location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 
 * The pipeline cannot write a program that failed verification, that is, one with a `block`
   finding ([oracle.md](oracle.md) §2, step 5). `job.run` returns the report and
   an error, and leaves the output file unwritten. `--unsafe-skip-verify` does not exist.
+  The types carry it: `job.run` writes or returns G-code only from a `Verified`
+  (`engine/src/verified.rs`). Only a passing `Judged` hands one out, and only `verified::judge`
+  makes a `Judged`, by running the oracle on the exact text it keeps, so the report always
+  belongs to the text that goes out. A new G-code output (a UI export, an MCP tool) goes through
+  `write_if_verified` and so needs a `Judged`. `Host::write` itself still takes plain bytes
+  (`sim.render_png` writes images), so review keeps G-code away from it.
 * **No network.** The app, the CLI and the MCP server make no network calls: no telemetry, no
   update check. `deny.toml` bans HTTP and network client crates (`reqwest`, `hyper`, `ureq`, …) in
   every PathCraft crate, and tokio, if a front end ever uses it, runs without its `net`

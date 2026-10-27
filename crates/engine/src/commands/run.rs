@@ -14,6 +14,7 @@ use crate::load::JobSource;
 use crate::load::load_job;
 use crate::pipeline;
 use crate::sha256;
+use crate::verified::Judged;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
@@ -109,16 +110,15 @@ fn file_name(output: &str, tool: u32, many: bool) -> String {
     }
 }
 
-/// Writes the files only when the report has no `block` finding; otherwise the command fails
-/// with every finding and nothing is written.
+/// Writes the files (or returns their text) only when the oracle passed them; otherwise the
+/// command fails with every finding and nothing is written.
 pub(crate) fn write_if_verified(
     ctx: &mut Ctx,
-    report: &pathcraft_oracle::Report,
-    names: &[String],
-    files: &[(u32, String)],
+    judged: &Judged,
     output: Option<&str>,
 ) -> Result<Vec<RunFile>, CommandError> {
-    if !report.pass {
+    let (report, names) = (judged.report(), judged.names());
+    let Some(verified) = judged.verified() else {
         let blocks = report
             .findings
             .iter()
@@ -131,7 +131,8 @@ pub(crate) fn write_if_verified(
         e.diagnostics = pipeline::report_diagnostics(report, names);
         e.location = e.diagnostics.iter().find_map(|d| d.location.clone());
         return Err(e);
-    }
+    };
+    let files = verified.files();
     let many = files.len() > 1;
     let mut out = Vec::new();
     // Every file is verified before any is written; a failed write leaves earlier files, which
@@ -194,11 +195,12 @@ impl Command for Run {
             },
         )?;
         let c = pipeline::check_setup(ctx, &loaded, p.setup.as_deref())?;
-        let (g, report) = (c.generated, c.report);
-        let written = write_if_verified(ctx, &report, &c.names, &c.files, p.output.as_deref())?;
+        let g = c.generated;
+        let written = write_if_verified(ctx, &c.judged, p.output.as_deref())?;
+        let report = c.judged.report();
         let mut diagnostics = g.diagnostics;
         diagnostics.extend(
-            pipeline::report_diagnostics(&report, &c.names)
+            pipeline::report_diagnostics(report, c.judged.names())
                 .into_iter()
                 .filter(|d| d.severity != crate::Severity::Error),
         );
@@ -208,7 +210,7 @@ impl Command for Run {
                 setup: g.setup_id,
                 dialect: c.dialect,
                 files: written,
-                report: pipeline::report_value(&report),
+                report: pipeline::report_value(report),
             },
             diagnostics,
         })
