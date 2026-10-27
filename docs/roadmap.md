@@ -41,8 +41,8 @@ The stage moves only when every item of its gate passes. Moving the stage is an 
 
 | Stage | Gate | Expected at |
 |---|---|---|
-| plan | Design and roadmap under owner review; no code | now |
-| pre-alpha | Every M0 exit criterion passes in CI | end of M0 |
+| plan | Design and roadmap under owner review; no code | before M0 |
+| pre-alpha | Every M0 exit criterion passes in CI | end of M0 (reached 2026-10-27, D37) |
 | alpha | Every M1 exit criterion passes, and the owner has cut at least 3 corpus 2.5D parts from verified PathCraft output on one committed controller (the owner's Smoothieware machine) without a surprise (sign-off noted in the commit that moves the stage) | end of M1 |
 | beta | Every M2–M4 exit criterion passes; every v1 operation is reachable from the UI, the CLI and MCP | end of M4 |
 | 1.0 | Every M5 exit criterion passes, including the owner's hardware sign-off per dialect family | end of M5 |
@@ -78,17 +78,17 @@ multi-axis-ready formats (pose IR, tool-axis policy, kinematic chains, joint-spa
 | M0.11 | corpus (5 parts) + goldens + injected-fault tests | 4 |
 | M0.12 | kin: chain data types, `fk`, `ik` without rotary motion, `unwrap`; hand-computed 4/5-axis `fk` cases | 4 |
 
-Exit criteria:
-- [ ] `pathcraft-cli run corpus/01-block/job.json -o out.nc` and the same call via MCP `job_run` produce byte-identical output, and both include a passing verify report.
-- [ ] Injected faults are caught at the correct source line: (a) a feed move 0.5 mm into a wall gives `gouge`, and so does a 0.02 mm sideways gouge into a grid-aligned wall (exact part check); (b) a G0 through stock gives `rapid_contact`; (c) a missing G21 gives `preamble`; (d) F above `max_cut` gives `feed_limit`. Each is a test.
-- [ ] Analytic: facing flatness 0.000 mm; faced-volume error within the [oracle.md](oracle.md) §3 bound on 3 stock sizes.
-- [ ] 5 corpus parts × facing: 0 errors; coverage of the faced region = 100 %.
-- [ ] Determinism: goldens are identical on every Tier 1 platform and wasm32-wasip1, with 1 and 8 threads.
-- [ ] `cargo xtask layers` rejects a deliberately bad dependency (test fixture).
-- [ ] All L0–L5 + oracle crates build for wasm32-unknown-unknown.
-- [ ] Multi-axis readiness: a job with `tool_axis: Indexed`, a setup with rotary workholding, and G-code with an `A` word on a machine without an A axis each return `unsupported_axis_mode` at the right location (JSON pointer or line). Each is a test.
-- [ ] `kin::fk` and `oracle::fk` each match 10 hand-computed poses (4th axis along X; AC trunnion) within 1e-9 mm and 1e-9 rad.
-- [ ] Oracle self-tests ([oracle.md](oracle.md) §4): the metamorphic tests pass, and the mutation detection rate is 100 % for `block` defects deeper than 2 × `tol.gouge` on the 5 corpus parts.
+Exit criteria (met 2026-10-27: the full CI run on `main` is green on every platform; stage pre-alpha, D37):
+- [x] `pathcraft-cli run corpus/01-block/job.json -o out.nc` and the same call via MCP `job_run` produce byte-identical output, and both include a passing verify report. *(tests: `cli_run_and_mcp_job_run_write_identical_bytes`, `corpus_01_block_cli_and_mcp_write_the_golden_bytes` (apps/pathcraft-cli/tests/cli.rs))*
+- [x] Injected faults are caught at the correct source line: (a) a feed move 0.5 mm into a wall gives `gouge`, and so does a 0.02 mm sideways gouge into a grid-aligned wall (exact part check); (b) a G0 through stock gives `rapid_contact`; (c) a missing G21 gives `preamble`; (d) F above `max_cut` gives `feed_limit`. Each is a test. *(tests: `injected_faults_are_caught_at_their_line` per corpus part (engine corpus tests), oracle/tests/faults.rs)*
+- [x] Analytic: facing flatness 0.000 mm; faced-volume error within the [oracle.md](oracle.md) §3 bound on 3 stock sizes. *(tests: `facing_is_flat_and_the_faced_volume_is_within_the_bound` (engine corpus tests), oracle/tests/analytic.rs)*
+- [x] 5 corpus parts × facing: 0 errors; coverage of the faced region = 100 %. *(`cargo xtask verify-corpus`: 01–05 at 100 % coverage, 0 errors)*
+- [x] Determinism: goldens are identical on every Tier 1 platform and wasm32-wasip1, with 1 and 8 threads. *(`cargo xtask golden` with 1 and 8 threads on every Tier 1 platform; CI job `goldens (wasm32-wasip1)`)*
+- [x] `cargo xtask layers` rejects a deliberately bad dependency (test fixture). *(tests: `rejects_a_dependency_on_a_higher_layer` and the other rejection tests in xtask/src/layers.rs)*
+- [x] All L0–L5 + oracle crates build for wasm32-unknown-unknown. *(`cargo xtask wasm-check`, CI job `wasm`)*
+- [x] Multi-axis readiness: a job with `tool_axis: Indexed`, a setup with rotary workholding, and G-code with an `A` word on a machine without an A axis each return `unsupported_axis_mode` at the right location (JSON pointer or line). Each is a test. *(tests: `multi_axis_readiness_tool_axis_indexed`, `multi_axis_readiness_rotary_workholding` (crates/job/tests/job.rs), `an_a_word_on_a_machine_without_a_is_unsupported_axis_mode_at_its_line` (oracle/tests/faults.rs))*
+- [x] `kin::fk` and `oracle::fk` each match 10 hand-computed poses (4th axis along X; AC trunnion) within 1e-9 mm and 1e-9 rad. *(tests: crates/kin/src/tests.rs, oracle/tests/fk.rs)*
+- [x] Oracle self-tests ([oracle.md](oracle.md) §4): the metamorphic tests pass, and the mutation detection rate is 100 % for `block` defects deeper than 2 × `tol.gouge` on the 5 corpus parts. *(tests: `mutants_deeper_than_twice_tol_gouge_are_all_caught` per corpus part (engine corpus tests), oracle/tests/metamorphic.rs, oracle/tests/mutation.rs)*
 
 ## M1 — 2.5D core (≈ 166 h)
 

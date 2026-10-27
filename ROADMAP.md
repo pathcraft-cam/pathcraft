@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-**Stage: plan (Phase 1)** · next: pre-alpha (owner decision): M0 is on `main`, its exit criteria count once the full CI run there is green · M1 under way: 14 of 17 packages in
+**Stage: pre-alpha (Phase 1)** since 2026-10-27 (D37): every M0 exit criterion passes in CI · next: alpha at the end of M1 ([stages](docs/roadmap.md#stages)) · M1 under way: 14 of 17 packages in
 
 > **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (D36: M1.17 verification reference)
 
