@@ -279,6 +279,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
   acceptance; a real GRBL machine for the "parts cut" criterion).
 - Release signing (Apple developer account, Windows code-signing certificate) costs money: owner
   decision before M5.
+- Doc review for the end of M0 (D40): every doc was last reviewed on 2026-10-23, during M0.
+  Review `ROADMAP.md` and each file in `docs/` against the code, fix what is stale, and update
+  "Last reviewed" (`docs/oracle.md` with the owner's approval).
 - `cargo fuzz` targets for the gcode parser and the importers in M1, ahead of the 24 h run in
   M5. M0 has seeded random-input tests (every command, STL, the parser).
 - Generate simple corpus parts in code (`xtask gen-corpus`); keep real CAD files in a separate
