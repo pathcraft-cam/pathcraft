@@ -450,13 +450,19 @@ pub fn post(input: &PostInput<'_>) -> Result<Vec<PostedFile>, PostError> {
                                         ),
                                     ));
                                 }
-                                let fw = if out.feed.as_ref() != Some(&s) {
-                                    format!(" F{s}")
+                                if words.is_empty() {
+                                    // Nothing is written, so neither is F: the next feed move
+                                    // must still write it.
+                                    None
                                 } else {
-                                    String::new()
-                                };
-                                out.feed = Some(s);
-                                (!words.is_empty()).then(|| format!("G1{words}{fw}"))
+                                    let fw = if out.feed.as_ref() != Some(&s) {
+                                        format!(" F{s}")
+                                    } else {
+                                        String::new()
+                                    };
+                                    out.feed = Some(s);
+                                    Some(format!("G1{words}{fw}"))
+                                }
                             }
                         };
                         // A move that rounds to no change writes nothing; the tool does not move.
