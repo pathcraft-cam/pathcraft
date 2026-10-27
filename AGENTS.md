@@ -285,6 +285,9 @@ run the single steps.
       transcendental calls, and the result is recorded in `ATTRIBUTION.md`.
 - [ ] Docs changed in place to match the code; no stale text left behind. Status lines of the
       progress docs you changed are updated (golden rule 6).
+- [ ] The package's row in `docs/roadmap.md` has ✓ and this pull request in its Done column,
+      in the pull request that finishes it, and the count in `ROADMAP.md` matches (D38).
+      Exit criteria are ticked, naming their tests, once the full CI run on `main` passes them.
 - [ ] Commit subjects start with the work package ID. The message body says what landed and
       why, the numbers, skipped checks, and what is open. Lasting open items are in the roadmap
       "Open" list or an `owner-question` issue.
