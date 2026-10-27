@@ -15,8 +15,8 @@ pub mod code {
     /// An axis the machine lacks, a tool axis other than +Z, rotary motion, rotary stock or a
     /// cylindrical clearance surface (architecture §12).
     pub const UNSUPPORTED_AXIS_MODE: &str = "unsupported_axis_mode";
-    /// A construct or input this build of the oracle cannot judge yet (arcs: M1, other cutters:
-    /// M3/M5, keep-down rapids, ...).
+    /// A construct or input this build of the oracle cannot judge yet (other cutters: M3/M5,
+    /// keep-down rapids, an arc of too many chords, ...).
     pub const UNSUPPORTED: &str = "unsupported";
     /// Malformed oracle input (NaN limits, bad tool data, a grid too large even when coarsened).
     pub const INVALID_INPUT: &str = "invalid_input";
@@ -30,6 +30,8 @@ pub mod code {
     pub const RAPID_CONTACT: &str = "rapid_contact";
     pub const RAPID_CLEARANCE: &str = "rapid_clearance";
     pub const SHANK_CONTACT: &str = "shank_contact";
+    /// The tool (cutter, shank or the column above it) touches a fixture.
+    pub const FIXTURE_CONTACT: &str = "fixture_contact";
     pub const SPINDLE_OFF_CUT: &str = "spindle_off_cut";
     pub const RAMP_ANGLE: &str = "ramp_angle";
     pub const GOUGE: &str = "gouge";
@@ -147,7 +149,9 @@ pub struct Metrics {
     pub cell_mm: f64,
     pub cell_coarsened: bool,
     pub grid_cells: u64,
-    /// Sampling error of the sweep: 0, the flat-cutter sweep is exact at cell centres.
+    /// Sampling error of the sweep: the arc chord tolerance when the program has arcs (every
+    /// point of an arc lies within it of its chord; the exact part and fixture checks grow the
+    /// cutter by it), else 0, because the flat-cutter sweep of a line is exact at cell centres.
     pub sweep_error_mm: f64,
     /// Pose deviation bound of the joint-space subdivision (0: no rotary joint moves in M0).
     pub fk_subdivision_mm: f64,
@@ -159,8 +163,8 @@ pub struct Metrics {
     pub tessellation_tol_mm: Option<f64>,
     /// Area of leftover inside declared ignore regions (mm²).
     pub ignored_leftover_area_mm2: f64,
-    /// Whether the achievable surface entered the leftover target (M1; false in M0, so
-    /// leftover is measured against part + allowance alone).
+    /// Whether leftover was judged against the achievable surface of the program's tools
+    /// (false when the program loads no tool: then against part + allowance alone).
     pub achievable_surface: bool,
     pub part_closed: bool,
     /// Informational; set by the caller (the oracle has no clock), excluded from goldens.
@@ -171,7 +175,9 @@ pub struct Metrics {
 /// The heightmap's blind spot, stated in every report (oracle.md §2, step 3).
 pub const BLIND_SPOT: &str = "Heightmap blind spot: a defect that contains no cell centre is \
 missed by the grid. Gouges are also checked without the grid (exact part check); for leftover and \
-coverage the blind spot remains (up to half a cell wide on walls parallel to the grid).";
+coverage the blind spot remains (up to half a cell wide on walls parallel to the grid), and the \
+achievable surface counts a strip up to half a cell diagonal wide along walls as out of the tool's \
+reach.";
 
 /// Findings listed per code; the rest are counted.
 pub const MAX_LISTED_PER_CODE: usize = 20;

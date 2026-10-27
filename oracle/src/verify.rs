@@ -2,7 +2,12 @@
 //! checks, simulation with the order-dependent checks, the exact part check, the comparison with
 //! the part, and the report.
 
+use crate::achievable;
+use crate::arc::ArcPath;
 use crate::exact::ExactPart;
+use crate::fixture::FixtureFrame;
+use crate::fixture::Obstacle;
+use crate::fixture::ToolColumn;
 use crate::fk;
 use crate::fk::PoseSegment;
 use crate::heightmap::Heightmap;
@@ -13,6 +18,7 @@ use crate::input::ProgramFile;
 use crate::input::RapidPolicy;
 use crate::input::StockShape;
 use crate::input::VerifyInput;
+use crate::profile::CutterShape;
 use crate::profile::ToolModel;
 use crate::report::BLIND_SPOT;
 use crate::report::Collector;
@@ -30,9 +36,11 @@ use pathcraft_gcode::FeedMode;
 use pathcraft_gcode::Joints;
 use pathcraft_gcode::Mode;
 use pathcraft_gcode::SpindleDir;
+use pathcraft_geom::Pose;
 use pathcraft_geom::Vec3;
 use pathcraft_geom::m;
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 /// Largest part mesh the oracle accepts (triangles).
 pub const MAX_TRIANGLES: usize = 50_000_000;
@@ -154,9 +162,15 @@ struct Run<'a> {
     /// XY box of stock ∪ part: rapids over it must stay on the clearance surface.
     work: (f64, f64, f64, f64),
     /// Axes moved without limits (reported once each).
-    missing_axes: std::collections::BTreeSet<char>,
+    missing_axes: BTreeSet<char>,
     inputs_ok: bool,
     clearance_z: Option<f64>,
+    /// Fixtures in the WCS.
+    obstacles: Vec<Obstacle>,
+    /// Tools the program loads: the achievable surface is theirs.
+    used_tools: BTreeSet<u32>,
+    /// Whether an arc was simulated (its chord tolerance is then an error bound).
+    had_arcs: bool,
 }
 
 impl<'a> Run<'a> {
@@ -247,6 +261,40 @@ impl<'a> Run<'a> {
         if !input.start.is_finite() {
             bad(col, "start position is not finite".to_owned());
             ok = false;
+        }
+        let mut obstacles = Vec::new();
+        for (i, f) in input.fixtures.iter().enumerate() {
+            let boxed = f.min.is_finite()
+                && f.max.is_finite()
+                && f.min.x <= f.max.x
+                && f.min.y <= f.max.y
+                && f.min.z <= f.max.z;
+            if !boxed {
+                bad(col, format!("fixture {i} ({}) is not a finite box", f.name));
+                ok = false;
+                continue;
+            }
+            let shift = match f.frame {
+                FixtureFrame::Workpiece => Some(Vec3::ZERO),
+                FixtureFrame::Machine => l.wcs_origin,
+            };
+            let Some(o) = shift else {
+                col.push(Finding::new(
+                    code::UNSUPPORTED,
+                    Severity::Block,
+                    format!(
+                        "fixture {i} ({}) is in machine coordinates, and the WCS origin in machine coordinates is unknown",
+                        f.name
+                    ),
+                ));
+                continue;
+            };
+            obstacles.push(Obstacle {
+                index: i,
+                name: f.name.clone(),
+                min: f.min - o,
+                max: f.max - o,
+            });
         }
         let mut tools = BTreeMap::new();
         for (&n, t) in &input.tools {
@@ -352,9 +400,12 @@ impl<'a> Run<'a> {
             moves: Vec::new(),
             spans: BTreeMap::new(),
             work,
-            missing_axes: std::collections::BTreeSet::new(),
+            missing_axes: BTreeSet::new(),
             inputs_ok: ok,
             clearance_z,
+            obstacles,
+            used_tools: BTreeSet::new(),
+            had_arcs: false,
         }
     }
 
@@ -431,7 +482,10 @@ impl<'a> Run<'a> {
         };
         match file.tool {
             Some(t) => match self.tools.get(&t) {
-                Some(tm) => st.tool = Some(*tm),
+                Some(tm) => {
+                    st.tool = Some(*tm);
+                    self.used_tools.insert(t);
+                }
                 None => col.push(
                     Finding::new(
                         code::UNKNOWN_TOOL,
@@ -445,7 +499,10 @@ impl<'a> Run<'a> {
                     .value(f64::from(t)),
                 ),
             },
-            None if self.tools.len() == 1 => st.tool = self.tools.values().next().copied(),
+            None if self.tools.len() == 1 => {
+                st.tool = self.tools.values().next().copied();
+                self.used_tools.extend(self.tools.keys().copied());
+            }
             None => {}
         }
         for ev in &program.events {
@@ -488,6 +545,9 @@ impl<'a> Run<'a> {
             EventKind::ToolChange { t } => {
                 st.tool = self.tools.get(t).copied();
                 st.tool_warned = false;
+                if st.tool.is_some() {
+                    self.used_tools.insert(*t);
+                }
                 if st.tool.is_none() {
                     col.push(
                         at(Finding::new(
@@ -500,23 +560,30 @@ impl<'a> Run<'a> {
                     st.tool_warned = true;
                 }
             }
-            EventKind::Rapid { from, to } => self.motion(st, ev, from, to, None, col),
+            EventKind::Rapid { from, to } => self.motion(st, ev, from, to, None, None, col),
             EventKind::Linear {
                 from,
                 to,
                 f,
                 feed_mode,
-            } => self.motion(st, ev, from, to, Some((*f, *feed_mode)), col),
-            EventKind::Arc { from, to, .. } => {
-                self.preamble(st, ev, col);
-                self.envelope(st, ev, to, col);
-                let _ = from;
-                col.push(at(Finding::new(
-                    code::UNSUPPORTED,
-                    Severity::Block,
-                    "arcs and helices are not simulated yet (roadmap M1)",
-                )));
-            }
+            } => self.motion(st, ev, from, to, Some((*f, *feed_mode)), None, col),
+            EventKind::Arc {
+                from,
+                to,
+                center,
+                normal,
+                ccw,
+                turns,
+                f,
+                feed_mode,
+            } => match ArcPath::new(from.xyz, to.xyz, *center, *normal, *ccw, *turns) {
+                Ok(arc) => self.motion(st, ev, from, to, Some((*f, *feed_mode)), Some(&arc), col),
+                Err(m) => {
+                    self.preamble(st, ev, col);
+                    self.envelope(st, ev, to, col);
+                    col.push(at(Finding::new(code::INVALID_INPUT, Severity::Block, m)));
+                }
+            },
             // G28/G30 motion: the W-G28 block finding covers it; the rapid to the intermediate
             // point came before as a Rapid event and was checked like any rapid.
             EventKind::ReferenceMove { .. }
@@ -674,6 +741,7 @@ impl<'a> Run<'a> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn motion(
         &mut self,
         st: &mut FileState,
@@ -681,15 +749,30 @@ impl<'a> Run<'a> {
         from: &Joints,
         to: &Joints,
         feed: Option<(f64, FeedMode)>,
+        arc: Option<&ArcPath>,
         col: &mut Collector,
     ) {
         let (fi, line, column) = (st.fi, ev.line, ev.column);
         let at = |f: Finding| f.at_line(fi, line, column);
         self.preamble(st, ev, col);
         self.envelope(st, ev, to, col);
+        if let Some(arc) = arc {
+            // The arc's bounding box: its extreme points as well as its end (oracle.md §2 step 2).
+            for p in arc.extremes() {
+                self.envelope(st, ev, &Joints { xyz: p, ..*to }, col);
+            }
+        }
         st.moves = st.moves.saturating_add(1);
         let d = to.xyz - from.xyz;
-        let len = d.length();
+        // Path length and, per axis, the largest share of the tip feed it takes.
+        let (len, shares) = match arc {
+            Some(arc) => (arc.length(), arc.axis_shares()),
+            None => {
+                let len = d.length();
+                let share = |c: f64| if len > 0.0 { c.abs() / len } else { 0.0 };
+                (len, [share(d.x), share(d.y), share(d.z)])
+            }
+        };
         // Static feed checks (oracle.md §2 step 2).
         if let Some((f, mode)) = feed {
             let rel = 1.0 + self.tol.feed_relative;
@@ -718,7 +801,7 @@ impl<'a> Run<'a> {
                         .limit(max),
                     );
                 }
-                for (name, comp) in [('X', d.x), ('Y', d.y), ('Z', d.z)] {
+                for (name, share) in [('X', shares[0]), ('Y', shares[1]), ('Z', shares[2])] {
                     let Some(ax) = self
                         .input
                         .limits
@@ -728,7 +811,7 @@ impl<'a> Run<'a> {
                     else {
                         continue;
                     };
-                    let v = comp.abs() / len * tip;
+                    let v = share * tip;
                     if v > ax.max_feed * rel {
                         col.push(
                             at(Finding::new(
@@ -767,11 +850,85 @@ impl<'a> Run<'a> {
         if !self.inputs_ok {
             return;
         }
-        let chain = &self.input.kinematics;
-        let seg = match (fk::values(chain, from), fk::values(chain, to)) {
-            (Ok(a), Ok(b)) => match fk::subdivide(chain, &a, &b, 0.0) {
-                Ok(s) => s,
-                Err(e) => {
+        // Joint-space pieces: the move itself, or the chords of the arc with the descent angle
+        // of their stretch of arc.
+        let mut pieces: Vec<(Joints, Joints, Option<f64>)> = Vec::new();
+        let mut grow = 0.0;
+        match arc {
+            None => pieces.push((*from, *to, None)),
+            Some(arc) => {
+                let cell = self
+                    .hm
+                    .as_ref()
+                    .map_or(self.input.resolution.cell, |h| h.grid.cell);
+                let eps = self.tol.arc_chord_cell_fraction * cell;
+                let k = match arc.chord_count(eps) {
+                    Ok(k) => k,
+                    Err(m) => {
+                        col.push(at(Finding::new(code::UNSUPPORTED, Severity::Block, m)));
+                        return;
+                    }
+                };
+                let Some(lin) = self.linear_map(from) else {
+                    col.push(at(Finding::new(
+                        code::INVALID_INPUT,
+                        Severity::Block,
+                        "the kinematic chain cannot place this arc",
+                    )));
+                    return;
+                };
+                self.had_arcs = true;
+                grow = eps;
+                let angles = arc.chord_angles(k);
+                for w in angles.windows(2) {
+                    let (Some(&ta), Some(&tb)) = (w.first(), w.get(1)) else {
+                        continue;
+                    };
+                    let descent = arc
+                        .descent_candidates(ta, tb)
+                        .into_iter()
+                        .map(|t| arc.peak(t, &|x| descent_deg(lin(arc.tangent(x)))))
+                        .fold(f64::NEG_INFINITY, f64::max);
+                    pieces.push((
+                        Joints {
+                            xyz: arc.point(ta),
+                            ..*from
+                        },
+                        Joints {
+                            xyz: arc.point(tb),
+                            ..*from
+                        },
+                        Some(descent),
+                    ));
+                }
+            }
+        }
+        let tag = if feed.is_some() {
+            let tag = u32::try_from(self.moves.len().saturating_add(1)).unwrap_or(u32::MAX);
+            if self.moves.len() < u32::MAX as usize {
+                self.moves.push((fi, line, column));
+            }
+            tag
+        } else {
+            0
+        };
+        let mut found: Vec<Finding> = Vec::new();
+        let input = self.input;
+        let chain = &input.kinematics;
+        for (ja, jb, descent) in pieces {
+            let seg = match (fk::values(chain, &ja), fk::values(chain, &jb)) {
+                (Ok(a), Ok(b)) => match fk::subdivide(chain, &a, &b, 0.0) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        col.push(at(Finding::new(
+                            code::INVALID_INPUT,
+                            Severity::Block,
+                            e.to_string(),
+                        )));
+                        return;
+                    }
+                },
+                (Err(e), _) | (_, Err(e)) => {
                     col.push(at(Finding::new(
                         code::INVALID_INPUT,
                         Severity::Block,
@@ -779,51 +936,76 @@ impl<'a> Run<'a> {
                     )));
                     return;
                 }
-            },
-            (Err(e), _) | (_, Err(e)) => {
-                col.push(at(Finding::new(
-                    code::INVALID_INPUT,
-                    Severity::Block,
-                    e.to_string(),
-                )));
-                return;
+            };
+            for s in seg {
+                let stop = match feed {
+                    None => self.rapid(&tool, &s, &mut found),
+                    Some(_) => self.feed(st, &tool, &s, tag, grow, descent, &mut found),
+                };
+                if stop {
+                    break;
+                }
             }
-        };
-        for s in seg {
-            match feed {
-                None => self.rapid(st, ev, &tool, &s, col),
-                Some(_) => self.feed(st, ev, &tool, &s, col),
-            }
+        }
+        // An arc reports each check once, at its worst chord.
+        if arc.is_some() {
+            found.sort_by(|a, b| {
+                a.code
+                    .cmp(b.code)
+                    .then(a.detail.cmp(&b.detail))
+                    .then(b.value.unwrap_or(0.0).total_cmp(&a.value.unwrap_or(0.0)))
+            });
+            found.dedup_by(|later, first| later.code == first.code && later.detail == first.detail);
+        }
+        for f in found {
+            col.push(at(f));
         }
     }
 
-    fn rapid(
-        &mut self,
-        st: &FileState,
-        ev: &gcode::Event,
-        tool: &ToolModel,
-        s: &PoseSegment,
-        col: &mut Collector,
-    ) {
-        let (fi, line, column) = (st.fi, ev.line, ev.column);
-        let at = |f: Finding| f.at_line(fi, line, column);
-        let Some(hm) = &self.hm else { return };
+    /// The linear part of the forward kinematics at `at` (rotary joints held): joint-space
+    /// directions to workpiece directions, for arc tangents.
+    fn linear_map(&self, at: &Joints) -> Option<impl Fn(Vec3) -> Vec3 + use<>> {
+        let chain = &self.input.kinematics;
+        let p = |d: Vec3| -> Option<Vec3> {
+            let j = Joints {
+                xyz: at.xyz + d,
+                ..*at
+            };
+            fk::pose_of(chain, &j).ok().map(|q| q.p)
+        };
+        let o = p(Vec3::ZERO)?;
+        let ex = p(Vec3::new(1.0, 0.0, 0.0))? - o;
+        let ey = p(Vec3::new(0.0, 1.0, 0.0))? - o;
+        let ez = p(Vec3::new(0.0, 0.0, 1.0))? - o;
+        Some(move |t: Vec3| ex * t.x + ey * t.y + ez * t.z)
+    }
+
+    /// Rapid checks of one piece; `true` stops the move (a model that cannot represent it).
+    fn rapid(&mut self, tool: &ToolModel, s: &PoseSegment, out: &mut Vec<Finding>) -> bool {
+        let (a, b) = (s.from.p, s.to.p);
+        let column = column_of(tool, 0.0);
+        for o in &self.obstacles {
+            if let Some(h) = o.rapid_contact(&column, a, b) {
+                out.push(fixture_finding(o, &h, "rapid"));
+            }
+        }
+        let Some(hm) = &self.hm else { return false };
         match hm.rapid_contact(&tool.shape, s, self.tol.height_noise_mm) {
             Err(u) => {
-                col.push(at(Finding::new(u.code, Severity::Block, u.message)));
-                return;
+                out.push(Finding::new(u.code, Severity::Block, u.message));
+                return true;
             }
             Ok(rc) if rc.cells > self.tol.rapid_contact_cells => {
                 let w = rc.worst.unwrap_or([s.to.p.x, s.to.p.y, 0.0]);
-                col.push(
-                    at(Finding::new(
+                out.push(
+                    Finding::new(
                         code::RAPID_CONTACT,
                         Severity::Block,
                         format!(
                             "rapid touches stock in {} cells (swept conservatively over the dog-leg box), up to {} mm deep",
                             rc.cells, w[2]
                         ),
-                    ))
+                    )
                     .point(w[0], w[1], s.from.p.z.min(s.to.p.z))
                     .value(w[2])
                     .limit(0.0),
@@ -831,15 +1013,14 @@ impl<'a> Run<'a> {
             }
             Ok(_) => {}
         }
-        let (a, b) = (s.from.p, s.to.p);
         let r = tool.shape.radius();
         if a.x == b.x && a.y == b.y {
             if b.z < a.z
                 && let Some(top) = hm.max_under(b.x, b.y, r)
                 && b.z < top + self.tol.rapid_standoff_mm - self.tol.height_noise_mm
             {
-                col.push(
-                    at(Finding::new(
+                out.push(
+                    Finding::new(
                         code::RAPID_CLEARANCE,
                         Severity::Block,
                         format!(
@@ -847,7 +1028,7 @@ impl<'a> Run<'a> {
                             b.z - top,
                             self.tol.rapid_standoff_mm
                         ),
-                    ))
+                    )
                     .point(b.x, b.y, b.z)
                     .value(b.z - top)
                     .limit(self.tol.rapid_standoff_mm),
@@ -861,40 +1042,64 @@ impl<'a> Run<'a> {
                 && a.y.max(b.y) + r >= y0;
             let low = a.z.min(b.z);
             if over && low < cz {
-                col.push(
-                    at(Finding::new(
+                out.push(
+                    Finding::new(
                         code::RAPID_CLEARANCE,
                         Severity::Block,
                         format!(
                             "rapid across the work at z = {low}, below the clearance plane z = {cz}"
                         ),
-                    ))
+                    )
                     .point(b.x, b.y, low)
                     .value(low)
                     .limit(cz),
                 );
             }
         }
+        false
     }
 
+    /// Feed checks of one piece. `grow` (mm) is the arc chord tolerance: the exact part,
+    /// fixture and shank checks widen and lower the cutter by it, so that the chord stands for
+    /// every point of its arc. `descent` is the steepest descent angle of the piece's stretch of
+    /// arc (lines: from the piece itself). `true` stops the move.
+    #[allow(clippy::too_many_arguments)]
     fn feed(
         &mut self,
         st: &mut FileState,
-        ev: &gcode::Event,
         tool: &ToolModel,
         s: &PoseSegment,
-        col: &mut Collector,
-    ) {
-        let (fi, line, column) = (st.fi, ev.line, ev.column);
-        let at = |f: Finding| f.at_line(fi, line, column);
-        let tag = u32::try_from(self.moves.len().saturating_add(1)).unwrap_or(u32::MAX);
-        if self.moves.len() < u32::MAX as usize {
-            self.moves.push((fi, line, column));
+        tag: u32,
+        grow: f64,
+        descent: Option<f64>,
+        out: &mut Vec<Finding>,
+    ) -> bool {
+        let down = Vec3::new(0.0, 0.0, grow);
+        let lowered = PoseSegment {
+            from: Pose::new(s.from.p - down, s.from.axis),
+            to: Pose::new(s.to.p - down, s.to.axis),
+        };
+        let column = column_of(tool, grow);
+        for o in &self.obstacles {
+            if let Some(h) = o.feed_contact(&column, lowered.from.p, lowered.to.p) {
+                out.push(fixture_finding(o, &h, "feed"));
+            }
         }
         if let Some(ex) = &self.exact {
-            match ex.gouge(&tool.shape, s, self.tol.gouge_mm) {
-                Ok(Some(g)) => col.push(
-                    at(Finding::new(
+            let shape = match tool.shape {
+                CutterShape::Flat {
+                    radius,
+                    flute_length,
+                    shank_radius,
+                } => CutterShape::Flat {
+                    radius: radius + grow,
+                    flute_length: flute_length + 2.0 * grow,
+                    shank_radius: shank_radius + grow,
+                },
+            };
+            match ex.gouge(&shape, &lowered, self.tol.gouge_mm) {
+                Ok(Some(g)) => out.push(
+                    Finding::new(
                         code::GOUGE,
                         Severity::Block,
                         format!(
@@ -906,84 +1111,92 @@ impl<'a> Run<'a> {
                                 "surface inside the cutter"
                             }
                         ),
-                    ))
-                    .point(g.at.x, g.at.y, g.at.z)
+                    )
+                    .point(g.at.x, g.at.y, g.at.z + grow)
                     .value(g.depth)
                     .limit(self.tol.gouge_mm)
                     .detail("exact"),
                 ),
                 Ok(None) => {}
                 Err(u) => {
-                    col.push(at(Finding::new(u.code, Severity::Block, u.message)));
-                    return;
+                    out.push(Finding::new(u.code, Severity::Block, u.message));
+                    return true;
                 }
             }
         }
-        let Some(hm) = &mut self.hm else { return };
-        let c = match hm.cut(&tool.shape, s, tag) {
+        let Some(hm) = &mut self.hm else {
+            return false;
+        };
+        let c = match hm.cut(&tool.shape, s, tag, grow) {
             Ok(c) => c,
             Err(u) => {
-                col.push(at(Finding::new(u.code, Severity::Block, u.message)));
-                return;
+                out.push(Finding::new(u.code, Severity::Block, u.message));
+                return true;
             }
         };
         st.removed += c.contact.removed_volume;
         if c.contact.cells > 0 && !st.spindle_on {
             let p = c.deepest.unwrap_or([s.to.p.x, s.to.p.y, s.to.p.z]);
-            col.push(
-                at(Finding::new(
+            out.push(
+                Finding::new(
                     code::SPINDLE_OFF_CUT,
                     Severity::Block,
                     format!(
                         "feed move removes material in {} cells with the spindle off",
                         c.contact.cells
                     ),
-                ))
+                )
                 .point(p[0], p[1], p[2])
                 .value(c.contact.max_depth),
             );
         }
         if let Some([x, y, excess]) = c.shank {
-            col.push(
-                at(Finding::new(
+            out.push(
+                Finding::new(
                     code::SHANK_CONTACT,
                     Severity::Block,
                     format!("stock reaches {excess} mm above the flutes into the shank"),
-                ))
+                )
                 .point(x, y, s.from.p.z.min(s.to.p.z) + tool.shape.flute_length())
                 .value(excess)
                 .limit(0.0),
             );
         }
         let (a, b) = (s.from.p, s.to.p);
-        if b.z < a.z
-            && let Some([x, y, z]) = c.below_start
-        {
-            let horiz = ((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)).sqrt();
-            let angle = if horiz == 0.0 {
-                90.0
-            } else {
-                m::atan2(a.z - b.z, horiz) * (180.0 / m::PI)
-            };
-            if angle > tool.max_ramp_deg {
-                col.push(
-                    at(Finding::new(
-                        code::RAMP_ANGLE,
-                        Severity::Block,
-                        format!(
-                            "descends into material at {angle}°, steeper than the tool's {}°",
-                            tool.max_ramp_deg
-                        ),
-                    ))
-                    .point(x, y, z)
-                    .value(angle)
-                    .limit(tool.max_ramp_deg),
-                );
+        let angle = match descent {
+            Some(d) => d,
+            None if b.z < a.z => {
+                let horiz = ((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)).sqrt();
+                if horiz == 0.0 {
+                    90.0
+                } else {
+                    m::atan2(a.z - b.z, horiz) * (180.0 / m::PI)
+                }
             }
+            None => f64::NEG_INFINITY,
+        };
+        if angle > 0.0
+            && let Some([x, y, z]) = c.below_start
+            && angle > tool.max_ramp_deg
+        {
+            out.push(
+                Finding::new(
+                    code::RAMP_ANGLE,
+                    Severity::Block,
+                    format!(
+                        "descends into material at {angle}°, steeper than the tool's {}°",
+                        tool.max_ramp_deg
+                    ),
+                )
+                .point(x, y, z)
+                .value(angle)
+                .limit(tool.max_ramp_deg),
+            );
         }
+        false
     }
 
-    /// Step 4: final stock against part + allowance; the metrics.
+    /// Step 4: final stock against part + allowance and the achievable surface; the metrics.
     fn compare(&self, col: &mut Collector) -> Metrics {
         let mut met = empty_metrics(self.input.resolution.cell);
         met.tol_gouge_mm = self.tol.gouge_mm;
@@ -995,39 +1208,58 @@ impl<'a> Run<'a> {
         met.cell_mm = g.cell;
         met.cell_coarsened = hm.coarsened;
         met.grid_cells = g.cells() as u64;
+        if self.had_arcs {
+            met.sweep_error_mm = self.tol.arc_chord_cell_fraction * g.cell;
+        }
         let part_h = part_heights(&self.input.part, &g);
         let e = &self.input.expect;
         let bottom = hm.bottom();
         let slack = e.scallop_max + self.tol.leftover_mm;
+        let ph_at = |i: usize, j: usize| -> f64 {
+            part_h
+                .get(j * g.nx + i)
+                .map_or(f64::NEG_INFINITY, |&p| p as f64)
+        };
         // Dilation of the part's envelope by allowance_xy, evaluated only where needed.
-        let reach = (e.allowance_xy / g.cell).ceil() as i64;
+        let allow_disc = achievable::disc(e.allowance_xy, g.cell);
         let dilated = |i: usize, j: usize| -> f64 {
             let mut best = f64::NEG_INFINITY;
-            for dj in -reach..=reach {
-                for di in -reach..=reach {
+            for &(dj, w) in &allow_disc {
+                for di in -w..=w {
                     let (ii, jj) = (i as i64 + di, j as i64 + dj);
                     if ii < 0 || jj < 0 || ii >= g.nx as i64 || jj >= g.ny as i64 {
                         continue;
                     }
-                    let (dx, dy) = (di as f64 * g.cell, dj as f64 * g.cell);
-                    if dx * dx + dy * dy > e.allowance_xy * e.allowance_xy {
-                        continue;
-                    }
-                    if let Some(&p) = part_h.get(jj as usize * g.nx + ii as usize) {
-                        best = best.max(p as f64);
-                    }
+                    best = best.max(ph_at(ii as usize, jj as usize));
                 }
             }
             best
+        };
+        // The target: part + allowance_z (the stock bottom where there is no part), raised to
+        // the part dilated by allowance_xy where that is higher.
+        let target = |i: usize, j: usize| -> f64 {
+            let ph = ph_at(i, j);
+            let t = if ph.is_finite() {
+                ph + e.allowance_z
+            } else {
+                bottom
+            };
+            if e.allowance_xy > 0.0 {
+                let d = dilated(i, j);
+                if d.is_finite() {
+                    return t.max(d + e.allowance_z);
+                }
+            }
+            t
         };
         let area = g.cell * g.cell;
         let mut total = 0u64;
         let mut good = 0u64;
         let mut removed = 0.0f64;
         let mut gouges: BTreeMap<u32, (f64, [f64; 3])> = BTreeMap::new();
-        // Leftover mask: 0 none, 1 unexpected, 2 inside an ignore region; plus excess.
-        let mut mask = vec![0u8; g.cells()];
-        let mut excess = vec![0f32; g.cells()];
+        // Cells above target + slack: (cell, gouged too); judged against the achievable
+        // surface below.
+        let mut high: Vec<(usize, bool)> = Vec::new();
         for j in 0..g.ny {
             for i in 0..g.nx {
                 let k = j * g.nx + i;
@@ -1041,7 +1273,7 @@ impl<'a> Run<'a> {
                 };
                 let h = h32 as f64;
                 removed += h0 - h.max(bottom);
-                let ph = part_h.get(k).map_or(f64::NEG_INFINITY, |&p| p as f64);
+                let ph = ph_at(i, j);
                 let mut ok = true;
                 // A cell centre within tol.gouge of the part surface is not a gouge (the
                 // definition in §2 step 3b): sub-micron overcuts at walls that do not run along
@@ -1064,36 +1296,79 @@ impl<'a> Run<'a> {
                     }
                     met.max_gouge_mm = met.max_gouge_mm.max(depth);
                 }
-                if h > bottom {
-                    let mut target = if ph.is_finite() {
-                        ph + e.allowance_z
-                    } else {
-                        bottom
-                    };
-                    if h > target + slack && e.allowance_xy > 0.0 {
-                        let d = dilated(i, j);
-                        if d.is_finite() {
-                            target = target.max(d + e.allowance_z);
-                        }
-                    }
-                    if h > target + slack {
-                        ok = false;
-                        let (x, y) = (g.cx(i), g.cy(j));
-                        let ignored = e.ignore_regions.iter().any(|r| r.contains(x, y));
-                        if let Some(mk) = mask.get_mut(k) {
-                            *mk = if ignored { 2 } else { 1 };
-                        }
-                        if let Some(ex) = excess.get_mut(k) {
-                            *ex = (h - target) as f32;
-                        }
-                        if !ignored {
-                            met.max_leftover_mm = met.max_leftover_mm.max(h - target);
-                        }
-                    }
+                if h > bottom && h > target(i, j) + slack {
+                    high.push((k, !ok));
+                    continue;
                 }
                 if ok {
                     good += 1;
                 }
+            }
+        }
+        // The achievable surface (§2 step 4) of the program's tools over the cells that fail
+        // against the target alone, on their bounding window.
+        let radii: Vec<f64> = self
+            .used_tools
+            .iter()
+            .filter_map(|t| self.tools.get(t))
+            .map(|t| t.shape.radius())
+            .collect();
+        met.achievable_surface = !radii.is_empty();
+        let mut ach: BTreeMap<usize, f64> = BTreeMap::new();
+        if let (false, Some(i0), Some(i1), Some(j0), Some(j1)) = (
+            radii.is_empty(),
+            high.iter().map(|&(k, _)| k % g.nx).min(),
+            high.iter().map(|&(k, _)| k % g.nx).max(),
+            high.first().map(|&(k, _)| k / g.nx),
+            high.last().map(|&(k, _)| k / g.nx),
+        ) {
+            let win = achievable::Window {
+                i0,
+                i1: i1 + 1,
+                j0,
+                j1: j1 + 1,
+            };
+            let mut best: Vec<f64> = vec![f64::INFINITY; win.cells()];
+            for &r in &radii {
+                let a = achievable::closing_flat(&target, g.nx, g.ny, g.cell, r, win);
+                for (b, v) in best.iter_mut().zip(a) {
+                    *b = b.min(v);
+                }
+            }
+            for &(k, _) in &high {
+                let (i, j) = (k % g.nx, k / g.nx);
+                let w = (j - win.j0) * win.width() + (i - win.i0);
+                if let Some(&v) = best.get(w) {
+                    ach.insert(k, v);
+                }
+            }
+        }
+        // Leftover mask: 0 none, 1 unexpected, 2 inside an ignore region; plus excess.
+        let mut mask = vec![0u8; g.cells()];
+        let mut excess = vec![0f32; g.cells()];
+        for &(k, gouged) in &high {
+            let (i, j) = (k % g.nx, k / g.nx);
+            let Some((h32, _)) = hm.cell(i, j) else {
+                continue;
+            };
+            let h = h32 as f64;
+            let t = ach.get(&k).map_or(target(i, j), |&a| a.max(target(i, j)));
+            if h <= t + slack {
+                if !gouged {
+                    good += 1;
+                }
+                continue;
+            }
+            let (x, y) = (g.cx(i), g.cy(j));
+            let ignored = e.ignore_regions.iter().any(|r| r.contains(x, y));
+            if let Some(mk) = mask.get_mut(k) {
+                *mk = if ignored { 2 } else { 1 };
+            }
+            if let Some(ex) = excess.get_mut(k) {
+                *ex = (h - t) as f32;
+            }
+            if !ignored {
+                met.max_leftover_mm = met.max_leftover_mm.max(h - t);
             }
         }
         met.removed_volume_mm3 = removed * area;
@@ -1196,6 +1471,40 @@ impl<'a> Run<'a> {
         }
         met
     }
+}
+
+/// The tool as the fixture check sees it, grown by `grow` (mm).
+fn column_of(tool: &ToolModel, grow: f64) -> ToolColumn {
+    ToolColumn {
+        radius: tool.shape.radius() + grow,
+        flute_length: tool.shape.flute_length(),
+        shank_radius: tool.shape.shank_radius() + grow,
+    }
+}
+
+fn fixture_finding(o: &Obstacle, h: &crate::fixture::FixtureHit, what: &str) -> Finding {
+    Finding::new(
+        code::FIXTURE_CONTACT,
+        Severity::Block,
+        format!(
+            "{what} move: the {} reaches {} mm below the top of fixture {} ({})",
+            if h.shank { "shank" } else { "cutter" },
+            h.depth,
+            o.index,
+            o.name
+        ),
+    )
+    .point(h.at.x, h.at.y, h.at.z)
+    .value(h.depth)
+    .limit(0.0)
+    .detail(format!("fixture {}", o.index))
+}
+
+/// Descent angle (degrees from the plane normal to the tool axis +Z) of a direction; negative
+/// when it climbs.
+fn descent_deg(t: Vec3) -> f64 {
+    let horiz = (t.x * t.x + t.y * t.y).sqrt();
+    m::atan2(-t.z, horiz) * (180.0 / m::PI)
 }
 
 struct FileState {

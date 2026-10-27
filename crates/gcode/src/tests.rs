@@ -660,7 +660,10 @@ fn every_warning_code() {
     assert_eq!(w("G21\nM30\nG0 X5\n", &ngc), [code::W_AFTEREND]);
     assert_eq!(w("/G21\n", &ngc), [code::W_BLOCKDEL]);
     assert_eq!(w("G21\nM7 M8\n", &ngc), [code::W_M7M8]);
-    assert_eq!(w("G61\n", &ngc), [code::W_PATHCTL]);
+    // G61 is exact path where the profile documents it so (D29); G61.1 and G64 always warn.
+    assert!(w("G61\n", &ngc).is_empty());
+    assert_eq!(w("G61.1\n", &ngc), [code::W_PATHCTL]);
+    assert_eq!(w("G61\n", &Profile::grbl_1_1()), [code::W_PATHCTL]);
     assert_eq!(w("G64 P0.01\n", &ngc), [code::W_PATHCTL]);
     assert_eq!(
         fails_with("G64\n", &Profile::grbl_1_1()).0,

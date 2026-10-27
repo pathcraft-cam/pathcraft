@@ -54,6 +54,9 @@ pub struct Profile {
     /// G53 (move in machine coordinates) is supported.
     pub g53: bool,
     pub g61: bool,
+    /// The controller documents G61 as exact-path mode (the programmed path is the cut path),
+    /// so G61 gives no `W-PATHCTL` (D29, gcode.md §1). G61.1 and G64 always warn.
+    pub g61_exact_path: bool,
     pub g61_1: bool,
     pub g64: bool,
     /// G98/G99 (canned-cycle return mode) are accepted as modal state.
@@ -85,6 +88,8 @@ impl Profile {
             g95: true,
             g53: true,
             g61: true,
+            // NISTIR 6556 §3.5.14 and LinuxCNC: G61 is exact path mode.
+            g61_exact_path: true,
             g61_1: true,
             g64: true,
             g98_g99: true,
@@ -108,6 +113,9 @@ impl Profile {
             arc_turns: false,
             g90_1: false,
             g95: false,
+            // GRBL accepts G61, but gcode.md records no verified exact-path meaning for it (D29:
+            // GRBL gets neither word), so it keeps warning.
+            g61_exact_path: false,
             g61_1: false,
             g64: false,
             g98_g99: false,

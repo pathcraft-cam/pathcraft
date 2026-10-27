@@ -1,6 +1,6 @@
 # G-code output and input rules
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (§7: the round trip compares feeds too, and the test exists)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (W-PATHCTL: no warning for G61 where the profile documents exact path, D29)
 
 The detailed rules for the G-code PathCraft writes and reads. The post-processor design is in
 [architecture §6](architecture.md#6-post-processor-design-pathcraft-post-l4) and the parser
@@ -141,7 +141,7 @@ is a documented divergence between controllers; a post that ignores one can cras
 | G8 tool length | G43, G43.1, G43.2, G49 | G49 |
 | G10 return mode | G98, G99 | G98 |
 | G12 coordinate system | G54–G59, G59.1–G59.3 | G54 |
-| G13 path control | G61, G61.1, G64 | Unknown (controller config) |
+| G13 path control | G61, G61.1, G64 | Unknown (controller config); after G61, exact path where the profile documents it (D29) |
 | M4 stopping | M0, M1, M2, M30, M60 | — |
 | M6 tool change | M6 | — |
 | M7 spindle | M3, M4, M5 | M5 |
@@ -238,7 +238,7 @@ The reader keeps a state struct of these groups plus F, S, T, the current positi
 | W-AFTEREND | Content after M2/M30 or after the second `%` | NIST §3.1 |
 | W-BLOCKDEL | `/` lines present | NIST §2.2.2 |
 | W-M7M8 | M7 and M8 on one line | GH-REF |
-| W-PATHCTL | G61, G61.1 or G64 present (blending is controller configuration) | §2 item 4; oracle.md §2 |
+| W-PATHCTL | G61.1 or G64 present, or G61 on a profile that does not document it as exact path (`g61_exact_path`; blending is controller configuration) | §2 item 4, §1 (D29); oracle.md §2 |
 | W-UVW | U/V/W word, ignored (lenient mode only) | §3 |
 | W-PCTCOMMENT | Line starting with `%` plus text, read as a comment (lenient mode only) | M3-MAN |
 | W-ARC-OFFPLANE | Arc centre offset for the axis normal to the plane, ignored | NIST; LC-G |

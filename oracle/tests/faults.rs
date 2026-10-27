@@ -258,7 +258,7 @@ fn ramp_angle_for_a_tool_that_cannot_cut_at_its_centre() {
 }
 
 #[test]
-fn unknown_tool_and_arcs_are_block_findings() {
+fn unknown_tool_is_a_block_finding() {
     let mut inp = input(
         box_mesh(v(0.0, 0.0, -10.0), v(20.0, 20.0, -3.0)),
         v(0.0, 0.0, -10.0),
@@ -268,17 +268,6 @@ fn unknown_tool_and_arcs_are_block_findings() {
     let lines = program(&["G0 X-4 Y-4".to_owned()]);
     let r = verify(&text(&lines), &inp);
     assert_eq!(r.count(code::UNKNOWN_TOOL), 1, "{:?}", blocks(&r));
-
-    let inp = input(
-        box_mesh(v(0.0, 0.0, -10.0), v(20.0, 20.0, -3.0)),
-        v(0.0, 0.0, -10.0),
-        v(20.0, 20.0, 0.0),
-    );
-    let lines = program(&["G0 X-4 Y-4".to_owned(), "G2 X-4 Y4 I0 J4 F500".to_owned()]);
-    let r = verify(&text(&lines), &inp);
-    let u: Vec<_> = r.with_code(code::UNSUPPORTED).collect();
-    assert_eq!(u.len(), 1, "{:?}", blocks(&r));
-    assert_eq!(u[0].line, line_of(&lines, "G2 X-4 Y4 I0 J4 F500"));
 }
 
 #[test]
@@ -428,4 +417,32 @@ fn a_sub_micron_overcut_at_a_slanted_wall_is_no_gouge() {
             }
         }
     }
+}
+
+#[test]
+fn g61_passes_where_documented_as_exact_path_and_g64_never_does() {
+    let lines = |pc: &str| {
+        let mut l = program(&facing(-4.0, 24.0, -4.0, 24.0, -1.0, 5.0));
+        l.insert(5, pc.to_owned());
+        l
+    };
+    let part = || box_mesh(v(0.0, 0.0, -10.0), v(20.0, 20.0, -3.0));
+    let mut ngc = input(part(), v(0.0, 0.0, -10.0), v(20.0, 20.0, 0.0));
+    ngc.dialect = pathcraft_gcode::Profile::rs274ngc();
+    // LinuxCNC (RS274NGC): G61 is exact path (D29).
+    let r = verify(&text(&lines("G61")), &ngc);
+    assert!(r.pass, "{:?}", blocks(&r));
+    for pc in ["G64", "G64 P0.01", "G61.1"] {
+        let l = lines(pc);
+        let r = verify(&text(&l), &ngc);
+        let u: Vec<_> = r.with_code(code::UNSUPPORTED_CONSTRUCT).collect();
+        assert_eq!(u.len(), 1, "{pc}: {:?}", blocks(&r));
+        assert_eq!(u[0].line, line_of(&l, pc));
+    }
+    // GRBL accepts G61, but its meaning there is not verified: still a block finding.
+    let grbl = input(part(), v(0.0, 0.0, -10.0), v(20.0, 20.0, 0.0));
+    let l = lines("G61");
+    let r = verify(&text(&l), &grbl);
+    assert_eq!(r.count(code::UNSUPPORTED_CONSTRUCT), 1, "{:?}", blocks(&r));
+    assert!(!r.pass);
 }

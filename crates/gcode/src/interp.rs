@@ -655,14 +655,18 @@ impl<'a> Interp<'a> {
                     p: cls.take(b'P').map(|p| p.0 * self.units.to_mm()),
                 },
             };
-            sink.push(err(
-                code::W_PATHCTL,
-                col,
-                format!(
-                    "{}: how the controller follows the path depends on its configuration",
-                    show('G', t)
-                ),
-            ));
+            // G61 where the profile documents it as exact path: the cut path is the programmed
+            // path (D29). Everything else depends on the controller's configuration.
+            if !(pc == PathControl::ExactPath && self.profile.g61_exact_path) {
+                sink.push(err(
+                    code::W_PATHCTL,
+                    col,
+                    format!(
+                        "{}: how the controller follows the path depends on its configuration",
+                        show('G', t)
+                    ),
+                ));
+            }
             self.emit(EventKind::Mode(Mode::PathControl(pc)), line, col)?;
         }
         // 17. Distance modes.

@@ -717,6 +717,32 @@ pub(crate) fn verify_input(
         resolution: pathcraft_oracle::Resolution::owner(&tolerances),
         start: start.p,
         tessellation_tol: None,
+        // Fixtures in the WCS (the job gives them in the job frame, architecture §3).
+        fixtures: s
+            .fixtures
+            .iter()
+            .map(|f| {
+                let pathcraft_job::FixtureShape::Box { min, max } = f.shape;
+                let (min, max) = (
+                    Vec3::new(min[0], min[1], min[2]),
+                    Vec3::new(max[0], max[1], max[2]),
+                );
+                match f.frame {
+                    pathcraft_job::FixtureFrame::Workpiece => pathcraft_oracle::KeepOut {
+                        name: f.name.clone(),
+                        min: min - context.wcs_origin,
+                        max: max - context.wcs_origin,
+                        frame: pathcraft_oracle::FixtureFrame::Workpiece,
+                    },
+                    pathcraft_job::FixtureFrame::Machine => pathcraft_oracle::KeepOut {
+                        name: f.name.clone(),
+                        min,
+                        max,
+                        frame: pathcraft_oracle::FixtureFrame::Machine,
+                    },
+                }
+            })
+            .collect(),
     };
     Ok((input, note))
 }

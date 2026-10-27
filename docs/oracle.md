@@ -1,6 +1,6 @@
 # Oracle (`oracle/`, crate `pathcraft-oracle`) **[ORACLE]**
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (owner-approved: "Enforcement" for D33 and D35)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** major (M1.15: arcs and helices, `KeepOut` fixtures, the achievable surface, G61 where documented; owner review pending)
 
 This file belongs to the owner. Nothing in it changes without the owner's approval (AGENTS.md
 rule 1 and "Owner questions"); it is a separate file so that `CODEOWNERS` can protect it. The
@@ -29,6 +29,7 @@ not chosen (D15).
 verify(gcode_text, VerifyInput {
     part: Mesh (in WCS),           stock: StockShape (in WCS),
     dialect: gcode::Profile,       # the target controller's parser profile
+    fixtures: [KeepOut { name, box (min, max), frame: Workpiece | Machine }],
     tools: BTreeMap<u32, tool::Tool>,      # by T number; data only (cutter, flute_length, shank_d, max_ramp_angle)
     kinematics: kin::Chain,        # data only; the oracle has its own forward kinematics
     limits: Limits { axes: [min,max,max_feed] (linear and rotary), max_cut_feed, rpm: [min,max], wcs_origin: Option<Vec3> },
@@ -63,7 +64,10 @@ on fresh stock would let a rapid through remaining material pass as a move throu
    finding, even where the parser alone only warns: G28/G30/G28.1 (`W-G28`), block delete `/`
    (`W-BLOCKDEL`; the controller's switch decides whether the line runs), motion before G20/G21
    (`W-NOUNITS`), arcs before an arc-distance mode on profiles where it is configurable
-   (`W-NOARCMODE`), and path control G61/G64 until path blending is settled (roadmap "Open").
+   (`W-NOARCMODE`), and path control (`W-PATHCTL`): G64 and G61.1 always, and G61 on profiles
+   that do not document it as exact-path mode. Where the profile does (`g61_exact_path`:
+   RS274NGC, so LinuxCNC; D29), G61 makes the programmed path the cut path, which is the path
+   this oracle checks, so the parser does not warn and the oracle accepts it.
 1b. **Forward kinematics** (`oracle::fk`, the oracle's own implementation). Every joint-space
    event becomes a `PoseSegment` (tool tip and axis in the workpiece frame). Moves in which a
    rotary joint changes are subdivided *in joint space*, as the controller interpolates them,
@@ -72,7 +76,8 @@ on fresh stock would let a rapid through remaining material pass as a move throu
    tested.
 2. **Static checks** over canonical events (no geometry):
    * The preamble sets units, plane and distance mode explicitly before the first motion.
-   * `F` is set before the first feed move. Per-axis feed component `|Δxᵢ|/|Δx|·F ≤ axis.max_feed`.
+   * `F` is set before the first feed move. Per-axis feed component `|Δxᵢ|/|Δx|·F ≤ axis.max_feed`;
+     on an arc, the largest share of the tangent along the axis anywhere on it (`oracle::arc`).
      `F ≤ max_cut_feed`.
    * `S` is within `[min_rpm, max_rpm]` whenever the spindle is on. No feed move into stock with
      the spindle off (checked in step 3).
@@ -104,8 +109,17 @@ pub trait HeightField: StockModel {
    models may follow for 5-axis.
 
    Sweep algorithm, deliberately simple and **exact at cell centres**:
-   * Arcs and helices are first split into chords with sagitta `≤ cell/20`, with z interpolated.
-     The chord error `ε_arc` is added to the check tolerances.
+   * Arcs and helices (any plane, extra turns, the small start/end radius mismatch the parser
+     accepts as a spiral) are first split into chords of equal angle, so few that every point
+     of the arc lies within `ε_arc = cell/20` of the chord point of the same parameter, along
+     every axis. The chords are then simulated like line moves. `ε_arc` enters the checks on
+     the safe side: the exact part check, the fixture check and the shank check sweep each
+     chord with the cutter grown by `ε_arc` and lowered by `ε_arc`, a solid that holds the
+     cutter anywhere on its stretch of arc, so no gouge, fixture or shank contact on the arc is
+     missed; the heightmap uses the chords as they are, and the leftover tolerance absorbs the
+     difference. The ramp angle of an arc is that of its steepest tangent, not of its chords.
+     An arc that would need more than 2²⁰ chords is an `unsupported` finding, never coarsened.
+     The report's `sweep_error_mm` is `ε_arc` when the program has arcs.
    * For a line move from `a` to `b`, and for every cell `q` in the move's xy bbox grown by R:
      `h[q] = min(h[q], min_{t∈[0,1]} z(t) + profile(ρ_q(t)))`, where `ρ_q(t) = |q − xy(t)|`
      (only where `ρ ≤ R`). Every supported profile is convex and nondecreasing in ρ, and `ρ_q` is convex in t,
@@ -136,9 +150,17 @@ pub trait HeightField: StockModel {
      checked in v1; M4 adds an engagement metric with owner approval.
    * **Shank/holder**: the shank (above flute length) is swept like a flat cutter of the shank
      radius at `z_tip + flute_length`. Any removal is `shank_contact`.
-   * Fixtures (`KeepOut`) are a second heightmap of obstacles. Workpiece-frame fixtures turn
-     with the part; machine-frame ones do not (this matters from M6 on). Any tool, shank or holder contact
-     with them is `fixture_contact`.
+   * Fixtures (`KeepOut`) are boxes, checked exactly, without the grid (a grid would have the
+     blind spot above, and a clamp is a crash, not a quality issue). The tool is the cutter
+     (radius `R` up to `flute_length`) and above it a column of the shank radius that reaches
+     up without end, because the holder is not modelled: any box part above the tip that the
+     column overlaps in XY counts, whatever the box's bottom. A feed move touches a box if,
+     where its tip is below the box top (or the flute top is, for the shank), its XY distance
+     to the box's rectangle is at most the radius: an exact segment-to-rectangle distance.
+     Rapids are swept over their dog-leg box at the lower tip height, as above. Any contact is
+     `fixture_contact` (block), whatever the depth. Workpiece-frame fixtures turn with the part;
+     machine-frame ones do not (this matters from M6 on) and are placed through `wcs_origin`;
+     without it a machine-frame fixture is an `unsupported` finding.
    * Cost is O(moves × bbox cells × search iterations). That is slow, and obviously correct.
 
    **Known blind spot of the heightmap** (stated in every report): a defect is missed only if it
@@ -170,10 +192,19 @@ pub trait HeightField: StockModel {
    * The comparison below is defined on height fields. Tri-dexel models get their own
      comparison in M6; the report format stays the same.
    * **Achievable surface** `ach[q]`: the best a 3-axis cutter can do. This is the morphological
-     *opening* of `part_h` by each finishing tool's profile, taking the minimum over tools:
-     `drop[p] = max_q (part_h[q] − profile(|q−p|))`, then `ach[q] = min_p (drop[p] + profile(|q−p|))`.
-     These are brute-force loops over neighbouring cells, evaluated only for cells that fail the
-     leftover test against `part_h + allowance_z` alone (see the cost note in §3). This is how the oracle tells
+     closing of the target (`part_h + allowance_z`, raised to the part dilated by
+     `allowance_xy` where that is higher, and the stock bottom where there is no part; the
+     opening of the material, seen from the tool) by the profile of each tool the program
+     loads, taking the minimum over tools:
+     `drop[p] = max_q (target[q] − profile(|q−p|))` over `|q−p| ≤ R + h`, then
+     `ach[q] = min_p (drop[p] + profile(|q−p|))` over `|q−p| ≤ R`, with `h = cell·√2/2`. A cell
+     height stands for the part over the whole cell, and a cutter can touch that square while
+     its disc holds no cell centre of it; `h` makes every cell whose square the cutter could
+     touch hold it back. Without it a tool placed between centres would seem to reach a fringe
+     along every wall and into every corner, and that fringe read as the strategy's misses on
+     every 2D corpus part. So `ach` errs towards "cannot reach" by at most `h` along walls, the
+     same order as the leftover blind spot, and the report's blind-spot statement says so. These terms are evaluated only for cells that fail the
+     leftover test against the target alone (see the cost note in §3). This is how the oracle tells
      "the tool physically cannot reach" from "the strategy missed it" without trusting the
      strategy's warnings.
    * **Gouge**: `stock_h[q] < part_h[q] − tol.gouge`, unless the cut point (the cell centre at
@@ -215,11 +246,12 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 | Cell-count cap | 64 M cells; above this, cell becomes 0.1 then 0.2 mm, *and the report says so* | Keeps verify usable for full-bed jobs. The coarsening is deterministic. |
 | Cell size for V-bit / engraver moves | **0.01 mm**, on tiles covering only the engraving region | Brings the V-bit blind depth to ≈ 0.012 mm at β = 30°, close to `tol.gouge`. |
 | Sweep accuracy | exact per cell (golden section to 1e-7 mm) | No sampling error term. |
-| Arc chordal error in sim | ≤ cell / 20 (0.0025 mm), added to check tolerances | The chord lies inside the arc. |
+| Arc chordal error in sim | ≤ cell / 20 (0.0025 mm) from arc to chord, along every axis; the exact part, fixture and shank checks grow and lower the cutter by it | The chord lies inside the arc, so growing the cutter keeps those checks on the safe side. |
 | `tol.gouge` | **0.01 mm** | Gouges are the worst failure. At the corpus cell size this is the strictest value that still clears f32 noise and post rounding (0.001 mm). It holds everywhere, walls included, because the exact part check (§2, step 3b) does not depend on the grid. |
 | `tol.leftover` | **0.02 mm** above target (`target = part + allowance`, or the achievable surface) | Looser than gouge. Leftover material is a quality issue, not a safety one. |
 | `scallop_max` | from the operation (declared), default 0.01 mm for finishing | Scallops are expected. Their declared height is checked against the analytic formula. |
 | `tol.rapid_contact` | **0** removed cells (any contact is an error) | Rapids must never touch stock. |
+| Fixture contact | **0 mm**: any overlap of the tool column with a `KeepOut` box below its top, decided exactly (no grid, no noise allowance) | A clamp hit is a crash. Tool data and fixtures are exact numbers, so no f32 noise arises. |
 | Height noise (`height_noise_mm`) | **0.0005 mm**: stock reaching at most this into a rapid is no contact, and a descent may stop this much short of the standoff | Half the post resolution: two programs closer than that cannot be told apart in the G-code, so they must not be judged apart. Far above the f32 rounding of stock heights (≈ 1e-5 mm at 100 mm), which made a retract from a floor at −6.667 "touch" it (#12). |
 | Rapid clearance | Rapids across the part stay on or outside the clearance surface (`z ≥ safe_z` for a plane, `r ≥ safe_r` for a cylinder). Vertical G0 descents must stop ≥ **1.0 mm** above the simulated stock under the full tool footprint | "Rapid below safe Z" is an error, not a warning. A keep-down rapid policy is a later, opt-in mode (`rapid_policy = clearance(2.0 mm)`). |
 | Feed limits | exact (relative tolerance 1e-9 after unit conversion) | Hard machine limits. |
@@ -248,12 +280,16 @@ stays bit-identical:
 A faster path, such as exact per-cell segment minima, can be added later as a second
 implementation that must agree with the simple one.
 
-**Cost of the achievable surface.** By brute force the opening (§2, step 4) costs about cells ×
+**Cost of the achievable surface.** By brute force the closing (§2, step 4) costs about cells ×
 footprint per tool and pass: 100 × 100 mm at 0.05 mm with a 6 mm ball is 4 M × 11 k ≈ 10¹¹
 operations. Two rules keep it usable. `ach[q]` is evaluated only for cells that fail the leftover
-test against `part_h + allowance_z` alone; every other cell passes without it. A faster opening
-algorithm must evaluate the same terms and agree bit for bit with the brute-force loops, which stay
-in the tests as the reference.
+test against the target alone, on their bounding window; every other cell passes without it. A
+faster algorithm must evaluate the same terms and agree bit for bit with the brute-force loops,
+which stay in the tests as the reference. For flat cutters the oracle uses one: a flat disc is one
+span of cells per row offset, so a disc maximum (or minimum) is the maximum over rows of a 1-D
+sliding-window maximum, computed once per row and span width with a monotone deque, about
+cells × (R/cell) operations per pass. Maxima and minima are exact in floating point, so it agrees
+with the loops bit for bit (test `the_fast_closing_matches_the_brute_force_loops_bit_for_bit`).
 
 ## 4. Analytic tests (known answers)
 

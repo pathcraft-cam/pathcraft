@@ -72,7 +72,8 @@ pub mod code {
     pub const W_BLOCKDEL: &str = "W-BLOCKDEL";
     /// M7 and M8 on one line.
     pub const W_M7M8: &str = "W-M7M8";
-    /// Path control G61/G61.1/G64 (how the controller blends corners is configuration).
+    /// Path control G61.1/G64, or G61 where the profile does not document it as exact path (how
+    /// the controller blends corners is configuration).
     pub const W_PATHCTL: &str = "W-PATHCTL";
     /// A U/V/W word, ignored (lenient profiles only; strict ones give `unsupported_axis_mode`).
     pub const W_UVW: &str = "W-UVW";

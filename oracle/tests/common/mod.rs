@@ -147,6 +147,7 @@ pub fn input(part: Mesh, stock_min: Vec3, stock_max: Vec3) -> VerifyInput {
         resolution: Resolution::owner(&tolerances()),
         start: v(0.0, 0.0, 5.0),
         tessellation_tol: None,
+        fixtures: vec![],
     }
 }
 

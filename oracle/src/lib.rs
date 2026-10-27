@@ -11,9 +11,9 @@
 //! tool, verified as one sequence on one stock model, oracle.md §1). Both return a [`Report`];
 //! a program passes only when the report has no `block` finding.
 //!
-//! M0 scope (roadmap M0.7): flat cutters, 3-axis line moves. Arcs, fixtures, the achievable
-//! surface, other cutter shapes and rotary motion are explicit `block` findings
-//! (`unsupported`, `unsupported_axis_mode`), never a silent pass.
+//! Scope (roadmap M0.7, M1.15): flat cutters, 3-axis line, arc and helix moves, fixtures, and
+//! leftover judged against the achievable surface. Other cutter shapes and rotary motion are
+//! explicit `block` findings (`unsupported`, `unsupported_axis_mode`), never a silent pass.
 #![forbid(unsafe_code)]
 #![deny(
     clippy::unwrap_used,
@@ -25,7 +25,10 @@
     clippy::indexing_slicing
 )]
 
+pub mod achievable;
+pub mod arc;
 pub mod exact;
+pub mod fixture;
 pub mod fk;
 pub mod heightmap;
 mod input;
@@ -35,6 +38,8 @@ pub mod solid;
 mod tolerances;
 mod verify;
 
+pub use fixture::FixtureFrame;
+pub use fixture::KeepOut;
 pub use input::AxisLimit;
 pub use input::Clearance;
 pub use input::Expectations;
