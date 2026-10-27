@@ -17,8 +17,18 @@ nightly run covers the full Tier 1 and Tier 2 matrix. An exit criterion counts o
 full run is green. The split ends when the repository goes public.
 
 Estimates are **agent-hours** (one capable coding agent working with tool access, including test
-writing and review fixes). They are planning numbers with roughly ±50 % uncertainty. Parallel
-agents shorten calendar time but not total hours.
+writing and review fixes). Measured so far, they run high by a factor of about 5 to 8: M0
+(78 h estimated) landed between 2026-10-23 17:00 and 2026-10-24 08:00 by its commit times, and
+the 14 finished M1 packages (134 h estimated) between 2026-10-26 19:00 and 2026-10-27 13:30. Read
+them as relative sizes until they are recalibrated at the end of M1 against the elapsed times
+recorded in the Done column (D39): every package's pull request states its elapsed time (from
+starting the package to the pull request being ready), and the Done cell carries it as
+`✓ #n (N h)`. Commit times do not measure work (commits are often made in batches), so the
+packages before D39 have no recorded time. Parallel agents shorten calendar time but not total
+hours.
+
+The limit on progress is the owner's time, not agent time: oracle packages, reviews, decisions
+and hardware checks gate every stage. [ROADMAP.md](../ROADMAP.md) lists what waits on the owner.
 
 Work packages have IDs `Mn.k` (milestone n, package k). The **Done** column holds ✓ and the
 pull request that finished the package, set in that same pull request (AGENTS.md, checklist); an
