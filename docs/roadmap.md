@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (research repository created, notes still to push)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (D36: M1.17 verification reference)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -90,7 +90,7 @@ Exit criteria:
 - [ ] `kin::fk` and `oracle::fk` each match 10 hand-computed poses (4th axis along X; AC trunnion) within 1e-9 mm and 1e-9 rad.
 - [ ] Oracle self-tests ([oracle.md](oracle.md) §4): the metamorphic tests pass, and the mutation detection rate is 100 % for `block` defects deeper than 2 × `tol.gouge` on the 5 corpus parts.
 
-## M1 — 2.5D core (≈ 158 h)
+## M1 — 2.5D core (≈ 166 h)
 
 Blocked by: —
 
@@ -123,6 +123,7 @@ the achievable surface cannot be measured yet.
 | M1.13 | posts: arc output (GRBL, LinuxCNC), LinuxCNC (after M1.15 accepts G61), Smoothieware (after the hardware check, architecture §6) | 8 |
 | M1.14 | corpus to 15 parts, goldens, injected-fault tests | 8 |
 | M1.16 | derived verification part (D30): the stock minus what each 2D operation removes, as a closed mesh (polygon booleans on regions with arcs, conforming edges, walls between depths) | 12 |
+| M1.17 | verification reference (D36): `pathcraft-reference` (`crates/reference/`, L4½, may depend on geom, mesh and job; an owner path) takes the derived part (`engine/src/derive.rs`) and the removal areas built in `engine/src/pipeline.rs` out of the engine, with its own reading of the selection rules (even-odd nesting, circle detection) instead of `strategy::planar`, and a test that both readings agree on every corpus part; goldens and reports unchanged. Updates `cargo xtask layers`, CODEOWNERS, `owner-paths`, AGENTS.md (workspace map, the oracle's paths) and oracle.md (trust boundary). Owner, or an oracle-only agent session (D33); its own pull request | 8 |
 | M1.15 | oracle, **owner** (D28; or an oracle-only agent session the owner assigns, D33): arcs and helices in the simulator, `KeepOut` fixtures, achievable surface and coverage against it, G61 accepted where documented (D29) | 16 |
 
 Exit criteria:

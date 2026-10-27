@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (derived part: profile `on`, pinch vertices)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (strategy output contract; D36: verification reference crate)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -248,8 +248,12 @@ derives the part from the drawing and the operations: the stock minus what each 
 removes down to its bottom (pocket and profile `inside`: their regions; profile `outside`:
 everything outside them; profile `on`: a band of the tool diameter along the curves; drill: the
 drawn circles; facing: everything above its bottom). That mesh comes from code separate from
-the strategies, but shares their reading of `side`, which is why a supplied part takes
-precedence. The run says which part it judged against (a `verify_part` info diagnostic). The
+the strategies, but shares their reading of `side` and, today, their selection rules
+(`strategy::planar`: which regions and curves an operation selects, even-odd nesting, circle
+detection), which is why a supplied part takes precedence. A selection bug would make the cut
+and the reference wrong in the same way. D36 therefore moves the derived part out of the engine
+into its own crate, `pathcraft-reference` (L4½, beside the oracle, an owner path), with its own
+reading of the selection rules (M1.17). The run says which part it judged against (a `verify_part` info diagnostic). The
 derived part is built in the engine (`derive.rs`): arcs become polygons within 0.001 mm that
 never enter the removed side, so a removal polygon holds everything the operation may cut (the
 derived part can come out smaller than drawn, which shows as one-cell leftover warnings along
