@@ -228,11 +228,21 @@ its `Co-Authored-By:` trailer and never adds a sign-off on a human's behalf.
 - One strategy per agent, in its own module (`crates/strategy/src/<op>/`). Shared changes to
   `geom`, `job` or `ir` go in a separate, small PR first. Its commit message body starts with
   `Shared change:` and names what other agents must rebase onto.
-- The oracle is never written by an agent that is also writing strategies, linking or posts in
-  the same milestone. Oracle work packages land before the generator packages they judge, and
-  are reviewed by the owner.
-- Never edit `oracle/`, `oracle/tolerances.json`, `docs/oracle.md`, or corpus floors downward
-  without owner approval.
+- **Oracle work by agents** (D33). The oracle's paths are `oracle/`, `oracle/tolerances.json`,
+  `docs/oracle.md` and `crates/gcode/` (its reader). An agent writes them only when the owner
+  assigns the work, and then:
+  - its session writes no strategy, linking or post code in that milestone, before or after
+    the oracle work; an agent that wrote generator code in the milestone cannot take it;
+  - the change goes in an oracle-only pull request;
+  - every change that relaxes a check or a tolerance ships with a test showing that a defect
+    just past the new limit is still reported, and the injected-fault and mutation tests
+    still pass;
+  - the owner reviews and approves it before it merges, and decides every tolerance value.
+
+  Why: the generator's author must not loosen the checks its own output has to pass, even with
+  good reasons; that is what keeps the oracle independent (docs/oracle.md). Oracle work
+  packages land before the generator packages they judge.
+- Never edit the oracle's paths or move corpus floors downward without owner approval.
   Raising a floor is allowed and encouraged. Changes to `crates/gcode/`, the oracle's reader,
   merge only after the owner's review (`.github/CODEOWNERS`; docs/oracle.md, "Enforcement").
 - Do not regenerate goldens you did not intend to change. If `xtask golden` shows unrelated

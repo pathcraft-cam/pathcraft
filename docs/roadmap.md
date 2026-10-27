@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (D31: no DCO sign-off check)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (D31: no DCO sign-off check; D33: oracle work by agents)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -97,7 +97,8 @@ Scope: profile (inside/outside, climb/conventional, tabs), offset pocketing with
 clearing, drilling (G81/G82/G83 + expansion where unsupported), ramp/helix/plunge entry, lead-in
 and lead-out arcs, ordering (nearest-neighbour + 2-opt), DXF and SVG import, arcs in output,
 LinuxCNC and Smoothieware posts, corner-rest warnings (unreachable regions), corpus grows to 15 parts.
-Oracle (written by the owner, D28; lands before the generators it judges): arcs and helices in
+Oracle (written by the owner, D28, or by an oracle-only agent session the owner assigns, D33;
+lands before the generators it judges): arcs and helices in
 the simulator, fixtures (`KeepOut`), the achievable surface and coverage against it, and G61
 accepted where documented (D29). A 2D job is verified against the 3D part named by the setup's `verify_part` when given, else
 against a part derived from the drawing and the operations (D30). Agents write the generators. Until the oracle lands, they emit
@@ -121,7 +122,7 @@ the achievable surface cannot be measured yet.
 | M1.13 | posts: arc output (GRBL, LinuxCNC), LinuxCNC (after M1.15 accepts G61), Smoothieware (after the hardware check, architecture §6) | 8 |
 | M1.14 | corpus to 15 parts, goldens, injected-fault tests | 8 |
 | M1.16 | derived verification part (D30): the stock minus what each 2D operation removes, as a closed mesh (polygon booleans on regions with arcs, conforming edges, walls between depths) | 12 |
-| M1.15 | oracle, **owner** (D28): arcs and helices in the simulator, `KeepOut` fixtures, achievable surface and coverage against it, G61 accepted where documented (D29) | 16 |
+| M1.15 | oracle, **owner** (D28; or an oracle-only agent session the owner assigns, D33): arcs and helices in the simulator, `KeepOut` fixtures, achievable surface and coverage against it, G61 accepted where documented (D29) | 16 |
 
 Exit criteria:
 - [ ] Corpus (15 parts) × applicable ops: 0 gouge, rapid, limit or envelope errors.
