@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (verified output enforced by type)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (build notes dropped; profile entries are linking's)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -61,7 +61,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L1 | `pathcraft-ir` | Machine-neutral toolpath IR (§4) | L0 |
 | L1 | `pathcraft-import` | DXF, SVG, 3MF and STEP (§3) to geom/mesh; tessellation. Takes `&[u8]`, never touches the file system | L0 |
 | L2 | `pathcraft-strategy` | `facing`, `profile`, `pocket`, `drill`, `adaptive`, `dropcutter`, `waterline`, `zlevel`, … each in its own module behind a common `Strategy` trait | L0, L1 |
-| L3 | `pathcraft-linking` | Leads, ramps, helices, retract policy, ordering (TSP: nearest neighbour on a bucket grid, then 2-opt up to 3000 groups, open path from the tool's position; built M1.8), entries (built M1.11: a ramp descends along the chain's own path and retraces at depth; a helix through the start, tangent to the first move, needs the room the strategy reports and a radius below the tool's; a tool that cannot plunge needs one of them; quarter-arc leads on the waste side of outside and inside profiles, and straight leads along the first and last moves, each within the room the strategy measures for each chain end), keep-down links | L0–L2 |
+| L3 | `pathcraft-linking` | Leads, ramps, helices, retract policy, ordering (TSP: nearest neighbour on a bucket grid, then 2-opt up to 3000 groups, open path from the tool's position), entries (a ramp descends along the chain's own path and retraces at depth; a helix through the start, tangent to the first move, needs the room the strategy reports and a radius below the tool's; a tool that cannot plunge needs one of them; quarter-arc leads on the waste side of outside and inside profiles, and straight leads along the first and last moves, each within the room the strategy measures for each chain end), keep-down links | L0–L2 |
 | L4 | `pathcraft-post` | Post processors: IR to joint values (inverse kinematics) to text, driven by dialect data (§6) | L0–L3 |
 | L4 | `pathcraft-gcode` | G-code lexer, parser and modal interpreter producing canonical motions (§7) | **L0 only** |
 | L4½ | `pathcraft-oracle` (in `oracle/`) | Simulator, verifier, analytic checks (§8) | **geom, mesh, tool, kin, gcode only** |
@@ -283,11 +283,11 @@ so outer curves are cut outside and holes inside), `inside` (the regions are cut
 (default) or `zigzag` with its `angle`, `direction`. Drill: the centres of the full circles
 among the selected curves, optionally only `diameters` within [min, max]; `cycle` `simple`,
 `dwell { seconds }` or `peck { depth }` (G81/G82/G83 semantics); the R plane `clearance` mm
-above the top (default 2). **Built (M1.7):** the drill strategy writes the cycles as plain
+above the top (default 2). **Built:** the drill strategy writes the cycles as plain
 moves, one chain per peck, each retracting fully to `safe_z` (strict rapid policy) and
 descending at rapid only to 1 mm above the previous peck; a dwell is a `G4`. The IR's `Cycle`
 item stays for dialects that opt in to canned cycles later. Selected curves that are not full
-circles, circles outside `diameters` and holes smaller than the tool are reported. **Built (M1.9): profile.**
+circles, circles outside `diameters` and holes smaller than the tool are reported. **Built: profile.**
 The tool centre runs on the regions offset by the tool radius plus `allowance_xy` plus the wall
 margin of 0.001 mm (outwards for
 `outside`, inwards for `inside`), or on the curves for `on`; climb keeps the material that
@@ -299,8 +299,8 @@ is skipped and every stretch between tabs is its own chain, entered beside a tab
 straight edges within 0.002 mm until arc output lands: chords where the remaining material is
 outside the arc, tangent polygons where it is inside (a convex corner of an outside profile),
 so a path never moves towards the material it must leave (`geom::Polyline::linearize_avoiding`).
-Each level enters by plunging until ramps
-land (M1.11), so the tool must cut at its centre. **Built (M1.10): pocket.**
+Linking chooses each level's entry (plunge, ramp or
+helix, §2); a plunge into material needs a tool that cuts at its centre. **Built: pocket.**
 The tool centre stays in the zone (the regions shrunk by the tool radius plus `allowance_xy`
 plus the wall margin). The wall margin (`strategy::WALL_MARGIN`, 0.001 mm) is more than the
 post's rounding to 0.001 mm can move a path (up to 0.0007 mm), so no posted coordinate cuts into
@@ -314,7 +314,7 @@ connector is checked against the zone's edges; one that would cross them ends th
 instead. With a helix entry, a path that starts with less room than 2r (zigzag passes start on
 the zone's edge) gets an entry point in front: the nearest grid point of the zone with that room
 that a straight move inside the zone reaches (closed rings are turned to start where it is
-nearest); where none exists, linking reports it. Regions are depth first; linking orders them. **Built (M1.12): unreachable material.** A
+nearest); where none exists, linking reports it. Regions are depth first; linking orders them. **Built: unreachable material.** A
 round tool of radius r inside a region reaches its opening, (T ⊖ r) ⊕ r, and working around it
 leaves its closing, (T ⊕ r) ⊖ r (T: the region with the allowance applied). Pocket and inside
 profile report every piece of T minus the opening, outside profile every piece of the closing
@@ -331,15 +331,15 @@ Rules:
   user units) is an error, never a guess. STL carries no units at all: an inch file read as mm
   gives a part 25.4× too small that the oracle would verify against faithfully, so the unit must
   be stated, and the bounding box lets the user see a wrong one.
-* **Built (M1.3): DXF.** ASCII DXF only. The model-space `LINE`, `ARC`, `CIRCLE`, `LWPOLYLINE`
+* **Built: DXF.** ASCII DXF only. The model-space `LINE`, `ARC`, `CIRCLE`, `LWPOLYLINE`
   and 2D `POLYLINE` entities become closed loops and open curves (polylines with arcs, in mm, in
   file order); loose pieces are chained at their endpoints within 1e-4 mm. `$INSUNITS` must say
   inches (1) or millimetres (4) and agree with `units_in_file`. Annotations (`TEXT`,
   `DIMENSION`, `HATCH`, …) and paper space are ignored with a warning; any other entity
   (`SPLINE`, `ELLIPSE`, `INSERT`, …), a tilted object plane, a fitted or 3D polyline and binary
   DXF are errors. Z values are ignored with a warning: depths come from the operation. Building
-  regions from the loops (nesting, crossings) belongs to the boolean operations (M1.2).
-* **Built (M1.4): SVG.** The root `width` and `height` must be in mm, cm or in (the unit family
+  regions from the loops (nesting, crossings) belongs to the boolean operations in `geom`.
+* **Built: SVG.** The root `width` and `height` must be in mm, cm or in (the unit family
   agreeing with `units_in_file`) with a `viewBox` of the same scale on both axes; pixel or
   unit-less sizes and a missing `viewBox` are errors, because exporters disagree on pixels per
   inch. y is flipped so the part reads as on screen. `path` (all commands), `rect` (rounded
@@ -654,7 +654,7 @@ Dialect {
   verify a retract in the workpiece frame without the machine's `wcs_hint`, and a per-machine
   `G53` height could drive into a limit switch if wrong. A `G53 G0 Z<machine_safe>` after the
   WCS retract is a possible later opt-in per machine (a format change, owner decision).
-* **Built (M0.5): the GRBL 1.1 post.** The writer validates the IR, turns every pose into joint
+* **Built: the GRBL 1.1 post.** The writer validates the IR, turns every pose into joint
   values with `kin::ik` on the machine's chain (the envelope is checked when `wcs_hint` gives the
   WCS origin), and writes: three header comments (job, tool, "set Z zero for this tool"), the
   preamble as `G21` / `G17 G90 G91.1 G94` / `G40 G80 G49` / `G54`, a first `G0 Z<start>`, the
