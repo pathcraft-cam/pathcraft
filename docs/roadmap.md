@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (D31: no DCO sign-off check; D33: oracle work by agents; D34: research repository)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (D31: no DCO sign-off check; D33: oracle work by agents; D34: research repository; D35: owner-paths check)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -9,7 +9,8 @@ the full "before you finish" checklist in [AGENTS.md](../AGENTS.md) passes in CI
 platform ([architecture §2](architecture.md#platforms-and-toolchain)), plus the wasm check.
 
 CI is GitHub Actions; the repository is on GitHub, private for now. Every run includes
-`cargo xtask ci` and `cargo deny`, and Dependabot keeps Cargo dependencies
+`cargo xtask ci` and `cargo deny`; pull requests also run `owner-paths`, which lists changes to
+the oracle's paths and refuses pull requests that mix them with other files (D35). Dependabot keeps Cargo dependencies
 current. While the repository is private, its Actions minutes are limited (macOS counts 10×),
 so pull requests run Linux x86_64, Windows x86_64 and wasm, and every push to `main` plus a
 nightly run covers the full Tier 1 and Tier 2 matrix. An exit criterion counts only once that

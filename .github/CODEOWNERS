@@ -5,3 +5,4 @@
 /docs/oracle.md   @p3rd1x
 /crates/gcode/    @p3rd1x
 /.github/CODEOWNERS @p3rd1x
+/.github/workflows/owner-paths.yml @p3rd1x

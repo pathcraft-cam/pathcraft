@@ -244,7 +244,9 @@ its `Co-Authored-By:` trailer and never adds a sign-off on a human's behalf.
   assigns the work, and then:
   - its session writes no strategy, linking or post code in that milestone, before or after
     the oracle work; an agent that wrote generator code in the milestone cannot take it;
-  - the change goes in an oracle-only pull request;
+  - the change goes in an oracle-only pull request; the `owner-paths` CI job fails a pull
+    request that mixes the oracle's paths with other files, unless the owner labels it
+    `oracle-mixed` (D35);
   - every change that relaxes a check or a tolerance ships with a test showing that a defect
     just past the new limit is still reported, and the injected-fault and mutation tests
     still pass;
