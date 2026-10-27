@@ -153,8 +153,8 @@ depends on egui, eframe, winit or rfd.
    Without GitHub access (a local agent), the claim is your branch `<ID>-<slug>`; local
    worktrees share branches, so a second agent sees it at once.
 2. **One pull request per work package** (D32). Combine packages only when they cannot be
-   reviewed apart, and say why in the description. Shared changes to `geom`, `job` or `ir` go
-   in their own small pull request first ("Parallel agents"); changes to `oracle/`,
+   reviewed apart, and say why in the description. Shared changes (`geom`, `job`, `ir`, the
+   strategy output) go in their own small pull request first ("Parallel agents"); changes to `oracle/`,
    `crates/gcode/` or `docs/oracle.md` always go in their own pull request. Name your branch
    `<ID>-<slug>` where you choose it; a branch name assigned by the session (cloud agents) is
    fine, because the pull request title carries the ID. After the pull request merges, the
@@ -237,7 +237,8 @@ its `Co-Authored-By:` trailer and never adds a sign-off on a human's behalf.
   its own `target/` dir. Remove the worktree when your branch has merged. A cloud agent has its
   own container and checkout, so it needs no worktree.
 - One strategy per agent, in its own module (`crates/strategy/src/<op>/`). Shared changes to
-  `geom`, `job` or `ir` go in a separate, small PR first. Its commit message body starts with
+  `geom`, `job`, `ir` or the strategy output (`crates/strategy/src/lib.rs`: `Toolpath`, `Chain`,
+  `Context`; architecture §3, "Strategy output") go in a separate, small PR first. Its commit message body starts with
   `Shared change:` and names what other agents must rebase onto.
 - **Oracle work by agents** (D33). The oracle's paths are `oracle/`, `oracle/tolerances.json`,
   `docs/oracle.md` and `crates/gcode/` (its reader). An agent writes them only when the owner

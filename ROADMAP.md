@@ -1,8 +1,8 @@
 # PathCraft roadmap
 
-**Stage: plan (Phase 1)** · next: pre-alpha (owner decision): M0 is on `main`, its exit criteria count once the full CI run there is green · M1 under way: 12 of 16 packages in
+**Stage: plan (Phase 1)** · next: pre-alpha (owner decision): M0 is on `main`, its exit criteria count once the full CI run there is green · M1 under way: 14 of 17 packages in
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (what's next after D31 and D33)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (D36: M1.17 verification reference)
 
 PathCraft turns parts (STL, STEP, DXF/SVG) into G-code that an independent simulator has verified
 against part and stock; a program that fails verification is never written out. v1.0 machines in
@@ -20,7 +20,7 @@ against part and stock; a program that fails verification is never written out. 
 | Number | Value | Kind |
 |---|---|---|
 | Code | workspace skeleton, xtask gates, CI (M0.1); Vec3/Pose, STL import, flat cutter (M0.2); job, machine and IR formats with schemas (M0.3); facing strategy and linking (M0.4); G-code reader with joint-space events (M0.6); kinematics `fk`, `ik`, `unwrap` (M0.12); oracle for flat cutters: strict reading, static checks, heightmap, exact part check, report (M0.7, owner review pending); engine registry (M0.8; 8 commands now); CLI with the verified `job.run` pipeline, `render` (hillshade PNG of the oracle stock) and the panic guard with local crash reports (M0.9); GRBL post (M0.5); stdio MCP server, one tool per command, workspace roots (M0.10); 5 generated corpus parts with goldens, `verify-corpus` and floors, injected-fault and mutation tests (M0.11). Every M0 exit criterion has a test. M1: geom 2D curves with arcs, offsets and regions (M1.1, M1.2), DXF and SVG import (M1.3, M1.4), profile/pocket/drill in `job/1` (M1.5), drilling, ordering, profile with tabs, offset and zigzag pockets, ramp/helix entries and arc leads, unreachable-material warnings (M1.7–M1.12), tested against the definitions (offsets, coverage, no gouge); DXF/SVG parts in `part.import` and `job.run`, verified against the setup's `verify_part` (M1.6) or, without it, against a part derived from the drawing and the operations (M1.16); 10 generated 2D corpus parts (DXF in mm and inch, SVG; profile, pocket, drill, two tools) with goldens, floors and injected-fault tests, 15 in all (M1.14). `cargo xtask ci` passes locally | measured |
-| Remaining to **v1.0** (M0–M5, 3-axis) | **~774 agent-hours** (±50 %) | estimated; sum of the milestone estimates in [roadmap.md](docs/roadmap.md) |
+| Remaining to **v1.0** (M0–M5, 3-axis) | **~782 agent-hours** (±50 %) | estimated; sum of the milestone estimates in [roadmap.md](docs/roadmap.md) |
 | Remaining to **4th axis** (M6–M7) | **~290 agent-hours** (±100 %) | estimated |
 | Owner questions open | **0** | counted from the issue tracker |
 
@@ -32,7 +32,7 @@ M0 lands; they are measured by the oracle, never estimated.
 | Milestone | Scope | Estimate | Blocked by |
 |---|---|---|---|
 | M0 | Walking skeleton: facing, GRBL post, G-code parser, heightmap oracle, CLI, MCP | ≈ 78 h | — |
-| M1 | 2.5D core: profile, pocket, zigzag, drilling, entries, ordering, DXF/SVG, LinuxCNC and Smoothieware posts | ≈ 158 h | — |
+| M1 | 2.5D core: profile, pocket, zigzag, drilling, entries, ordering, DXF/SVG, LinuxCNC and Smoothieware posts | ≈ 166 h | — |
 | M2 | Desktop UI v1 | ≈ 120 h | — |
 | M3 | 3D finishing and roughing, STEP and 3MF import | ≈ 166 h | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | ≈ 150 h | — |
@@ -44,6 +44,7 @@ M0 lands; they are measured by the oracle, never estimated.
 
 1. Owner: the M1 oracle (M1.15: arcs and helices, `KeepOut`, achievable surface, G61), written
    by you or assigned to an oracle-only agent session (D33; not one that wrote M1 generators),
-   then arc output and the LinuxCNC post (M1.13); the Smoothieware hardware check before its post.
+   and the verification reference crate (M1.17, D36, same rule), then arc output and the
+   LinuxCNC post (M1.13); the Smoothieware hardware check before its post.
 2. Owner: pre-alpha once the full CI run on `main` is green (the DCO check that kept it red is
    gone, D31) ([stages](docs/roadmap.md#stages)).
