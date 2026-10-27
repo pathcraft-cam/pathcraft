@@ -1166,3 +1166,117 @@ per_entry_2d! {
     c14_star_pocket: 8,
     c15_plate_two_tools: 9,
 }
+
+/// Round trip (gcode.md §7): every corpus program, posted and read back by `pathcraft-gcode`,
+/// moves through the IR's positions, rounded as the post writes them, with each move's kind and
+/// feed. Moves that round to no change are absent (the post writes nothing for them); the only
+/// other moves allowed are the post's own rapids (preamble, retracts between files).
+#[test]
+fn posted_programs_read_back_as_their_ir() {
+    use pathcraft_gcode::EventKind;
+    use pathcraft_ir::Item;
+    use pathcraft_ir::MoveKind;
+    use pathcraft_ir::Shape;
+    use pathcraft_post::dialects::Units;
+    for e in all_entries() {
+        let ctx = ctx();
+        let loaded = load::load_job(
+            &ctx,
+            &load::JobSource {
+                path: Some(job_path(e)),
+                job: None,
+            },
+        )
+        .unwrap();
+        let g = pipeline::generate(&ctx, &loaded, None).unwrap();
+        let machine = pipeline::machine(&ctx, &loaded).unwrap();
+        let (posted, dialect) = pipeline::post(&loaded, machine, &g).unwrap();
+        let (input, _) = pipeline::verify_input(
+            &loaded,
+            machine,
+            g.setup_index,
+            &g.context,
+            &g.parts,
+            g.start,
+        )
+        .unwrap();
+        let (k, dec, feed_dec) = match dialect.units {
+            Units::Mm => (1.0, dialect.decimals.mm, dialect.decimals.feed_mm),
+            Units::Inch => (
+                1.0 / 25.4,
+                dialect.decimals.inch,
+                dialect.decimals.feed_inch,
+            ),
+        };
+        let written = |v: f64, d: usize| pathcraft_post::rounded(v * k, d).unwrap() / k;
+        let reader = pathcraft_gcode::Machine::three_axis(input.start);
+        // (rapid, end, feed) of every motion event, all files in order.
+        let mut events: Vec<(bool, Vec3, f64, String)> = Vec::new();
+        for f in &posted {
+            let p = pathcraft_gcode::read(
+                f.text.as_bytes(),
+                &input.dialect,
+                &reader,
+                &pathcraft_gcode::Limits::default(),
+            )
+            .unwrap_or_else(|d| panic!("{}: T{} does not read back: {d:?}", e.name, f.tool));
+            for ev in p.events {
+                let at = format!("T{} line {}", f.tool, ev.line);
+                match ev.kind {
+                    EventKind::Rapid { to, .. } => events.push((true, to.xyz, 0.0, at)),
+                    EventKind::Linear { to, f, .. } => events.push((false, to.xyz, f, at)),
+                    EventKind::Arc { .. } => panic!("{}: {at}: no arcs are posted yet", e.name),
+                    _ => {}
+                }
+            }
+        }
+        let close = |a: Vec3, b: Vec3| (a - b).dot(a - b) <= 1e-12;
+        let mut next = events.iter();
+        let mut pos: Option<Vec3> = None;
+        let mut matched = 0usize;
+        for item in g.program.blocks.iter().flat_map(|b| &b.items) {
+            let Item::Move(mv) = item else { continue };
+            assert!(matches!(mv.shape, Shape::Line), "{}: arc in the IR", e.name);
+            let p = mv.to.p;
+            let want = Vec3::new(written(p.x, dec), written(p.y, dec), written(p.z, dec));
+            if pos.is_some_and(|q| close(q, want)) {
+                continue;
+            }
+            loop {
+                let Some((rapid, to, f, at)) = next.next() else {
+                    panic!("{}: the program ends before the IR move to {p:?}", e.name)
+                };
+                pos = Some(*to);
+                if close(*to, want) {
+                    match mv.kind {
+                        MoveKind::Rapid => assert!(rapid, "{}: {at}: rapid read as a feed", e.name),
+                        MoveKind::Feed { f: fi, .. } => {
+                            assert!(!rapid, "{}: {at}: feed move read as a rapid", e.name);
+                            let fw = written(fi, feed_dec);
+                            assert!(
+                                (f - fw).abs() <= 1e-6 * fw.max(1.0),
+                                "{}: {at}: feed {f} read back, {fw} intended",
+                                e.name
+                            );
+                        }
+                    }
+                    matched += 1;
+                    break;
+                }
+                assert!(
+                    rapid,
+                    "{}: {at}: feed move to {to:?} not in the IR (next IR move: {want:?})",
+                    e.name
+                );
+            }
+        }
+        for (rapid, to, _, at) in next {
+            assert!(
+                rapid,
+                "{}: {at}: feed move to {to:?} after the IR ends",
+                e.name
+            );
+        }
+        assert!(matched > 0, "{}: no move matched", e.name);
+    }
+}
