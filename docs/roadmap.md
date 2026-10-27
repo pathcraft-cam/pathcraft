@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (D36: M1.17 verification reference)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (D37: pre-alpha, M0 criteria ticked; D38: Done column)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -17,10 +17,23 @@ nightly run covers the full Tier 1 and Tier 2 matrix. An exit criterion counts o
 full run is green. The split ends when the repository goes public.
 
 Estimates are **agent-hours** (one capable coding agent working with tool access, including test
-writing and review fixes). They are planning numbers with roughly ±50 % uncertainty. Parallel
-agents shorten calendar time but not total hours.
+writing and review fixes). Measured so far, they run high by a factor of about 5 to 8: M0
+(78 h estimated) landed between 2026-10-23 17:00 and 2026-10-24 08:00 by its commit times, and
+the 14 finished M1 packages (134 h estimated) between 2026-10-26 19:00 and 2026-10-27 13:30. Read
+them as relative sizes until they are recalibrated at the end of M1 against the elapsed times
+recorded in the Done column (D39): every package's pull request states its elapsed time (from
+starting the package to the pull request being ready), and the Done cell carries it as
+`✓ #n (N h)`. Commit times do not measure work (commits are often made in batches), so the
+packages before D39 have no recorded time. Parallel agents shorten calendar time but not total
+hours.
 
-Work packages have IDs `Mn.k` (milestone n, package k). IDs are stable: a package that is
+The limit on progress is the owner's time, not agent time: oracle packages, reviews, decisions
+and hardware checks gate every stage. [ROADMAP.md](../ROADMAP.md) lists what waits on the owner.
+
+Work packages have IDs `Mn.k` (milestone n, package k). The **Done** column holds ✓ and the
+pull request that finished the package, set in that same pull request (AGENTS.md, checklist); an
+empty cell is open work. An exit criterion is ticked, with the tests or gate that prove it, once
+the full CI run on `main` passes it. IDs are stable: a package that is
 dropped keeps its number unused, and new packages get the next free k. Commits and branches
 carry the ID (see [AGENTS.md](../AGENTS.md)). M1–M5 get their work package tables
 and IDs when the milestone before them is under way.
@@ -41,8 +54,8 @@ The stage moves only when every item of its gate passes. Moving the stage is an 
 
 | Stage | Gate | Expected at |
 |---|---|---|
-| plan | Design and roadmap under owner review; no code | now |
-| pre-alpha | Every M0 exit criterion passes in CI | end of M0 |
+| plan | Design and roadmap under owner review; no code | before M0 |
+| pre-alpha | Every M0 exit criterion passes in CI | end of M0 (reached 2026-10-27, D37) |
 | alpha | Every M1 exit criterion passes, and the owner has cut at least 3 corpus 2.5D parts from verified PathCraft output on one committed controller (the owner's Smoothieware machine) without a surprise (sign-off noted in the commit that moves the stage) | end of M1 |
 | beta | Every M2–M4 exit criterion passes; every v1 operation is reachable from the UI, the CLI and MCP | end of M4 |
 | 1.0 | Every M5 exit criterion passes, including the owner's hardware sign-off per dialect family | end of M5 |
@@ -63,32 +76,32 @@ config, CI; command registry and JSON job file; STL import; flat end mill; **fac
 minimal stdio MCP server exposing the same commands; first 5 reference parts; golden tests;
 multi-axis-ready formats (pose IR, tool-axis policy, kinematic chains, joint-space G-code events).
 
-| ID | Work package | h |
-|---|---|---|
-| M0.1 | Repo skeleton (GitHub repository, CI split as above): Cargo workspace (`rust-version` = the pinned toolchain), lints (`clippy.toml`, `rustfmt.toml`), `deny.toml` (licences, advisories, banned network crates), xtask (`ci`, `layers`, `assets`; the other commands land with the packages that need them), CI, `ATTRIBUTION.md` (seeded from `local/research/dependencies.md`), `CODEOWNERS`, `crates/` and `apps/` layout | 8 |
-| M0.2 | geom/mesh/tool minimal (Vec3, STL binary and ASCII with `units_in_file` and the bounding-box diagnostic, flat cutter) | 6 |
-| M0.3 | job + ir + machine JSON, schemas, including the multi-axis fields (§12) | 8 |
-| M0.4 | facing strategy + simple linking (retract to safe Z) | 6 |
-| M0.5 | GRBL post + fmt_fixed + preamble | 4 |
-| M0.6 | gcode lexer, parser, modal interpreter | 8 |
-| M0.7 | oracle, flat cutters only: static checks, strict dialect reading, closed-mesh check, heightmap with the closed-form sweep, rapid, shank and ramp-angle checks, exact part check, comparison against part + allowance, severities, report, metamorphic and mutation tests (achievable surface: M1; other cutters: M3, M5) | 16 |
-| M0.8 | engine registry, commands, Host, diagnostics | 6 |
-| M0.9 | `apps/pathcraft-cli` + PNG render (`png` crate, hillshade), last-resort panic guard | 4 |
-| M0.10 | `crates/mcp`: stdio MCP server, run as `pathcraft-cli mcp` | 4 |
-| M0.11 | corpus (5 parts) + goldens + injected-fault tests | 4 |
-| M0.12 | kin: chain data types, `fk`, `ik` without rotary motion, `unwrap`; hand-computed 4/5-axis `fk` cases | 4 |
+| ID | Work package | h | Done |
+|---|---|---|---|
+| M0.1 | Repo skeleton (GitHub repository, CI split as above): Cargo workspace (`rust-version` = the pinned toolchain), lints (`clippy.toml`, `rustfmt.toml`), `deny.toml` (licences, advisories, banned network crates), xtask (`ci`, `layers`, `assets`; the other commands land with the packages that need them), CI, `ATTRIBUTION.md` (seeded from `local/research/dependencies.md`), `CODEOWNERS`, `crates/` and `apps/` layout | 8 | ✓ #5 |
+| M0.2 | geom/mesh/tool minimal (Vec3, STL binary and ASCII with `units_in_file` and the bounding-box diagnostic, flat cutter) | 6 | ✓ #5 |
+| M0.3 | job + ir + machine JSON, schemas, including the multi-axis fields (§12) | 8 | ✓ #5 |
+| M0.4 | facing strategy + simple linking (retract to safe Z) | 6 | ✓ #5 |
+| M0.5 | GRBL post + fmt_fixed + preamble | 4 | ✓ #5 |
+| M0.6 | gcode lexer, parser, modal interpreter | 8 | ✓ #5 |
+| M0.7 | oracle, flat cutters only: static checks, strict dialect reading, closed-mesh check, heightmap with the closed-form sweep, rapid, shank and ramp-angle checks, exact part check, comparison against part + allowance, severities, report, metamorphic and mutation tests (achievable surface: M1; other cutters: M3, M5) | 16 | ✓ #5 |
+| M0.8 | engine registry, commands, Host, diagnostics | 6 | ✓ #5 |
+| M0.9 | `apps/pathcraft-cli` + PNG render (`png` crate, hillshade), last-resort panic guard | 4 | ✓ #5 |
+| M0.10 | `crates/mcp`: stdio MCP server, run as `pathcraft-cli mcp` | 4 | ✓ #5 |
+| M0.11 | corpus (5 parts) + goldens + injected-fault tests | 4 | ✓ #5 |
+| M0.12 | kin: chain data types, `fk`, `ik` without rotary motion, `unwrap`; hand-computed 4/5-axis `fk` cases | 4 | ✓ #5 |
 
-Exit criteria:
-- [ ] `pathcraft-cli run corpus/01-block/job.json -o out.nc` and the same call via MCP `job_run` produce byte-identical output, and both include a passing verify report.
-- [ ] Injected faults are caught at the correct source line: (a) a feed move 0.5 mm into a wall gives `gouge`, and so does a 0.02 mm sideways gouge into a grid-aligned wall (exact part check); (b) a G0 through stock gives `rapid_contact`; (c) a missing G21 gives `preamble`; (d) F above `max_cut` gives `feed_limit`. Each is a test.
-- [ ] Analytic: facing flatness 0.000 mm; faced-volume error within the [oracle.md](oracle.md) §3 bound on 3 stock sizes.
-- [ ] 5 corpus parts × facing: 0 errors; coverage of the faced region = 100 %.
-- [ ] Determinism: goldens are identical on every Tier 1 platform and wasm32-wasip1, with 1 and 8 threads.
-- [ ] `cargo xtask layers` rejects a deliberately bad dependency (test fixture).
-- [ ] All L0–L5 + oracle crates build for wasm32-unknown-unknown.
-- [ ] Multi-axis readiness: a job with `tool_axis: Indexed`, a setup with rotary workholding, and G-code with an `A` word on a machine without an A axis each return `unsupported_axis_mode` at the right location (JSON pointer or line). Each is a test.
-- [ ] `kin::fk` and `oracle::fk` each match 10 hand-computed poses (4th axis along X; AC trunnion) within 1e-9 mm and 1e-9 rad.
-- [ ] Oracle self-tests ([oracle.md](oracle.md) §4): the metamorphic tests pass, and the mutation detection rate is 100 % for `block` defects deeper than 2 × `tol.gouge` on the 5 corpus parts.
+Exit criteria (met 2026-10-27: the full CI run on `main` is green on every platform; stage pre-alpha, D37):
+- [x] `pathcraft-cli run corpus/01-block/job.json -o out.nc` and the same call via MCP `job_run` produce byte-identical output, and both include a passing verify report. *(tests: `cli_run_and_mcp_job_run_write_identical_bytes`, `corpus_01_block_cli_and_mcp_write_the_golden_bytes` (apps/pathcraft-cli/tests/cli.rs))*
+- [x] Injected faults are caught at the correct source line: (a) a feed move 0.5 mm into a wall gives `gouge`, and so does a 0.02 mm sideways gouge into a grid-aligned wall (exact part check); (b) a G0 through stock gives `rapid_contact`; (c) a missing G21 gives `preamble`; (d) F above `max_cut` gives `feed_limit`. Each is a test. *(tests: `injected_faults_are_caught_at_their_line` per corpus part (engine corpus tests), oracle/tests/faults.rs)*
+- [x] Analytic: facing flatness 0.000 mm; faced-volume error within the [oracle.md](oracle.md) §3 bound on 3 stock sizes. *(tests: `facing_is_flat_and_the_faced_volume_is_within_the_bound` (engine corpus tests), oracle/tests/analytic.rs)*
+- [x] 5 corpus parts × facing: 0 errors; coverage of the faced region = 100 %. *(`cargo xtask verify-corpus`: 01–05 at 100 % coverage, 0 errors)*
+- [x] Determinism: goldens are identical on every Tier 1 platform and wasm32-wasip1, with 1 and 8 threads. *(`cargo xtask golden` with 1 and 8 threads on every Tier 1 platform; CI job `goldens (wasm32-wasip1)`)*
+- [x] `cargo xtask layers` rejects a deliberately bad dependency (test fixture). *(tests: `rejects_a_dependency_on_a_higher_layer` and the other rejection tests in xtask/src/layers.rs)*
+- [x] All L0–L5 + oracle crates build for wasm32-unknown-unknown. *(`cargo xtask wasm-check`, CI job `wasm`)*
+- [x] Multi-axis readiness: a job with `tool_axis: Indexed`, a setup with rotary workholding, and G-code with an `A` word on a machine without an A axis each return `unsupported_axis_mode` at the right location (JSON pointer or line). Each is a test. *(tests: `multi_axis_readiness_tool_axis_indexed`, `multi_axis_readiness_rotary_workholding` (crates/job/tests/job.rs), `an_a_word_on_a_machine_without_a_is_unsupported_axis_mode_at_its_line` (oracle/tests/faults.rs))*
+- [x] `kin::fk` and `oracle::fk` each match 10 hand-computed poses (4th axis along X; AC trunnion) within 1e-9 mm and 1e-9 rad. *(tests: crates/kin/src/tests.rs, oracle/tests/fk.rs)*
+- [x] Oracle self-tests ([oracle.md](oracle.md) §4): the metamorphic tests pass, and the mutation detection rate is 100 % for `block` defects deeper than 2 × `tol.gouge` on the 5 corpus parts. *(tests: `mutants_deeper_than_twice_tol_gouge_are_all_caught` per corpus part (engine corpus tests), oracle/tests/metamorphic.rs, oracle/tests/mutation.rs)*
 
 ## M1 — 2.5D core (≈ 166 h)
 
@@ -106,25 +119,25 @@ against a part derived from the drawing and the operations (D30). Agents write t
 lines only (arcs linearised), the LinuxCNC post waits for it, and the coverage criteria against
 the achievable surface cannot be measured yet.
 
-| ID | Work package | h |
-|---|---|---|
-| M1.1 | geom 2D: `Vec2`, polylines with arcs (bulge), closed regions with holes, orientation, containment, deterministic arc linearisation within a tolerance | 10 |
-| M1.2 | geom offsets of regions with holes (arcs kept), regions from loops (crossing check, even-odd nesting); own implementation after the dependency audit (architecture §2) | 12 |
-| M1.3 | import: DXF (ASCII; `LINE`, `ARC`, `CIRCLE`, `LWPOLYLINE`, `POLYLINE`; `$INSUNITS` or an error), chaining into closed regions and open curves, bounding-box diagnostic | 12 |
-| M1.4 | import: SVG (`path`, basic shapes, `transform`, `viewBox` and physical units or an error), same output as DXF | 10 |
-| M1.5 | job: `profile`, `pocket` and `drill` operation kinds, 2D part sources and geometry selection (extends `job/1`, D27) | 6 |
-| M1.6 | engine, CLI and MCP: DXF/SVG `part.import`, 2D parts in `job.run`, the setup's `verify_part` (D30) | 4 |
-| M1.7 | drilling strategy: hole detection from circles, simple, dwell and peck cycles as plain moves (canned-cycle output, the IR's `Cycle`, stays opt-in for later) | 8 |
-| M1.8 | linking: ordering (nearest-neighbour, then 2-opt) for holes and regions | 6 |
-| M1.9 | profile strategy: inside/outside, climb/conventional, step-downs, tabs | 14 |
-| M1.10 | pocket strategy: offset pocketing with islands, zigzag clearing | 16 |
-| M1.11 | entries and leads: plunge, ramp, helix; lead-in and lead-out arcs on the waste side and straight leads along the end moves, within the room the strategy measures | 10 |
-| M1.12 | unreachable regions: corner-rest and narrow-slot warnings with locations | 6 |
-| M1.13 | posts: arc output (GRBL, LinuxCNC), LinuxCNC (after M1.15 accepts G61), Smoothieware (after the hardware check, architecture §6) | 8 |
-| M1.14 | corpus to 15 parts, goldens, injected-fault tests | 8 |
-| M1.16 | derived verification part (D30): the stock minus what each 2D operation removes, as a closed mesh (polygon booleans on regions with arcs, conforming edges, walls between depths) | 12 |
-| M1.17 | verification reference (D36): `pathcraft-reference` (`crates/reference/`, L4½, may depend on geom, mesh and job; an owner path) takes the derived part (`engine/src/derive.rs`) and the removal areas built in `engine/src/pipeline.rs` out of the engine, with its own reading of the selection rules (even-odd nesting, circle detection) instead of `strategy::planar`, and a test that both readings agree on every corpus part; goldens and reports unchanged. Updates `cargo xtask layers`, CODEOWNERS, `owner-paths`, AGENTS.md (workspace map, the oracle's paths) and oracle.md (trust boundary). Owner, or an oracle-only agent session (D33); its own pull request | 8 |
-| M1.15 | oracle, **owner** (D28; or an oracle-only agent session the owner assigns, D33): arcs and helices in the simulator, `KeepOut` fixtures, achievable surface and coverage against it, G61 accepted where documented (D29) | 16 |
+| ID | Work package | h | Done |
+|---|---|---|---|
+| M1.1 | geom 2D: `Vec2`, polylines with arcs (bulge), closed regions with holes, orientation, containment, deterministic arc linearisation within a tolerance | 10 | ✓ #6 |
+| M1.2 | geom offsets of regions with holes (arcs kept), regions from loops (crossing check, even-odd nesting); own implementation after the dependency audit (architecture §2) | 12 | ✓ #6 |
+| M1.3 | import: DXF (ASCII; `LINE`, `ARC`, `CIRCLE`, `LWPOLYLINE`, `POLYLINE`; `$INSUNITS` or an error), chaining into closed regions and open curves, bounding-box diagnostic | 12 | ✓ #6 |
+| M1.4 | import: SVG (`path`, basic shapes, `transform`, `viewBox` and physical units or an error), same output as DXF | 10 | ✓ #6 |
+| M1.5 | job: `profile`, `pocket` and `drill` operation kinds, 2D part sources and geometry selection (extends `job/1`, D27) | 6 | ✓ #6 |
+| M1.6 | engine, CLI and MCP: DXF/SVG `part.import`, 2D parts in `job.run`, the setup's `verify_part` (D30) | 4 | ✓ #14 |
+| M1.7 | drilling strategy: hole detection from circles, simple, dwell and peck cycles as plain moves (canned-cycle output, the IR's `Cycle`, stays opt-in for later) | 8 | ✓ #6 |
+| M1.8 | linking: ordering (nearest-neighbour, then 2-opt) for holes and regions | 6 | ✓ #6 |
+| M1.9 | profile strategy: inside/outside, climb/conventional, step-downs, tabs | 14 | ✓ #6 |
+| M1.10 | pocket strategy: offset pocketing with islands, zigzag clearing | 16 | ✓ #6 |
+| M1.11 | entries and leads: plunge, ramp, helix; lead-in and lead-out arcs on the waste side and straight leads along the end moves, within the room the strategy measures | 10 | ✓ #6, #14 |
+| M1.12 | unreachable regions: corner-rest and narrow-slot warnings with locations | 6 | ✓ #6 |
+| M1.13 | posts: arc output (GRBL, LinuxCNC), LinuxCNC (after M1.15 accepts G61), Smoothieware (after the hardware check, architecture §6) | 8 | |
+| M1.14 | corpus to 15 parts, goldens, injected-fault tests | 8 | ✓ #14 |
+| M1.16 | derived verification part (D30): the stock minus what each 2D operation removes, as a closed mesh (polygon booleans on regions with arcs, conforming edges, walls between depths) | 12 | ✓ #14 |
+| M1.17 | verification reference (D36): `pathcraft-reference` (`crates/reference/`, L4½, may depend on geom, mesh and job; an owner path) takes the derived part (`engine/src/derive.rs`) and the removal areas built in `engine/src/pipeline.rs` out of the engine, with its own reading of the selection rules (even-odd nesting, circle detection) instead of `strategy::planar`, and a test that both readings agree on every corpus part; goldens and reports unchanged. Updates `cargo xtask layers`, CODEOWNERS, `owner-paths`, AGENTS.md (workspace map, the oracle's paths) and oracle.md (trust boundary). Owner, or an oracle-only agent session (D33); its own pull request | 8 | |
+| M1.15 | oracle, **owner** (D28; or an oracle-only agent session the owner assigns, D33): arcs and helices in the simulator, `KeepOut` fixtures, achievable surface and coverage against it, G61 accepted where documented (D29) | 16 | |
 
 Exit criteria:
 - [ ] Corpus (15 parts) × applicable ops: 0 gouge, rapid, limit or envelope errors.
@@ -266,6 +279,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
   acceptance; a real GRBL machine for the "parts cut" criterion).
 - Release signing (Apple developer account, Windows code-signing certificate) costs money: owner
   decision before M5.
+- Doc review for the end of M0 (D40): every doc was last reviewed on 2026-10-23, during M0.
+  Review `ROADMAP.md` and each file in `docs/` against the code, fix what is stale, and update
+  "Last reviewed" (`docs/oracle.md` with the owner's approval).
 - `cargo fuzz` targets for the gcode parser and the importers in M1, ahead of the 24 h run in
   M5. M0 has seeded random-input tests (every command, STL, the parser).
 - Generate simple corpus parts in code (`xtask gen-corpus`); keep real CAD files in a separate

@@ -79,7 +79,10 @@ and **pathcraft** for machine names (crates, binaries, file names, schema ids, p
    and every file in `docs/` start with a status line:
    `> **Last reviewed:** … · **Last updated:** … · **Change:** minor|major (what)`.
    Update "Last updated" and "Change" when you edit the doc, and "Last reviewed" when you check
-   the whole doc against the code. The docs carry no revision history; that stays in git.
+   the whole doc against the code. Every doc is checked when a milestone closes: the pull
+   request that finishes its last package reviews `ROADMAP.md` and each file in `docs/` against
+   the code, fixes what is stale and updates "Last reviewed" (D40). The docs carry no revision
+   history; that stays in git.
 7. **Multi-axis-ready, 3-axis-implemented.** Do not bake 3 axes into types, formats or
    interfaces. Positions are `Pose`s (tip + tool-axis vector) in the workpiece frame; clearance
    is a surface, not a Z value; joint values come only from `pathcraft-kin`. Where v1 supports
@@ -283,8 +286,14 @@ run the single steps.
 - [ ] No new `HashMap` iteration, `f64::sin`-style calls or wall-clock time in output paths (§10 of
       the architecture). A new dependency that influences output is audited for `std`
       transcendental calls, and the result is recorded in `ATTRIBUTION.md`.
-- [ ] Docs changed in place to match the code; no stale text left behind. Status lines of the
+- [ ] Docs changed in place to match the code; no stale text left behind. If this pull request
+      closes a milestone, every doc is reviewed against the code (golden rule 6, D40). Status lines of the
       progress docs you changed are updated (golden rule 6).
+- [ ] The package's row in `docs/roadmap.md` has ✓, this pull request and the elapsed time in
+      its Done column (`✓ #n (N h)`), in the pull request that finishes it, and the count in
+      `ROADMAP.md` matches (D38, D39). The pull request description states the elapsed time:
+      from starting the package to the pull request being ready.
+      Exit criteria are ticked, naming their tests, once the full CI run on `main` passes them.
 - [ ] Commit subjects start with the work package ID. The message body says what landed and
       why, the numbers, skipped checks, and what is open. Lasting open items are in the roadmap
       "Open" list or an `owner-question` issue.
