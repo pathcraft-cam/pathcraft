@@ -1,6 +1,6 @@
 # G-code output and input rules
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (D29: G61 exact path in the preamble where documented)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (§7: the round trip compares feeds too, and the test exists)
 
 The detailed rules for the G-code PathCraft writes and reads. The post-processor design is in
 [architecture §6](architecture.md#6-post-processor-design-pathcraft-post-l4) and the parser
@@ -246,7 +246,13 @@ The reader keeps a state struct of these groups plus F, S, T, the current positi
 
 ## 7. Round-trip requirement
 
-The reader must parse every line PathCraft emits for every v1 profile with zero errors and zero warnings except W-G28 (never emitted). A golden test should run post → parse → re-simulate and compare positions within 1e-6 [J].
+The reader must parse every line PathCraft emits for every v1 profile with zero errors and zero warnings except W-G28 (never emitted). Every corpus program is posted, read back, and compared move by move with its IR (`posted_programs_read_back_as_their_ir` in the engine's corpus tests) [J]:
+
+- each move's end position equals the IR's, rounded as the post writes it, within 1e-6 mm;
+- each move's kind (rapid or feed) and feed, as written, match the IR's;
+- a move that rounds to no change is absent, and the only other moves allowed are the post's own rapids (preamble, retracts between files).
+
+The oracle judges the text against part, stock and machine, not against what the job asked for, so this test is what catches a post that writes a different feed or position than the IR's.
 
 ## 8. Tags and source keys
 

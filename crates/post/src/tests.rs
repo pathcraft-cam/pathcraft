@@ -329,6 +329,22 @@ fn inch_output_converts_every_length_and_feed() {
 }
 
 #[test]
+fn a_move_that_rounds_away_does_not_swallow_its_feed() {
+    // The F300 move rounds to no change at 3 decimals and is not written; the next F300 move
+    // must still write F300, or the controller would cut it at F500.
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 10.0, 1.0),
+        feed(500.0, 10.0, 10.0, -1.0),
+        feed(300.0, 10.0, 10.0, -1.0002),
+        feed(300.0, 20.0, 10.0, -1.0002),
+    ]);
+    let text = &run(&program(items), &machine(), &grbl()).unwrap()[0].text;
+    let cuts: Vec<&str> = text.lines().filter(|l| l.starts_with("G1 ")).collect();
+    assert_eq!(cuts, ["G1 Z-1 F500", "G1 X20 F300"], "{text}");
+}
+
+#[test]
 fn comments_are_sanitised_and_fit_the_line() {
     let mut items = head(1);
     items.push(Item::Comment(format!("über (nested) {}", "x".repeat(200))));
