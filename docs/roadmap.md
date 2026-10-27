@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (zigzag helix entries, line leads, derived-part limits lifted)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (D31: no DCO sign-off check)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -9,7 +9,7 @@ the full "before you finish" checklist in [AGENTS.md](../AGENTS.md) passes in CI
 platform ([architecture §2](architecture.md#platforms-and-toolchain)), plus the wasm check.
 
 CI is GitHub Actions; the repository is on GitHub, private for now. Every run includes
-`cargo xtask ci`, `cargo deny`, a DCO sign-off check, and Dependabot keeps Cargo dependencies
+`cargo xtask ci` and `cargo deny`, and Dependabot keeps Cargo dependencies
 current. While the repository is private, its Actions minutes are limited (macOS counts 10×),
 so pull requests run Linux x86_64, Windows x86_64 and wasm, and every push to `main` plus a
 nightly run covers the full Tier 1 and Tier 2 matrix. An exit criterion counts only once that
@@ -252,7 +252,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
   available to a private repository on the free plan; check the first run on `main` and adjust
   the matrix or the Tier 1/Tier 2 promise (owner decision).
 - Making the repository public (owner decision; after the D1 trademark check): ends the CI split
-  and makes the `CODEOWNERS` review and branch protection on `main` enforced (D15).
+  and makes the `CODEOWNERS` review and branch protection on `main` enforced (D15). Before it
+  goes public, decide whether outside contributions need a DCO sign-off (none is required while
+  it is private, D31).
 - GRBL 1.1 sign-off path: the owner has no GRBL hardware yet and GRBL has no official simulator.
   Decide before M5 (for example an Arduino Uno with a CNC shield running GRBL 1.1, ~€20–30, for
   acceptance; a real GRBL machine for the "parts cut" criterion).
