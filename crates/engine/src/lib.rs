@@ -23,6 +23,7 @@ mod load;
 pub use load::PartGeom;
 mod pipeline;
 pub mod sha256;
+mod verified;
 
 use pathcraft_job::Machine;
 use schemars::JsonSchema;

@@ -246,8 +246,12 @@ impl Command for RenderPng {
             }
             let c = pipeline::check_setup(ctx, &loaded, p.setup.as_deref())?;
             let mut d = c.generated.diagnostics;
-            d.extend(pipeline::report_diagnostics(&c.report, &c.names));
-            (c.input, c.report, c.stock, d)
+            d.extend(pipeline::report_diagnostics(
+                c.judged.report(),
+                c.judged.names(),
+            ));
+            let (report, stock) = c.judged.into_report_and_stock();
+            (c.input, report, stock, d)
         } else {
             let c = pipeline::check_files(ctx, &loaded, p.setup.as_deref(), &p.gcode, &p.tools)?;
             (c.input, c.report, c.stock, c.diagnostics)

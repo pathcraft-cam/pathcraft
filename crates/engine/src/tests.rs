@@ -855,19 +855,23 @@ fn nothing_is_written_when_verification_fails() {
     let m = ctx.machines.get("generic-grbl-300x300").unwrap().clone();
     let start = pathcraft_geom::Pose::new(Vec3::new(0.0, 0.0, 5.0), pathcraft_geom::UnitVec3::Z);
     let (input, _) = pipeline::verify_input(&loaded, &m, 0, &c, &parts, start).unwrap();
-    let report = pathcraft_oracle::verify(bad.as_bytes(), &input);
-    assert!(!report.pass);
-    let e = commands::run::write_if_verified(
-        &mut ctx,
-        &report,
-        &["T1".into()],
-        &[(1, bad)],
-        Some("out.nc"),
-    )
-    .unwrap_err();
+    // The oracle's verdict on the bad text blocks: no `Verified`, nothing written.
+    let judged = crate::verified::judge(vec![(1, bad)], &input);
+    assert!(!judged.report().pass);
+    assert!(judged.verified().is_none());
+    let e = commands::run::write_if_verified(&mut ctx, &judged, Some("out.nc")).unwrap_err();
     assert_eq!(e.code, "verification_failed");
     assert!(!e.diagnostics.is_empty());
     assert!(host.0.borrow().get("out.nc").is_none());
+    // The same path with the good text writes exactly the text the oracle judged.
+    let judged = crate::verified::judge(vec![(1, good.clone())], &input);
+    let verified = judged.verified().unwrap();
+    assert_eq!(verified.files(), &[(1, good.clone())]);
+    commands::run::write_if_verified(&mut ctx, &judged, Some("out.nc")).unwrap();
+    assert_eq!(
+        host.0.borrow().get("out.nc").map(|b| b.as_slice()),
+        Some(good.as_bytes())
+    );
     let _ = job;
 }
 

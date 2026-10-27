@@ -755,14 +755,9 @@ pub(crate) fn report_value(report: &pathcraft_oracle::Report) -> serde_json::Val
 pub(crate) struct Checked {
     pub generated: Generated,
     pub dialect: String,
-    /// The file names the report uses (`T1`, `T2`, …), one per posted file.
-    pub names: Vec<String>,
-    /// The posted programs by T number.
-    pub files: Vec<(u32, String)>,
     pub input: pathcraft_oracle::VerifyInput,
-    pub report: pathcraft_oracle::Report,
-    /// The oracle's final stock model; `None` when it could not model the stock.
-    pub stock: Option<pathcraft_oracle::heightmap::Heightmap>,
+    /// The posted programs and the oracle's verdict on them.
+    pub judged: crate::verified::Judged,
 }
 
 /// Generate, post and verify one setup (`job.run`, `sim.render_png`).
@@ -782,26 +777,16 @@ pub(crate) fn check_setup(
         &g.parts,
         g.start,
     )?;
-    let names: Vec<String> = posted.iter().map(|f| format!("T{}", f.tool)).collect();
-    let program_files: Vec<pathcraft_oracle::ProgramFile> = posted
-        .iter()
-        .zip(&names)
-        .map(|(f, n)| pathcraft_oracle::ProgramFile {
-            name: n.clone(),
-            text: f.text.clone().into_bytes(),
-            tool: Some(f.tool),
-        })
-        .collect();
-    let (report, stock) = pathcraft_oracle::verify_sequence_with_stock(&program_files, &input);
+    let judged = crate::verified::judge(
+        posted.into_iter().map(|f| (f.tool, f.text)).collect(),
+        &input,
+    );
     g.diagnostics.push(note);
     Ok(Checked {
         generated: g,
         dialect: dialect.id.to_owned(),
-        names,
-        files: posted.into_iter().map(|f| (f.tool, f.text)).collect(),
         input,
-        report,
-        stock,
+        judged,
     })
 }
 
