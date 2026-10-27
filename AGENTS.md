@@ -106,7 +106,7 @@ and **pathcraft** for machine names (crates, binaries, file names, schema ids, p
 | You want to… | Look at |
 |---|---|
 | Understand the design | [docs/architecture.md](docs/architecture.md); the verifier in [docs/oracle.md](docs/oracle.md); G-code output and parser rules in [docs/gcode.md](docs/gcode.md) |
-| Know what to build next | [ROADMAP.md](ROADMAP.md) for the stage; [docs/roadmap.md](docs/roadmap.md): work packages, "Blocked by" lines, "Open" list; `git branch --list` for claimed packages |
+| Know what to build next | [ROADMAP.md](ROADMAP.md) for the stage; [docs/roadmap.md](docs/roadmap.md): work packages, "Blocked by" lines, "Open" list; open pull requests (and `git branch -a`) for claimed packages |
 | Know what the owner decided | The docs. Text marked **(proposed, open: Dn)** is not decided yet (see "Owner questions") |
 | Know why something is the way it is | `git log -S '<text>'` or `git blame` on the doc line; the commit message says why |
 | Find the algorithm and its sources | `local/research/` (local, see "Local research notes"); the `//! Source:` note of the module |
@@ -147,15 +147,23 @@ depends on egui, eframe, winit or rfd.
 ## Picking work
 
 1. Take the earliest unfinished milestone in `docs/roadmap.md` whose "Blocked by" line is
-   empty. Within it, take a work package (ID `Mn.k`) that has no branch yet:
-   `git branch --list '<ID>-*'` (and `git branch -r --list '*/<ID>-*'` once there is a shared
-   remote). Creating your worktree and branch (`<ID>-<slug>`) is the claim. Local worktrees
-   share branches, so a second agent sees it at once. The branch is deleted when it merges.
-2. Do not build on text marked **(proposed, open: Dn)**. Work that depends on it is blocked.
-3. Prefer work that moves a corpus metric or unblocks another item.
-4. If the work needs an owner decision that the docs do not settle, add a question (see
+   empty. Within it, take a work package (ID `Mn.k`) nobody has claimed: no open pull request
+   has the ID in its title, and no branch carries it (`git branch -a --list '*<ID>*'`). The
+   claim is a **draft pull request** titled `<ID>: <summary>`, opened with your first commit.
+   Without GitHub access (a local agent), the claim is your branch `<ID>-<slug>`; local
+   worktrees share branches, so a second agent sees it at once.
+2. **One pull request per work package** (D32). Combine packages only when they cannot be
+   reviewed apart, and say why in the description. Shared changes to `geom`, `job` or `ir` go
+   in their own small pull request first ("Parallel agents"); changes to `oracle/`,
+   `crates/gcode/` or `docs/oracle.md` always go in their own pull request. Name your branch
+   `<ID>-<slug>` where you choose it; a branch name assigned by the session (cloud agents) is
+   fine, because the pull request title carries the ID. After the pull request merges, the
+   next package starts from the latest `main`, never on top of the merged branch.
+3. Do not build on text marked **(proposed, open: Dn)**. Work that depends on it is blocked.
+4. Prefer work that moves a corpus metric or unblocks another item.
+5. If the work needs an owner decision that the docs do not settle, add a question (see
    "Owner questions") and stop that work. Do not guess.
-5. If you find a bug in the oracle, or think a tolerance is wrong, **do not edit `oracle/`**.
+6. If you find a bug in the oracle, or think a tolerance is wrong, **do not edit `oracle/`**.
    Open an issue labelled `oracle` with a reproducer (G-code, part, job, command).
 
 ## Owner questions
@@ -202,8 +210,9 @@ this repository; the owner keeps a copy (for example in a separate private repos
 
 ## Task IDs
 
-Every commit subject starts with its work package ID: `M0.4: facing strategy`. Branch names
-carry the same ID (`M0.4-facing`). Commits that apply an owner answer use the question ID
+Every commit subject starts with its work package ID: `M0.4: facing strategy`. Pull request
+titles carry the same ID (`M0.4: facing strategy`), and so do branch names you choose
+(`M0.4-facing`). Commits that apply an owner answer use the question ID
 (`D6: ...`). Work that belongs to no package (typo fixes, doc cleanups) uses `chore:`. The rule
 applies to every commit, the owner's included.
 
@@ -214,7 +223,8 @@ its `Co-Authored-By:` trailer and never adds a sign-off on a human's behalf.
 
 - Each agent works in its **own git worktree** on its own branch, never in a checkout another
   agent is using: `git worktree add ../pathcraft-<ID> -b <ID>-<slug>`. Each worktree then has
-  its own `target/` dir. Remove the worktree when your branch has merged.
+  its own `target/` dir. Remove the worktree when your branch has merged. A cloud agent has its
+  own container and checkout, so it needs no worktree.
 - One strategy per agent, in its own module (`crates/strategy/src/<op>/`). Shared changes to
   `geom`, `job` or `ir` go in a separate, small PR first. Its commit message body starts with
   `Shared change:` and names what other agents must rebase onto.
