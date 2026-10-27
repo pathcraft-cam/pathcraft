@@ -411,6 +411,37 @@ oracle all use the same effective diameter, so the verified path is the cut path
 emits G41/G42 (§6), because then the controller would offset the path by a radius from its own
 tool table that the oracle never sees.
 
+### Strategy output (`pathcraft-strategy` → `pathcraft-linking`)
+
+Every strategy returns the same type, and linking is its only consumer. It is the interface the
+strategies share, so a change to it is a shared change (AGENTS.md, "Parallel agents"):
+
+```text
+Toolpath { axis: UnitVec3,            # one tool axis for every chain (workpiece frame)
+           chains: [Chain],
+           reorder: bool }            # linking may reorder the groups to shorten rapids
+Chain    { points: [Vec3],            # tool-tip positions; entered at points[0], fed through all
+           material_top: f64,         # highest remaining material under the entry, along axis
+           enters_material: bool,     # the entry lowers the tool into material
+           dwell: Option<f64>,        # seconds at the last point (drill dwell)
+           group: usize,              # consecutive chains of one group stay together, in order
+           entry_room: f64,           # how far the centre may move from the entry at depth; 0 = unknown
+           waste: Option<Side>,       # side of the travel where a lead may go; None = no such side
+           lead_room: [f64; 2],       # largest lead-arc radius at the first and last move
+           line_room: [f64; 2] }      # longest straight lead before the first, after the last move
+```
+
+The strategy measures, linking decides: a strategy reports the room it knows about (`entry_room`,
+`lead_room`, `line_room`, `waste`), and linking chooses the entry, leads and order within it,
+or returns an error naming the room it lacks. Strategies never add entries, leads or rapids.
+
+**Fixed-axis by design.** One `axis` holds for every chain; points are tip positions,
+`material_top` is a height along the axis, and `waste` is a side in the plane normal to it.
+That covers 3-axis work and indexed 3+1 (M6: one `Toolpath` per index position, in a rotated
+frame). Simultaneous work (M7) needs a `Pose` per point and clearance as a surface; it gets its
+own chain type then. Until it exists, strategies match the full tool-axis policy and return
+`unsupported_axis_mode` for the rest (golden rule 7, §12).
+
 ---
 
 ## 4. Toolpath IR (`pathcraft-ir`, L1)
@@ -956,6 +987,7 @@ milestones add implementations, not file-format migrations.
 | Oracle (§8) | `kinematics` input, own FK, pose-based `StockModel::sweep` | FK runs (identity); `Heightmap` rejects axis ≠ +Z | M6: `TriDexel`, rotary rapid envelope, holder and shank collision |
 | Tool (§3) | holder stack, `gauge_length` | clearance warnings only | holder collision checks once the axis tilts |
 | Strategy trait | takes a `ToolAxisPolicy`, works in the workpiece frame | `Fixed(+Z)` | M6: indexed = the 3-axis strategies in a rotated frame. M7: wrapped strategies on an unrolled cylinder |
+| Strategy output (§3) | `Toolpath { axis, chains }`, one fixed axis per toolpath | axis +Z | M6: one `Toolpath` per index position. M7: a `Pose`-based chain type for simultaneous work |
 
 Readiness is tested, not assumed (roadmap M0): a job with `tool_axis: Indexed`, a setup with
 rotary workholding, and G-code with an A word on a machine without A each return a typed error
