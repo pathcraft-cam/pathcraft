@@ -2,7 +2,7 @@
 
 **Stage: pre-alpha (Phase 1)** since 2026-10-27 (D37): every M0 exit criterion passes in CI · next: alpha at the end of M1 ([stages](docs/roadmap.md#stages)) · M1 under way: 16 of 17 packages in
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (M1.15, M1.17 in #20: 16 of 17 M1 packages; the owner's list)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (D41: M2 may start; owner list after #20)
 
 PathCraft turns parts (STL, STEP, DXF/SVG) into G-code that an independent simulator has verified
 against part and stock; a program that fails verification is never written out. v1.0 machines in
@@ -44,14 +44,11 @@ Corpus numbers are measured by the oracle (`cargo xtask verify-corpus`), never e
 
 Agent time is not what limits progress; these items are (D39). In order:
 
-1. Review #20 (M1.15, M1.17: the M1 oracle and the verification reference, written by an
-   oracle-only agent session, D33): it touches owner paths, mixes them with other files (label
-   `oracle-mixed` or ask for a split), and puts two judgment calls into oracle.md (the exact,
-   0 mm fixture contact and the half-cell-diagonal margin of the achievable surface). M1.13
-   waits on it.
-2. The Smoothieware hardware check (I/J mode, preamble words, firmware build, arc-radius check;
-   architecture §6), before its post (M1.13).
-3. Push the research notes to `p3rd1x/pathcraft-research` (D34).
-4. At the end of M1: cut at least 3 corpus 2.5D parts on the Smoothieware machine for alpha
+1. The Smoothieware hardware check (I/J mode, preamble words, firmware build, arc-radius check;
+   architecture §6), before the Smoothieware part of M1.13. The GRBL arcs and the LinuxCNC post
+   no longer wait: M1.15 is in.
+2. Add your research notes to `p3rd1x/pathcraft-research` (D34), into the scaffold its README
+   describes.
+3. At the end of M1: cut at least 3 corpus 2.5D parts on the Smoothieware machine for alpha
    ([stages](docs/roadmap.md#stages)).
-5. Open pull requests waiting for review or merge.
+4. Open pull requests waiting for review or merge.
