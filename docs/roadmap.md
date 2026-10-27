@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (D31: no DCO sign-off check; D33: oracle work by agents)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (D31: no DCO sign-off check; D33: oracle work by agents; D34: research repository)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -256,6 +256,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
   and makes the `CODEOWNERS` review and branch protection on `main` enforced (D15). Before it
   goes public, decide whether outside contributions need a DCO sign-off (none is required while
   it is private, D31).
+- Research repository (D34): the owner creates the private `p3rd1x/pathcraft-research`, pushes
+  the current `local/research/` notes to it and allows the Claude GitHub App on it, so cloud
+  sessions can attach it. Until then, cloud agents put new facts in commit messages.
 - GRBL 1.1 sign-off path: the owner has no GRBL hardware yet and GRBL has no official simulator.
   Decide before M5 (for example an Arduino Uno with a CNC shield running GRBL 1.1, ~€20–30, for
   acceptance; a real GRBL machine for the "parts cut" criterion).

@@ -109,7 +109,7 @@ and **pathcraft** for machine names (crates, binaries, file names, schema ids, p
 | Know what to build next | [ROADMAP.md](ROADMAP.md) for the stage; [docs/roadmap.md](docs/roadmap.md): work packages, "Blocked by" lines, "Open" list; open pull requests (and `git branch -a`) for claimed packages |
 | Know what the owner decided | The docs. Text marked **(proposed, open: Dn)** is not decided yet (see "Owner questions") |
 | Know why something is the way it is | `git log -S '<text>'` or `git blame` on the doc line; the commit message says why |
-| Find the algorithm and its sources | `local/research/` (local, see "Local research notes"); the `//! Source:` note of the module |
+| Find the algorithm and its sources | `local/research/` (the `pathcraft-research` repository, see "Local research notes"); the `//! Source:` note of the module |
 | Add an operation | `crates/strategy/src/<op>/`, a new `OpKind` variant in `crates/job`, a corpus entry |
 | Add a machine with rotary axes | a kinematic chain in `machines/*.json` (architecture §5); new joint kinds go in `crates/kin` |
 | Add a controller | a `Dialect` value in `crates/post/src/dialects/`, golden tests, controller facts in `local/research/controller-dialects.md` |
@@ -197,11 +197,22 @@ config: questions outside the repo, decisions in the docs.
 
 ## Local research notes
 
-The research behind the design lives in `local/research/` in the main checkout (gitignored;
-from any worktree:
-`"$(git rev-parse --path-format=absolute --git-common-dir)/../local/research/"`): algorithms and
-their sources, controller dialect facts, dependency licenses. It has no history and no backup in
-this repository; the owner keeps a copy (for example in a separate private repository).
+The research behind the design (algorithms and their sources, controller dialect facts,
+dependency licenses) lives in the private companion repository **`p3rd1x/pathcraft-research`**
+(D34), which keeps its history and backup. It is checked out as `local/research/` in the main
+checkout (gitignored; from any worktree:
+`"$(git rev-parse --path-format=absolute --git-common-dir)/../local/research/"`):
+
+```sh
+git clone git@github.com:p3rd1x/pathcraft-research.git local/research
+```
+
+- **Cloud agents** attach the repository to their session and clone it to `local/research/`
+  in their checkout before work that needs it. New facts are committed and pushed there, in a
+  commit whose subject carries the same task ID as the PathCraft change that uses them.
+- **Without access** to it, an agent does not skip the step silently: it writes the facts and
+  their sources into the commit message of the PathCraft change, and says in the pull request
+  that they still have to be copied into the research repository.
 
 - Nothing tracked links into `local/`. A fact that the design relies on is written into the
   tracked docs (with its reasoning, for safety rules), and an algorithm's sources go into its
