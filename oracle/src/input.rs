@@ -1,6 +1,7 @@
 //! The oracle's plain inputs (docs/oracle.md §1). There is no `Job` type here: the engine or the
 //! CLI converts job data into these, so the oracle cannot share the job model's bugs.
 
+use crate::fixture::KeepOut;
 use crate::tolerances::Tolerances;
 use pathcraft_gcode::Profile;
 use pathcraft_geom::UnitVec3;
@@ -31,6 +32,8 @@ pub struct VerifyInput {
     pub start: Vec3,
     /// The importer's tessellation tolerance (mm), when known; stated in the report.
     pub tessellation_tol: Option<f64>,
+    /// Fixtures (clamps, vice jaws): no tool, shank or holder may touch them.
+    pub fixtures: Vec<KeepOut>,
 }
 
 /// The stock shape in the WCS.

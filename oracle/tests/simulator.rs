@@ -106,7 +106,7 @@ fn exact_sweep_agrees_with_dense_stamping_within_its_bound() {
         let mut hm = fresh();
         let g = hm.grid;
         let before: Vec<f32> = hm.heights().to_vec();
-        hm.cut(&cutter(), &seg(a, b), 1).unwrap();
+        hm.cut(&cutter(), &seg(a, b), 1, 0.0).unwrap();
         let s = g.cell / 8.0;
         let lxy = ((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)).sqrt();
         let n = ((lxy / s).ceil() as usize).max(1);
@@ -169,13 +169,13 @@ fn final_heights_do_not_depend_on_order_splitting_or_direction() {
     let mut rev = fresh();
     let mut split = fresh();
     for (a, b) in &moves {
-        fwd.cut(&cutter(), &seg(*a, *b), 1).unwrap();
+        fwd.cut(&cutter(), &seg(*a, *b), 1, 0.0).unwrap();
         let m = *a + (*b - *a) * 0.37;
-        split.cut(&cutter(), &seg(*a, m), 1).unwrap();
-        split.cut(&cutter(), &seg(m, *b), 1).unwrap();
+        split.cut(&cutter(), &seg(*a, m), 1, 0.0).unwrap();
+        split.cut(&cutter(), &seg(m, *b), 1, 0.0).unwrap();
     }
     for (a, b) in moves.iter().rev() {
-        rev.cut(&cutter(), &seg(*b, *a), 1).unwrap();
+        rev.cut(&cutter(), &seg(*b, *a), 1, 0.0).unwrap();
     }
     for ((x, y), z) in fwd.heights().iter().zip(rev.heights()).zip(split.heights()) {
         if x.is_finite() {

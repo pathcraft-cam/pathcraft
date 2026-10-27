@@ -835,6 +835,36 @@ fn gcode_verify_passes_the_posted_program_and_catches_injected_faults() {
 }
 
 #[test]
+fn a_setup_fixture_in_the_tool_path_fails_the_run() {
+    // A clamp along the stock's y = 0 edge, in the job frame; the facing passes reach y = 0.
+    let run = |y_max: f64| {
+        let (mut files, job) = block_files();
+        let mut job = job;
+        job["setups"][0]["fixtures"] = json!([{
+            "name": "clamp",
+            "shape": { "box": { "min": [40, -10, 0], "max": [50, y_max, 25] } }
+        }]);
+        files.retain(|f| f.0 != "corpus/block/job.json");
+        files.push(("corpus/block/job.json", serde_json::to_vec(&job).unwrap()));
+        let mut ctx = ctx_with(&files);
+        Registry::new().invoke(
+            &mut ctx,
+            "job.run",
+            json!({ "path": "corpus/block/job.json" }),
+        )
+    };
+    let clear = run(-0.5).unwrap();
+    assert_eq!(clear["value"]["report"]["pass"], json!(true), "{clear}");
+    let e = run(0.5).unwrap_err();
+    assert_eq!(e.code, "verification_failed");
+    assert!(
+        e.diagnostics.iter().any(|d| d.code == "fixture_contact"),
+        "{:?}",
+        e.diagnostics
+    );
+}
+
+#[test]
 fn nothing_is_written_when_verification_fails() {
     let good = posted_text();
     let bad = good.replacen("G21\n", "", 1);

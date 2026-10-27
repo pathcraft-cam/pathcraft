@@ -1,8 +1,10 @@
-# The oracle, its design document and its reader (the G-code parser) belong to the owner
+# The oracle, its design document, its reader (the G-code parser) and the verification
+# reference (the part a 2D job is judged against, D36) belong to the owner
 # (AGENTS.md rule 1; D15). Branch protection on main requires the owner's review for these
 # paths; while the repository is private on GitHub's free plan, GitHub does not enforce this.
 /oracle/          @p3rd1x
 /docs/oracle.md   @p3rd1x
 /crates/gcode/    @p3rd1x
+/crates/reference/ @p3rd1x
 /.github/CODEOWNERS @p3rd1x
 /.github/workflows/owner-paths.yml @p3rd1x

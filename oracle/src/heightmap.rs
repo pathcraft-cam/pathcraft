@@ -283,7 +283,7 @@ impl StockModel for Heightmap {
     }
 
     fn sweep(&mut self, cutter: &CutterShape, seg: &PoseSegment) -> Result<Contact, Unsupported> {
-        self.cut(cutter, seg, 0).map(|c| c.contact)
+        self.cut(cutter, seg, 0, 0.0).map(|c| c.contact)
     }
 }
 
@@ -348,12 +348,14 @@ impl Heightmap {
 
     /// Sweeps a flat cutter along a feed move and records what it removed; `tag` blames the
     /// cells it lowers. Checks of the shank and of the start height see the stock before the
-    /// move (oracle.md §2 step 3, "Order").
+    /// move (oracle.md §2 step 3, "Order"). `grow` (mm) widens and lowers the shank for its
+    /// check, so that a chord stands for every point of its arc within that distance.
     pub fn cut(
         &mut self,
         cutter: &CutterShape,
         seg: &PoseSegment,
         tag: u32,
+        grow: f64,
     ) -> Result<FeedContact, Unsupported> {
         require_z(seg)?;
         let (a, b) = (seg.from.p, seg.to.p);
@@ -364,7 +366,11 @@ impl Heightmap {
                 shank_radius,
             } => (radius, flute_length, shank_radius),
         };
-        let reach = r.max(rs);
+        let grow = if grow.is_finite() { grow.max(0.0) } else { 0.0 };
+        let rs_check = rs + grow;
+        let down = Vec3::new(0.0, 0.0, grow);
+        let (sa, sb) = (a - down, b - down);
+        let reach = r.max(rs_check);
         let g = self.grid;
         let (i_lo, i_hi) = g.i_range(a.x.min(b.x) - reach, a.x.max(b.x) + reach);
         let (j_lo, j_hi) = g.j_range(a.y.min(b.y) - reach, a.y.max(b.y) + reach);
@@ -385,7 +391,7 @@ impl Heightmap {
                     continue; // no material in this column
                 }
                 // Shank: a flat cutter of the shank radius at tip + flute length.
-                if let Some(zs) = flat_min_z(x, y, a, b, rs)
+                if let Some(zs) = flat_min_z(x, y, sa, sb, rs_check)
                     && old > zs + fl
                     && old - (zs + fl) > shank_excess
                 {

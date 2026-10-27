@@ -362,7 +362,7 @@ fn op_part<'a>(job: &'a pathcraft_job::Job, op: &'a pathcraft_job::Operation) ->
 
 /// A drawing's curves moved into the workpiece frame (XY by minus the WCS origin); `None` for a
 /// solid.
-fn planar_in_workpiece(
+pub(crate) fn planar_in_workpiece(
     part: &PartGeom,
     origin: Vec3,
 ) -> Result<Option<Vec<pathcraft_geom::Polyline>>, pathcraft_geom::GeomError> {
@@ -437,8 +437,8 @@ fn verification_part(
             note(format!("verified against part `{one}`")),
         )),
         list if !list.is_empty() && list.iter().all(drawing) => {
-            let cuts = setup_cuts(loaded, setup, parts)?;
-            let mesh = crate::derive::derived_part(context.stock, &cuts).map_err(|e| {
+            let cuts = setup_cuts(loaded, setup, context, parts)?;
+            let mesh = pathcraft_reference::derive::derived_part(context.stock, &cuts).map_err(|e| {
                 CommandError::new(
                     code::UNSUPPORTED,
                     format!(
@@ -463,154 +463,36 @@ fn verification_part(
     }
 }
 
-/// What each enabled operation of a setup on a drawing removes, for the derived part. Reads
-/// the job only (kind, selection, side, bottom), never the toolpaths.
+/// What each enabled operation of a setup on a drawing removes, for the derived part: read by
+/// `pathcraft-reference` from the job, with its own reading of the selection (D36), never from
+/// the strategies or the toolpaths.
 fn setup_cuts(
     loaded: &Loaded,
     setup: usize,
+    context: &Context,
     parts: &BTreeMap<String, PartGeom>,
-) -> Result<Vec<crate::derive::Cut>, CommandError> {
-    use crate::derive::Cut;
-    use crate::derive::Removal;
-    use pathcraft_job::OpKind;
-    use pathcraft_job::ProfileSide;
-    use pathcraft_strategy::planar;
-    let job = &loaded.job;
-    let Some(s) = job.setups.get(setup) else {
-        return Ok(Vec::new());
-    };
-    let bbox = |id: &str| -> Option<Aabb3> { parts.get(id).map(PartGeom::bbox) };
-    let fail = |e: StrategyError| strategy_error(loaded, e);
-    let mut cuts = Vec::new();
-    for (j, op) in s.operations.iter().enumerate() {
-        if !op.enabled {
-            continue;
-        }
-        let mut c = Context::from_job(job, setup, j, &bbox).map_err(fail)?;
-        let op_at = c.op_pointer.clone();
-        if let Some(p) = op_part(job, op).and_then(|id| parts.get(id)) {
-            c.planar = planar_in_workpiece(p, c.wcs_origin).map_err(|e| {
-                CommandError::new(
-                    code::INVALID_JOB,
-                    format!("the drawing in the workpiece frame: {e}"),
-                )
-                .at(loaded.locate(&format!("{op_at}/geometry/part")))
-            })?;
-        }
-        // Arcs become polygons that never enter the removed side, so the removal polygon holds
-        // all the operation may cut: the derived part can be smaller than drawn (leftover
-        // warnings), never larger (false gouges).
-        let ring = |pl: &pathcraft_geom::Polyline, removed: pathcraft_geom::Side| {
-            pl.linearize_avoiding(
-                crate::derive::LINEAR_TOL,
-                crate::derive::MAX_POINTS_PER_CURVE,
-                Some(removed),
+) -> Result<Vec<pathcraft_reference::derive::Cut>, CommandError> {
+    let origin = context.wcs_origin;
+    let mut drawings: BTreeMap<&str, Vec<pathcraft_geom::Polyline>> = BTreeMap::new();
+    for (id, p) in parts {
+        if let Some(curves) = planar_in_workpiece(p, origin).map_err(|e| {
+            CommandError::new(
+                code::INVALID_JOB,
+                format!("the drawing in the workpiece frame: {e}"),
             )
-            .map_err(|e| {
-                CommandError::new(code::TOO_LARGE, format!("the derived part: {e}"))
-                    .at(loaded.locate(&format!("{op_at}/geometry")))
-            })
-        };
-        // A region lies left of all its boundaries.
-        let region_rings = |c: &Context,
-                            removed: pathcraft_geom::Side|
-         -> Result<Vec<Vec<pathcraft_geom::Vec2>>, CommandError> {
-            let mut out = Vec::new();
-            for r in planar::selected_regions(c, &c.select).map_err(fail)? {
-                for b in std::iter::once(r.outer()).chain(r.holes()) {
-                    out.push(ring(b, removed)?);
-                }
-            }
-            Ok(out)
-        };
-        use pathcraft_geom::Side;
-        let bottom = c.heights.bottom;
-        let need_bottom = || {
-            bottom.ok_or_else(|| {
-                CommandError::new(code::INVALID_JOB, "this operation needs heights.bottom")
-                    .at(loaded.locate(&format!("{op_at}/heights/bottom")))
-            })
-        };
-        match &op.kind {
-            OpKind::Facing(_) => {
-                let Some(b) = bottom.or(c.part_top) else {
-                    return Err(CommandError::new(
-                        code::INVALID_JOB,
-                        "facing needs heights.bottom or a part",
-                    )
-                    .at(loaded.locate(&format!("{op_at}/heights/bottom"))));
-                };
-                cuts.push(Cut {
-                    removal: Removal::Everywhere,
-                    bottom: b,
-                });
-            }
-            OpKind::Pocket(_) => cuts.push(Cut {
-                removal: Removal::Inside(region_rings(&c, Side::Left)?),
-                bottom: need_bottom()?,
-            }),
-            OpKind::Profile(p) => {
-                let removal = match p.side {
-                    ProfileSide::Outside => Removal::Outside(region_rings(&c, Side::Right)?),
-                    ProfileSide::Inside => Removal::Inside(region_rings(&c, Side::Left)?),
-                    ProfileSide::On => {
-                        // The band the tool sweeps with its centre on the curves; chords stay
-                        // within LINEAR_TOL of the arcs, so the band is grown by that much.
-                        let b = need_bottom()?;
-                        let r = c.tool.effective_diameter() / 2.0 + crate::derive::LINEAR_TOL;
-                        for (_, curve) in planar::selected_curves(&c, &c.select).map_err(fail)? {
-                            let pts = curve
-                                .linearize(
-                                    crate::derive::LINEAR_TOL,
-                                    crate::derive::MAX_POINTS_PER_CURVE,
-                                )
-                                .map_err(|e| {
-                                    CommandError::new(
-                                        code::TOO_LARGE,
-                                        format!("the derived part: {e}"),
-                                    )
-                                    .at(loaded.locate(&format!("{op_at}/geometry")))
-                                })?;
-                            for ring in crate::derive::band(&pts, curve.is_closed(), r) {
-                                cuts.push(Cut {
-                                    removal: Removal::Inside(vec![ring]),
-                                    bottom: b,
-                                });
-                            }
-                        }
-                        continue;
-                    }
-                };
-                cuts.push(Cut {
-                    removal,
-                    bottom: need_bottom()?,
-                });
-            }
-            OpKind::Drill(d) => {
-                let b = need_bottom()?;
-                for (_, curve) in planar::selected_curves(&c, &c.select).map_err(fail)? {
-                    let Some((_, dia)) = planar::circle(curve) else {
-                        continue;
-                    };
-                    if let Some([lo, hi]) = d.diameters
-                        && (dia < lo - 1e-9 || dia > hi + 1e-9)
-                    {
-                        continue;
-                    }
-                    let inside = if curve.signed_area().unwrap_or(0.0) > 0.0 {
-                        Side::Left
-                    } else {
-                        Side::Right
-                    };
-                    cuts.push(Cut {
-                        removal: Removal::Inside(vec![ring(curve, inside)?]),
-                        bottom: b,
-                    });
-                }
-            }
+        })? {
+            drawings.insert(id.as_str(), curves);
         }
     }
-    Ok(cuts)
+    let view = |id: &str| -> Option<pathcraft_reference::PartView> {
+        let p = parts.get(id)?;
+        Some(pathcraft_reference::PartView {
+            curves: drawings.get(id).map(Vec::as_slice),
+            top: p.bbox().max.z - origin.z,
+        })
+    };
+    pathcraft_reference::setup_cuts(&loaded.job, setup, &view)
+        .map_err(|e| CommandError::new(e.code, e.message).at(loaded.locate(&e.pointer)))
 }
 
 /// The oracle's plain inputs for one setup (oracle.md §1: the oracle never sees the job).
@@ -717,6 +599,32 @@ pub(crate) fn verify_input(
         resolution: pathcraft_oracle::Resolution::owner(&tolerances),
         start: start.p,
         tessellation_tol: None,
+        // Fixtures in the WCS (the job gives them in the job frame, architecture §3).
+        fixtures: s
+            .fixtures
+            .iter()
+            .map(|f| {
+                let pathcraft_job::FixtureShape::Box { min, max } = f.shape;
+                let (min, max) = (
+                    Vec3::new(min[0], min[1], min[2]),
+                    Vec3::new(max[0], max[1], max[2]),
+                );
+                match f.frame {
+                    pathcraft_job::FixtureFrame::Workpiece => pathcraft_oracle::KeepOut {
+                        name: f.name.clone(),
+                        min: min - context.wcs_origin,
+                        max: max - context.wcs_origin,
+                        frame: pathcraft_oracle::FixtureFrame::Workpiece,
+                    },
+                    pathcraft_job::FixtureFrame::Machine => pathcraft_oracle::KeepOut {
+                        name: f.name.clone(),
+                        min,
+                        max,
+                        frame: pathcraft_oracle::FixtureFrame::Machine,
+                    },
+                }
+            })
+            .collect(),
     };
     Ok((input, note))
 }

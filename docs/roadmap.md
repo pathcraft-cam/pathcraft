@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (D37: pre-alpha, M0 criteria ticked; D38: Done column)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (M1.15 and M1.17 done in #20; the M1 oracle has landed)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -115,9 +115,9 @@ Oracle (written by the owner, D28, or by an oracle-only agent session the owner 
 lands before the generators it judges): arcs and helices in
 the simulator, fixtures (`KeepOut`), the achievable surface and coverage against it, and G61
 accepted where documented (D29). A 2D job is verified against the 3D part named by the setup's `verify_part` when given, else
-against a part derived from the drawing and the operations (D30). Agents write the generators. Until the oracle lands, they emit
-lines only (arcs linearised), the LinuxCNC post waits for it, and the coverage criteria against
-the achievable surface cannot be measured yet.
+against a part derived from the drawing and the operations (D30), built by `pathcraft-reference`
+(D36). Agents write the generators. The M1 oracle has landed (M1.15): the posts may emit arcs,
+the LinuxCNC post can pass with G61, and coverage is measured against the achievable surface.
 
 | ID | Work package | h | Done |
 |---|---|---|---|
@@ -136,8 +136,8 @@ the achievable surface cannot be measured yet.
 | M1.13 | posts: arc output (GRBL, LinuxCNC), LinuxCNC (after M1.15 accepts G61), Smoothieware (after the hardware check, architecture §6) | 8 | |
 | M1.14 | corpus to 15 parts, goldens, injected-fault tests | 8 | ✓ #14 |
 | M1.16 | derived verification part (D30): the stock minus what each 2D operation removes, as a closed mesh (polygon booleans on regions with arcs, conforming edges, walls between depths) | 12 | ✓ #14 |
-| M1.17 | verification reference (D36): `pathcraft-reference` (`crates/reference/`, L4½, may depend on geom, mesh and job; an owner path) takes the derived part (`engine/src/derive.rs`) and the removal areas built in `engine/src/pipeline.rs` out of the engine, with its own reading of the selection rules (even-odd nesting, circle detection) instead of `strategy::planar`, and a test that both readings agree on every corpus part; goldens and reports unchanged. Updates `cargo xtask layers`, CODEOWNERS, `owner-paths`, AGENTS.md (workspace map, the oracle's paths) and oracle.md (trust boundary). Owner, or an oracle-only agent session (D33); its own pull request | 8 | |
-| M1.15 | oracle, **owner** (D28; or an oracle-only agent session the owner assigns, D33): arcs and helices in the simulator, `KeepOut` fixtures, achievable surface and coverage against it, G61 accepted where documented (D29) | 16 | |
+| M1.17 | verification reference (D36): `pathcraft-reference` (`crates/reference/`, L4½, may depend on geom, mesh and job, and tool for the job's data types; an owner path) takes the derived part (`engine/src/derive.rs`) and the removal areas built in `engine/src/pipeline.rs` out of the engine, with its own reading of the selection rules (even-odd nesting, circle detection) instead of `strategy::planar`, and a test that both readings agree on every corpus part; goldens and reports unchanged. Updates `cargo xtask layers`, CODEOWNERS, `owner-paths`, AGENTS.md (workspace map, the oracle's paths) and oracle.md (trust boundary). Owner, or an oracle-only agent session (D33); its own pull request | 8 | ✓ #20 (0.4 h) |
+| M1.15 | oracle, **owner** (D28; or an oracle-only agent session the owner assigns, D33): arcs and helices in the simulator, `KeepOut` fixtures, achievable surface and coverage against it, G61 accepted where documented (D29) | 16 | ✓ #20 (0.7 h) |
 
 Exit criteria:
 - [ ] Corpus (15 parts) × applicable ops: 0 gouge, rapid, limit or envelope errors.

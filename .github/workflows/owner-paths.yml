@@ -27,7 +27,7 @@ jobs:
           MIXED_ALLOWED: ${{ contains(github.event.pull_request.labels.*.name, 'oracle-mixed') }}
         run: |
           # Keep this list in step with .github/CODEOWNERS and AGENTS.md, "Parallel agents".
-          owner_re='^(oracle/|crates/gcode/|docs/oracle\.md$|\.github/CODEOWNERS$|\.github/workflows/owner-paths\.yml$)'
+          owner_re='^(oracle/|crates/gcode/|crates/reference/|docs/oracle\.md$|\.github/CODEOWNERS$|\.github/workflows/owner-paths\.yml$)'
           changed=$(git diff --name-only "$BASE...$HEAD")
           owner=$(grep -E "$owner_re" <<<"$changed" || true)
           other=$(grep -vE "$owner_re" <<<"$changed" | grep -v '^$' || true)

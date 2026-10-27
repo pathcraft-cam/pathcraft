@@ -26,7 +26,7 @@ usage: cargo xtask <command>
 commands:
   ci [--no-deny]   run every gate below plus fmt, clippy, test and cargo deny
   layers           crate layer rules, licence fields and lint headers (architecture §2)
-  wasm-check       build the L0–L5 and oracle crates for wasm32-unknown-unknown (§11)
+  wasm-check       build the L0–L5 and L4½ crates for wasm32-unknown-unknown (§11)
   assets           every asset attributed, no font files (golden rule 8)
   golden [--bless | --wasi]
                    compare the corpus goldens in tests/golden byte for byte, with 1 and 8
