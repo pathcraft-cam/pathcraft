@@ -24,4 +24,5 @@ serde_json.workspace = true
 pathcraft-gcode = { path = "../gcode" }
 pathcraft-oracle = { path = "../../oracle" }
 pathcraft-post = { path = "../post" }
+pathcraft-reference = { path = "../reference" }
 png = { version = "0.18.1", default-features = false }

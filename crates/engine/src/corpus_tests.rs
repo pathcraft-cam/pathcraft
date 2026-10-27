@@ -1280,3 +1280,90 @@ fn posted_programs_read_back_as_their_ir() {
         assert!(matched > 0, "{}: no move matched", e.name);
     }
 }
+
+/// D36 (M1.17): `pathcraft-reference` reads the selection rules on its own, and on every corpus
+/// drawing it reads them as `strategy::planar` does: for the operations' own selections and for
+/// every curve, every region and the whole drawing, the same regions (boundaries, holes, order,
+/// orientation), the same curves and the same circles. A disagreement is a bug in one of them.
+#[test]
+fn the_reference_and_the_strategies_read_every_corpus_selection_alike() {
+    use pathcraft_job::Selection;
+    use pathcraft_reference::select as rs;
+    use pathcraft_strategy::planar;
+    let ctx = ctx();
+    let mut compared = 0;
+    for e in all_entries() {
+        let loaded = load::load_job(
+            &ctx,
+            &load::JobSource {
+                path: Some(job_path(e)),
+                job: None,
+            },
+        )
+        .unwrap();
+        let mut d = Vec::new();
+        let parts = pipeline::load_parts(&ctx, &loaded, &mut d).unwrap();
+        let bbox = |id: &str| parts.get(id).map(PartGeom::bbox);
+        for (si, s) in loaded.job.setups.iter().enumerate() {
+            for (oi, op) in s.operations.iter().enumerate() {
+                let mut c =
+                    pathcraft_strategy::Context::from_job(&loaded.job, si, oi, &bbox).unwrap();
+                let Some(part) = op
+                    .geometry
+                    .part
+                    .clone()
+                    .or_else(|| loaded.job.parts.first().map(|p| p.id.clone()))
+                else {
+                    continue;
+                };
+                let Some(curves) =
+                    pipeline::planar_in_workpiece(&parts[&part], c.wcs_origin).unwrap()
+                else {
+                    continue;
+                };
+                c.planar = Some(curves.clone());
+                let n_regions = planar::selected_regions(&c, &Selection::All)
+                    .map(|r| r.len())
+                    .unwrap_or(0) as u32;
+                let mut selections = vec![op.geometry.select.clone(), Selection::All];
+                selections.extend((0..curves.len() as u32).map(|i| Selection::Curves(vec![i])));
+                selections.extend((0..n_regions).map(|i| Selection::Regions(vec![i])));
+                selections.push(Selection::Regions((0..n_regions).rev().collect()));
+                for sel in &selections {
+                    let at = &c.op_pointer;
+                    let what = format!("{} op {oi} {sel:?}", e.name);
+                    let theirs = planar::selected_regions(&c, sel);
+                    let ours = rs::regions(&curves, sel, at);
+                    match (&theirs, &ours) {
+                        (Ok(t), Ok(o)) => {
+                            assert_eq!(t.len(), o.len(), "{what}: region count");
+                            for (t, o) in t.iter().zip(o) {
+                                assert_eq!(t.outer(), &o.outer, "{what}: outer boundary");
+                                assert_eq!(t.holes(), o.holes.as_slice(), "{what}: holes");
+                            }
+                        }
+                        (Err(_), Err(_)) => {}
+                        _ => panic!("{what}: one reading fails: {theirs:?} / {ours:?}"),
+                    }
+                    let theirs = planar::selected_curves(&c, sel)
+                        .map(|v| v.into_iter().map(|(i, _)| i).collect::<Vec<_>>());
+                    let ours = rs::curves(&curves, sel, at)
+                        .map(|v| v.into_iter().map(|(i, _)| i).collect::<Vec<_>>());
+                    assert_eq!(theirs.ok(), ours.ok(), "{what}: curves");
+                    compared += 1;
+                }
+                for (k, curve) in curves.iter().enumerate() {
+                    match (planar::circle(curve), rs::circle(curve)) {
+                        (None, None) => {}
+                        (Some((tc, td)), Some((oc, od))) => {
+                            assert!((tc - oc).length() < 1e-9, "{} curve {k}", e.name);
+                            assert!((td - od).abs() < 1e-9, "{} curve {k}", e.name);
+                        }
+                        (t, o) => panic!("{} curve {k}: circle {t:?} / {o:?}", e.name),
+                    }
+                }
+            }
+        }
+    }
+    assert!(compared > 50, "only {compared} selections compared");
+}

@@ -1,6 +1,6 @@
 # Oracle (`oracle/`, crate `pathcraft-oracle`) **[ORACLE]**
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** major (M1.15: arcs and helices, `KeepOut` fixtures, the achievable surface, G61 where documented; owner review pending)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** major (M1.15: arcs and helices, `KeepOut` fixtures, the achievable surface, G61 where documented; M1.17: the verification reference in the trust boundary; owner review pending)
 
 This file belongs to the owner. Nothing in it changes without the owner's approval (AGENTS.md
 rule 1 and "Owner questions"); it is a separate file so that `CODEOWNERS` can protect it. The
@@ -11,10 +11,15 @@ The oracle judges programs. It never generates them. Its design priorities, in o
 simple, correct, then fast.**
 
 The oracle reads programs through `pathcraft-gcode`, so a parser change can change what the oracle
-sees. The parser is therefore part of the oracle's trust boundary, and owned like it.
+sees. The parser is therefore part of the oracle's trust boundary, and owned like it. So is the
+verification reference, `pathcraft-reference` (`crates/reference/`, L4½, D36): a 2D job without a
+`verify_part` is judged against the part it derives from the job (architecture §3), so a bug there
+can make a wrong program pass. It reads the job, not the strategies, with its own reading of the
+selection rules (even-odd nesting, circles), and a test checks that both readings agree on every
+corpus drawing; `cargo xtask layers` keeps it, like the oracle, off the generator crates.
 
-**Enforcement.** `.github/CODEOWNERS` names the owner for `oracle/`, this file and
-`crates/gcode/`, and branch protection on `main` requires the owner's review for them. While the
+**Enforcement.** `.github/CODEOWNERS` names the owner for `oracle/`, this file,
+`crates/gcode/` and `crates/reference/`, and branch protection on `main` requires the owner's review for them. While the
 repository is private on GitHub's free plan neither is enforced. Until it is public, the rules
 in AGENTS.md guard these paths: agents write them only when the owner assigns the work, from a
 session that writes no generator code in that milestone, and the owner reviews every such change

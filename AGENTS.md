@@ -136,6 +136,7 @@ and **pathcraft** for machine names (crates, binaries, file names, schema ids, p
 | L4 | `crates/post` | pathcraft-post | dialect-driven post processors |
 | L4 | `crates/gcode` | pathcraft-gcode | parser and interpreter (depends on geom **only**) |
 | L4½ | `oracle/` | pathcraft-oracle | simulator and verifier — **owner approval required** |
+| L4½ | `crates/reference` | pathcraft-reference | verification reference: the part a 2D job is verified against (D36) — **owner approval required** |
 | L5 | `crates/engine` | pathcraft-engine | command registry, session, pipeline |
 | L6 | `crates/mcp`, `crates/ui-egui` | pathcraft-mcp, pathcraft-ui-egui | front-end libraries; no CAM logic; the UI crate is swappable |
 | L7 | `apps/pathcraft`, `apps/pathcraft-cli` | pathcraft, pathcraft-cli | binaries: desktop app; CLI (including `pathcraft-cli mcp`) |
@@ -143,7 +144,8 @@ and **pathcraft** for machine names (crates, binaries, file names, schema ids, p
 | data | `machines/`, `corpus/`, `tests/golden/` | | |
 
 A crate may depend only on lower layers. The oracle may depend only on geom, mesh, tool, kin and
-gcode. `cargo xtask layers` enforces both. L0–L5 and the oracle must build for
+gcode, the reference only on geom, mesh, job and tool, and neither on a generator crate
+(strategy, linking, post). `cargo xtask layers` enforces all of it. L0–L5 and the L4½ crates must build for
 `wasm32-unknown-unknown`: no `std::fs`, no threads, and no C build dependencies. Nothing below L6
 depends on egui, eframe, winit or rfd.
 
@@ -158,7 +160,7 @@ depends on egui, eframe, winit or rfd.
 2. **One pull request per work package** (D32). Combine packages only when they cannot be
    reviewed apart, and say why in the description. Shared changes (`geom`, `job`, `ir`, the
    strategy output) go in their own small pull request first ("Parallel agents"); changes to `oracle/`,
-   `crates/gcode/` or `docs/oracle.md` always go in their own pull request. Name your branch
+   `crates/gcode/`, `crates/reference/` or `docs/oracle.md` always go in their own pull request. Name your branch
    `<ID>-<slug>` where you choose it; a branch name assigned by the session (cloud agents) is
    fine, because the pull request title carries the ID. After the pull request merges, the
    next package starts from the latest `main`, never on top of the merged branch.
@@ -244,7 +246,8 @@ its `Co-Authored-By:` trailer and never adds a sign-off on a human's behalf.
   `Context`; architecture §3, "Strategy output") go in a separate, small PR first. Its commit message body starts with
   `Shared change:` and names what other agents must rebase onto.
 - **Oracle work by agents** (D33). The oracle's paths are `oracle/`, `oracle/tolerances.json`,
-  `docs/oracle.md` and `crates/gcode/` (its reader). An agent writes them only when the owner
+  `docs/oracle.md`, `crates/gcode/` (its reader) and `crates/reference/` (the part it judges 2D
+  jobs against, D36). An agent writes them only when the owner
   assigns the work, and then:
   - its session writes no strategy, linking or post code in that milestone, before or after
     the oracle work; an agent that wrote generator code in the milestone cannot take it;

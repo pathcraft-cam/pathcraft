@@ -18,7 +18,6 @@
 
 mod base64;
 pub mod commands;
-mod derive;
 mod load;
 pub use load::PartGeom;
 mod pipeline;

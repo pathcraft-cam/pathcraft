@@ -1,0 +1,27 @@
+[package]
+name = "pathcraft-reference"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The verification reference (D36, architecture §3): what a 2D job is verified against when no
+# `verify_part` is given. It sits beside the oracle (L4½, an owner path) and reads the job
+# itself: allow-listed dependencies only, and none of the shared helpers whose bugs it must not
+# share with the strategies (tool profile and data helpers, offsetting, the even-odd nesting of
+# `geom::regions_from_loops`). `cargo xtask layers` enforces both. The tool crate is here for the
+# job's data types alone.
+[package.metadata.pathcraft]
+layer = 4.5
+allow = ["pathcraft-geom", "pathcraft-mesh", "pathcraft-job", "pathcraft-tool"]
+deny_calls = ["profile", "effective_diameter", "effective_cutter", "ramp_limit", "offset", "regions_from_loops", "selected_regions", "selected_curves"]
+
+[dependencies]
+pathcraft-geom = { path = "../geom" }
+pathcraft-job = { path = "../job" }
+pathcraft-mesh = { path = "../mesh" }
+pathcraft-tool = { path = "../tool" }
+
+[dev-dependencies]
+pathcraft-oracle = { path = "../../oracle" }

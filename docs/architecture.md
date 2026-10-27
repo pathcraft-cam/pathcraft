@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (§8: the oracle simulates arcs, fixtures and the achievable surface, M1.15)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (§8: the oracle simulates arcs, fixtures and the achievable surface, M1.15; §2, §3: `pathcraft-reference`, M1.17)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -18,7 +18,7 @@ belong to the owner and cannot change without the owner's approval (see AGENTS.m
 | One feature surface for UI, CLI and MCP | Every capability is a registry command called by id (§9). |
 | Reviewable, layered code | Layered crates, checked by `cargo xtask layers` (§2). |
 | Reproducible output | Deterministic pipeline: same job + same version gives byte-identical G-code (§10). |
-| Browser build stays possible | L0–L5 and the oracle compile to `wasm32-unknown-unknown` (§11). |
+| Browser build stays possible | L0–L5 and the L4½ crates (oracle, reference) compile to `wasm32-unknown-unknown` (§11). |
 | Part files stay private | No network access at all: no telemetry, no update check, no remote MCP (§9, §13). Users' part files are often under NDA. |
 | Universal multi-axis CAM | PathCraft aims at 3-, 4- and 5-axis milling. v1.0 machines in 3 axes, but the v1 formats and interfaces already have their multi-axis shape: workpiece-frame poses with a tool-axis vector in the IR, a tool-axis policy per operation, kinematic chains as machine data, a clearance surface instead of a safe Z, joint-space G-code events, and a pose-based stock model (§12). Anything a build cannot machine is rejected with an error, never approximated. |
 
@@ -42,6 +42,8 @@ L5                  pathcraft-engine                            (registry, comma
                    /      |        \            \
 L4   pathcraft-post   pathcraft-gcode    ┊   pathcraft-oracle   (oracle: side column, allow-list)
           |                              ┊     uses ONLY: geom, mesh, tool, kin, gcode
+          |                              ┊   pathcraft-reference (2D verification part, D36)
+          |                              ┊     uses ONLY: geom, mesh, job, tool
 L3   pathcraft-linking                   ┊
           |                              ┊
 L2   pathcraft-strategy  (one module per operation)
@@ -65,6 +67,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L4 | `pathcraft-post` | Post processors: IR to joint values (inverse kinematics) to text, driven by dialect data (§6) | L0–L3 |
 | L4 | `pathcraft-gcode` | G-code lexer, parser and modal interpreter producing canonical motions (§7) | **L0 only** |
 | L4½ | `pathcraft-oracle` (in `oracle/`) | Simulator, verifier, analytic checks (§8) | **geom, mesh, tool, kin, gcode only** |
+| L4½ | `pathcraft-reference` (`crates/reference`) | The part a 2D job is verified against without `verify_part` (§3, D36): the job's removals with its own selection reading, as a closed mesh | **geom, mesh, job, tool only** |
 | L5 | `pathcraft-engine` | Command registry, session and undo, pipeline (strategy, linking, post, oracle), diagnostics | everything below |
 | L6 | `pathcraft-ui-egui` (`crates/ui-egui`), `pathcraft-mcp` (`crates/mcp`) | Front-end libraries: the egui shell and the MCP server. No CAM logic; they parse input and call commands. The UI crate is swappable | engine (and L0 types for display) |
 | L7 | `pathcraft` (`apps/pathcraft`), `pathcraft-cli` (`apps/pathcraft-cli`) | Binaries: the desktop app, and the CLI (`run`, `verify`, `render`, and `mcp` for the stdio MCP server). They provide the `Host` (§9) and the last-resort panic guard (§13) | L6, engine |
@@ -83,7 +86,10 @@ Notes on how this refines the proposed layers:
   parsing bug.
 * **The oracle is a side column.** It ranks above `gcode` and below `engine`, with a hard
   allow-list of `{geom, mesh, tool, kin, gcode}`. The engine depends on the oracle so that every
-  generated program is verified before it is returned.
+  generated program is verified before it is returned. The verification reference shares the
+  column (allow-list `{geom, mesh, job, tool}`, the tool crate for the job's data types only):
+  it builds what the oracle judges 2D jobs against, so it must not share the strategies'
+  selection code. No L4½ crate may list a generator crate (strategy, linking, post).
 * **Offsets are PathCraft's own** (`geom::offset`, after Liu, Yong, Zheng and Sun, "An offset
   algorithm for polyline curves", 2007). The audited crates did not fit §10: `cavalier_contours`
   calls `std` transcendentals throughout and iterates hash maps, `i_overlay` works on integers,
@@ -107,8 +113,9 @@ Notes on how this refines the proposed layers:
 ### `cargo xtask layers`
 
 * Reads `cargo metadata`. Each workspace crate declares
-  `[package.metadata.pathcraft] layer = N` (and `allow = [...]` for the oracle and gcode). The
-  oracle is `layer = 4.5`; dev tools such as xtask declare `layer = "dev"` and are exempt.
+  `[package.metadata.pathcraft] layer = N` (and `allow = [...]` for the oracle, the reference
+  and gcode). The oracle and the reference are `layer = 4.5` and must have an `allow` list that
+  names no generator crate; dev tools such as xtask declare `layer = "dev"` and are exempt.
 * Fails if any normal or build dependency points to a crate of equal or higher layer, or
   outside an allow-list. A crate named in the `allow` list may share the layer: the other L0
   crates list `pathcraft-geom`, their base.
@@ -123,7 +130,7 @@ Notes on how this refines the proposed layers:
 ### Workspace layout
 
 ```
-crates/{geom,mesh,tool,kin,job,ir,import,strategy,linking,post,gcode,engine,mcp,ui-egui}/
+crates/{geom,mesh,tool,kin,job,ir,import,strategy,linking,post,gcode,reference,engine,mcp,ui-egui}/
 apps/pathcraft/         # desktop app (L7)
 apps/pathcraft-cli/     # CLI, including `pathcraft-cli mcp` (L7)
 oracle/                 # pathcraft-oracle crate + tolerances.json   [ORACLE]
@@ -243,18 +250,21 @@ tool radius plunges into material and needs a centre-cutting tool.
 **What a 2D job is verified against** (D30). The oracle judges every program against a closed
 part mesh (oracle.md §1), and a drawing is not a solid. A setup's `verify_part` names a 3D part
 (STL) of the finished shape, and when given it is what the oracle sees: modelled independently
-of the strategies, it catches their mistakes, including a misread `side`. Without it the engine
-derives the part from the drawing and the operations: the stock minus what each operation
+of the strategies, it catches their mistakes, including a misread `side`. Without it the part is
+derived from the drawing and the operations: the stock minus what each operation
 removes down to its bottom (pocket and profile `inside`: their regions; profile `outside`:
 everything outside them; profile `on`: a band of the tool diameter along the curves; drill: the
-drawn circles; facing: everything above its bottom). That mesh comes from code separate from
-the strategies, but shares their reading of `side` and, today, their selection rules
-(`strategy::planar`: which regions and curves an operation selects, even-odd nesting, circle
-detection), which is why a supplied part takes precedence. A selection bug would make the cut
-and the reference wrong in the same way. D36 therefore moves the derived part out of the engine
-into its own crate, `pathcraft-reference` (L4½, beside the oracle, an owner path), with its own
-reading of the selection rules (M1.17). The run says which part it judged against (a `verify_part` info diagnostic). The
-derived part is built in the engine (`derive.rs`): arcs become polygons within 0.001 mm that
+drawn circles; facing: everything above its bottom). That mesh is built by
+`pathcraft-reference` (L4½, beside the oracle, an owner path; D36), which reads the job and the
+drawing, never the strategies or the toolpaths. It has its own reading of the selection rules
+(`reference::select`: which regions and curves an operation selects, even-odd nesting decided
+exactly on curves with arcs, circle detection), so that a selection bug in `strategy::planar`
+shows up as a disagreement instead of a cut and a reference wrong in the same way; the engine
+test `the_reference_and_the_strategies_read_every_corpus_selection_alike` compares both readings
+on every corpus drawing, for the operations' selections and for every curve and region. The
+reading of `side` is still the job format's one meaning, shared by design, which is why a
+supplied part takes precedence. The run says which part it judged against (a `verify_part` info diagnostic). The
+derived part (`reference::derive`): arcs become polygons within 0.001 mm that
 never enter the removed side, so a removal polygon holds everything the operation may cut (the
 derived part can come out smaller than drawn, which shows as one-cell leftover warnings along
 walls, never larger, which would be false gouges); the stock rectangle, cut into tiles of about
@@ -263,7 +273,7 @@ is split by every removal polygon into faces, each face is left at the lowest bo
 operations that hold it, and
 faces become top and bottom triangles with vertical walls between different heights. Every wall
 side is split at each height meeting that vertex, so each mesh edge has exactly two triangles,
-which the engine checks before the oracle does. Where faces left at different heights touch at a
+which the reference checks before the oracle does. Where faces left at different heights touch at a
 single point, the sectors around it that material joins just below or above a height share a
 copy of the vertex at that height, one copy per such sheet. Profile `on` removes a band built
 from overlapping circumscribed pieces (a rectangle per segment, a circular sector outside every
@@ -959,7 +969,7 @@ every Tier 1 platform plus `wasm32-wasip1` (via wasmtime).
 ## 11. The wasm boundary
 
 * **Must compile to `wasm32-unknown-unknown`**: geom, mesh, tool, kin, job, ir, import, strategy,
-  linking, post, gcode, oracle, engine. CI job: `cargo xtask wasm-check`.
+  linking, post, gcode, oracle, reference, engine. CI job: `cargo xtask wasm-check`.
 * Rules for those crates: no `std::fs`, `std::net`, `std::process`, `std::thread::spawn`, or
   `std::time::Instant` (wall time for reports goes through `Host::now()`). No C/C++ build
   dependencies (no `cc`, no `bindgen`), and no `getrandom`. `rayon` sits behind the default-on

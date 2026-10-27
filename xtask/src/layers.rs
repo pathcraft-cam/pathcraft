@@ -8,6 +8,8 @@
 //! - a crate under `crates/` is not in L0–L6, or a crate under `apps/` is not L7;
 //! - an L0–L5 crate (or one with an `allow` list, such as the oracle) reaches a native-only crate
 //!   through normal or build dependencies (architecture §11);
+//! - an L4½ crate (the oracle and the verification reference, which judge the generators'
+//!   output) has no `allow` list, or its list names a generator crate ([`GENERATORS`]);
 //! - a crate whose metadata lists `deny_calls` calls one of those methods (a source grep);
 //! - a crate's licence is not `MIT OR Apache-2.0`, or its root source file lacks the lint header
 //!   (AGENTS.md rules 3 and 5).
@@ -33,6 +35,13 @@ pub const NATIVE_ONLY: &[&str] = &[
     "bindgen",
     "getrandom",
 ];
+
+/// The crates that generate toolpaths and programs. The L4½ crates judge their output and may
+/// never depend on them (docs/oracle.md, the oracle's independence; D36).
+pub const GENERATORS: &[&str] = &["pathcraft-strategy", "pathcraft-linking", "pathcraft-post"];
+
+/// The layer of the oracle and the verification reference.
+pub const JUDGE_LAYER: f64 = 4.5;
 
 /// The highest layer that must build for wasm32 and stay free of native-only crates.
 pub const MAX_PORTABLE_LAYER: f64 = 5.0;
@@ -213,6 +222,22 @@ pub fn check_graph(meta: &Value, workspace_root: &Path) -> Result<Vec<String>, S
             _ => {}
         }
         let Layer::Num(own) = layer else { continue };
+        if *own == JUDGE_LAYER {
+            match &c.allow {
+                None => errs.push(format!(
+                    "{}: L4½ crates judge the generators' output and declare an `allow` list",
+                    c.name
+                )),
+                Some(allow) => {
+                    for g in allow.iter().filter(|a| GENERATORS.contains(&a.as_str())) {
+                        errs.push(format!(
+                            "{}: an L4½ crate may not allow the generator crate {g}",
+                            c.name
+                        ));
+                    }
+                }
+            }
+        }
         for dep in &c.deps {
             let Some(d) = by_name.get(dep.as_str()) else {
                 continue; // third-party: covered by the native-only and deny checks
@@ -512,6 +537,50 @@ mod tests {
             &[("clap", vec![])],
         );
         assert_eq!(errors(&m), Vec::<String>::new());
+    }
+
+    /// D36: the judges (oracle, verification reference) share no code with the generators.
+    #[test]
+    fn l4_5_crates_need_an_allow_list_without_generators() {
+        let m = meta(
+            &[
+                ("pathcraft-geom", json!(0), None, vec![], "crates/geom"),
+                (
+                    "pathcraft-strategy",
+                    json!(2),
+                    None,
+                    vec!["pathcraft-geom"],
+                    "crates/strategy",
+                ),
+                (
+                    "pathcraft-reference",
+                    json!(4.5),
+                    Some(vec!["pathcraft-geom", "pathcraft-strategy"]),
+                    vec!["pathcraft-strategy"],
+                    "crates/reference",
+                ),
+                (
+                    "pathcraft-oracle",
+                    json!(4.5),
+                    None,
+                    vec!["pathcraft-geom"],
+                    "oracle",
+                ),
+            ],
+            &[],
+        );
+        let e = errors(&m);
+        assert_eq!(e.len(), 2, "{e:?}");
+        assert!(
+            e.iter()
+                .any(|x| x.contains("pathcraft-reference: an L4½ crate may not allow the generator crate pathcraft-strategy")),
+            "{e:?}"
+        );
+        assert!(
+            e.iter()
+                .any(|x| x.contains("pathcraft-oracle: L4½ crates judge")),
+            "{e:?}"
+        );
     }
 
     /// The M0 exit criterion: a deliberately bad dependency is rejected.
