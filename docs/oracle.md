@@ -1,8 +1,6 @@
 # Oracle (`oracle/`, crate `pathcraft-oracle`) **[ORACLE]**
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (#12, #13, owner-approved, written by an agent for owner review: `height_noise_mm` in the rapid checks; grid gouges within `tol.gouge` of the surface left to the exact check; before that, D15: CODEOWNERS and branch
-> protection enforce ownership; before that, major, owner-approved: finding severities, part mesh rule, ramp-angle check, strict dialect reading, order-independent sweep,
-> achievable-surface cost, metamorphic and mutation tests)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (owner-approved: "Enforcement" for D33 and D35)
 
 This file belongs to the owner. Nothing in it changes without the owner's approval (AGENTS.md
 rule 1 and "Owner questions"); it is a separate file so that `CODEOWNERS` can protect it. The
@@ -17,9 +15,13 @@ sees. The parser is therefore part of the oracle's trust boundary, and owned lik
 
 **Enforcement.** `.github/CODEOWNERS` names the owner for `oracle/`, this file and
 `crates/gcode/`, and branch protection on `main` requires the owner's review for them. While the
-repository is private on GitHub's free plan neither is enforced, so until it is public the rules
-in AGENTS.md alone keep these paths owner-only. Owner-signed commits checked by an xtask were
-considered and not chosen (D15).
+repository is private on GitHub's free plan neither is enforced. Until it is public, the rules
+in AGENTS.md guard these paths: agents write them only when the owner assigns the work, from a
+session that writes no generator code in that milestone, and the owner reviews every such change
+before it merges (AGENTS.md, "Parallel agents", D33). The `owner-paths` CI job lists every change
+to them in its run summary and fails a pull request that mixes them with other files, unless the
+owner labels it `oracle-mixed` (D35). Owner-signed commits checked by an xtask were considered and
+not chosen (D15).
 
 ## 1. Inputs
 

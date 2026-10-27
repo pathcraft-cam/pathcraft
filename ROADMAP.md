@@ -2,7 +2,7 @@
 
 **Stage: plan (Phase 1)** · next: pre-alpha (owner decision): M0 is on `main`, its exit criteria count once the full CI run there is green · M1 under way: 12 of 16 packages in
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (oracle fixes for #12 and #13 awaiting owner review)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (what's next after D31 and D33)
 
 PathCraft turns parts (STL, STEP, DXF/SVG) into G-code that an independent simulator has verified
 against part and stock; a program that fails verification is never written out. v1.0 machines in
@@ -42,9 +42,8 @@ M0 lands; they are measured by the oracle, never estimated.
 
 ## What's next
 
-1. Owner: review the oracle changes for #12 (f32 noise in the rapid checks) and #13 (the grid
-   gouge test at slanted walls), written by an agent with your approval (an exception to D28),
-   before they merge.
-2. Owner: the M1 oracle (M1.15: arcs and helices, `KeepOut`, achievable surface, G61), then arc
-   output and the LinuxCNC post (M1.13); the Smoothieware hardware check before its post.
-3. Owner: pre-alpha once the full CI run on `main` is green ([stages](docs/roadmap.md#stages)).
+1. Owner: the M1 oracle (M1.15: arcs and helices, `KeepOut`, achievable surface, G61), written
+   by you or assigned to an oracle-only agent session (D33; not one that wrote M1 generators),
+   then arc output and the LinuxCNC post (M1.13); the Smoothieware hardware check before its post.
+2. Owner: pre-alpha once the full CI run on `main` is green (the DCO check that kept it red is
+   gone, D31) ([stages](docs/roadmap.md#stages)).

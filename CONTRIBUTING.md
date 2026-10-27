@@ -14,21 +14,22 @@ You keep the copyright to your contributions. The notices in `LICENSE-MIT` and `
 name "The PathCraft contributors" as the copyright holder. If you write code as part of your job,
 make sure your employer agrees to its release under these terms before you submit it.
 
-## Sign-off (DCO)
+## No sign-off (D31)
 
-Every commit carries a `Signed-off-by:` line, which certifies the
-[Developer Certificate of Origin 1.1](https://developercertificate.org/): that you wrote the
-change or otherwise have the right to submit it under the project licence. Add it with
-`git commit -s`. The name and e-mail must be yours.
+Commits need no `Signed-off-by:` line; there is no Developer Certificate of Origin check. While
+the repository is private, every change comes from the owner or from agents working for the
+owner, and the licence grant above already applies without a sign-off. Whether outside
+contributions need the DCO is decided before the repository goes public (docs/roadmap.md, "Open").
 
-Commits written with an AI agent also carry a `Co-Authored-By:` trailer for the agent. The human
-who submits the change signs off and is responsible for it, as for any other code they submit.
+Commits written with an AI agent carry a `Co-Authored-By:` trailer for the agent. The human who
+submits the change is responsible for it, as for any other code they submit.
 
 ## Clean room
 
 PathCraft is implemented from papers, textbooks, public specifications and controller
 documentation, never from the source code of copyleft CAM or firmware projects (AGENTS.md
-rule 5). With every change you confirm:
+rule 5). This holds without a sign-off. With every change you confirm, humans and agents alike,
+in the commit message or the pull request description:
 
 > For this change I did not read the source code of copyleft CAM or firmware projects (such as
 > FreeCAD CAM, OpenCAMLib, GRBL, grblHAL, FluidNC, LinuxCNC, Marlin, PyCAM or CAMotics).

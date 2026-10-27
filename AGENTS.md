@@ -16,10 +16,10 @@ set that applies here.
 The name is written **PathCraft** in user-facing text (UI, window titles, installers, docs prose)
 and **pathcraft** for machine names (crates, binaries, file names, schema ids, paths).
 
-> **Status: Phase 1, M0 under way.** The Cargo workspace exists; `cargo xtask` has `ci`,
-> `layers`, `wasm-check`, `assets`, `golden`, `verify-corpus` and `floors`. The `oracle/` crate
-> and `oracle/tolerances.json` exist (M0.7). `cargo xtask ci` names any gate it did not run
-> (`--no-deny`); say in your commit message which ones you skipped.
+> **Status:** the current stage and milestone are stated once, in [ROADMAP.md](ROADMAP.md); this
+> file does not repeat them. `cargo xtask` has `ci`, `layers`, `wasm-check`, `assets`, `golden`,
+> `verify-corpus` and `floors`. `cargo xtask ci` names any gate it did not run (`--no-deny`); say
+> in your commit message which ones you skipped.
 
 ## Golden rules
 
@@ -62,8 +62,8 @@ and **pathcraft** for machine names (crates, binaries, file names, schema ids, p
      *documentation* for dialect behaviour is fine.
    - PathCraft is dual-licensed **MIT OR Apache-2.0** (`LICENSE-MIT`, `LICENSE-APACHE`). Every
      crate declares `license = "MIT OR Apache-2.0"`. Contributions are accepted under the same
-     terms, with a DCO sign-off and the clean-room statement ([CONTRIBUTING.md](CONTRIBUTING.md));
-     no CLA.
+     terms, with the clean-room statement ([CONTRIBUTING.md](CONTRIBUTING.md)); no CLA and no
+     DCO sign-off (D31).
    - Only add dependencies with permissive licenses (such as MIT, Apache-2.0, BSD, ISC, Zlib,
      BSL-1.0, Unicode-3.0; no copyleft). Prefer dependencies that are themselves available under
      MIT. A dependency that is Apache-2.0 only binds everyone who receives PathCraft under MIT,
@@ -106,10 +106,10 @@ and **pathcraft** for machine names (crates, binaries, file names, schema ids, p
 | You want to… | Look at |
 |---|---|
 | Understand the design | [docs/architecture.md](docs/architecture.md); the verifier in [docs/oracle.md](docs/oracle.md); G-code output and parser rules in [docs/gcode.md](docs/gcode.md) |
-| Know what to build next | [ROADMAP.md](ROADMAP.md) for the stage; [docs/roadmap.md](docs/roadmap.md): work packages, "Blocked by" lines, "Open" list; `git branch --list` for claimed packages |
+| Know what to build next | [ROADMAP.md](ROADMAP.md) for the stage; [docs/roadmap.md](docs/roadmap.md): work packages, "Blocked by" lines, "Open" list; open pull requests (and `git branch -a`) for claimed packages |
 | Know what the owner decided | The docs. Text marked **(proposed, open: Dn)** is not decided yet (see "Owner questions") |
 | Know why something is the way it is | `git log -S '<text>'` or `git blame` on the doc line; the commit message says why |
-| Find the algorithm and its sources | `local/research/` (local, see "Local research notes"); the `//! Source:` note of the module |
+| Find the algorithm and its sources | `local/research/` (the `pathcraft-research` repository, see "Local research notes"); the `//! Source:` note of the module |
 | Add an operation | `crates/strategy/src/<op>/`, a new `OpKind` variant in `crates/job`, a corpus entry |
 | Add a machine with rotary axes | a kinematic chain in `machines/*.json` (architecture §5); new joint kinds go in `crates/kin` |
 | Add a controller | a `Dialect` value in `crates/post/src/dialects/`, golden tests, controller facts in `local/research/controller-dialects.md` |
@@ -147,15 +147,23 @@ depends on egui, eframe, winit or rfd.
 ## Picking work
 
 1. Take the earliest unfinished milestone in `docs/roadmap.md` whose "Blocked by" line is
-   empty. Within it, take a work package (ID `Mn.k`) that has no branch yet:
-   `git branch --list '<ID>-*'` (and `git branch -r --list '*/<ID>-*'` once there is a shared
-   remote). Creating your worktree and branch (`<ID>-<slug>`) is the claim. Local worktrees
-   share branches, so a second agent sees it at once. The branch is deleted when it merges.
-2. Do not build on text marked **(proposed, open: Dn)**. Work that depends on it is blocked.
-3. Prefer work that moves a corpus metric or unblocks another item.
-4. If the work needs an owner decision that the docs do not settle, add a question (see
+   empty. Within it, take a work package (ID `Mn.k`) nobody has claimed: no open pull request
+   has the ID in its title, and no branch carries it (`git branch -a --list '*<ID>*'`). The
+   claim is a **draft pull request** titled `<ID>: <summary>`, opened with your first commit.
+   Without GitHub access (a local agent), the claim is your branch `<ID>-<slug>`; local
+   worktrees share branches, so a second agent sees it at once.
+2. **One pull request per work package** (D32). Combine packages only when they cannot be
+   reviewed apart, and say why in the description. Shared changes to `geom`, `job` or `ir` go
+   in their own small pull request first ("Parallel agents"); changes to `oracle/`,
+   `crates/gcode/` or `docs/oracle.md` always go in their own pull request. Name your branch
+   `<ID>-<slug>` where you choose it; a branch name assigned by the session (cloud agents) is
+   fine, because the pull request title carries the ID. After the pull request merges, the
+   next package starts from the latest `main`, never on top of the merged branch.
+3. Do not build on text marked **(proposed, open: Dn)**. Work that depends on it is blocked.
+4. Prefer work that moves a corpus metric or unblocks another item.
+5. If the work needs an owner decision that the docs do not settle, add a question (see
    "Owner questions") and stop that work. Do not guess.
-5. If you find a bug in the oracle, or think a tolerance is wrong, **do not edit `oracle/`**.
+6. If you find a bug in the oracle, or think a tolerance is wrong, **do not edit `oracle/`**.
    Open an issue labelled `oracle` with a reproducer (G-code, part, job, command).
 
 ## Owner questions
@@ -189,11 +197,22 @@ config: questions outside the repo, decisions in the docs.
 
 ## Local research notes
 
-The research behind the design lives in `local/research/` in the main checkout (gitignored;
-from any worktree:
-`"$(git rev-parse --path-format=absolute --git-common-dir)/../local/research/"`): algorithms and
-their sources, controller dialect facts, dependency licenses. It has no history and no backup in
-this repository; the owner keeps a copy (for example in a separate private repository).
+The research behind the design (algorithms and their sources, controller dialect facts,
+dependency licenses) lives in the private companion repository **`p3rd1x/pathcraft-research`**
+(D34), which keeps its history and backup. It is checked out as `local/research/` in the main
+checkout (gitignored; from any worktree:
+`"$(git rev-parse --path-format=absolute --git-common-dir)/../local/research/"`):
+
+```sh
+git clone git@github.com:p3rd1x/pathcraft-research.git local/research
+```
+
+- **Cloud agents** attach the repository to their session and clone it to `local/research/`
+  in their checkout before work that needs it. New facts are committed and pushed there, in a
+  commit whose subject carries the same task ID as the PathCraft change that uses them.
+- **Without access** to it, an agent does not skip the step silently: it writes the facts and
+  their sources into the commit message of the PathCraft change, and says in the pull request
+  that they still have to be copied into the research repository.
 
 - Nothing tracked links into `local/`. A fact that the design relies on is written into the
   tracked docs (with its reasoning, for safety rules), and an algorithm's sources go into its
@@ -202,29 +221,41 @@ this repository; the owner keeps a copy (for example in a separate private repos
 
 ## Task IDs
 
-Every commit subject starts with its work package ID: `M0.4: facing strategy`. Branch names
-carry the same ID (`M0.4-facing`). Commits that apply an owner answer use the question ID
+Every commit subject starts with its work package ID: `M0.4: facing strategy`. Pull request
+titles carry the same ID (`M0.4: facing strategy`), and so do branch names you choose
+(`M0.4-facing`). Commits that apply an owner answer use the question ID
 (`D6: ...`). Work that belongs to no package (typo fixes, doc cleanups) uses `chore:`. The rule
 applies to every commit, the owner's included.
 
-Every commit carries a `Signed-off-by:` line from the human who submits it (`git commit -s`,
-Developer Certificate of Origin, [CONTRIBUTING.md](CONTRIBUTING.md)). An agent never signs off on
-a human's behalf: it adds its `Co-Authored-By:` trailer, and the human signs off when they commit
-or when they review the agent's commits.
+Commits need no `Signed-off-by:` line (D31, [CONTRIBUTING.md](CONTRIBUTING.md)). An agent adds
+its `Co-Authored-By:` trailer and never adds a sign-off on a human's behalf.
 
 ## Parallel agents
 
 - Each agent works in its **own git worktree** on its own branch, never in a checkout another
   agent is using: `git worktree add ../pathcraft-<ID> -b <ID>-<slug>`. Each worktree then has
-  its own `target/` dir. Remove the worktree when your branch has merged.
+  its own `target/` dir. Remove the worktree when your branch has merged. A cloud agent has its
+  own container and checkout, so it needs no worktree.
 - One strategy per agent, in its own module (`crates/strategy/src/<op>/`). Shared changes to
   `geom`, `job` or `ir` go in a separate, small PR first. Its commit message body starts with
   `Shared change:` and names what other agents must rebase onto.
-- The oracle is never written by an agent that is also writing strategies, linking or posts in
-  the same milestone. Oracle work packages land before the generator packages they judge, and
-  are reviewed by the owner.
-- Never edit `oracle/`, `oracle/tolerances.json`, `docs/oracle.md`, or corpus floors downward
-  without owner approval.
+- **Oracle work by agents** (D33). The oracle's paths are `oracle/`, `oracle/tolerances.json`,
+  `docs/oracle.md` and `crates/gcode/` (its reader). An agent writes them only when the owner
+  assigns the work, and then:
+  - its session writes no strategy, linking or post code in that milestone, before or after
+    the oracle work; an agent that wrote generator code in the milestone cannot take it;
+  - the change goes in an oracle-only pull request; the `owner-paths` CI job fails a pull
+    request that mixes the oracle's paths with other files, unless the owner labels it
+    `oracle-mixed` (D35);
+  - every change that relaxes a check or a tolerance ships with a test showing that a defect
+    just past the new limit is still reported, and the injected-fault and mutation tests
+    still pass;
+  - the owner reviews and approves it before it merges, and decides every tolerance value.
+
+  Why: the generator's author must not loosen the checks its own output has to pass, even with
+  good reasons; that is what keeps the oracle independent (docs/oracle.md). Oracle work
+  packages land before the generator packages they judge.
+- Never edit the oracle's paths or move corpus floors downward without owner approval.
   Raising a floor is allowed and encouraged. Changes to `crates/gcode/`, the oracle's reader,
   merge only after the owner's review (`.github/CODEOWNERS`; docs/oracle.md, "Enforcement").
 - Do not regenerate goldens you did not intend to change. If `xtask golden` shows unrelated
@@ -253,6 +284,6 @@ run the single steps.
       transcendental calls, and the result is recorded in `ATTRIBUTION.md`.
 - [ ] Docs changed in place to match the code; no stale text left behind. Status lines of the
       progress docs you changed are updated (golden rule 6).
-- [ ] Commits are signed off by their human submitter. Commit subjects start with the work package ID. The message body says what landed and
+- [ ] Commit subjects start with the work package ID. The message body says what landed and
       why, the numbers, skipped checks, and what is open. Lasting open items are in the roadmap
       "Open" list or an `owner-question` issue.

@@ -1,0 +1,53 @@
+# Owner paths (D35): lists every change to the oracle's paths and their guards in the run summary,
+# and fails a pull request that mixes them with other files (one pull request per work package,
+# oracle changes in their own, D32 and D33). The owner may allow a mix that cannot be split by
+# labelling the pull request `oracle-mixed`. A separate workflow, so that labelling re-runs only
+# this job.
+name: owner-paths
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+jobs:
+  owner-paths:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: list owner paths, refuse mixed pull requests
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          MIXED_ALLOWED: ${{ contains(github.event.pull_request.labels.*.name, 'oracle-mixed') }}
+        run: |
+          # Keep this list in step with .github/CODEOWNERS and AGENTS.md, "Parallel agents".
+          owner_re='^(oracle/|crates/gcode/|docs/oracle\.md$|\.github/CODEOWNERS$|\.github/workflows/owner-paths\.yml$)'
+          changed=$(git diff --name-only "$BASE...$HEAD")
+          owner=$(grep -E "$owner_re" <<<"$changed" || true)
+          other=$(grep -vE "$owner_re" <<<"$changed" | grep -v '^$' || true)
+          {
+            echo "## Owner paths"
+            if [ -z "$owner" ]; then
+              echo "This pull request changes no owner paths."
+            else
+              echo "This pull request changes owner paths; the owner reviews them before merge (D33):"
+              echo
+              sed 's/^/- `/; s/$/`/' <<<"$owner"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$owner" ] && [ -n "$other" ]; then
+            if [ "$MIXED_ALLOWED" = true ]; then
+              echo "Mixed pull request allowed by the owner (label oracle-mixed)." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "::error::owner paths and other files in one pull request; oracle changes go in their own pull request (D32, D33), or the owner labels it oracle-mixed"
+            echo "Other files:"
+            echo "$other"
+            exit 1
+          fi

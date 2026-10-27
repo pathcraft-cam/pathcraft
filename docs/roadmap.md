@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-26 · **Change:** minor (zigzag helix entries, line leads, derived-part limits lifted)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (D31: no DCO sign-off check; D33: oracle work by agents; D34: research repository; D35: owner-paths check)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -9,7 +9,8 @@ the full "before you finish" checklist in [AGENTS.md](../AGENTS.md) passes in CI
 platform ([architecture §2](architecture.md#platforms-and-toolchain)), plus the wasm check.
 
 CI is GitHub Actions; the repository is on GitHub, private for now. Every run includes
-`cargo xtask ci`, `cargo deny`, a DCO sign-off check, and Dependabot keeps Cargo dependencies
+`cargo xtask ci` and `cargo deny`; pull requests also run `owner-paths`, which lists changes to
+the oracle's paths and refuses pull requests that mix them with other files (D35). Dependabot keeps Cargo dependencies
 current. While the repository is private, its Actions minutes are limited (macOS counts 10×),
 so pull requests run Linux x86_64, Windows x86_64 and wasm, and every push to `main` plus a
 nightly run covers the full Tier 1 and Tier 2 matrix. An exit criterion counts only once that
@@ -97,7 +98,8 @@ Scope: profile (inside/outside, climb/conventional, tabs), offset pocketing with
 clearing, drilling (G81/G82/G83 + expansion where unsupported), ramp/helix/plunge entry, lead-in
 and lead-out arcs, ordering (nearest-neighbour + 2-opt), DXF and SVG import, arcs in output,
 LinuxCNC and Smoothieware posts, corner-rest warnings (unreachable regions), corpus grows to 15 parts.
-Oracle (written by the owner, D28; lands before the generators it judges): arcs and helices in
+Oracle (written by the owner, D28, or by an oracle-only agent session the owner assigns, D33;
+lands before the generators it judges): arcs and helices in
 the simulator, fixtures (`KeepOut`), the achievable surface and coverage against it, and G61
 accepted where documented (D29). A 2D job is verified against the 3D part named by the setup's `verify_part` when given, else
 against a part derived from the drawing and the operations (D30). Agents write the generators. Until the oracle lands, they emit
@@ -121,7 +123,7 @@ the achievable surface cannot be measured yet.
 | M1.13 | posts: arc output (GRBL, LinuxCNC), LinuxCNC (after M1.15 accepts G61), Smoothieware (after the hardware check, architecture §6) | 8 |
 | M1.14 | corpus to 15 parts, goldens, injected-fault tests | 8 |
 | M1.16 | derived verification part (D30): the stock minus what each 2D operation removes, as a closed mesh (polygon booleans on regions with arcs, conforming edges, walls between depths) | 12 |
-| M1.15 | oracle, **owner** (D28): arcs and helices in the simulator, `KeepOut` fixtures, achievable surface and coverage against it, G61 accepted where documented (D29) | 16 |
+| M1.15 | oracle, **owner** (D28; or an oracle-only agent session the owner assigns, D33): arcs and helices in the simulator, `KeepOut` fixtures, achievable surface and coverage against it, G61 accepted where documented (D29) | 16 |
 
 Exit criteria:
 - [ ] Corpus (15 parts) × applicable ops: 0 gouge, rapid, limit or envelope errors.
@@ -252,7 +254,12 @@ Items that belong to no work package yet. Remove an item when a package takes it
   available to a private repository on the free plan; check the first run on `main` and adjust
   the matrix or the Tier 1/Tier 2 promise (owner decision).
 - Making the repository public (owner decision; after the D1 trademark check): ends the CI split
-  and makes the `CODEOWNERS` review and branch protection on `main` enforced (D15).
+  and makes the `CODEOWNERS` review and branch protection on `main` enforced (D15). Before it
+  goes public, decide whether outside contributions need a DCO sign-off (none is required while
+  it is private, D31).
+- Research repository (D34): the owner creates the private `p3rd1x/pathcraft-research`, pushes
+  the current `local/research/` notes to it and allows the Claude GitHub App on it, so cloud
+  sessions can attach it. Until then, cloud agents put new facts in commit messages.
 - GRBL 1.1 sign-off path: the owner has no GRBL hardware yet and GRBL has no official simulator.
   Decide before M5 (for example an Arduino Uno with a CNC shield running GRBL 1.1, ~€20–30, for
   acceptance; a real GRBL machine for the "parts cut" criterion).

@@ -28,7 +28,7 @@ that block it. Development starts with milestone M0 once those are answered.
 | [docs/gcode.md](docs/gcode.md) | Safe G-code output subset, cross-controller hazards, parser specification |
 | [docs/roadmap.md](docs/roadmap.md) | Stage gates, milestones M0–M7 with measurable exit criteria, blocking questions, open items |
 | [AGENTS.md](AGENTS.md) | Rules for everyone, human or AI agent, who changes this repository |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Licence terms for contributions, DCO sign-off, clean-room statement |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Licence terms for contributions, clean-room statement |
 
 The docs describe the current design. The history of how it got there is in the git log. The
 research behind the design (papers, controller documentation, dependency licenses) is kept in
