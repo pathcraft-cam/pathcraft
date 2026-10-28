@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (D47: tab placement rule and tab ignore regions, §3)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (D47 and D48: tab ignore regions, holes larger than the drilling tool, §3)
 
 Status: the design, as built on `main` and as planned; each part says what is built
 (**Built:**) or which milestone adds it. Text marked
@@ -314,7 +314,10 @@ above the top (default 2). **Built:** the drill strategy writes the cycles as pl
 moves, one chain per peck, each retracting fully to `safe_z` (strict rapid policy) and
 descending at rapid only to 1 mm above the previous peck; a dwell is a `G4`. The IR's `Cycle`
 item stays for dialects that opt in to canned cycles later. Selected curves that are not full
-circles, circles outside `diameters` and holes smaller than the tool are reported. **Built: profile.**
+circles, circles outside `diameters` and holes smaller than the tool are reported; so is a hole more than
+0.05 mm larger than the tool (`hole_larger_than_tool`, a warning with its centre, D48): a drill
+cuts its own diameter, so such a hole comes out undersized and wants a matching drill or a
+pocket. **Built: profile.**
 The tool centre runs on the regions offset by the tool radius plus `allowance_xy` plus the wall
 margin of 0.001 mm (outwards for
 `outside`, inwards for `inside`), or on the curves for `on`; climb keeps the material that

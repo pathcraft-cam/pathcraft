@@ -112,11 +112,15 @@ fn every_circle_is_drilled_once_from_the_r_plane() {
             .iter()
             .all(|c| c.points.len() == 1 && c.enters_material && c.dwell.is_none())
     );
-    // The outline is not a circle; under `all` that is information, not a warning.
-    assert_eq!(p.diagnostics.len(), 1);
+    // The outline is not a circle; under `all` that is information, not a warning. The 10 mm
+    // hole is larger than the 6 mm tool (D48).
+    let found: Vec<_> = p.diagnostics.iter().map(|d| (d.severity, d.code)).collect();
     assert_eq!(
-        (p.diagnostics[0].severity, p.diagnostics[0].code),
-        (Severity::Info, code::NOT_DRILLED)
+        found,
+        [
+            (Severity::Info, code::NOT_DRILLED),
+            (Severity::Warning, code::HOLE_LARGER_THAN_TOOL)
+        ]
     );
 }
 
@@ -192,6 +196,35 @@ fn a_hole_smaller_than_the_tool_is_a_warning() {
         .filter(|d| d.code == code::HOLE_SMALLER_THAN_TOOL)
         .collect();
     assert_eq!(small.len(), 2);
+}
+
+#[test]
+fn a_hole_larger_than_the_tool_is_a_warning_with_its_location() {
+    // D48: the 10 mm circle at (50, 20), drilled with the 6 mm tool, comes out at 6 mm.
+    let p = plan(&drill(DrillKind::Simple), &ctx()).unwrap();
+    let large: Vec<_> = p
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == code::HOLE_LARGER_THAN_TOOL)
+        .collect();
+    assert_eq!(large.len(), 1, "{:?}", p.diagnostics);
+    assert_eq!(large[0].severity, Severity::Warning);
+    assert!(
+        large[0].message.contains("(50.000, 20.000)"),
+        "{}",
+        large[0].message
+    );
+    // A hole within the fit allowance is drilled without a warning.
+    let mut c = ctx();
+    c.tool = tool(9.96);
+    let p = plan(&drill(DrillKind::Simple), &c).unwrap();
+    assert!(
+        p.diagnostics
+            .iter()
+            .all(|d| d.code != code::HOLE_LARGER_THAN_TOOL),
+        "{:?}",
+        p.diagnostics
+    );
 }
 
 #[test]
