@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.1: the desktop shell in §9.1, §13)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (§13: why the open job survives a caught panic)
 
 Status: the design, as built on `main` and as planned; each part says what is built
 (**Built:**) or which milestone adds it. Text marked
@@ -1147,7 +1147,11 @@ with a location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 
   `catch_unwind` (release profile keeps `panic = "unwind"`). An escaped panic becomes
   `CommandError { code: "internal_panic" }`, and the session is not trusted afterwards: the MCP
   server and the desktop app clear it (`pathcraft_mcp::reset_after_panic`; §9, §9.1; the CLI
-  runs one command per process).
+  runs one command per process). The open job and its undo history are kept (owner decision):
+  edit commands swap in a new job only after the whole edit has succeeded, so a panic cannot
+  leave it half-changed, and any G-code made from it still has to pass the oracle (rule 1);
+  dropping it would only lose the user's unsaved work. Everything else (loaded parts,
+  programs, caches) is cleared and loads again from its files.
   The `Host` writes output files atomically (temporary file, then rename) as a command's last
   step, so a panic can never leave partial G-code behind. wasm builds abort on
   panic, so the guard is a safety net only; the lints and input rules are the real defence.
