@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.5 done; D47 and D48 applied; M1 no longer blocked by a question)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.5 done; D47 tab ignore regions built, part 15 coverage; D48 applied)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -156,7 +156,8 @@ Exit criteria:
   Holding tabs are intended leftover: each tab is a declared ignore region, not a miss (owner
   decision; the oracle accepts such regions). The reference rebuilds the
   tab regions from the job (D47, architecture §3); a drilled hole larger than its tool is a
-  warning, and the corpus drills each hole with a tool that matches it (D48).
+  warning, and the corpus drills each hole with a tool that matches it (D48). With both,
+  15-plate-two-tools rises from 99.254 % to 100 %.
 - [ ] Analytic pocket volumes (rectangle, circle, 2 islands) within the bound; hole-centre error ≤ 0.25 cell on the 5-diameter hole grid.
 - [ ] "Slot narrower than tool" yields an `unreachable` warning and no toolpath into it.
 - [ ] Ordering: total rapid length on the hole-grid part ≤ 1.10 × the best known tour (computed offline by brute force or Concorde, stored in expect.json).

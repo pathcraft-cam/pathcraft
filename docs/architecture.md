@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (§9.1: the bottom panel, the status bar and export built, M2.5; D47, D48 in §3)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (§9.1: the bottom panel, the status bar and export built, M2.5; D47: tab ignore regions built; D48, §3)
 
 Status: the design, as built on `main` and as planned; each part says what is built
 (**Built:**) or which milestone adds it. Text marked
@@ -124,7 +124,9 @@ Notes on how this refines the proposed layers:
   `wgpu`, `rfd`, `serialport`, …). See §11. Nothing below L6 depends on egui, eframe, winit or rfd.
 * `crates/` holds L0–L6; `apps/` holds the L7 binaries.
 * The method deny-list is the crate's `deny_calls = [...]` metadata; the grep flags `.name(` and
-  `::name(` outside line comments.
+  `::name(` outside line comments. `allow_calls = { "src/file.rs" = ["name"] }` lifts a listed
+  method for that one file (the reference's tab module, D47); an entry for a missing file or an
+  unlisted method is an error.
 * Every crate's licence field is `MIT OR Apache-2.0`, and each crate root carries the lint header
   of §13.
 
@@ -286,8 +288,7 @@ single point, the sectors around it that material joins just below or above a he
 copy of the vertex at that height, one copy per such sheet. Profile `on` removes a band built
 from overlapping circumscribed pieces (a rectangle per segment, a circular sector outside every
 turn, half discs at open ends), each a removal of its own. Allowances leave material the
-derived part calls removed: leftover warnings, never missed gouges. **Tabs (D47; decided, being
-built: until it lands, tabs count as leftover):** the reference rebuilds each profile tab from the job's tab parameters and the placement rule below,
+derived part calls removed: leftover warnings, never missed gouges. **Tabs (D47; built):** the reference (`reference::tabs`) rebuilds each profile tab from the job's tab parameters and the placement rule below,
 and hands the oracle one ignore region per tab: the exact shape the tab leaves (the slot over
 the tab's span, minus the end discs the tool cuts on either side) with the tab's top, no
 margin. The oracle excuses leftover inside it up to that top and nothing beside or above it

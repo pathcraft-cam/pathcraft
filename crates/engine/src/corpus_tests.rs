@@ -1342,6 +1342,102 @@ fn posted_programs_read_back_as_their_ir() {
 /// drawing it reads them as `strategy::planar` does: for the operations' own selections and for
 /// every curve, every region and the whole drawing, the same regions (boundaries, holes, order,
 /// orientation), the same curves and the same circles. A disagreement is a bug in one of them.
+/// D47: the reference rebuilds each profile tab from the job and the placement rule
+/// (architecture §3); the strategy skips the same spans. Below the tab top every stretch between
+/// tabs is a chain of its own, so each tab runs from one stretch's last point to the next one's
+/// first point.
+#[test]
+fn the_reference_and_the_strategies_place_every_corpus_tab_alike() {
+    let ctx = ctx();
+    let mut compared = 0;
+    for e in all_entries() {
+        let loaded = load::load_job(
+            &ctx,
+            &load::JobSource {
+                path: Some(job_path(e)),
+                job: None,
+                session: false,
+            },
+        )
+        .unwrap();
+        let mut d = Vec::new();
+        let parts = pipeline::load_parts(&ctx, &loaded, &mut d).unwrap();
+        let bbox = |id: &str| parts.get(id).map(PartGeom::bbox);
+        for (si, s) in loaded.job.setups.iter().enumerate() {
+            let c0 = pathcraft_strategy::Context::from_job(&loaded.job, si, 0, &bbox).unwrap();
+            let origin = c0.wcs_origin;
+            let drawings: BTreeMap<&str, Vec<pathcraft_geom::Polyline>> = parts
+                .iter()
+                .filter_map(|(id, p)| {
+                    Some((
+                        id.as_str(),
+                        pipeline::planar_in_workpiece(p, origin).unwrap()?,
+                    ))
+                })
+                .collect();
+            let view = |id: &str| {
+                let p = parts.get(id)?;
+                Some(pathcraft_reference::PartView {
+                    curves: drawings.get(id).map(Vec::as_slice),
+                    top: p.bbox().max.z - origin.z,
+                })
+            };
+            let tabs = pathcraft_reference::tabs::setup_tabs(&loaded.job, si, &view).unwrap();
+            for (oi, op) in s.operations.iter().enumerate() {
+                let pathcraft_job::OpKind::Profile(p) = &op.kind else {
+                    continue;
+                };
+                let ours: Vec<_> = tabs.iter().filter(|t| t.op == oi).collect();
+                let Some(t) = p.tabs else {
+                    assert!(ours.is_empty(), "{} op {oi}: tabs without tabs", e.name);
+                    continue;
+                };
+                let what = format!("{} op {oi}", e.name);
+                let mut c =
+                    pathcraft_strategy::Context::from_job(&loaded.job, si, oi, &bbox).unwrap();
+                let part = op
+                    .geometry
+                    .part
+                    .clone()
+                    .or_else(|| loaded.job.parts.first().map(|p| p.id.clone()))
+                    .unwrap();
+                c.planar = drawings.get(part.as_str()).cloned();
+                let plan = pathcraft_strategy::plan(&op.kind, &c).unwrap();
+                // The stretches of the lowest level, which lies below every tab top.
+                let bottom = op.heights.bottom.unwrap();
+                let stretches: Vec<_> = plan
+                    .toolpath
+                    .chains
+                    .iter()
+                    .filter(|ch| ch.points.iter().all(|q| (q.z - bottom).abs() < 1e-9))
+                    .collect();
+                assert_eq!(stretches.len(), ours.len(), "{what}: one stretch per tab");
+                let near = |a: pathcraft_geom::Vec2, b: Vec3| {
+                    (a.x - b.x).abs() < 1e-9 && (a.y - b.y).abs() < 1e-9
+                };
+                for tab in &ours {
+                    assert!(tab.radius > 0.0 && (tab.top - (bottom + t.height)).abs() < 1e-12);
+                    let (first, last) = (tab.span[0], *tab.span.last().unwrap());
+                    assert!(
+                        stretches
+                            .iter()
+                            .any(|ch| near(first, *ch.points.last().unwrap())),
+                        "{what}: no stretch ends where the tab starts ({first:?})"
+                    );
+                    assert!(
+                        stretches.iter().any(|ch| near(last, ch.points[0])),
+                        "{what}: no stretch starts where the tab ends ({last:?})"
+                    );
+                    let len: f64 = tab.span.windows(2).map(|w| (w[1] - w[0]).length()).sum();
+                    assert!((len - t.width).abs() < 1e-9, "{what}: span {len} mm");
+                    compared += 1;
+                }
+            }
+        }
+    }
+    assert!(compared >= 2, "the corpus has tabs (15-plate-two-tools)");
+}
+
 #[test]
 fn the_reference_and_the_strategies_read_every_corpus_selection_alike() {
     use pathcraft_job::Selection;
