@@ -106,3 +106,18 @@ pub fn shell() -> Shell {
 pub fn shell_with(host: MemHost) -> Shell {
     Shell::new(Box::new(EngineDispatch::with_library(host)))
 }
+
+/// The shell with a control inbox (`crate::control`), laid out like [`harness`]; each frame
+/// serves the inbox first, as the desktop app does.
+pub fn controlled<'a>(c: crate::control::Controlled) -> Harness<'a, crate::control::Controlled> {
+    let mut h = Harness::builder()
+        .with_size(SIZE)
+        .with_theme(egui::Theme::Dark)
+        .build_ui_state(
+            |ui: &mut egui::Ui, c: &mut crate::control::Controlled| c.ui(ui),
+            c,
+        );
+    crate::apply_style(&h.ctx);
+    h.step();
+    h
+}

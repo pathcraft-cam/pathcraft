@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (§9: `machine.list`; §9.1: the layout, editors and manual Calculate built, M2.3)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (§9: `machine.list`; §9.1: the layout, editors and manual Calculate built, M2.3; the control channel, M2.7)
 
 Status: the design, as built on `main` and as planned; each part says what is built
 (**Built:**) or which milestone adds it. Text marked
@@ -1092,7 +1092,23 @@ the app's dev-dependency enable it) runs the shell in `egui_kittest` without a r
 window, display or GPU, so it runs in `cargo test` on every CI platform. Tests find widgets by
 their accessibility label, click them, run frames and read their rectangles. Text is laid out with
 egui's bundled fonts; labels, layout and state are all there. Pixel snapshots need
-egui_kittest's `wgpu` feature and a GPU or software adapter, and are not part of it.
+egui_kittest's `wgpu` feature and a GPU or software adapter, and are not part of `cargo test`;
+the example `cargo run -p pathcraft --example snapshot --features snapshot -- shell.png` renders the shell offscreen
+that way (it ends with an error when there is no adapter).
+
+**Built: the control channel (M2.7).** `pathcraft --control <port>` lets an agent drive and look
+at the running app over a local socket: `command.run` (a registry command through the same
+guarded `Dispatch` as a UI action, logged in the Commands tab like one), `ui.state` (tabs,
+setups, notices, the command log, the open job) and `ui.screenshot` (a PNG of the next frame,
+from eframe's viewport screenshot). The protocol is in [control-protocol.md](control-protocol.md):
+line-delimited JSON on `std::net::TcpListener`, bound to 127.0.0.1 only and off unless the flag
+is given; every connection starts with `hello` and a token the app prints on stdout (or takes
+from `$PATHCRAFT_CONTROL_TOKEN`), because any local program or web page can reach a loopback
+port. Lines are at most 16 MiB, connections at most 4, and malformed requests get errors. The
+socket threads hand requests to the UI thread through a bounded channel
+(`pathcraft_ui_egui::control`) and wake it with `request_repaint`; the UI thread runs them at
+the start of a frame, before its widgets, in arrival order, so they never interleave with a UI
+action. When the window closes, the app closes the connections and joins every thread.
 
 Four rules make verification visible:
 
@@ -1227,6 +1243,8 @@ with a location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 
   update check. `deny.toml` bans HTTP and network client crates (`reqwest`, `hyper`, `ureq`, …) in
   every PathCraft crate, and tokio, if a front end ever uses it, runs without its `net`
   feature, so a slip fails CI. An update check would be a separate, opt-in owner decision.
+  The one listener is the desktop app's control channel (§9.1, [control-protocol.md](control-protocol.md)):
+  off unless `--control` is given, bound to 127.0.0.1 only, token first, `std::net` only.
 * **Crash reports** are written locally only: error, stack trace, PathCraft version and platform.
   They contain no part data or file contents, and paths are reduced to file names. The user
   decides whether to attach one to an issue. The CLI (and with it the MCP server) and the

@@ -20,6 +20,7 @@
 // The engine's CommandError carries every diagnostic; errors are the cold path.
 #![allow(clippy::result_large_err)]
 
+pub mod control;
 mod editors;
 pub mod fonts;
 mod form;

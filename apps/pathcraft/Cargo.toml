@@ -23,5 +23,20 @@ serde_json.workspace = true
 # to draw Wayland window decorations without a font renderer; eframe pulls winit itself.
 winit = { version = "0.30.13", default-features = false, features = ["wayland-dlopen", "wayland-csd-adwaita-notitle"] }
 
+# Only for the offscreen snapshot example (feature `snapshot`): egui_kittest's wgpu renderer,
+# and pollster to wait for the adapter; both are in the graph through eframe already. A feature
+# of its own, because egui_kittest with `wgpu` also captures screenshots in every harness test
+# (and panics there without an adapter), which `cargo test` must not depend on.
+egui_kittest = { version = "0.36.2", features = ["wgpu"], optional = true }
+pollster = { version = "1.0.1", optional = true }
+
+[features]
+# `cargo run -p pathcraft --example snapshot --features snapshot -- shell.png`
+snapshot = ["dep:egui_kittest", "dep:pollster", "pathcraft-ui-egui/harness"]
+
+[[example]]
+name = "snapshot"
+required-features = ["snapshot"]
+
 [dev-dependencies]
 pathcraft-ui-egui = { path = "../../crates/ui-egui", features = ["harness"] }
