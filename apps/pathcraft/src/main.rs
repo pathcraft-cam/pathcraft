@@ -2,8 +2,8 @@
 //! (architecture §9.1).
 //!
 //! The app supplies what the shell must not own: the desktop `Host` (files by absolute path,
-//! atomic writes), the machine library, the fonts, and the last-resort panic guard around every
-//! command (§13): an escaped panic becomes `internal_panic` with a local crash report, the
+//! atomic writes), the machine library, the fonts, the window icon (drawn in code), and the
+//! last-resort panic guard around every command (§13): an escaped panic becomes `internal_panic` with a local crash report, the
 //! session is cleared, and nothing is written.
 #![forbid(unsafe_code)]
 #![deny(
@@ -19,6 +19,7 @@
 
 mod fonts;
 mod host;
+mod icon;
 
 use pathcraft_engine::CommandError;
 use pathcraft_engine::Ctx;
@@ -114,6 +115,7 @@ fn main() -> ExitCode {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("PathCraft")
             .with_app_id("pathcraft")
+            .with_icon(icon::icon())
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([800.0, 500.0]),
         renderer: eframe::Renderer::Wgpu,

@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-28 · **Change:** minor (D41: M2 may start; D42: UI layout in M2.3/M2.5; D44: removable rotary in M6)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-28 · **Change:** minor (M2.1 done; open items from the app shell)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -162,7 +162,7 @@ offscreen snapshot example let agents drive and look at the app, documented in
 
 | ID | Work package | h | Done |
 |---|---|---|---|
-| M2.1 | App shell: `apps/pathcraft` window (eframe on wgpu) over `crates/ui-egui`, the desktop `Host`, the panic guard, a headless test harness (egui_kittest or equivalent); egui, eframe and wgpu audited and recorded in `ATTRIBUTION.md`. The other M2 packages build on it | 14 | |
+| M2.1 | App shell: `apps/pathcraft` window (eframe on wgpu) over `crates/ui-egui`, the desktop `Host`, the panic guard, a headless test harness (egui_kittest or equivalent); egui, eframe and wgpu audited and recorded in `ATTRIBUTION.md`. The other M2 packages build on it | 14 | ✓ #26 (ELAPSED h) |
 | M2.2 | engine: job editing as commands in the session, undo and redo; the property test (random edit sequences, then undo all, returns the job byte for byte) | 14 | |
 | M2.3 | The layout of architecture §9.1 (D42): ribbon tabs and the always-visible strip (setup selector, Calculate all, job status); left panel Setup tab (machine and axes, workholding, stock, coordinate origin, clearance) and Geometry & operations tab; operation editors for facing, profile, pocket and drill; tool library editor; manual Calculate with out-of-date marking; every action a registry command, shown as that command (after M2.1; edits through M2.2) | 22 | |
 | M2.4 | 3D view: part, stock and toolpath preview coloured by move class; 1 M segments at ≥ 30 fps on the CI reference GPU (software renderer ≥ 10 fps) (after M2.1) | 20 | |
@@ -293,6 +293,12 @@ Items that belong to no work package yet. Remove an item when a package takes it
   acceptance; a real GRBL machine for the "parts cut" criterion).
 - Release signing (Apple developer account, Windows code-signing certificate) costs money: owner
   decision before M5.
+- Desktop UI: screen-reader support (eframe's `accesskit` feature, which pulls zbus and an async
+  runtime on Linux) is off since M2.1; decide before beta. Pixel snapshot tests (egui_kittest's
+  `wgpu` feature with a software adapter) are not in CI yet; M2.4 or M2.7 can add them.
+- Desktop UI on macOS: the objc2 framework crates winit uses say they are generated from Apple
+  SDK headers, whose Xcode licence may bear on redistribution (ATTRIBUTION.md, "Desktop UI");
+  the owner looks at it before the first macOS release (M5).
 - Desktop UI (D42): whether automatic recalculation is fast enough for large jobs (it is manual
   until then), and how much simulation and verification productive use needs; the owner decides
   once there is experience with M2.

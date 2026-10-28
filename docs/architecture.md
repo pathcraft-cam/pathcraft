@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-28 · **Change:** minor (D42: desktop UI layout; D44: removable rotary)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-28 · **Change:** minor (M2.1: the desktop shell in §9.1, §13)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -964,6 +964,35 @@ wizard.
 and the report always agree. Whether automatic recalculation is fast enough for large jobs, and
 how much simulation and verification productive use needs, are open (roadmap, "Open").
 
+**The shell (built, M2.1).** `apps/pathcraft` opens an eframe window on wgpu and hands each
+frame to `pathcraft_ui_egui::Shell`, which draws the layout above (regions not yet filled carry a
+placeholder naming their package) in egui's dark theme. The shell reaches the engine only
+through a `Dispatch` (`invoke(id, params)`) that the front end supplies, and logs every command
+it runs for the Commands tab as `pathcraft-cli call <id> '<params>'`; on its first frame it runs
+`command.list` through the same path. The app's `Dispatch` is the registry inside
+`pathcraft_mcp::invoke_guarded` (§13), followed by `reset_after_panic`, which clears the session
+after an `internal_panic` as the MCP server does. Its `Host` (`DesktopHost`) reads and writes
+by absolute path only, atomically; a relative path is refused, because a desktop app's working
+directory is wherever its launcher started it. The machine library loads as for the CLI
+(`--machines`, `$PATHCRAFT_MACHINES`, `./machines`; `pathcraft_mcp::host::load_machines`), and
+its problems, like every start-up problem, stay in the Verify tab as warnings. egui's bundled
+fonts are off (OFL and Ubuntu Font Licence, outside the allow-list; whether to keep them off
+is **(proposed, open: D45)**): the app reads fonts from
+`PATHCRAFT_FONTS_DIR` (every `.ttf`/`.otf`/`.ttc`, names with "mono" for monospace, at most 32)
+or one sans-serif and one monospace system font, and `pathcraft_ui_egui::fonts` parses each
+with skrifa before egui sees it, because egui panics on a font it cannot parse; without a usable
+font the UI shows no text and says why on stderr. The window icon is drawn in code. A panic in
+the window system itself (a missing system library such as libxkbcommon-x11) ends the app with
+an error message, not a crash. Screen-reader support (eframe's `accesskit` feature) is off for
+now (roadmap, "Open").
+
+**Headless tests.** `pathcraft_ui_egui::harness` (feature `harness`; the crate's own tests and
+the app's dev-dependency enable it) runs the shell in `egui_kittest` without a renderer: no
+window, display or GPU, so it runs in `cargo test` on every CI platform. Tests find widgets by
+their accessibility label, click them, run frames and read their rectangles. It loads no fonts,
+so no glyphs are drawn; labels, layout and state are all there. Pixel snapshots need
+egui_kittest's `wgpu` feature and a GPU or software adapter, and are not part of it.
+
 Four rules make verification visible:
 
 * **No export without a passing verification.** The export action shows the verify status and is
@@ -1064,7 +1093,8 @@ with a location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 
 * **Last-resort guard.** The native front ends (`apps/*`) wrap `Registry::invoke` in
   `catch_unwind` (release profile keeps `panic = "unwind"`). An escaped panic becomes
   `CommandError { code: "internal_panic" }`, and the session is not trusted afterwards: the MCP
-  server clears it (§9; the CLI runs one command per process).
+  server and the desktop app clear it (`pathcraft_mcp::reset_after_panic`; §9, §9.1; the CLI
+  runs one command per process).
   The `Host` writes output files atomically (temporary file, then rename) as a command's last
   step, so a panic can never leave partial G-code behind. wasm builds abort on
   panic, so the guard is a safety net only; the lints and input rules are the real defence.
@@ -1091,8 +1121,8 @@ with a location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 
   feature, so a slip fails CI. An update check would be a separate, opt-in owner decision.
 * **Crash reports** are written locally only: error, stack trace, PathCraft version and platform.
   They contain no part data or file contents, and paths are reduced to file names. The user
-  decides whether to attach one to an issue. The CLI (and with it the MCP server) installs a
-  panic hook that records the panic on its thread; the guard (`pathcraft_mcp::invoke_guarded`)
-  writes one report per caught panic to `$PATHCRAFT_CRASH_DIR`, else `pathcraft-crash` in the
+  decides whether to attach one to an issue. The CLI (and with it the MCP server) and the
+  desktop app install a panic hook that records the panic on its thread; the guard
+  (`pathcraft_mcp::invoke_guarded`) writes one report per caught panic to `$PATHCRAFT_CRASH_DIR`, else `pathcraft-crash` in the
   temporary directory, as `crash-<pid>-<n>.txt`, and the `internal_panic` message names it.
   Command params never reach the report.
