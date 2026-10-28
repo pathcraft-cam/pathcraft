@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.3, M2.4 and M2.7 done; their follow-ups in "Open")
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (D47 applied; M2 frame-rate criterion and control-port token decided)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -115,7 +115,7 @@ Exit criteria (met 2026-10-27: the full CI run on `main` is green on every platf
 
 ## M1 — 2.5D core (≈ 168 h)
 
-Blocked by: D47, D48 (the coverage exit criterion only)
+Blocked by: D48 (the coverage exit criterion only)
 
 Scope: profile (inside/outside, climb/conventional, tabs), offset pocketing with islands, zigzag
 clearing, drilling (G81/G82/G83 + expansion where unsupported), ramp/helix/plunge entry, lead-in
@@ -154,8 +154,9 @@ Exit criteria:
 - [ ] Corpus (15 parts) × applicable ops: 0 gouge, rapid, limit or envelope errors.
 - [ ] Pocket and profile coverage ≥ 99.5 % against the achievable surface. Every remaining region > 0.1 mm² is reported as an `unreachable` warning with location.
   Holding tabs are intended leftover: each tab is a declared ignore region, not a miss (owner
-  decision; the oracle accepts such regions). Where the regions come from is
-  **(proposed, open: D47)**; drilled holes larger than the tool are **(proposed, open: D48)**.
+  decision; the oracle accepts such regions). The reference rebuilds the
+  tab regions from the job (D47, architecture §3); drilled holes larger than the tool are
+  **(proposed, open: D48)**.
 - [ ] Analytic pocket volumes (rectangle, circle, 2 islands) within the bound; hole-centre error ≤ 0.25 cell on the 5-diameter hole grid.
 - [ ] "Slot narrower than tool" yields an `unreachable` warning and no toolpath into it.
 - [ ] Ordering: total rapid length on the hole-grid part ≤ 1.10 × the best known tour (computed offline by brute force or Concorde, stored in expect.json).
@@ -178,7 +179,7 @@ offscreen snapshot example let agents drive and look at the app, documented in
 | M2.1 | App shell: `apps/pathcraft` window (eframe on wgpu) over `crates/ui-egui`, the desktop `Host`, the panic guard, a headless test harness (egui_kittest or equivalent); egui, eframe and wgpu audited and recorded in `ATTRIBUTION.md`. The other M2 packages build on it | 14 | ✓ #26 (1.0 h) |
 | M2.2 | engine: job editing as commands in the session, undo and redo; the property test (random edit sequences, then undo all, returns the job byte for byte) | 14 | ✓ #25 (0.6 h) |
 | M2.3 | The layout of architecture §9.1 (D42): ribbon tabs and the always-visible strip (setup selector, Calculate all, job status); left panel Setup tab (machine and axes, workholding, stock, coordinate origin, clearance) and Geometry & operations tab; operation editors for facing, profile, pocket and drill; tool library editor; manual Calculate with out-of-date marking; every action a registry command, shown as that command (after M2.1; edits through M2.2) | 22 | ✓ #39 (0.8 h) |
-| M2.4 | 3D view: part, stock and toolpath preview coloured by move class; 1 M segments at ≥ 30 fps on the CI reference GPU (software renderer ≥ 10 fps) (after M2.1) | 20 | ✓ #41 (1.0 h) |
+| M2.4 | 3D view: part, stock and toolpath preview coloured by move class; 1 M segments at ≥ 30 fps on the reference GPU (software renderer ≥ 10 fps at fit-to-part) (after M2.1) | 20 | ✓ #41 (1.0 h) |
 | M2.5 | Bottom panel and status bar (architecture §9.1): Verify tab (the report with click-to-locate, warnings visible until the job changes, acknowledged, never hidden), G-code tab (in step with playback), Commands tab (every action as its command, copyable); export disabled while a `block` finding stands or an operation is out of date; units, bounding box, machine, dialect and axes always shown (after M2.1) | 14 | |
 | M2.6 | Simulation playback from the oracle's stock model, not from the preview (after M2.4) | 14 | |
 | M2.7 | Control channel `--control <port>` (run a command, read UI state, `ui.screenshot`), an offscreen snapshot example, `docs/control-protocol.md` (after M2.1) | 14 | ✓ #40 (0.7 h) |
@@ -188,7 +189,10 @@ Exit criteria:
 - [ ] A scripted UI test (egui_kittest or headless harness) builds the M1 pocket job from scratch. Its G-code is byte-identical to the CLI result.
 - [ ] Test: every UI action maps to a registry id; no command is UI-only.
 - [ ] UI tests for the verification rules (architecture §9.1): export is disabled while verification fails; a warning stays visible until the job changes; units, bounding box, machine and dialect are shown.
-- [ ] 1 M-segment toolpath preview at ≥ 30 fps on the CI reference GPU (software renderer: ≥ 10 fps).
+- [ ] 1 M-segment toolpath preview at ≥ 30 fps on the reference GPU (software renderer: ≥ 10 fps at
+  fit-to-part). The reference GPU is the owner's development machine, measured by hand with
+  `view3d_bench` (CI has no GPU); the software figure is measured at fit-to-part, where the levels
+  of detail apply by design (owner decision).
 - [ ] Undo/redo round-trips for all M1 ops (property test: random edit sequences, then undo all, returns the original job byte-for-byte).
 
 ## M3 — 3D finishing and roughing (≈ 166 h)
@@ -332,16 +336,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
   `examples/view3d_bench.rs` in `crates/ui-egui` draws the 3D view through egui_wgpu, reads
   the frame back and fails when the toolpath colours are missing; it needs a wgpu adapter
   (Mesa's lavapipe serves), so it is run by hand, not by `cargo xtask ci`.
-- M2 exit criterion "1 M segments at ≥ 30 fps on the CI reference GPU (software renderer
-  ≥ 10 fps)": no reference GPU is named and the CI runners have none, so the GPU half is not
-  measured. On lavapipe (4 CPU cores, 1 M segments, `view3d_bench`) the view draws at 31–33 fps
-  (1280 × 800) and 17–20 fps (1920 × 1080) at fit-to-part, where the levels of detail stand in,
-  but 5–9 fps at full detail (zoomed in far enough that no level is under half a pixel). The
-  owner names the reference GPU and the machine for the software figure, and decides whether
-  the criterion means fit-to-part or every zoom.
-- Control channel (M2.7): it requires a token on 127.0.0.1 (docs/control-protocol.md); the owner
-  may confirm that choice or ask for another (a Unix socket or named pipe with file
-  permissions, no token). It has no method to switch tabs or click widgets yet; agents drive the
+- M2 frame-rate criterion: the GPU half is measured by the owner on the development machine
+  (`cargo run --release -p pathcraft-ui-egui --features wgpu --example view3d_bench`). On
+  lavapipe (4 CPU cores, 1 M segments) the view draws at 31–33 fps (1280 × 800) and 17–20 fps
+  (1920 × 1080) at fit-to-part, and 5–9 fps at full detail.
+- Control channel (M2.7): it has no method to switch tabs or click widgets yet; agents drive the
   app through registry commands.
 - Desktop UI on macOS: the objc2 framework crates winit uses say they are generated from Apple
   SDK headers, whose Xcode licence may bear on redistribution (ATTRIBUTION.md, "Desktop UI");
