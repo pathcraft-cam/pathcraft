@@ -1,0 +1,410 @@
+//! The 3D view (architecture §9.1, M2.4): part, stock and the toolpath coloured by move class,
+//! with an orbit, pan and zoom camera, fit-to-part and the standard views.
+//!
+//! Its data comes from the `view.scene` registry command only (the shell runs it, so it is in
+//! the Commands tab like every action); nothing here generates or changes a toolpath. The work
+//! is split so that everything but the drawing is tested without a GPU: [`scene`] decodes and
+//! checks the command's result, [`buffers`] builds the vertex data and colours, [`camera`] holds
+//! the camera math, and `gpu` (feature `wgpu`) draws through an egui_wgpu paint callback.
+
+pub mod buffers;
+pub mod camera;
+#[cfg(feature = "wgpu")]
+pub mod gpu;
+pub mod scene;
+
+use buffers::SceneBuffers;
+use camera::Camera;
+use camera::StandardView;
+use egui::Ui;
+use pathcraft_engine::CommandError;
+use pathcraft_engine::code;
+use pathcraft_engine::preview::MoveClass;
+use scene::ClassTotal;
+use scene::Frame;
+use scene::Scene;
+use serde_json::Value;
+use std::sync::Arc;
+
+/// What the user asked the view for that needs a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewAction {
+    /// Run `view.scene` again.
+    Reload,
+}
+
+/// The label of a move class in the legend.
+pub fn class_label(c: MoveClass) -> &'static str {
+    match c {
+        MoveClass::Rapid => "Rapid",
+        MoveClass::Cut => "Cut",
+        MoveClass::Plunge => "Plunge",
+        MoveClass::Ramp => "Ramp",
+        MoveClass::LeadIn => "Lead-in",
+        MoveClass::LeadOut => "Lead-out",
+        MoveClass::Link => "Link",
+        MoveClass::Drill => "Drill",
+        MoveClass::Reorient => "Reorient",
+    }
+}
+
+/// What the view keeps of a loaded scene: the GPU-ready buffers and a summary (the decoded
+/// scene itself is dropped once the buffers are built).
+#[derive(Debug, Clone)]
+pub struct Loaded {
+    pub setup: String,
+    pub frame: Frame,
+    pub solids: usize,
+    pub drawings: usize,
+    pub has_stock: bool,
+    pub segments: usize,
+    pub totals: Vec<ClassTotal>,
+    pub buffers: Arc<SceneBuffers>,
+    pub generation: u64,
+}
+
+/// What the view shows.
+#[derive(Debug, Clone)]
+pub enum ViewState {
+    /// No job is open: the canvas is hidden.
+    NoJob,
+    /// `view.scene` failed, or its result did not decode; the message says why.
+    Failed(String),
+    Ready(Box<Loaded>),
+}
+
+pub struct View3d {
+    state: ViewState,
+    camera: Camera,
+    hidden: Vec<MoveClass>,
+    show_part: bool,
+    show_stock: bool,
+    /// The diagnostics of the last `view.scene` (no toolpath yet, job frame, …).
+    notes: Vec<String>,
+    generation: u64,
+    /// The view's aspect ratio last frame, for fitting outside a frame.
+    aspect: f64,
+    /// The app installed the GPU renderer.
+    gpu: bool,
+    #[cfg(feature = "wgpu")]
+    status: Arc<std::sync::Mutex<gpu::GpuStatus>>,
+}
+
+impl Default for View3d {
+    fn default() -> Self {
+        View3d::new()
+    }
+}
+
+impl View3d {
+    pub fn new() -> Self {
+        View3d {
+            state: ViewState::NoJob,
+            camera: Camera::default(),
+            hidden: Vec::new(),
+            show_part: true,
+            show_stock: true,
+            notes: Vec::new(),
+            generation: 0,
+            aspect: 1.5,
+            gpu: false,
+            #[cfg(feature = "wgpu")]
+            status: Arc::default(),
+        }
+    }
+
+    /// The front end installed the GPU renderer (`gpu::install`); without it the view says that
+    /// it cannot draw.
+    pub fn set_gpu(&mut self, installed: bool) {
+        self.gpu = installed;
+    }
+
+    pub fn state(&self) -> &ViewState {
+        &self.state
+    }
+
+    pub fn camera(&self) -> &Camera {
+        &self.camera
+    }
+
+    pub fn camera_mut(&mut self) -> &mut Camera {
+        &mut self.camera
+    }
+
+    pub fn notes(&self) -> &[String] {
+        &self.notes
+    }
+
+    pub fn is_hidden(&self, c: MoveClass) -> bool {
+        self.hidden.contains(&c)
+    }
+
+    pub fn set_hidden(&mut self, c: MoveClass, hidden: bool) {
+        self.hidden.retain(|&h| h != c);
+        if hidden {
+            self.hidden.push(c);
+        }
+    }
+
+    /// Takes the result of `view.scene`. `no_open_job` hides the canvas; any other error, and
+    /// a result that does not decode, is shown in the view.
+    pub fn load(&mut self, result: Result<Value, CommandError>) {
+        self.notes.clear();
+        let v = match result {
+            Ok(v) => v,
+            Err(e) if e.code == code::NO_OPEN_JOB => {
+                self.state = ViewState::NoJob;
+                return;
+            }
+            Err(e) => {
+                self.state = ViewState::Failed(format!("{}: {}", e.code, e.message));
+                return;
+            }
+        };
+        if let Some(ds) = v.get("diagnostics").and_then(Value::as_array) {
+            for d in ds {
+                let (Some(sev), Some(msg)) = (
+                    d.get("severity").and_then(Value::as_str),
+                    d.get("message").and_then(Value::as_str),
+                ) else {
+                    continue;
+                };
+                // The part size is in the status bar; the rest is about the view.
+                if d.get("code").and_then(Value::as_str) != Some(code::BOUNDING_BOX) {
+                    self.notes.push(format!("{sev}: {msg}"));
+                }
+            }
+        }
+        let built = v
+            .get("value")
+            .ok_or_else(|| "the result has no value".to_owned())
+            .and_then(Scene::from_value)
+            .and_then(|s| buffers::build(&s).map(|b| (s, b)));
+        let (scene, buffers) = match built {
+            Ok(x) => x,
+            Err(e) => {
+                self.state = ViewState::Failed(format!("the scene does not load: {e}"));
+                return;
+            }
+        };
+        let refit = match &self.state {
+            ViewState::Ready(old) => old.setup != scene.setup || old.frame != scene.frame,
+            _ => true,
+        };
+        if refit {
+            self.camera.fit(&buffers.bounds, self.aspect);
+        }
+        self.camera.cover(&buffers.bounds);
+        self.generation = self.generation.wrapping_add(1);
+        self.state = ViewState::Ready(Box::new(Loaded {
+            setup: scene.setup.clone(),
+            frame: scene.frame,
+            solids: scene.solids.len(),
+            drawings: scene.drawings.len(),
+            has_stock: scene.stock.is_some(),
+            segments: scene.toolpath.as_ref().map_or(0, |t| t.segments()),
+            totals: scene
+                .toolpath
+                .as_ref()
+                .map(|t| t.totals.clone())
+                .unwrap_or_default(),
+            buffers: Arc::new(buffers),
+            generation: self.generation,
+        }));
+    }
+
+    /// Fits the camera to the scene.
+    pub fn fit(&mut self) {
+        if let ViewState::Ready(l) = &self.state {
+            self.camera.fit(&l.buffers.bounds, self.aspect);
+        }
+    }
+
+    /// The bit mask of drawn line classes.
+    pub fn visible_mask(&self) -> u32 {
+        buffers::visible_mask(&self.hidden, self.show_stock, true)
+    }
+
+    /// Draws the view into `ui`; returns what needs a command.
+    pub fn ui(&mut self, ui: &mut Ui) -> Option<ViewAction> {
+        let mut action = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.heading("3D view");
+            ui.separator();
+            let ready = matches!(self.state, ViewState::Ready(_));
+            if ui
+                .add_enabled(ready, egui::Button::new("Fit"))
+                .on_hover_text("Fit the part, stock and toolpath into the view (double-click)")
+                .clicked()
+            {
+                self.fit();
+            }
+            for v in StandardView::ALL {
+                if ui
+                    .add_enabled(ready, egui::Button::new(v.label()))
+                    .clicked()
+                {
+                    self.camera.set_view(v);
+                    self.fit();
+                }
+            }
+            ui.separator();
+            ui.add_enabled(ready, egui::Checkbox::new(&mut self.show_part, "Part"));
+            ui.add_enabled(ready, egui::Checkbox::new(&mut self.show_stock, "Stock"));
+            ui.separator();
+            if ui
+                .button("Reload view")
+                .on_hover_text("Run view.scene for the open job")
+                .clicked()
+            {
+                action = Some(ViewAction::Reload);
+            }
+        });
+        let loaded = match &self.state {
+            ViewState::NoJob => {
+                ui.weak("No job open");
+                return action;
+            }
+            ViewState::Failed(e) => {
+                ui.colored_label(ui.visuals().error_fg_color, e.clone());
+                return action;
+            }
+            ViewState::Ready(l) => l.clone(),
+        };
+        self.legend_ui(ui, &loaded);
+        for n in &self.notes {
+            ui.weak(n);
+        }
+        self.canvas_ui(ui, &loaded);
+        action
+    }
+
+    fn legend_ui(&mut self, ui: &mut Ui, l: &Loaded) {
+        ui.horizontal_wrapped(|ui| {
+            if l.segments == 0 {
+                ui.weak("No toolpath");
+                return;
+            }
+            ui.label(format!("{} segments", l.segments));
+            for t in l.totals.iter().filter(|t| t.segments > 0) {
+                let [r, g, b, _] = buffers::class_color(t.class).map(|x| (x * 255.0) as u8);
+                let mut shown = !self.is_hidden(t.class);
+                let text =
+                    egui::RichText::new(format!("{} ({})", class_label(t.class), t.segments))
+                        .color(egui::Color32::from_rgb(r, g, b));
+                if ui
+                    .checkbox(&mut shown, text)
+                    .on_hover_text(format!("{:.1} mm", t.length))
+                    .changed()
+                {
+                    self.set_hidden(t.class, !shown);
+                }
+            }
+        });
+    }
+
+    fn canvas_ui(&mut self, ui: &mut Ui, l: &Loaded) {
+        if !self.gpu {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                "The 3D view needs the GPU renderer",
+            );
+        }
+        let size = ui.available_size().max(egui::vec2(32.0, 32.0));
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
+        let aspect = f64::from(rect.width() / rect.height().max(1.0));
+        if aspect.is_finite() && aspect > 0.0 {
+            self.aspect = aspect;
+        }
+        self.handle_input(ui, &response, rect);
+        if !self.gpu {
+            return;
+        }
+        #[cfg(feature = "wgpu")]
+        {
+            let (_, _, d) = self.camera.basis();
+            let uniforms = gpu::Uniforms {
+                view_proj: self.camera.view_proj(self.aspect, l.buffers.origin),
+                eye: d.map(|x| x as f32),
+                palette: buffers::palette(),
+                part_color: buffers::PART_COLOR,
+                background: buffers::BACKGROUND,
+                visible: self.visible_mask(),
+                show_mesh: self.show_part,
+                lod: l.buffers.pick_lod(
+                    2.0 * self.camera.half_height
+                        / f64::from(rect.height() * ui.ctx().pixels_per_point()).max(1.0),
+                ),
+            };
+            ui.painter().add(egui_wgpu::Callback::new_paint_callback(
+                rect,
+                gpu::ViewCallback {
+                    generation: l.generation,
+                    buffers: Arc::clone(&l.buffers),
+                    uniforms,
+                    size: [rect.width(), rect.height()],
+                    status: Arc::clone(&self.status),
+                },
+            ));
+            let error = self
+                .status
+                .lock()
+                .map(|s| s.error.clone())
+                .unwrap_or_else(|p| p.into_inner().error.clone());
+            if let Some(e) = error {
+                ui.painter().text(
+                    rect.left_top() + egui::vec2(8.0, 8.0),
+                    egui::Align2::LEFT_TOP,
+                    e,
+                    egui::FontId::proportional(14.0),
+                    ui.visuals().error_fg_color,
+                );
+            }
+        }
+        #[cfg(not(feature = "wgpu"))]
+        let _ = l;
+    }
+
+    fn handle_input(&mut self, ui: &Ui, response: &egui::Response, rect: egui::Rect) {
+        let d = response.drag_delta();
+        let (dx, dy) = (f64::from(d.x), f64::from(d.y));
+        let shift = ui.input(|i| i.modifiers.shift);
+        if response.dragged_by(egui::PointerButton::Primary) && !shift {
+            self.camera.orbit(dx, dy);
+        } else if response.dragged_by(egui::PointerButton::Secondary)
+            || response.dragged_by(egui::PointerButton::Middle)
+            || (response.dragged_by(egui::PointerButton::Primary) && shift)
+        {
+            self.camera.pan(dx, dy, f64::from(rect.height()));
+        }
+        if response.double_clicked() {
+            self.fit();
+        }
+        if response.hovered() {
+            let (scroll, pinch) = ui.input(|i| (i.smooth_scroll_delta.y, i.zoom_delta()));
+            let s = f64::from(scroll);
+            let mut factor = if s > 0.0 {
+                1.0 / (1.0 + s * 0.002)
+            } else {
+                1.0 - s * 0.002
+            };
+            if pinch > 0.0 {
+                factor /= f64::from(pinch);
+            }
+            if factor != 1.0 {
+                let at = response.hover_pos().unwrap_or(rect.center());
+                let ndc = [
+                    f64::from((at.x - rect.center().x) / (rect.width() / 2.0).max(1.0)),
+                    f64::from((rect.center().y - at.y) / (rect.height() / 2.0).max(1.0)),
+                ];
+                self.camera.zoom_at(factor, ndc, self.aspect);
+            }
+        }
+        if let ViewState::Ready(l) = &self.state {
+            self.camera.cover(&l.buffers.bounds);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

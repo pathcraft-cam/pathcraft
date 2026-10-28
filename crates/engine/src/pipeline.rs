@@ -119,6 +119,11 @@ pub(crate) fn setup_context(
     Context::from_job(&loaded.job, setup, 0, &bbox).map_err(|e| strategy_error(loaded, e))
 }
 
+/// The program starts on the clearance surface above the WCS origin (architecture §4).
+pub(crate) fn start_pose(first: &Context) -> Pose {
+    Pose::new(Vec3::new(0.0, 0.0, first.safe_z), UnitVec3::Z)
+}
+
 pub(crate) fn generate(
     ctx: &Ctx,
     loaded: &Loaded,
@@ -138,8 +143,7 @@ pub(crate) fn generate(
         .resolve_machine(&ctx.machines)
         .map_or(0.0, |m| m.spindle.spinup_s);
 
-    // The program starts on the clearance surface above the WCS origin (architecture §4).
-    let start = Pose::new(Vec3::new(0.0, 0.0, first.safe_z), UnitVec3::Z);
+    let start = start_pose(&first);
     let mut at = start;
     let mut blocks = Vec::new();
     let mut summaries = Vec::new();

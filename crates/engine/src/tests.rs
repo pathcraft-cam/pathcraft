@@ -169,7 +169,8 @@ fn command_list_and_describe() {
             "op.update",
             "part.import",
             "sim.render_png",
-            "toolpath.generate"
+            "toolpath.generate",
+            "view.scene"
         ]
     );
     let d = r
@@ -1106,4 +1107,149 @@ fn sim_render_png_refuses_bad_params() {
         )
         .unwrap_err();
     assert_eq!(e.code, "io");
+}
+
+fn f32s(b64: &Value) -> Vec<f32> {
+    base64::decode(b64.as_str().unwrap())
+        .unwrap()
+        .chunks(4)
+        .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+        .collect()
+}
+
+/// M2.4: the 3D view's data, before and after a toolpath exists, for a file and the session.
+#[test]
+fn view_scene_sends_part_stock_and_the_last_toolpath() {
+    let (files, _) = block_files();
+    let r = Registry::new();
+    let mut ctx = ctx_with(&files);
+    let params = json!({ "path": "corpus/block/job.json" });
+    let v = r.invoke(&mut ctx, "view.scene", params.clone()).unwrap();
+    let s = &v["value"];
+    assert_eq!(s["setup"], json!("top"));
+    assert_eq!(s["frame"], json!("workpiece"));
+    // The WCS is the stock's top min corner: stock and part move by minus it.
+    assert_eq!(s["wcs_origin"], json!([0.0, 0.0, 21.0]));
+    assert_eq!(
+        s["stock"],
+        json!({ "min": [0.0, 0.0, -21.0], "max": [100.0, 60.0, 0.0] })
+    );
+    let part = &s["parts"][0];
+    assert_eq!(part["kind"], json!("solid"));
+    assert_eq!(part["triangles"], json!(12));
+    let verts = f32s(&part["vertices_f32"]);
+    assert_eq!(verts.len(), 8 * 3);
+    assert!(verts.chunks(3).all(|p| p[2] == -21.0 || p[2] == -1.0));
+    let tris = base64::decode(part["triangles_u32"].as_str().unwrap()).unwrap();
+    assert_eq!(tris.len(), 12 * 3 * 4);
+    assert!(s.get("toolpath").is_none());
+    assert!(
+        v["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["code"] == "no_toolpath")
+    );
+
+    r.invoke(&mut ctx, "toolpath.generate", params.clone())
+        .unwrap();
+    let v = r.invoke(&mut ctx, "view.scene", params).unwrap();
+    let t = &v["value"]["toolpath"];
+    let n = t["segments"].as_u64().unwrap() as usize;
+    assert!(n > 30, "{t}");
+    let pts = f32s(&t["points_f32"]);
+    assert_eq!(pts.len(), (n + 1) * 6);
+    // Starts at the start pose (safe_z 5 above the WCS origin), axis +Z everywhere.
+    assert_eq!(&pts[..6], &[0.0, 0.0, 5.0, 0.0, 0.0, 1.0]);
+    assert!(pts.chunks(6).all(|p| p[3..] == [0.0, 0.0, 1.0]));
+    let classes = base64::decode(t["classes_u8"].as_str().unwrap()).unwrap();
+    assert_eq!(classes.len(), n);
+    let totals = t["classes"].as_array().unwrap();
+    assert_eq!(totals.len(), preview::MoveClass::ALL.len());
+    let sum: u64 = totals.iter().map(|c| c["segments"].as_u64().unwrap()).sum();
+    assert_eq!(sum as usize, n);
+    assert_eq!(totals[0]["class"], json!("rapid"));
+    assert!(totals[1]["segments"].as_u64().unwrap() > 0, "cut");
+    // The facing's feed length as `toolpath.generate` reports it, as chords.
+    let cut_len: f64 = totals
+        .iter()
+        .skip(1)
+        .map(|c| c["length"].as_f64().unwrap())
+        .sum();
+    assert!(
+        (cut_len - (16.0 * 108.0 + 15.0 * 3.6 + 2.0)).abs() < 1e-6,
+        "{cut_len}"
+    );
+    assert_eq!(t["blocks"][0]["op"], json!("op-1"));
+    assert_eq!(t["blocks"][0]["count"].as_u64().unwrap() as usize, n);
+
+    // The same file open in the session: programs are kept by the job's file, so it is the
+    // same program.
+    r.invoke(
+        &mut ctx,
+        "job.open",
+        json!({ "path": "corpus/block/job.json" }),
+    )
+    .unwrap();
+    let v = r
+        .invoke(&mut ctx, "view.scene", json!({ "session": true }))
+        .unwrap();
+    assert_eq!(v["value"]["toolpath"]["segments"].as_u64(), Some(n as u64));
+    // An inline job has none.
+    let (_, job) = block_files();
+    let v = r
+        .invoke(&mut ctx, "view.scene", json!({ "job": job }))
+        .unwrap_err();
+    // Its part path is relative to nothing, so the part does not load.
+    assert_eq!(v.code, "io");
+    // A limit below the program's size is an error, not a shortened preview.
+    r.invoke(&mut ctx, "toolpath.generate", json!({ "session": true }))
+        .unwrap();
+    let e = r
+        .invoke(
+            &mut ctx,
+            "view.scene",
+            json!({ "session": true, "max_segments": 10 }),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "invalid_toolpath");
+    assert_eq!(
+        e.location,
+        Some(Location::Op {
+            op_id: "op-1".into()
+        })
+    );
+}
+
+#[test]
+fn view_scene_without_operations_uses_the_job_frame() {
+    let (files, _) = block_files();
+    let r = Registry::new();
+    let mut ctx = ctx_with(&files);
+    r.invoke(
+        &mut ctx,
+        "job.open",
+        json!({ "path": "corpus/block/job.json" }),
+    )
+    .unwrap();
+    r.invoke(&mut ctx, "op.remove", json!({ "id": "op-1" }))
+        .unwrap();
+    let v = r
+        .invoke(&mut ctx, "view.scene", json!({ "session": true }))
+        .unwrap();
+    assert_eq!(v["value"]["frame"], json!("job"));
+    assert!(v["value"].get("stock").is_none());
+    assert_eq!(
+        v["value"]["parts"][0]["bbox"]["max"],
+        json!([100.0, 60.0, 20.0])
+    );
+    for bad in [
+        json!({ "session": true, "tolerance": -1 }),
+        json!({ "session": true, "max_segments": 0 }),
+    ] {
+        assert_eq!(
+            r.invoke(&mut ctx, "view.scene", bad).unwrap_err().code,
+            "invalid_params"
+        );
+    }
 }

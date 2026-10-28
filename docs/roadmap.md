@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (owner decisions on the M1.13 and M2 follow-ups)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.4 done: the 3D view; its frame-rate criterion in "Open")
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -327,7 +327,17 @@ Items that belong to no work package yet. Remove an item when a package takes it
   decision before M5.
 - Desktop UI: screen-reader support (eframe's `accesskit` feature, which pulls zbus and an async
   runtime on Linux) is off since M2.1; decide before beta. Pixel snapshot tests (egui_kittest's
-  `wgpu` feature with a software adapter) are not in CI yet; M2.4 or M2.7 can add them.
+  `wgpu` feature with a software adapter) are not in CI yet; M2.7 can add them. Until then
+  `examples/view3d_bench.rs` in `crates/ui-egui` draws the 3D view through egui_wgpu, reads
+  the frame back and fails when the toolpath colours are missing; it needs a wgpu adapter
+  (Mesa's lavapipe serves), so it is run by hand, not by `cargo xtask ci`.
+- M2 exit criterion "1 M segments at ≥ 30 fps on the CI reference GPU (software renderer
+  ≥ 10 fps)": no reference GPU is named and the CI runners have none, so the GPU half is not
+  measured. On lavapipe (4 CPU cores, 1 M segments, `view3d_bench`) the view draws at 31–33 fps
+  (1280 × 800) and 17–20 fps (1920 × 1080) at fit-to-part, where the levels of detail stand in,
+  but 5–9 fps at full detail (zoomed in far enough that no level is under half a pixel). The
+  owner names the reference GPU and the machine for the software figure, and decides whether
+  the criterion means fit-to-part or every zoom.
 - Desktop UI on macOS: the objc2 framework crates winit uses say they are generated from Apple
   SDK headers, whose Xcode licence may bear on redistribution (ATTRIBUTION.md, "Desktop UI");
   `dispatch` 0.2.0 ships no licence file at all. The owner deferred both to before the first

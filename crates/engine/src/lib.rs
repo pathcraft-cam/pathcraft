@@ -16,12 +16,13 @@
 // boxing them would only add indirection to every signature.
 #![allow(clippy::result_large_err)]
 
-mod base64;
+pub mod base64;
 pub mod commands;
 pub mod edit;
 mod load;
 pub use load::PartGeom;
 mod pipeline;
+pub mod preview;
 pub mod sha256;
 mod verified;
 

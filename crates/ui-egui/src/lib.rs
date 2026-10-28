@@ -23,6 +23,7 @@
 pub mod fonts;
 #[cfg(any(test, feature = "harness"))]
 pub mod harness;
+pub mod view3d;
 
 pub use egui;
 
@@ -154,6 +155,8 @@ pub struct Shell {
     /// Registry commands available, from `command.list` on the first frame.
     command_count: Option<usize>,
     started: bool,
+    /// The 3D view (M2.4); its data comes from `view.scene`.
+    view: view3d::View3d,
 }
 
 impl Shell {
@@ -169,7 +172,34 @@ impl Shell {
             notices: Vec::new(),
             command_count: None,
             started: false,
+            view: view3d::View3d::new(),
         }
+    }
+
+    /// The front end installed the 3D view's GPU renderer (`view3d::gpu::install`).
+    pub fn with_gpu_view(mut self) -> Self {
+        self.view.set_gpu(true);
+        self
+    }
+
+    pub fn view(&self) -> &view3d::View3d {
+        &self.view
+    }
+
+    pub fn view_mut(&mut self) -> &mut view3d::View3d {
+        &mut self.view
+    }
+
+    /// Reloads the 3D view from the open job (`view.scene` with `session: true`, for the
+    /// selected setup). Call it after anything that changes what the view shows: opening a
+    /// job, an edit, a Calculate.
+    pub fn refresh_view(&mut self) {
+        let mut params = json!({ "session": true });
+        if let Some(s) = &self.setup {
+            params["setup"] = json!(s);
+        }
+        let result = self.call("view.scene", params);
+        self.view.load(result);
     }
 
     /// Adds problems found while starting; they stay visible in the Verify tab.
@@ -258,10 +288,12 @@ impl Shell {
                 ui.heading("Inspector");
                 ui.weak("Nothing selected");
             });
-        egui::CentralPanel::default().show(ui, |ui| {
-            ui.heading("3D view");
-            ui.weak("Part, stock and toolpath preview (M2.4)");
-        });
+        let action = egui::CentralPanel::default()
+            .show(ui, |ui| self.view.ui(ui))
+            .inner;
+        if action == Some(view3d::ViewAction::Reload) {
+            self.refresh_view();
+        }
     }
 
     fn ribbon_ui(&mut self, ui: &mut Ui) {

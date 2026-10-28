@@ -8467,5 +8467,688 @@
       "title": "GenerateParams",
       "type": "object"
     }
+  },
+  {
+    "docs": {
+      "body": "Imports the job's parts (a changed file is an error) and resolves the setup's stock and WCS. The toolpath is the program the last `toolpath.generate` or `job.run` left in the session for the same job source (`path`, `session` or inline) and setup; it is not regenerated, so it is absent until one of them ran, and it is what that run produced even if the job changed since. Arcs become chords within `tolerance`, drill cycles their G81 path. Bulk arrays are base64 of little-endian numbers (see the output schema). A setup without operations has no workpiece frame yet: its parts come in the job frame, without stock. The preview is for looking at; only the oracle's verdict on the posted program counts (architecture §9.1).",
+      "examples": [
+        {
+          "expect": {
+            "error": "no_open_job"
+          },
+          "params": {
+            "session": true
+          },
+          "title": "No job open in the session"
+        },
+        {
+          "expect": {
+            "error": "io"
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "block",
+                  "source": {
+                    "format": "stl",
+                    "path": "part.stl",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "facing": {}
+                      },
+                      "tool": "flat6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            }
+          },
+          "title": "A job whose part file is missing"
+        },
+        {
+          "expect": {
+            "error": "invalid_params"
+          },
+          "params": {
+            "session": true,
+            "tolerance": 0
+          },
+          "title": "A tolerance out of range"
+        }
+      ],
+      "read_only": true,
+      "summary": "What the 3D view draws: a setup's parts and stock in its workpiece frame, and its last generated toolpath by move class."
+    },
+    "id": "view.scene",
+    "output_schema": {
+      "$defs": {
+        "Box3": {
+          "properties": {
+            "max": {
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "min": {
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            }
+          },
+          "required": [
+            "min",
+            "max"
+          ],
+          "type": "object"
+        },
+        "ClassTotal": {
+          "properties": {
+            "class": {
+              "$ref": "#/$defs/MoveClass"
+            },
+            "id": {
+              "description": "The class's id in `classes_u8`.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "length": {
+              "description": "Total length, mm (arcs as their chords).",
+              "format": "double",
+              "type": "number"
+            },
+            "segments": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "class",
+            "id",
+            "segments",
+            "length"
+          ],
+          "type": "object"
+        },
+        "Diagnostic": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Location"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            }
+          },
+          "required": [
+            "severity",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "Frame": {
+          "description": "Which frame the coordinates are in.",
+          "oneOf": [
+            {
+              "const": "workpiece",
+              "description": "The setup's workpiece frame (its WCS), as the toolpath.",
+              "type": "string"
+            },
+            {
+              "const": "job",
+              "description": "The job frame: a setup without operations has no resolved workpiece frame yet.",
+              "type": "string"
+            }
+          ]
+        },
+        "Location": {
+          "description": "Where a diagnostic points.",
+          "oneOf": [
+            {
+              "description": "A JSON pointer into the command's params.",
+              "properties": {
+                "kind": {
+                  "const": "param",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A place in a file: a JSON pointer, or a line and column.",
+              "properties": {
+                "column": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "file",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An operation by id.",
+              "properties": {
+                "kind": {
+                  "const": "op",
+                  "type": "string"
+                },
+                "op_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "op_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A point in the workpiece frame (mm).",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "point",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A line of a G-code program (1-based).",
+              "properties": {
+                "kind": {
+                  "const": "gcode_line",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "line"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "MoveClass": {
+          "description": "What a segment is, for its colour. The IR's move kinds and feed classes (architecture §4),\nplus the drill cycle's feed and an indexed reorientation.",
+          "oneOf": [
+            {
+              "enum": [
+                "rapid",
+                "cut",
+                "plunge",
+                "ramp",
+                "lead_in",
+                "lead_out",
+                "link"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "drill",
+              "description": "The feed into a hole of a drill cycle.",
+              "type": "string"
+            },
+            {
+              "const": "reorient",
+              "description": "An indexed rotation of the tool axis (`Item::Reorient`); zero length in the workpiece\nframe, the axis changes.",
+              "type": "string"
+            }
+          ]
+        },
+        "PartKind": {
+          "oneOf": [
+            {
+              "const": "solid",
+              "description": "A 3D part (STL): `vertices_f32` and `triangles_u32`.",
+              "type": "string"
+            },
+            {
+              "const": "drawing",
+              "description": "A 2D drawing: `lines_f32`.",
+              "type": "string"
+            }
+          ]
+        },
+        "PartView": {
+          "properties": {
+            "bbox": {
+              "$ref": "#/$defs/Box3"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/PartKind"
+            },
+            "lines": {
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "lines_f32": {
+              "description": "The curves of a drawing as chords: base64 of little-endian `f32`, two points (x, y, z\neach) per chord.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "triangles": {
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "triangles_u32": {
+              "description": "Triangles of a solid: base64 of little-endian `u32` vertex indices, three per triangle.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "vertices_f32": {
+              "description": "Vertices of a solid: base64 of little-endian `f32` x, y, z per vertex.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "bbox"
+          ],
+          "type": "object"
+        },
+        "SceneView": {
+          "properties": {
+            "frame": {
+              "$ref": "#/$defs/Frame",
+              "description": "Coordinates are in mm, in this frame."
+            },
+            "parts": {
+              "items": {
+                "$ref": "#/$defs/PartView"
+              },
+              "type": "array"
+            },
+            "setup": {
+              "type": "string"
+            },
+            "stock": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Box3"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "toolpath": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ToolpathView"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The last program generated for this job and setup; absent until one is."
+            },
+            "wcs_origin": {
+              "description": "The WCS origin in the job frame (zero in the job frame).",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            }
+          },
+          "required": [
+            "setup",
+            "frame",
+            "wcs_origin",
+            "parts"
+          ],
+          "type": "object"
+        },
+        "Severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        },
+        "Span": {
+          "description": "The segments of one block (one operation, or one region of it).",
+          "properties": {
+            "count": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "first": {
+              "description": "Index of the block's first segment.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "type": "string"
+            },
+            "region": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "first",
+            "count"
+          ],
+          "type": "object"
+        },
+        "ToolpathView": {
+          "properties": {
+            "bbox": {
+              "$ref": "#/$defs/Box3"
+            },
+            "blocks": {
+              "description": "The segments of each block (operation), in program order.",
+              "items": {
+                "$ref": "#/$defs/Span"
+              },
+              "type": "array"
+            },
+            "classes": {
+              "description": "Every class in id order, with its totals.",
+              "items": {
+                "$ref": "#/$defs/ClassTotal"
+              },
+              "type": "array"
+            },
+            "classes_u8": {
+              "description": "Base64, one byte per segment: the class id (`classes[].id`) in the low four bits, plus\n16 when the segment is a chord of an arc or helix.",
+              "type": "string"
+            },
+            "points_f32": {
+              "description": "Base64 of little-endian `f32`, six per point: the tip x, y, z and the tool axis x, y, z.\nOne more point than segments; segment `i` runs from point `i` to point `i + 1`.",
+              "type": "string"
+            },
+            "segments": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "setup": {
+              "type": "string"
+            },
+            "tolerance": {
+              "description": "The chord tolerance used, mm.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "setup",
+            "segments",
+            "points_f32",
+            "classes_u8",
+            "classes",
+            "blocks",
+            "bbox",
+            "tolerance"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A command's result: the value plus every warning (warnings never vanish).",
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "type": "array"
+        },
+        "value": {
+          "$ref": "#/$defs/SceneView"
+        }
+      },
+      "required": [
+        "value",
+        "diagnostics"
+      ],
+      "title": "Output",
+      "type": "object"
+    },
+    "params_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "job": {
+          "default": null,
+          "description": "The job itself."
+        },
+        "max_segments": {
+          "default": null,
+          "description": "Most toolpath segments to send (1 to 16 000 000); a longer preview is an error, never\ncut short. Default 4 000 000.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "path": {
+          "default": null,
+          "description": "Path of the job file. Give this, `session` or `job`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session": {
+          "default": false,
+          "description": "True: the job open in the session, with its unsaved edits.",
+          "type": "boolean"
+        },
+        "setup": {
+          "default": null,
+          "description": "The setup id. Default: the job's only setup.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tolerance": {
+          "default": null,
+          "description": "Chord tolerance for arcs and curves, mm (0.0001 to 10). Default 0.01.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "title": "SceneParams",
+      "type": "object"
+    }
   }
 ]

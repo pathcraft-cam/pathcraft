@@ -1,0 +1,643 @@
+//! The 3D view on the GPU (feature `wgpu`): an egui_wgpu paint callback that renders the scene
+//! into an offscreen colour and depth target of the view's size, then copies it into egui's
+//! render pass. The offscreen target gives the view its own depth buffer, so the app needs none
+//! from eframe. The same [`ViewRenderer`] renders without egui for the benchmark
+//! (`examples/view3d_bench.rs`).
+//!
+//! Source: the wgpu 30 API documentation (render pipelines, vertex buffers, `LineList` and
+//! `TriangleList` primitives, depth testing) and egui_wgpu's `CallbackTrait` documentation.
+
+use super::buffers::LINE_VERTEX_BYTES;
+use super::buffers::MESH_VERTEX_BYTES;
+use super::buffers::PALETTE_LEN;
+use super::buffers::SceneBuffers;
+use egui_wgpu::wgpu;
+use egui_wgpu::wgpu::util::DeviceExt;
+use std::sync::Arc;
+use std::sync::Mutex;
+
+/// The offscreen colour format; the colours in it are sRGB-encoded.
+pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+const UNIFORM_BYTES: usize = 64 + 16 + 16 + PALETTE_LEN * 16 + 16;
+
+/// What one frame of the view draws with.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Uniforms {
+    pub view_proj: [[f32; 4]; 4],
+    /// Unit vector towards the eye.
+    pub eye: [f32; 3],
+    pub palette: [[f32; 4]; PALETTE_LEN],
+    pub part_color: [f32; 4],
+    pub background: [f32; 4],
+    /// Bit `n`: line class `n` is drawn.
+    pub visible: u32,
+    pub show_mesh: bool,
+    /// The level of detail to draw (`SceneBuffers::pick_lod`); not part of the uniform block.
+    pub lod: Option<usize>,
+}
+
+impl Uniforms {
+    /// The uniform block as `view3d.wgsl` declares it.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(UNIFORM_BYTES);
+        let mut f = |v: f32| out.extend_from_slice(&v.to_le_bytes());
+        for col in self.view_proj {
+            col.into_iter().for_each(&mut f);
+        }
+        self.eye.into_iter().for_each(&mut f);
+        f(0.0);
+        self.part_color.into_iter().for_each(&mut f);
+        for c in self.palette {
+            c.into_iter().for_each(&mut f);
+        }
+        for v in [self.visible, u32::from(self.show_mesh), 0, 0] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out
+    }
+}
+
+/// A scene's buffers on the GPU.
+struct Uploaded {
+    generation: u64,
+    mesh: Option<(wgpu::Buffer, u32)>,
+    /// The line vertices, and the index lists: the full one, then each level of detail.
+    lines: Option<(wgpu::Buffer, Vec<(wgpu::Buffer, u32)>)>,
+}
+
+/// The offscreen target of one size.
+struct Target {
+    size: [u32; 2],
+    color: wgpu::TextureView,
+    depth: wgpu::TextureView,
+    blit: wgpu::BindGroup,
+}
+
+/// Pipelines, buffers and the offscreen target; lives in egui_wgpu's callback resources.
+pub struct ViewRenderer {
+    line: wgpu::RenderPipeline,
+    mesh: wgpu::RenderPipeline,
+    blit: wgpu::RenderPipeline,
+    blit_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    uniforms: wgpu::Buffer,
+    bind: wgpu::BindGroup,
+    scene: Option<Uploaded>,
+    target: Option<Target>,
+    max_buffer: u64,
+    max_texture: u32,
+}
+
+fn vertex_layout(stride: usize, attrs: &[wgpu::VertexAttribute]) -> wgpu::VertexBufferLayout<'_> {
+    wgpu::VertexBufferLayout {
+        array_stride: stride as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: attrs,
+    }
+}
+
+/// Polls a future once: wgpu-core resolves error scopes at once on native targets.
+fn now<F: Future>(f: F) -> Option<F::Output> {
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    match std::pin::pin!(f).poll(&mut cx) {
+        std::task::Poll::Ready(v) => Some(v),
+        std::task::Poll::Pending => None,
+    }
+}
+
+/// Runs `f` with wgpu's validation and out-of-memory errors captured. Uncaptured, wgpu's
+/// default handler panics; here a GPU problem becomes an error the view shows (rule 3).
+fn guarded<T>(device: &wgpu::Device, f: impl FnOnce() -> T) -> Result<T, String> {
+    let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let out = f();
+    let e1 = now(validation.pop()).flatten();
+    let e2 = now(oom.pop()).flatten();
+    match e1.or(e2) {
+        Some(e) => Err(e.to_string()),
+        None => Ok(out),
+    }
+}
+
+impl ViewRenderer {
+    /// Pipelines for a view that egui draws into a `target_format` pass without depth or
+    /// multisampling (eframe's defaults, which the app keeps). A shader or pipeline the device
+    /// rejects is an error.
+    pub fn new(
+        device: &wgpu::Device,
+        target_format: wgpu::TextureFormat,
+    ) -> Result<ViewRenderer, String> {
+        guarded(device, || ViewRenderer::create(device, target_format))
+            .map_err(|e| format!("the 3D view's GPU pipelines: {e}"))
+    }
+
+    fn create(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> ViewRenderer {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("pathcraft view3d"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("view3d.wgsl").into()),
+        });
+        let blit_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("pathcraft view3d blit"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("blit.wgsl").into()),
+        });
+        let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("pathcraft view3d uniforms"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("pathcraft view3d uniforms"),
+            size: UNIFORM_BYTES as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("pathcraft view3d uniforms"),
+            layout: &uniform_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniforms.as_entire_binding(),
+            }],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("pathcraft view3d"),
+            bind_group_layouts: &[Some(&uniform_layout)],
+            immediate_size: 0,
+        });
+        let depth = |write: bool| {
+            Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(write),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            })
+        };
+        let color = [Some(wgpu::ColorTargetState {
+            format: COLOR_FORMAT,
+            blend: None,
+            write_mask: wgpu::ColorWrites::ALL,
+        })];
+        let line_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Uint32];
+        let mesh_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
+        let pipeline = |label: &str,
+                        vs: &str,
+                        fs: &str,
+                        buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
+                        topology: wgpu::PrimitiveTopology| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some(vs),
+                    compilation_options: Default::default(),
+                    buffers,
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(fs),
+                    compilation_options: Default::default(),
+                    targets: &color,
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology,
+                    ..Default::default()
+                },
+                depth_stencil: depth(true),
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let line = pipeline(
+            "pathcraft view3d lines",
+            "vs_line",
+            "fs_line",
+            &[Some(vertex_layout(LINE_VERTEX_BYTES, &line_attrs))],
+            wgpu::PrimitiveTopology::LineList,
+        );
+        let mesh = pipeline(
+            "pathcraft view3d mesh",
+            "vs_mesh",
+            "fs_mesh",
+            &[Some(vertex_layout(MESH_VERTEX_BYTES, &mesh_attrs))],
+            wgpu::PrimitiveTopology::TriangleList,
+        );
+
+        let blit_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("pathcraft view3d blit"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let blit_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("pathcraft view3d blit"),
+            bind_group_layouts: &[Some(&blit_layout)],
+            immediate_size: 0,
+        });
+        let blit = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("pathcraft view3d blit"),
+            layout: Some(&blit_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &blit_shader,
+                entry_point: Some("vs_blit"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &blit_shader,
+                entry_point: Some(if target_format.is_srgb() {
+                    "fs_blit_srgb"
+                } else {
+                    "fs_blit"
+                }),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: target_format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("pathcraft view3d blit"),
+            ..Default::default()
+        });
+        let limits = device.limits();
+        ViewRenderer {
+            line,
+            mesh,
+            blit,
+            blit_layout,
+            sampler,
+            uniforms,
+            bind,
+            scene: None,
+            target: None,
+            max_buffer: limits.max_buffer_size,
+            max_texture: limits.max_texture_dimension_2d,
+        }
+    }
+
+    /// Uploads `b` unless generation `generation` is already on the GPU. A buffer larger than
+    /// the device allows is an error; nothing is drawn then.
+    pub fn upload(
+        &mut self,
+        device: &wgpu::Device,
+        generation: u64,
+        b: &SceneBuffers,
+    ) -> Result<(), String> {
+        if self
+            .scene
+            .as_ref()
+            .is_some_and(|s| s.generation == generation)
+        {
+            return Ok(());
+        }
+        self.scene = None;
+        for (what, len) in [
+            ("mesh", b.mesh.len()),
+            ("line", b.lines.len()),
+            ("index", b.line_indices.len()),
+        ] {
+            if len as u64 > self.max_buffer {
+                return Err(format!(
+                    "the {what} buffer needs {len} bytes; this GPU allows {}",
+                    self.max_buffer
+                ));
+            }
+        }
+        let init = |label: &str, contents: &[u8], usage: wgpu::BufferUsages| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents,
+                usage,
+            })
+        };
+        let created = guarded(device, || {
+            let mesh = (b.mesh_vertices > 0).then(|| {
+                (
+                    init("pathcraft view3d mesh", &b.mesh, wgpu::BufferUsages::VERTEX),
+                    b.mesh_vertices,
+                )
+            });
+            let lines = (b.line_index_count > 0).then(|| {
+                let index = |i: &[u8], n: u32| {
+                    (
+                        init(
+                            "pathcraft view3d line indices",
+                            i,
+                            wgpu::BufferUsages::INDEX,
+                        ),
+                        n,
+                    )
+                };
+                let mut lists = vec![index(&b.line_indices, b.line_index_count)];
+                lists.extend(b.lods.iter().map(|l| index(&l.indices, l.count)));
+                (
+                    init(
+                        "pathcraft view3d lines",
+                        &b.lines,
+                        wgpu::BufferUsages::VERTEX,
+                    ),
+                    lists,
+                )
+            });
+            (mesh, lines)
+        });
+        let (mesh, lines) = created.map_err(|e| format!("uploading the scene: {e}"))?;
+        self.scene = Some(Uploaded {
+            generation,
+            mesh,
+            lines,
+        });
+        Ok(())
+    }
+
+    /// Records the scene into the offscreen target of `size` pixels (resized as needed, at most
+    /// the device's texture limit). Errors the device reports are returned, not raised.
+    pub fn render(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        size: [u32; 2],
+        u: &Uniforms,
+    ) -> Result<(), String> {
+        guarded(device, || self.record(device, queue, encoder, size, u))
+            .map_err(|e| format!("drawing the 3D view: {e}"))
+    }
+
+    fn record(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        size: [u32; 2],
+        u: &Uniforms,
+    ) {
+        let size = size.map(|s| s.clamp(1, self.max_texture.max(1)));
+        if self.target.as_ref().is_none_or(|t| t.size != size) {
+            self.target = Some(self.make_target(device, size));
+        }
+        queue.write_buffer(&self.uniforms, 0, &u.bytes());
+        let Some(target) = &self.target else {
+            return;
+        };
+        let bg = u.background.map(f64::from);
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("pathcraft view3d"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &target.color,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        r: bg[0],
+                        g: bg[1],
+                        b: bg[2],
+                        a: bg[3],
+                    }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &target.depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Discard,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        let Some(scene) = &self.scene else {
+            return;
+        };
+        pass.set_bind_group(0, &self.bind, &[]);
+        if let Some((vb, n)) = &scene.mesh {
+            pass.set_pipeline(&self.mesh);
+            pass.set_vertex_buffer(0, vb.slice(..));
+            pass.draw(0..*n, 0..1);
+        }
+        let list = u.lod.map_or(0, |l| l + 1);
+        if let Some((vb, Some((ib, n)))) = scene.lines.as_ref().map(|(vb, l)| (vb, l.get(list))) {
+            pass.set_pipeline(&self.line);
+            pass.set_vertex_buffer(0, vb.slice(..));
+            pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..*n, 0, 0..1);
+        }
+    }
+
+    fn make_target(&self, device: &wgpu::Device, size: [u32; 2]) -> Target {
+        let tex = |label: &str, format: wgpu::TextureFormat, usage: wgpu::TextureUsages| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width: size[0],
+                        height: size[1],
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage,
+                    view_formats: &[],
+                })
+                .create_view(&wgpu::TextureViewDescriptor::default())
+        };
+        let color = tex(
+            "pathcraft view3d colour",
+            COLOR_FORMAT,
+            wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+        );
+        let depth = tex(
+            "pathcraft view3d depth",
+            DEPTH_FORMAT,
+            wgpu::TextureUsages::RENDER_ATTACHMENT,
+        );
+        let blit = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("pathcraft view3d blit"),
+            layout: &self.blit_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&color),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        });
+        Target {
+            size,
+            color,
+            depth,
+            blit,
+        }
+    }
+
+    /// The offscreen colour target, once a frame has been rendered (for the benchmark).
+    pub fn color_target(&self) -> Option<&wgpu::TextureView> {
+        self.target.as_ref().map(|t| &t.color)
+    }
+
+    /// Copies the offscreen target into the pass, over the viewport egui set for the callback.
+    pub fn blit(&self, pass: &mut wgpu::RenderPass<'static>) {
+        if let Some(t) = &self.target {
+            pass.set_pipeline(&self.blit);
+            pass.set_bind_group(0, &t.blit, &[]);
+            pass.draw(0..3, 0..1);
+        }
+    }
+}
+
+/// Problems the GPU side found, for the view to show (it cannot return them otherwise).
+#[derive(Debug, Default)]
+pub struct GpuStatus {
+    pub error: Option<String>,
+}
+
+/// One frame of the view, as an egui paint callback.
+pub struct ViewCallback {
+    pub generation: u64,
+    pub buffers: Arc<SceneBuffers>,
+    pub uniforms: Uniforms,
+    /// The view's size in points.
+    pub size: [f32; 2],
+    pub status: Arc<Mutex<GpuStatus>>,
+}
+
+impl ViewCallback {
+    fn report(&self, error: Option<String>) {
+        // A poisoned lock still holds the status; take it back rather than cascade (rule 3).
+        let mut s = self.status.lock().unwrap_or_else(|p| p.into_inner());
+        s.error = error;
+    }
+}
+
+impl egui_wgpu::CallbackTrait for ViewCallback {
+    fn prepare(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        screen: &egui_wgpu::ScreenDescriptor,
+        encoder: &mut wgpu::CommandEncoder,
+        resources: &mut egui_wgpu::CallbackResources,
+    ) -> Vec<wgpu::CommandBuffer> {
+        let Some(r) = resources.get_mut::<ViewRenderer>() else {
+            self.report(Some("the 3D renderer is not installed".to_owned()));
+            return Vec::new();
+        };
+        let ppp = screen.pixels_per_point;
+        let px = self.size.map(|s| {
+            let v = (s * ppp).round();
+            if v.is_finite() && v >= 1.0 {
+                v as u32
+            } else {
+                1
+            }
+        });
+        let uploaded = r.upload(device, self.generation, &self.buffers);
+        let drawn = r.render(device, queue, encoder, px, &self.uniforms);
+        self.report(uploaded.err().or(drawn.err()));
+        Vec::new()
+    }
+
+    fn paint(
+        &self,
+        _info: egui::PaintCallbackInfo,
+        pass: &mut wgpu::RenderPass<'static>,
+        resources: &egui_wgpu::CallbackResources,
+    ) {
+        if let Some(r) = resources.get::<ViewRenderer>() {
+            r.blit(pass);
+        }
+    }
+}
+
+/// Installs the renderer into eframe's wgpu renderer; the app calls it once at start. An error
+/// leaves the view without a renderer, which it says.
+pub fn install(state: &egui_wgpu::RenderState) -> Result<(), String> {
+    let r = ViewRenderer::new(&state.device, state.target_format)?;
+    state.renderer.write().callback_resources.insert(r);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use egui_wgpu::wgpu::naga;
+
+    /// Both shaders parse and validate (naga, as wgpu does at pipeline creation), so a shader
+    /// mistake fails here and not on a user's GPU.
+    #[test]
+    fn the_shaders_validate() {
+        for (name, src) in [
+            ("view3d.wgsl", include_str!("view3d.wgsl")),
+            ("blit.wgsl", include_str!("blit.wgsl")),
+        ] {
+            let module = naga::front::wgsl::parse_str(src)
+                .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(src)));
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::default(),
+            )
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        }
+    }
+
+    #[test]
+    fn the_uniform_block_has_the_size_the_shader_declares() {
+        let u = super::Uniforms {
+            view_proj: [[0.0; 4]; 4],
+            eye: [0.0; 3],
+            palette: [[0.0; 4]; super::PALETTE_LEN],
+            part_color: [0.0; 4],
+            background: [0.0; 4],
+            visible: 0,
+            show_mesh: true,
+            lod: None,
+        };
+        // mat4 + 2 × vec4 + 16 × vec4 + vec4<u32>.
+        assert_eq!(u.bytes().len(), 64 + 32 + 256 + 16);
+        assert_eq!(u.bytes().len(), super::UNIFORM_BYTES);
+    }
+}

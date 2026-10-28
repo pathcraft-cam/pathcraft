@@ -7,6 +7,7 @@ pub mod part;
 pub mod render;
 pub mod run;
 pub mod toolpath;
+pub mod view;
 
 use crate::Registry;
 
@@ -31,4 +32,5 @@ pub fn register(r: &mut Registry) {
     r.add::<run::Run>();
     r.add::<run::Verify>();
     r.add::<render::RenderPng>();
+    r.add::<view::Scene>();
 }

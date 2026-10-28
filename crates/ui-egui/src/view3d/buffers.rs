@@ -1,0 +1,364 @@
+//! Vertex and index data of the 3D view, ready to upload: built once per scene, independent of
+//! the renderer, so it is tested without a GPU. Colours come from a palette indexed by a class
+//! number in each line vertex; hiding a class changes only the palette mask, never the buffers.
+//!
+//! Zoomed out, a long toolpath has many segments per pixel. Coarser index lists (levels of
+//! detail) then stand in for the full one: Douglas–Peucker simplification within runs of one
+//! move class, so no point moves further than the level's tolerance and no colour changes, and
+//! a level is drawn only while that tolerance is under half a pixel.
+//!
+//! Source: D. H. Douglas and T. K. Peucker, "Algorithms for the reduction of the number of
+//! points required to represent a digitized line or its caricature", The Canadian
+//! Cartographer 10(2), 1973.
+
+use super::scene::Bounds;
+use super::scene::Scene;
+use pathcraft_engine::preview::ARC_FLAG;
+use pathcraft_engine::preview::MoveClass;
+
+/// Line classes beyond the move classes (`MoveClass::id` is 0…8).
+pub const CLASS_DRAWING: u32 = 13;
+pub const CLASS_STOCK: u32 = 14;
+/// Number of palette entries.
+pub const PALETTE_LEN: usize = 16;
+
+/// Bytes of one line vertex: position (3 × f32) and class (u32).
+pub const LINE_VERTEX_BYTES: usize = 16;
+/// Bytes of one mesh vertex: position and normal (6 × f32).
+pub const MESH_VERTEX_BYTES: usize = 24;
+
+/// The colour of a move class, sRGB with alpha, on the dark background (§9.1: dark theme only).
+/// Rapids warm and bright so they are never missed; cutting a calm blue; entries and exits
+/// green; links violet.
+pub fn class_color(c: MoveClass) -> [f32; 4] {
+    match c {
+        MoveClass::Rapid => [1.0, 0.33, 0.27, 1.0],
+        MoveClass::Cut => [0.30, 0.66, 1.0, 1.0],
+        MoveClass::Plunge => [1.0, 0.85, 0.20, 1.0],
+        MoveClass::Ramp => [1.0, 0.60, 0.15, 1.0],
+        MoveClass::LeadIn => [0.35, 0.85, 0.40, 1.0],
+        MoveClass::LeadOut => [0.20, 0.72, 0.62, 1.0],
+        MoveClass::Link => [0.72, 0.52, 1.0, 1.0],
+        MoveClass::Drill => [1.0, 0.42, 0.80, 1.0],
+        MoveClass::Reorient => [0.95, 0.95, 0.95, 1.0],
+    }
+}
+
+/// The colour of the solid parts (shaded in the shader).
+pub const PART_COLOR: [f32; 4] = [0.62, 0.66, 0.72, 1.0];
+/// The view's background.
+pub const BACKGROUND: [f32; 4] = [0.08, 0.085, 0.095, 1.0];
+
+/// The full palette by class number.
+pub fn palette() -> [[f32; 4]; PALETTE_LEN] {
+    let mut p = [[0.5, 0.5, 0.5, 1.0]; PALETTE_LEN];
+    for c in MoveClass::ALL {
+        if let Some(e) = p.get_mut(usize::from(c.id())) {
+            *e = class_color(c);
+        }
+    }
+    if let Some(e) = p.get_mut(CLASS_DRAWING as usize) {
+        *e = [0.85, 0.85, 0.80, 1.0];
+    }
+    if let Some(e) = p.get_mut(CLASS_STOCK as usize) {
+        *e = [0.80, 0.68, 0.45, 1.0];
+    }
+    p
+}
+
+/// Which line classes are drawn: bit `n` for class `n`.
+pub fn visible_mask(hidden: &[MoveClass], show_stock: bool, show_drawings: bool) -> u32 {
+    let mut mask = 0u32;
+    for c in MoveClass::ALL {
+        if !hidden.contains(&c) {
+            mask |= 1 << c.id();
+        }
+    }
+    if show_stock {
+        mask |= 1 << CLASS_STOCK;
+    }
+    if show_drawings {
+        mask |= 1 << CLASS_DRAWING;
+    }
+    mask
+}
+
+/// The scene as GPU-ready bytes. Positions are relative to `origin` (the scene's centre), so
+/// `f32` keeps sub-micron precision wherever the part sits.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneBuffers {
+    pub origin: [f64; 3],
+    pub bounds: Bounds,
+    /// Triangle list, [`MESH_VERTEX_BYTES`] per vertex, flat face normals.
+    pub mesh: Vec<u8>,
+    pub mesh_vertices: u32,
+    /// Line vertices, [`LINE_VERTEX_BYTES`] each: the toolpath chain first, then drawings and
+    /// stock edges.
+    pub lines: Vec<u8>,
+    pub line_vertices: u32,
+    /// `u32` index pairs into `lines`, one pair per segment.
+    pub line_indices: Vec<u8>,
+    pub line_index_count: u32,
+    /// Toolpath segments per class number.
+    pub segments_by_class: [u64; PALETTE_LEN],
+    /// Coarser index lists, coarsest first; each ends with the same drawing and stock pairs.
+    pub lods: Vec<Lod>,
+}
+
+/// A level of detail: the toolpath's index pairs, simplified within `tolerance` mm.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Lod {
+    pub tolerance: f64,
+    pub indices: Vec<u8>,
+    pub count: u32,
+}
+
+/// Toolpaths shorter than this are always drawn in full.
+pub const LOD_MIN_SEGMENTS: usize = 50_000;
+/// The levels' tolerances as fractions of the scene's radius (a pixel is about radius / 360
+/// at fit-to-part in an 800-pixel-high view).
+const LOD_FRACTIONS: [f64; 3] = [1.0 / 800.0, 1.0 / 3200.0, 1.0 / 12800.0];
+/// Longest run simplified as one piece; bounds Douglas–Peucker's worst case.
+const LOD_CHUNK: usize = 256;
+
+impl SceneBuffers {
+    /// The level to draw when a pixel is `pixel_mm` wide: the coarsest whose tolerance is at
+    /// most half a pixel; `None` for the full detail.
+    pub fn pick_lod(&self, pixel_mm: f64) -> Option<usize> {
+        if !(pixel_mm.is_finite() && pixel_mm > 0.0) {
+            return None;
+        }
+        self.lods.iter().position(|l| l.tolerance <= pixel_mm / 2.0)
+    }
+}
+
+fn dist2_to_segment(p: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {
+    let ab = [0, 1, 2].map(|k| b[k] - a[k]);
+    let ap = [0, 1, 2].map(|k| p[k] - a[k]);
+    let len2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+    let t = if len2 > 0.0 {
+        ((ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let d = [0, 1, 2].map(|k| ap[k] - ab[k] * t);
+    d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+}
+
+/// Index pairs of the chain `points` (segment `i` from point `i` to `i + 1`, class
+/// `classes[i]`), simplified within `tol`; returns the number of indices written.
+fn simplify(points: &[[f64; 3]], classes: &[u8], tol: f64, out: &mut Vec<u8>) -> usize {
+    let tol2 = tol * tol;
+    let mut written = 0;
+    let mut emit = |a: usize, b: usize| {
+        out.extend_from_slice(&(a as u32).to_le_bytes());
+        out.extend_from_slice(&(b as u32).to_le_bytes());
+        written += 2;
+    };
+    let class = |i: usize| classes.get(i).map(|&b| line_class(b));
+    let mut stack: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0;
+    while i < classes.len() {
+        let c = class(i);
+        let mut j = i + 1;
+        while j < classes.len() && j - i < LOD_CHUNK && class(j) == c {
+            j += 1;
+        }
+        // Segments i..j, points i..=j.
+        stack.push((i, j));
+        while let Some((a, b)) = stack.pop() {
+            let (Some(&pa), Some(&pb)) = (points.get(a), points.get(b)) else {
+                continue;
+            };
+            let mut far = (0.0, a);
+            for k in a + 1..b {
+                if let Some(&p) = points.get(k) {
+                    let d = dist2_to_segment(p, pa, pb);
+                    if d > far.0 {
+                        far = (d, k);
+                    }
+                }
+            }
+            if far.0 > tol2 {
+                stack.push((far.1, b));
+                stack.push((a, far.1));
+            } else {
+                emit(a, b);
+            }
+        }
+        i = j;
+    }
+    written
+}
+
+fn push_line_vertex(out: &mut Vec<u8>, p: [f64; 3], class: u32) {
+    for v in p {
+        out.extend_from_slice(&(v as f32).to_le_bytes());
+    }
+    out.extend_from_slice(&class.to_le_bytes());
+}
+
+fn rel(p: [f32; 3], o: [f64; 3]) -> [f64; 3] {
+    [0, 1, 2].map(|i| f64::from(p[i]) - o[i])
+}
+
+/// The class number a line vertex carries for a segment's class byte.
+fn line_class(b: u8) -> u32 {
+    u32::from(b & !ARC_FLAG)
+}
+
+/// Builds the buffers. Fails when the scene is empty or a count does not fit the GPU's `u32`
+/// indices; the counts it can reach are capped by [`Scene::from_value`].
+pub fn build(scene: &Scene) -> Result<SceneBuffers, String> {
+    let bounds = scene
+        .bounds()
+        .ok_or_else(|| "the scene is empty".to_owned())?;
+    let origin = bounds.center();
+    let too_many = |what: &str| format!("too many {what} for the GPU's 32-bit indices");
+
+    // Solids: flat-shaded triangle list.
+    let tri_count: usize = scene.solids.iter().map(|s| s.triangles.len()).sum();
+    let mesh_vertices = tri_count
+        .checked_mul(3)
+        .and_then(|n| u32::try_from(n).ok())
+        .ok_or_else(|| too_many("triangles"))?;
+    let mut mesh = Vec::with_capacity(tri_count.saturating_mul(3 * MESH_VERTEX_BYTES));
+    for s in &scene.solids {
+        for t in &s.triangles {
+            let v = t.map(|i| {
+                s.vertices
+                    .get(i as usize)
+                    .map(|&p| rel(p, origin))
+                    .unwrap_or([0.0; 3])
+            });
+            let e1 = [0, 1, 2].map(|k| v[1][k] - v[0][k]);
+            let e2 = [0, 1, 2].map(|k| v[2][k] - v[0][k]);
+            let n = [
+                e1[1] * e2[2] - e1[2] * e2[1],
+                e1[2] * e2[0] - e1[0] * e2[2],
+                e1[0] * e2[1] - e1[1] * e2[0],
+            ];
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            let n = if len > 0.0 {
+                n.map(|x| x / len)
+            } else {
+                [0.0, 0.0, 1.0]
+            };
+            for p in v {
+                for x in p.into_iter().chain(n) {
+                    mesh.extend_from_slice(&(x as f32).to_le_bytes());
+                }
+            }
+        }
+    }
+
+    // Lines: the toolpath chain (each vertex carries the class of the segment it starts, and
+    // the shader takes the class from a segment's first vertex), then drawings and stock.
+    let path_points = scene.toolpath.as_ref().map_or(0, |t| t.points.len());
+    let path_segments = scene.toolpath.as_ref().map_or(0, |t| t.segments());
+    let drawing_lines: usize = scene.drawings.iter().map(|d| d.lines.len()).sum();
+    let stock_lines = if scene.stock.is_some() { 12 } else { 0 };
+    let line_vertex_count = path_points
+        .checked_add(drawing_lines.saturating_mul(2))
+        .and_then(|n| n.checked_add(stock_lines * 2))
+        .ok_or_else(|| too_many("lines"))?;
+    let line_vertices = u32::try_from(line_vertex_count).map_err(|_| too_many("lines"))?;
+    let index_count = path_segments
+        .checked_add(drawing_lines)
+        .and_then(|n| n.checked_add(stock_lines))
+        .and_then(|n| n.checked_mul(2))
+        .and_then(|n| u32::try_from(n).ok())
+        .ok_or_else(|| too_many("lines"))?;
+    let mut lines = Vec::with_capacity(line_vertex_count.saturating_mul(LINE_VERTEX_BYTES));
+    let mut idx = Vec::with_capacity((index_count as usize).saturating_mul(4));
+    let mut segments_by_class = [0u64; PALETTE_LEN];
+    let mut next: u32 = 0;
+    let mut path_tips: Vec<[f64; 3]> = Vec::new();
+    let pair = |idx: &mut Vec<u8>, a: u32, b: u32| {
+        idx.extend_from_slice(&a.to_le_bytes());
+        idx.extend_from_slice(&b.to_le_bytes());
+    };
+    if let Some(t) = &scene.toolpath {
+        let last = t.classes.last().copied().unwrap_or(0);
+        if t.segments() >= LOD_MIN_SEGMENTS {
+            path_tips.reserve(t.points.len());
+        }
+        for (i, p) in t.points.iter().enumerate() {
+            let class = line_class(t.classes.get(i).copied().unwrap_or(last));
+            let q = rel(p.tip, origin);
+            push_line_vertex(&mut lines, q, class);
+            if t.segments() >= LOD_MIN_SEGMENTS {
+                path_tips.push(q);
+            }
+        }
+        for (i, &b) in t.classes.iter().enumerate() {
+            let i = i as u32;
+            pair(&mut idx, i, i + 1);
+            if let Some(n) = segments_by_class.get_mut(line_class(b) as usize) {
+                *n += 1;
+            }
+        }
+        next = t.points.len() as u32;
+    }
+    for d in &scene.drawings {
+        for [a, b] in &d.lines {
+            push_line_vertex(&mut lines, rel(*a, origin), CLASS_DRAWING);
+            push_line_vertex(&mut lines, rel(*b, origin), CLASS_DRAWING);
+            pair(&mut idx, next, next + 1);
+            next += 2;
+        }
+    }
+    if let Some(s) = &scene.stock {
+        let corner = |i: usize| -> [f64; 3] {
+            [0, 1, 2].map(|k| {
+                let v = if i >> k & 1 == 1 { s.max[k] } else { s.min[k] };
+                v - origin[k]
+            })
+        };
+        // The 12 edges of the box: corners that differ in one coordinate.
+        for a in 0..8usize {
+            for k in 0..3 {
+                let b = a | (1 << k);
+                if b != a {
+                    push_line_vertex(&mut lines, corner(a), CLASS_STOCK);
+                    push_line_vertex(&mut lines, corner(b), CLASS_STOCK);
+                    pair(&mut idx, next, next + 1);
+                    next += 2;
+                }
+            }
+        }
+    }
+    // The levels of detail: simplified toolpath pairs, then the same drawing and stock pairs.
+    let mut lods = Vec::new();
+    if let Some(t) = scene.toolpath.as_ref().filter(|_| !path_tips.is_empty()) {
+        let tail = idx.get(path_segments * 8..).unwrap_or(&[]);
+        for f in LOD_FRACTIONS {
+            let tolerance = bounds.radius() * f;
+            let mut indices = Vec::new();
+            let n = simplify(&path_tips, &t.classes, tolerance, &mut indices);
+            // A level that saves little is not worth its memory.
+            if n * 10 > path_segments * 2 * 7 {
+                continue;
+            }
+            indices.extend_from_slice(tail);
+            let count = u32::try_from(indices.len() / 4).map_err(|_| too_many("lines"))?;
+            lods.push(Lod {
+                tolerance,
+                indices,
+                count,
+            });
+        }
+    }
+    Ok(SceneBuffers {
+        origin,
+        bounds,
+        mesh,
+        mesh_vertices,
+        lines,
+        line_vertices,
+        line_indices: idx,
+        line_index_count: index_count,
+        segments_by_class,
+        lods,
+    })
+}

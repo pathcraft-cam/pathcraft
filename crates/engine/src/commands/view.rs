@@ -1,0 +1,429 @@
+//! `view.scene`: what the 3D view draws (architecture §9.1): the parts and the stock of a setup
+//! in its workpiece frame, and the program of the last `toolpath.generate` or `job.run` on the
+//! job as segments by move class. Bulk data is base64 of little-endian arrays, so a
+//! million-segment toolpath stays a few tens of megabytes of JSON.
+
+use crate::Command;
+use crate::CommandDocs;
+use crate::CommandError;
+use crate::Ctx;
+use crate::Diagnostic;
+use crate::Example;
+use crate::Expect;
+use crate::Location;
+use crate::Output;
+use crate::Severity;
+use crate::base64;
+use crate::code;
+use crate::load::JobSource;
+use crate::load::PartGeom;
+use crate::load::load_job;
+use crate::pipeline;
+use crate::preview;
+use crate::preview::MoveClass;
+use crate::preview::Span;
+use pathcraft_geom::Aabb3;
+use pathcraft_geom::Vec3;
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde::Serialize;
+
+pub struct Scene;
+
+/// Default chord tolerance of arcs in the preview, mm.
+pub const DEFAULT_TOLERANCE: f64 = 0.01;
+/// Default segment limit of the preview.
+pub const DEFAULT_MAX_SEGMENTS: usize = 4_000_000;
+/// Most chords of a drawing's curves, together.
+const MAX_DRAWING_POINTS: usize = 4_000_000;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SceneParams {
+    /// Path of the job file. Give this, `session` or `job`.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// True: the job open in the session, with its unsaved edits.
+    #[serde(default)]
+    pub session: bool,
+    /// The job itself.
+    #[serde(default)]
+    pub job: Option<serde_json::Value>,
+    /// The setup id. Default: the job's only setup.
+    #[serde(default)]
+    pub setup: Option<String>,
+    /// Chord tolerance for arcs and curves, mm (0.0001 to 10). Default 0.01.
+    #[serde(default)]
+    pub tolerance: Option<f64>,
+    /// Most toolpath segments to send (1 to 16 000 000); a longer preview is an error, never
+    /// cut short. Default 4 000 000.
+    #[serde(default)]
+    pub max_segments: Option<usize>,
+}
+
+/// Which frame the coordinates are in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Frame {
+    /// The setup's workpiece frame (its WCS), as the toolpath.
+    Workpiece,
+    /// The job frame: a setup without operations has no resolved workpiece frame yet.
+    Job,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct Box3 {
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+}
+
+impl Box3 {
+    fn of(b: Aabb3) -> Box3 {
+        Box3 {
+            min: [b.min.x, b.min.y, b.min.z],
+            max: [b.max.x, b.max.y, b.max.z],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PartKind {
+    /// A 3D part (STL): `vertices_f32` and `triangles_u32`.
+    Solid,
+    /// A 2D drawing: `lines_f32`.
+    Drawing,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct PartView {
+    pub id: String,
+    pub kind: PartKind,
+    pub bbox: Box3,
+    /// Vertices of a solid: base64 of little-endian `f32` x, y, z per vertex.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vertices_f32: Option<String>,
+    /// Triangles of a solid: base64 of little-endian `u32` vertex indices, three per triangle.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub triangles_u32: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub triangles: Option<usize>,
+    /// The curves of a drawing as chords: base64 of little-endian `f32`, two points (x, y, z
+    /// each) per chord.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lines_f32: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lines: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ClassTotal {
+    pub class: MoveClass,
+    /// The class's id in `classes_u8`.
+    pub id: u8,
+    pub segments: usize,
+    /// Total length, mm (arcs as their chords).
+    pub length: f64,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ToolpathView {
+    pub setup: String,
+    pub segments: usize,
+    /// Base64 of little-endian `f32`, six per point: the tip x, y, z and the tool axis x, y, z.
+    /// One more point than segments; segment `i` runs from point `i` to point `i + 1`.
+    pub points_f32: String,
+    /// Base64, one byte per segment: the class id (`classes[].id`) in the low four bits, plus
+    /// 16 when the segment is a chord of an arc or helix.
+    pub classes_u8: String,
+    /// Every class in id order, with its totals.
+    pub classes: Vec<ClassTotal>,
+    /// The segments of each block (operation), in program order.
+    pub blocks: Vec<Span>,
+    pub bbox: Box3,
+    /// The chord tolerance used, mm.
+    pub tolerance: f64,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct SceneView {
+    pub setup: String,
+    /// Coordinates are in mm, in this frame.
+    pub frame: Frame,
+    /// The WCS origin in the job frame (zero in the job frame).
+    pub wcs_origin: [f64; 3],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stock: Option<Box3>,
+    pub parts: Vec<PartView>,
+    /// The last program generated for this job and setup; absent until one is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub toolpath: Option<ToolpathView>,
+}
+
+fn f32_le(values: impl Iterator<Item = f64>) -> Vec<u8> {
+    let mut out = Vec::new();
+    for v in values {
+        out.extend_from_slice(&(v as f32).to_le_bytes());
+    }
+    out
+}
+
+fn part_view(id: &str, part: &PartGeom, origin: Vec3, tol: f64) -> Result<PartView, String> {
+    let b = part.bbox();
+    let bbox = Box3::of(Aabb3 {
+        min: b.min - origin,
+        max: b.max - origin,
+    });
+    match part {
+        PartGeom::Solid(mesh) => {
+            let v = f32_le(mesh.vertices().iter().flat_map(|&p| {
+                let q = p - origin;
+                [q.x, q.y, q.z]
+            }));
+            let mut t = Vec::with_capacity(mesh.triangle_count().saturating_mul(12));
+            for tri in mesh.triangles() {
+                for i in tri {
+                    t.extend_from_slice(&i.to_le_bytes());
+                }
+            }
+            Ok(PartView {
+                id: id.to_owned(),
+                kind: PartKind::Solid,
+                bbox,
+                vertices_f32: Some(base64::encode(&v)),
+                triangles_u32: Some(base64::encode(&t)),
+                triangles: Some(mesh.triangle_count()),
+                lines_f32: None,
+                lines: None,
+            })
+        }
+        PartGeom::Drawing { curves, z } => {
+            let mut values = Vec::new();
+            let mut lines = 0usize;
+            let mut budget = MAX_DRAWING_POINTS;
+            for c in curves {
+                let pts = c.linearize(tol, budget).map_err(|e| e.to_string())?;
+                budget = budget.saturating_sub(pts.len());
+                let closing = if c.is_closed() { pts.first() } else { None };
+                let next = pts.iter().skip(1).chain(closing);
+                for (a, b) in pts.iter().zip(next) {
+                    for p in [a, b] {
+                        values.extend([p.x - origin.x, p.y - origin.y, z - origin.z]);
+                    }
+                    lines += 1;
+                }
+            }
+            Ok(PartView {
+                id: id.to_owned(),
+                kind: PartKind::Drawing,
+                bbox,
+                vertices_f32: None,
+                triangles_u32: None,
+                triangles: None,
+                lines_f32: Some(base64::encode(&f32_le(values.into_iter()))),
+                lines: Some(lines),
+            })
+        }
+    }
+}
+
+impl Command for Scene {
+    const ID: &'static str = "view.scene";
+    type Params = SceneParams;
+    type Output = SceneView;
+
+    fn docs() -> CommandDocs {
+        CommandDocs {
+            summary: "What the 3D view draws: a setup's parts and stock in its workpiece frame, and its last generated toolpath by move class.".into(),
+            body: "Imports the job's parts (a changed file is an error) and resolves the setup's \
+                   stock and WCS. The toolpath is the program the last `toolpath.generate` or \
+                   `job.run` left in the session for the same job source (`path`, `session` or \
+                   inline) and setup; it is not regenerated, so it is absent until one of them \
+                   ran, and it is what that run produced even if the job changed since. Arcs \
+                   become chords within `tolerance`, drill cycles their G81 path. Bulk arrays \
+                   are base64 of little-endian numbers (see the output schema). A setup \
+                   without operations has no workpiece frame yet: its parts come in the job \
+                   frame, without stock. The preview is for looking at; only the oracle's \
+                   verdict on the posted program counts (architecture §9.1)."
+                .into(),
+            read_only: true,
+            examples: vec![
+                Example {
+                    before: vec![],
+                    title: "No job open in the session".into(),
+                    params: serde_json::json!({ "session": true }),
+                    expect: Expect::Error(code::NO_OPEN_JOB.into()),
+                },
+                Example {
+                    before: vec![],
+                    title: "A job whose part file is missing".into(),
+                    params: serde_json::json!({ "job": crate::commands::job::example_job() }),
+                    expect: Expect::Error(code::IO.into()),
+                },
+                Example {
+                    before: vec![],
+                    title: "A tolerance out of range".into(),
+                    params: serde_json::json!({ "session": true, "tolerance": 0 }),
+                    expect: Expect::Error(code::INVALID_PARAMS.into()),
+                },
+            ],
+        }
+    }
+
+    fn run(ctx: &mut Ctx, p: SceneParams) -> Result<Output<SceneView>, CommandError> {
+        let tol = p.tolerance.unwrap_or(DEFAULT_TOLERANCE);
+        if !(1e-4..=10.0).contains(&tol) {
+            return Err(CommandError::new(
+                code::INVALID_PARAMS,
+                format!("tolerance {tol} mm is outside 0.0001 to 10"),
+            )
+            .at(Location::Param {
+                pointer: "/tolerance".into(),
+            }));
+        }
+        let limit = p.max_segments.unwrap_or(DEFAULT_MAX_SEGMENTS);
+        if !(1..=preview::MAX_SEGMENTS).contains(&limit) {
+            return Err(CommandError::new(
+                code::INVALID_PARAMS,
+                format!(
+                    "max_segments {limit} is outside 1 to {}",
+                    preview::MAX_SEGMENTS
+                ),
+            )
+            .at(Location::Param {
+                pointer: "/max_segments".into(),
+            }));
+        }
+        let loaded = load_job(
+            ctx,
+            &JobSource {
+                path: p.path,
+                job: p.job,
+                session: p.session,
+            },
+        )?;
+        let index = pipeline::setup_index(&loaded, p.setup.as_deref())?;
+        let setup = loaded
+            .job
+            .setups
+            .get(index)
+            .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no setup"))?;
+        let setup_id = setup.id.clone();
+        let has_ops = !setup.operations.is_empty();
+        let mut diagnostics = Vec::new();
+        let parts = pipeline::load_parts(ctx, &loaded, &mut diagnostics)?;
+        let (frame, origin, stock, start) = if has_ops {
+            let c = pipeline::setup_context(&loaded, index, &parts)?;
+            (
+                Frame::Workpiece,
+                c.wcs_origin,
+                Some(Box3::of(c.stock)),
+                Some(pipeline::start_pose(&c)),
+            )
+        } else {
+            diagnostics.push(Diagnostic::new(
+                Severity::Info,
+                "job_frame",
+                format!(
+                    "setup `{setup_id}` has no operations, so its stock and workpiece frame are not resolved; the parts are shown in the job frame"
+                ),
+                Some(loaded.locate(&format!("/setups/{index}/operations"))),
+            ));
+            (Frame::Job, Vec3::new(0.0, 0.0, 0.0), None, None)
+        };
+        let part_views = parts
+            .iter()
+            .map(|(id, part)| {
+                part_view(id, part, origin, tol).map_err(|e| {
+                    CommandError::new(code::IMPORT_FAILED, format!("part `{id}`: {e}"))
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let label = loaded.label();
+        let toolpath = match (ctx.session.programs.get(&label), start) {
+            (Some(program), Some(start)) if program.setup == setup_id => {
+                let s = preview::segments(program, start, tol, limit).map_err(|e| {
+                    CommandError::new(
+                        code::INVALID_TOOLPATH,
+                        format!(
+                            "cannot preview block {} item {}: {}",
+                            e.block, e.item, e.message
+                        ),
+                    )
+                    .at(Location::Op { op_id: e.op_id })
+                })?;
+                let bbox = s
+                    .points
+                    .iter()
+                    .map(|q| Aabb3 { min: q.p, max: q.p })
+                    .reduce(|a, b| Aabb3 {
+                        min: a.min.min(b.min),
+                        max: a.max.max(b.max),
+                    })
+                    .unwrap_or(Aabb3 {
+                        min: start.p,
+                        max: start.p,
+                    });
+                Some(ToolpathView {
+                    setup: program.setup.clone(),
+                    segments: s.len(),
+                    points_f32: base64::encode(&s.points_f32_le()),
+                    classes_u8: base64::encode(&s.classes),
+                    classes: s
+                        .totals()
+                        .into_iter()
+                        .map(|(class, segments, length)| ClassTotal {
+                            class,
+                            id: class.id(),
+                            segments,
+                            length,
+                        })
+                        .collect(),
+                    blocks: s.blocks,
+                    bbox: Box3::of(bbox),
+                    tolerance: tol,
+                })
+            }
+            (Some(program), _) => {
+                let message = if program.setup == setup_id {
+                    format!(
+                        "setup `{setup_id}` has no operations now; its last program is not shown"
+                    )
+                } else {
+                    format!(
+                        "the last program of this job is for setup `{}`, not `{setup_id}`",
+                        program.setup
+                    )
+                };
+                diagnostics.push(Diagnostic::new(
+                    Severity::Info,
+                    "no_toolpath",
+                    message,
+                    None,
+                ));
+                None
+            }
+            (None, _) => {
+                diagnostics.push(Diagnostic::new(
+                    Severity::Info,
+                    "no_toolpath",
+                    "no toolpath yet: `toolpath.generate` or `job.run` makes one",
+                    None,
+                ));
+                None
+            }
+        };
+        Ok(Output {
+            value: SceneView {
+                setup: setup_id,
+                frame,
+                wcs_origin: [origin.x, origin.y, origin.z],
+                stock,
+                parts: part_views,
+                toolpath,
+            },
+            diagnostics,
+        })
+    }
+}

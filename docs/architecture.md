@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (§13: why the open job survives a caught panic)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.4: `view.scene` and the 3D view, §9 and §9.1)
 
 Status: the design, as built on `main` and as planned; each part says what is built
 (**Built:**) or which milestone adds it. Text marked
@@ -865,7 +865,7 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   `command.list`, `command.describe`, `job.validate`, `part.import` (STL, DXF, SVG; the format
   from the extension), `toolpath.generate` (parts
   imported with their sha256 checked, strategy, linking, `ir::validate`), `job.run`,
-  `gcode.verify`, `sim.render_png`, and the editing commands below.
+  `gcode.verify`, `sim.render_png`, `view.scene` (below), and the editing commands below.
 * **Editing** (M2.2; `engine::edit`, `commands/edit.rs`). The session holds at most one job
   open for editing, with its undo and redo stacks. `job.new` (an empty job for a machine),
   `job.open` (a file, or an inline job) and `job.get` (the job with every default written out,
@@ -917,6 +917,22 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   so a gouge can be seen, and reports `pass` and the oracle's report. It writes no G-code. The
   PNG (RGB 8-bit, fixed filter and compression, no ancillary chunks) depends only on the
   inputs; without `output` it comes back as `png_base64`.
+* `view.scene` (M2.4) is what the 3D view draws, so the UI gets it the way the CLI and MCP
+  would: the job's parts (a solid as an indexed mesh, a drawing as chords) and the setup's
+  stock box, in the workpiece frame, and the program the last `toolpath.generate` or `job.run`
+  left in the session for the same job source and setup, as one chain of segments
+  (`engine::preview`). It regenerates nothing; until a program exists the result says
+  `no_toolpath`. Each point carries the tip and the tool axis (rule 7); each segment a class
+  byte: the IR's move kind and feed class (rapid, cut, plunge, ramp, lead-in, lead-out, link),
+  a drill cycle's feed (`drill`), an indexed reorientation (`reorient`), plus a flag for chords
+  of arcs. Arcs and helices become chords within `tolerance` (default 0.01 mm) with the
+  deterministic math of `geom::m`; a drill cycle becomes its G81 path (to the hole at the
+  start height, the retract plane, the bottom, back up; pecks and dwells change only the
+  timing). Bulk arrays are base64 of little-endian `f32`/`u32`/`u8`, so a million segments are
+  about 33 MB of JSON rather than hundreds; more than `max_segments` (default 4 M, at most
+  16 M) is an error, never a shortened preview. A setup without operations has no resolved
+  workpiece frame, so its parts come in the job frame without stock (`frame: "job"`). The
+  preview is only for looking: the oracle judges the posted program, never this.
 * Part hashes use an in-crate SHA-256 (FIPS 180-4), so hashing adds no dependency.
 * **CLI** (`pathcraft-cli`): each subcommand is one registry id: `list`, `describe <id>`,
   `validate <job>`, `import <part.stl|.dxf|.svg> [--inch]`, `generate <job> [--setup <id>]`, and
@@ -1044,6 +1060,41 @@ window, display or GPU, so it runs in `cargo test` on every CI platform. Tests f
 their accessibility label, click them, run frames and read their rectangles. Text is laid out with
 egui's bundled fonts; labels, layout and state are all there. Pixel snapshots need
 egui_kittest's `wgpu` feature and a GPU or software adapter, and are not part of it.
+
+**Built: the 3D view (M2.4).** `pathcraft_ui_egui::view3d` draws the central region from
+`view.scene` (§9), which the shell runs with `session: true` for the selected setup through
+its `Dispatch` like every action, so it is in the Commands tab. The shell runs it when asked
+(`Shell::refresh_view`, for the packages that open, edit and calculate jobs, and the view's
+*Reload view* button), not on every frame. Without an open job the command answers
+`no_open_job` and the view shows "No job open" and no canvas; any other error, and a result
+that does not decode, is shown in the view. The work is split so that only drawing needs a
+GPU: `scene` decodes and checks the result (bad base64, wrong lengths, NaN or infinite
+coordinates, triangle indices past the vertices, unknown classes and counts beyond the caps
+are errors, never a panic or a partial scene), `buffers` builds the vertex and index bytes and
+the palette, and `camera` holds an orthographic orbit camera about a target, Z up: drag to
+orbit, right or middle drag (or shift-drag) to pan, scroll or pinch to zoom about the pointer,
+double-click or *Fit* to fit part, stock and toolpath, and the standard views Top, Front,
+Right and Iso. Positions are stored relative to the scene's centre and the view-projection
+matrix is computed in `f64`, so `f32` vertices keep their precision anywhere on the table.
+Toolpath segments are coloured by class from a palette in the uniforms (rapids red, cuts
+blue, plunges yellow, ramps orange, lead-ins and lead-outs green, links violet, drilling
+pink); the legend lists each class with its segment count and hides or shows it by changing a
+mask, never the buffers. Parts are flat-shaded with a headlight, the stock is drawn as its
+edges, drawings as lines. The GPU side (`view3d::gpu`, feature `wgpu`, which the app enables)
+is an `egui_wgpu::CallbackTrait`: it renders into an offscreen colour and depth target the
+size of the view, so the app needs no depth buffer from eframe, and copies it into egui's
+pass. wgpu reports validation and out-of-memory errors through error scopes, which the view
+shows instead of letting wgpu's default handler panic. Zoomed out, a long toolpath has many
+segments per pixel: from 50 000 segments on, three coarser index lists (Douglas–Peucker within
+runs of one class, tolerances of 1/800, 1/3200 and 1/12800 of the scene's radius) stand in
+for the full one while their tolerance is under half a pixel, so the picture differs from full
+detail by less than a pixel and no colour changes.
+Measured on the container's software renderer (Mesa lavapipe on 4 CPU cores, no GPU) with
+`examples/view3d_bench.rs` and 1 M segments: preview and encoding in the engine 0.23–0.30 s,
+decoding 0.15–0.19 s, buffers with levels of detail 0.11–0.14 s, upload 0.05–0.12 s; frames
+at fit-to-part 30–32 ms (1280 × 800) and 51–58 ms (1920 × 1080), full detail 110–190 ms; the
+whole egui frame with the view 43 ms. The frame rate on the CI reference GPU is not measured
+yet (roadmap, "Open").
 
 Four rules make verification visible:
 
