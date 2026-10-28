@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (M1.15 and M1.17 done in #20; the M1 oracle has landed)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (D41: M2 may start; M2 work packages)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -36,7 +36,8 @@ empty cell is open work. An exit criterion is ticked, with the tests or gate tha
 the full CI run on `main` passes it. IDs are stable: a package that is
 dropped keeps its number unused, and new packages get the next free k. Commits and branches
 carry the ID (see [AGENTS.md](../AGENTS.md)). M1–M5 get their work package tables
-and IDs when the milestone before them is under way.
+and IDs when the milestone before them is under way. When every open package of a milestone
+waits on the owner, agents may start the next one (D41, AGENTS.md "Picking work").
 
 **Blocked by** lists the open owner questions (`Dn`) that must be answered before the
 milestone starts. An agent never starts a milestone whose line is not empty (AGENTS.md,
@@ -158,6 +159,17 @@ tool library editor, machine picker. Every action goes through a registry comman
 control channel (`--control <port>`: run a command, read UI state, `ui.screenshot`) and an
 offscreen snapshot example let agents drive and look at the app, documented in
 `docs/control-protocol.md`.
+
+| ID | Work package | h | Done |
+|---|---|---|---|
+| M2.1 | App shell: `apps/pathcraft` window (eframe on wgpu) over `crates/ui-egui`, the desktop `Host`, the panic guard, a headless test harness (egui_kittest or equivalent); egui, eframe and wgpu audited and recorded in `ATTRIBUTION.md`. The other M2 packages build on it | 14 | |
+| M2.2 | engine: job editing as commands in the session, undo and redo; the property test (random edit sequences, then undo all, returns the job byte for byte) | 14 | |
+| M2.3 | Job tree (setups → operations), part import, operation editors for facing, profile, pocket and drill, tool library editor, machine picker; every action a registry command, shown as that command (after M2.1; edits through M2.2) | 22 | |
+| M2.4 | 3D view: part, stock and toolpath preview coloured by move class; 1 M segments at ≥ 30 fps on the CI reference GPU (software renderer ≥ 10 fps) (after M2.1) | 20 | |
+| M2.5 | Verify panel and status bar (architecture §9.1): the report with click-to-locate, warnings visible until the job changes (acknowledged, never hidden), export disabled while a `block` finding stands, units, bounding box, machine and dialect always shown (after M2.1) | 14 | |
+| M2.6 | Simulation playback from the oracle's stock model, not from the preview (after M2.4) | 14 | |
+| M2.7 | Control channel `--control <port>` (run a command, read UI state, `ui.screenshot`), an offscreen snapshot example, `docs/control-protocol.md` (after M2.1) | 14 | |
+| M2.8 | The scripted UI test that builds the M1 pocket job from scratch, byte-identical to the CLI result, and the test that every UI action maps to a registry id (after M2.3, M2.5) | 8 | |
 
 Exit criteria:
 - [ ] A scripted UI test (egui_kittest or headless harness) builds the M1 pocket job from scratch. Its G-code is byte-identical to the CLI result.

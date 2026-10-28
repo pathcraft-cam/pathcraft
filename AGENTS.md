@@ -157,6 +157,10 @@ depends on egui, eframe, winit or rfd.
    claim is a **draft pull request** titled `<ID>: <summary>`, opened with your first commit.
    Without GitHub access (a local agent), the claim is your branch `<ID>-<slug>`; local
    worktrees share branches, so a second agent sees it at once.
+   When every open package of that milestone waits on the owner (an oracle package, a hardware
+   check, an owner question or a review), the next milestone may start too (D41): take a
+   package there that does not depend on the waiting ones. Free packages of the earlier
+   milestone still come first, and it still closes first.
 2. **One pull request per work package** (D32). Combine packages only when they cannot be
    reviewed apart, and say why in the description. Shared changes (`geom`, `job`, `ir`, the
    strategy output) go in their own small pull request first ("Parallel agents"); changes to `oracle/`,
