@@ -15,9 +15,9 @@ layer = 6
 harness = ["dep:egui_kittest"]
 
 [dependencies]
-# No default features: egui's bundled fonts are under OFL-1.1 and the Ubuntu Font Licence, which
-# the licence allow-list does not hold; the app supplies fonts at run time (AGENTS.md rule 8).
-egui = { version = "0.36.2", default-features = false }
+# No default features but `default_fonts`: egui's bundled fonts (OFL-1.1 and Ubuntu Font Licence,
+# allowed for epaint_default_fonts only, D45); the app may put its own fonts before them.
+egui = { version = "0.36.2", default-features = false, features = ["default_fonts"] }
 egui_kittest = { version = "0.36.2", optional = true }
 pathcraft-engine = { path = "../engine" }
 serde_json.workspace = true

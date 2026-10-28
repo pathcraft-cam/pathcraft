@@ -10,7 +10,7 @@ publish.workspace = true
 layer = 7
 
 [dependencies]
-# eframe on wgpu (M2.1). No default features: no bundled fonts (see crates/ui-egui), no `links`
+# eframe on wgpu (M2.1). No default features: the bundled fonts come through crates/ui-egui; no `links`
 # (opening URLs), no web screen reader; accesskit for screen readers is off for now (roadmap,
 # "Open").
 eframe = { version = "0.36.2", default-features = false, features = ["wgpu", "wayland", "x11"] }

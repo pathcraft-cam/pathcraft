@@ -98,9 +98,9 @@ and **pathcraft** for machine names (crates, binaries, file names, schema ids, p
      It gets a row in `ATTRIBUTION.md` (path, author, source, licence) in the same change;
      `cargo xtask assets` enforces it. Prefer art and sample parts generated in code.
    - **Fonts are never committed.** They are an optional build input outside the repository
-     (`PATHCRAFT_FONTS_DIR`, a directory of font files, each with its licence). Without it, the
-     UI uses system and egui default fonts, and an engraving operation that needs a missing font
-     returns an error (rule 2). Single-line engraving fonts (Hershey data) are supplied the same
+     (`PATHCRAFT_FONTS_DIR`, a directory of font files, each with its licence). The UI puts them
+     before egui's bundled fonts (OFL-1.1 and Ubuntu Font Licence, allowed for egui's font crate
+     only, D45), and an engraving operation that needs a missing font returns an error (rule 2). Single-line engraving fonts (Hershey data) are supplied the same
      way.
    - Never commit screenshots of other CAM programs.
 

@@ -59,9 +59,15 @@ Crates that appear in `Cargo.lock` but are built for no target with the features
 
 Notes:
 
-* **egui's bundled fonts are not used.** `epaint_default_fonts` is under OFL-1.1 and the
-  Ubuntu Font Licence 1.0, outside the allow-list; egui is built without `default_fonts`, and the
-  app loads fonts at run time from `PATHCRAFT_FONTS_DIR` or the system (rule 8).
+* **egui's bundled fonts are used (D45).** egui is built with `default_fonts`, which embeds the
+  four fonts of `epaint_default_fonts` (read from `fonts/` in the crate): Ubuntu Light (Ubuntu
+  Font Licence 1.0, `UFL.txt`), Noto Emoji (SIL OFL 1.1, `OFL.txt`), Hack (MIT, Source Foundry
+  Authors, with the Bitstream Vera licence of the Vera glyphs it derives from,
+  `Hack-Regular.txt`) and emoji-icon-font (MIT, John Slegers,
+  `emoji-icon-font-mit-license.txt`). The owner allowed OFL-1.1 and the Ubuntu Font Licence for
+  this crate only (`deny.toml` exceptions). These licences cover the font files, not the program
+  that embeds them or anything it outputs; a binary release must ship the four licence texts
+  (docs/roadmap.md, "Open"). Fonts from `PATHCRAFT_FONTS_DIR` come before them (rule 8).
 * **eframe's built-in window icon** (egui's logo, `eframe/data/icon.png`, MIT OR Apache-2.0
   with eframe) is compiled in but never shown: the app sets its own icon, drawn in code
   (`apps/pathcraft/src/icon.rs`).
@@ -141,6 +147,7 @@ Notes:
 | `either` | 1.19.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `emath` | 0.36.2 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@49682f8baa` (its published commit) | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `epaint` | 0.36.2 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@49682f8baa` (its published commit) | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `epaint_default_fonts` | 0.36.2 | (MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0 | none for the code in the crate; `fonts/UFL.txt`, `fonts/OFL.txt`, `fonts/Hack-Regular.txt` (MIT and Bitstream Vera), `fonts/emoji-icon-font-mit-license.txt` | no (fonts: OFL-1.1, Ubuntu Font Licence; D45, this crate only) | epaint (`default_fonts`, the bundled UI fonts); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `equivalent` | 1.0.3 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `errno` | 0.3.14 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
 | `error-code` | 3.4.0 | BSL-1.0 | `LICENSE` | no MIT option: BSL-1.0 (allowed; notice condition) | eframe; Windows | UI only (L6/L7); does not reach G-code or any command output |
