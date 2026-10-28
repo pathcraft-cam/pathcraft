@@ -72,7 +72,7 @@ fn ids(shell: &Shell) -> Vec<&str> {
         .log()
         .iter()
         .map(|r| r.id.as_str())
-        .filter(|id| *id != "job.get")
+        .filter(|id| !matches!(*id, "job.get" | "view.scene"))
         .collect()
 }
 
@@ -217,7 +217,9 @@ fn calculate_marks_operations_and_edits_make_them_out_of_date() {
         "{:?}",
         h.state().message()
     );
-    assert_eq!(h.state().log().last().unwrap().id, "job.run");
+    // The calculation, then the 3D view reloading what it generated.
+    let ids: Vec<&str> = h.state().log().iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(ids[ids.len() - 2..], ["job.run", "view.scene"]);
     h.get_by_label("verified");
     h.get_by_label(
         "Job status: all 1 operations verified · last result: setup top: verified · unsaved",
@@ -228,7 +230,12 @@ fn calculate_marks_operations_and_edits_make_them_out_of_date() {
     // An edit through the operation editor: one op.update, the operation is out of date.
     type_into(&mut h, "Step down (mm)", "1");
     click(&mut h, "Apply operation");
-    let last = h.state().log().iter().rfind(|r| r.id != "job.get").unwrap();
+    let last = h
+        .state()
+        .log()
+        .iter()
+        .rfind(|r| !matches!(r.id.as_str(), "job.get" | "view.scene"))
+        .unwrap();
     assert_eq!(last.id, "op.update");
     assert_eq!(
         last.params,
@@ -355,7 +362,12 @@ fn the_setup_tab_shows_and_changes_the_machine() {
         json!({ "ref": { "id": "generic-linuxcnc-400x300" } })
     );
     h.get_by_label_contains("Controller dialect: linuxcnc");
-    let last = h.state().log().iter().rfind(|r| r.id != "job.get").unwrap();
+    let last = h
+        .state()
+        .log()
+        .iter()
+        .rfind(|r| !matches!(r.id.as_str(), "job.get" | "view.scene"))
+        .unwrap();
     assert_eq!(last.id, "job.edit");
 }
 
@@ -628,4 +640,31 @@ fn json_patch_changes_only_what_differs() {
         ]
     );
     assert!(json_patch("", &old, &old).is_empty());
+}
+
+/// The 3D view follows the job: it asks for nothing until the job has a setup, reloads after
+/// an edit, and shows the toolpath once Calculate has generated it.
+#[test]
+fn the_3d_view_follows_edits_and_calculate() {
+    use crate::view3d::ViewState;
+    let mut h = ui(shell_with(files()));
+    type_into(&mut h, "Job name", "view");
+    click(&mut h, "New job");
+    // A job without a setup: `view.scene` (one setup) is not asked, so nothing fails.
+    assert!(!h.state().log().iter().any(|r| r.id == "view.scene"));
+    assert!(matches!(h.state().view().state(), ViewState::Failed(_)));
+
+    let mut h = ui(shell_with(files()));
+    build_pocket_job(&mut h);
+    let segments = |h: &Harness<'_, Shell>| match h.state().view().state() {
+        ViewState::Ready(l) => Some(l.segments),
+        _ => None,
+    };
+    assert_eq!(segments(&h), Some(0), "the part and stock, no toolpath yet");
+    click(&mut h, "Calculate all");
+    assert!(
+        segments(&h).is_some_and(|n| n > 0),
+        "the generated toolpath"
+    );
+    assert!(h.state().log().iter().all(|r| r.error.is_none()));
 }

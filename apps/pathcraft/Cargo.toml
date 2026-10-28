@@ -17,7 +17,7 @@ eframe = { version = "0.36.2", default-features = false, features = ["wgpu", "wa
 pathcraft-engine = { path = "../../crates/engine" }
 pathcraft-job = { path = "../../crates/job" }
 pathcraft-mcp = { path = "../../crates/mcp" }
-pathcraft-ui-egui = { path = "../../crates/ui-egui" }
+pathcraft-ui-egui = { path = "../../crates/ui-egui", features = ["wgpu"] }
 serde_json.workspace = true
 # Only to load libwayland at run time (no link-time system library, no pkg-config at build) and
 # to draw Wayland window decorations without a font renderer; eframe pulls winit itself.
@@ -39,4 +39,4 @@ name = "snapshot"
 required-features = ["snapshot"]
 
 [dev-dependencies]
-pathcraft-ui-egui = { path = "../../crates/ui-egui", features = ["harness"] }
+pathcraft-ui-egui = { path = "../../crates/ui-egui", features = ["harness", "wgpu"] }

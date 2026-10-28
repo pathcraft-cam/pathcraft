@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.3 and M2.7 done; their follow-ups in "Open")
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.3, M2.4 and M2.7 done; their follow-ups in "Open")
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -178,7 +178,7 @@ offscreen snapshot example let agents drive and look at the app, documented in
 | M2.1 | App shell: `apps/pathcraft` window (eframe on wgpu) over `crates/ui-egui`, the desktop `Host`, the panic guard, a headless test harness (egui_kittest or equivalent); egui, eframe and wgpu audited and recorded in `ATTRIBUTION.md`. The other M2 packages build on it | 14 | ✓ #26 (1.0 h) |
 | M2.2 | engine: job editing as commands in the session, undo and redo; the property test (random edit sequences, then undo all, returns the job byte for byte) | 14 | ✓ #25 (0.6 h) |
 | M2.3 | The layout of architecture §9.1 (D42): ribbon tabs and the always-visible strip (setup selector, Calculate all, job status); left panel Setup tab (machine and axes, workholding, stock, coordinate origin, clearance) and Geometry & operations tab; operation editors for facing, profile, pocket and drill; tool library editor; manual Calculate with out-of-date marking; every action a registry command, shown as that command (after M2.1; edits through M2.2) | 22 | ✓ #39 (0.8 h) |
-| M2.4 | 3D view: part, stock and toolpath preview coloured by move class; 1 M segments at ≥ 30 fps on the CI reference GPU (software renderer ≥ 10 fps) (after M2.1) | 20 | |
+| M2.4 | 3D view: part, stock and toolpath preview coloured by move class; 1 M segments at ≥ 30 fps on the CI reference GPU (software renderer ≥ 10 fps) (after M2.1) | 20 | ✓ #41 (1.0 h) |
 | M2.5 | Bottom panel and status bar (architecture §9.1): Verify tab (the report with click-to-locate, warnings visible until the job changes, acknowledged, never hidden), G-code tab (in step with playback), Commands tab (every action as its command, copyable); export disabled while a `block` finding stands or an operation is out of date; units, bounding box, machine, dialect and axes always shown (after M2.1) | 14 | |
 | M2.6 | Simulation playback from the oracle's stock model, not from the preview (after M2.4) | 14 | |
 | M2.7 | Control channel `--control <port>` (run a command, read UI state, `ui.screenshot`), an offscreen snapshot example, `docs/control-protocol.md` (after M2.1) | 14 | ✓ #40 (0.7 h) |
@@ -328,7 +328,17 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Desktop UI: screen-reader support (eframe's `accesskit` feature, which pulls zbus and an async
   runtime on Linux) is off since M2.1; decide before beta. Pixel snapshot tests (egui_kittest's
   `wgpu` feature with a software adapter) are not in CI yet; the offscreen snapshot example
-  (M2.7) renders the shell with lavapipe, so M2.4 can add them once CI has a software adapter.
+  (M2.7) renders the shell with lavapipe, so they can be added once CI has a software adapter. Until then
+  `examples/view3d_bench.rs` in `crates/ui-egui` draws the 3D view through egui_wgpu, reads
+  the frame back and fails when the toolpath colours are missing; it needs a wgpu adapter
+  (Mesa's lavapipe serves), so it is run by hand, not by `cargo xtask ci`.
+- M2 exit criterion "1 M segments at ≥ 30 fps on the CI reference GPU (software renderer
+  ≥ 10 fps)": no reference GPU is named and the CI runners have none, so the GPU half is not
+  measured. On lavapipe (4 CPU cores, 1 M segments, `view3d_bench`) the view draws at 31–33 fps
+  (1280 × 800) and 17–20 fps (1920 × 1080) at fit-to-part, where the levels of detail stand in,
+  but 5–9 fps at full detail (zoomed in far enough that no level is under half a pixel). The
+  owner names the reference GPU and the machine for the software figure, and decides whether
+  the criterion means fit-to-part or every zoom.
 - Control channel (M2.7): it requires a token on 127.0.0.1 (docs/control-protocol.md); the owner
   may confirm that choice or ask for another (a Unix socket or named pipe with file
   permissions, no token). It has no method to switch tabs or click widgets yet; agents drive the

@@ -1,0 +1,404 @@
+//! The 3D view's data as the `view.scene` command returns it, decoded and checked: base64 that
+//! does not decode, arrays of the wrong length, NaN or infinite coordinates, triangle indices
+//! past the vertex list and unknown move classes are errors, never a panic or a partial scene.
+
+use pathcraft_engine::base64;
+use pathcraft_engine::preview::MAX_SEGMENTS;
+use pathcraft_engine::preview::MoveClass;
+use serde_json::Value;
+
+/// Most triangles of all parts together (matches what the STL reader accepts, with room).
+pub const MAX_TRIANGLES: usize = 50_000_000;
+/// Most chords of all drawings together.
+pub const MAX_LINES: usize = 16_000_000;
+
+/// An axis-aligned box in mm.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bounds {
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+}
+
+impl Bounds {
+    pub fn point(p: [f64; 3]) -> Bounds {
+        Bounds { min: p, max: p }
+    }
+
+    pub fn include(&mut self, p: [f64; 3]) {
+        for ((lo, hi), x) in self.min.iter_mut().zip(self.max.iter_mut()).zip(p) {
+            *lo = lo.min(x);
+            *hi = hi.max(x);
+        }
+    }
+
+    pub fn union(mut self, o: Bounds) -> Bounds {
+        self.include(o.min);
+        self.include(o.max);
+        self
+    }
+
+    pub fn center(&self) -> [f64; 3] {
+        [0, 1, 2].map(|i| (self.min[i] + self.max[i]) / 2.0)
+    }
+
+    /// Half the diagonal.
+    pub fn radius(&self) -> f64 {
+        let d = [0, 1, 2].map(|i| self.max[i] - self.min[i]);
+        (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() / 2.0
+    }
+
+    /// The bounds of `points`, `None` when there are none.
+    pub fn of(points: impl IntoIterator<Item = [f64; 3]>) -> Option<Bounds> {
+        let mut it = points.into_iter();
+        let mut b = Bounds::point(it.next()?);
+        for p in it {
+            b.include(p);
+        }
+        Some(b)
+    }
+}
+
+/// Which frame the coordinates are in (`view.scene`'s `frame`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Frame {
+    Workpiece,
+    Job,
+}
+
+/// A 3D part: an indexed triangle mesh.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Solid {
+    pub id: String,
+    pub vertices: Vec<[f32; 3]>,
+    pub triangles: Vec<[u32; 3]>,
+}
+
+/// A 2D drawing's curves as chords.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Drawing {
+    pub id: String,
+    pub lines: Vec<[[f32; 3]; 2]>,
+}
+
+/// A point of the toolpath: the tool tip and the tool axis (golden rule 7: the axis is carried,
+/// never assumed to be +Z).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PathPoint {
+    pub tip: [f32; 3],
+    pub axis: [f32; 3],
+}
+
+/// Segments and length of one move class.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClassTotal {
+    pub class: MoveClass,
+    pub segments: usize,
+    pub length: f64,
+}
+
+/// The segments of one operation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BlockSpan {
+    pub op: String,
+    pub first: usize,
+    pub count: usize,
+}
+
+/// The toolpath as one chain: segment `i` runs from `points[i]` to `points[i + 1]` and has the
+/// class byte `classes[i]` (class id, plus `ARC_FLAG` for arc chords).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Toolpath {
+    pub points: Vec<PathPoint>,
+    pub classes: Vec<u8>,
+    pub totals: Vec<ClassTotal>,
+    pub blocks: Vec<BlockSpan>,
+}
+
+impl Toolpath {
+    pub fn segments(&self) -> usize {
+        self.classes.len()
+    }
+}
+
+/// Everything the 3D view draws, in mm.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Scene {
+    pub setup: String,
+    pub frame: Frame,
+    pub stock: Option<Bounds>,
+    pub solids: Vec<Solid>,
+    pub drawings: Vec<Drawing>,
+    pub toolpath: Option<Toolpath>,
+}
+
+impl Scene {
+    /// The bounds of everything in the scene, `None` for an empty one.
+    pub fn bounds(&self) -> Option<Bounds> {
+        let f = |p: &[f32; 3]| p.map(f64::from);
+        let mut all: Vec<Bounds> = Vec::new();
+        all.extend(self.stock);
+        all.extend(
+            self.solids
+                .iter()
+                .filter_map(|s| Bounds::of(s.vertices.iter().map(f))),
+        );
+        all.extend(
+            self.drawings
+                .iter()
+                .filter_map(|d| Bounds::of(d.lines.iter().flatten().map(f))),
+        );
+        if let Some(t) = &self.toolpath {
+            all.extend(Bounds::of(t.points.iter().map(|p| f(&p.tip))));
+        }
+        all.into_iter().reduce(Bounds::union)
+    }
+}
+
+fn field<'a>(v: &'a Value, path: &str, key: &str) -> Result<&'a Value, String> {
+    v.get(key).ok_or_else(|| format!("{path}/{key} is missing"))
+}
+
+fn text<'a>(v: &'a Value, path: &str, key: &str) -> Result<&'a str, String> {
+    field(v, path, key)?
+        .as_str()
+        .ok_or_else(|| format!("{path}/{key} is not a string"))
+}
+
+fn count(v: &Value, path: &str, key: &str) -> Result<usize, String> {
+    field(v, path, key)?
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or_else(|| format!("{path}/{key} is not a count"))
+}
+
+fn finite(x: f32, path: &str) -> Result<f32, String> {
+    if x.is_finite() {
+        Ok(x)
+    } else {
+        Err(format!("{path} holds a non-finite number"))
+    }
+}
+
+/// Little-endian `f32`s, each finite.
+fn floats(bytes: &[u8], at: &str) -> Result<Vec<f32>, String> {
+    let (words, rest) = bytes.as_chunks::<4>();
+    if !rest.is_empty() {
+        return Err(format!("{at}: a number is cut short"));
+    }
+    words
+        .iter()
+        .map(|w| finite(f32::from_le_bytes(*w), at))
+        .collect()
+}
+
+/// Little-endian `f32` triples from base64, each finite; at most `max` triples.
+fn triples(v: &Value, path: &str, key: &str, max: usize) -> Result<Vec<[f32; 3]>, String> {
+    let at = format!("{path}/{key}");
+    let bytes = base64::decode(text(v, path, key)?).map_err(|e| format!("{at}: {e}"))?;
+    if bytes.len() % 12 != 0 {
+        return Err(format!(
+            "{at}: {} bytes is not a whole number of points",
+            bytes.len()
+        ));
+    }
+    if bytes.len() / 12 > max {
+        return Err(format!("{at}: more than {max} points"));
+    }
+    Ok(floats(&bytes, &at)?.as_chunks::<3>().0.to_vec())
+}
+
+fn bounds(v: &Value, path: &str) -> Result<Bounds, String> {
+    let corner = |key: &str| -> Result<[f64; 3], String> {
+        let a = field(v, path, key)?
+            .as_array()
+            .filter(|a| a.len() == 3)
+            .ok_or_else(|| format!("{path}/{key} is not a point"))?;
+        let mut p = [0.0; 3];
+        for (x, q) in a.iter().zip(p.iter_mut()) {
+            *q = x
+                .as_f64()
+                .filter(|x| x.is_finite())
+                .ok_or_else(|| format!("{path}/{key} holds a non-finite number"))?;
+        }
+        Ok(p)
+    };
+    let b = Bounds {
+        min: corner("min")?,
+        max: corner("max")?,
+    };
+    if (0..3).any(|i| b.min[i] > b.max[i]) {
+        return Err(format!("{path}: min is above max"));
+    }
+    Ok(b)
+}
+
+fn solid(v: &Value, path: &str, id: String, budget: &mut usize) -> Result<Solid, String> {
+    let vertices = triples(v, path, "vertices_f32", u32::MAX as usize)?;
+    let at = format!("{path}/triangles_u32");
+    let bytes =
+        base64::decode(text(v, path, "triangles_u32")?).map_err(|e| format!("{at}: {e}"))?;
+    if bytes.len() % 12 != 0 {
+        return Err(format!(
+            "{at}: {} bytes is not a whole number of triangles",
+            bytes.len()
+        ));
+    }
+    let n = bytes.len() / 12;
+    *budget = budget
+        .checked_sub(n)
+        .ok_or_else(|| format!("{at}: more than {MAX_TRIANGLES} triangles in the scene"))?;
+    let nv = vertices.len();
+    let indices = bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|w| {
+            let i = u32::from_le_bytes(*w);
+            if i as usize >= nv {
+                return Err(format!("{at}: index {i} past the {nv} vertices"));
+            }
+            Ok(i)
+        })
+        .collect::<Result<Vec<u32>, String>>()?;
+    let triangles = indices.as_chunks::<3>().0.to_vec();
+    Ok(Solid {
+        id,
+        vertices,
+        triangles,
+    })
+}
+
+fn toolpath(v: &Value) -> Result<Toolpath, String> {
+    let path = "/toolpath";
+    let n = count(v, path, "segments")?;
+    if n > MAX_SEGMENTS {
+        return Err(format!("{path}: {n} segments, more than {MAX_SEGMENTS}"));
+    }
+    let at = format!("{path}/points_f32");
+    let bytes = base64::decode(text(v, path, "points_f32")?).map_err(|e| format!("{at}: {e}"))?;
+    if bytes.len() != (n + 1) * 24 {
+        return Err(format!(
+            "{at}: {} bytes, but {n} segments need {}",
+            bytes.len(),
+            (n + 1) * 24
+        ));
+    }
+    let points = floats(&bytes, &at)?
+        .as_chunks::<6>()
+        .0
+        .iter()
+        .map(|&[x, y, z, i, j, k]| PathPoint {
+            tip: [x, y, z],
+            axis: [i, j, k],
+        })
+        .collect();
+    let at = format!("{path}/classes_u8");
+    let classes = base64::decode(text(v, path, "classes_u8")?).map_err(|e| format!("{at}: {e}"))?;
+    if classes.len() != n {
+        return Err(format!("{at}: {} classes for {n} segments", classes.len()));
+    }
+    if let Some((i, b)) = classes
+        .iter()
+        .enumerate()
+        .find(|(_, b)| MoveClass::from_byte(**b).is_none())
+    {
+        return Err(format!("{at}: segment {i} has the unknown class {b}"));
+    }
+    let mut totals = Vec::new();
+    for (i, c) in field(v, path, "classes")?
+        .as_array()
+        .ok_or_else(|| format!("{path}/classes is not a list"))?
+        .iter()
+        .enumerate()
+    {
+        let p = format!("{path}/classes/{i}");
+        let id = count(c, &p, "id")?;
+        let class = u8::try_from(id)
+            .ok()
+            .and_then(MoveClass::from_byte)
+            .ok_or_else(|| format!("{p}/id: unknown class {id}"))?;
+        totals.push(ClassTotal {
+            class,
+            segments: count(c, &p, "segments")?,
+            length: field(c, &p, "length")?.as_f64().unwrap_or(0.0),
+        });
+    }
+    let mut blocks = Vec::new();
+    for (i, b) in field(v, path, "blocks")?
+        .as_array()
+        .ok_or_else(|| format!("{path}/blocks is not a list"))?
+        .iter()
+        .enumerate()
+    {
+        let p = format!("{path}/blocks/{i}");
+        let first = count(b, &p, "first")?;
+        let cnt = count(b, &p, "count")?;
+        if first.checked_add(cnt).is_none_or(|end| end > n) {
+            return Err(format!("{p}: past the last segment"));
+        }
+        blocks.push(BlockSpan {
+            op: text(b, &p, "op")?.to_owned(),
+            first,
+            count: cnt,
+        });
+    }
+    Ok(Toolpath {
+        points,
+        classes,
+        totals,
+        blocks,
+    })
+}
+
+impl Scene {
+    /// The scene from the `value` of a `view.scene` result.
+    pub fn from_value(v: &Value) -> Result<Scene, String> {
+        let frame = match text(v, "", "frame")? {
+            "workpiece" => Frame::Workpiece,
+            "job" => Frame::Job,
+            other => return Err(format!("/frame: unknown frame `{other}`")),
+        };
+        let stock = match v.get("stock") {
+            Some(s) => Some(bounds(s, "/stock")?),
+            None => None,
+        };
+        let mut solids = Vec::new();
+        let mut drawings = Vec::new();
+        let mut triangle_budget = MAX_TRIANGLES;
+        let mut line_budget = MAX_LINES;
+        for (i, p) in field(v, "", "parts")?
+            .as_array()
+            .ok_or_else(|| "/parts is not a list".to_owned())?
+            .iter()
+            .enumerate()
+        {
+            let path = format!("/parts/{i}");
+            let id = text(p, &path, "id")?.to_owned();
+            match text(p, &path, "kind")? {
+                "solid" => solids.push(solid(p, &path, id, &mut triangle_budget)?),
+                "drawing" => {
+                    let pts = triples(p, &path, "lines_f32", line_budget.saturating_mul(2))?;
+                    if pts.len() % 2 != 0 {
+                        return Err(format!("{path}/lines_f32: an odd number of points"));
+                    }
+                    line_budget = line_budget.saturating_sub(pts.len() / 2);
+                    let lines = pts.as_chunks::<2>().0.to_vec();
+                    drawings.push(Drawing { id, lines });
+                }
+                other => return Err(format!("{path}/kind: unknown part kind `{other}`")),
+            }
+        }
+        let toolpath = match v.get("toolpath") {
+            Some(t) => Some(toolpath(t)?),
+            None => None,
+        };
+        Ok(Scene {
+            setup: text(v, "", "setup")?.to_owned(),
+            frame,
+            stock,
+            solids,
+            drawings,
+            toolpath,
+        })
+    }
+}

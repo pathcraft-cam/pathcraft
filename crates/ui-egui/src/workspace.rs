@@ -297,6 +297,7 @@ impl Shell {
 
     /// Reads the open job (`job.get`) and everything shown from it.
     pub(crate) fn refresh(&mut self) {
+        self.view_stale = true;
         let got = self.call("job.get", json!({}));
         self.ws.job = match got {
             Ok(v) => {
@@ -383,6 +384,7 @@ impl Shell {
             };
             self.ws.calcs.insert(id, Calc { snapshot, outcome });
         }
+        self.view_stale = true;
         self.ws.message = (!errors.is_empty()).then_some(Message {
             error: true,
             lines: errors,

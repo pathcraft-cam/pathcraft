@@ -1917,8 +1917,11 @@ name = "pathcraft-ui-egui"
 version = "0.0.0"
 dependencies = [
  "egui",
+ "egui-wgpu",
  "egui_kittest",
  "pathcraft-engine",
+ "pathcraft-geom",
+ "pathcraft-ir",
  "pathcraft-job",
  "serde_json",
  "skrifa",

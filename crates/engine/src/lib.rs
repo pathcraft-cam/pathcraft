@@ -22,6 +22,7 @@ pub mod edit;
 mod load;
 pub use load::PartGeom;
 mod pipeline;
+pub mod preview;
 pub mod sha256;
 mod verified;
 

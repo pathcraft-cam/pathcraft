@@ -14,12 +14,18 @@ layer = 6
 # app and later packages. It needs no display and no GPU.
 # It loads machine files for the tests' library, hence the job model.
 harness = ["dep:egui_kittest", "dep:pathcraft-job"]
+# The 3D view's GPU renderer (an egui_wgpu paint callback); the desktop app enables it. Without
+# it the view loads and checks its data but says it cannot draw.
+wgpu = ["dep:egui-wgpu"]
 
 [dependencies]
 # No default features but `default_fonts`: egui's bundled fonts (OFL-1.1 and Ubuntu Font Licence,
 # allowed for epaint_default_fonts only, D45); the app may put its own fonts before them.
 egui = { version = "0.36.2", default-features = false, features = ["default_fonts"] }
 egui_kittest = { version = "0.36.2", optional = true }
+# The same egui_wgpu that eframe's `wgpu` feature uses (already in the lock file and audited).
+egui-wgpu = { version = "0.36.2", optional = true }
+pathcraft-geom = { path = "../geom" }
 pathcraft-engine = { path = "../engine" }
 pathcraft-job = { path = "../job", optional = true }
 serde_json.workspace = true
@@ -30,3 +36,10 @@ skrifa = { version = "0.44.0", default-features = false, features = ["std"] }
 [dev-dependencies]
 egui_kittest = "0.36.2"
 pathcraft-job = { path = "../job" }
+# The benchmark builds an IR program.
+pathcraft-ir = { path = "../ir" }
+
+# Frame times of the 3D view with 1 M segments (M2.4); needs a wgpu adapter for the GPU part.
+[[example]]
+name = "view3d_bench"
+required-features = ["wgpu"]

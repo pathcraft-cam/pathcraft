@@ -28,6 +28,7 @@ mod form;
 pub mod harness;
 mod left_panel;
 mod ribbon;
+pub mod view3d;
 mod workspace;
 
 pub use workspace::Message;
@@ -166,6 +167,12 @@ pub struct Shell {
     started: bool,
     /// The open job, the editors and the calculations (M2.3).
     ws: workspace::Workspace,
+    /// The 3D view (M2.4); its data comes from `view.scene`.
+    view: view3d::View3d,
+    /// The view shows an older state of the job: reload it before it is next drawn.
+    view_stale: bool,
+    /// The setup the view was last loaded for.
+    view_setup: Option<String>,
 }
 
 impl Shell {
@@ -182,7 +189,38 @@ impl Shell {
             command_count: None,
             started: false,
             ws: workspace::Workspace::default(),
+            view: view3d::View3d::new(),
+            view_stale: true,
+            view_setup: None,
         }
+    }
+
+    /// The front end installed the 3D view's GPU renderer (`view3d::gpu::install`).
+    pub fn with_gpu_view(mut self) -> Self {
+        self.view.set_gpu(true);
+        self
+    }
+
+    pub fn view(&self) -> &view3d::View3d {
+        &self.view
+    }
+
+    pub fn view_mut(&mut self) -> &mut view3d::View3d {
+        &mut self.view
+    }
+
+    /// Reloads the 3D view from the open job (`view.scene` with `session: true`, for the
+    /// selected setup). Call it after anything that changes what the view shows: opening a
+    /// job, an edit, a Calculate.
+    pub fn refresh_view(&mut self) {
+        let mut params = json!({ "session": true });
+        if let Some(s) = &self.setup {
+            params["setup"] = json!(s);
+        }
+        let result = self.call("view.scene", params);
+        self.view.load(result);
+        self.view_stale = false;
+        self.view_setup = self.setup.clone();
     }
 
     /// Adds problems found while starting; they stay visible in the Verify tab.
@@ -275,10 +313,32 @@ impl Shell {
             .resizable(true)
             .default_size(240.0)
             .show(ui, |ui| self.inspector_ui(ui));
-        egui::CentralPanel::default().show(ui, |ui| {
-            ui.heading("3D view");
-            ui.weak("Part, stock and toolpath preview (M2.4)");
-        });
+        let action = egui::CentralPanel::default()
+            .show(ui, |ui| {
+                // Reload what the view shows after the job, a calculation or the selected
+                // setup changed, before drawing it.
+                if self.view_stale || self.view_setup != self.setup {
+                    if self.ws.job.is_some() && self.setup.is_some() {
+                        self.refresh_view();
+                    } else {
+                        // No job, or a job without a setup: nothing to ask the engine for
+                        // (`view.scene` shows one setup).
+                        let e = if self.ws.job.is_none() {
+                            CommandError::new(pathcraft_engine::code::NO_OPEN_JOB, "no job is open")
+                        } else {
+                            CommandError::new("no_setup", "add a setup to see its part and stock")
+                        };
+                        self.view.load(Err(e));
+                        self.view_stale = false;
+                        self.view_setup = None;
+                    }
+                }
+                self.view.ui(ui)
+            })
+            .inner;
+        if action == Some(view3d::ViewAction::Reload) {
+            self.refresh_view();
+        }
         self.tools_window(ui.ctx());
     }
 

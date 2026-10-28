@@ -179,10 +179,10 @@ fn main() -> ExitCode {
         registry: Registry::new(),
         ctx: Ctx::new(Box::new(host::DesktopHost), machines),
     };
-    let shell = Controlled {
+    let mut shell = Some(Controlled {
         shell: Shell::new(Box::new(engine)).with_notices(notices),
         inbox,
-    };
+    });
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("PathCraft")
@@ -203,6 +203,22 @@ fn main() -> ExitCode {
             Box::new(move |cc| {
                 pathcraft_ui_egui::apply_style(&cc.egui_ctx);
                 cc.egui_ctx.set_fonts(font_defs);
+                let Controlled { mut shell, inbox } =
+                    shell.take().ok_or("the app was created twice")?;
+                // The 3D view draws through egui_wgpu (M2.4).
+                match cc
+                    .wgpu_render_state
+                    .as_ref()
+                    .map(pathcraft_ui_egui::view3d::gpu::install)
+                {
+                    Some(Ok(())) => shell = shell.with_gpu_view(),
+                    Some(Err(e)) => shell = shell.with_notices(vec![e]),
+                    None => {
+                        shell = shell
+                            .with_notices(vec!["no wgpu renderer: the 3D view cannot draw".into()])
+                    }
+                }
+                let shell = Controlled { shell, inbox };
                 Ok(Box::new(App { shell }))
             }),
         )

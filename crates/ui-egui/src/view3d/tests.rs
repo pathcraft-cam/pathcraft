@@ -1,0 +1,417 @@
+use super::buffers::CLASS_STOCK;
+use super::buffers::LINE_VERTEX_BYTES;
+use super::buffers::MESH_VERTEX_BYTES;
+use super::scene::Bounds;
+use super::scene::PathPoint;
+use super::scene::Toolpath;
+use super::*;
+use pathcraft_engine::base64;
+use pathcraft_engine::preview::ARC_FLAG;
+use serde_json::json;
+
+fn f32_b64(values: &[f32]) -> String {
+    let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+    base64::encode(&bytes)
+}
+
+fn u32_b64(values: &[u32]) -> String {
+    let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+    base64::encode(&bytes)
+}
+
+/// A `view.scene` value: a 10 mm cube, a two-chord drawing, stock, and a four-segment path.
+fn value() -> Value {
+    let cube: Vec<f32> = (0..8)
+        .flat_map(|i| [0, 1, 2].map(|k| if i >> k & 1 == 1 { 10.0 } else { 0.0 }))
+        .collect();
+    let tris = [
+        0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2,
+        1, 3, 7, 1, 7, 5,
+    ];
+    let mut pts = Vec::new();
+    for p in [
+        [0.0, 0.0, 15.0],
+        [5.0, 5.0, 15.0],
+        [5.0, 5.0, 9.0],
+        [8.0, 5.0, 9.0],
+        [5.0, 5.0, 15.0],
+    ] {
+        pts.extend(p);
+        pts.extend([0.0, 0.0, 1.0]);
+    }
+    json!({
+        "setup": "top",
+        "frame": "workpiece",
+        "wcs_origin": [0.0, 0.0, 10.0],
+        "stock": { "min": [-1.0, -1.0, 0.0], "max": [11.0, 11.0, 10.0] },
+        "parts": [
+            {
+                "id": "cube", "kind": "solid",
+                "bbox": { "min": [0.0, 0.0, 0.0], "max": [10.0, 10.0, 10.0] },
+                "vertices_f32": f32_b64(&cube), "triangles_u32": u32_b64(&tris), "triangles": 12
+            },
+            {
+                "id": "outline", "kind": "drawing",
+                "bbox": { "min": [0.0, 0.0, 10.0], "max": [10.0, 10.0, 10.0] },
+                "lines_f32": f32_b64(&[0.0, 0.0, 10.0, 10.0, 0.0, 10.0, 10.0, 0.0, 10.0, 10.0, 10.0, 10.0]),
+                "lines": 2
+            }
+        ],
+        "toolpath": {
+            "setup": "top",
+            "segments": 4,
+            "points_f32": f32_b64(&pts),
+            "classes_u8": base64::encode(&[0, 2, 1 | ARC_FLAG, 0]),
+            "classes": [
+                { "class": "rapid", "id": 0, "segments": 2, "length": 10.0 },
+                { "class": "cut", "id": 1, "segments": 1, "length": 3.0 },
+                { "class": "plunge", "id": 2, "segments": 1, "length": 6.0 }
+            ],
+            "blocks": [{ "op": "op-1", "first": 0, "count": 4 }],
+            "bbox": { "min": [0.0, 0.0, 9.0], "max": [8.0, 5.0, 15.0] },
+            "tolerance": 0.01
+        }
+    })
+}
+
+#[test]
+fn a_scene_decodes_with_every_part() {
+    let s = Scene::from_value(&value()).unwrap();
+    assert_eq!(s.setup, "top");
+    assert_eq!(s.frame, Frame::Workpiece);
+    assert_eq!(s.solids[0].vertices.len(), 8);
+    assert_eq!(s.solids[0].triangles.len(), 12);
+    assert_eq!(s.drawings[0].lines.len(), 2);
+    let t = s.toolpath.as_ref().unwrap();
+    assert_eq!(t.segments(), 4);
+    assert_eq!(t.points[2].tip, [5.0, 5.0, 9.0]);
+    assert_eq!(t.points[2].axis, [0.0, 0.0, 1.0]);
+    assert_eq!(t.totals[1].class, MoveClass::Cut);
+    assert_eq!(t.blocks[0].op, "op-1");
+    let b = s.bounds().unwrap();
+    assert_eq!(b.min, [-1.0, -1.0, 0.0]);
+    assert_eq!(b.max, [11.0, 11.0, 15.0]);
+}
+
+/// Every way the data can be wrong is an error with its place, never a panic (rule 3).
+#[test]
+fn bad_scene_data_is_rejected() {
+    type Edit = Box<dyn Fn(&mut Value)>;
+    let cases: Vec<(&str, Edit)> = vec![
+        (
+            "points_f32",
+            Box::new(|v| {
+                let mut pts = vec![0.0f32; 30];
+                pts[7] = f32::NAN;
+                v["toolpath"]["points_f32"] = json!(f32_b64(&pts));
+            }),
+        ),
+        (
+            "points_f32",
+            Box::new(|v| {
+                v["toolpath"]["points_f32"] = json!(f32_b64(&[f32::INFINITY; 30]));
+            }),
+        ),
+        (
+            "vertices_f32",
+            Box::new(|v| v["parts"][0]["vertices_f32"] = json!(f32_b64(&[f32::NAN; 24]))),
+        ),
+        (
+            "lines_f32",
+            Box::new(|v| v["parts"][1]["lines_f32"] = json!(f32_b64(&[0.0; 9]))),
+        ),
+        (
+            "triangles_u32",
+            Box::new(|v| v["parts"][0]["triangles_u32"] = json!(u32_b64(&[0, 1, 8]))),
+        ),
+        (
+            "triangles_u32",
+            Box::new(|v| v["parts"][0]["triangles_u32"] = json!("not base64!")),
+        ),
+        (
+            "points_f32",
+            Box::new(|v| v["toolpath"]["points_f32"] = json!(f32_b64(&[0.0; 24]))),
+        ),
+        (
+            "classes_u8",
+            Box::new(|v| v["toolpath"]["classes_u8"] = json!(base64::encode(&[0, 1, 2]))),
+        ),
+        (
+            "classes_u8",
+            Box::new(|v| v["toolpath"]["classes_u8"] = json!(base64::encode(&[0, 1, 2, 15]))),
+        ),
+        (
+            "segments",
+            Box::new(|v| v["toolpath"]["segments"] = json!(u64::MAX)),
+        ),
+        (
+            "blocks/0",
+            Box::new(|v| v["toolpath"]["blocks"][0]["count"] = json!(usize::MAX)),
+        ),
+        (
+            "stock",
+            Box::new(|v| v["stock"]["min"] = json!([0.0, "x", 0.0])),
+        ),
+        (
+            "stock",
+            Box::new(|v| v["stock"]["min"] = json!([20.0, 0.0, 0.0])),
+        ),
+        ("frame", Box::new(|v| v["frame"] = json!("machine"))),
+        ("kind", Box::new(|v| v["parts"][0]["kind"] = json!("cloud"))),
+        ("parts", Box::new(|v| v["parts"] = json!(7))),
+    ];
+    for (want, edit) in cases {
+        let mut v = value();
+        edit(&mut v);
+        let e = Scene::from_value(&v).unwrap_err();
+        assert!(e.contains(want), "{want}: {e}");
+    }
+    for garbage in [
+        json!(null),
+        json!([]),
+        json!(1),
+        json!({}),
+        json!({ "frame": 1 }),
+    ] {
+        assert!(Scene::from_value(&garbage).is_err());
+    }
+}
+
+#[test]
+fn buffers_hold_every_vertex_and_index() {
+    let s = Scene::from_value(&value()).unwrap();
+    let b = buffers::build(&s).unwrap();
+    // Origin at the centre of everything.
+    assert_eq!(b.origin, [5.0, 5.0, 7.5]);
+    assert_eq!(b.bounds.max, [11.0, 11.0, 15.0]);
+    assert_eq!(b.mesh_vertices, 36);
+    assert_eq!(b.mesh.len(), 36 * MESH_VERTEX_BYTES);
+    // 5 path points + 2 × 2 drawing points + 12 × 2 stock points.
+    assert_eq!(b.line_vertices, 5 + 4 + 24);
+    assert_eq!(b.lines.len(), 33 * LINE_VERTEX_BYTES);
+    assert_eq!(b.line_index_count, (4 + 2 + 12) * 2);
+    assert_eq!(b.line_indices.len(), 36 * 4);
+    assert_eq!(&b.segments_by_class[..3], &[2, 1, 1]);
+    let f = |at: usize| f32::from_le_bytes(b.lines[at..at + 4].try_into().unwrap());
+    let u = |at: usize| u32::from_le_bytes(b.lines[at..at + 4].try_into().unwrap());
+    // The first path point, relative to the origin, with the first segment's class.
+    assert_eq!([f(0), f(4), f(8)], [-5.0, -5.0, 7.5]);
+    assert_eq!(u(12), 0);
+    // The third vertex starts the arc chord: its class has the arc flag removed.
+    assert_eq!(u(2 * 16 + 12), 1);
+    // The last vertex is a stock corner.
+    assert_eq!(u(32 * 16 + 12), CLASS_STOCK);
+    // Indices: the chain, then pairs.
+    let idx: Vec<u32> = b
+        .line_indices
+        .chunks(4)
+        .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+        .collect();
+    assert_eq!(&idx[..8], &[0, 1, 1, 2, 2, 3, 3, 4]);
+    assert_eq!(&idx[8..12], &[5, 6, 7, 8]);
+    assert!(idx.iter().all(|&i| i < b.line_vertices));
+    // Face normals are unit length and point out of the cube for the bottom face.
+    let m = |at: usize| f32::from_le_bytes(b.mesh[at..at + 4].try_into().unwrap());
+    let n = [m(12), m(16), m(20)];
+    assert_eq!(n, [0.0, 0.0, -1.0]);
+}
+
+#[test]
+fn an_empty_scene_is_an_error_not_a_panic() {
+    let s = Scene {
+        setup: "s".into(),
+        frame: Frame::Job,
+        stock: None,
+        solids: vec![],
+        drawings: vec![],
+        toolpath: None,
+    };
+    assert!(buffers::build(&s).is_err());
+}
+
+#[test]
+fn colours_and_the_visibility_mask() {
+    let p = buffers::palette();
+    // Every move class has its own colour, and rapids stand out from cuts.
+    for a in MoveClass::ALL {
+        for b in MoveClass::ALL {
+            if a != b {
+                assert_ne!(p[a.id() as usize], p[b.id() as usize], "{a:?} {b:?}");
+            }
+        }
+    }
+    let all = buffers::visible_mask(&[], true, true);
+    assert_eq!(all & 0x1ff, 0x1ff);
+    assert_ne!(all & 1 << CLASS_STOCK, 0);
+    let no_rapids = buffers::visible_mask(&[MoveClass::Rapid], false, true);
+    assert_eq!(no_rapids & 1, 0);
+    assert_eq!(no_rapids & 1 << CLASS_STOCK, 0);
+    assert_ne!(no_rapids & 2, 0);
+}
+
+/// One million segments (the M2.4 target) build into buffers of the expected size; the
+/// benchmark (`examples/view3d_bench.rs`) measures how long it takes.
+#[test]
+fn a_million_segments_build() {
+    let n = 1_000_000usize;
+    let scene = synthetic(n);
+    let b = buffers::build(&scene).unwrap();
+    assert_eq!(b.line_vertices as usize, n + 1 + 24);
+    assert_eq!(b.line_index_count as usize, (n + 12) * 2);
+    assert_eq!(b.lines.len(), (n + 1 + 24) * LINE_VERTEX_BYTES);
+    assert_eq!(b.segments_by_class.iter().sum::<u64>(), n as u64);
+    assert!(b.bounds.radius() > 100.0);
+}
+
+/// A zigzag of `n` segments over a 300 × 200 mm area, in runs of 50 segments per move class.
+pub(crate) fn synthetic(n: usize) -> Scene {
+    let mut points = Vec::with_capacity(n + 1);
+    let mut classes = Vec::with_capacity(n);
+    let row = 1000usize;
+    for i in 0..=n {
+        let (r, c) = (i / row, i % row);
+        let x = if r % 2 == 0 { c } else { row - c } as f32 * 0.3;
+        points.push(PathPoint {
+            tip: [x, (r as f32 * 0.2) % 200.0, -((i % 7) as f32) * 0.1],
+            axis: [0.0, 0.0, 1.0],
+        });
+        if i < n {
+            classes.push(((i / 50) % 7) as u8);
+        }
+    }
+    Scene {
+        setup: "top".into(),
+        frame: Frame::Workpiece,
+        stock: Some(Bounds {
+            min: [0.0, 0.0, -10.0],
+            max: [300.0, 200.0, 0.0],
+        }),
+        solids: vec![],
+        drawings: vec![],
+        toolpath: Some(Toolpath {
+            points,
+            classes,
+            totals: vec![],
+            blocks: vec![],
+        }),
+    }
+}
+
+#[test]
+fn the_view_follows_the_command_result() {
+    let mut v = View3d::new();
+    assert!(matches!(v.state(), ViewState::NoJob));
+    v.load(Err(CommandError::new(code::NO_OPEN_JOB, "no job")));
+    assert!(matches!(v.state(), ViewState::NoJob));
+    v.load(Err(CommandError::new("io", "cannot read part.stl")));
+    assert!(matches!(v.state(), ViewState::Failed(e) if e == "io: cannot read part.stl"));
+    v.load(Ok(json!({
+        "value": value(),
+        "diagnostics": [
+            { "severity": "info", "code": "bounding_box", "message": "10 x 10 x 10 mm" },
+            { "severity": "info", "code": "no_toolpath", "message": "no toolpath yet" }
+        ]
+    })));
+    let ViewState::Ready(l) = v.state() else {
+        panic!("{:?}", v.state());
+    };
+    assert_eq!(
+        (l.segments, l.solids, l.drawings, l.has_stock),
+        (4, 1, 1, true)
+    );
+    assert_eq!(v.notes(), ["info: no toolpath yet"]);
+    // The camera was fitted: every stock corner is in view.
+    let c = *v.camera();
+    for p in [[-1.0, -1.0, 0.0], [11.0, 11.0, 15.0]] {
+        let [x, y, _] = c.project(p, 1.5);
+        assert!(x.abs() <= 1.0 && y.abs() <= 1.0);
+    }
+    // A reload of the same setup keeps the camera where the user put it.
+    v.camera_mut().orbit(40.0, 10.0);
+    let moved = *v.camera();
+    v.load(Ok(json!({ "value": value(), "diagnostics": [] })));
+    assert_eq!(v.camera().yaw, moved.yaw);
+    // A result that does not decode is shown, not drawn.
+    let mut bad = value();
+    bad["toolpath"]["classes_u8"] = json!("@@@@");
+    v.load(Ok(json!({ "value": bad, "diagnostics": [] })));
+    assert!(matches!(v.state(), ViewState::Failed(e) if e.contains("classes_u8")));
+    v.load(Ok(json!({})));
+    assert!(matches!(v.state(), ViewState::Failed(_)));
+    v.set_hidden(MoveClass::Rapid, true);
+    assert!(v.is_hidden(MoveClass::Rapid));
+    assert_eq!(v.visible_mask() & 1, 0);
+    v.set_hidden(MoveClass::Rapid, false);
+    assert!(!v.is_hidden(MoveClass::Rapid));
+}
+
+/// The levels of detail cover the whole chain, never merge two classes, and keep every dropped
+/// point within the level's tolerance; the view picks one only while it is under half a pixel.
+#[test]
+fn levels_of_detail_stay_within_their_tolerance() {
+    let n = 60_000;
+    let scene = synthetic(n);
+    let t = scene.toolpath.as_ref().unwrap();
+    let b = buffers::build(&scene).unwrap();
+    assert!(!b.lods.is_empty());
+    let pt = |i: u32| t.points[i as usize].tip.map(f64::from);
+    for (k, l) in b.lods.iter().enumerate() {
+        let idx: Vec<u32> = l
+            .indices
+            .chunks(4)
+            .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        assert_eq!(idx.len() as u32, l.count);
+        // The toolpath pairs chain from 0 to n, then the 12 stock edges follow as in full.
+        let path = &idx[..idx.len() - 24];
+        assert_eq!(
+            &idx[idx.len() - 24..],
+            &b.line_indices[b.line_indices.len() - 96..]
+                .chunks(4)
+                .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+                .collect::<Vec<_>>()[..]
+        );
+        assert_eq!(path[0], 0);
+        assert_eq!(*path.last().unwrap() as usize, n);
+        assert!(path.len() < n * 2 * 7 / 10, "{k}: {}", path.len());
+        for w in path.chunks(2) {
+            let (a, z) = (w[0], w[1]);
+            let class = t.classes[a as usize];
+            for i in a..z {
+                assert_eq!(t.classes[i as usize], class, "{k}: {a}..{z}");
+                // Distance of point i from the chord a–z.
+                let (pa, pz, p) = (pt(a), pt(z), pt(i));
+                let ab = [0, 1, 2].map(|j| pz[j] - pa[j]);
+                let ap = [0, 1, 2].map(|j| p[j] - pa[j]);
+                let len2: f64 = ab.iter().map(|x| x * x).sum();
+                let s = if len2 > 0.0 {
+                    (ab.iter().zip(&ap).map(|(x, y)| x * y).sum::<f64>() / len2).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let d: f64 = (0..3)
+                    .map(|j| (ap[j] - ab[j] * s) * (ap[j] - ab[j] * s))
+                    .sum::<f64>()
+                    .sqrt();
+                assert!(
+                    d <= l.tolerance + 1e-6,
+                    "{k}: point {i} is {d} from {a}..{z}"
+                );
+            }
+        }
+        for w in path.windows(2).skip(1).step_by(2) {
+            assert_eq!(w[0], w[1], "{k}: the chain breaks");
+        }
+    }
+    // Coarsest first; a pixel twice the coarsest tolerance picks it, a fine pixel none.
+    assert!(b.lods.windows(2).all(|w| w[0].tolerance > w[1].tolerance));
+    assert_eq!(b.pick_lod(b.lods[0].tolerance * 2.0), Some(0));
+    assert_eq!(
+        b.pick_lod(b.lods[0].tolerance * 1.9),
+        (b.lods.len() > 1).then_some(1)
+    );
+    assert_eq!(b.pick_lod(1e-9), None);
+    assert_eq!(b.pick_lod(f64::NAN), None);
+    // A short toolpath is always drawn in full.
+    assert!(buffers::build(&synthetic(1000)).unwrap().lods.is_empty());
+}

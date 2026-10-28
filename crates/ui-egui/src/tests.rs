@@ -208,3 +208,160 @@ fn supplied_fonts_come_before_the_bundled_ones() {
         bundled.families[&egui::FontFamily::Proportional]
     );
 }
+
+/// A 100 × 60 × 20 mm box as binary STL (12 triangles).
+fn box_stl() -> Vec<u8> {
+    let c = |i: usize| -> [f32; 3] {
+        [
+            if i & 1 == 0 { 0.0 } else { 100.0 },
+            if i & 2 == 0 { 0.0 } else { 60.0 },
+            if i & 4 == 0 { 0.0 } else { 20.0 },
+        ]
+    };
+    let tris = [
+        [0, 2, 3],
+        [0, 3, 1],
+        [4, 5, 7],
+        [4, 7, 6],
+        [0, 1, 5],
+        [0, 5, 4],
+        [2, 6, 7],
+        [2, 7, 3],
+        [0, 4, 6],
+        [0, 6, 2],
+        [1, 3, 7],
+        [1, 7, 5],
+    ];
+    let mut out = vec![b' '; 80];
+    out.extend_from_slice(&12u32.to_le_bytes());
+    for t in tris {
+        out.extend_from_slice(&[0u8; 12]);
+        for i in t {
+            for x in c(i) {
+                out.extend_from_slice(&x.to_le_bytes());
+            }
+        }
+        out.extend_from_slice(&[0, 0]);
+    }
+    out
+}
+
+/// A facing job on the box, with its machine inline (the harness has no machine library).
+fn facing_job(stl: &[u8]) -> Value {
+    let mut machine: Value =
+        serde_json::from_str(include_str!("../../../machines/generic-grbl-300x300.json")).unwrap();
+    machine.as_object_mut().unwrap().remove("$schema");
+    json!({
+        "schema": "pathcraft.job/1",
+        "meta": { "name": "block" },
+        "machine": { "inline": machine },
+        "tools": [{
+            "id": "flat6",
+            "tool": {
+                "number": 1, "name": "6 mm flat", "cutter": { "kind": "flat", "d": 6 },
+                "flute_length": 20, "shank_d": 6, "stickout": 30, "gauge_length": 70,
+                "flutes": 2, "center_cutting": true
+            }
+        }],
+        "parts": [{
+            "id": "block",
+            "source": {
+                "path": "part.stl",
+                "sha256": pathcraft_engine::sha256::hex(stl),
+                "format": "stl"
+            }
+        }],
+        "setups": [{
+            "id": "top",
+            "stock": { "shape": { "box": { "min": [0, 0, 0], "max": [100, 60, 21] } }, "material": "aluminium" },
+            "wcs": { "register": "G54", "origin": { "stock_corner": { "x": "min", "y": "min", "z": "top" } } },
+            "operations": [{
+                "id": "op-1", "tool": "flat6", "kind": { "facing": {} },
+                "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 }
+            }]
+        }]
+    })
+}
+
+/// M2.4: without a job the 3D view says so and draws nothing; with one it shows the scene and
+/// its legend by move class, every step a registry command in the Commands tab.
+#[test]
+fn the_3d_view_shows_the_job_and_hides_without_one() {
+    use crate::harness::EngineDispatch;
+    use crate::harness::MemHost;
+    use crate::view3d::ViewState;
+    use pathcraft_engine::preview::MoveClass;
+
+    let stl = box_stl();
+    let mut host = MemHost::default();
+    host.files.insert("part.stl".into(), stl.clone());
+    let mut h = harness(Shell::new(Box::new(EngineDispatch::new(host))));
+    h.get_by_label("3D view");
+    h.get_by_label("No job open");
+    assert!(h.get_by_label("Fit").accesskit_node().is_disabled());
+    assert!(matches!(h.state().view().state(), ViewState::NoJob));
+
+    // Reloading without a job keeps it hidden (`no_open_job` is not an error to show).
+    h.get_by_label("Reload view").click();
+    h.run();
+    h.get_by_label("No job open");
+    assert_eq!(h.state().log().last().unwrap().id, "view.scene");
+
+    // Open the job: the part and stock show, no toolpath yet.
+    h.state_mut()
+        .call("job.open", json!({ "job": facing_job(&stl) }))
+        .unwrap();
+    h.state_mut().refresh_view();
+    h.run();
+    assert!(h.query_by_label("No job open").is_none());
+    h.get_by_label("No toolpath");
+    assert!(!h.get_by_label("Fit").accesskit_node().is_disabled());
+    // The harness installs no GPU renderer, and the view says so instead of a blank canvas.
+    h.get_by_label("The 3D view needs the GPU renderer");
+
+    // Generate, reload: the legend lists the classes with their segment counts.
+    h.state_mut()
+        .call("toolpath.generate", json!({ "session": true }))
+        .unwrap();
+    h.state_mut().refresh_view();
+    h.run();
+    let ViewState::Ready(l) = h.state().view().state() else {
+        panic!("{:?}", h.state().view().state());
+    };
+    assert!(l.segments > 30);
+    assert!(l.has_stock && l.solids == 1);
+    let cuts = l
+        .totals
+        .iter()
+        .find(|t| t.class == MoveClass::Cut)
+        .unwrap()
+        .segments;
+    h.get_by_label(&format!("{} segments", l.segments));
+    h.get_by_label(&format!("Cut ({cuts})")).click();
+    h.run();
+    assert!(h.state().view().is_hidden(MoveClass::Cut));
+    for v in ["Top", "Front", "Right", "Iso", "Fit"] {
+        h.get_by_label(v).click();
+        h.run();
+    }
+    // Dragging and scrolling over the view never panics and moves the camera.
+    let before = *h.state().view().camera();
+    let at = h.get_by_label("3D view").rect().center() + egui::vec2(200.0, 250.0);
+    h.drag_at(at);
+    h.run();
+    h.hover_at(at + egui::vec2(40.0, 10.0));
+    h.run();
+    h.drop_at(at + egui::vec2(40.0, 10.0));
+    h.run();
+    assert_ne!(*h.state().view().camera(), before);
+
+    // Commands tab: the view's command as the CLI call.
+    h.get_by_label("Commands").click();
+    h.run();
+    // One per reload: the button, after opening, after generating.
+    assert_eq!(
+        h.get_all_by_label(r#"pathcraft-cli call view.scene '{"session":true}'"#)
+            .count(),
+        3
+    );
+}
