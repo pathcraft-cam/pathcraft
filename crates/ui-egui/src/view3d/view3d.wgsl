@@ -9,6 +9,8 @@ struct Uniforms {
     palette: array<vec4<f32>, 16>,
     // x: bit n set = line class n is drawn; y: 1 = draw the meshes.
     flags: vec4<u32>,
+    // The simulated stock (playback): x its top, y its bottom (relative z), z 1 = drawn.
+    stock: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -59,4 +61,46 @@ fn fs_mesh(i: MeshOut) -> @location(0) vec4<f32> {
     // Two-sided Lambert with the light at the eye, plus ambient.
     let shade = 0.30 + 0.70 * abs(dot(normalize(i.n), u.eye.xyz));
     return vec4<f32>(u.part_color.rgb * shade, 1.0);
+}
+
+// The oracle's stock as a height field (playback): uncut stock sand-coloured, cut stock blue
+// from the bottom (dark) to the top (light), as sim.render_png draws it. `cut` is 1 at
+// vertices of cut cells.
+struct StockOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) n: vec3<f32>,
+    @location(1) z: f32,
+    @location(2) cut: f32,
+};
+
+@vertex
+fn vs_stock(
+    @location(0) p: vec3<f32>,
+    @location(1) n: vec3<f32>,
+    @location(2) cut: f32,
+) -> StockOut {
+    var o: StockOut;
+    o.pos = u.view_proj * vec4<f32>(p, 1.0);
+    // Where the stock lies on the part's surface, the part wins.
+    o.pos.z = min(o.pos.z + 2e-4 * o.pos.w, o.pos.w);
+    if u.stock.z == 0.0 {
+        o.pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+    }
+    o.n = n;
+    o.z = p.z;
+    o.cut = cut;
+    return o;
+}
+
+@fragment
+fn fs_stock(i: StockOut) -> @location(0) vec4<f32> {
+    let top = u.stock.x;
+    let bottom = u.stock.y;
+    var base = vec3<f32>(0.839, 0.769, 0.627);
+    if i.cut > 0.5 {
+        let t = clamp((i.z - bottom) / max(top - bottom, 1e-6), 0.0, 1.0);
+        base = mix(vec3<f32>(0.235, 0.392, 0.647), vec3<f32>(0.686, 0.804, 0.922), t);
+    }
+    let shade = 0.30 + 0.70 * abs(dot(normalize(i.n), u.eye.xyz));
+    return vec4<f32>(base * shade, 1.0);
 }

@@ -1,0 +1,1076 @@
+//! Simulation playback in the 3D view (architecture §9.1, M2.6): the stock as the oracle
+//! computed it after any step of the program, the tool at that step, and the path up to it.
+//!
+//! Everything here comes from the `sim.stock` registry command, which the shell runs: the
+//! first call with the path and the steps, then the stock alone whenever the shown step
+//! settles (each such call runs the oracle on the program up to that step, so it is not run on
+//! every frame). Nothing here simulates: the stock is the oracle's, never the preview's. The
+//! parts are GPU-independent and tested without one: [`SimData::from_value`] and
+//! [`StockField::from_value`] decode and check the result, [`Player`] is the playback state
+//! machine, [`StockPolicy`] decides when to ask for the stock, and [`build_path`],
+//! [`field_mesh`] and [`tool_lines`] make the vertex data the GPU draws.
+
+use super::View3d;
+use super::ViewAction;
+use super::ViewState;
+use super::buffers::LINE_VERTEX_BYTES;
+use super::scene::Bounds;
+use super::scene::PathPoint;
+use super::scene::count;
+use super::scene::field;
+use super::scene::floats;
+use super::scene::text;
+use egui::Ui;
+use pathcraft_engine::CommandError;
+use pathcraft_engine::base64;
+use pathcraft_engine::preview::MAX_SEGMENTS;
+use pathcraft_engine::sim::ARC_FLAG;
+use pathcraft_engine::sim::MAX_CELLS;
+use pathcraft_engine::sim::seg;
+use pathcraft_geom::m;
+use serde_json::Value;
+use std::sync::Arc;
+
+/// Line classes of the playback (palette entries next to the move classes 0…8).
+pub const CLASS_SIM_RAPID: u32 = 9;
+pub const CLASS_SIM_FEED: u32 = 10;
+pub const CLASS_TOOL: u32 = 11;
+/// A class no mask ever shows: the jump between files, which is not a move.
+pub const CLASS_HIDDEN: u32 = 15;
+
+/// The playback speeds offered, in steps per second.
+pub const SPEEDS: [f64; 6] = [1.0, 5.0, 20.0, 100.0, 500.0, 2000.0];
+/// The speed playback starts with.
+pub const DEFAULT_SPEED: f64 = 20.0;
+
+/// Most cells the view asks for: enough for a picture, small enough to rebuild on each step.
+pub const VIEW_MAX_CELLS: usize = 1 << 18;
+
+/// Bytes of one stock vertex: position and normal (6 × f32), and 1.0 where the stock is cut
+/// (below its top, or cut through inside the stock box), 0.0 where it is not.
+pub const STOCK_VERTEX_BYTES: usize = 28;
+
+/// Circle segments of the tool's outline.
+const TOOL_SIDES: usize = 24;
+/// Line vertices of the tool's outline: two circles and four lines along the axis.
+pub const TOOL_VERTICES: usize = (2 * TOOL_SIDES + 4) * 2;
+
+/// A file of the program, as `job.run` returned it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SimFile {
+    pub name: String,
+    pub tool: Option<u32>,
+}
+
+/// A tool's size for drawing it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SimTool {
+    pub number: u32,
+    pub diameter: f64,
+    pub flute_length: f64,
+}
+
+/// What `sim.stock` returned with `include_path`: the program as the oracle read it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SimData {
+    pub setup: String,
+    /// Whether the oracle passed the program.
+    pub pass: bool,
+    pub files: Vec<SimFile>,
+    pub tools: Vec<SimTool>,
+    /// Segment `i` runs from `points[i]` to `points[i + 1]`.
+    pub points: Vec<PathPoint>,
+    pub classes: Vec<u8>,
+    /// Per step: the segments run once it has, its file and its line.
+    pub step_ends: Vec<u32>,
+    pub step_files: Vec<u32>,
+    pub step_lines: Vec<u32>,
+    /// `(first step, T number)`, in step order.
+    pub tool_changes: Vec<(usize, u32)>,
+}
+
+/// The oracle's stock after `at` steps, on the grid `sim.stock` returned.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StockField {
+    pub at: usize,
+    pub nx: usize,
+    pub ny: usize,
+    pub stride: u32,
+    pub cell: f64,
+    pub origin: [f64; 2],
+    pub bottom: f64,
+    pub top: f64,
+    /// Row-major (`j * nx + i`), each finite.
+    pub heights: Vec<f32>,
+}
+
+/// Where playback is in the program, for the G-code tab to follow (`Shell::current_line`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaybackLine {
+    pub setup: String,
+    /// Index into the files of the setup's `job.run` result (one per tool for split files).
+    pub file: usize,
+    /// The file's name in the oracle's report (`T1`, …).
+    pub name: String,
+    pub tool: Option<u32>,
+    /// 1-based line of the last step run.
+    pub line: usize,
+}
+
+fn finite(v: &Value, path: &str, key: &str) -> Result<f64, String> {
+    field(v, path, key)?
+        .as_f64()
+        .filter(|x| x.is_finite())
+        .ok_or_else(|| format!("{path}/{key} is not a finite number"))
+}
+
+fn words(v: &Value, path: &str, key: &str, n: usize) -> Result<Vec<u32>, String> {
+    let at = format!("{path}/{key}");
+    let bytes = base64::decode(text(v, path, key)?).map_err(|e| format!("{at}: {e}"))?;
+    if Some(bytes.len()) != n.checked_mul(4) {
+        return Err(format!("{at}: {} bytes for {n} values", bytes.len()));
+    }
+    Ok(bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|w| u32::from_le_bytes(*w))
+        .collect())
+}
+
+impl StockField {
+    /// The stock of a `sim.stock` value; heights must be finite and the grid within the cap.
+    pub fn from_value(v: &Value) -> Result<StockField, String> {
+        let at = count(v, "", "at")?;
+        let s = field(v, "", "stock")?;
+        let p = "/stock";
+        let nx = count(s, p, "nx")?;
+        let ny = count(s, p, "ny")?;
+        let n = nx
+            .checked_mul(ny)
+            .filter(|&n| n > 0 && n <= MAX_CELLS)
+            .ok_or_else(|| format!("{p}: a grid of {nx} × {ny} cells"))?;
+        let stride = u32::try_from(count(s, p, "stride")?)
+            .ok()
+            .filter(|&x| x > 0)
+            .ok_or_else(|| format!("{p}/stride is not a stride"))?;
+        let cell = finite(s, p, "cell_mm")?;
+        let (bottom, top) = (finite(s, p, "bottom")?, finite(s, p, "top")?);
+        if !(cell > 0.0 && bottom < top) {
+            return Err(format!("{p}: cell {cell} mm, bottom {bottom}, top {top}"));
+        }
+        let o = field(s, p, "origin")?
+            .as_array()
+            .filter(|a| a.len() == 2)
+            .ok_or_else(|| format!("{p}/origin is not a point"))?;
+        let mut origin = [0.0; 2];
+        for (x, q) in o.iter().zip(origin.iter_mut()) {
+            *q = x
+                .as_f64()
+                .filter(|x| x.is_finite())
+                .ok_or_else(|| format!("{p}/origin holds a non-finite number"))?;
+        }
+        let key = format!("{p}/heights_f32");
+        let bytes =
+            base64::decode(text(s, p, "heights_f32")?).map_err(|e| format!("{key}: {e}"))?;
+        if Some(bytes.len()) != n.checked_mul(4) {
+            return Err(format!("{key}: {} bytes for {n} cells", bytes.len()));
+        }
+        let heights = floats(&bytes, &key)?;
+        Ok(StockField {
+            at,
+            nx,
+            ny,
+            stride,
+            cell,
+            origin,
+            bottom,
+            top,
+            heights,
+        })
+    }
+
+    /// Height of cell `(i, j)`; `None` outside the grid.
+    pub fn height(&self, i: usize, j: usize) -> Option<f32> {
+        if i >= self.nx || j >= self.ny {
+            return None;
+        }
+        self.heights.get(j * self.nx + i).copied()
+    }
+}
+
+impl SimData {
+    /// The program of a `sim.stock` value with its path. Lengths, counts, classes, file
+    /// indices and coordinates are checked: bad data is an error, never a panic.
+    pub fn from_value(v: &Value) -> Result<SimData, String> {
+        let steps = count(v, "", "steps")?;
+        let mut files = Vec::new();
+        for (i, f) in field(v, "", "files")?
+            .as_array()
+            .ok_or_else(|| "/files is not a list".to_owned())?
+            .iter()
+            .enumerate()
+        {
+            let p = format!("/files/{i}");
+            files.push(SimFile {
+                name: text(f, &p, "name")?.to_owned(),
+                tool: match f.get("tool") {
+                    Some(t) => Some(
+                        t.as_u64()
+                            .and_then(|t| u32::try_from(t).ok())
+                            .ok_or_else(|| format!("{p}/tool is not a T number"))?,
+                    ),
+                    None => None,
+                },
+            });
+        }
+        let mut tools = Vec::new();
+        for (i, t) in field(v, "", "tools")?
+            .as_array()
+            .ok_or_else(|| "/tools is not a list".to_owned())?
+            .iter()
+            .enumerate()
+        {
+            let p = format!("/tools/{i}");
+            let tool = SimTool {
+                number: u32::try_from(count(t, &p, "number")?)
+                    .map_err(|_| format!("{p}/number is not a T number"))?,
+                diameter: finite(t, &p, "diameter")?,
+                flute_length: finite(t, &p, "flute_length")?,
+            };
+            if !(tool.diameter > 0.0 && tool.flute_length >= 0.0) {
+                return Err(format!("{p}: not a tool size"));
+            }
+            tools.push(tool);
+        }
+        let p = "/path";
+        let path = field(v, "", "path")?;
+        let n = count(path, p, "segments")?;
+        if n > MAX_SEGMENTS || steps > n {
+            return Err(format!("{p}: {n} segments for {steps} steps"));
+        }
+        let key = format!("{p}/points_f32");
+        let bytes =
+            base64::decode(text(path, p, "points_f32")?).map_err(|e| format!("{key}: {e}"))?;
+        if bytes.len() != (n + 1) * 24 {
+            return Err(format!(
+                "{key}: {} bytes, but {n} segments need {}",
+                bytes.len(),
+                (n + 1) * 24
+            ));
+        }
+        let points = floats(&bytes, &key)?
+            .as_chunks::<6>()
+            .0
+            .iter()
+            .map(|&[x, y, z, i, j, k]| PathPoint {
+                tip: [x, y, z],
+                axis: [i, j, k],
+            })
+            .collect();
+        let key = format!("{p}/classes_u8");
+        let classes =
+            base64::decode(text(path, p, "classes_u8")?).map_err(|e| format!("{key}: {e}"))?;
+        if classes.len() != n {
+            return Err(format!("{key}: {} classes for {n} segments", classes.len()));
+        }
+        if let Some((i, b)) = classes.iter().enumerate().find(|(_, b)| {
+            let kind = **b & !ARC_FLAG;
+            !(kind == seg::RAPID || kind == seg::FEED || kind == seg::JUMP)
+        }) {
+            return Err(format!("{key}: segment {i} has the unknown class {b}"));
+        }
+        let step_ends = words(path, p, "step_ends_u32", steps)?;
+        if step_ends.windows(2).any(|w| w[0] > w[1]) || step_ends.iter().any(|&e| e as usize > n) {
+            return Err(format!(
+                "{p}/step_ends_u32: not in order within the {n} segments"
+            ));
+        }
+        let step_files = words(path, p, "step_files_u32", steps)?;
+        if let Some(f) = step_files.iter().find(|&&f| f as usize >= files.len()) {
+            return Err(format!("{p}/step_files_u32: file {f} of {}", files.len()));
+        }
+        let step_lines = words(path, p, "step_lines_u32", steps)?;
+        if step_lines.contains(&0) {
+            return Err(format!("{p}/step_lines_u32: line 0"));
+        }
+        let mut tool_changes = Vec::new();
+        for (i, c) in field(path, p, "tool_changes")?
+            .as_array()
+            .ok_or_else(|| format!("{p}/tool_changes is not a list"))?
+            .iter()
+            .enumerate()
+        {
+            let q = format!("{p}/tool_changes/{i}");
+            let step = count(c, &q, "step")?;
+            let tool = u32::try_from(count(c, &q, "tool")?)
+                .map_err(|_| format!("{q}/tool is not a T number"))?;
+            if step > steps || tool_changes.last().is_some_and(|&(s, _)| s > step) {
+                return Err(format!("{q}: step {step} out of order"));
+            }
+            tool_changes.push((step, tool));
+        }
+        Ok(SimData {
+            setup: text(v, "", "setup")?.to_owned(),
+            pass: field(v, "", "pass")?
+                .as_bool()
+                .ok_or_else(|| "/pass is not a boolean".to_owned())?,
+            files,
+            tools,
+            points,
+            classes,
+            step_ends,
+            step_files,
+            step_lines,
+            tool_changes,
+        })
+    }
+
+    pub fn steps(&self) -> usize {
+        self.step_ends.len()
+    }
+
+    /// Segments run after the first `k` steps.
+    pub fn segments_at(&self, k: usize) -> usize {
+        k.checked_sub(1)
+            .and_then(|i| self.step_ends.get(i))
+            .map_or(0, |&e| e as usize)
+    }
+
+    /// The tool tip and axis after the first `k` steps (the program start for 0).
+    pub fn pose_at(&self, k: usize) -> Option<PathPoint> {
+        self.points.get(self.segments_at(k)).copied()
+    }
+
+    /// The file and line of the last step run after `k` steps; `None` for 0.
+    pub fn line_at(&self, k: usize) -> Option<(usize, usize)> {
+        let i = k.checked_sub(1)?;
+        let f = *self.step_files.get(i)? as usize;
+        let l = *self.step_lines.get(i)? as usize;
+        Some((f, l))
+    }
+
+    /// The tool loaded at step `k` (the one the next move cuts with).
+    pub fn tool_at(&self, k: usize) -> Option<SimTool> {
+        let step = k.saturating_sub(1);
+        let t = self
+            .tool_changes
+            .iter()
+            .take_while(|&&(s, _)| s <= step)
+            .last()
+            .map(|&(_, t)| t)?;
+        self.tools.iter().find(|x| x.number == t).copied()
+    }
+}
+
+/// The playback state machine: a position in `0..=steps` (the steps run), playing or paused,
+/// and a speed in steps per second.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Player {
+    steps: usize,
+    position: usize,
+    playing: bool,
+    speed: f64,
+    /// Steps owed to the next frame (fractional).
+    carry: f64,
+}
+
+impl Player {
+    /// Paused at `position` (clamped to the steps).
+    pub fn new(steps: usize, position: usize) -> Player {
+        Player {
+            steps,
+            position: position.min(steps),
+            playing: false,
+            speed: DEFAULT_SPEED,
+            carry: 0.0,
+        }
+    }
+
+    pub fn steps(&self) -> usize {
+        self.steps
+    }
+
+    pub fn position(&self) -> usize {
+        self.position
+    }
+
+    pub fn playing(&self) -> bool {
+        self.playing
+    }
+
+    pub fn speed(&self) -> f64 {
+        self.speed
+    }
+
+    /// Plays from the position, or from the start when at the end. Nothing to play without
+    /// steps.
+    pub fn play(&mut self) {
+        if self.steps == 0 {
+            return;
+        }
+        if self.position >= self.steps {
+            self.position = 0;
+        }
+        self.playing = true;
+        self.carry = 0.0;
+    }
+
+    pub fn pause(&mut self) {
+        self.playing = false;
+        self.carry = 0.0;
+    }
+
+    pub fn toggle(&mut self) {
+        if self.playing {
+            self.pause();
+        } else {
+            self.play();
+        }
+    }
+
+    /// One step on, paused; stays at the end.
+    pub fn step_forward(&mut self) {
+        self.pause();
+        self.position = (self.position + 1).min(self.steps);
+    }
+
+    /// One step back, paused; stays at the start.
+    pub fn step_back(&mut self) {
+        self.pause();
+        self.position = self.position.saturating_sub(1);
+    }
+
+    /// To step `k`, clamped to the steps; playing goes on from there.
+    pub fn seek(&mut self, k: usize) {
+        self.position = k.min(self.steps);
+        self.carry = 0.0;
+    }
+
+    pub fn to_start(&mut self) {
+        self.pause();
+        self.position = 0;
+    }
+
+    pub fn to_end(&mut self) {
+        self.pause();
+        self.position = self.steps;
+    }
+
+    /// The speed, steps per second; a value that is not finite or not above 0 is ignored.
+    pub fn set_speed(&mut self, speed: f64) {
+        if speed.is_finite() && speed > 0.0 {
+            self.speed = speed;
+        }
+    }
+
+    /// Moves on by `dt` seconds of playing; stops at the end. Returns whether the position
+    /// changed.
+    pub fn advance(&mut self, dt: f64) -> bool {
+        if !self.playing || !(dt.is_finite() && dt > 0.0) {
+            return false;
+        }
+        self.carry += dt * self.speed;
+        let n = self.carry.floor();
+        self.carry -= n;
+        let before = self.position;
+        let n = if n >= self.steps as f64 {
+            self.steps
+        } else {
+            n as usize
+        };
+        self.position = self.position.saturating_add(n).min(self.steps);
+        if self.position >= self.steps {
+            self.pause();
+        }
+        self.position != before
+    }
+}
+
+/// When to ask for the stock: each request runs the oracle on the program up to the step and
+/// holds the frame until it returns, so paused it waits for the position to settle, and
+/// playing it keeps the view responsive by asking at most every
+/// [`StockPolicy::PLAY_INTERVAL`] seconds and never more often than four times what the last
+/// request took. Once a request has taken longer than [`StockPolicy::AUTO_MAX`], the stock is
+/// updated only on the user's *Update stock* (a long program: the oracle needs seconds).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct StockPolicy {
+    /// When the position last changed, s (egui's clock).
+    pub changed: f64,
+    /// When the last request was made, s.
+    pub requested: f64,
+    /// How long the last request took, s: the time from the frame that made it to the next
+    /// frame, which it held up (egui's clock; no wall clock is read).
+    pub cost: f64,
+    /// A request was made and its cost is measured on the next frame.
+    pub measuring: bool,
+    /// A step whose request failed: not asked again.
+    pub failed: Option<usize>,
+}
+
+impl StockPolicy {
+    /// Paused, the position must rest this long, s.
+    pub const SETTLE: f64 = 0.15;
+    /// Playing, the shortest time between requests, s.
+    pub const PLAY_INTERVAL: f64 = 0.25;
+    /// Requests that took longer than this, s, are not made automatically any more.
+    pub const AUTO_MAX: f64 = 1.0;
+
+    /// Whether the stock follows the position by itself.
+    pub fn automatic(&self) -> bool {
+        self.cost <= Self::AUTO_MAX
+    }
+
+    /// The step to ask the stock for at `now`, if any.
+    pub fn want(&self, player: &Player, shown: usize, now: f64) -> Option<usize> {
+        let k = player.position();
+        if k == shown || self.failed == Some(k) || !self.automatic() {
+            return None;
+        }
+        let ready = if player.playing() {
+            now - self.requested >= Self::PLAY_INTERVAL.max(4.0 * self.cost)
+        } else {
+            now - self.changed >= Self::SETTLE
+        };
+        ready.then_some(k)
+    }
+
+    /// How long until [`StockPolicy::want`] may say yes, s (for a repaint).
+    pub fn wait(&self, player: &Player, now: f64) -> f64 {
+        let due = if player.playing() {
+            self.requested + Self::PLAY_INTERVAL.max(4.0 * self.cost)
+        } else {
+            self.changed + Self::SETTLE
+        };
+        (due - now).max(0.0)
+    }
+}
+
+/// The playback's line and mesh data, relative to the scene's origin like
+/// [`super::buffers::SceneBuffers`].
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PlaybackBuffers {
+    /// The path's points as line vertices; vertex `i` carries the class of segment `i`.
+    pub path: Vec<u8>,
+    pub path_vertices: u32,
+    /// Index pairs, one per segment in program order, so the first `k` segments are the
+    /// first `2k` indices.
+    pub path_indices: Vec<u8>,
+    /// The stock's top as a mesh ([`STOCK_VERTEX_BYTES`] per vertex) and its triangles.
+    pub field: Vec<u8>,
+    pub field_vertices: u32,
+    pub field_indices: Vec<u8>,
+    pub field_index_count: u32,
+    /// Top and bottom of the stock relative to the origin (the colour ramp of cut stock).
+    pub stock_z: [f32; 2],
+}
+
+fn class_of(b: u8) -> u32 {
+    match b & !ARC_FLAG {
+        seg::RAPID => CLASS_SIM_RAPID,
+        seg::FEED => CLASS_SIM_FEED,
+        _ => CLASS_HIDDEN,
+    }
+}
+
+fn push_vertex(out: &mut Vec<u8>, p: [f64; 3], class: u32) {
+    for v in p {
+        out.extend_from_slice(&(v as f32).to_le_bytes());
+    }
+    out.extend_from_slice(&class.to_le_bytes());
+}
+
+/// The path as line vertices and index pairs; fails when it does not fit 32-bit indices.
+pub fn build_path(
+    data: &SimData,
+    origin: [f64; 3],
+    out: &mut PlaybackBuffers,
+) -> Result<(), String> {
+    let n = data.classes.len();
+    let vertices = u32::try_from(data.points.len())
+        .map_err(|_| "too many path points for the GPU's 32-bit indices".to_owned())?;
+    let last = data.classes.last().copied().unwrap_or(seg::RAPID);
+    out.path = Vec::with_capacity(data.points.len().saturating_mul(LINE_VERTEX_BYTES));
+    for (i, p) in data.points.iter().enumerate() {
+        let class = class_of(data.classes.get(i).copied().unwrap_or(last));
+        push_vertex(
+            &mut out.path,
+            [0, 1, 2].map(|k| f64::from(p.tip[k]) - origin[k]),
+            class,
+        );
+    }
+    out.path_vertices = vertices;
+    out.path_indices = Vec::with_capacity(n.saturating_mul(8));
+    for i in 0..n as u32 {
+        out.path_indices.extend_from_slice(&i.to_le_bytes());
+        out.path_indices.extend_from_slice(&(i + 1).to_le_bytes());
+    }
+    Ok(())
+}
+
+/// The stock's top as a mesh through the cell centres, with normals from central
+/// differences. Squares whose four corners hold no material (at the bottom) are left out, so
+/// cut-through and outside cells show nothing; the edge of the material slopes down over one
+/// cell. A vertex is marked cut where its cell is below the stock's top, or has no material
+/// left inside `stock_box` (cut through); the stock's own sides stay uncut.
+pub fn field_mesh(
+    s: &StockField,
+    origin: [f64; 3],
+    stock_box: Option<Bounds>,
+    out: &mut PlaybackBuffers,
+) -> Result<(), String> {
+    let n = s.nx.checked_mul(s.ny).ok_or("the grid is too large")?;
+    let vertices = u32::try_from(n).map_err(|_| "too many stock cells for 32-bit indices")?;
+    let bottom = s.bottom as f32;
+    let h = |i: usize, j: usize| s.height(i, j).unwrap_or(bottom);
+    out.field = Vec::with_capacity(n.saturating_mul(STOCK_VERTEX_BYTES));
+    let top = s.top as f32;
+    let inside = |x: f64, y: f64| {
+        stock_box.is_some_and(|b| {
+            (b.min[0]..=b.max[0]).contains(&x) && (b.min[1]..=b.max[1]).contains(&y)
+        })
+    };
+    for j in 0..s.ny {
+        for i in 0..s.nx {
+            let x = s.origin[0] + i as f64 * s.cell;
+            let y = s.origin[1] + j as f64 * s.cell;
+            let z = f64::from(h(i, j));
+            let dx = f64::from(h((i + 1).min(s.nx - 1), j) - h(i.saturating_sub(1), j));
+            let dy = f64::from(h(i, (j + 1).min(s.ny - 1)) - h(i, j.saturating_sub(1)));
+            let nrm = [-dx, -dy, 2.0 * s.cell];
+            let len = (nrm[0] * nrm[0] + nrm[1] * nrm[1] + nrm[2] * nrm[2]).sqrt();
+            let nrm = if len > 0.0 {
+                nrm.map(|v| v / len)
+            } else {
+                [0.0, 0.0, 1.0]
+            };
+            let hz = h(i, j);
+            let cut = if hz > bottom { hz < top } else { inside(x, y) };
+            for v in [x - origin[0], y - origin[1], z - origin[2]]
+                .into_iter()
+                .chain(nrm)
+                .chain([if cut { 1.0 } else { 0.0 }])
+            {
+                out.field.extend_from_slice(&(v as f32).to_le_bytes());
+            }
+        }
+    }
+    out.field_vertices = vertices;
+    out.field_indices = Vec::new();
+    let mut count = 0u32;
+    for j in 0..s.ny.saturating_sub(1) {
+        for i in 0..s.nx.saturating_sub(1) {
+            if [h(i, j), h(i + 1, j), h(i, j + 1), h(i + 1, j + 1)]
+                .iter()
+                .all(|&z| z <= bottom)
+            {
+                continue;
+            }
+            let a = (j * s.nx + i) as u32;
+            let b = a + 1;
+            let c = a + s.nx as u32;
+            let d = c + 1;
+            for k in [a, b, d, a, d, c] {
+                out.field_indices.extend_from_slice(&k.to_le_bytes());
+            }
+            count = count.checked_add(6).ok_or("too many stock triangles")?;
+        }
+    }
+    out.field_index_count = count;
+    out.stock_z = [(s.top - origin[2]) as f32, (s.bottom - origin[2]) as f32];
+    Ok(())
+}
+
+/// The tool's outline at a pose: circles at the tip and at the top of the flutes, joined by
+/// four lines along the tool axis (rule 7: the axis is the pose's, never assumed +Z). Line
+/// vertices relative to `origin`, [`TOOL_VERTICES`] of them.
+pub fn tool_lines(pose: PathPoint, tool: SimTool, origin: [f64; 3]) -> Vec<u8> {
+    let tip = [0, 1, 2].map(|k| f64::from(pose.tip[k]) - origin[k]);
+    let mut a = pose.axis.map(f64::from);
+    let len = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
+    a = if len > 0.0 && len.is_finite() {
+        a.map(|v| v / len)
+    } else {
+        [0.0, 0.0, 1.0]
+    };
+    // Two unit vectors across the axis.
+    let helper = if a[2].abs() < 0.9 {
+        [0.0, 0.0, 1.0]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    let cross = |u: [f64; 3], v: [f64; 3]| {
+        [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ]
+    };
+    let mut u = cross(a, helper);
+    let ul = (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt().max(1e-12);
+    u = u.map(|x| x / ul);
+    let v = cross(a, u);
+    let r = tool.diameter / 2.0;
+    let top = tool.flute_length.max(tool.diameter);
+    let at = |angle: f64, h: f64| -> [f64; 3] {
+        let (c, s) = (m::cos(angle), m::sin(angle));
+        [0, 1, 2].map(|k| tip[k] + (u[k] * c + v[k] * s) * r + a[k] * h)
+    };
+    let step = 2.0 * m::PI / TOOL_SIDES as f64;
+    let mut out = Vec::with_capacity(TOOL_VERTICES * LINE_VERTEX_BYTES);
+    for h in [0.0, top] {
+        for i in 0..TOOL_SIDES {
+            push_vertex(&mut out, at(i as f64 * step, h), CLASS_TOOL);
+            push_vertex(&mut out, at((i + 1) as f64 * step, h), CLASS_TOOL);
+        }
+    }
+    for i in 0..4 {
+        let angle = i as f64 * m::PI / 2.0;
+        push_vertex(&mut out, at(angle, 0.0), CLASS_TOOL);
+        push_vertex(&mut out, at(angle, top), CLASS_TOOL);
+    }
+    out
+}
+
+/// A loaded playback: the program, the player, the stock shown and its buffers.
+#[derive(Debug, Clone)]
+pub struct Playback {
+    pub data: SimData,
+    pub player: Player,
+    pub policy: StockPolicy,
+    /// The stock shown: the oracle's after `stock.at` steps.
+    pub stock: StockField,
+    pub buffers: Arc<PlaybackBuffers>,
+    /// The scene origin the buffers are relative to.
+    pub origin: [f64; 3],
+    /// The scene's stock box (where a cell without material was cut through).
+    pub stock_box: Option<Bounds>,
+    pub generation: u64,
+    /// The last stock request that failed, with its error.
+    pub error: Option<String>,
+    pub show_field: bool,
+}
+
+impl Playback {
+    fn build(
+        data: &SimData,
+        stock: &StockField,
+        origin: [f64; 3],
+        stock_box: Option<Bounds>,
+    ) -> Result<PlaybackBuffers, String> {
+        let mut b = PlaybackBuffers::default();
+        build_path(data, origin, &mut b)?;
+        field_mesh(stock, origin, stock_box, &mut b)?;
+        Ok(b)
+    }
+}
+
+impl View3d {
+    pub fn playback(&self) -> Option<&Playback> {
+        self.playback.as_deref()
+    }
+
+    pub fn playback_mut(&mut self) -> Option<&mut Playback> {
+        self.playback.as_deref_mut()
+    }
+
+    /// The problem of the last `sim.stock` that did not load, if any.
+    pub fn playback_error(&self) -> Option<&str> {
+        self.sim_error.as_deref()
+    }
+
+    /// Ends the playback (the program it shows changed, or the user closed it).
+    pub fn clear_playback(&mut self) {
+        self.playback = None;
+        self.sim_error = None;
+    }
+
+    /// The scene's origin and stock box.
+    fn origin(&self) -> Option<([f64; 3], Option<Bounds>)> {
+        match &self.state {
+            ViewState::Ready(l) => Some((l.buffers.origin, l.stock)),
+            _ => None,
+        }
+    }
+
+    /// Takes the first `sim.stock` result (with the path); playback starts paused at the step
+    /// its stock is for. An error, or a result that does not decode, is shown, never drawn.
+    pub fn load_playback(&mut self, result: Result<Value, CommandError>) {
+        self.playback = None;
+        self.sim_error = None;
+        let origin = self.origin();
+        let loaded = result
+            .map_err(|e| format!("{}: {}", e.code, e.message))
+            .and_then(|v| {
+                let value = v.get("value").ok_or("the result has no value")?;
+                let data = SimData::from_value(value)?;
+                let stock = StockField::from_value(value)?;
+                if stock.at > data.steps() {
+                    return Err(format!("stock at step {} of {}", stock.at, data.steps()));
+                }
+                let (origin, stock_box) = origin.ok_or("the view has no scene")?;
+                let buffers = Playback::build(&data, &stock, origin, stock_box)?;
+                Ok((data, stock, origin, stock_box, buffers))
+            });
+        match loaded {
+            Ok((data, stock, origin, stock_box, buffers)) => {
+                self.generation = self.generation.wrapping_add(1);
+                let player = Player::new(data.steps(), stock.at);
+                self.playback = Some(Box::new(Playback {
+                    data,
+                    player,
+                    policy: StockPolicy {
+                        changed: self.now,
+                        requested: self.now,
+                        ..StockPolicy::default()
+                    },
+                    stock,
+                    buffers: Arc::new(buffers),
+                    origin,
+                    stock_box,
+                    generation: self.generation,
+                    error: None,
+                    show_field: true,
+                }));
+            }
+            Err(e) => self.sim_error = Some(format!("the simulation does not load: {e}")),
+        }
+    }
+
+    /// Takes a stock-only `sim.stock` result for step `at`.
+    pub fn load_stock(&mut self, at: usize, result: Result<Value, CommandError>) {
+        let now = self.now;
+        let Some(p) = self.playback.as_deref_mut() else {
+            return;
+        };
+        p.policy.requested = now;
+        p.policy.measuring = true;
+        let stock = result
+            .map_err(|e| format!("{}: {}", e.code, e.message))
+            .and_then(|v| {
+                let value = v.get("value").ok_or("the result has no value")?;
+                let s = StockField::from_value(value)?;
+                if s.at != at {
+                    return Err(format!("asked for step {at}, got step {}", s.at));
+                }
+                let steps = count(value, "", "steps")?;
+                if steps != p.data.steps() {
+                    return Err(format!(
+                        "the program changed ({steps} steps, not {}); simulate it again",
+                        p.data.steps()
+                    ));
+                }
+                let mut b = (*p.buffers).clone();
+                field_mesh(&s, p.origin, p.stock_box, &mut b)?;
+                Ok((s, b))
+            });
+        match stock {
+            Ok((s, b)) => {
+                p.stock = s;
+                p.buffers = Arc::new(b);
+                p.error = None;
+                p.policy.failed = None;
+                self.generation = self.generation.wrapping_add(1);
+                p.generation = self.generation;
+            }
+            Err(e) => {
+                p.policy.failed = Some(at);
+                p.error = Some(format!("the stock at step {at} does not load: {e}"));
+            }
+        }
+    }
+
+    /// Where playback is, for the G-code tab: the file and line of the last step run.
+    pub fn current_line(&self) -> Option<PlaybackLine> {
+        let p = self.playback.as_deref()?;
+        let (file, line) = p.data.line_at(p.player.position())?;
+        let f = p.data.files.get(file)?;
+        Some(PlaybackLine {
+            setup: p.data.setup.clone(),
+            file,
+            name: f.name.clone(),
+            tool: f.tool,
+            line,
+        })
+    }
+
+    /// Rebuilds the buffers when the scene's origin moved (the scene was reloaded).
+    pub(super) fn follow_origin(&mut self) {
+        let Some((origin, stock_box)) = self.origin() else {
+            self.playback = None;
+            return;
+        };
+        let Some(p) = self.playback.as_deref_mut() else {
+            return;
+        };
+        if p.origin == origin && p.stock_box == stock_box {
+            return;
+        }
+        match Playback::build(&p.data, &p.stock, origin, stock_box) {
+            Ok(b) => {
+                p.buffers = Arc::new(b);
+                p.origin = origin;
+                p.stock_box = stock_box;
+                self.generation = self.generation.wrapping_add(1);
+                p.generation = self.generation;
+            }
+            Err(e) => {
+                self.sim_error = Some(format!("the simulation does not load: {e}"));
+                self.playback = None;
+            }
+        }
+    }
+
+    /// The playback bar: start, back, play or pause, step, end, the step slider and the speed.
+    /// Advances playing by the frame's time and returns the step whose stock to ask for.
+    pub(super) fn playback_bar(&mut self, ui: &mut Ui) -> Option<ViewAction> {
+        let (now, dt) = ui.input(|i| (i.time, f64::from(i.stable_dt)));
+        self.now = now;
+        if let Some(e) = &self.sim_error {
+            ui.colored_label(ui.visuals().error_fg_color, e.clone());
+        }
+        let p = self.playback.as_deref_mut()?;
+        if p.policy.measuring {
+            p.policy.measuring = false;
+            let cost = now - p.policy.requested;
+            p.policy.cost = if cost.is_finite() { cost.max(0.0) } else { 0.0 };
+        }
+        let before = p.player.position();
+        // A frame held up by a stock request does not jump playback ahead.
+        p.player.advance(dt.min(0.25));
+        let mut close = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new("Playback").strong());
+            if ui
+                .button("Start")
+                .on_hover_text("To the stock before the first move")
+                .clicked()
+            {
+                p.player.to_start();
+            }
+            if ui.button("Back").on_hover_text("One step back").clicked() {
+                p.player.step_back();
+            }
+            let play = if p.player.playing() { "Pause" } else { "Play" };
+            if ui.button(play).clicked() {
+                p.player.toggle();
+            }
+            if ui.button("Step").on_hover_text("One step on").clicked() {
+                p.player.step_forward();
+            }
+            if ui
+                .button("End")
+                .on_hover_text("To the oracle's final stock")
+                .clicked()
+            {
+                p.player.to_end();
+            }
+            let mut k = p.player.position();
+            let steps = p.player.steps();
+            let slider = ui.add(
+                egui::Slider::new(&mut k, 0..=steps)
+                    .text("Step")
+                    .clamping(egui::SliderClamping::Always),
+            );
+            if slider.changed() {
+                p.player.seek(k);
+            }
+            let mut speed = p.player.speed();
+            egui::ComboBox::from_label("Steps/s")
+                .selected_text(format!("{speed}"))
+                .show_ui(ui, |ui| {
+                    for s in SPEEDS {
+                        ui.selectable_value(&mut speed, s, format!("{s}"));
+                    }
+                });
+            p.player.set_speed(speed);
+            ui.checkbox(&mut p.show_field, "Simulated stock");
+            if ui.button("Close playback").clicked() {
+                close = true;
+            }
+        });
+        if close {
+            self.clear_playback();
+            return None;
+        }
+        let p = self.playback.as_deref_mut()?;
+        let k = p.player.position();
+        if k != before {
+            p.policy.changed = now;
+        }
+        let mut update = false;
+        ui.horizontal_wrapped(|ui| {
+            let at = match p.data.line_at(k) {
+                Some((f, l)) => {
+                    let name = p.data.files.get(f).map_or("?", |f| f.name.as_str());
+                    format!("step {k} of {}: {name} line {l}", p.player.steps())
+                }
+                None => format!("step 0 of {}: before the first move", p.player.steps()),
+            };
+            ui.label(at);
+            ui.separator();
+            if p.stock.at == k {
+                ui.label(format!("stock: the oracle's after step {k}"));
+            } else {
+                let note = if p.policy.automatic() {
+                    "updating"
+                } else {
+                    "not this step"
+                };
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    format!("stock: the oracle's after step {} ({note})", p.stock.at),
+                );
+                let r = ui.button("Update stock").on_hover_text(format!(
+                    "Runs sim.stock: the oracle on the program up to step {k}; the last one took {:.1} s",
+                    p.policy.cost
+                ));
+                if r.clicked() {
+                    update = true;
+                }
+            }
+            if !p.data.pass {
+                ui.separator();
+                ui.colored_label(
+                    ui.visuals().error_fg_color,
+                    "the oracle failed this program",
+                );
+            }
+        });
+        if let Some(e) = &p.error {
+            ui.colored_label(ui.visuals().error_fg_color, e.clone());
+        }
+        if p.player.playing() {
+            ui.ctx().request_repaint();
+        }
+        let want = if update {
+            Some(k)
+        } else {
+            p.policy.want(&p.player, p.stock.at, now)
+        };
+        if want.is_none() && p.stock.at != k && p.policy.failed != Some(k) && p.policy.automatic() {
+            let wait = p.policy.wait(&p.player, now);
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(wait.min(1.0)));
+        }
+        want.map(ViewAction::SimStock)
+    }
+
+    /// What the GPU draws of the playback this frame.
+    #[cfg(feature = "wgpu")]
+    pub(super) fn playback_frame(&self) -> Option<super::gpu::PlaybackFrame> {
+        let p = self.playback.as_deref()?;
+        let k = p.player.position();
+        let tool = match (p.data.pose_at(k), p.data.tool_at(k)) {
+            (Some(pose), Some(t)) => tool_lines(pose, t, p.origin),
+            _ => Vec::new(),
+        };
+        Some(super::gpu::PlaybackFrame {
+            generation: p.generation,
+            buffers: Arc::clone(&p.buffers),
+            path_segments: u32::try_from(p.data.segments_at(k)).unwrap_or(u32::MAX),
+            show_field: p.show_field,
+            tool,
+        })
+    }
+}

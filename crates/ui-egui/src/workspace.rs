@@ -385,6 +385,8 @@ impl Shell {
             self.ws.calcs.insert(id, Calc { snapshot, outcome });
         }
         self.view_stale = true;
+        // The playback showed the program before this calculation.
+        self.view.clear_playback();
         self.ws.message = (!errors.is_empty()).then_some(Message {
             error: true,
             lines: errors,

@@ -210,7 +210,7 @@ fn supplied_fonts_come_before_the_bundled_ones() {
 }
 
 /// A 100 × 60 × 20 mm box as binary STL (12 triangles).
-fn box_stl() -> Vec<u8> {
+pub(crate) fn box_stl() -> Vec<u8> {
     let c = |i: usize| -> [f32; 3] {
         [
             if i & 1 == 0 { 0.0 } else { 100.0 },
@@ -247,7 +247,7 @@ fn box_stl() -> Vec<u8> {
 }
 
 /// A facing job on the box, with its machine inline (the harness has no machine library).
-fn facing_job(stl: &[u8]) -> Value {
+pub(crate) fn facing_job(stl: &[u8]) -> Value {
     let mut machine: Value =
         serde_json::from_str(include_str!("../../../machines/generic-grbl-300x300.json")).unwrap();
     machine.as_object_mut().unwrap().remove("$schema");

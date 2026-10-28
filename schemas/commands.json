@@ -8366,6 +8366,693 @@
   },
   {
     "docs": {
+      "body": "Uses the programs the last `job.run` of this session posted and the oracle judged for the job source (`path`, `session` or inline) and setup, passed or not; when there are none, it runs the pipeline of `job.run` first (generate, post, verify; nothing is written) and keeps the result. A step is a line with at least one move, over the files in order; `at: k` is the stock after the first k steps: the oracle's own final stock of the program cut off after that line, so playback shows what the oracle checked, never the preview. Each call below the last step runs the oracle on that prefix, which takes about as long as verifying it. The grid is reduced by `stride` (each cell the lowest of the cells it covers) to fit `max_cells`; more cells than that are an error, never a cut-off grid. The path (`include_path`) is the program read with the dialect's profile and the oracle's forward kinematics, arcs as chords within `tolerance`, with each step's file and line so a G-code view can follow. Bulk arrays are base64 of little-endian numbers. No G-code is returned or written.",
+      "examples": [
+        {
+          "expect": {
+            "error": "no_open_job"
+          },
+          "params": {
+            "session": true
+          },
+          "title": "No job open in the session"
+        },
+        {
+          "expect": {
+            "error": "io"
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "block",
+                  "source": {
+                    "format": "stl",
+                    "path": "part.stl",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "facing": {}
+                      },
+                      "tool": "flat6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            }
+          },
+          "title": "A job whose part file is missing"
+        },
+        {
+          "expect": {
+            "error": "invalid_params"
+          },
+          "params": {
+            "session": true,
+            "stride": 0
+          },
+          "title": "A stride out of range"
+        }
+      ],
+      "read_only": true,
+      "summary": "Simulation playback: the oracle's stock model of a setup after any step of its program, and the path as the oracle read it."
+    },
+    "id": "sim.stock",
+    "output_schema": {
+      "$defs": {
+        "Diagnostic": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Location"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            }
+          },
+          "required": [
+            "severity",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "Location": {
+          "description": "Where a diagnostic points.",
+          "oneOf": [
+            {
+              "description": "A JSON pointer into the command's params.",
+              "properties": {
+                "kind": {
+                  "const": "param",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A place in a file: a JSON pointer, or a line and column.",
+              "properties": {
+                "column": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "file",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An operation by id.",
+              "properties": {
+                "kind": {
+                  "const": "op",
+                  "type": "string"
+                },
+                "op_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "op_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A point in the workpiece frame (mm).",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "point",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A line of a G-code program (1-based).",
+              "properties": {
+                "kind": {
+                  "const": "gcode_line",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "line"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        },
+        "SimFile": {
+          "properties": {
+            "first_step": {
+              "description": "Its first step and its number of steps.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "description": "The name the oracle's report uses (`T1`, …), as in `job.run`'s files.",
+              "type": "string"
+            },
+            "steps": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "tool": {
+              "description": "The T number loaded for the file.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "first_step",
+            "steps"
+          ],
+          "type": "object"
+        },
+        "SimGrid": {
+          "properties": {
+            "bottom": {
+              "description": "The stock box's bottom and top, mm.",
+              "format": "double",
+              "type": "number"
+            },
+            "cell_mm": {
+              "description": "Spacing of the reported cells, mm.",
+              "format": "double",
+              "type": "number"
+            },
+            "heights_f32": {
+              "description": "Base64 of little-endian `f32`, row-major (`j · nx + i`): the top of material, each in\n`[bottom, top]`; `bottom` where none is left (cut through, or outside the stock).",
+              "type": "string"
+            },
+            "material_cells": {
+              "description": "Cells with material above the bottom.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "nx": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "ny": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "oracle_cell_mm": {
+              "description": "The oracle's cell size, mm.",
+              "format": "double",
+              "type": "number"
+            },
+            "origin": {
+              "description": "Centre of cell (0, 0) in the workpiece frame, mm; cell (i, j) is `i·cell_mm`,\n`j·cell_mm` from it.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "stride": {
+              "description": "Oracle cells per reported cell along each side.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "top": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "nx",
+            "ny",
+            "stride",
+            "cell_mm",
+            "oracle_cell_mm",
+            "origin",
+            "bottom",
+            "top",
+            "heights_f32",
+            "material_cells"
+          ],
+          "type": "object"
+        },
+        "SimPath": {
+          "properties": {
+            "classes_u8": {
+              "description": "Base64, one byte per segment: 0 rapid, 1 feed, 2 a jump to the next file's start (not\na move), plus 16 for a chord of an arc.",
+              "type": "string"
+            },
+            "points_f32": {
+              "description": "Base64 of little-endian `f32`, six per point: the tip x, y, z and the tool axis x, y, z\nin the workpiece frame. Point 0 is the program start; segment `i` runs from point `i` to\npoint `i + 1`.",
+              "type": "string"
+            },
+            "segments": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "step_ends_u32": {
+              "description": "Base64 of little-endian `u32`, one per step: the number of segments once it has run.",
+              "type": "string"
+            },
+            "step_files_u32": {
+              "description": "Base64 of little-endian `u32`, one per step: its file (index into `files`).",
+              "type": "string"
+            },
+            "step_lines_u32": {
+              "description": "Base64 of little-endian `u32`, one per step: its line in that file (1-based).",
+              "type": "string"
+            },
+            "tolerance": {
+              "description": "The chord tolerance used, mm.",
+              "format": "double",
+              "type": "number"
+            },
+            "tool_changes": {
+              "description": "The tool loaded from each step on, in step order.",
+              "items": {
+                "$ref": "#/$defs/ToolFrom"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "segments",
+            "points_f32",
+            "classes_u8",
+            "step_ends_u32",
+            "step_files_u32",
+            "step_lines_u32",
+            "tool_changes",
+            "tolerance"
+          ],
+          "type": "object"
+        },
+        "SimStock": {
+          "properties": {
+            "at": {
+              "description": "The stock is the oracle's after this many steps.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "file": {
+              "description": "The file and line of the last step run (absent at step 0).",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "files": {
+              "items": {
+                "$ref": "#/$defs/SimFile"
+              },
+              "type": "array"
+            },
+            "line": {
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "pass": {
+              "description": "Whether the oracle passed the program (the stock is shown either way).",
+              "type": "boolean"
+            },
+            "path": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SimPath"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "setup": {
+              "type": "string"
+            },
+            "steps": {
+              "description": "Steps of the timeline: lines with at least one move, over all files in order.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "stock": {
+              "$ref": "#/$defs/SimGrid"
+            },
+            "tools": {
+              "items": {
+                "$ref": "#/$defs/SimTool"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "setup",
+            "pass",
+            "files",
+            "tools",
+            "steps",
+            "at",
+            "stock"
+          ],
+          "type": "object"
+        },
+        "SimTool": {
+          "properties": {
+            "diameter": {
+              "description": "Cutting diameter, mm (the measured one when set).",
+              "format": "double",
+              "type": "number"
+            },
+            "flute_length": {
+              "format": "double",
+              "type": "number"
+            },
+            "number": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "number",
+            "diameter",
+            "flute_length"
+          ],
+          "type": "object"
+        },
+        "ToolFrom": {
+          "properties": {
+            "step": {
+              "description": "The first step with this tool loaded.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "tool": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "step",
+            "tool"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A command's result: the value plus every warning (warnings never vanish).",
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "type": "array"
+        },
+        "value": {
+          "$ref": "#/$defs/SimStock"
+        }
+      },
+      "required": [
+        "value",
+        "diagnostics"
+      ],
+      "title": "Output",
+      "type": "object"
+    },
+    "params_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "default": null,
+          "description": "The stock after this many steps (0: the stock before the first move). Default: after\nthe last step, the oracle's final stock.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "include_path": {
+          "default": null,
+          "description": "Include the path and the steps (default true); a player that has them asks for the stock\nalone.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "job": {
+          "default": null,
+          "description": "The job itself."
+        },
+        "max_cells": {
+          "default": null,
+          "description": "Most cells to return (1 to 64 000 000); a grid with more at the given `stride` is an\nerror. Default 1 048 576.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_segments": {
+          "default": null,
+          "description": "Most path segments (1 to 16 000 000); a longer path is an error, never cut short.\nDefault 4 000 000.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "path": {
+          "default": null,
+          "description": "Path of the job file. Give this, `session` or `job`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session": {
+          "default": false,
+          "description": "True: the job open in the session.",
+          "type": "boolean"
+        },
+        "setup": {
+          "default": null,
+          "description": "The setup id. Default: the job's only setup.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stride": {
+          "default": null,
+          "description": "Report every `stride × stride` block of the oracle's cells as one cell, the lowest of\nthem (1 to 256). Default: the smallest stride that fits `max_cells`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tolerance": {
+          "default": null,
+          "description": "Chord tolerance for arcs in the path, mm (0.0001 to 10). Default 0.01.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "title": "StockParams",
+      "type": "object"
+    }
+  },
+  {
+    "docs": {
       "body": "Imports the parts (a part whose sha256 differs from the job is an error), plans each enabled operation, links it with the strict rapid policy and checks the result with `ir::validate`. The program stays in the session; writing G-code needs the post and the verifier, which `job.run` adds.",
       "examples": [
         {

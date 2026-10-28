@@ -2,7 +2,9 @@
 //! into an offscreen colour and depth target of the view's size, then copies it into egui's
 //! render pass. The offscreen target gives the view its own depth buffer, so the app needs none
 //! from eframe. The same [`ViewRenderer`] renders without egui for the benchmark
-//! (`examples/view3d_bench.rs`).
+//! (`examples/view3d_bench.rs`). Simulation playback (M2.6) adds the oracle's stock as a
+//! height-field mesh, the path up to the current step and the tool, from
+//! [`super::playback::PlaybackBuffers`].
 //!
 //! Source: the wgpu 30 API documentation (render pipelines, vertex buffers, `LineList` and
 //! `TriangleList` primitives, depth testing) and egui_wgpu's `CallbackTrait` documentation.
@@ -11,6 +13,9 @@ use super::buffers::LINE_VERTEX_BYTES;
 use super::buffers::MESH_VERTEX_BYTES;
 use super::buffers::PALETTE_LEN;
 use super::buffers::SceneBuffers;
+use super::playback::PlaybackBuffers;
+use super::playback::STOCK_VERTEX_BYTES;
+use super::playback::TOOL_VERTICES;
 use egui_wgpu::wgpu;
 use egui_wgpu::wgpu::util::DeviceExt;
 use std::sync::Arc;
@@ -19,7 +24,7 @@ use std::sync::Mutex;
 /// The offscreen colour format; the colours in it are sRGB-encoded.
 pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-const UNIFORM_BYTES: usize = 64 + 16 + 16 + PALETTE_LEN * 16 + 16;
+const UNIFORM_BYTES: usize = 64 + 16 + 16 + PALETTE_LEN * 16 + 16 + 16;
 
 /// What one frame of the view draws with.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -38,8 +43,14 @@ pub struct Uniforms {
 }
 
 impl Uniforms {
-    /// The uniform block as `view3d.wgsl` declares it.
+    /// The uniform block as `view3d.wgsl` declares it, without simulated stock.
     pub fn bytes(&self) -> Vec<u8> {
+        self.bytes_with_stock(None)
+    }
+
+    /// The uniform block with the simulated stock's top and bottom (relative z) when it is
+    /// drawn.
+    pub fn bytes_with_stock(&self, stock: Option<[f32; 2]>) -> Vec<u8> {
         let mut out = Vec::with_capacity(UNIFORM_BYTES);
         let mut f = |v: f32| out.extend_from_slice(&v.to_le_bytes());
         for col in self.view_proj {
@@ -54,8 +65,33 @@ impl Uniforms {
         for v in [self.visible, u32::from(self.show_mesh), 0, 0] {
             out.extend_from_slice(&v.to_le_bytes());
         }
+        let [top, bottom] = stock.unwrap_or([0.0, 0.0]);
+        for v in [top, bottom, if stock.is_some() { 1.0 } else { 0.0 }, 0.0] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
         out
     }
+}
+
+/// What the playback draws in one frame.
+#[derive(Debug, Clone)]
+pub struct PlaybackFrame {
+    /// Changes whenever the buffers do.
+    pub generation: u64,
+    pub buffers: Arc<PlaybackBuffers>,
+    /// Path segments to draw (those run so far).
+    pub path_segments: u32,
+    /// Draw the simulated stock.
+    pub show_field: bool,
+    /// The tool's outline: line vertices, at most [`TOOL_VERTICES`].
+    pub tool: Vec<u8>,
+}
+
+/// The playback's buffers on the GPU.
+struct UploadedPlayback {
+    generation: u64,
+    path: Option<(wgpu::Buffer, wgpu::Buffer)>,
+    field: Option<(wgpu::Buffer, wgpu::Buffer, u32)>,
 }
 
 /// A scene's buffers on the GPU.
@@ -78,12 +114,16 @@ struct Target {
 pub struct ViewRenderer {
     line: wgpu::RenderPipeline,
     mesh: wgpu::RenderPipeline,
+    stock: wgpu::RenderPipeline,
     blit: wgpu::RenderPipeline,
     blit_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     uniforms: wgpu::Buffer,
     bind: wgpu::BindGroup,
     scene: Option<Uploaded>,
+    playback: Option<UploadedPlayback>,
+    /// The tool's outline, rewritten each frame.
+    tool: wgpu::Buffer,
     target: Option<Target>,
     max_buffer: u64,
     max_texture: u32,
@@ -189,6 +229,7 @@ impl ViewRenderer {
         })];
         let line_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Uint32];
         let mesh_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
+        let stock_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32];
         let pipeline = |label: &str,
                         vs: &str,
                         fs: &str,
@@ -233,6 +274,19 @@ impl ViewRenderer {
             &[Some(vertex_layout(MESH_VERTEX_BYTES, &mesh_attrs))],
             wgpu::PrimitiveTopology::TriangleList,
         );
+        let stock = pipeline(
+            "pathcraft view3d stock",
+            "vs_stock",
+            "fs_stock",
+            &[Some(vertex_layout(STOCK_VERTEX_BYTES, &stock_attrs))],
+            wgpu::PrimitiveTopology::TriangleList,
+        );
+        let tool = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("pathcraft view3d tool"),
+            size: (TOOL_VERTICES * LINE_VERTEX_BYTES) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
 
         let blit_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("pathcraft view3d blit"),
@@ -297,12 +351,15 @@ impl ViewRenderer {
         ViewRenderer {
             line,
             mesh,
+            stock,
             blit,
             blit_layout,
             sampler,
             uniforms,
             bind,
             scene: None,
+            playback: None,
+            tool,
             target: None,
             max_buffer: limits.max_buffer_size,
             max_texture: limits.max_texture_dimension_2d,
@@ -384,6 +441,82 @@ impl ViewRenderer {
         Ok(())
     }
 
+    /// Uploads the playback's buffers unless generation `generation` is already on the GPU.
+    pub fn upload_playback(
+        &mut self,
+        device: &wgpu::Device,
+        generation: u64,
+        b: &PlaybackBuffers,
+    ) -> Result<(), String> {
+        if self
+            .playback
+            .as_ref()
+            .is_some_and(|p| p.generation == generation)
+        {
+            return Ok(());
+        }
+        self.playback = None;
+        for (what, len) in [
+            ("path", b.path.len()),
+            ("path index", b.path_indices.len()),
+            ("stock", b.field.len()),
+            ("stock index", b.field_indices.len()),
+        ] {
+            if len as u64 > self.max_buffer {
+                return Err(format!(
+                    "the {what} buffer needs {len} bytes; this GPU allows {}",
+                    self.max_buffer
+                ));
+            }
+        }
+        let init = |label: &str, contents: &[u8], usage: wgpu::BufferUsages| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents,
+                usage,
+            })
+        };
+        let created = guarded(device, || {
+            let path = (b.path_vertices > 1).then(|| {
+                (
+                    init(
+                        "pathcraft playback path",
+                        &b.path,
+                        wgpu::BufferUsages::VERTEX,
+                    ),
+                    init(
+                        "pathcraft playback path indices",
+                        &b.path_indices,
+                        wgpu::BufferUsages::INDEX,
+                    ),
+                )
+            });
+            let field = (b.field_index_count > 0).then(|| {
+                (
+                    init(
+                        "pathcraft playback stock",
+                        &b.field,
+                        wgpu::BufferUsages::VERTEX,
+                    ),
+                    init(
+                        "pathcraft playback stock indices",
+                        &b.field_indices,
+                        wgpu::BufferUsages::INDEX,
+                    ),
+                    b.field_index_count,
+                )
+            });
+            (path, field)
+        });
+        let (path, field) = created.map_err(|e| format!("uploading the playback: {e}"))?;
+        self.playback = Some(UploadedPlayback {
+            generation,
+            path,
+            field,
+        });
+        Ok(())
+    }
+
     /// Records the scene into the offscreen target of `size` pixels (resized as needed, at most
     /// the device's texture limit). Errors the device reports are returned, not raised.
     pub fn render(
@@ -394,8 +527,24 @@ impl ViewRenderer {
         size: [u32; 2],
         u: &Uniforms,
     ) -> Result<(), String> {
-        guarded(device, || self.record(device, queue, encoder, size, u))
-            .map_err(|e| format!("drawing the 3D view: {e}"))
+        self.render_with(device, queue, encoder, size, u, None)
+    }
+
+    /// [`ViewRenderer::render`] with the playback, uploaded by
+    /// [`ViewRenderer::upload_playback`].
+    pub fn render_with(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        size: [u32; 2],
+        u: &Uniforms,
+        playback: Option<&PlaybackFrame>,
+    ) -> Result<(), String> {
+        guarded(device, || {
+            self.record(device, queue, encoder, size, u, playback)
+        })
+        .map_err(|e| format!("drawing the 3D view: {e}"))
     }
 
     fn record(
@@ -405,12 +554,23 @@ impl ViewRenderer {
         encoder: &mut wgpu::CommandEncoder,
         size: [u32; 2],
         u: &Uniforms,
+        playback: Option<&PlaybackFrame>,
     ) {
         let size = size.map(|s| s.clamp(1, self.max_texture.max(1)));
         if self.target.as_ref().is_none_or(|t| t.size != size) {
             self.target = Some(self.make_target(device, size));
         }
-        queue.write_buffer(&self.uniforms, 0, &u.bytes());
+        let stock_z = playback.filter(|p| p.show_field).map(|p| p.buffers.stock_z);
+        queue.write_buffer(&self.uniforms, 0, &u.bytes_with_stock(stock_z));
+        let tool_vertices = playback.map_or(0, |p| {
+            let n = p.tool.len().min(TOOL_VERTICES * LINE_VERTEX_BYTES);
+            if let Some(bytes) = p.tool.get(..n)
+                && n > 0
+            {
+                queue.write_buffer(&self.tool, 0, bytes);
+            }
+            (n / LINE_VERTEX_BYTES) as u32
+        });
         let Some(target) = &self.target else {
             return;
         };
@@ -458,6 +618,31 @@ impl ViewRenderer {
             pass.set_vertex_buffer(0, vb.slice(..));
             pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..*n, 0, 0..1);
+        }
+        let (Some(frame), Some(up)) = (playback, &self.playback) else {
+            return;
+        };
+        if frame.show_field
+            && let Some((vb, ib, n)) = &up.field
+        {
+            pass.set_pipeline(&self.stock);
+            pass.set_vertex_buffer(0, vb.slice(..));
+            pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..*n, 0, 0..1);
+        }
+        pass.set_pipeline(&self.line);
+        if let Some((vb, ib)) = &up.path {
+            let n = frame
+                .path_segments
+                .min(frame.buffers.path_vertices.saturating_sub(1))
+                .saturating_mul(2);
+            pass.set_vertex_buffer(0, vb.slice(..));
+            pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..n, 0, 0..1);
+        }
+        if tool_vertices > 0 {
+            pass.set_vertex_buffer(0, self.tool.slice(..));
+            pass.draw(0..tool_vertices, 0..1);
         }
     }
 
@@ -543,6 +728,8 @@ pub struct ViewCallback {
     /// The view's size in points.
     pub size: [f32; 2],
     pub status: Arc<Mutex<GpuStatus>>,
+    /// The simulation playback, when one is shown (M2.6).
+    pub playback: Option<PlaybackFrame>,
 }
 
 impl ViewCallback {
@@ -576,8 +763,19 @@ impl egui_wgpu::CallbackTrait for ViewCallback {
             }
         });
         let uploaded = r.upload(device, self.generation, &self.buffers);
-        let drawn = r.render(device, queue, encoder, px, &self.uniforms);
-        self.report(uploaded.err().or(drawn.err()));
+        let playback = match &self.playback {
+            Some(p) => r.upload_playback(device, p.generation, &p.buffers),
+            None => Ok(()),
+        };
+        let drawn = r.render_with(
+            device,
+            queue,
+            encoder,
+            px,
+            &self.uniforms,
+            self.playback.as_ref(),
+        );
+        self.report(uploaded.err().or(playback.err()).or(drawn.err()));
         Vec::new()
     }
 
@@ -636,8 +834,15 @@ mod tests {
             show_mesh: true,
             lod: None,
         };
-        // mat4 + 2 × vec4 + 16 × vec4 + vec4<u32>.
-        assert_eq!(u.bytes().len(), 64 + 32 + 256 + 16);
+        // mat4 + 2 × vec4 + 16 × vec4 + vec4<u32> + vec4 (the simulated stock).
+        assert_eq!(u.bytes().len(), 64 + 32 + 256 + 16 + 16);
         assert_eq!(u.bytes().len(), super::UNIFORM_BYTES);
+        let with = u.bytes_with_stock(Some([1.0, -2.0]));
+        assert_eq!(with.len(), super::UNIFORM_BYTES);
+        let tail: Vec<f32> = with[with.len() - 16..]
+            .chunks(4)
+            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        assert_eq!(tail, [1.0, -2.0, 1.0, 0.0]);
     }
 }

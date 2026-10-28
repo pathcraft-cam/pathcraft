@@ -64,7 +64,7 @@ fn box_stl(min: Vec3, max: Vec3) -> Vec<u8> {
 }
 
 /// The docs' example job, its part as `corpus/block/part.stl` with the right hash.
-fn block_files() -> (Vec<(&'static str, Vec<u8>)>, Value) {
+pub(crate) fn block_files() -> (Vec<(&'static str, Vec<u8>)>, Value) {
     let stl = box_stl(Vec3::new(0.0, 0.0, 0.0), Vec3::new(100.0, 60.0, 20.0));
     let hash = sha256::hex(&stl);
     let job = commands::job::example_job_with(|v| v["parts"][0]["source"]["sha256"] = json!(hash));
@@ -170,6 +170,7 @@ fn command_list_and_describe() {
             "op.update",
             "part.import",
             "sim.render_png",
+            "sim.stock",
             "toolpath.generate",
             "view.scene"
         ]
@@ -752,7 +753,7 @@ fn part_import_reads_a_dxf() {
 }
 
 /// A context with the block job, its part and whatever extra files a test adds.
-fn block_ctx(extra: &[(&str, Vec<u8>)]) -> (Ctx, MemHost) {
+pub(crate) fn block_ctx(extra: &[(&str, Vec<u8>)]) -> (Ctx, MemHost) {
     let (mut files, _) = block_files();
     files.extend(extra.iter().cloned());
     let host = MemHost::default();

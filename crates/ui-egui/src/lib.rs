@@ -28,12 +28,15 @@ mod form;
 pub mod harness;
 mod left_panel;
 mod ribbon;
+mod simulation;
 pub mod view3d;
 mod workspace;
 
 pub use workspace::Message;
 pub use workspace::OpStatus;
 pub use workspace::Selection;
+// Where simulation playback is, for the G-code tab (`Shell::current_line`, M2.6).
+pub use view3d::playback::PlaybackLine;
 
 pub use egui;
 
@@ -336,9 +339,7 @@ impl Shell {
                 self.view.ui(ui)
             })
             .inner;
-        if action == Some(view3d::ViewAction::Reload) {
-            self.refresh_view();
-        }
+        self.view_action(action);
         self.tools_window(ui.ctx());
     }
 

@@ -154,17 +154,17 @@ impl Scene {
     }
 }
 
-fn field<'a>(v: &'a Value, path: &str, key: &str) -> Result<&'a Value, String> {
+pub(super) fn field<'a>(v: &'a Value, path: &str, key: &str) -> Result<&'a Value, String> {
     v.get(key).ok_or_else(|| format!("{path}/{key} is missing"))
 }
 
-fn text<'a>(v: &'a Value, path: &str, key: &str) -> Result<&'a str, String> {
+pub(super) fn text<'a>(v: &'a Value, path: &str, key: &str) -> Result<&'a str, String> {
     field(v, path, key)?
         .as_str()
         .ok_or_else(|| format!("{path}/{key} is not a string"))
 }
 
-fn count(v: &Value, path: &str, key: &str) -> Result<usize, String> {
+pub(super) fn count(v: &Value, path: &str, key: &str) -> Result<usize, String> {
     field(v, path, key)?
         .as_u64()
         .and_then(|n| usize::try_from(n).ok())
@@ -180,7 +180,7 @@ fn finite(x: f32, path: &str) -> Result<f32, String> {
 }
 
 /// Little-endian `f32`s, each finite.
-fn floats(bytes: &[u8], at: &str) -> Result<Vec<f32>, String> {
+pub(super) fn floats(bytes: &[u8], at: &str) -> Result<Vec<f32>, String> {
     let (words, rest) = bytes.as_chunks::<4>();
     if !rest.is_empty() {
         return Err(format!("{at}: a number is cut short"));

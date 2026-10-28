@@ -7,6 +7,7 @@ pub mod meta;
 pub mod part;
 pub mod render;
 pub mod run;
+pub mod sim;
 pub mod toolpath;
 pub mod view;
 
@@ -35,4 +36,5 @@ pub fn register(r: &mut Registry) {
     r.add::<run::Verify>();
     r.add::<render::RenderPng>();
     r.add::<view::Scene>();
+    r.add::<sim::Stock>();
 }

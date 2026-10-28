@@ -17,6 +17,9 @@ pub(crate) struct Judged {
     report: Report,
     /// `None` when the oracle could not model the stock.
     stock: Option<Heightmap>,
+    /// The files exactly as the oracle judged them, for simulation playback (`sim.stock`),
+    /// which returns no G-code.
+    program_files: Vec<ProgramFile>,
 }
 
 /// The files of a [`Judged`] whose report passed (no `block` finding); only
@@ -43,6 +46,7 @@ pub(crate) fn judge(files: Vec<(u32, String)>, input: &VerifyInput) -> Judged {
         files,
         report,
         stock,
+        program_files,
     }
 }
 
@@ -63,6 +67,16 @@ impl Judged {
     /// The report and the stock model, for commands that write no G-code.
     pub(crate) fn into_report_and_stock(self) -> (Report, Option<Heightmap>) {
         (self.report, self.stock)
+    }
+
+    /// What simulation playback needs (`sim.stock`, which writes and returns no G-code): the
+    /// files as the oracle judged them, whether they passed, and the final stock model.
+    pub(crate) fn playback_parts(&self) -> (Vec<ProgramFile>, bool, Option<Heightmap>) {
+        (
+            self.program_files.clone(),
+            self.report.pass,
+            self.stock.clone(),
+        )
     }
 }
 
