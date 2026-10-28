@@ -4,7 +4,8 @@ An open-source, pure-Rust, multi-axis CAM program for CNC mills and routers. Pat
 parts (STL, STEP, DXF/SVG) into **verified** G-code: an independent simulator replays every
 emitted program against the part and stock, and a program that fails verification is never
 written out. It runs as a CLI and an MCP server that share one command registry; the desktop
-app on the same registry is milestone M2.
+app on the same registry is being built (milestone M2: its window shell and job editing with
+undo and redo exist).
 
 Version 1.0 machines in 3 axes. Indexed and simultaneous 4th-axis machining follow directly
 after, then 5-axis. The job, machine and toolpath formats, the post processors and the verifier
@@ -14,7 +15,8 @@ file formats.
 ## Status
 
 **Pre-alpha.** The CLI and the MCP server turn STL parts (facing) and DXF/SVG drawings (profile,
-pocket, drilling) into G-code for GRBL 1.1 that the oracle has verified; the hardware checks of
+pocket, drilling) into G-code for GRBL 1.1 and LinuxCNC, with arcs as G2/G3, that the oracle
+has verified; the hardware checks of
 the alpha stage are still open, so it is not ready for production use yet. The current stage, milestone and
 numbers are in [ROADMAP.md](ROADMAP.md). Points that still wait for an owner decision are marked
 **(proposed, open: Dn)** in the docs, and each milestone in the roadmap lists the questions that
