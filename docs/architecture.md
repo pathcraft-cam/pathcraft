@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-28 · **Change:** minor (D42: desktop UI layout; D44: removable rotary)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-28 · **Change:** minor (M2.2: job editing commands, undo and redo, §9)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -823,7 +823,7 @@ pub trait Command: Send + Sync {
 pub struct Output<T> { pub value: T, pub diagnostics: Vec<Diagnostic> }   // warnings never vanish
 pub struct Diagnostic { severity, code: &'static str, message, location: Option<Location> }
 pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, Op(OpId), Point(Vec3),
-                    GcodeLine(u32) }   // Region(Polygon) joins with the first strategy that reports regions
+                    GcodeLine(u32), Job(JsonPointer) }   // Job: into the session's open job; Region(Polygon) joins with the first strategy that reports regions
 ```
 
 * The `Registry` erases types to `invoke(id, serde_json::Value) -> Result<Value, CommandError>`.
@@ -838,17 +838,49 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   message, location, diagnostics }` that carries every problem found (all validation errors of a
   job, for example). Job and part problems point into the file (`File` with a JSON pointer, or
   line and column for syntax errors) or, for an inline job, into the params (`/job/…`).
-* `Ctx` holds a `Session` (open documents by handle, undo stack as a list of applied
-  commands) and a `Host` trait for I/O (`read(path) -> bytes`, `write(path, bytes)`), provided by
-  the front end. This keeps the engine free of `std::fs` (§11). MCP gets undo for free.
+* `Ctx` holds a `Session` (the job open for editing with its history, imported parts, the last
+  generated programs) and a `Host` trait for I/O (`read(path) -> bytes`, `write(path, bytes)`),
+  provided by the front end. This keeps the engine free of `std::fs` (§11). MCP gets undo for
+  free.
 * Initial ids (M0 in bold): **`command.list`**, **`command.describe`**, **`job.validate`**,
   **`job.run`** (generate + post + verify), **`gcode.verify`**, **`sim.render_png`**, **`part.import`**,
   **`toolpath.generate`**, `job.new`, `job.open`, `job.save`, `op.add`, `op.update`, `op.remove`,
-  `tool.add`, `setup.set_stock`, `post.export`, `machine.list`, `post.list`. Built so far:
+  `post.export`, `machine.list`, `post.list`. Built so far:
   `command.list`, `command.describe`, `job.validate`, `part.import` (STL, DXF, SVG; the format
   from the extension), `toolpath.generate` (parts
   imported with their sha256 checked, strategy, linking, `ir::validate`), `job.run`,
-  `gcode.verify` and `sim.render_png`.
+  `gcode.verify`, `sim.render_png`, and the editing commands below.
+* **Editing** (M2.2; `engine::edit`, `commands/edit.rs`). The session holds at most one job
+  open for editing, with its undo and redo stacks. `job.new` (an empty job for a machine),
+  `job.open` (a file, or an inline job) and `job.get` (the job with every default written out,
+  `modified`, the undo and redo lists) manage it; `job.save` writes it (canonical JSON, the same
+  bytes for the same job). Opening or creating a job over unsaved edits is the error
+  `unsaved_changes` unless `discard: true`. Edits:
+  * `job.edit`: a JSON Patch (RFC 6902: `add`, `remove`, `replace`, `move`, `copy`, `test`)
+    with pointers into the job, so every field (setup, stock, WCS, clearance, part placement,
+    tools) is editable with one general command;
+  * `op.add` (a setup's operation as in the file; without an id it gets the first free
+    `op-<n>`), `op.update` (a JSON Merge Patch, RFC 7396, of one operation by id; `null` resets a
+    field to its default), `op.remove` and `op.move` (run order, or another setup), because
+    operations are what the UI edits most and their ids are stable where array indices are not;
+  * `job.undo` and `job.redo`.
+
+  Each edit is one undo step. The candidate job goes through the job model's own parser and
+  validator (`Job::from_json`), so only a valid job is ever accepted: a rejected edit returns
+  every problem (`Location::Job`, a pointer into the job as the edit would have left it, or the
+  params for a patch that does not apply) and leaves the job and both stacks unchanged. An
+  accepted step stores two patches diffed from the canonical JSON before and after (objects
+  member by member, equal-length arrays element by element, anything else replaced), not
+  snapshots, so the history costs what the edits change; undo applies the backward patch and
+  returns the job byte for byte (`Job::to_json`), redo the forward one. A new edit clears the
+  redo stack; an edit that changes nothing records no step (`no_change`); the history keeps
+  1000 steps (`undo_trimmed` when the oldest goes). Results list the changed pointers
+  (`changed`), from which the UI marks operations out of date (§9.1). `modified` compares
+  numbered states with the saved one, so undoing back to the saved state clears it.
+  `toolpath.generate`, `job.run`, `gcode.verify`, `sim.render_png` and `job.validate` take
+  `session: true` to work on the open job with its unsaved edits (part paths relative to its
+  file). The edit commands change only the session, so MCP marks them `readOnlyHint`; examples
+  that need an open job prepare it with `before` calls.
 * **The pipeline** (`job.run`): generate, post for the machine's controller dialect, then the
   oracle on the posted text, every file of a split job as one sequence on one stock. The engine
   builds the oracle's plain inputs: the part moved into the WCS, the stock box, the reader
@@ -907,7 +939,9 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
     the `CommandError` JSON (`code`, `message`, `location`, `diagnostics`) and `isError: true`,
     so an agent sees the same codes and locations as a CLI user. After an `internal_panic` the
     session is cleared (an `info` diagnostic `session_reset` says so), because a half-run command
-    may have left it inconsistent; parts and programs load again from their files.
+    may have left it inconsistent; parts and programs load again from their files. The open job
+    and its history stay: an edit replaces them only after it has fully succeeded, so a panic
+    cannot leave them half-changed, and the unsaved edits are the user's work.
   * **File access** is confined to the workspace roots given with `--root` (`RootedHost`).
     Roots are canonicalised at start; a missing root is a usage error. Paths are resolved
     (symlinks, `..`) before the root check: a read canonicalises the file, a write canonicalises
