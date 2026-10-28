@@ -1,6 +1,6 @@
 # Control channel protocol
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.5: `ui.state` has `status_bar`)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.5: `ui.state` has `status_bar`; the token confirmed by the owner)
 
 The desktop app's control channel lets an agent drive and look at the running app: run a
 registry command as if the user had clicked it, read what the UI shows, and take a screenshot.
@@ -33,7 +33,9 @@ on it, can connect to 127.0.0.1. A page can send an HTTP request whose body look
 line; it cannot know the token, and its first line (`POST / HTTP/1.1`) is not JSON, which closes
 the connection. Other users on a shared machine cannot read the app's stdout. The channel moves
 no machine (the registry has no command that does, §1), but `command.run` can write files
-through the desktop `Host` as the user could.
+through the desktop `Host` as the user could. The owner chose a token on a loopback port over a
+Unix socket or named pipe with file permissions, which would need separate code on each
+platform.
 
 ## Messages
 

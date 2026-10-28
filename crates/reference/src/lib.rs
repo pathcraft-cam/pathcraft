@@ -7,7 +7,8 @@
 //! selection bug in `strategy::planar` cannot make the cut and its reference wrong in the same
 //! way. [`derive::derived_part`] turns the removals into a closed mesh. The engine's test
 //! `the_reference_and_the_strategies_read_every_corpus_selection_alike` checks that both readings
-//! agree on the corpus.
+//! agree on the corpus. [`tabs::setup_tabs`] rebuilds each profile tab, which the engine hands
+//! the oracle as intended leftover (D47).
 //!
 //! Like the oracle, this crate is an owner path (AGENTS.md, "Parallel agents"; docs/oracle.md,
 //! "Enforcement"), at L4½ with an allow-list of dependencies.
@@ -23,6 +24,7 @@
 
 pub mod derive;
 pub mod select;
+pub mod tabs;
 
 use derive::Cut;
 use derive::Removal;
@@ -72,7 +74,7 @@ pub struct PartView<'a> {
 }
 
 /// The part an operation works on: its own, or the job's only part.
-fn op_part<'a>(job: &'a Job, op: &'a pathcraft_job::Operation) -> Option<&'a str> {
+pub(crate) fn op_part<'a>(job: &'a Job, op: &'a pathcraft_job::Operation) -> Option<&'a str> {
     match (&op.geometry.part, job.parts.as_slice()) {
         (Some(id), _) => Some(id.as_str()),
         (None, [only]) => Some(only.id.as_str()),
@@ -222,7 +224,11 @@ pub fn setup_cuts<'p>(
 }
 
 /// The diameter the operation's tool cuts: its measured diameter, else the nominal one.
-fn tool_diameter(job: &Job, op: &pathcraft_job::Operation, at: &str) -> Result<f64, Error> {
+pub(crate) fn tool_diameter(
+    job: &Job,
+    op: &pathcraft_job::Operation,
+    at: &str,
+) -> Result<f64, Error> {
     let t = job.tools.iter().find(|t| t.id == op.tool).ok_or_else(|| {
         Error::new(
             code::UNKNOWN_REFERENCE,

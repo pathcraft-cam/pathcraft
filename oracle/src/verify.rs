@@ -254,14 +254,12 @@ impl<'a> Run<'a> {
         }
         let mut vertices = 0usize;
         for r in &e.ignore_regions {
-            vertices = vertices.saturating_add(r.outline.len());
-            if r.outline.len() < 3
-                || !r.outline.iter().flatten().all(|v| fin(*v))
-                || r.top.is_some_and(|t| !fin(t))
-            {
+            vertices = vertices.saturating_add(r.points().len());
+            if !r.is_valid() {
                 bad(
                     col,
-                    "an ignore region needs at least 3 finite outline points and a finite top"
+                    "an ignore region needs finite points (at least 3 for a polygon, 2 for a tab), \
+                     a finite positive tab radius and a finite top"
                         .to_owned(),
                 );
                 ok = false;
@@ -271,7 +269,7 @@ impl<'a> Run<'a> {
             bad(
                 col,
                 format!(
-                    "the ignore regions have {vertices} outline points, more than {}",
+                    "the ignore regions have {vertices} points, more than {}",
                     crate::input::MAX_IGNORE_VERTICES
                 ),
             );
@@ -1379,15 +1377,19 @@ impl<'a> Run<'a> {
                 continue;
             }
             // Leftover a declared region excuses is intended, not a miss: reported with its
-            // area and counted as covered. Above a region's top, the excess is measured from it.
+            // area and its height above the target, and counted as covered. Above a region's
+            // top, the excess of unexpected leftover is measured from that top.
             let (x, y) = (g.cx(i), g.cy(j));
             let ignored = e.ignore_regions.iter().any(|r| r.excuses(x, y, h, slack));
-            let t = e
-                .ignore_regions
-                .iter()
-                .filter(|r| r.contains(x, y))
-                .filter_map(|r| r.top)
-                .fold(t, f64::max);
+            let t = if ignored {
+                t
+            } else {
+                e.ignore_regions
+                    .iter()
+                    .filter(|r| r.contains(x, y))
+                    .filter_map(|r| r.top)
+                    .fold(t, f64::max)
+            };
             if let Some(mk) = mask.get_mut(k) {
                 *mk = if ignored { 2 } else { 1 };
             }

@@ -3,7 +3,7 @@
   "schema": "pathcraft.job/1",
   "meta": {
     "name": "09-drill-grid",
-    "notes": "Twelve 6.5 mm holes on a 20 x 15 mm grid, pecked 3 mm at a time to 12 mm deep with a 6 mm end mill; the plate outline is not a circle and is not drilled."
+    "notes": "Twelve 6.5 mm holes on a 20 x 15 mm grid, pecked 3 mm at a time to 12 mm deep with a 6.5 mm tool that matches them (D48); the plate outline is not a circle and is not drilled."
   },
   "machine": {
     "ref": {
@@ -12,16 +12,16 @@
   },
   "tools": [
     {
-      "id": "flat6",
+      "id": "drill6_5",
       "tool": {
         "number": 1,
-        "name": "6 mm flat",
+        "name": "6.5 mm flat (drill size)",
         "cutter": {
           "kind": "flat",
-          "d": 6
+          "d": 6.5
         },
         "flute_length": 20,
-        "shank_d": 6,
+        "shank_d": 6.5,
         "stickout": 30,
         "gauge_length": 70,
         "flutes": 2,
@@ -92,7 +92,7 @@
       "operations": [
         {
           "id": "drill",
-          "tool": "flat6",
+          "tool": "drill6_5",
           "kind": {
             "drill": {
               "cycle": {

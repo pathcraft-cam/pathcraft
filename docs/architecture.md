@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (§9.1: the bottom panel, the status bar and export built, M2.5)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (§9.1: the bottom panel, the status bar and export built, M2.5; D47, D48 in §3)
 
 Status: the design, as built on `main` and as planned; each part says what is built
 (**Built:**) or which milestone adds it. Text marked
@@ -285,8 +285,17 @@ which the reference checks before the oracle does. Where faces left at different
 single point, the sectors around it that material joins just below or above a height share a
 copy of the vertex at that height, one copy per such sheet. Profile `on` removes a band built
 from overlapping circumscribed pieces (a rectangle per segment, a circular sector outside every
-turn, half discs at open ends), each a removal of its own. Tabs and allowances leave material
-the derived part calls removed: leftover warnings, never missed gouges.
+turn, half discs at open ends), each a removal of its own. Allowances leave material the
+derived part calls removed: leftover warnings, never missed gouges. **Tabs (D47; decided, being
+built: until it lands, tabs count as leftover):** the reference rebuilds each profile tab from the job's tab parameters and the placement rule below,
+and hands the oracle one ignore region per tab: the exact shape the tab leaves (the slot over
+the tab's span, minus the end discs the tool cuts on either side) with the tab's top, no
+margin. The oracle excuses leftover inside it up to that top and nothing beside or above it
+(oracle.md §2). To rebuild the tool-centre loop the reference may call `geom`'s offsetting for
+tabs only (its one exception to the deny-list, owner decision): a shared offsetting bug could
+at worst excuse leftover inside a tab-sized band, and ignore regions never touch a `block`
+finding, so it cannot hide a gouge, rapid, limit or envelope error. An engine test compares
+the reference's tab spans with the strategy's on every corpus job with tabs.
 
 **Profile, pocket and drill** (M1, `job/1` extended under D27) read the curves of a 2D drawing
 (DXF or SVG), so their part must be one and `heights.bottom` is required (a drawing has no depth
@@ -305,7 +314,10 @@ above the top (default 2). **Built:** the drill strategy writes the cycles as pl
 moves, one chain per peck, each retracting fully to `safe_z` (strict rapid policy) and
 descending at rapid only to 1 mm above the previous peck; a dwell is a `G4`. The IR's `Cycle`
 item stays for dialects that opt in to canned cycles later. Selected curves that are not full
-circles, circles outside `diameters` and holes smaller than the tool are reported. **Built: profile.**
+circles, circles outside `diameters` and holes smaller than the tool are reported; so is a hole more than
+0.05 mm larger than the tool (`hole_larger_than_tool`, a warning with its centre, D48): a drill
+cuts its own diameter, so such a hole comes out undersized and wants a matching drill or a
+pocket. **Built: profile.**
 The tool centre runs on the regions offset by the tool radius plus `allowance_xy` plus the wall
 margin of 0.001 mm (outwards for
 `outside`, inwards for `inside`), or on the curves for `on`; climb keeps the material that
@@ -313,7 +325,11 @@ remains on the right of the travel; closed loops start in the middle of their lo
 on a corner. A region narrower than the tool is an `unreachable`
 warning with its extent. Levels are even (default step a quarter of the diameter) and depth
 first per loop; linking orders the loops. Tabs add a level at their top; below it each tab span
-is skipped and every stretch between tabs is its own chain, entered beside a tab. Arcs become
+is skipped and every stretch between tabs is its own chain, entered beside a tab. **Tab
+placement** (the rule the reference rebuilds, D47): on each closed tool-centre loop (arcs as
+above, within 0.002 mm), starting in the middle of its longest edge (the first on ties) and
+running in the cut direction, with loop length L and n tabs, tab k is centred at
+(k + ½)·L/n and spans `width` along the loop. Arcs become
 straight edges within 0.002 mm, because `Chain` carries points only (carrying the arcs to the
 post is a shared change still open, roadmap "Open"): chords where the remaining material is
 outside the arc, tangent polygons where it is inside (a convex corner of an outside profile),
