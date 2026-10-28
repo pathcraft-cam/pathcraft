@@ -1,0 +1,631 @@
+//! UI tests of M2.3: the ribbon, the left panel, the editors and Calculate, driven through the
+//! headless harness by label, the way a user drives them.
+
+use crate::Dispatch;
+use crate::OpStatus;
+use crate::Selection;
+use crate::Shell;
+use crate::form::Field;
+use crate::form::Form;
+use crate::form::Kind;
+use crate::form::Variant;
+use crate::form::json_patch;
+use crate::form::merge_diff;
+use crate::harness::EngineDispatch;
+use crate::harness::Harness;
+use crate::harness::MemHost;
+use crate::harness::NodeT;
+use crate::harness::Queryable;
+use crate::harness::shell_with;
+use egui::Key;
+use egui::Modifiers;
+use serde_json::Value;
+use serde_json::json;
+
+const POCKET_JOB: &str = include_str!("../../../corpus/07-pocket-rect/job.json");
+const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
+const PART_PATH: &str = "/w/plate.dxf";
+
+/// A tall window, so the long editors need little scrolling.
+fn ui(shell: Shell) -> Harness<'static, Shell> {
+    let mut h = Harness::builder()
+        .with_size([1400.0, 1600.0])
+        .with_theme(egui::Theme::Dark)
+        .build_ui_state(|ui: &mut egui::Ui, shell: &mut Shell| shell.ui(ui), shell);
+    crate::apply_style(&h.ctx);
+    h.run();
+    h
+}
+
+fn files() -> MemHost {
+    let mut host = MemHost::default();
+    host.files.insert(PART_PATH.to_owned(), POCKET_DXF.to_vec());
+    host
+}
+
+fn click(h: &mut Harness<'_, Shell>, label: &str) {
+    h.get_by_label(label).scroll_to_me();
+    h.run();
+    h.get_by_label(label).click();
+    h.run();
+}
+
+/// Replaces the text of the field labelled `label`, as a user selecting it all and typing.
+fn type_into(h: &mut Harness<'_, Shell>, label: &str, text: &str) {
+    click(h, label);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run();
+    h.key_press(Key::Backspace);
+    h.get_by_label(label).type_text(text);
+    h.run();
+}
+
+/// Opens the combo box labelled `label` and picks `option`.
+fn choose(h: &mut Harness<'_, Shell>, label: &str, option: &str) {
+    click(h, label);
+    h.get_by_label(option).click();
+    h.run();
+}
+
+fn ids(shell: &Shell) -> Vec<&str> {
+    shell
+        .log()
+        .iter()
+        .map(|r| r.id.as_str())
+        .filter(|id| *id != "job.get")
+        .collect()
+}
+
+/// The corpus pocket job as the engine reads it, with the part at `PART_PATH` and without what
+/// the editors do not edit (`$schema`, notes).
+fn expected_pocket_job() -> Value {
+    let mut job: Value = serde_json::from_str(POCKET_JOB).unwrap();
+    job.as_object_mut().unwrap().remove("$schema");
+    job["meta"].as_object_mut().unwrap().remove("notes");
+    job["parts"][0]["source"]["path"] = json!(PART_PATH);
+    let mut d = EngineDispatch::with_library(files());
+    d.invoke("job.open", json!({ "job": job })).unwrap();
+    d.invoke("job.get", json!({})).unwrap()["value"]["job"].clone()
+}
+
+/// Builds the M1 pocket job (corpus 07) from nothing through the ribbon, the tool library,
+/// the part, setup and operation editors.
+fn build_pocket_job(h: &mut Harness<'_, Shell>) {
+    // Job tab: a new job for the first machine of the library.
+    type_into(h, "Job name", "07-pocket-rect");
+    click(h, "New job");
+    assert!(h.state().job().is_some(), "{:?}", h.state().message());
+
+    // The tool library.
+    click(h, "Edit tools");
+    for (label, text) in [
+        ("Tool id", "flat6"),
+        ("Tool name", "6 mm flat"),
+        ("Cutter diameter (mm)", "6"),
+        ("Flute length (mm)", "20"),
+        ("Shank diameter (mm)", "6"),
+        ("Stickout (mm)", "30"),
+        ("Gauge length (mm)", "70"),
+        ("Flutes", "2"),
+    ] {
+        type_into(h, label, text);
+    }
+    click(h, "Centre cutting");
+    click(h, "Add the tool");
+    assert_eq!(h.state().message(), None);
+    click(h, "Edit tools");
+
+    // Geometry tab: import the drawing; its id comes from the file name.
+    click(h, "Geometry");
+    type_into(h, "Part file", PART_PATH);
+    click(h, "Import part");
+    assert_eq!(h.state().selection(), &Selection::Part("plate".into()));
+    for (label, text) in [
+        ("Transform row 1 column 4", "10"),
+        ("Transform row 2 column 4", "10"),
+        ("Transform row 3 column 4", "15"),
+    ] {
+        type_into(h, label, text);
+    }
+    click(h, "Apply part");
+
+    // Job tab: a setup, edited in the Setup tab.
+    click(h, "Job");
+    click(h, "Add setup");
+    type_into(h, "Setup id", "top");
+    for (axis, min, max) in [("x", "0", "80"), ("y", "0", "60"), ("z", "0", "15")] {
+        type_into(h, &format!("Stock min (mm) {axis}"), min);
+        type_into(h, &format!("Stock max (mm) {axis}"), max);
+    }
+    click(h, "Add the setup");
+    assert_eq!(h.state().selected_setup(), Some("top"));
+
+    // Toolpaths tab: the pocket.
+    click(h, "Toolpaths");
+    click(h, "Add pocket");
+    for (label, text) in [
+        ("Operation id", "pocket"),
+        ("Spindle (rpm)", "18000"),
+        ("Cut feed (mm/min)", "1000"),
+        ("Plunge feed (mm/min)", "300"),
+        ("Bottom (mm)", "-4"),
+        ("Step down (mm)", "2"),
+    ] {
+        type_into(h, label, text);
+    }
+    choose(h, "Entry", "helix");
+    type_into(h, "Helix radius (mm)", "2");
+    type_into(h, "Helix angle (deg)", "3");
+    click(h, "Add the operation");
+    assert_eq!(
+        h.state().selection(),
+        &Selection::Op("pocket".into()),
+        "{:?}",
+        h.state().message()
+    );
+}
+
+/// The pocket job built through the editors is the corpus job, every action was one registry
+/// command, and replaying the logged commands gives the same job: no action is UI-only.
+#[test]
+fn the_editors_build_the_same_job_as_the_commands() {
+    let mut h = ui(shell_with(files()));
+    build_pocket_job(&mut h);
+    let got = h.state().job().cloned().unwrap();
+    let corpus = expected_pocket_job();
+    assert_eq!(got, corpus);
+    assert_eq!(
+        ids(h.state()),
+        [
+            "command.list",
+            "machine.list",
+            "job.new",
+            "job.edit",
+            "part.import",
+            "job.edit",
+            "job.edit",
+            "job.edit",
+            "op.add"
+        ]
+    );
+    assert!(h.state().log().iter().all(|r| r.error.is_none()));
+
+    // The same commands, typed into the CLI (or MCP), give the same job.
+    let mut d = EngineDispatch::with_library(files());
+    for r in h.state().log() {
+        d.invoke(&r.id, r.params.clone()).unwrap();
+    }
+    let replayed = d.invoke("job.get", json!({})).unwrap()["value"]["job"].clone();
+    assert_eq!(replayed, corpus);
+}
+
+/// Calculate generates, posts and verifies; an edit marks the operation out of date, and an
+/// undo back to the calculated job makes it verified again.
+#[test]
+fn calculate_marks_operations_and_edits_make_them_out_of_date() {
+    let mut h = ui(shell_with(files()));
+    build_pocket_job(&mut h);
+    click(&mut h, "Geometry & operations");
+    assert_eq!(h.state().op_status("pocket"), Some(OpStatus::OutOfDate));
+    h.get_by_label("out of date");
+    h.get_by_label("Job status: 1 of 1 operations out of date · unsaved");
+
+    click(&mut h, "Calculate all");
+    assert_eq!(
+        h.state().op_status("pocket"),
+        Some(OpStatus::Verified),
+        "{:?}",
+        h.state().message()
+    );
+    assert_eq!(h.state().log().last().unwrap().id, "job.run");
+    h.get_by_label("verified");
+    h.get_by_label(
+        "Job status: all 1 operations verified · last result: setup top: verified · unsaved",
+    );
+    let run = h.state().calculation("top").unwrap().as_ref().unwrap();
+    assert_eq!(run["files"].as_array().unwrap().len(), 1);
+
+    // An edit through the operation editor: one op.update, the operation is out of date.
+    type_into(&mut h, "Step down (mm)", "1");
+    click(&mut h, "Apply operation");
+    let last = h.state().log().iter().rfind(|r| r.id != "job.get").unwrap();
+    assert_eq!(last.id, "op.update");
+    assert_eq!(
+        last.params,
+        json!({ "id": "pocket", "changes": { "heights": { "step_down": 1.0 } } })
+    );
+    assert_eq!(h.state().op_status("pocket"), Some(OpStatus::OutOfDate));
+
+    // A change to the setup makes it out of date too; undo returns to the calculated job.
+    click(&mut h, "Job");
+    click(&mut h, "Undo");
+    assert_eq!(h.state().op_status("pocket"), Some(OpStatus::Verified));
+    click(&mut h, "Redo");
+    assert_eq!(h.state().op_status("pocket"), Some(OpStatus::OutOfDate));
+    click(&mut h, "Undo");
+    click(&mut h, "Setup");
+    type_into(&mut h, "Safe Z (mm)", "30");
+    click(&mut h, "Apply setup");
+    assert_eq!(h.state().op_status("pocket"), Some(OpStatus::OutOfDate));
+
+    // A disabled operation is not calculated.
+    click(&mut h, "Enabled");
+    click(&mut h, "Apply operation");
+    assert_eq!(h.state().op_status("pocket"), Some(OpStatus::Disabled));
+    assert!(
+        h.get_by_label("Calculate all")
+            .accesskit_node()
+            .is_disabled()
+    );
+}
+
+/// A failed calculation is shown, with the oracle's findings, and the operation says so.
+#[test]
+fn a_failed_calculation_is_shown() {
+    let mut h = ui(shell_with(files()));
+    build_pocket_job(&mut h);
+    // The drawing is 4 mm deep into a 15 mm stock; a bottom below the stock cannot be cut.
+    type_into(&mut h, "Bottom (mm)", "-40");
+    click(&mut h, "Apply operation");
+    click(&mut h, "Calculate all");
+    let status = h.state().op_status("pocket").unwrap();
+    assert!(matches!(status, OpStatus::Failed(_)), "{status:?}");
+    let m = h.state().message().unwrap();
+    assert!(m.error);
+    assert!(m.lines[0].starts_with("setup top: "), "{m:?}");
+    // The message line and the job status both name the setup.
+    assert_eq!(h.get_all_by_label_contains("setup top: ").count(), 2);
+    h.get_by_label_contains(
+        "Job status: 1 of 1 operations out of date · last result: setup top: failed",
+    );
+}
+
+/// Bad input in an editor field is an error beside the field, and nothing is sent.
+#[test]
+fn bad_field_input_is_shown_and_nothing_is_sent() {
+    let mut h = ui(shell_with(files()));
+    click(&mut h, "New job");
+    click(&mut h, "Edit tools");
+    let before = h.state().log().len();
+    type_into(&mut h, "Tool id", "flat6");
+    type_into(&mut h, "Cutter diameter (mm)", "abc");
+    type_into(&mut h, "Flute length (mm)", "inf");
+    type_into(&mut h, "Shank diameter (mm)", "NaN");
+    type_into(&mut h, "Stickout (mm)", "1e400");
+    type_into(&mut h, "Flutes", "-2");
+    type_into(&mut h, "Tool number (T)", "99999999999");
+    click(&mut h, "Add the tool");
+    assert_eq!(h.state().log().len(), before, "nothing was sent");
+    assert_eq!(h.state().job().unwrap()["tools"], json!([]));
+    h.get_by_label("⚠ not a number: abc");
+    h.get_by_label("⚠ not a finite number: inf");
+    h.get_by_label("⚠ not a finite number: NaN");
+    h.get_by_label("⚠ not a finite number: 1e400");
+    h.get_by_label("⚠ not a whole number ≥ 0: -2");
+    h.get_by_label("⚠ not a whole number ≥ 0: 99999999999");
+    assert_eq!(
+        h.get_all_by_label("⚠ required").count(),
+        2,
+        "name, gauge length"
+    );
+    h.get_by_label("8 field(s) cannot be read; nothing was sent (see the marked fields)");
+}
+
+/// What the engine rejects is shown with every problem and where it is; the job is unchanged.
+#[test]
+fn a_rejected_edit_is_shown_with_its_location() {
+    let mut h = ui(shell_with(files()));
+    build_pocket_job(&mut h);
+    let before = h.state().job().cloned();
+    // A tool the job does not have would be refused; a stock with max below min is.
+    click(&mut h, "Setup");
+    type_into(&mut h, "Stock max (mm) z", "-5");
+    click(&mut h, "Apply setup");
+    assert_eq!(h.state().job().cloned(), before);
+    let m = h.state().message().unwrap();
+    assert!(m.error && m.lines[0].starts_with("invalid_job: "), "{m:?}");
+    assert!(
+        m.lines
+            .iter()
+            .any(|l| l.contains("(at job /setups/0/stock")),
+        "{m:?}"
+    );
+    h.get_by_label_contains("invalid_job: the edit is rejected");
+    // The user's input stays in the field to be corrected.
+    assert_eq!(
+        h.get_by_label("Stock max (mm) z").value().as_deref(),
+        Some("-5")
+    );
+    click(&mut h, "Dismiss");
+    assert_eq!(h.state().message(), None);
+}
+
+/// The Setup tab shows the machine's axes and dialect, and changing it is one `job.edit`.
+#[test]
+fn the_setup_tab_shows_and_changes_the_machine() {
+    let mut h = ui(shell_with(files()));
+    click(&mut h, "New job");
+    h.get_by_label("Axes: X (linear), Y (linear), Z (linear)");
+    h.get_by_label("Controller dialect: grbl-1.1");
+    h.get_by_label("The job has no setup yet: Add setup (Job tab)");
+    choose(&mut h, "Machine", "generic-linuxcnc-400x300");
+    let job = h.state().job().unwrap();
+    assert_eq!(
+        job["machine"],
+        json!({ "ref": { "id": "generic-linuxcnc-400x300" } })
+    );
+    h.get_by_label_contains("Controller dialect: linuxcnc");
+    let last = h.state().log().iter().rfind(|r| r.id != "job.get").unwrap();
+    assert_eq!(last.id, "job.edit");
+}
+
+/// Operations move, and are removed, through the Toolpaths tab; each is one command.
+#[test]
+fn operations_are_ordered_and_removed_through_the_ribbon() {
+    let mut h = ui(shell_with(files()));
+    build_pocket_job(&mut h);
+    // A second operation: a facing pass, added in front through Move up.
+    click(&mut h, "Add facing");
+    for (label, text) in [
+        ("Spindle (rpm)", "18000"),
+        ("Cut feed (mm/min)", "1200"),
+        ("Plunge feed (mm/min)", "300"),
+    ] {
+        type_into(&mut h, label, text);
+    }
+    click(&mut h, "Add the operation");
+    assert_eq!(h.state().selection(), &Selection::Op("op-1".into()));
+    assert!(h.get_by_label("Move down").accesskit_node().is_disabled());
+    click(&mut h, "Move up");
+    let order = |h: &Harness<'_, Shell>| -> Vec<String> {
+        h.state().job().unwrap()["setups"][0]["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| o["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(order(&h), ["op-1", "pocket"]);
+    assert!(h.get_by_label("Move up").accesskit_node().is_disabled());
+    click(&mut h, "Remove operation");
+    assert_eq!(order(&h), ["pocket"]);
+    assert_eq!(h.state().selection(), &Selection::None);
+    let tail: Vec<&str> = ids(h.state()).into_iter().rev().take(3).collect();
+    assert_eq!(tail, ["op.remove", "op.move", "op.add"]);
+}
+
+/// Opening a job that does not exist, or saving over unsaved edits, is an error shown under the
+/// ribbon, never a panic; Save as writes the job and clears `unsaved`.
+#[test]
+fn file_actions_report_their_errors() {
+    let mut h = ui(shell_with(files()));
+    type_into(&mut h, "Job file", "/w/missing.pcjob.json");
+    click(&mut h, "Open");
+    h.get_by_label_contains("io: cannot read /w/missing.pcjob.json");
+    click(&mut h, "New job");
+    click(&mut h, "Add setup");
+    type_into(&mut h, "Setup id", "s");
+    for axis in ["x", "y", "z"] {
+        type_into(&mut h, &format!("Stock min (mm) {axis}"), "0");
+        type_into(&mut h, &format!("Stock max (mm) {axis}"), "10");
+    }
+    click(&mut h, "Add the setup");
+    // Another new job over unsaved edits needs the explicit discard.
+    click(&mut h, "New job");
+    h.get_by_label_contains("unsaved_changes:");
+    assert_eq!(h.state().setups.len(), 1);
+    type_into(&mut h, "Job file", "/w/out.pcjob.json");
+    click(&mut h, "Save as");
+    assert!(h.state().message().is_none(), "{:?}", h.state().message());
+    h.get_by_label("Job status: no operations");
+    click(&mut h, "New job");
+    assert_eq!(h.state().setups.len(), 0, "{:?}", h.state().message());
+    // A new job is unsaved too, so opening over it needs the discard.
+    click(&mut h, "Open");
+    h.get_by_label_contains("unsaved_changes:");
+    click(&mut h, "Discard unsaved edits");
+    click(&mut h, "Open");
+    assert_eq!(h.state().setups, ["s"], "{:?}", h.state().message());
+}
+
+/// The strip's setup selector chooses what the left panel shows.
+#[test]
+fn the_setup_selector_picks_the_setup_shown() {
+    let mut h = ui(shell_with(files()));
+    click(&mut h, "New job");
+    for id in ["first", "second"] {
+        click(&mut h, "Add setup");
+        type_into(&mut h, "Setup id", id);
+        for axis in ["x", "y", "z"] {
+            type_into(&mut h, &format!("Stock min (mm) {axis}"), "0");
+            type_into(&mut h, &format!("Stock max (mm) {axis}"), "10");
+        }
+        click(&mut h, "Add the setup");
+    }
+    h.get_by_label("Setup second");
+    choose(&mut h, "Active setup", "first");
+    h.get_by_label("Setup first");
+    click(&mut h, "Remove setup");
+    assert_eq!(h.state().setups, ["second"]);
+    h.get_by_label("Setup second");
+}
+
+/// Profile and drill editors write every field they show; a multi-axis value the build cannot
+/// machine is the engine's `unsupported_axis_mode`, shown, not hidden by the UI.
+#[test]
+fn profile_drill_and_rotary_values_go_through_the_engine() {
+    let mut h = ui(shell_with(files()));
+    build_pocket_job(&mut h);
+    click(&mut h, "Add profile");
+    for (label, text) in [
+        ("Operation id", "outline"),
+        ("Spindle (rpm)", "18000"),
+        ("Cut feed (mm/min)", "1000"),
+        ("Plunge feed (mm/min)", "300"),
+        ("Bottom (mm)", "-15"),
+    ] {
+        type_into(&mut h, label, text);
+    }
+    choose(&mut h, "Side", "inside");
+    click(&mut h, "Tabs");
+    type_into(&mut h, "Tabs per curve", "4");
+    type_into(&mut h, "Tab width (mm)", "5");
+    type_into(&mut h, "Tab height (mm)", "1.5");
+    choose(&mut h, "Lead-in", "arc");
+    type_into(&mut h, "Lead-in radius (mm)", "2");
+    click(&mut h, "Add the operation");
+    let op = &h.state().job().unwrap()["setups"][0]["operations"][1];
+    assert_eq!(op["id"], "outline", "{:?}", h.state().message());
+    assert_eq!(
+        op["kind"],
+        json!({ "profile": { "side": "inside", "direction": "climb",
+                             "tabs": { "count": 4, "width": 5.0, "height": 1.5 } } })
+    );
+    assert_eq!(op["linking"]["lead_in"], json!({ "arc": { "r": 2.0 } }));
+
+    click(&mut h, "Add drill");
+    for (label, text) in [
+        ("Operation id", "holes"),
+        ("Spindle (rpm)", "18000"),
+        ("Cut feed (mm/min)", "300"),
+        ("Plunge feed (mm/min)", "200"),
+        ("Bottom (mm)", "-15"),
+        ("Hole diameters (mm) min", "3"),
+        ("Hole diameters (mm) max", "8"),
+    ] {
+        type_into(&mut h, label, text);
+    }
+    choose(&mut h, "Cycle", "peck");
+    type_into(&mut h, "Peck depth (mm)", "2");
+    choose(&mut h, "Selection", "curves");
+    type_into(&mut h, "Curves", "0, 1");
+    click(&mut h, "Add the operation");
+    let op = &h.state().job().unwrap()["setups"][0]["operations"][2];
+    assert_eq!(op["id"], "holes", "{:?}", h.state().message());
+    assert_eq!(
+        op["kind"],
+        json!({ "drill": { "cycle": { "peck": { "depth": 2.0 } }, "diameters": [3.0, 8.0] } })
+    );
+    assert_eq!(op["geometry"]["select"], json!({ "curves": [0, 1] }));
+
+    // Rotary workholding is in the format (golden rule 7) but not machinable in v1.
+    let before = h.state().job().cloned();
+    click(&mut h, "Setup");
+    choose(&mut h, "Workholding", "rotary");
+    type_into(&mut h, "Rotary joint", "A");
+    click(&mut h, "Apply setup");
+    assert_eq!(h.state().job().cloned(), before);
+    let m = h.state().message().unwrap();
+    assert!(
+        m.lines.iter().any(|l| l.contains("unsupported_axis_mode")),
+        "{m:?}"
+    );
+}
+
+// --- Forms without a window ---------------------------------------------------------------
+
+fn entry_field() -> Vec<Field> {
+    vec![
+        Field::new(
+            "Entry",
+            "/entry",
+            Kind::Variant {
+                optional: false,
+                variants: vec![
+                    Variant::unit("plunge"),
+                    Variant::with(
+                        "helix",
+                        vec![Field::req("r", "/r"), Field::req("a", "/angle")],
+                    ),
+                ],
+            },
+        ),
+        Field::num("Step", "/step"),
+        Field::new(
+            "Lead",
+            "/lead",
+            Kind::Variant {
+                optional: true,
+                variants: vec![Variant::with("arc", vec![Field::req("lr", "/r")])],
+            },
+        ),
+    ]
+}
+
+#[test]
+fn a_form_reads_back_what_it_loaded() {
+    let fields = entry_field();
+    let v = json!({ "entry": { "helix": { "r": 2.0, "angle": 3.5 } }, "step": -1.25, "keep": [1] });
+    let mut f = Form::load(&fields, &v);
+    assert_eq!(f.values["/entry#"], "helix");
+    assert_eq!(f.values["/entry/helix/angle"], "3.5");
+    assert_eq!(f.values["/lead#"], "");
+    assert_eq!(f.build(&fields), Some(v.clone()));
+
+    // Switching variants writes the new one; emptying an optional number removes it.
+    f.values.insert("/entry#".into(), "plunge".into());
+    f.values.insert("/step".into(), " ".into());
+    f.values.insert("/lead#".into(), "arc".into());
+    f.values.insert("/lead/arc/r".into(), "4".into());
+    let built = f.build(&fields).unwrap();
+    assert_eq!(
+        built,
+        json!({ "entry": "plunge", "lead": { "arc": { "r": 4.0 } }, "keep": [1] })
+    );
+    assert_eq!(
+        merge_diff(&v, &built),
+        Some(json!({ "entry": "plunge", "step": null, "lead": { "arc": { "r": 4.0 } } }))
+    );
+    assert_eq!(merge_diff(&v, &v), None);
+}
+
+#[test]
+fn hostile_numbers_are_errors_not_panics() {
+    let fields = vec![
+        Field::req("n", "/n"),
+        Field::new("i", "/i", Kind::Int { required: false }),
+        Field::new("l", "/l", Kind::IntList),
+        Field::new("m", "/m", Kind::Rows { rows: 3, cols: 4 }),
+        Field::new(
+            "p",
+            "/p",
+            Kind::Nums {
+                n: 3,
+                required: false,
+            },
+        ),
+    ];
+    for bad in [
+        "", "inf", "-inf", "NaN", "1e999", "0x10", "1,5", "--1", "١٢",
+    ] {
+        let mut f = Form::load(&fields, &json!({}));
+        f.values.insert("/n".into(), bad.into());
+        f.values.insert("/i".into(), bad.into());
+        f.values.insert("/l".into(), format!("1, {bad}"));
+        f.values.insert("/m/2/3".into(), bad.into());
+        f.values.insert("/p/1".into(), bad.into());
+        assert_eq!(f.build(&fields), None, "{bad:?}");
+        assert!(f.errors.contains_key("/n"), "{bad:?}");
+        assert!(f.errors.contains_key("/m/2/3"), "{bad:?}");
+    }
+    // A missing matrix loads as the identity.
+    let f = Form::load(&fields, &json!({}));
+    assert_eq!(f.values["/m/0/0"], "1");
+    assert_eq!(f.values["/m/0/3"], "0");
+}
+
+#[test]
+fn json_patch_changes_only_what_differs() {
+    let old = json!({ "a": 1, "b": { "c": 2, "d": [1, 2] }, "gone": true });
+    let new = json!({ "a": 1, "b": { "c": 3, "d": [1, 2, 3] }, "new/~": "x" });
+    assert_eq!(
+        json_patch("/setups/0", &old, &new),
+        vec![
+            json!({ "op": "remove", "path": "/setups/0/gone" }),
+            json!({ "op": "replace", "path": "/setups/0/b/c", "value": 3 }),
+            json!({ "op": "replace", "path": "/setups/0/b/d", "value": [1, 2, 3] }),
+            json!({ "op": "add", "path": "/setups/0/new~1~0", "value": "x" }),
+        ]
+    );
+    assert!(json_patch("", &old, &old).is_empty());
+}

@@ -1,0 +1,484 @@
+//! The open job as the shell sees it, and the actions on it (architecture §9.1).
+//!
+//! The shell keeps no job model of its own: after every command that may change the job it
+//! asks the engine for it again (`job.get`), and everything it shows is read from that answer.
+//! Every action is a registry command run through [`Shell::call`], so it is logged as that
+//! command.
+//!
+//! **Out of date** (D42, calculation is manual): a successful or failed calculation of a setup
+//! (`job.run` on the session's job) keeps the job as it was calculated. An operation is up to
+//! date while everything its result depends on is unchanged since then: the machine, the
+//! parts, its setup (stock, WCS, clearance, …), its tool, itself, and every operation before it
+//! in run order (they leave the stock it starts from). Comparing the stored job with the
+//! current one, rather than collecting the `changed` pointers of each edit, makes an undo back
+//! to the calculated state up to date again.
+
+use crate::Shell;
+use pathcraft_engine::CommandError;
+use pathcraft_engine::Diagnostic;
+use pathcraft_engine::Location;
+use pathcraft_engine::Severity;
+use serde_json::Value;
+use serde_json::json;
+use std::collections::BTreeMap;
+
+use crate::form::Form;
+
+/// The job open in the session, as `job.get` last returned it.
+#[derive(Debug, Clone)]
+pub(crate) struct JobState {
+    pub job: Value,
+    pub path: Option<String>,
+    pub modified: bool,
+    /// Summaries of the steps `job.undo` and `job.redo` would take, next first.
+    pub undo: Vec<String>,
+    pub redo: Vec<String>,
+}
+
+impl JobState {
+    pub fn setups(&self) -> &[Value] {
+        self.job["setups"].as_array().map_or(&[], Vec::as_slice)
+    }
+
+    pub fn setup_index(&self, id: &str) -> Option<usize> {
+        self.setups().iter().position(|s| s["id"] == id)
+    }
+
+    pub fn ops(&self, setup: usize) -> &[Value] {
+        self.setups()
+            .get(setup)
+            .and_then(|s| s["operations"].as_array())
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Setup index and run-order index of an operation.
+    pub fn find_op(&self, id: &str) -> Option<(usize, usize)> {
+        self.setups().iter().enumerate().find_map(|(s, setup)| {
+            setup["operations"]
+                .as_array()?
+                .iter()
+                .position(|o| o["id"] == id)
+                .map(|o| (s, o))
+        })
+    }
+
+    pub fn ids(&self, list: &str) -> Vec<String> {
+        self.job[list]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x["id"].as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn position(&self, list: &str, id: &str) -> Option<usize> {
+        self.job[list]
+            .as_array()?
+            .iter()
+            .position(|x| x["id"] == id)
+    }
+
+    /// The machine id (a reference into the library, or an inline machine's own id).
+    pub fn machine_id(&self) -> Option<&str> {
+        let m = &self.job["machine"];
+        m["ref"]["id"]
+            .as_str()
+            .or_else(|| m["inline"]["id"].as_str())
+    }
+}
+
+/// The last calculation of a setup.
+#[derive(Debug, Clone)]
+pub(crate) struct Calc {
+    /// The job as it was calculated.
+    pub snapshot: Value,
+    /// `job.run`'s value, or its error code and message.
+    pub outcome: Result<Value, (String, String)>,
+}
+
+/// An operation's state in the list (§9.1: verified or out of date).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpStatus {
+    /// Calculated and verified, and nothing it depends on changed since.
+    Verified,
+    /// Its last calculation failed (the error code), and nothing changed since.
+    Failed(String),
+    /// Never calculated, or changed since.
+    OutOfDate,
+    /// Switched off; it is not calculated.
+    Disabled,
+}
+
+impl OpStatus {
+    pub fn label(&self) -> String {
+        match self {
+            OpStatus::Verified => "verified".to_owned(),
+            OpStatus::Failed(code) => format!("failed: {code}"),
+            OpStatus::OutOfDate => "out of date".to_owned(),
+            OpStatus::Disabled => "disabled".to_owned(),
+        }
+    }
+}
+
+/// What the inspector edits.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Selection {
+    #[default]
+    None,
+    Op(String),
+    Part(String),
+    /// A new operation of this kind (`facing`, `profile`, `pocket`, `drill`), not yet added.
+    NewOp(String),
+}
+
+/// A message under the ribbon: the last command's error with every problem it reported, or
+/// its warnings.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Message {
+    pub error: bool,
+    pub lines: Vec<String>,
+}
+
+/// The shell's editing state.
+#[derive(Default)]
+pub(crate) struct Workspace {
+    pub job: Option<JobState>,
+    /// `machine.list`.
+    pub machines: Vec<Value>,
+    pub calcs: BTreeMap<String, Calc>,
+    pub last_result: Option<String>,
+    pub selection: Selection,
+    pub forms: BTreeMap<String, Form>,
+    pub message: Option<Message>,
+    /// The Setup tab shows a new setup instead of the selected one.
+    pub new_setup: bool,
+    // Ribbon inputs.
+    pub file_path: String,
+    pub discard: bool,
+    pub new_machine: String,
+    pub new_name: String,
+    pub import_path: String,
+    pub import_inch: bool,
+    // The tool library window.
+    pub tools_open: bool,
+    /// The tool shown in the library: its id, or `None` for a new one.
+    pub tool_sel: Option<String>,
+}
+
+fn location_text(l: &Location) -> String {
+    match l {
+        Location::Param { pointer } => format!("params {pointer}"),
+        Location::File {
+            path,
+            pointer,
+            line,
+            column,
+        } => match (pointer, line, column) {
+            (Some(p), _, _) => format!("{path} {p}"),
+            (_, Some(l), Some(c)) => format!("{path}:{l}:{c}"),
+            (_, Some(l), None) => format!("{path}:{l}"),
+            _ => path.clone(),
+        },
+        Location::Op { op_id } => format!("operation {op_id}"),
+        Location::Point { at } => format!("({}, {}, {})", at[0], at[1], at[2]),
+        Location::GcodeLine { line } => format!("G-code line {line}"),
+        Location::Job { pointer } => format!("job {pointer}"),
+    }
+}
+
+fn diagnostic_line(d: &Diagnostic) -> String {
+    let sev = match d.severity {
+        Severity::Error => "error",
+        Severity::Warning => "warning",
+        Severity::Info => "info",
+    };
+    match &d.location {
+        Some(l) => format!("{sev}: {}: {} (at {})", d.code, d.message, location_text(l)),
+        None => format!("{sev}: {}: {}", d.code, d.message),
+    }
+}
+
+pub(crate) fn error_message(e: &CommandError) -> Message {
+    let mut lines = vec![match &e.location {
+        Some(l) => format!("{}: {} (at {})", e.code, e.message, location_text(l)),
+        None => format!("{}: {}", e.code, e.message),
+    }];
+    lines.extend(e.diagnostics.iter().map(diagnostic_line));
+    Message { error: true, lines }
+}
+
+/// Is everything `op` (setup `s`, run-order index `o`) depends on the same in both jobs?
+fn same_inputs(snapshot: &Value, current: &Value, setup_id: &str, op_id: &str) -> bool {
+    let setup_of = |j: &Value| -> Option<Value> {
+        j["setups"]
+            .as_array()?
+            .iter()
+            .find(|s| s["id"] == setup_id)
+            .cloned()
+    };
+    let (Some(a), Some(b)) = (setup_of(snapshot), setup_of(current)) else {
+        return false;
+    };
+    let without_ops = |s: &Value| {
+        let mut s = s.clone();
+        if let Some(m) = s.as_object_mut() {
+            m.remove("operations");
+        }
+        s
+    };
+    if snapshot["machine"] != current["machine"]
+        || snapshot["parts"] != current["parts"]
+        || without_ops(&a) != without_ops(&b)
+    {
+        return false;
+    }
+    let (Some(ops_a), Some(ops_b)) = (a["operations"].as_array(), b["operations"].as_array())
+    else {
+        return false;
+    };
+    let Some(o) = ops_b.iter().position(|x| x["id"] == op_id) else {
+        return false;
+    };
+    let (Some(prefix_a), Some(prefix_b)) = (ops_a.get(..=o), ops_b.get(..=o)) else {
+        return false;
+    };
+    if prefix_a != prefix_b {
+        return false;
+    }
+    let tool_of = |j: &Value| -> Option<Value> {
+        let id = ops_b.get(o)?["tool"].as_str()?;
+        j["tools"]
+            .as_array()?
+            .iter()
+            .find(|t| t["id"] == id)
+            .cloned()
+    };
+    tool_of(snapshot) == tool_of(current)
+}
+
+impl Shell {
+    /// Runs a command; an error becomes the message under the ribbon, warnings too.
+    pub(crate) fn act(&mut self, id: &str, params: Value) -> Option<Value> {
+        match self.call(id, params) {
+            Ok(v) => {
+                let warnings: Vec<String> = v["diagnostics"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|d| serde_json::from_value::<Diagnostic>(d.clone()).ok())
+                            .filter(|d| d.severity != Severity::Info)
+                            .map(|d| diagnostic_line(&d))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                self.ws.message = (!warnings.is_empty()).then_some(Message {
+                    error: false,
+                    lines: warnings,
+                });
+                Some(v)
+            }
+            Err(e) => {
+                self.ws.message = Some(error_message(&e));
+                None
+            }
+        }
+    }
+
+    /// Runs a command that may change the job, then reads the job again.
+    pub(crate) fn edit(&mut self, id: &str, params: Value) -> Option<Value> {
+        let r = self.act(id, params);
+        if r.is_some() {
+            self.refresh();
+        }
+        r
+    }
+
+    /// Reads the open job (`job.get`) and everything shown from it.
+    pub(crate) fn refresh(&mut self) {
+        let got = self.call("job.get", json!({}));
+        self.ws.job = match got {
+            Ok(v) => {
+                let v = &v["value"];
+                let summaries = |list: &Value| -> Vec<String> {
+                    list.as_array()
+                        .map(|a| {
+                            a.iter()
+                                .map(|e| e["summary"].as_str().unwrap_or_default().to_owned())
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                };
+                Some(JobState {
+                    job: v["job"].clone(),
+                    path: v["path"].as_str().map(str::to_owned),
+                    modified: v["modified"].as_bool().unwrap_or(false),
+                    undo: summaries(&v["undo"]),
+                    redo: summaries(&v["redo"]),
+                })
+            }
+            Err(e) => {
+                if e.code != pathcraft_engine::code::NO_OPEN_JOB {
+                    self.ws.message = Some(error_message(&e));
+                }
+                None
+            }
+        };
+        // The setup selector and the selection follow the job.
+        self.setups = self
+            .ws
+            .job
+            .as_ref()
+            .map(|j| j.ids("setups"))
+            .unwrap_or_default();
+        if !self.setup.as_ref().is_some_and(|s| self.setups.contains(s)) {
+            self.setup = self.setups.first().cloned();
+        }
+        let gone = match (&self.ws.selection, &self.ws.job) {
+            (Selection::Op(id), Some(j)) => j.find_op(id).is_none(),
+            (Selection::Part(id), Some(j)) => j.position("parts", id).is_none(),
+            (Selection::NewOp(_), Some(_)) => false,
+            (Selection::None, _) => false,
+            (_, None) => true,
+        };
+        if gone {
+            self.ws.selection = Selection::None;
+        }
+        if let (Some(t), Some(j)) = (&self.ws.tool_sel, &self.ws.job)
+            && j.position("tools", t).is_none()
+        {
+            self.ws.tool_sel = None;
+        }
+    }
+
+    /// The selected setup's index in the open job.
+    pub(crate) fn setup_index(&self) -> Option<usize> {
+        let j = self.ws.job.as_ref()?;
+        j.setup_index(self.setup.as_deref()?)
+    }
+
+    /// Calculates setups (`job.run` on the session's job: generate, post and verify, never one
+    /// without the others) and records each outcome.
+    pub(crate) fn calculate(&mut self, setups: Vec<String>) {
+        let mut errors = Vec::new();
+        for id in setups {
+            let Some(snapshot) = self.ws.job.as_ref().map(|j| j.job.clone()) else {
+                return;
+            };
+            let outcome = match self.call("job.run", json!({ "session": true, "setup": id })) {
+                Ok(v) => {
+                    self.ws.last_result = Some(format!("setup {id}: verified"));
+                    Ok(v["value"].clone())
+                }
+                Err(e) => {
+                    self.ws.last_result = Some(format!("setup {id}: failed ({})", e.code));
+                    let mut m = error_message(&e);
+                    if let Some(first) = m.lines.first_mut() {
+                        *first = format!("setup {id}: {first}");
+                    }
+                    errors.extend(m.lines);
+                    Err((e.code, e.message))
+                }
+            };
+            self.ws.calcs.insert(id, Calc { snapshot, outcome });
+        }
+        self.ws.message = (!errors.is_empty()).then_some(Message {
+            error: true,
+            lines: errors,
+        });
+    }
+
+    /// The status of operation `id` of the open job; `None` when there is no such operation.
+    pub fn op_status(&self, id: &str) -> Option<OpStatus> {
+        let j = self.ws.job.as_ref()?;
+        let (s, o) = j.find_op(id)?;
+        let op = j.ops(s).get(o)?;
+        if op["enabled"] == false {
+            return Some(OpStatus::Disabled);
+        }
+        let setup_id = j.setups().get(s)?["id"].as_str()?;
+        let Some(calc) = self.ws.calcs.get(setup_id) else {
+            return Some(OpStatus::OutOfDate);
+        };
+        if !same_inputs(&calc.snapshot, &j.job, setup_id, id) {
+            return Some(OpStatus::OutOfDate);
+        }
+        Some(match &calc.outcome {
+            Ok(_) => OpStatus::Verified,
+            Err((code, _)) => OpStatus::Failed(code.clone()),
+        })
+    }
+
+    /// Enabled operations of the open job that are not verified, and all enabled ones.
+    pub fn out_of_date(&self) -> (usize, usize) {
+        let Some(j) = &self.ws.job else {
+            return (0, 0);
+        };
+        let mut stale = 0;
+        let mut all = 0;
+        for s in 0..j.setups().len() {
+            for op in j.ops(s) {
+                let Some(id) = op["id"].as_str() else {
+                    continue;
+                };
+                match self.op_status(id) {
+                    Some(OpStatus::Disabled) | None => {}
+                    Some(OpStatus::Verified) => all += 1,
+                    Some(_) => {
+                        all += 1;
+                        stale += 1;
+                    }
+                }
+            }
+        }
+        (stale, all)
+    }
+
+    /// The job status of the strip (§9.1).
+    pub fn job_status(&self) -> String {
+        let Some(j) = &self.ws.job else {
+            return "Job status: no job open".to_owned();
+        };
+        let (stale, all) = self.out_of_date();
+        let mut s = if all == 0 {
+            "Job status: no operations".to_owned()
+        } else if stale == 0 {
+            format!("Job status: all {all} operations verified")
+        } else {
+            format!("Job status: {stale} of {all} operations out of date")
+        };
+        if let Some(r) = &self.ws.last_result {
+            s.push_str(&format!(" · last result: {r}"));
+        }
+        if j.modified {
+            s.push_str(" · unsaved");
+        }
+        s
+    }
+
+    /// The open job as `job.get` last returned it.
+    pub fn job(&self) -> Option<&Value> {
+        self.ws.job.as_ref().map(|j| &j.job)
+    }
+
+    /// The message under the ribbon.
+    pub fn message(&self) -> Option<&Message> {
+        self.ws.message.as_ref()
+    }
+
+    pub fn selection(&self) -> &Selection {
+        &self.ws.selection
+    }
+
+    /// The selected setup's id.
+    pub fn selected_setup(&self) -> Option<&str> {
+        self.setup.as_deref()
+    }
+
+    /// The last calculation of a setup: `job.run`'s value, or its error code and message (for
+    /// the G-code and Verify tabs, M2.5).
+    pub fn calculation(&self, setup: &str) -> Option<&Result<Value, (String, String)>> {
+        self.ws.calcs.get(setup).map(|c| &c.outcome)
+    }
+}
