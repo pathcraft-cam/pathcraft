@@ -47,7 +47,8 @@ impl Shell {
             RibbonTab::Job => self.job_tab(ui),
             RibbonTab::Geometry => self.geometry_tab(ui),
             RibbonTab::Toolpaths => self.toolpaths_tab(ui),
-            RibbonTab::Simulation | RibbonTab::Export => {
+            RibbonTab::Export => self.export_tab(ui),
+            RibbonTab::Simulation => {
                 ui.weak(self.ribbon.placeholder());
             }
         });

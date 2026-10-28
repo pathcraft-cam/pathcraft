@@ -1,6 +1,6 @@
 # Control channel protocol
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (the token confirmed by the owner)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.5: `ui.state` has `status_bar`; the token confirmed by the owner)
 
 The desktop app's control channel lets an agent drive and look at the running app: run a
 registry command as if the user had clicked it, read what the UI shows, and take a screenshot.
@@ -82,9 +82,10 @@ When a request could not be read far enough to find its `id`, the response's `id
   in the Commands tab as `pathcraft-cli call <id> '<params>'`. The registry decides what the
   params mean; file paths are absolute (the desktop `Host`).
 * **`ui.state`** returns `ribbon_tab`, `left_tab`, `bottom_tab` (their labels), `setups` and
-  `selected_setup`, `notices` (start-up warnings in the Verify tab), `command_count`, `log`
-  (every command the UI ran, oldest first: `id`, `params`, `error` (`null` or `{ code, message
-  }`), `cli`), `open_job` (the `job.get` value, or `null` when no job is open) and
+  `selected_setup`, `notices` (start-up warnings in the Verify tab), `status_bar` (the status
+  bar's items as shown: units, part and stock boxes, machine, dialect, axes, export state),
+  `command_count`, `log` (every command the UI ran, oldest first: `id`, `params`, `error`
+  (`null` or `{ code, message }`), `cli`), `open_job` (the `job.get` value, or `null` when no job is open) and
   `open_job_error` (`null`, or why `job.get` failed otherwise). Reading the job is not logged,
   because it changes nothing.
 * **`ui.screenshot`** captures the next frame the window draws (eframe's viewport screenshot)
