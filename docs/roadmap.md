@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (D46: reduced CI)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (owner decisions on the M1.13 and M2 follow-ups)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -153,6 +153,9 @@ the LinuxCNC post can pass with G61, and coverage is measured against the achiev
 Exit criteria:
 - [ ] Corpus (15 parts) × applicable ops: 0 gouge, rapid, limit or envelope errors.
 - [ ] Pocket and profile coverage ≥ 99.5 % against the achievable surface. Every remaining region > 0.1 mm² is reported as an `unreachable` warning with location.
+  Holding tabs are intended leftover: each tab is a declared ignore region, not a miss (owner
+  decision; applied by an oracle-only pull request, D33, since the reference and the oracle
+  judge it).
 - [ ] Analytic pocket volumes (rectangle, circle, 2 islands) within the bound; hole-centre error ≤ 0.25 cell on the 5-diameter hole grid.
 - [ ] "Slot narrower than tool" yields an `unreachable` warning and no toolpath into it.
 - [ ] Ordering: total rapid length on the hole-grid part ≤ 1.10 × the best known tour (computed offline by brute force or Concorde, stored in expect.json).
@@ -281,10 +284,13 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Arcs from the strategies (after M1.13): profiles and pockets still turn the drawing's arcs into
   chords (`linearize_avoiding`), because `Chain` carries points only. Carrying them to the post
   (arcs or bulges per segment in `Chain`, profile tabs and ramps along arcs) is a shared change
-  (`crates/strategy/src/lib.rs`) in its own pull request first; the post side is ready. Not
-  needed for an M1 exit criterion; the owner decides whether it is an M1 package.
+  (`crates/strategy/src/lib.rs`) in its own pull request first; the post side is ready. The
+  owner decided it is not an M1 package: it goes early in M3, as a small shared change before
+  the M3 strategies build on `Chain`.
 - A `linuxcnc` reader profile with LC-G's own arc tolerance (owner path, `crates/gcode/`): the
-  engine reads LinuxCNC output with the RS274NGC profile, which is stricter (0.002 mm).
+  engine reads LinuxCNC output with the RS274NGC profile, which is stricter (0.002 mm). The
+  owner deferred it: PathCraft's own output does not need it; it matters only for verifying
+  hand-written LinuxCNC files.
 - MCP structured tool output (`outputSchema` from the registry's output schemas,
   `structuredContent`), once a client needs it; today results are JSON text (architecture §9).
 - Editing (architecture §9): the session holds one open job; several open jobs by handle, and
@@ -309,7 +315,8 @@ Items that belong to no work package yet. Remove an item when a package takes it
   goes public, decide whether outside contributions need a DCO sign-off (none is required while
   it is private, D31).
 - Research repository (D34): `p3rd1x/pathcraft-research` exists and cloud sessions can attach
-  it, but it holds only the scaffold its README describes; the owner pushes the current
+  it, but beyond the scaffold its README describes it holds only the LinuxCNC dialect facts
+  (M1.13); the owner pushes the current
   `local/research/` notes to it. Until then, cloud agents put new facts in commit messages.
 - GRBL 1.1 sign-off path: the owner has no GRBL hardware yet and GRBL has no official simulator.
   Decide before M5 (for example an Arduino Uno with a CNC shield running GRBL 1.1, ~€20–30, for
@@ -321,13 +328,15 @@ Items that belong to no work package yet. Remove an item when a package takes it
   `wgpu` feature with a software adapter) are not in CI yet; M2.4 or M2.7 can add them.
 - Desktop UI on macOS: the objc2 framework crates winit uses say they are generated from Apple
   SDK headers, whose Xcode licence may bear on redistribution (ATTRIBUTION.md, "Desktop UI");
-  the owner looks at it before the first macOS release (M5).
+  `dispatch` 0.2.0 ships no licence file at all. The owner deferred both to before the first
+  macOS release (M5); until then nothing is distributed for macOS.
 - Desktop UI (D42): whether automatic recalculation is fast enough for large jobs (it is manual
   until then), and how much simulation and verification productive use needs; the owner decides
   once there is experience with M2.
 - Doc review of `docs/oracle.md` (D40): the other docs were reviewed against the code on
-  2026-10-28; oracle.md waits on the owner's approval of the fixes proposed in the review pull
-  request (inputs, `StockModel` signature, corpus layout and floors, the planned corpus set).
+  2026-10-28. The owner approved the fixes proposed in #24 (inputs, `StockModel` signature,
+  corpus layout and floors, the planned corpus set, the floor check against `main` and `HEAD`);
+  an oracle-only session the owner assigned applies them (D33).
 - `cargo fuzz` targets for the gcode parser and the importers in M1, ahead of the 24 h run in
   M5. M0 has seeded random-input tests (every command, STL, the parser).
 - Keep real CAD files (the STEP parts of M3) in a separate corpus repository, fetched at pinned
