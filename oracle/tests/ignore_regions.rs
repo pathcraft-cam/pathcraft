@@ -1,11 +1,13 @@
 //! Declared ignore regions (oracle.md §2, step 4): a profile's holding tab is intended leftover,
 //! excused exactly where and as high as the job declares it, and nothing beside or above it.
-//! A synthetic 6 mm slot along a plate wall with one tab, cut in two levels.
+//! A synthetic 6 mm slot along a plate wall with one tab, cut in two levels, declared as polygons
+//! and as the oracle's exact tab shape.
 
 mod common;
 use common::*;
 use pathcraft_geom::m;
 use pathcraft_oracle::IgnoreRegion;
+use pathcraft_oracle::RegionShape;
 use pathcraft_oracle::Report;
 use pathcraft_oracle::code;
 
@@ -72,14 +74,31 @@ fn exact_tab(top: f64) -> Vec<IgnoreRegion> {
     high.extend(arc(X1, PI, -1.0).into_iter().skip(1)); // (X1−R, YC) → (X1, YC+R)
     vec![
         IgnoreRegion {
-            outline: low,
+            shape: RegionShape::Polygon(low),
             top: Some(top),
         },
         IgnoreRegion {
-            outline: high,
+            shape: RegionShape::Polygon(high),
             top: Some(top),
         },
     ]
+}
+
+/// The same tab as the oracle's exact tab shape: within R of the span, farther than R from its
+/// ends.
+fn tab_shape(top: f64) -> Vec<IgnoreRegion> {
+    vec![IgnoreRegion {
+        shape: RegionShape::Tab {
+            span: vec![[X0, YC], [20.0, YC], [X1, YC]],
+            radius: R,
+        },
+        top: Some(top),
+    }]
+}
+
+/// Both ways of declaring the tab.
+fn tab_regions(top: f64) -> [Vec<IgnoreRegion>; 2] {
+    [exact_tab(top), tab_shape(top)]
 }
 
 fn run(lines: &[String], regions: Vec<IgnoreRegion>) -> Report {
@@ -98,18 +117,20 @@ fn a_declared_tab_is_intended_leftover_and_counts_as_covered() {
     assert!(plain.metrics.coverage_pct < 100.0);
     assert!((plain.metrics.max_leftover_mm - 2.0).abs() < 1e-3);
 
-    let r = run(&lines, exact_tab(TOP));
-    assert_eq!(
-        r.count(code::UNEXPECTED_LEFTOVER),
-        0,
-        "{:?}",
-        r.with_code(code::UNEXPECTED_LEFTOVER).collect::<Vec<_>>()
-    );
-    // Reported, never hidden, with its area.
-    assert!(r.count(code::IGNORED_LEFTOVER) >= 1);
-    assert!(r.metrics.ignored_leftover_area_mm2 > 1.0);
-    assert_eq!(r.metrics.coverage_pct, 100.0);
-    assert_eq!(r.metrics.max_leftover_mm, 0.0);
+    for regions in tab_regions(TOP) {
+        let r = run(&lines, regions);
+        assert_eq!(
+            r.count(code::UNEXPECTED_LEFTOVER),
+            0,
+            "{:?}",
+            r.with_code(code::UNEXPECTED_LEFTOVER).collect::<Vec<_>>()
+        );
+        // Reported, never hidden, with its area.
+        assert!(r.count(code::IGNORED_LEFTOVER) >= 1);
+        assert!(r.metrics.ignored_leftover_area_mm2 > 1.0);
+        assert_eq!(r.metrics.coverage_pct, 100.0);
+        assert_eq!(r.metrics.max_leftover_mm, 0.0);
+    }
 }
 
 #[test]
@@ -117,48 +138,70 @@ fn a_stretch_cut_short_beside_a_tab_is_still_reported() {
     // The stretch right of the tab stops 0.3 mm early, the one left of it 0.3 mm early too:
     // material just outside the tab, which the tab region does not excuse.
     for (right, left) in [(X1 + 0.3, X0), (X1, X0 - 0.3)] {
-        let r = run(&tab_program(TOP, right, left), exact_tab(TOP));
-        assert!(
-            r.count(code::UNEXPECTED_LEFTOVER) >= 1,
-            "{right} {left}: the miss beside the tab is not reported"
-        );
-        assert!(r.metrics.coverage_pct < 100.0);
-        let l = r.with_code(code::UNEXPECTED_LEFTOVER).next().unwrap();
-        let at = l.at.unwrap();
-        assert!(
-            !exact_tab(TOP).iter().any(|t| t.contains(at[0], at[1])),
-            "{at:?}"
-        );
+        for regions in tab_regions(TOP) {
+            let r = run(&tab_program(TOP, right, left), regions.clone());
+            assert!(
+                r.count(code::UNEXPECTED_LEFTOVER) >= 1,
+                "{right} {left}: the miss beside the tab is not reported"
+            );
+            assert!(r.metrics.coverage_pct < 100.0);
+            let l = r.with_code(code::UNEXPECTED_LEFTOVER).next().unwrap();
+            let at = l.at.unwrap();
+            assert!(!regions.iter().any(|t| t.contains(at[0], at[1])), "{at:?}");
+        }
     }
 }
 
 #[test]
 fn a_tab_higher_than_declared_is_reported_just_past_the_slack() {
     // slack = scallop_max 0.01 + tol.leftover 0.02 = 0.03 mm above the declared top.
-    let ok = run(&tab_program(TOP + 0.025, X1, X0), exact_tab(TOP));
-    assert_eq!(ok.count(code::UNEXPECTED_LEFTOVER), 0);
-    assert_eq!(ok.metrics.coverage_pct, 100.0);
+    for regions in tab_regions(TOP) {
+        let ok = run(&tab_program(TOP + 0.025, X1, X0), regions.clone());
+        assert_eq!(ok.count(code::UNEXPECTED_LEFTOVER), 0);
+        assert_eq!(ok.metrics.coverage_pct, 100.0);
 
-    let r = run(&tab_program(TOP + 0.035, X1, X0), exact_tab(TOP));
-    assert!(r.count(code::UNEXPECTED_LEFTOVER) >= 1);
-    assert_eq!(r.count(code::IGNORED_LEFTOVER), 0);
-    assert!(r.metrics.coverage_pct < 100.0);
-    // Measured from the region's top, not from the floor below it.
-    assert!(
-        (r.metrics.max_leftover_mm - 0.035).abs() < 1e-3,
-        "{}",
-        r.metrics.max_leftover_mm
-    );
+        let r = run(&tab_program(TOP + 0.035, X1, X0), regions);
+        assert!(r.count(code::UNEXPECTED_LEFTOVER) >= 1);
+        assert_eq!(r.count(code::IGNORED_LEFTOVER), 0);
+        assert!(r.metrics.coverage_pct < 100.0);
+        // Measured from the region's top, not from the floor below it.
+        assert!(
+            (r.metrics.max_leftover_mm - 0.035).abs() < 1e-3,
+            "{}",
+            r.metrics.max_leftover_mm
+        );
+    }
 }
 
 #[test]
-fn an_ignore_region_must_be_a_finite_polygon() {
+fn an_ignore_region_must_be_finite_and_well_formed() {
     let lines = tab_program(TOP, X1, X0);
     for bad in [
         IgnoreRegion::rect(0.0, 0.0, f64::NAN, 1.0, None),
         IgnoreRegion::rect(0.0, 0.0, 1.0, 1.0, Some(f64::INFINITY)),
         IgnoreRegion {
-            outline: vec![[0.0, 0.0], [1.0, 1.0]],
+            shape: RegionShape::Polygon(vec![[0.0, 0.0], [1.0, 1.0]]),
+            top: None,
+        },
+        IgnoreRegion {
+            shape: RegionShape::Tab {
+                span: vec![[0.0, 0.0]],
+                radius: 3.0,
+            },
+            top: None,
+        },
+        IgnoreRegion {
+            shape: RegionShape::Tab {
+                span: vec![[0.0, 0.0], [6.0, 0.0]],
+                radius: 0.0,
+            },
+            top: None,
+        },
+        IgnoreRegion {
+            shape: RegionShape::Tab {
+                span: vec![[0.0, 0.0], [6.0, f64::NAN]],
+                radius: 3.0,
+            },
             top: None,
         },
     ] {

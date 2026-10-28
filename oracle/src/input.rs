@@ -116,48 +116,76 @@ pub enum RapidPolicy {
 }
 
 /// A region whose leftover the job declares intended, such as a profile's holding tab
-/// (docs/oracle.md §2, step 4). Leftover inside `outline` up to `top` (plus the usual
+/// (docs/oracle.md §2, step 4). Leftover inside `shape` up to `top` (plus the usual
 /// `scallop_max + tol.leftover`) is reported as `ignored_leftover` with its area and counts as
 /// covered; leftover outside it, or higher than `top`, is judged as everywhere else. The region
 /// is exactly what the job declares: the oracle adds no margin.
 #[derive(Debug, Clone, PartialEq)]
 pub struct IgnoreRegion {
-    /// A polygon in the WCS XY plane (mm), closed implicitly, inside by the even-odd rule.
-    pub outline: Vec<[f64; 2]>,
+    pub shape: RegionShape,
     /// The highest final stock the region excuses (WCS z, mm); `None`: any height.
     pub top: Option<f64>,
+}
+
+/// The footprint of an [`IgnoreRegion`] in the WCS XY plane (mm).
+#[derive(Debug, Clone, PartialEq)]
+pub enum RegionShape {
+    /// A polygon, closed implicitly, inside by the even-odd rule.
+    Polygon(Vec<[f64; 2]>),
+    /// A profile tab, exactly: the points within `radius` of the tool-centre path `span` (the
+    /// slot over the tab) that lie farther than `radius` from both its ends (the tool cuts the
+    /// discs there, at the ends of the stretches beside the tab).
+    Tab { span: Vec<[f64; 2]>, radius: f64 },
 }
 
 impl IgnoreRegion {
     /// An axis-aligned rectangle up to `top`.
     pub fn rect(min_x: f64, min_y: f64, max_x: f64, max_y: f64, top: Option<f64>) -> Self {
         IgnoreRegion {
-            outline: vec![
+            shape: RegionShape::Polygon(vec![
                 [min_x, min_y],
                 [max_x, min_y],
                 [max_x, max_y],
                 [min_x, max_y],
-            ],
+            ]),
             top,
         }
     }
 
-    /// Whether `(x, y)` lies inside the outline (even-odd; points on an edge may go either way).
+    /// Whether `(x, y)` lies inside the footprint (points on its boundary may go either way).
     pub fn contains(&self, x: f64, y: f64) -> bool {
-        let n = self.outline.len();
-        let mut inside = false;
-        for i in 0..n {
-            let (Some(a), Some(b)) = (self.outline.get(i), self.outline.get((i + 1) % n)) else {
-                continue;
-            };
-            if (a[1] > y) != (b[1] > y) {
-                let xc = a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
-                if xc > x {
-                    inside = !inside;
+        match &self.shape {
+            RegionShape::Polygon(outline) => {
+                let n = outline.len();
+                let mut inside = false;
+                for i in 0..n {
+                    let (Some(a), Some(b)) = (outline.get(i), outline.get((i + 1) % n)) else {
+                        continue;
+                    };
+                    if (a[1] > y) != (b[1] > y) {
+                        let xc = a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
+                        if xc > x {
+                            inside = !inside;
+                        }
+                    }
                 }
+                inside
+            }
+            RegionShape::Tab { span, radius } => {
+                let r2 = radius * radius;
+                let d2 = |q: &[f64; 2]| (x - q[0]) * (x - q[0]) + (y - q[1]) * (y - q[1]);
+                let (Some(first), Some(last)) = (span.first(), span.last()) else {
+                    return false;
+                };
+                if d2(first) <= r2 || d2(last) <= r2 {
+                    return false;
+                }
+                span.windows(2).any(|w| match w {
+                    [a, b] => segment_d2([x, y], *a, *b) <= r2,
+                    _ => false,
+                })
             }
         }
-        inside
     }
 
     /// Whether the region excuses final stock at height `h` at `(x, y)`, with `slack` the
@@ -165,9 +193,42 @@ impl IgnoreRegion {
     pub fn excuses(&self, x: f64, y: f64, h: f64, slack: f64) -> bool {
         self.top.is_none_or(|t| h <= t + slack) && self.contains(x, y)
     }
+
+    /// The points that define the footprint.
+    pub(crate) fn points(&self) -> &[[f64; 2]] {
+        match &self.shape {
+            RegionShape::Polygon(p) => p,
+            RegionShape::Tab { span, .. } => span,
+        }
+    }
+
+    /// Whether the footprint is well formed: finite points (at least 3 for a polygon, 2 for a
+    /// tab), a finite positive tab radius, a finite top.
+    pub(crate) fn is_valid(&self) -> bool {
+        let fin = |v: &f64| v.is_finite();
+        let pts = self.points().iter().flatten().all(fin);
+        let shape = match &self.shape {
+            RegionShape::Polygon(p) => p.len() >= 3,
+            RegionShape::Tab { span, radius } => span.len() >= 2 && fin(radius) && *radius > 0.0,
+        };
+        pts && shape && self.top.is_none_or(|t| t.is_finite())
+    }
 }
 
-/// The most outline vertices over all ignore regions (AGENTS.md rule 3).
+/// Squared distance from `p` to the segment `a b`.
+fn segment_d2(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 > 0.0 {
+        (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let (qx, qy) = (a[0] + t * dx - p[0], a[1] + t * dy - p[1]);
+    qx * qx + qy * qy
+}
+
+/// The most footprint points over all ignore regions (AGENTS.md rule 3).
 pub const MAX_IGNORE_VERTICES: usize = 1_000_000;
 
 /// Simulator resolution.
