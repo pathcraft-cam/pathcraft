@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (§8: the oracle simulates arcs, fixtures and the achievable surface, M1.15; §2, §3: `pathcraft-reference`, M1.17)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-28 · **Change:** minor (D42: desktop UI layout; D44: removable rotary)
 
 Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
@@ -922,14 +922,44 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
 
 ### 9.1 Desktop UI (`pathcraft-ui-egui`, L6)
 
-The workflow is the familiar one (a Setup → Operations tree, a tool library, simulate and
-verify), so users of other CAM programs find their way. The visual design, layout and naming are
+The workflow is the familiar one (setups, operations, a tool library, simulate and verify), so
+users of other CAM programs find their way. The visual design, layout and naming are
 PathCraft's own; no other program's assets or layouts are copied (AGENTS.md rule 8). The UI is a
 thin shell: every action is a registry command, shown as that command (copyable for the CLI or
-MCP). Four rules make verification visible:
+MCP). The audience is people who run CNC machines: easy to understand, but not a beginner's
+wizard.
+
+**Layout** (D42; details are settled while it is built):
+
+* **Ribbon** at the top, in tabs: Job (file, setups, tool and machine libraries), Geometry
+  (import, move, rotate, scale, mirror), Toolpaths (operations by kind, their order),
+  Simulation (playback, the verify report), Export (G-code, verify a foreign file). A strip
+  beside the tabs stays visible on every tab: the **setup selector** (every panel shows the
+  selected setup), **Calculate all**, and the job status (operations out of date, the last
+  result).
+* **Left panel**, two tabs, one visible at a time: **Setup** (machine and the axes it has,
+  workholding, stock, coordinate origin, clearance) and **Geometry & operations** (the source
+  geometry and the operations in run order, each with its status: verified or out of date).
+* **3D view** in the middle: part, stock, toolpath coloured by move class, rapids, simulated
+  stock as layers; standard views; the playback bar.
+* **Inspector** on the right: the properties of the selection.
+* **Bottom panel**, always visible, three tabs: **Verify** (findings by severity, click to
+  locate), **G-code** (the posted text, in step with playback), **Commands** (every action as
+  its command with its parameters, copyable).
+* **Status bar**: units, the part's bounding box, machine, dialect, axes in use, and why
+  export is locked when it is.
+* **Look**: dark theme only. Lengths in mm by default; inch is a display setting.
+
+**Calculation is manual** (D42): an edit marks the operations it affects out of date; *Calculate*
+(one operation, or all) generates, posts and verifies, never one without the others, so the view
+and the report always agree. Whether automatic recalculation is fast enough for large jobs, and
+how much simulation and verification productive use needs, are open (roadmap, "Open").
+
+Four rules make verification visible:
 
 * **No export without a passing verification.** The export action shows the verify status and is
-  disabled while verification has a `block` finding (the pipeline enforces this anyway, §13).
+  disabled while verification has a `block` finding or an operation is out of date (the pipeline
+  enforces this anyway, §13).
 * **Warnings cannot disappear silently.** Unreachable regions and other warnings stay in the
   always-visible verify panel until the job changes. They can be acknowledged, not hidden.
 * **Units and context are always visible:** display units, the part's bounding box (§3), and the
