@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-28 · **Change:** minor (M2.2 done; an editing item in Open)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.2 done; an editing item in Open)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -19,7 +19,7 @@ full run is green. The split ends when the repository goes public.
 Estimates are **agent-hours** (one capable coding agent working with tool access, including test
 writing and review fixes). Measured so far, they run high by a factor of about 5 to 8: M0
 (78 h estimated) landed between 2026-10-23 17:00 and 2026-10-24 08:00 by its commit times, and
-the 14 finished M1 packages (134 h estimated) between 2026-10-26 19:00 and 2026-10-27 13:30. Read
+the 16 finished M1 packages (158 h estimated) between 2026-10-26 19:00 and 2026-10-27 16:30. Read
 them as relative sizes until they are recalibrated at the end of M1 against the elapsed times
 recorded in the Done column (D39): every package's pull request states its elapsed time (from
 starting the package to the pull request being ready), and the Done cell carries it as
@@ -289,8 +289,8 @@ Items that belong to no work package yet. Remove an item when a package takes it
   goes public, decide whether outside contributions need a DCO sign-off (none is required while
   it is private, D31).
 - Research repository (D34): `p3rd1x/pathcraft-research` exists and cloud sessions can attach
-  it, but it is empty; the owner pushes the current `local/research/` notes to it. Until then,
-  cloud agents put new facts in commit messages.
+  it, but it holds only the scaffold its README describes; the owner pushes the current
+  `local/research/` notes to it. Until then, cloud agents put new facts in commit messages.
 - GRBL 1.1 sign-off path: the owner has no GRBL hardware yet and GRBL has no official simulator.
   Decide before M5 (for example an Arduino Uno with a CNC shield running GRBL 1.1, ~€20–30, for
   acceptance; a real GRBL machine for the "parts cut" criterion).
@@ -299,13 +299,14 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Desktop UI (D42): whether automatic recalculation is fast enough for large jobs (it is manual
   until then), and how much simulation and verification productive use needs; the owner decides
   once there is experience with M2.
-- Doc review for the end of M0 (D40): every doc was last reviewed on 2026-10-23, during M0.
-  Review `ROADMAP.md` and each file in `docs/` against the code, fix what is stale, and update
-  "Last reviewed" (`docs/oracle.md` with the owner's approval).
+- Doc review of `docs/oracle.md` (D40): the other docs were reviewed against the code on
+  2026-10-28; oracle.md waits on the owner's approval of the fixes proposed in the review pull
+  request (inputs, `StockModel` signature, corpus layout and floors, the planned corpus set).
 - `cargo fuzz` targets for the gcode parser and the importers in M1, ahead of the 24 h run in
   M5. M0 has seeded random-input tests (every command, STL, the parser).
-- Generate simple corpus parts in code (`xtask gen-corpus`); keep real CAD files in a separate
-  corpus repository, fetched at pinned commits and sha256-verified, never committed here.
+- Keep real CAD files (the STEP parts of M3) in a separate corpus repository, fetched at pinned
+  commits and sha256-verified, never committed here. The simple corpus parts are generated in
+  code (`crates/engine/src/corpus_tests.rs`, rewritten by `cargo xtask golden --bless`).
 - Verify the citations marked "Not verified" in `local/research/` before an
   algorithm relies on them, and the controller facts in the dialect open items (FluidNC, GRBL M6,
   multi-axis support).

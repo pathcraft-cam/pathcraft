@@ -1,8 +1,9 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-28 · **Change:** minor (M2.2: job editing commands, undo and redo, §9)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.2: job editing commands, undo and redo, §9)
 
-Status: **proposal, Phase 1.** Everything here is open to owner review. Text marked
+Status: the design, as built on `main` and as planned; each part says what is built
+(**Built:**) or which milestone adds it. Text marked
 **(proposed, open: Dn)** is a recommendation waiting for an owner answer. It is not binding, and
 work that depends on it is blocked (see AGENTS.md, "Owner questions"). Items marked **[ORACLE]**
 belong to the owner and cannot change without the owner's approval (see AGENTS.md rule 1 and
@@ -56,7 +57,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | Layer | Crate | Contents | May depend on |
 |---|---|---|---|
 | L0 | `pathcraft-geom` | `Vec2/Vec3` (f64, mm), `UnitVec3`, `Pose` (point + tool-axis vector), `Iso3` rigid transforms and rotations, polylines with arcs (bulge), polygons with holes, offsetting and regions from loops (PathCraft's own, see below), the planar arrangement of polygons (faces with holes) and ear-clipping triangulation, robust predicates, `libm` wrapper for deterministic trig | external only |
-| L0 | `pathcraft-mesh` | Indexed triangle mesh, STL read/write (binary and ASCII, from bytes), BVH, Z-slicing, upper-envelope height field | geom |
+| L0 | `pathcraft-mesh` | Indexed triangle mesh, STL read/write (binary and ASCII, from bytes); BVH, Z-slicing and the upper-envelope height field come with the 3D strategies (M3; the oracle has its own BVH) | geom |
 | L0 | `pathcraft-tool` | Cutter shapes (flat, ball, bull, V-bit, drill, chamfer, engraver), holder stack, tool data types; *data plus profile function* | geom |
 | L0 | `pathcraft-kin` | Kinematic chains: linear and rotary joints, axis directions, pivots, limits. Forward and inverse kinematics, rotary unwrapping (§5.1) | geom |
 | L1 | `pathcraft-job` | Pure serde job model: parts, stock, setups, WCS, machine definition, tool library, operations (§3, §5) | L0 |
@@ -135,7 +136,7 @@ apps/pathcraft/         # desktop app (L7)
 apps/pathcraft-cli/     # CLI, including `pathcraft-cli mcp` (L7)
 oracle/                 # pathcraft-oracle crate + tolerances.json   [ORACLE]
 corpus/<part>/          # reference parts + expect.json              (floors only rise)
-tests/golden/<case>/    # job.json, expected.nc, expected.verify.json
+tests/golden/<case>/    # expected.nc (expected.T<n>.nc per tool), expected.verify.json
 machines/               # machine definition data (*.json)
 xtask/
 docs/                   # architecture, roadmap detail (one-page summary: ROADMAP.md)
@@ -398,8 +399,8 @@ Rules:
   file-format migration.
 * `Operation.kind` is a closed, tagged enum. A new strategy adds a variant and a module, and
   touches nothing else; the variant extends `pathcraft.job/1` (D27).
-* Part geometry is referenced by path + sha256. A mismatched hash is a warning when reading and
-  an error when running a job, unless `--accept-changed-parts` is given.
+* Part geometry is referenced by path + sha256. A mismatched hash (`part_changed`) is a warning
+  when reading and an error when generating or running a job.
 
 ### Tool (`pathcraft-tool`, L0)
 
@@ -680,8 +681,9 @@ Dialect {
   items (only changed axis words, the motion word on every line, `F` when it changes), and the
   postamble `M5` / `M9` / `G0 Z<safe_z>` / `M30`. Split-file tool changes give one file per
   tool. A feed is checked as written against `max_plunge` for a pure descent along the tool axis
-  and `max_cut` otherwise; the spindle speed against its range and direction. Arc output, drill
-  cycle expansion and pauses return `unsupported` until M1; nothing is dropped.
+  and `max_cut` otherwise; the spindle speed against its range and direction. Arc output
+  (M1.13), the IR's `Cycle` items (the drill strategy writes plain moves, §3) and pauses return
+  `unsupported`; nothing is dropped.
 * **Feed decimals** (D25): `F` has 1 decimal in mm and 2 in inch, trailing zeros trimmed
   (`F1200`, `F333.3`). Integer feeds would round inch feeds by up to 4 % and computed feeds
   (feed modulation, inverse time) up, past limits the oracle checks exactly; so the post
@@ -738,8 +740,9 @@ the oracle sees, so the parser is part of the oracle's trust boundary and owned 
   and column. Turning joints into tool poses is the oracle's job ([oracle.md](oracle.md) §2), not the parser's.
 * Rotary words and inverse-time feed (`G93`) are parsed in v1. How a controller wraps rotary
   angles is a dialect option. An arc block that also moves a rotary axis is an error.
-* Canned cycles G81/G82/G83/G73 are expanded into canonical rapids and feeds, so the simulator
-  sees exactly what the controller will do (R plane, G98/G99).
+* Canned cycles G81/G82/G83/G73 are to be expanded into canonical rapids and feeds, so the
+  simulator sees exactly what the controller will do (R plane, G98/G99), once a dialect opts in
+  to canned-cycle output; until then they are rejected (below).
 * **Unsupported means an error, not a skip**: G41/G42 and G41.1/G42.1 (PathCraft never emits
   them; with them the controller offsets the path by a radius only it knows, so the oracle could
   not verify what is cut), G68 rotation, G51 scaling, macros, `O` subroutines, and parameters `#`
@@ -780,10 +783,10 @@ a byte column (line 0: a bad `Profile` or `Machine` argument).
 * G28/G30 motion is `W-G28` (owner decision; the oracle blocks on it, oracle.md §2): the move to
   an intermediate point is emitted as a rapid, then a `ReferenceMove` event; the position after
   it is controller state, so any later motion is `E-REFPOS`. M7 and M8 on one line is `W-M7M8`.
-* Rejected in M0 because the reader would have to know controller state: a WCS change after
+* Rejected because the reader would have to know controller state: a WCS change after
   motion (`E-WCS-MID`), G43 tool length
-  offsets, G10 and G92 offsets, G38.x probing, and M48/M49. Canned cycles are `E-UNSUPPORTED`
-  until their expansion lands with drilling (M1).
+  offsets, G10 and G92 offsets, G38.x probing, and M48/M49. Canned cycles are `E-UNSUPPORTED`:
+  PathCraft writes drilling as plain moves (§3, gcode.md §1).
 
 The detailed parser specification (lexical layer, modal groups, per-line semantics, the
 diagnostics catalogue and the round-trip requirement) is in [gcode.md](gcode.md) §3–7.
@@ -813,7 +816,7 @@ rotary motion (M6) are `block` findings (`unsupported`, `unsupported_axis_mode`)
 ## 9. Command registry (`pathcraft-engine`, L5)
 
 ```rust
-pub trait Command: Send + Sync {
+pub trait Command {
     const ID: &'static str;                 // "job.run", "gcode.verify", ...
     type Params: DeserializeOwned + JsonSchema;
     type Output: Serialize + JsonSchema;
@@ -888,7 +891,8 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   clearance plane, the setup's largest allowances, and the owner's tolerances. Any `block`
   finding fails the command with `verification_failed` and every finding as a diagnostic, and no
   file is written; files are written only after every file of the setup has passed. Without
-  `output` the text comes back in the result. In M0 the oracle judges one part per setup.
+  `output` the text comes back in the result. The oracle judges one part per setup: operations
+  on several parts, or on 3D parts and drawings together, need the setup's `verify_part`.
 * `gcode.verify` builds the same inputs for files given by path; a failed verification is a
   result (`pass: false`), not a command error.
 * `sim.render_png` runs the same pipeline (or, with `gcode`, reads files as `gcode.verify`
@@ -902,7 +906,7 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   inputs; without `output` it comes back as `png_base64`.
 * Part hashes use an in-crate SHA-256 (FIPS 180-4), so hashing adds no dependency.
 * **CLI** (`pathcraft-cli`): each subcommand is one registry id: `list`, `describe <id>`,
-  `validate <job>`, `import <stl> [--inch]`, `generate <job> [--setup <id>]`, and
+  `validate <job>`, `import <part.stl|.dxf|.svg> [--inch]`, `generate <job> [--setup <id>]`, and
   `run <job> [--setup <id>] [-o <out.nc>]`, `verify <file.nc>... --job <job> [--setup <id>]
   [--tool <n>]...`, `render <job> -o <out.png> [--setup <id>] [--gcode <file.nc>]...
   [--tool <n>]... [--size <px>]`, `call <id> [<json> | @<file>]` for any id, and
@@ -1033,7 +1037,8 @@ it: the oracle verifies every program on the platform that produced it.
 | IDs | Op ids and region ids are deterministic (sequential, or derived from the input). No UUIDv4. |
 | Inputs | Part files are hashed. Import is deterministic (stable triangle order). |
 
-Golden tests (`tests/golden/<case>/`) store `job.json`, `expected.nc`, `expected.verify.json`.
+Golden tests (`tests/golden/<case>/`) store `expected.nc` (one `expected.T<n>.nc` per tool of a
+split job) and `expected.verify.json` for the job `corpus/<case>/job.json`.
 `cargo xtask golden --bless` rewrites them, and the diff is reviewed in the PR. CI runs goldens on
 every Tier 1 platform plus `wasm32-wasip1` (via wasmtime).
 
@@ -1045,8 +1050,8 @@ every Tier 1 platform plus `wasm32-wasip1` (via wasmtime).
   linking, post, gcode, oracle, reference, engine. CI job: `cargo xtask wasm-check`.
 * Rules for those crates: no `std::fs`, `std::net`, `std::process`, `std::thread::spawn`, or
   `std::time::Instant` (wall time for reports goes through `Host::now()`). No C/C++ build
-  dependencies (no `cc`, no `bindgen`), and no `getrandom`. `rayon` sits behind the default-on
-  `parallel` feature, which is off for wasm.
+  dependencies (no `cc`, no `bindgen`), and no `getrandom`. No crate uses `rayon` yet; when one
+  does, it sits behind a default-on `parallel` feature, which is off for wasm.
 * I/O is bytes in and bytes out (`&[u8]` importers, `Host` trait in engine).
 * Native-only crates: `tokio` (if MCP uses it), `wgpu`/`eframe` (ui; eframe does have a web
   backend, but the browser build is a later decision), `rfd`, `clap`, and `serialport` if a
@@ -1075,7 +1080,7 @@ milestones add implementations, not file-format migrations.
 | G-code parser (§7) | joint-space events with A/B/C, `G93` | parsed; the oracle rejects axes the machine lacks | — |
 | Oracle (§8) | `kinematics` input, own FK, pose-based `StockModel::sweep` | FK runs (identity); `Heightmap` rejects axis ≠ +Z | M6: `TriDexel`, rotary rapid envelope, holder and shank collision |
 | Tool (§3) | holder stack, `gauge_length` | clearance warnings only | holder collision checks once the axis tilts |
-| Strategy trait | takes a `ToolAxisPolicy`, works in the workpiece frame | `Fixed(+Z)` | M6: indexed = the 3-axis strategies in a rotated frame. M7: wrapped strategies on an unrolled cylinder |
+| Strategy trait | matches the operation's whole `ToolAxis` (`strategy::fixed_axis`), works in the workpiece frame | `Fixed(+Z)` | M6: indexed = the 3-axis strategies in a rotated frame. M7: wrapped strategies on an unrolled cylinder |
 | Strategy output (§3) | `Toolpath { axis, chains }`, one fixed axis per toolpath | axis +Z | M6: one `Toolpath` per index position. M7: a `Pose`-based chain type for simultaneous work |
 
 Readiness is tested, not assumed (roadmap M0): a job with `tool_axis: Indexed`, a setup with
@@ -1102,11 +1107,13 @@ with a location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 
   The `Host` writes output files atomically (temporary file, then rename) as a command's last
   step, so a panic can never leave partial G-code behind. wasm builds abort on
   panic, so the guard is a safety net only; the lints and input rules are the real defence.
-  `tests::every_command_survives_empty_params` runs every registry command with empty and garbage
+  `tests::every_command_survives_empty_and_garbage_params` runs every registry command with empty and garbage
   params and asserts an error, not a panic.
-* Errors are typed per crate (`thiserror`). The engine maps them to `CommandError { code, message, location }`.
-* Strategies return `Result<(Toolpath, Vec<Diagnostic>), StrategyError>`. Unreachable regions are
-  `Diagnostic::warning("unreachable", Location::Region(..))`.
+* Errors are typed per crate (hand-written error types with a code and `Display`). The engine
+  maps them to `CommandError { code, message, location }`.
+* Strategies return `Result<Plan, StrategyError>` (`Plan`: the `Toolpath` and its diagnostics).
+  An unreachable region is an `unreachable` warning that points at the operation and names its
+  area and a point in it.
 * Multi-axis input that a build cannot machine (tool axis, axis mode, rotary motion, rotary
   workholding) returns the shared code `unsupported_axis_mode` with a location, from job
   validation, `ir::validate`, the post and the oracle alike.
