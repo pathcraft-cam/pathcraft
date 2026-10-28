@@ -1,6 +1,6 @@
 # Oracle (`oracle/`, crate `pathcraft-oracle`) **[ORACLE]**
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** major (M1.15: arcs and helices, `KeepOut` fixtures, the achievable surface, G61 where documented; M1.17: the verification reference in the trust boundary; owner review pending)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** major (doc review against the code)
 
 This file belongs to the owner. Nothing in it changes without the owner's approval (AGENTS.md
 rule 1 and "Owner questions"); it is a separate file so that `CODEOWNERS` can protect it. The
@@ -38,8 +38,11 @@ verify(gcode_text, VerifyInput {
     tools: BTreeMap<u32, tool::Tool>,      # by T number; data only (cutter, flute_length, shank_d, max_ramp_angle)
     kinematics: kin::Chain,        # data only; the oracle has its own forward kinematics
     limits: Limits { axes: [min,max,max_feed] (linear and rotary), max_cut_feed, rpm: [min,max], wcs_origin: Option<Vec3> },
-    expect: Expectations { allowance_xy, allowance_z, scallop_max, safe_z, rapid_policy, ignore_regions: [] },
-    resolution: Resolution { cell: 0.05 mm, ... },   # from tolerances.json
+    expect: Expectations { allowance_xy, allowance_z, scallop_max, rapid_policy, ignore_regions: [],
+                           clearance: Plane { z } | Cylinder { point, axis, radius } },
+    resolution: Resolution { cell: 0.05 mm },   # from tolerances.json
+    start: Vec3,                   # the tool tip before the first move (WCS); rotary axes start at 0
+    tessellation_tol: Option<f64>, # the importer's tessellation tolerance, when known; stated in the report
 }) -> Report
 ```
 
@@ -95,7 +98,10 @@ on fresh stock would let a rapid through remaining material pass as a move throu
 
 ```rust
 pub trait StockModel {
-    fn from_stock(shape: &StockShape, res: &Resolution) -> Self;
+    /// `margin`: the largest tool radius around the stock; `cap`: the most cells; `coarser`:
+    /// the cell sizes to fall back to, in order, above the cap (§3).
+    fn from_stock(shape: &StockShape, res: &Resolution, margin: f64, cap: u64, coarser: &[f64])
+        -> Result<Self, Unsupported>;
     /// Remove the volume swept by `cutter` moving along `seg` (tip and tool axis in the
     /// workpiece frame); report contact. Motion the model cannot represent is an error.
     fn sweep(&mut self, cutter: &CutterShape, seg: &PoseSegment) -> Result<Contact, Unsupported>;
@@ -232,9 +238,9 @@ pub trait HeightField: StockModel {
 
    | Severity | Effect | Findings |
    |---|---|---|
-   | **block** | The program fails. `job.run` returns the report and an error, and writes no file (architecture §13). | parse errors and unsupported constructs (step 1), `unsupported_axis_mode`, `preamble`, `feed_limit`, `rpm_limit`, feed move without F, unknown tool, `envelope`, `rapid_contact`, rapid clearance, `shank_contact`, `fixture_contact`, cutting with the spindle off, `ramp_angle`, `gouge` (either finder), `part_not_closed` |
-   | **warn** | The file is written. The warning stays visible until the job changes and can be acknowledged, not hidden (architecture §9.1). | `unexpected_leftover` (each region with location, area and max height), envelope checked as a span only (no `wcs_origin`), grid coarsened by the cell cap (§3) |
-   | **metric** | A number in the report; the corpus compares it with its floors (§5). | coverage, removed volume, max leftover, measured scallop, area of declared `ignore_regions`, resolution and error bounds, the blind-spot statement, runtime |
+   | **block** | The program fails. `job.run` returns the report and an error, and writes no file (architecture §13). | `parse_error` and `unsupported_construct` (step 1), `unsupported_axis_mode`, `unsupported` (a construct or input this build cannot judge yet: other cutters, keep-down rapids, an arc of too many chords, a machine-frame fixture without `wcs_origin`), `invalid_input` (malformed oracle input: non-finite limits, bad tool data, a grid too large even when coarsened), `preamble`, `feed_limit`, `rpm_limit`, `feed_missing` (feed move without F), `unknown_tool`, `envelope`, `rapid_contact`, `rapid_clearance`, `shank_contact`, `fixture_contact`, `spindle_off_cut`, `ramp_angle`, `gouge` (either finder), `part_not_closed` |
+   | **warn** | The file is written. The warning stays visible until the job changes and can be acknowledged, not hidden (architecture §9.1). | `unexpected_leftover` (each region with location, area and max height), `envelope_span_only` (no `wcs_origin`), `grid_coarsened` (by the cell cap, §3), `gcode_warning` (a parser warning not listed in step 1, with its code) |
+   | **metric** | A number in the report; the corpus compares it with its floors (§5). | coverage, removed volume, max leftover, measured scallop, `ignored_leftover` (leftover in a declared `ignore_region`, with its area), resolution and error bounds, the blind-spot statement, runtime |
 
    Leftover is not a safety finding on its own: material that one file leaves and the next one
    hits is a `rapid_contact`, `shank_contact` or `gouge`, because a split job is verified as one
@@ -324,14 +330,23 @@ with the loops bit for bit (test `the_fast_closing_matches_the_brute_force_loops
 
 ## 5. Reference corpus (`corpus/`)
 
-Each part directory holds `part.stl` (and `part.step`/`part.dxf` when relevant), `expect.json`
-(applicable operations and their parameters, and **floors**: min coverage %, max leftover area,
-max runtime ×), and `README.md` (what it tests). Planned set: open pocket, pocket with 2 islands,
-slot narrower than the tool (must warn: unreachable), thin wall 0.8 mm, hole grid (5 diameters),
-chamfered block, hemisphere R25, engraved text (single-line font), stepped bosses, PCB isolation
-board (later).
+Each part directory holds `job.json`, the part (`part.stl`, `part.dxf` or `part.svg`;
+`part.step` from M3), `expect.json` and `README.md` (what it tests). `expect.json` names the job
+and the applicable operations, and holds the part's **floors**: `min_coverage_pct`,
+`max_gouge_mm`, `max_leftover_mm` (the largest height of unexpected leftover above its target,
+not an area) and `max_warnings` (the report's `warn` findings). Planned, not built yet: a
+runtime floor (max runtime ×) and a floor on the area of declared `ignore_regions`.
+
+The parts: 01-block, 02-wide-plate, 03-inch-block, 04-offset-wcs and 05-two-tools (facing, STL);
+06-profile-plate, 07-pocket-rect, 08-pocket-island, 09-drill-grid, 10-svg-bracket, 11-inch-dxf,
+12-nested-pockets, 13-slot-inside, 14-star-pocket, 15-plate-two-tools and 16-linuxcnc-plate
+(profile, pocket and drill on DXF and SVG drawings). Planned: hemisphere R25, stepped bosses and
+a thin wall of 0.8 mm (M3); a chamfered block, engraved text (single-line font) and a PCB
+isolation board (M5).
 
 `cargo xtask verify-corpus` runs every part × every applicable op through
 engine → post → oracle and writes `target/corpus/report.json`. It fails if:
-any gouge, rapid, limit or envelope error; any metric worse than its floor; or any floor in the diff
-lower than on `main` (floors only rise; checked against `git show main:corpus/...`).
+any gouge, rapid, limit or envelope error; any metric worse than its floor; or any floor weaker
+than on `main` or `HEAD`, or removed (floors only rise; checked against `git show
+main:corpus/...` and `git show HEAD:corpus/...`). `cargo xtask floors --check` runs the last
+check alone.
