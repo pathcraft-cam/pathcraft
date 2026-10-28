@@ -497,17 +497,12 @@ fn verification_part(
     }
 }
 
-/// What each enabled operation of a setup on a drawing removes, for the derived part: read by
-/// `pathcraft-reference` from the job, with its own reading of the selection (D36), never from
-/// the strategies or the toolpaths.
-fn setup_cuts(
-    loaded: &Loaded,
-    setup: usize,
-    context: &Context,
+/// The setup's drawings in the workpiece frame, by part id, as the reference reads them.
+fn drawings(
     parts: &BTreeMap<String, PartGeom>,
-) -> Result<Vec<pathcraft_reference::derive::Cut>, CommandError> {
-    let origin = context.wcs_origin;
-    let mut drawings: BTreeMap<&str, Vec<pathcraft_geom::Polyline>> = BTreeMap::new();
+    origin: Vec3,
+) -> Result<BTreeMap<&str, Vec<pathcraft_geom::Polyline>>, CommandError> {
+    let mut drawings = BTreeMap::new();
     for (id, p) in parts {
         if let Some(curves) = planar_in_workpiece(p, origin).map_err(|e| {
             CommandError::new(
@@ -518,6 +513,20 @@ fn setup_cuts(
             drawings.insert(id.as_str(), curves);
         }
     }
+    Ok(drawings)
+}
+
+/// What each enabled operation of a setup on a drawing removes, for the derived part: read by
+/// `pathcraft-reference` from the job, with its own reading of the selection (D36), never from
+/// the strategies or the toolpaths.
+fn setup_cuts(
+    loaded: &Loaded,
+    setup: usize,
+    context: &Context,
+    parts: &BTreeMap<String, PartGeom>,
+) -> Result<Vec<pathcraft_reference::derive::Cut>, CommandError> {
+    let origin = context.wcs_origin;
+    let drawings = drawings(parts, origin)?;
     let view = |id: &str| -> Option<pathcraft_reference::PartView> {
         let p = parts.get(id)?;
         Some(pathcraft_reference::PartView {
@@ -527,6 +536,38 @@ fn setup_cuts(
     };
     pathcraft_reference::setup_cuts(&loaded.job, setup, &view)
         .map_err(|e| CommandError::new(e.code, e.message).at(loaded.locate(&e.pointer)))
+}
+
+/// The profile tabs of a setup as the oracle's ignore regions (D47): rebuilt by
+/// `pathcraft-reference` from the job, never from the toolpaths; each excuses exactly its tab,
+/// up to its top (oracle.md §2 step 4).
+pub(crate) fn tab_regions(
+    loaded: &Loaded,
+    setup: usize,
+    context: &Context,
+    parts: &BTreeMap<String, PartGeom>,
+) -> Result<Vec<pathcraft_oracle::IgnoreRegion>, CommandError> {
+    let origin = context.wcs_origin;
+    let drawings = drawings(parts, origin)?;
+    let view = |id: &str| -> Option<pathcraft_reference::PartView> {
+        let p = parts.get(id)?;
+        Some(pathcraft_reference::PartView {
+            curves: drawings.get(id).map(Vec::as_slice),
+            top: p.bbox().max.z - origin.z,
+        })
+    };
+    let tabs = pathcraft_reference::tabs::setup_tabs(&loaded.job, setup, &view)
+        .map_err(|e| CommandError::new(e.code, e.message).at(loaded.locate(&e.pointer)))?;
+    Ok(tabs
+        .into_iter()
+        .map(|t| pathcraft_oracle::IgnoreRegion {
+            shape: pathcraft_oracle::RegionShape::Tab {
+                span: t.span.iter().map(|p| [p.x, p.y]).collect(),
+                radius: t.radius,
+            },
+            top: Some(t.top),
+        })
+        .collect())
 }
 
 /// The oracle's plain inputs for one setup (oracle.md §1: the oracle never sees the job).
@@ -631,7 +672,7 @@ pub(crate) fn verify_input(
             scallop_max: tolerances.scallop_max_default_mm,
             clearance: pathcraft_oracle::Clearance::Plane { z: context.safe_z },
             rapid_policy: pathcraft_oracle::RapidPolicy::Retract,
-            ignore_regions: vec![],
+            ignore_regions: tab_regions(loaded, setup, context, parts)?,
         },
         resolution: pathcraft_oracle::Resolution::owner(&tolerances),
         start: start.p,

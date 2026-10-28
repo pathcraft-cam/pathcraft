@@ -2,8 +2,8 @@
   "floors": {
     "max_gouge_mm": 0.0,
     "max_leftover_mm": 7.5,
-    "max_warnings": 6.0,
-    "min_coverage_pct": 99.25379757637822
+    "max_warnings": 4.0,
+    "min_coverage_pct": 99.37258917904079
   },
   "job": "job.json",
   "operations": [

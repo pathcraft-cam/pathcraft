@@ -10,7 +10,9 @@
 //!   through normal or build dependencies (architecture §11);
 //! - an L4½ crate (the oracle and the verification reference, which judge the generators'
 //!   output) has no `allow` list, or its list names a generator crate ([`GENERATORS`]);
-//! - a crate whose metadata lists `deny_calls` calls one of those methods (a source grep);
+//! - a crate whose metadata lists `deny_calls` calls one of those methods (a source grep),
+//!   except in the files its `allow_calls` names for that method; an `allow_calls` entry for a
+//!   missing file or a method not in `deny_calls` is an error too;
 //! - a crate's licence is not `MIT OR Apache-2.0`, or its root source file lacks the lint header
 //!   (AGENTS.md rules 3 and 5).
 
@@ -72,6 +74,8 @@ pub struct Crate {
     pub layer: Option<Layer>,
     pub allow: Option<Vec<String>>,
     pub deny_calls: Vec<String>,
+    /// Per source file (relative to the manifest directory), the denied methods it may call.
+    pub allow_calls: BTreeMap<String, Vec<String>>,
     pub license: Option<String>,
     /// Source files of the crate's lib and bin targets.
     pub roots: Vec<PathBuf>,
@@ -165,6 +169,15 @@ pub fn workspace_crates(meta: &Value) -> Result<Vec<Crate>, String> {
             layer,
             allow: str_list(pc.and_then(|m| m.get("allow"))),
             deny_calls: str_list(pc.and_then(|m| m.get("deny_calls"))).unwrap_or_default(),
+            allow_calls: pc
+                .and_then(|m| m.get("allow_calls"))
+                .and_then(Value::as_object)
+                .map(|o| {
+                    o.iter()
+                        .map(|(f, v)| (f.clone(), str_list(Some(v)).unwrap_or_default()))
+                        .collect()
+                })
+                .unwrap_or_default(),
             license: p.get("license").and_then(Value::as_str).map(str::to_owned),
             roots,
             deps,
@@ -368,9 +381,15 @@ pub fn check_sources(crates: &[Crate]) -> Vec<String> {
                     errs.push(format!("{}: cannot read {}", c.name, f.display()));
                     continue;
                 };
-                errs.extend(check_calls(&c.name, &f, &src, &c.deny_calls));
+                let rel = f
+                    .strip_prefix(&c.manifest_dir)
+                    .map(|r| r.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_default();
+                let deny = denied_in(&c.deny_calls, &c.allow_calls, &rel);
+                errs.extend(check_calls(&c.name, &f, &src, &deny));
             }
         }
+        errs.extend(check_allow_calls(c));
     }
     errs
 }
@@ -398,6 +417,38 @@ pub fn check_header(name: &str, path: &Path, src: &str) -> Vec<String> {
             path.display(),
             missing.join(", ")
         ));
+    }
+    errs
+}
+
+/// The denied methods a file (`rel`, relative to the manifest directory) must not call.
+pub fn denied_in(deny: &[String], allow: &BTreeMap<String, Vec<String>>, rel: &str) -> Vec<String> {
+    let allowed = allow.get(rel).map(Vec::as_slice).unwrap_or_default();
+    deny.iter()
+        .filter(|m| !allowed.contains(m))
+        .cloned()
+        .collect()
+}
+
+/// Every `allow_calls` entry names an existing source file and methods on `deny_calls`, so an
+/// exception cannot outlive its file or widen the deny-list.
+pub fn check_allow_calls(c: &Crate) -> Vec<String> {
+    let mut errs = Vec::new();
+    for (file, methods) in &c.allow_calls {
+        if !c.manifest_dir.join(file).is_file() {
+            errs.push(format!(
+                "{}: allow_calls names {file}, which does not exist",
+                c.name
+            ));
+        }
+        for m in methods {
+            if !c.deny_calls.contains(m) {
+                errs.push(format!(
+                    "{}: allow_calls lets {file} call `{m}`, which is not on deny_calls",
+                    c.name
+                ));
+            }
+        }
     }
     errs
 }
@@ -737,6 +788,58 @@ mod tests {
         assert_eq!(e.len(), 2, "{e:?}");
         assert!(e[1].contains("clippy::expect_used"), "{e:?}");
         assert!(!e[1].contains("clippy::unwrap_used"), "{e:?}");
+    }
+
+    #[test]
+    fn allow_calls_lifts_a_denied_method_for_its_file_only() {
+        let deny = vec!["offset".to_owned(), "profile".to_owned()];
+        let allow = BTreeMap::from([("src/tabs.rs".to_owned(), vec!["offset".to_owned()])]);
+        assert_eq!(denied_in(&deny, &allow, "src/tabs.rs"), vec!["profile"]);
+        assert_eq!(denied_in(&deny, &allow, "src/lib.rs"), deny);
+        let src = "let g = r.offset(d, l);";
+        assert!(
+            check_calls(
+                "r",
+                Path::new("src/tabs.rs"),
+                src,
+                &denied_in(&deny, &allow, "src/tabs.rs")
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            check_calls(
+                "r",
+                Path::new("src/lib.rs"),
+                src,
+                &denied_in(&deny, &allow, "src/lib.rs")
+            )
+            .len(),
+            1
+        );
+
+        let c = Crate {
+            id: String::new(),
+            name: "r".to_owned(),
+            manifest_dir: PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+            layer: None,
+            allow: None,
+            deny_calls: deny.clone(),
+            allow_calls: BTreeMap::from([
+                ("src/layers.rs".to_owned(), vec!["offset".to_owned()]),
+                ("src/missing.rs".to_owned(), vec!["offset".to_owned()]),
+                ("src/main.rs".to_owned(), vec!["unwrap".to_owned()]),
+            ]),
+            license: None,
+            roots: vec![],
+            deps: vec![],
+        };
+        let e = check_allow_calls(&c);
+        assert_eq!(e.len(), 2, "{e:?}");
+        assert!(
+            e[0].contains("src/main.rs") && e[0].contains("not on deny_calls"),
+            "{e:?}"
+        );
+        assert!(e[1].contains("src/missing.rs"), "{e:?}");
     }
 
     #[test]
