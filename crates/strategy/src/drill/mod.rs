@@ -28,6 +28,11 @@ use pathcraft_job::DRILL_CLEARANCE;
 use pathcraft_job::Drill;
 use pathcraft_job::DrillKind;
 
+/// How much larger than the tool a drawn hole may be before drilling it is reported (D48): a
+/// drill cuts its own diameter, and a drawing's hole a few hundredths larger is a fit, not a
+/// different hole.
+const HOLE_FIT: f64 = 0.05;
+
 /// Rapids stop this far above `material_top` (the linking rule).
 const STANDOFF: f64 = 1.0;
 /// Caps on input-sized work (AGENTS.md rule 3).
@@ -202,7 +207,22 @@ impl Strategy for Drill {
                     code: code::HOLE_SMALLER_THAN_TOOL,
                     pointer: format!("{op}/geometry/select"),
                     message: format!(
-                        "curve {i} is a hole of diameter {d} mm; the tool cuts {d_tool} mm"
+                        "curve {i} is a hole of diameter {d} mm at ({:.3}, {:.3}); the tool cuts \
+                         {d_tool} mm",
+                        p.x, p.y
+                    ),
+                });
+            } else if d > d_tool + HOLE_FIT {
+                // D48: drilling cuts the tool's diameter, so the hole comes out undersized.
+                diagnostics.push(Diagnostic {
+                    severity: Severity::Warning,
+                    code: code::HOLE_LARGER_THAN_TOOL,
+                    pointer: format!("{op}/geometry/select"),
+                    message: format!(
+                        "curve {i} is a hole of diameter {d} mm at ({:.3}, {:.3}); drilling cuts \
+                         it at the tool's {d_tool} mm. Use a drill of the hole's diameter, or a \
+                         pocket or helical operation",
+                        p.x, p.y
                     ),
                 });
             }

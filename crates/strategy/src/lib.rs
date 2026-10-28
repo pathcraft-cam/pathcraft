@@ -44,6 +44,9 @@ pub mod code {
     pub const NOT_DRILLED: &str = "not_drilled";
     /// A drawn hole is smaller than the tool that drills it.
     pub const HOLE_SMALLER_THAN_TOOL: &str = "hole_smaller_than_tool";
+    /// A drawn hole is larger than the tool that drills it: it is cut at the tool's diameter
+    /// (D48).
+    pub const HOLE_LARGER_THAN_TOOL: &str = "hole_larger_than_tool";
     /// Geometry the tool cannot reach (narrower than the tool), reported with its location.
     pub const UNREACHABLE: &str = "unreachable";
 }
