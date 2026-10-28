@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (§9.1: the bottom panel, the status bar and export built, M2.5; D47: tab ignore regions built; D48, §3)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (§9, §9.1: simulation playback and `sim.stock`, M2.6; D47 tab ignore regions built, §3)
 
 Status: the design, as built on `main` and as planned; each part says what is built
 (**Built:**) or which milestone adds it. Text marked
@@ -883,8 +883,8 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   from the extension), `toolpath.generate` (parts
   imported with their sha256 checked, strategy, linking, `ir::validate`), `job.run`,
   `gcode.verify`, `sim.render_png`, `machine.list` (the machine library the front end loaded:
-  id, name, dialect and axes of each machine, for the UI's machine choice), `view.scene` (below), and the
-  editing commands below.
+  id, name, dialect and axes of each machine, for the UI's machine choice), `view.scene` and
+  `sim.stock` (below), and the editing commands below.
 * **Editing** (M2.2; `engine::edit`, `commands/edit.rs`). The session holds at most one job
   open for editing, with its undo and redo stacks. `job.new` (an empty job for a machine),
   `job.open` (a file, or an inline job) and `job.get` (the job with every default written out,
@@ -952,6 +952,36 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   16 M) is an error, never a shortened preview. A setup without operations has no resolved
   workpiece frame, so its parts come in the job frame without stock (`frame: "job"`). The
   preview is only for looking: the oracle judges the posted program, never this.
+* `sim.stock` (M2.6) is simulation playback from the oracle's stock model, never from the
+  preview (§9.1). `job.run` keeps in the session, for its job source and setup, the files the
+  oracle judged with its inputs, its verdict and its final heightmap, whether it passed or not
+  (a failing program can be watched; nothing is written or returned from there). Without them
+  `sim.stock` runs the pipeline of `job.run` once itself (writing nothing) and keeps the
+  result, so it works from the CLI too. A **step** is a line with at least one move, over the
+  files in order; `at: k` (default: the last step) asks for the stock after the first `k`
+  steps. Below the last step, that is the oracle's own final stock of the program cut off
+  after the line of step `k` (`verify_sequence_with_stock` on the prefix, the earlier files
+  whole): the oracle reads line by line and sweeps the moves in order on one stock model, so
+  what it holds after a line does not depend on later lines (oracle.md §2 step 3, "Order"),
+  and the grid depends only on the stock, the resolution and the tools. The engine simulates
+  nothing itself. Each such call costs about a verification of the prefix (measured, the
+  oracle optimised: 0.8 s at half of the block's 37 steps, 0.9 s for 07-pocket-rect, 3.1 s
+  for 16-linuxcnc-plate, 5.9 s for 08-pocket-island); the oracle has no public entry point
+  for the stock after a move, which would make it one pass (roadmap, "Open"). The stock
+  comes as a grid of `f32` heights (base64, little-endian), each clamped to the stock box's
+  bottom and top, the bottom where no material is left; `stride` reports each block of
+  `stride × stride` cells as its lowest height, by default the smallest stride that fits
+  `max_cells` (default 1 M cells, at most the oracle's 64 M), and a grid larger than
+  `max_cells` at the given stride is an error naming the stride that fits, never a cut-off
+  grid. With `include_path` (default) the result also has the path as the oracle reads it:
+  the files read with the dialect's profile in strict mode, joints turned into poses by the
+  oracle's forward kinematics (`oracle::fk`, which splits moves that turn a rotary joint),
+  arcs as chords of equal angle (`oracle::arc`) within `tolerance`, points with the tip and
+  the tool axis (rule 7), a class per segment (rapid, feed, arc chord, or the jump to the next
+  file's start, which is not a move), each step's segment end, file and line (so a G-code view
+  can follow playback), and the tool loaded from each step on. More than `max_segments` is
+  an error. A file the reader rejects has no steps and is a warning at its line. Same inputs,
+  same bytes; no G-code is returned.
 * Part hashes use an in-crate SHA-256 (FIPS 180-4), so hashing adds no dependency.
 * **CLI** (`pathcraft-cli`): each subcommand is one registry id: `list`, `describe <id>`,
   `validate <job>`, `import <part.stl|.dxf|.svg> [--inch]`, `generate <job> [--setup <id>]`, and
@@ -1085,7 +1115,7 @@ commands they run (the tooltip of each button names its command):
   moving, rotating, scaling and mirroring a part is its transform in the inspector.
   **Toolpaths**: Add facing, profile, pocket or drill, Move up and Move down (`op.move`), Remove
   operation (`op.remove`), Calculate setup. **Export**: Export G-code (M2.5, below).
-  Simulation carries its package's placeholder (M2.6). The strip: the setup selector (the left panel and new operations
+  Simulation carries its package's placeholder; playback (M2.6) is in the 3D view. The strip: the setup selector (the left panel and new operations
   follow it), **Calculate all**, and the job status (operations out of date of all enabled
   ones, the last result, unsaved).
 * *Left panel.* **Setup**: the job's machine (a choice from the library, one `job.edit` of
@@ -1225,6 +1255,35 @@ from what the engine returned for the selected setup's last Calculate; the UI ju
   shows; the export compares their sha256 with it and reports a difference as an error.
   Verifying a foreign file is `gcode.verify` from the CLI or MCP; the Export tab names it
   (roadmap, "Open").
+
+**Built: simulation playback (M2.6).** The 3D view's *Simulate* button (enabled once the
+selected setup has a toolpath) runs `sim.stock` (§9) through the shell's `Dispatch`, with the
+path, for the selected setup, and the playback bar appears: *Start*, *Back*, *Play*/*Pause*,
+*Step*, *End*, a step slider, the speed (1 to 2000 steps per second), *Simulated stock* and
+*Close playback*, with the step, its file and line, and which step the shown stock is for. It
+starts at the oracle's final stock. While it is open the view draws, instead of the preview,
+the program as the oracle read it up to the current step (rapids red, feeds blue), the tool's
+outline at the current pose about its own axis (rule 7), and the oracle's stock as a height
+field through the cell centres: uncut stock sand-coloured, cut stock blue from the bottom to
+the top as `sim.render_png` colours it, the stock's sides uncut, squares without material
+left out. The view asks for at most 256 K cells (`max_cells`). Every stock comes from
+`sim.stock` with `at` and without the path: paused, once the position has rested 0.15 s;
+playing, at most every 0.25 s and never more often than four times what the last request
+took. A command runs on the UI thread and holds the frame (egui's clock measures it; no wall
+clock is read), so once a request has taken more than 1 s the stock follows only *Update
+stock*, and the bar says when the stock shown is for another step than the tool. The work is
+split as for the view: `view3d::playback` decodes and checks the results (bad base64, wrong
+lengths, NaN or infinite numbers, unknown classes, steps out of order, file indices past the
+files, line 0, grids beyond the cap are errors, never a panic or a partial playback), holds
+the `Player` state machine and the `StockPolicy`, and builds the vertex data; `gpu` draws it
+with a stock pipeline (`vs_stock`/`fs_stock`), the path as a prefix of one index list, and the
+tool from a small buffer rewritten each frame. A Calculate, another setup, or a scene without a
+job ends the playback; a stock for another step or another program than the one shown is
+refused and said. `Shell::current_line()` (and `View3d::current_line()`) returns a `PlaybackLine`: the
+setup, the file (an index into that setup's `job.run` files, with its report name `T<n>` and
+tool) and the 1-based line of the last step run, `None` without playback or before the first
+step; whenever it moves to another line of the selected setup, the shell makes it the G-code
+tab's current line (`Shell::set_gcode_line`, M2.5), so the tab follows playback.
 
 Four rules make verification visible:
 

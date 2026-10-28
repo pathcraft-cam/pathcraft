@@ -204,6 +204,19 @@ impl Command for Run {
         )?;
         let c = pipeline::check_setup(ctx, &loaded, p.setup.as_deref())?;
         let g = c.generated;
+        // Kept for playback (`sim.stock`) whether or not the oracle passed it, so a failing
+        // program can be watched; it is never written or returned from there.
+        let (files, pass, final_stock) = c.judged.playback_parts();
+        ctx.session.simulations.insert(
+            (loaded.label(), g.setup_id.clone()),
+            crate::sim::Simulation {
+                setup: g.setup_id.clone(),
+                files,
+                input: c.input,
+                pass,
+                final_stock,
+            },
+        );
         let written = write_if_verified(ctx, &c.judged, p.output.as_deref())?;
         let report = c.judged.report();
         let mut diagnostics = g.diagnostics;

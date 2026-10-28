@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.5 done; D47 tab ignore regions built, part 15 coverage; D48 applied)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.6 done; its follow-ups in "Open"; D47 tab ignore regions built)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -182,7 +182,7 @@ offscreen snapshot example let agents drive and look at the app, documented in
 | M2.3 | The layout of architecture §9.1 (D42): ribbon tabs and the always-visible strip (setup selector, Calculate all, job status); left panel Setup tab (machine and axes, workholding, stock, coordinate origin, clearance) and Geometry & operations tab; operation editors for facing, profile, pocket and drill; tool library editor; manual Calculate with out-of-date marking; every action a registry command, shown as that command (after M2.1; edits through M2.2) | 22 | ✓ #39 (0.8 h) |
 | M2.4 | 3D view: part, stock and toolpath preview coloured by move class; 1 M segments at ≥ 30 fps on the reference GPU (software renderer ≥ 10 fps at fit-to-part) (after M2.1) | 20 | ✓ #41 (1.0 h) |
 | M2.5 | Bottom panel and status bar (architecture §9.1): Verify tab (the report with click-to-locate, warnings visible until the job changes, acknowledged, never hidden), G-code tab (in step with playback), Commands tab (every action as its command, copyable); export disabled while a `block` finding stands or an operation is out of date; units, bounding box, machine, dialect and axes always shown (after M2.1) | 14 | ✓ #46 (0.8 h) |
-| M2.6 | Simulation playback from the oracle's stock model, not from the preview (after M2.4) | 14 | |
+| M2.6 | Simulation playback from the oracle's stock model, not from the preview (after M2.4) | 14 | ✓ #48 (1.2 h) |
 | M2.7 | Control channel `--control <port>` (run a command, read UI state, `ui.screenshot`), an offscreen snapshot example, `docs/control-protocol.md` (after M2.1) | 14 | ✓ #40 (0.7 h) |
 | M2.8 | The scripted UI test that builds the M1 pocket job from scratch, byte-identical to the CLI result, and the test that every UI action maps to a registry id (after M2.3, M2.5) | 8 | |
 
@@ -343,6 +343,14 @@ Items that belong to no work package yet. Remove an item when a package takes it
   (1920 × 1080) at fit-to-part, and 5–9 fps at full detail.
 - Control channel (M2.7): it has no method to switch tabs or click widgets yet; agents drive the
   app through registry commands.
+- Fast simulation playback (M2.6) needs an oracle entry point (owner, oracle-only change):
+  `sim.stock` gets the stock after step `k` by verifying the program cut off after that line,
+  a whole verification per request (0.8–5.9 s on the corpus, the oracle optimised), because the
+  oracle's public API returns only the final stock. A public way to get the stock after given
+  lines in one pass (snapshots during `verify_sequence_with_stock`, or a simulation without the
+  part comparison) would make scrubbing interactive; `sim.stock` keeps its interface. Commands
+  also run on the UI thread, so a slow one holds the window; a worker for long commands
+  (Calculate, playback) is open.
 - Desktop UI on macOS: the objc2 framework crates winit uses say they are generated from Apple
   SDK headers, whose Xcode licence may bear on redistribution (ATTRIBUTION.md, "Desktop UI");
   `dispatch` 0.2.0 ships no licence file at all. The owner deferred both to before the first

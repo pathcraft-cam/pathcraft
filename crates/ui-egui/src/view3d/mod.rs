@@ -6,11 +6,13 @@
 //! is split so that everything but the drawing is tested without a GPU: [`scene`] decodes and
 //! checks the command's result, [`buffers`] builds the vertex data and colours, [`camera`] holds
 //! the camera math, and `gpu` (feature `wgpu`) draws through an egui_wgpu paint callback.
+//! [`playback`] (M2.6) plays the program back on the oracle's stock model from `sim.stock`.
 
 pub mod buffers;
 pub mod camera;
 #[cfg(feature = "wgpu")]
 pub mod gpu;
+pub mod playback;
 pub mod scene;
 
 use buffers::SceneBuffers;
@@ -32,6 +34,10 @@ use std::sync::Arc;
 pub enum ViewAction {
     /// Run `view.scene` again.
     Reload,
+    /// Start playback: `sim.stock` with the path.
+    Simulate,
+    /// The oracle's stock after this many steps: `sim.stock` without the path.
+    SimStock(usize),
 }
 
 /// The label of a move class in the legend.
@@ -95,6 +101,12 @@ pub struct View3d {
     marker: Option<[f64; 3]>,
     #[cfg(feature = "wgpu")]
     status: Arc<std::sync::Mutex<gpu::GpuStatus>>,
+    /// Simulation playback (M2.6), when loaded.
+    playback: Option<Box<playback::Playback>>,
+    /// Why the last `sim.stock` with the path did not load.
+    sim_error: Option<String>,
+    /// egui's clock at the last frame, s.
+    now: f64,
 }
 
 impl Default for View3d {
@@ -118,6 +130,9 @@ impl View3d {
             marker: None,
             #[cfg(feature = "wgpu")]
             status: Arc::default(),
+            playback: None,
+            sim_error: None,
+            now: 0.0,
         }
     }
 
@@ -163,10 +178,12 @@ impl View3d {
             Ok(v) => v,
             Err(e) if e.code == code::NO_OPEN_JOB => {
                 self.state = ViewState::NoJob;
+                self.clear_playback();
                 return;
             }
             Err(e) => {
                 self.state = ViewState::Failed(format!("{}: {}", e.code, e.message));
+                self.clear_playback();
                 return;
             }
         };
@@ -193,6 +210,7 @@ impl View3d {
             Ok(x) => x,
             Err(e) => {
                 self.state = ViewState::Failed(format!("the scene does not load: {e}"));
+                self.clear_playback();
                 return;
             }
         };
@@ -202,6 +220,8 @@ impl View3d {
         };
         if refit {
             self.camera.fit(&buffers.bounds, self.aspect);
+            // Playback shows one setup's program.
+            self.clear_playback();
         }
         self.camera.cover(&buffers.bounds);
         self.generation = self.generation.wrapping_add(1);
@@ -222,6 +242,7 @@ impl View3d {
             buffers: Arc::new(buffers),
             generation: self.generation,
         }));
+        self.follow_origin();
     }
 
     /// Fits the camera to the scene.
@@ -254,9 +275,19 @@ impl View3d {
         self.marker
     }
 
-    /// The bit mask of drawn line classes.
+    /// The bit mask of drawn line classes. During playback the path drawn is the program as
+    /// the oracle read it, up to the current step, instead of the preview.
     pub fn visible_mask(&self) -> u32 {
-        buffers::visible_mask(&self.hidden, self.show_stock, true)
+        let mask = buffers::visible_mask(&self.hidden, self.show_stock, true);
+        if self.playback.is_none() {
+            return mask;
+        }
+        let preview = MoveClass::ALL.iter().fold(0u32, |m, c| m | 1 << c.id());
+        let mut sim = 1 << playback::CLASS_SIM_FEED | 1 << playback::CLASS_TOOL;
+        if !self.is_hidden(MoveClass::Rapid) {
+            sim |= 1 << playback::CLASS_SIM_RAPID;
+        }
+        (mask & !preview) | sim
     }
 
     /// Draws the view into `ui`; returns what needs a command.
@@ -293,7 +324,20 @@ impl View3d {
             {
                 action = Some(ViewAction::Reload);
             }
+            let has_path = matches!(&self.state, ViewState::Ready(l) if l.segments > 0);
+            let r = ui.add_enabled(has_path, egui::Button::new("Simulate"));
+            let r = if has_path {
+                r.on_hover_text("Runs sim.stock: play the program back on the oracle's stock model")
+            } else {
+                r.on_disabled_hover_text("Calculate the setup first")
+            };
+            if r.clicked() {
+                action = Some(ViewAction::Simulate);
+            }
         });
+        if let Some(a) = self.playback_bar(ui) {
+            action = action.or(Some(a));
+        }
         let loaded = match &self.state {
             ViewState::NoJob => {
                 ui.weak("No job open");
@@ -379,6 +423,7 @@ impl View3d {
                     uniforms,
                     size: [rect.width(), rect.height()],
                     status: Arc::clone(&self.status),
+                    playback: self.playback_frame(),
                 },
             ));
             let error = self
@@ -463,3 +508,6 @@ impl View3d {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod playback_tests;
