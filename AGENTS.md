@@ -125,7 +125,7 @@ and **pathcraft** for machine names (crates, binaries, file names, schema ids, p
 | Layer | Path | Crate | Notes |
 |---|---|---|---|
 | L0 | `crates/geom` | pathcraft-geom | vectors, curves, polygons, offsets, `geom::m` deterministic math |
-| L0 | `crates/mesh` | pathcraft-mesh | triangle mesh, STL, BVH, slicing |
+| L0 | `crates/mesh` | pathcraft-mesh | triangle mesh, STL read and write |
 | L0 | `crates/tool` | pathcraft-tool | cutter and holder data, profile function |
 | L0 | `crates/kin` | pathcraft-kin | kinematic chains, forward/inverse kinematics, rotary unwrapping |
 | L1 | `crates/job` | pathcraft-job | serde job model, machine definitions |
