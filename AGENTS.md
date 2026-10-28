@@ -117,7 +117,7 @@ and **pathcraft** for machine names (crates, binaries, file names, schema ids, p
 | Add a machine with rotary axes | a kinematic chain in `machines/*.json` (architecture §5); new joint kinds go in `crates/kin` |
 | Add a controller | a `Dialect` value in `crates/post/src/dialects/`, golden tests, controller facts in `local/research/controller-dialects.md` |
 | Add a command | `crates/engine/src/commands/<area>.rs`, register it, add `docs()` examples (they run as tests) |
-| Check a G-code file | `pathcraft-cli verify file.nc --part part.stl --job job.json` |
+| Check a G-code file | `pathcraft-cli verify file.nc --job job.json` (the part and stock come from the job) |
 | Tolerances | `oracle/tolerances.json` and [docs/oracle.md](docs/oracle.md) §3 — **owner only** |
 
 ## Workspace map
