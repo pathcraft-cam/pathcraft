@@ -165,15 +165,45 @@ fn bad_font_files_are_reported_not_loaded() {
             bytes: Vec::new(),
         }],
     );
-    assert!(defs.font_data.is_empty());
-    assert_eq!(problems.len(), 3, "{problems:?}");
+    assert!(!defs.font_data.contains_key("broken.ttf"));
+    assert!(!defs.font_data.contains_key("empty.ttf"));
+    assert_eq!(problems.len(), 2, "{problems:?}");
     assert!(problems[0].starts_with("font broken.ttf: not a TrueType or OpenType font"));
-    assert!(problems[2].starts_with("no usable font found"));
-    // egui accepts the result.
+    // egui accepts the result, and its bundled fonts still draw the text.
     let mut h = crate::harness::Harness::new_ui(|ui| {
-        ui.label("text without a font");
+        ui.label("text with the bundled fonts");
     });
     h.ctx.set_fonts(defs);
     h.run();
-    h.get_by_label("text without a font");
+    h.get_by_label("text with the bundled fonts");
+}
+
+#[test]
+fn supplied_fonts_come_before_the_bundled_ones() {
+    // A supplied font leads its family; egui's bundled fonts (D45) follow, so text never goes
+    // missing. The supplied bytes only need to parse; egui's own Hack font serves as one.
+    let bundled = egui::FontDefinitions::default();
+    let hack = bundled
+        .font_data
+        .get("Hack")
+        .map(|d| d.font.to_vec())
+        .unwrap_or_default();
+    let (defs, problems) = fonts::definitions(
+        Vec::new(),
+        vec![FontFile {
+            name: "own-mono.ttf".into(),
+            bytes: hack,
+        }],
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    let mono = &defs.families[&egui::FontFamily::Monospace];
+    assert_eq!(mono.first().map(String::as_str), Some("own-mono.ttf"));
+    assert_eq!(
+        &mono[1..],
+        &bundled.families[&egui::FontFamily::Monospace][..]
+    );
+    assert_eq!(
+        defs.families[&egui::FontFamily::Proportional],
+        bundled.families[&egui::FontFamily::Proportional]
+    );
 }

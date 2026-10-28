@@ -35,8 +35,8 @@ const USAGE: &str = "\
 usage: pathcraft [--machines <dir>]
 
 Opens the PathCraft desktop app. The machine library is read from --machines, else
-$PATHCRAFT_MACHINES, else ./machines. UI fonts come from $PATHCRAFT_FONTS_DIR (a directory of
-.ttf/.otf files), else from the system. An internal error is reported as internal_panic and
+$PATHCRAFT_MACHINES, else ./machines. Fonts from $PATHCRAFT_FONTS_DIR (a directory of
+.ttf/.otf files) come before the bundled UI fonts. An internal error is reported as internal_panic and
 writes a crash report (no part data, paths reduced to file names) to $PATHCRAFT_CRASH_DIR, else
 pathcraft-crash in the temporary directory.";
 

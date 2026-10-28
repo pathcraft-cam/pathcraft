@@ -2,8 +2,8 @@
 //! window, no display and no GPU, so UI tests run in CI on every platform.
 //!
 //! Tests find widgets by their accessibility label (`get_by_label`, from
-//! [`egui_kittest::kittest::Queryable`]), click them and run frames. No fonts are loaded, so no
-//! glyphs are drawn; labels, layout and state are all there. Screenshot tests need a renderer
+//! [`egui_kittest::kittest::Queryable`]), click them and run frames. Text is laid out with egui's
+//! bundled fonts; labels, layout and state are all there. Screenshot tests need a renderer
 //! (egui_kittest's `wgpu` feature) and are not part of this harness.
 
 pub use egui_kittest;
