@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (D47 applied; M2 frame-rate criterion and control-port token decided)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (D47: tab ignore regions built; part 15 coverage)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -155,7 +155,8 @@ Exit criteria:
 - [ ] Pocket and profile coverage ≥ 99.5 % against the achievable surface. Every remaining region > 0.1 mm² is reported as an `unreachable` warning with location.
   Holding tabs are intended leftover: each tab is a declared ignore region, not a miss (owner
   decision; the oracle accepts such regions). The reference rebuilds the
-  tab regions from the job (D47, architecture §3); drilled holes larger than the tool are
+  tab regions from the job (D47, architecture §3): 15-plate-two-tools rises from 99.254 % to
+  99.373 %, the rest of its miss being its drilled holes; drilled holes larger than the tool are
   **(proposed, open: D48)**.
 - [ ] Analytic pocket volumes (rectangle, circle, 2 islands) within the bound; hole-centre error ≤ 0.25 cell on the 5-diameter hole grid.
 - [ ] "Slot narrower than tool" yields an `unreachable` warning and no toolpath into it.
