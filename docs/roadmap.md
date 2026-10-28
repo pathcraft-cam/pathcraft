@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.3, M2.4 and M2.7 done; their follow-ups in "Open")
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.5 done; its follow-ups in "Open")
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -351,6 +351,14 @@ Items that belong to no work package yet. Remove an item when a package takes it
   only); a native file dialog (paths are typed; `rfd` needs its licence audit); an editor for
   fixtures (kept, edited with `job.edit`); move, rotate, scale and mirror helpers that write
   the part transform (today the matrix is typed); a user tool library file outside the job.
+- Desktop UI follow-ups of M2.5: verifying a foreign G-code file from the UI (`gcode.verify`
+  works from the CLI and MCP; the Export tab names it). After `verification_failed`, Calculate
+  runs the pipeline a second time (`sim.render_png`) to get the oracle's report with the
+  findings' points, which doubles the time of a failing calculation; a report in the
+  `verification_failed` error, or M2.6's stock-state command, could replace that run. The
+  G-code line of a finding in a failing program cannot be shown, because no command hands out
+  unverified text, and the posted text carries no operation markers, so a finding that has
+  only a line selects no operation.
 - Desktop UI (D42): whether automatic recalculation is fast enough for large jobs (it is manual
   until then), and how much simulation and verification productive use needs; the owner decides
   once there is experience with M2.

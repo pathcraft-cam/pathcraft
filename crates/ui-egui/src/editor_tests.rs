@@ -280,8 +280,9 @@ fn a_failed_calculation_is_shown() {
     let m = h.state().message().unwrap();
     assert!(m.error);
     assert!(m.lines[0].starts_with("setup top: "), "{m:?}");
-    // The message line and the job status both name the setup.
-    assert_eq!(h.get_all_by_label_contains("setup top: ").count(), 2);
+    // The message line, the job status and the Verify tab's heading name the setup.
+    assert_eq!(h.get_all_by_label_contains("setup top: ").count(), 3);
+    h.get_by_label_contains("Verification of setup top: not verified (");
     h.get_by_label_contains(
         "Job status: 1 of 1 operations out of date · last result: setup top: failed",
     );
