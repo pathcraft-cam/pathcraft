@@ -243,8 +243,8 @@ pub trait HeightField: StockModel {
      a margin around them would hide a stretch cut short beside a tab
      (`oracle/tests/ignore_regions.rs`). The tabs come from the verification reference
      (`reference::tabs`, D47), which rebuilds each profile's tool-centre loops from the job and
-     the placement rule of architecture §3. The engine passes them as `Tab` regions with the
-     tab's top once its D47 change lands; until then it passes none.
+     the placement rule of architecture §3, and the engine passes them as `Tab` regions with
+     the tab's top.
 5. **Report** (JSON, deterministic): pass/fail, counts and the worst instances of every check,
    coverage `%` (cells within tolerance of target or excused by an ignore region), removed volume, max gouge, max leftover,
    simulator resolution and sampling error bounds, runtime (informational, excluded from golden
