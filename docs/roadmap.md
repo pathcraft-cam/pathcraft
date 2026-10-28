@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.2 done; an editing item in Open)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M1.13 done; Smoothieware post split off as M1.18; strategy arcs in Open)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -104,7 +104,7 @@ Exit criteria (met 2026-10-27: the full CI run on `main` is green on every platf
 - [x] `kin::fk` and `oracle::fk` each match 10 hand-computed poses (4th axis along X; AC trunnion) within 1e-9 mm and 1e-9 rad. *(tests: crates/kin/src/tests.rs, oracle/tests/fk.rs)*
 - [x] Oracle self-tests ([oracle.md](oracle.md) §4): the metamorphic tests pass, and the mutation detection rate is 100 % for `block` defects deeper than 2 × `tol.gouge` on the 5 corpus parts. *(tests: `mutants_deeper_than_twice_tol_gouge_are_all_caught` per corpus part (engine corpus tests), oracle/tests/metamorphic.rs, oracle/tests/mutation.rs)*
 
-## M1 — 2.5D core (≈ 166 h)
+## M1 — 2.5D core (≈ 168 h)
 
 Blocked by: —
 
@@ -134,10 +134,11 @@ the LinuxCNC post can pass with G61, and coverage is measured against the achiev
 | M1.10 | pocket strategy: offset pocketing with islands, zigzag clearing | 16 | ✓ #6 |
 | M1.11 | entries and leads: plunge, ramp, helix; lead-in and lead-out arcs on the waste side and straight leads along the end moves, within the room the strategy measures | 10 | ✓ #6, #14 |
 | M1.12 | unreachable regions: corner-rest and narrow-slot warnings with locations | 6 | ✓ #6 |
-| M1.13 | posts: arc output (GRBL, LinuxCNC), LinuxCNC (after M1.15 accepts G61), Smoothieware (after the hardware check, architecture §6) | 8 | |
+| M1.13 | posts: arc output (GRBL, LinuxCNC), LinuxCNC (after M1.15 accepts G61); lead arcs and helices as IR arcs; corpus part 16 on a LinuxCNC machine. The Smoothieware part is M1.18 | 8 | ✓ #27 (0.8 h) |
 | M1.14 | corpus to 15 parts, goldens, injected-fault tests | 8 | ✓ #14 |
 | M1.16 | derived verification part (D30): the stock minus what each 2D operation removes, as a closed mesh (polygon booleans on regions with arcs, conforming edges, walls between depths) | 12 | ✓ #14 |
 | M1.17 | verification reference (D36): `pathcraft-reference` (`crates/reference/`, L4½, may depend on geom, mesh and job, and tool for the job's data types; an owner path) takes the derived part (`engine/src/derive.rs`) and the removal areas built in `engine/src/pipeline.rs` out of the engine, with its own reading of the selection rules (even-odd nesting, circle detection) instead of `strategy::planar`, and a test that both readings agree on every corpus part; goldens and reports unchanged. Updates `cargo xtask layers`, CODEOWNERS, `owner-paths`, AGENTS.md (workspace map, the oracle's paths) and oracle.md (trust boundary). Owner, or an oracle-only agent session (D33); its own pull request | 8 | ✓ #20 (0.4 h) |
+| M1.18 | Smoothieware post (split off M1.13): dialect, arcs on or off as the hardware check decides, goldens (after the owner's hardware check, architecture §6) | 2 | |
 | M1.15 | oracle, **owner** (D28; or an oracle-only agent session the owner assigns, D33): arcs and helices in the simulator, `KeepOut` fixtures, achievable surface and coverage against it, G61 accepted where documented (D29) | 16 | ✓ #20 (0.7 h) |
 
 Exit criteria:
@@ -268,6 +269,13 @@ Exit criteria:
 
 Items that belong to no work package yet. Remove an item when a package takes it or it lands.
 
+- Arcs from the strategies (after M1.13): profiles and pockets still turn the drawing's arcs into
+  chords (`linearize_avoiding`), because `Chain` carries points only. Carrying them to the post
+  (arcs or bulges per segment in `Chain`, profile tabs and ramps along arcs) is a shared change
+  (`crates/strategy/src/lib.rs`) in its own pull request first; the post side is ready. Not
+  needed for an M1 exit criterion; the owner decides whether it is an M1 package.
+- A `linuxcnc` reader profile with LC-G's own arc tolerance (owner path, `crates/gcode/`): the
+  engine reads LinuxCNC output with the RS274NGC profile, which is stricter (0.002 mm).
 - MCP structured tool output (`outputSchema` from the registry's output schemas,
   `structuredContent`), once a client needs it; today results are JSON text (architecture §9).
 - Editing (architecture §9): the session holds one open job; several open jobs by handle, and

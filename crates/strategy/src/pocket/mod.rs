@@ -9,8 +9,8 @@
 //! next ring's along the shortest path to it. Zigzag cuts scan lines across the zone and
 //! finishes with the zone's boundary.
 //!
-//! Arcs become straight edges that never leave the zone (`linearize_avoiding`), until arc
-//! output lands (M1.13). Every link and connector is checked against the zone's edges; one
+//! Arcs become straight edges that never leave the zone (`linearize_avoiding`), until `Chain`
+//! can carry arcs to the post (roadmap "Open"). Every link and connector is checked against the zone's edges; one
 //! that would cross them ends the chain instead. Each chain records how far its start is from
 //! the zone's edges, the room a helix entry may use (linking, M1.11). With a helix entry, a path
 //! that starts with less room than the helix needs (zigzag passes start on the zone's edge) gets

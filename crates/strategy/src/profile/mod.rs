@@ -8,8 +8,8 @@
 //! conventional). Levels are spread evenly from the top to the bottom, as in facing; tabs are
 //! uncut spans of the lowest levels, spaced evenly along each loop.
 //!
-//! Arcs are replaced by straight edges within `LINEARIZE_TOL` until arc output lands (M1.13,
-//! after the oracle reads arcs, M1.15): chords where the remaining material is outside the
+//! Arcs are replaced by straight edges within `LINEARIZE_TOL` until `Chain` can carry arcs to
+//! the post (a shared change, roadmap "Open"; the posts write IR arcs since M1.13): chords where the remaining material is outside the
 //! arc, tangent polygons where it is inside, so the path never moves towards that material. A loop's levels form one group (depth first), so linking orders
 //! the loops. Linking enters each level at the loop's start (plunge, or a ramp along the loop;
 //! a helix has no room on the wall).

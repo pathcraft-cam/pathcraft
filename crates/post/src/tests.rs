@@ -238,11 +238,9 @@ fn the_envelope_is_checked_through_the_wcs_hint() {
 
 #[test]
 fn unsupported_content_is_an_error_not_an_omission() {
+    // A rapid cannot be an arc: G0 moves on straight lines.
     let arc = Item::Move(Move {
-        kind: MoveKind::Feed {
-            f: 500.0,
-            class: FeedClass::Cut,
-        },
+        kind: MoveKind::Rapid,
         shape: Shape::Arc {
             center: Vec3::new(5.0, 0.0, 5.0),
             normal: UnitVec3::Z,
@@ -447,4 +445,231 @@ fn facing_end_to_end() {
     });
     assert_eq!(run(&program(again), &machine(), &grbl()).unwrap(), files);
     assert_eq!(run(&program(vec![]), &machine(), &grbl()).unwrap(), vec![]);
+}
+
+fn arc_to(f: f64, to: Pose, center: Vec3, normal: UnitVec3, ccw: bool, turns: u32) -> Item {
+    Item::Move(Move {
+        kind: MoveKind::Feed {
+            f,
+            class: FeedClass::Cut,
+        },
+        shape: Shape::Arc {
+            center,
+            normal,
+            ccw,
+            turns,
+        },
+        to,
+        hint: vec![],
+    })
+}
+
+fn motion(text: &str) -> Vec<&str> {
+    text.lines()
+        .filter(|l| {
+            ["G0 ", "G1 ", "G2 ", "G3 "]
+                .iter()
+                .any(|g| l.starts_with(g))
+        })
+        .collect()
+}
+
+#[test]
+fn arcs_are_written_as_quarters_with_explicit_i_and_j() {
+    let c = Vec3::new(10.0, 5.0, -1.0);
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, 5.0),
+        feed(300.0, 10.0, 0.0, -1.0),
+        // Half a turn counter-clockwise about (10, 5), then back counter-clockwise about -Z.
+        arc_to(800.0, at(10.0, 10.0, -1.0), c, UnitVec3::Z, true, 0),
+        arc_to(800.0, at(10.0, 0.0, -1.0), c, -UnitVec3::Z, true, 0),
+    ]);
+    let text = &run(&program(items), &machine(), &grbl()).unwrap()[0].text;
+    assert_eq!(
+        motion(text)[3..],
+        [
+            "G3 X15 Y5 I0 J5 F800",
+            "G3 X10 Y10 I-5 J0",
+            "G2 X15 Y5 I0 J-5",
+            "G2 X10 Y0 I-5 J0",
+            "G0 Z5",
+        ],
+        "{text}"
+    );
+}
+
+#[test]
+fn a_helix_of_two_turns_is_eight_pieces_without_a_p_word() {
+    let mut items = head(1);
+    items.extend([
+        rapid(12.0, 5.0, 5.0),
+        feed(300.0, 12.0, 5.0, 0.0),
+        arc_to(
+            500.0,
+            at(12.0, 5.0, -2.0),
+            Vec3::new(10.0, 5.0, 0.0),
+            UnitVec3::Z,
+            true,
+            1,
+        ),
+    ]);
+    let text = &run(&program(items), &machine(), &grbl()).unwrap()[0].text;
+    let arcs: Vec<&str> = motion(text)
+        .into_iter()
+        .filter(|l| l.starts_with("G3"))
+        .collect();
+    assert_eq!(arcs.len(), 8, "{text}");
+    assert_eq!(arcs[0], "G3 X10 Y7 Z-0.25 I-2 J0 F500");
+    assert_eq!(arcs[7], "G3 X12 Y5 Z-2 I0 J2");
+    assert!(motion(text).iter().all(|l| !l.contains(" P")), "{text}");
+}
+
+/// Off-grid arcs: every written piece keeps its radii within 0.001 mm (gcode.md §1), so the
+/// GRBL arc check after rounding passes, and stays on the IR's radius within the rounding band.
+#[test]
+fn written_arcs_agree_on_their_radius_after_rounding() {
+    let mut items = head(1);
+    let c = Vec3::new(3.14259, 2.71728, -1.0);
+    let r = 7.123_456_7;
+    let p0 = Vec3::new(c.x + r, c.y, -1.0);
+    items.extend([rapid(p0.x, p0.y, 5.0), feed(300.0, p0.x, p0.y, -1.0)]);
+    let mut a: f64 = 0.0;
+    for k in 0..12 {
+        a += 0.4 + 0.1 * f64::from(k);
+        let (s, co) = (pathcraft_geom::m::sin(a), pathcraft_geom::m::cos(a));
+        items.push(arc_to(
+            900.0,
+            at(c.x + r * co, c.y + r * s, -1.0),
+            c,
+            UnitVec3::Z,
+            true,
+            0,
+        ));
+    }
+    let text = &run(&program(items), &machine(), &grbl()).unwrap()[0].text;
+    let (mut x, mut y) = (0.0, 0.0);
+    let mut arcs = 0;
+    for l in motion(text) {
+        let word = |c: char| {
+            l.split(' ')
+                .find(|w| w.starts_with(c))
+                .map(|w| w[1..].parse::<f64>().unwrap())
+        };
+        let (nx, ny) = (word('X').unwrap_or(x), word('Y').unwrap_or(y));
+        if l.starts_with("G2") || l.starts_with("G3") {
+            let (cx, cy) = (x + word('I').unwrap(), y + word('J').unwrap());
+            let r0 = ((x - cx) * (x - cx) + (y - cy) * (y - cy)).sqrt();
+            let r1 = ((nx - cx) * (nx - cx) + (ny - cy) * (ny - cy)).sqrt();
+            assert!((r0 - r1).abs() <= 0.001 + 1e-9, "{l}: {r0} vs {r1}");
+            // The written path (radius linear from r0 to r1, as the oracle reads it) stays
+            // within 0.001 mm (WALL_MARGIN) of the IR's circle; the written centre may move to
+            // make up for the rounded ends.
+            let a0 = pathcraft_geom::m::atan2(y - cy, x - cx);
+            let a1 = pathcraft_geom::m::atan2(ny - cy, nx - cx);
+            let sweep = (a1 - a0).rem_euclid(2.0 * pathcraft_geom::m::PI);
+            for k in 0..=100 {
+                let t = f64::from(k) / 100.0;
+                let (aa, rr) = (a0 + sweep * t, r0 + (r1 - r0) * t);
+                let (px, py) = (
+                    cx + rr * pathcraft_geom::m::cos(aa),
+                    cy + rr * pathcraft_geom::m::sin(aa),
+                );
+                let d = ((px - c.x) * (px - c.x) + (py - c.y) * (py - c.y)).sqrt() - r;
+                assert!(d.abs() < 0.001, "{l}: {d} off the circle at {t}");
+            }
+            arcs += 1;
+        }
+        (x, y) = (nx, ny);
+    }
+    assert!(arcs >= 12, "{text}");
+}
+
+#[test]
+fn arcs_become_chords_where_the_dialect_or_radius_asks_for_it() {
+    let prog = |r: f64| {
+        let mut items = head(1);
+        items.extend([
+            rapid(10.0 + r, 5.0, 5.0),
+            feed(300.0, 10.0 + r, 5.0, -1.0),
+            arc_to(
+                800.0,
+                at(10.0 - r, 5.0, -1.0),
+                Vec3::new(10.0, 5.0, -1.0),
+                UnitVec3::Z,
+                true,
+                0,
+            ),
+        ]);
+        program(items)
+    };
+    let mut no_arcs = grbl();
+    no_arcs.arcs = false;
+    for (r, d) in [(5.0, &no_arcs), (0.03, &grbl())] {
+        let text = &run(&prog(r), &machine(), d).unwrap()[0].text;
+        assert!(
+            motion(text)
+                .iter()
+                .all(|l| !l.starts_with("G2") && !l.starts_with("G3")),
+            "{text}"
+        );
+        // Every chord end lies on the circle, as rounded.
+        let mut p = (10.0 + r, 5.0);
+        let mut ends = Vec::new();
+        for l in motion(text) {
+            if !(l.starts_with("G1") && (l.contains('X') || l.contains('Y'))) {
+                continue;
+            }
+            for w in l.split(' ') {
+                match w.chars().next() {
+                    Some('X') => p.0 = w[1..].parse().unwrap(),
+                    Some('Y') => p.1 = w[1..].parse().unwrap(),
+                    _ => {}
+                }
+            }
+            ends.push(p);
+        }
+        assert!(ends.len() > 4, "{text}");
+        for (x, y) in &ends {
+            let e = (((x - 10.0) * (x - 10.0) + (y - 5.0) * (y - 5.0)).sqrt() - r).abs();
+            assert!(e <= 0.0008, "({x}, {y}) is {e} off the circle");
+        }
+        assert_eq!(*ends.last().unwrap(), (10.0 - r, 5.0));
+    }
+}
+
+#[test]
+fn an_arc_bulging_past_the_travel_is_an_envelope_error() {
+    // X may reach 150 in the WCS; both ends are inside, the arc passes X 151.
+    let mut items = head(1);
+    items.extend([
+        rapid(140.0, -11.0, 5.0),
+        feed(300.0, 140.0, -11.0, -1.0),
+        arc_to(
+            800.0,
+            at(140.0, 11.0, -1.0),
+            Vec3::new(140.0, 0.0, -1.0),
+            UnitVec3::Z,
+            true,
+            0,
+        ),
+    ]);
+    let e = run(&program(items), &machine(), &grbl()).unwrap_err();
+    assert_eq!((e.code, e.item), ("envelope", Some(5)), "{e}");
+}
+
+#[test]
+fn linuxcnc_sets_exact_path_in_its_preamble() {
+    let d = dialects::by_id("linuxcnc").unwrap();
+    let text = &run(&small(), &machine(), &d).unwrap()[0].text;
+    assert!(
+        text.contains("G21\nG17 G90 G91.1 G94\nG40 G80 G49\nG61\nG54\nG0 Z5\n"),
+        "{text}"
+    );
+    // GRBL gets no G61 (D29).
+    assert!(
+        !run(&small(), &machine(), &grbl()).unwrap()[0]
+            .text
+            .contains("G61")
+    );
 }
