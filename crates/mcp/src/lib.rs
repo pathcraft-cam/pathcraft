@@ -357,15 +357,21 @@ impl Server {
     }
 }
 
-enum Line {
+/// What [`read_line`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Line {
+    /// A line (possibly empty) is in the buffer.
     Text,
+    /// The line was longer than the limit; it was consumed and discarded.
     TooLong,
+    /// The stream ended.
     Eof,
 }
 
 /// Reads one line into `buf` (without the newline), keeping at most `max` bytes; the rest of an
-/// overlong line is consumed and discarded.
-fn read_line(r: &mut impl BufRead, max: usize, buf: &mut Vec<u8>) -> io::Result<Line> {
+/// overlong line is consumed and discarded, so input never sizes an allocation beyond `max`.
+/// Also used by the desktop app's control channel.
+pub fn read_line(r: &mut impl BufRead, max: usize, buf: &mut Vec<u8>) -> io::Result<Line> {
     buf.clear();
     let mut too_long = false;
     loop {

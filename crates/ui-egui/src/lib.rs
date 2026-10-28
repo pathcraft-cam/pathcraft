@@ -20,6 +20,7 @@
 // The engine's CommandError carries every diagnostic; errors are the cold path.
 #![allow(clippy::result_large_err)]
 
+pub mod control;
 pub mod fonts;
 #[cfg(any(test, feature = "harness"))]
 pub mod harness;

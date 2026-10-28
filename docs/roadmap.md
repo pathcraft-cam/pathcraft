@@ -181,7 +181,7 @@ offscreen snapshot example let agents drive and look at the app, documented in
 | M2.4 | 3D view: part, stock and toolpath preview coloured by move class; 1 M segments at ≥ 30 fps on the CI reference GPU (software renderer ≥ 10 fps) (after M2.1) | 20 | |
 | M2.5 | Bottom panel and status bar (architecture §9.1): Verify tab (the report with click-to-locate, warnings visible until the job changes, acknowledged, never hidden), G-code tab (in step with playback), Commands tab (every action as its command, copyable); export disabled while a `block` finding stands or an operation is out of date; units, bounding box, machine, dialect and axes always shown (after M2.1) | 14 | |
 | M2.6 | Simulation playback from the oracle's stock model, not from the preview (after M2.4) | 14 | |
-| M2.7 | Control channel `--control <port>` (run a command, read UI state, `ui.screenshot`), an offscreen snapshot example, `docs/control-protocol.md` (after M2.1) | 14 | |
+| M2.7 | Control channel `--control <port>` (run a command, read UI state, `ui.screenshot`), an offscreen snapshot example, `docs/control-protocol.md` (after M2.1) | 14 | ✓ #40 (0.7 h) |
 | M2.8 | The scripted UI test that builds the M1 pocket job from scratch, byte-identical to the CLI result, and the test that every UI action maps to a registry id (after M2.3, M2.5) | 8 | |
 
 Exit criteria:
@@ -327,7 +327,12 @@ Items that belong to no work package yet. Remove an item when a package takes it
   decision before M5.
 - Desktop UI: screen-reader support (eframe's `accesskit` feature, which pulls zbus and an async
   runtime on Linux) is off since M2.1; decide before beta. Pixel snapshot tests (egui_kittest's
-  `wgpu` feature with a software adapter) are not in CI yet; M2.4 or M2.7 can add them.
+  `wgpu` feature with a software adapter) are not in CI yet; the offscreen snapshot example
+  (M2.7) renders the shell with lavapipe, so M2.4 can add them once CI has a software adapter.
+- Control channel (M2.7): it requires a token on 127.0.0.1 (docs/control-protocol.md); the owner
+  may confirm that choice or ask for another (a Unix socket or named pipe with file
+  permissions, no token). It has no method to switch tabs or click widgets yet; agents drive the
+  app through registry commands.
 - Desktop UI on macOS: the objc2 framework crates winit uses say they are generated from Apple
   SDK headers, whose Xcode licence may bear on redistribution (ATTRIBUTION.md, "Desktop UI");
   `dispatch` 0.2.0 ships no licence file at all. The owner deferred both to before the first
