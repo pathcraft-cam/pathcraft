@@ -4,10 +4,10 @@
   "files": [
     {
       "counts": {},
-      "moves": 2356,
+      "moves": 1620,
       "name": "T1",
       "pass": true,
-      "removed_volume_mm3": 1739.7499999999973
+      "removed_volume_mm3": 1739.7499999999986
     }
   ],
   "findings": [],
@@ -23,7 +23,7 @@
     "max_leftover_mm": 0.0,
     "part_closed": true,
     "removed_volume_mm3": 1739.7500000000002,
-    "sweep_error_mm": 0.0,
+    "sweep_error_mm": 0.0025000000000000005,
     "tol_gouge_mm": 0.01,
     "tol_leftover_mm": 0.02
   },

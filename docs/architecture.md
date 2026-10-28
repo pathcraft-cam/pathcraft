@@ -64,7 +64,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L1 | `pathcraft-ir` | Machine-neutral toolpath IR (§4) | L0 |
 | L1 | `pathcraft-import` | DXF, SVG, 3MF and STEP (§3) to geom/mesh; tessellation. Takes `&[u8]`, never touches the file system | L0 |
 | L2 | `pathcraft-strategy` | `facing`, `profile`, `pocket`, `drill`, `adaptive`, `dropcutter`, `waterline`, `zlevel`, … each in its own module behind a common `Strategy` trait | L0, L1 |
-| L3 | `pathcraft-linking` | Leads, ramps, helices, retract policy, ordering (TSP: nearest neighbour on a bucket grid, then 2-opt up to 3000 groups, open path from the tool's position), entries (a ramp descends along the chain's own path and retraces at depth; a helix through the start, tangent to the first move, needs the room the strategy reports and a radius below the tool's; a tool that cannot plunge needs one of them; quarter-arc leads on the waste side of outside and inside profiles, and straight leads along the first and last moves, each within the room the strategy measures for each chain end), keep-down links | L0–L2 |
+| L3 | `pathcraft-linking` | Leads, ramps, helices, retract policy, ordering (TSP: nearest neighbour on a bucket grid, then 2-opt up to 3000 groups, open path from the tool's position), entries (a ramp descends along the chain's own path and retraces at depth; a helix through the start, tangent to the first move, needs the room the strategy reports and a radius below the tool's; a tool that cannot plunge needs one of them; quarter-arc leads on the waste side of outside and inside profiles, and straight leads along the first and last moves, each within the room the strategy measures for each chain end; lead arcs and helix turns are IR arcs), keep-down links | L0–L2 |
 | L4 | `pathcraft-post` | Post processors: IR to joint values (inverse kinematics) to text, driven by dialect data (§6) | L0–L3 |
 | L4 | `pathcraft-gcode` | G-code lexer, parser and modal interpreter producing canonical motions (§7) | **L0 only** |
 | L4½ | `pathcraft-oracle` (in `oracle/`) | Simulator, verifier, analytic checks (§8) | **geom, mesh, tool, kin, gcode only** |
@@ -314,7 +314,8 @@ on a corner. A region narrower than the tool is an `unreachable`
 warning with its extent. Levels are even (default step a quarter of the diameter) and depth
 first per loop; linking orders the loops. Tabs add a level at their top; below it each tab span
 is skipped and every stretch between tabs is its own chain, entered beside a tab. Arcs become
-straight edges within 0.002 mm until arc output lands: chords where the remaining material is
+straight edges within 0.002 mm, because `Chain` carries points only (carrying the arcs to the
+post is a shared change still open, roadmap "Open"): chords where the remaining material is
 outside the arc, tangent polygons where it is inside (a convex corner of an outside profile),
 so a path never moves towards the material it must leave (`geom::Polyline::linearize_avoiding`).
 Linking chooses each level's entry (plunge, ramp or
@@ -491,7 +492,8 @@ Item =
 
 Move {
   kind:  Rapid | Feed { f: f64, class: Cut | Plunge | Ramp | LeadIn | LeadOut | Link },
-  shape: Line | Arc { center: Vec3, normal: UnitVec3, ccw: bool, turns: u32 },   # helix = arc with Δ along normal
+  shape: Line | Arc { center: Vec3, normal: UnitVec3, ccw: bool, turns: u32 },   # helix = arc with Δ along normal;
+                                                     # start = end in the plane: a full turn (as in G-code)
   to:    Pose { p: Vec3, axis: UnitVec3, hint: [JointHint] },   # hint usually empty
 }
 JointHint { joint: JointId, deg: f64 }   # unwrapped rotary angle the strategy intends (winding
@@ -674,16 +676,18 @@ Dialect {
   verify a retract in the workpiece frame without the machine's `wcs_hint`, and a per-machine
   `G53` height could drive into a limit switch if wrong. A `G53 G0 Z<machine_safe>` after the
   WCS retract is a possible later opt-in per machine (a format change, owner decision).
-* **Built: the GRBL 1.1 post.** The writer validates the IR, turns every pose into joint
+* **Built: the GRBL 1.1 and LinuxCNC posts.** The writer validates the IR, turns every pose into joint
   values with `kin::ik` on the machine's chain (the envelope is checked when `wcs_hint` gives the
   WCS origin), and writes: three header comments (job, tool, "set Z zero for this tool"), the
-  preamble as `G21` / `G17 G90 G91.1 G94` / `G40 G80 G49` / `G54`, a first `G0 Z<start>`, the
+  preamble as `G21` / `G17 G90 G91.1 G94` / `G40 G80 G49` / (`G61` on LinuxCNC) / `G54`, a first `G0 Z<start>`, the
   items (only changed axis words, the motion word on every line, `F` when it changes), and the
   postamble `M5` / `M9` / `G0 Z<safe_z>` / `M30`. Split-file tool changes give one file per
   tool. A feed is checked as written against `max_plunge` for a pure descent along the tool axis
-  and `max_cut` otherwise; the spindle speed against its range and direction. Arc output
-  (M1.13), the IR's `Cycle` items (the drill strategy writes plain moves, §3) and pauses return
-  `unsupported`; nothing is dropped.
+  and `max_cut` otherwise; the spindle speed against its range and direction. IR arcs are
+  written as G2/G3 (below). Drill cycles (`Item::Cycle`, opt-in, not produced by any strategy)
+  and pauses return `unsupported`; nothing is dropped. The engine verifies LinuxCNC output with
+  the reader's RS274NGC profile (G61 exact path; its 0.002 mm arc tolerance is stricter than
+  LinuxCNC's own).
 * **Feed decimals** (D25): `F` has 1 decimal in mm and 2 in inch, trailing zeros trimmed
   (`F1200`, `F333.3`). Integer feeds would round inch feeds by up to 4 % and computed feeds
   (feed modulation, inverse time) up, past limits the oracle checks exactly; so the post
@@ -691,21 +695,30 @@ Dialect {
 * **Number formatting**: a single function `fmt_fixed(x, decimals)` built on Rust's `core::fmt`,
   which formats exactly and the same on every platform. Negative zero becomes `0`.
   Trailing zeros are trimmed per dialect.
-* **Exactness after rounding**: the post re-checks each arc *after* rounding the endpoints and
-  centre to output precision. If the radius mismatch exceeds the dialect's documented arc
-  tolerance, it re-derives the centre, or splits or linearises the arc. The result must still
-  pass the oracle.
+* **Exactness after rounding** (`post::arc`): an arc is written as pieces of at most 90°
+  (never a full circle, never a P word), each starting where the controller is (the rounded
+  previous end). For each piece the post tries the 5 × 5 grid centres around the rounded true
+  centre and keeps the one whose written path (radius linear from start to end, as the oracle
+  reads it) deviates least from the IR's circle, provided the written radii agree within
+  0.001 mm (gcode.md §1) and the deviation is at most half a grid diagonal plus 0.0002 mm
+  (0.0009 mm at 3 decimals, below `WALL_MARGIN`, so an arc moves the path no further than
+  rounding moves a line). A piece no centre fits is halved, up to 4 times, then written as
+  chords (below). Arcs with r < 0.05 mm or r > 5 m are chords (gcode.md §1). The arc's
+  axis-aligned extreme points are checked against the travel.
 * **Arc output.** G2/G3 only in the G17 plane, with incremental I/J (G91.1 where the dialect
   supports it). A dialect enables arcs only once its arc semantics are verified: on for GRBL 1.1 and
   LinuxCNC; off (linearised) for Smoothieware until the hardware check confirms incremental I/J
   (v1 controllers above), and for each conditional dialect until its sign-off confirms them. If a
   controller read I/J differently, every arc would cut in the wrong place, and the oracle, which
-  applies the dialect's documented semantics, could not catch it. A machine can also force
-  "linearise all" for controllers with poor arc handling.
-* **Linearisation** (arcs not in G17, helices on controllers that lack them, dialects without
-  verified arcs): chord error ≤
-  `linearize_tol` (default 0.002 mm), always biased *outwards* from the part (safe side).
-  Biasing outwards keeps chords from cutting into convex walls.
+  applies the dialect's documented semantics, could not catch it. A per-machine "linearise all"
+  override for controllers with poor arc handling is designed but not defined yet (the machine
+  format's `overrides` is empty).
+* **Linearisation** (arcs not in G17, dialects without verified arcs, radii outside the
+  written range, pieces no centre fits, an arc before the controller's X/Y position is
+  written): chords with both ends on the circle and a sagitta ≤ 0.00025 mm. They deviate from
+  the arc to neither side by more than rounding plus 0.00025 mm (within `WALL_MARGIN` at
+  3 decimals), so the post needs no idea which side the material is on. Strategies that turn
+  arcs into chords themselves bias them away from the material (`linearize_avoiding`).
 * **Rotary output** (designed now, built in M6). Per block: inverse kinematics (§5.1), then
   unwrapping, then joint-space subdivision to `linearize_tol`, then feed conversion (inverse time
   where the dialect supports it, otherwise an error), then words. Rotary joints move only on the

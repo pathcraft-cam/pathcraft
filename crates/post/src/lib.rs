@@ -15,6 +15,7 @@
     clippy::unimplemented
 )]
 
+mod arc;
 pub mod dialects;
 mod fmt;
 
@@ -26,7 +27,10 @@ use dialects::Comments;
 use dialects::ToolChange;
 use dialects::Units;
 use pathcraft_geom::Pose;
+use pathcraft_geom::UnitVec3;
+use pathcraft_geom::Vec3;
 use pathcraft_ir::Item;
+use pathcraft_ir::Move;
 use pathcraft_ir::MoveKind;
 use pathcraft_ir::Program;
 use pathcraft_ir::Shape;
@@ -160,6 +164,24 @@ impl Writer<'_> {
         }
     }
 
+    /// The position last written for an axis letter (mm), if one was written.
+    fn written(&self, letter: char) -> Option<f64> {
+        let (k, _, _) = self.scale();
+        let v: f64 = self.last.get(&letter)?.parse().ok()?;
+        Some(v / k)
+    }
+
+    /// The feed word for `s` (formatted), empty when the controller already has it.
+    fn feed_word(&mut self, s: String) -> String {
+        let fw = if self.feed.as_ref() != Some(&s) {
+            format!(" F{s}")
+        } else {
+            String::new()
+        };
+        self.feed = Some(s);
+        fw
+    }
+
     /// Axis words that differ from the last ones written; `force` writes them anyway.
     fn axes(&mut self, values: &[(char, f64)], force: bool) -> Result<String, PostError> {
         let (k, dec, _) = self.scale();
@@ -192,6 +214,10 @@ impl Writer<'_> {
             cancel.push_str(" G49");
         }
         self.line(cancel)?;
+        // Exact path where the controller documents it (D29, gcode.md §1).
+        if self.d.supports.g61 {
+            self.line("G61".to_owned())?;
+        }
         self.line(format!("{wcs:?}"))
     }
 }
@@ -254,13 +280,24 @@ pub fn post(input: &PostInput<'_>) -> Result<Vec<PostedFile>, PostError> {
     };
     let mut joints = Joints(vec![0.0; chain.joints().len()]);
     let mut at = input.start;
-    let (k, _, feed_dec) = Writer {
+    let (k, dec, feed_dec) = Writer {
         d,
         lines: vec![],
         last: BTreeMap::new(),
         feed: None,
     }
     .scale();
+    let mc = MoveCtx {
+        d,
+        m,
+        chain: &chain,
+        ix,
+        iy,
+        iz,
+        k,
+        dec,
+        feed_dec,
+    };
 
     let mut files = Vec::new();
     let mut w: Option<(u32, Writer)> = None;
@@ -396,83 +433,7 @@ pub fn post(input: &PostInput<'_>) -> Result<Vec<PostedFile>, PostError> {
                         code::UNSUPPORTED_AXIS_MODE,
                         "reorientation needs rotary output (M6)",
                     )),
-                    Item::Move(mv) => {
-                        if !matches!(mv.shape, Shape::Line) {
-                            return Err(err(code::UNSUPPORTED, "arc output lands in M1"));
-                        }
-                        let hints: Vec<(usize, f64)> = mv
-                            .hint
-                            .iter()
-                            .map(|h| {
-                                chain
-                                    .index(&h.joint)
-                                    .map(|j| (j, pathcraft_geom::m::deg_to_rad(h.deg)))
-                            })
-                            .collect::<Option<_>>()
-                            .ok_or_else(|| {
-                                err(
-                                    code::UNSUPPORTED_AXIS_MODE,
-                                    "a joint hint names an axis the machine does not have",
-                                )
-                            })?;
-                        let next = pathcraft_kin::ik(&chain, mv.to, &joints, &hints).map_err(
-                            |e| match e {
-                                pathcraft_kin::KinError::OutOfRange { .. } => {
-                                    err(code::ENVELOPE, e.to_string())
-                                }
-                                pathcraft_kin::KinError::NeedsRotaryMotion => {
-                                    err(code::UNSUPPORTED_AXIS_MODE, e.to_string())
-                                }
-                                _ => err(code::INVALID_IR, e.to_string()),
-                            },
-                        )?;
-                        let v = |i: usize| next.0.get(i).copied().unwrap_or(f64::NAN);
-                        let words = out.axes(&[('X', v(ix)), ('Y', v(iy)), ('Z', v(iz))], false)?;
-                        let line = match mv.kind {
-                            MoveKind::Rapid => (!words.is_empty()).then(|| format!("G0{words}")),
-                            MoveKind::Feed { f, .. } => {
-                                let s = fmt_fixed(f * k, feed_dec)
-                                    .ok_or_else(|| err(code::INVALID_IR, "feed is not finite"))?;
-                                // The limit applies to the feed as written (D25); a pure descent is a plunge.
-                                let written = rounded(f * k, feed_dec).unwrap_or(f64::NAN) / k;
-                                let delta = mv.to.p - at.p;
-                                let plunge = delta.x == 0.0 && delta.y == 0.0 && delta.z < 0.0;
-                                let (limit, name) = if plunge {
-                                    (m.feeds.max_plunge, "max_plunge")
-                                } else {
-                                    (m.feeds.max_cut, "max_cut")
-                                };
-                                if !(written.is_finite() && written <= limit * (1.0 + 1e-9)) {
-                                    return Err(err(
-                                        code::FEED_LIMIT,
-                                        format!(
-                                            "F{s} is above the machine's {name} {limit} mm/min"
-                                        ),
-                                    ));
-                                }
-                                if words.is_empty() {
-                                    // Nothing is written, so neither is F: the next feed move
-                                    // must still write it.
-                                    None
-                                } else {
-                                    let fw = if out.feed.as_ref() != Some(&s) {
-                                        format!(" F{s}")
-                                    } else {
-                                        String::new()
-                                    };
-                                    out.feed = Some(s);
-                                    Some(format!("G1{words}{fw}"))
-                                }
-                            }
-                        };
-                        // A move that rounds to no change writes nothing; the tool does not move.
-                        if let Some(l) = line {
-                            out.line(l)?;
-                        }
-                        joints = next;
-                        at = mv.to;
-                        Ok(())
-                    }
+                    Item::Move(mv) => write_move(&mc, out, &mut joints, &mut at, mv),
                 }
             })();
             result.map_err(at_item)?;
@@ -482,6 +443,369 @@ pub fn post(input: &PostInput<'_>) -> Result<Vec<PostedFile>, PostError> {
         finish(last, &mut files)?;
     }
     Ok(files)
+}
+
+/// What writing a move needs besides the writer and the position.
+struct MoveCtx<'a> {
+    d: &'a Dialect,
+    m: &'a Machine,
+    chain: &'a pathcraft_kin::Chain,
+    ix: usize,
+    iy: usize,
+    iz: usize,
+    /// Output units per mm, and the decimals of lengths and feeds.
+    k: f64,
+    dec: usize,
+    feed_dec: usize,
+}
+
+impl MoveCtx<'_> {
+    /// Joint values for a pose (inverse kinematics; the envelope is checked).
+    fn ik(&self, to: Pose, prev: &Joints, hints: &[(usize, f64)]) -> Result<Joints, PostError> {
+        pathcraft_kin::ik(self.chain, to, prev, hints).map_err(|e| match e {
+            pathcraft_kin::KinError::OutOfRange { .. } => err(code::ENVELOPE, e.to_string()),
+            pathcraft_kin::KinError::NeedsRotaryMotion => {
+                err(code::UNSUPPORTED_AXIS_MODE, e.to_string())
+            }
+            _ => err(code::INVALID_IR, e.to_string()),
+        })
+    }
+
+    /// X, Y and Z of joint values.
+    fn xyz(&self, j: &Joints) -> [f64; 3] {
+        let v = |i: usize| j.0.get(i).copied().unwrap_or(f64::NAN);
+        [v(self.ix), v(self.iy), v(self.iz)]
+    }
+
+    /// The feed as written, checked against the machine limit (D25): `max_plunge` for a pure
+    /// descent, `max_cut` otherwise.
+    fn feed(&self, f: f64, plunge: bool) -> Result<String, PostError> {
+        let s = fmt_fixed(f * self.k, self.feed_dec)
+            .ok_or_else(|| err(code::INVALID_IR, "feed is not finite"))?;
+        let written = rounded(f * self.k, self.feed_dec).unwrap_or(f64::NAN) / self.k;
+        let (limit, name) = if plunge {
+            (self.m.feeds.max_plunge, "max_plunge")
+        } else {
+            (self.m.feeds.max_cut, "max_cut")
+        };
+        if !(written.is_finite() && written <= limit * (1.0 + 1e-9)) {
+            return Err(err(
+                code::FEED_LIMIT,
+                format!("F{s} is above the machine's {name} {limit} mm/min"),
+            ));
+        }
+        Ok(s)
+    }
+
+    /// A joint X, Y or Z value (mm) inside the machine's travel (when the WCS origin is known).
+    fn check_travel(&self, index: usize, value: f64) -> Result<(), PostError> {
+        if let Some(j) = self.chain.joints().get(index)
+            && let pathcraft_kin::JointKind::Linear {
+                limits: Some((min, max)),
+            } = j.kind
+            && !(value >= min - 1e-9 && value <= max + 1e-9)
+        {
+            return Err(err(
+                code::ENVELOPE,
+                format!(
+                    "joint {} would move to {value}, outside {min} to {max}",
+                    j.name
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// The workpiece displacement per unit of joint X, Y and Z at `j`, when it is a rotation or
+    /// reflection (unit, perpendicular): then circles stay circles in joint space.
+    fn frame(&self, j: &Joints) -> Option<[Vec3; 3]> {
+        let base = pathcraft_kin::fk(self.chain, j).ok()?.p;
+        let mut d = [Vec3::ZERO; 3];
+        for (slot, i) in d.iter_mut().zip([self.ix, self.iy, self.iz]) {
+            let mut v = j.clone();
+            *v.0.get_mut(i)? += 1.0;
+            *slot = pathcraft_kin::fk(self.chain, &v).ok()?.p - base;
+        }
+        for (a, da) in d.iter().enumerate() {
+            for (b, db) in d.iter().enumerate() {
+                let want = if a == b { 1.0 } else { 0.0 };
+                if (da.dot(*db) - want).abs() > 1e-9 {
+                    return None;
+                }
+            }
+        }
+        Some(d)
+    }
+}
+
+/// Writes one IR move (architecture §4, §6).
+fn write_move(
+    c: &MoveCtx<'_>,
+    out: &mut Writer<'_>,
+    joints: &mut Joints,
+    at: &mut Pose,
+    mv: &Move,
+) -> Result<(), PostError> {
+    let hints: Vec<(usize, f64)> = mv
+        .hint
+        .iter()
+        .map(|h| {
+            c.chain
+                .index(&h.joint)
+                .map(|j| (j, pathcraft_geom::m::deg_to_rad(h.deg)))
+        })
+        .collect::<Option<_>>()
+        .ok_or_else(|| {
+            err(
+                code::UNSUPPORTED_AXIS_MODE,
+                "a joint hint names an axis the machine does not have",
+            )
+        })?;
+    let next = c.ik(mv.to, joints, &hints)?;
+    match mv.shape {
+        Shape::Line => {
+            let delta = mv.to.p - at.p;
+            let plunge = delta.x == 0.0 && delta.y == 0.0 && delta.z < 0.0;
+            line_to(c, out, mv.kind, c.xyz(&next), plunge)?;
+        }
+        Shape::Arc {
+            center,
+            normal,
+            ccw,
+            turns,
+        } => {
+            let MoveKind::Feed { f, .. } = mv.kind else {
+                return Err(err(
+                    code::UNSUPPORTED,
+                    "a rapid move cannot be an arc (G0 moves on straight lines)",
+                ));
+            };
+            let arc = WpArc {
+                from: at.p,
+                to: mv.to.p,
+                center,
+                normal,
+                ccw,
+                turns,
+            };
+            arc_to(c, out, joints, *at, &next, &arc, f, mv.kind)?;
+        }
+    }
+    *joints = next;
+    *at = mv.to;
+    Ok(())
+}
+
+/// A G0 or G1 to joint values `xyz`; nothing when it rounds to no change.
+fn line_to(
+    c: &MoveCtx<'_>,
+    out: &mut Writer<'_>,
+    kind: MoveKind,
+    xyz: [f64; 3],
+    plunge: bool,
+) -> Result<(), PostError> {
+    let words = out.axes(&[('X', xyz[0]), ('Y', xyz[1]), ('Z', xyz[2])], false)?;
+    let line = match kind {
+        MoveKind::Rapid => (!words.is_empty()).then(|| format!("G0{words}")),
+        MoveKind::Feed { f, .. } => {
+            let s = c.feed(f, plunge)?;
+            // Nothing written, so neither is F: the next feed move must still write it.
+            if words.is_empty() {
+                None
+            } else {
+                Some(format!("G1{words}{}", out.feed_word(s)))
+            }
+        }
+    };
+    // A move that rounds to no change writes nothing; the tool does not move.
+    match line {
+        Some(l) => out.line(l),
+        None => Ok(()),
+    }
+}
+
+/// An IR arc in the workpiece frame: from `from` to `to` about `center`, turning about `normal`
+/// (counter-clockwise when `ccw`), plus `turns` full turns. A start and end that coincide in the
+/// arc plane mean a full turn, as in G-code.
+struct WpArc {
+    from: Vec3,
+    to: Vec3,
+    center: Vec3,
+    normal: UnitVec3,
+    ccw: bool,
+    turns: u32,
+}
+
+impl WpArc {
+    /// In-plane radius, the in-plane basis (towards the start, and a quarter turn on about the
+    /// normal) and the total sweep.
+    fn geometry(&self) -> (f64, Vec3, Vec3, f64) {
+        let n = self.normal.get();
+        let flat = |v: Vec3| v - n * v.dot(n);
+        let u0 = flat(self.from - self.center);
+        let r = u0.length();
+        let u = u0 * (1.0 / r);
+        let v = n.cross(u);
+        let e = flat(self.to - self.center);
+        let full = (e - u0).length() <= 1e-9;
+        let a1 = pathcraft_geom::m::atan2(e.dot(v), e.dot(u));
+        let sweep = arc::sweep_between(0.0, a1, self.ccw, full)
+            + f64::from(self.turns) * 2.0 * pathcraft_geom::m::PI;
+        (r, u, v, sweep)
+    }
+
+    /// The point at sweep fraction `t` (the exact end at 1).
+    fn point(&self, t: f64) -> Vec3 {
+        if t >= 1.0 {
+            return self.to;
+        }
+        let n = self.normal.get();
+        let (r, u, v, sweep) = self.geometry();
+        let a = if self.ccw { sweep * t } else { -sweep * t };
+        let c = self.center - n * (self.center - self.from).dot(n);
+        let h = (self.to - self.from).dot(n) * t;
+        c + u * (r * pathcraft_geom::m::cos(a)) + v * (r * pathcraft_geom::m::sin(a)) + n * h
+    }
+}
+
+/// Writes an arc as G2/G3 pieces in the G17 plane (module `arc`), or as chords where the
+/// dialect has no verified arcs, the arc is not in the controller's XY plane, its radius is
+/// outside what the safe subset writes as an arc, or the controller's position is not known.
+#[allow(clippy::too_many_arguments)]
+fn arc_to(
+    c: &MoveCtx<'_>,
+    out: &mut Writer<'_>,
+    joints: &Joints,
+    at: Pose,
+    next: &Joints,
+    a: &WpArc,
+    f: f64,
+    kind: MoveKind,
+) -> Result<(), PostError> {
+    if let Some((plane, start)) = plane_arc(c, out, joints, at, next, a)? {
+        let (k, dec) = (c.k, c.dec);
+        let r = |v: f64| rounded(v * k, dec).map(|x| x / k);
+        let mut step = 1.0;
+        for _ in 0..dec {
+            step /= 10.0;
+        }
+        let grid = arc::Grid {
+            round: &r,
+            step: step / k,
+        };
+        let pieces = arc::pieces(&plane, start, &grid).map_err(|m| err(code::UNSUPPORTED, m))?;
+        let s = c.feed(f, false)?;
+        let (fx, fy, fz) = (c.ix, c.iy, c.iz);
+        for p in pieces {
+            match p {
+                arc::Piece::Arc {
+                    to,
+                    ij,
+                    ccw,
+                    radius,
+                    center,
+                    start_angle,
+                    sweep,
+                } => {
+                    c.check_travel(fx, to[0])?;
+                    c.check_travel(fy, to[1])?;
+                    c.check_travel(fz, to[2])?;
+                    for e in arc::extremes(center, radius, start_angle, sweep, ccw) {
+                        c.check_travel(fx, e[0])?;
+                        c.check_travel(fy, e[1])?;
+                    }
+                    let xy = out.axes(&[('X', to[0]), ('Y', to[1])], true)?;
+                    let z = out.axes(&[('Z', to[2])], false)?;
+                    let ijw = |v: f64| {
+                        fmt_fixed(v * k, dec)
+                            .ok_or_else(|| err(code::INVALID_IR, "arc centre is not finite"))
+                    };
+                    let (i, j) = (ijw(ij[0])?, ijw(ij[1])?);
+                    let g = if ccw { "G3" } else { "G2" };
+                    let fw = out.feed_word(s.clone());
+                    out.line(format!("{g}{xy}{z} I{i} J{j}{fw}"))?;
+                }
+                arc::Piece::Line { to } => {
+                    c.check_travel(fx, to[0])?;
+                    c.check_travel(fy, to[1])?;
+                    c.check_travel(fz, to[2])?;
+                    line_to(c, out, kind, to, false)?;
+                }
+            }
+        }
+        return Ok(());
+    }
+    // Chords in the workpiece frame, through inverse kinematics.
+    let (r, _, _, sweep) = a.geometry();
+    let step = if arc::SAGITTA >= r {
+        arc::MAX_SWEEP
+    } else {
+        2.0 * pathcraft_geom::m::acos(1.0 - arc::SAGITTA / r)
+    };
+    let n = (sweep / step).ceil().max(1.0);
+    if !(n.is_finite() && n <= arc::MAX_PIECES as f64) {
+        return Err(err(code::UNSUPPORTED, "the arc needs too many chords"));
+    }
+    let n = n as usize;
+    let mut prev = joints.clone();
+    for i in 1..=n {
+        let p = a.point(i as f64 / n as f64);
+        let j = c.ik(Pose::new(p, at.axis), &prev, &[])?;
+        line_to(c, out, kind, c.xyz(&j), false)?;
+        prev = j;
+    }
+    Ok(())
+}
+
+/// The arc in the controller's XY plane and the written start, when it can be written as G2/G3
+/// (G17 only, gcode.md §1): `None` means chords.
+fn plane_arc(
+    c: &MoveCtx<'_>,
+    out: &Writer<'_>,
+    joints: &Joints,
+    at: Pose,
+    next: &Joints,
+    a: &WpArc,
+) -> Result<Option<(arc::PlaneArc, [f64; 3])>, PostError> {
+    if !c.d.arcs {
+        return Ok(None);
+    }
+    let (Some(wx), Some(wy), Some(wz)) = (out.written('X'), out.written('Y'), out.written('Z'))
+    else {
+        return Ok(None);
+    };
+    let here = c.ik(at, joints, &[])?;
+    let Some(d) = c.frame(&here) else {
+        return Ok(None);
+    };
+    let to_joint = |w: Vec3| Vec3::new(d[0].dot(w), d[1].dot(w), d[2].dot(w));
+    let n = to_joint(a.normal.get());
+    if n.x.abs() > 1e-9 || n.y.abs() > 1e-9 {
+        return Ok(None); // not in the G17 plane
+    }
+    let det = d[0].dot(d[1].cross(d[2]));
+    let ccw = a.ccw ^ (n.z < 0.0) ^ (det < 0.0);
+    let s = c.xyz(&here);
+    let e = c.xyz(next);
+    let cj = to_joint(a.center - a.from);
+    let center = [s[0] + cj.x, s[1] + cj.y];
+    let (r, _, _, sweep) = a.geometry();
+    if !(arc::MIN_RADIUS..=arc::MAX_RADIUS).contains(&r) {
+        return Ok(None);
+    }
+    let start_angle = pathcraft_geom::m::atan2(s[1] - center[1], s[0] - center[0]);
+    Ok(Some((
+        arc::PlaneArc {
+            center,
+            radius: r,
+            start_angle,
+            sweep,
+            ccw,
+            z0: s[2],
+            end: e,
+        },
+        [wx, wy, wz],
+    )))
 }
 
 #[cfg(test)]

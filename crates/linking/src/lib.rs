@@ -1,10 +1,10 @@
 //! Leads, ramps, retracts and ordering (architecture §2).
 //!
-//! v1 (M0) links chains with the strict rapid policy of architecture §3: every rapid moves only
+//! Chains are linked with the strict rapid policy of architecture §3: every rapid moves only
 //! along the tool axis or only across it at `safe_z`, and a rapid descent stops `RAPID_STANDOFF`
-//! above the remaining material; the rest of the way down is a plunge at the plunge feed. Between
-//! chains the tool retracts fully to `safe_z`. Ramps, helices, leads and other retract modes
-//! return `unsupported` until they land (M1).
+//! above the remaining material; the rest of the way down is a plunge, a ramp or a helix. Between
+//! chains the tool retracts fully to `safe_z`; the other retract modes return `unsupported`.
+//! Lead arcs and helix turns are IR arcs, which the post writes as G2/G3 (architecture §6).
 #![forbid(unsafe_code)]
 #![deny(
     clippy::unwrap_used,
@@ -65,12 +65,26 @@ pub struct Linked {
 }
 
 fn mv(kind: MoveKind, p: Vec3) -> Item {
+    shaped(kind, Shape::Line, p)
+}
+
+fn shaped(kind: MoveKind, shape: Shape, p: Vec3) -> Item {
     Item::Move(Move {
         kind,
-        shape: Shape::Line,
+        shape,
         to: Pose::new(p, UnitVec3::Z),
         hint: vec![],
     })
+}
+
+/// An arc about `centre` in the plane of the move, counter-clockwise about +Z when `ccw`.
+fn arc(centre: Vec2, z: f64, ccw: bool) -> Shape {
+    Shape::Arc {
+        center: Vec3::new(centre.x, centre.y, z),
+        normal: UnitVec3::Z,
+        ccw,
+        turns: 0,
+    }
 }
 
 /// Links `toolpath` starting from `from`, which must be on the tool axis +Z.
@@ -161,11 +175,25 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
     for chain in ordered(toolpath, from.p) {
         // The chain with its leads: lead-in arc, the cut, lead-out arc.
         let (lead_in, lead_out) = leads(chain, &p.linking, op)?;
-        let n_in = lead_in.len();
+        let n_in = lead_in.points.len();
         let n_cut = chain.points.len();
-        let mut path: Vec<Vec3> = lead_in;
+        let mut path: Vec<Vec3> = lead_in.points;
         path.extend(chain.points.iter().copied());
-        path.extend(lead_out);
+        let n_out = lead_out.points.len();
+        path.extend(lead_out.points);
+        // The shape of the move that ends at each point: the lead-in arc ends on the cut's
+        // first point, the lead-out arc on its own end.
+        let mut shapes: Vec<Shape> = vec![Shape::Line; path.len()];
+        if n_in > 0
+            && let Some(s) = shapes.get_mut(n_in)
+        {
+            *s = lead_in.shape;
+        }
+        if n_out > 0
+            && let Some(s) = shapes.last_mut()
+        {
+            *s = lead_out.shape;
+        }
         // The kind of the move that ends at point k: the move onto the cut's first point is
         // still the lead-in.
         let kind_of = |k: usize| {
@@ -254,13 +282,14 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
                     let (down, flat) = entry::helix(pts, at.z, r, angle).map_err(|m| {
                         StrategyError::new(code::INVALID_VALUE, entry_at("/helix"), m)
                     })?;
-                    items.extend(down.into_iter().map(|q| mv(ramp, q)));
-                    items.extend(flat.into_iter().map(|q| mv(cut, q)));
+                    items.extend(down.into_iter().map(|(q, s)| shaped(ramp, s, q)));
+                    items.extend(flat.into_iter().map(|(q, s)| shaped(cut, s, q)));
                 }
             }
         }
         for (k, &q) in rest.iter().enumerate() {
-            items.push(mv(kind_of(k + 1), q));
+            let shape = shapes.get(k + 1).copied().unwrap_or(Shape::Line);
+            items.push(shaped(kind_of(k + 1), shape, q));
         }
         if let Some(seconds) = chain.dwell {
             items.push(Item::Dwell { seconds });
@@ -278,23 +307,43 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
     })
 }
 
-/// The lead arcs of `chain` (points before its first and after its last point), quarter
-/// circles on its waste side, tangent to its first and last moves. A lead that does not fit the
-/// room the strategy measured is an error.
-fn leads(chain: &Chain, l: &Linking, op: &str) -> Result<(Vec<Vec3>, Vec<Vec3>), StrategyError> {
-    let mut out = (Vec::new(), Vec::new());
+/// A lead: the points it adds before the chain's first point (lead-in) or after its last
+/// (lead-out), and the shape of the move that ends the lead-in on the chain's first point or the
+/// lead-out on its own end.
+struct LeadPath {
+    points: Vec<Vec3>,
+    shape: Shape,
+}
+
+impl LeadPath {
+    fn none() -> Self {
+        LeadPath {
+            points: vec![],
+            shape: Shape::Line,
+        }
+    }
+}
+
+/// The leads of `chain`. A lead arc is a quarter circle on the waste side, tangent to the
+/// chain's first or last move, as one IR arc (the post writes it as G2/G3, architecture §6). A
+/// lead that does not fit the room the strategy measured is an error.
+fn leads(chain: &Chain, l: &Linking, op: &str) -> Result<(LeadPath, LeadPath), StrategyError> {
+    let mut out = (LeadPath::none(), LeadPath::none());
     for (k, lead) in [&l.lead_in, &l.lead_out].into_iter().enumerate() {
         let name = if k == 0 { "lead_in" } else { "lead_out" };
         let r = match lead {
             None => continue,
             Some(Lead::Arc { r }) => *r,
             Some(Lead::Line { length }) => {
-                let line = line_lead(
-                    chain,
-                    k,
-                    *length,
-                    &format!("{op}/linking/{name}/line/length"),
-                )?;
+                let line = LeadPath {
+                    points: line_lead(
+                        chain,
+                        k,
+                        *length,
+                        &format!("{op}/linking/{name}/line/length"),
+                    )?,
+                    shape: Shape::Line,
+                };
                 if k == 0 {
                     out.0 = line;
                 } else {
@@ -350,32 +399,22 @@ fn leads(chain: &Chain, l: &Linking, op: &str) -> Result<(Vec<Vec3>, Vec<Vec3>),
         let left = u.perp();
         let nrm = if side == Side::Left { left } else { -left };
         let centre = Vec2::new(p.x, p.y) + nrm * r;
-        // Quarter turn: counter-clockwise when the centre is on the left.
-        let turn = if side == Side::Left { 1.0 } else { -1.0 };
-        let steps = lead_steps(r);
-        let arc: Vec<Vec3> = (0..=steps)
-            .map(|i| {
-                // From the point a quarter turn before (lead-in) up to the end, or from the end
-                // on for a quarter turn (lead-out).
-                let t = if k == 0 {
-                    i as f64 / steps as f64 - 1.0
-                } else {
-                    i as f64 / steps as f64
-                };
-                let ang = turn * t * pathcraft_geom::m::PI / 2.0;
-                let (s, c) = (pathcraft_geom::m::sin(ang), pathcraft_geom::m::cos(ang));
-                let from = -nrm; // centre to the end point
-                let v = Vec2::new(from.x * c - from.y * s, from.x * s + from.y * c);
-                let q = centre + v * r;
-                Vec3::new(q.x, q.y, p.z)
-            })
-            .collect();
+        // A quarter turn, counter-clockwise when the centre is on the left: the lead-in starts
+        // a quarter turn before the chain's end point, the lead-out ends a quarter turn after.
+        let ccw = side == Side::Left;
+        let quarter = if k == 0 { -90.0 } else { 90.0 };
+        let (s, c) = pathcraft_geom::m::sin_cos_deg(if ccw { quarter } else { -quarter });
+        let from = -nrm; // centre to the end point
+        let v = Vec2::new(from.x * c - from.y * s, from.x * s + from.y * c);
+        let e = centre + v * r;
+        let lead = LeadPath {
+            points: vec![Vec3::new(e.x, e.y, p.z)],
+            shape: arc(centre, p.z, ccw),
+        };
         if k == 0 {
-            let mut arc = arc;
-            arc.pop(); // the chain's first point follows
-            out.0 = arc;
+            out.0 = lead;
         } else {
-            out.1 = arc.into_iter().skip(1).collect();
+            out.1 = lead;
         }
     }
     Ok(out)
@@ -422,18 +461,6 @@ fn line_lead(chain: &Chain, k: usize, length: f64, at: &str) -> Result<Vec<Vec3>
     }
     let e = away * (length / len);
     Ok(vec![Vec3::new(p.x + e.x, p.y + e.y, p.z)])
-}
-
-/// Chords per quarter circle of radius `r`, each within 0.002 mm of the arc (inside it, in the
-/// room the strategy measured).
-fn lead_steps(r: f64) -> usize {
-    let tol = 0.002;
-    let step = if tol >= r {
-        pathcraft_geom::m::PI / 2.0
-    } else {
-        2.0 * pathcraft_geom::m::acos(1.0 - tol / r)
-    };
-    ((pathcraft_geom::m::PI / 2.0 / step).ceil() as usize).clamp(1, 10_000)
 }
 
 /// The chains in linking order: as given, or with their groups reordered (nearest neighbour and
