@@ -50,7 +50,10 @@ fn a_command_runs_through_the_shell_and_is_logged() {
         .iter()
         .map(|r| r.id.as_str())
         .collect();
-    assert_eq!(ids, ["command.list", "job.new", "command.list"]);
+    assert_eq!(
+        ids,
+        ["command.list", "machine.list", "job.new", "command.list"]
+    );
     h.get_by_label("Commands").click();
     h.run();
     h.get_by_label(r#"pathcraft-cli call job.new '{"machine":"nope"}'"#);
@@ -77,7 +80,7 @@ fn ui_state_reads_the_shell() {
     assert_eq!(s["log"][0]["error"], Value::Null);
     assert_eq!(s["open_job"], Value::Null);
     assert_eq!(s["open_job_error"], Value::Null);
-    assert_eq!(h.state().shell.log().len(), 1, "ui.state logs nothing");
+    assert_eq!(h.state().shell.log().len(), 2, "ui.state logs nothing");
 }
 
 /// A screenshot asks the viewport for a capture and answers with the PNG once it arrives.

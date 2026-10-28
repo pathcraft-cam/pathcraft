@@ -21,9 +21,18 @@
 #![allow(clippy::result_large_err)]
 
 pub mod control;
+mod editors;
 pub mod fonts;
+mod form;
 #[cfg(any(test, feature = "harness"))]
 pub mod harness;
+mod left_panel;
+mod ribbon;
+mod workspace;
+
+pub use workspace::Message;
+pub use workspace::OpStatus;
+pub use workspace::Selection;
 
 pub use egui;
 
@@ -71,9 +80,9 @@ impl RibbonTab {
     /// What the tab will hold; shown until its package fills it.
     fn placeholder(self) -> &'static str {
         match self {
-            RibbonTab::Job => "File, setups, tool and machine libraries (M2.3)",
-            RibbonTab::Geometry => "Import, move, rotate, scale, mirror (M2.3)",
-            RibbonTab::Toolpaths => "Operations by kind and their order (M2.3)",
+            RibbonTab::Job => "File, setups, tool and machine libraries",
+            RibbonTab::Geometry => "Import, move, rotate, scale, mirror",
+            RibbonTab::Toolpaths => "Operations by kind and their order",
             RibbonTab::Simulation => "Playback and the verify report (M2.5, M2.6)",
             RibbonTab::Export => "G-code export and verifying a foreign file (M2.5)",
         }
@@ -155,6 +164,8 @@ pub struct Shell {
     /// Registry commands available, from `command.list` on the first frame.
     command_count: Option<usize>,
     started: bool,
+    /// The open job, the editors and the calculations (M2.3).
+    ws: workspace::Workspace,
 }
 
 impl Shell {
@@ -170,6 +181,7 @@ impl Shell {
             notices: Vec::new(),
             command_count: None,
             started: false,
+            ws: workspace::Workspace::default(),
         }
     }
 
@@ -236,6 +248,13 @@ impl Shell {
                 .notices
                 .push(format!("command.list failed: {}: {}", e.code, e.message)),
         }
+        // The machine library, for new jobs and the Setup tab.
+        match self.call("machine.list", json!({})) {
+            Ok(v) => self.ws.machines = v["value"].as_array().cloned().unwrap_or_default(),
+            Err(e) => self
+                .notices
+                .push(format!("machine.list failed: {}: {}", e.code, e.message)),
+        }
     }
 
     /// Draws the whole window into `ui` (the root `Ui` of the frame).
@@ -255,55 +274,12 @@ impl Shell {
         egui::Panel::right("inspector")
             .resizable(true)
             .default_size(240.0)
-            .show(ui, |ui| {
-                ui.heading("Inspector");
-                ui.weak("Nothing selected");
-            });
+            .show(ui, |ui| self.inspector_ui(ui));
         egui::CentralPanel::default().show(ui, |ui| {
             ui.heading("3D view");
             ui.weak("Part, stock and toolpath preview (M2.4)");
         });
-    }
-
-    fn ribbon_ui(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            for tab in RibbonTab::ALL {
-                ui.selectable_value(&mut self.ribbon, tab, tab.label());
-            }
-            ui.separator();
-            // The strip beside the tabs, visible on every tab (§9.1).
-            let selected = self.setup.clone().unwrap_or_else(|| "no setup".to_owned());
-            egui::ComboBox::from_label("Active setup")
-                .selected_text(selected)
-                .show_ui(ui, |ui| {
-                    for s in &self.setups {
-                        ui.selectable_value(&mut self.setup, Some(s.clone()), s);
-                    }
-                });
-            ui.add_enabled(false, egui::Button::new("Calculate all"))
-                .on_disabled_hover_text("Open a job first");
-            ui.label("Job status: no job open");
-        });
-        ui.horizontal(|ui| {
-            ui.weak(self.ribbon.placeholder());
-        });
-    }
-
-    fn left_ui(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            for tab in LeftTab::ALL {
-                ui.selectable_value(&mut self.left, tab, tab.label());
-            }
-        });
-        ui.separator();
-        match self.left {
-            LeftTab::Setup => {
-                ui.weak("Machine and axes, workholding, stock, coordinate origin, clearance (M2.3)")
-            }
-            LeftTab::GeometryOps => {
-                ui.weak("Source geometry and the operations in run order (M2.3)")
-            }
-        };
+        self.tools_window(ui.ctx());
     }
 
     fn bottom_ui(&mut self, ui: &mut Ui) {
@@ -370,5 +346,7 @@ pub fn apply_style(ctx: &egui::Context) {
     ctx.set_theme(egui::ThemePreference::Dark);
 }
 
+#[cfg(test)]
+mod editor_tests;
 #[cfg(test)]
 mod tests;

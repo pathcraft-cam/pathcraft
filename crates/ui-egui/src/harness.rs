@@ -20,6 +20,12 @@ use pathcraft_engine::Registry;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+/// The machine files of the repository's library.
+pub const LIBRARY: [&str; 2] = [
+    include_str!("../../../machines/generic-grbl-300x300.json"),
+    include_str!("../../../machines/generic-linuxcnc-400x300.json"),
+];
+
 /// The window size the harness lays the shell out in, in points.
 pub const SIZE: [f32; 2] = [1280.0, 800.0];
 
@@ -57,6 +63,21 @@ impl EngineDispatch {
             ctx: Ctx::new(Box::new(host), BTreeMap::new()),
         }
     }
+
+    /// With the machine library of the repository's `machines/` (the generic GRBL and LinuxCNC
+    /// machines), read at compile time.
+    pub fn with_library(host: MemHost) -> Self {
+        let mut machines = BTreeMap::new();
+        for text in LIBRARY {
+            if let Ok(m) = pathcraft_job::Machine::from_json(text) {
+                machines.insert(m.id.clone(), m);
+            }
+        }
+        EngineDispatch {
+            registry: Registry::new(),
+            ctx: Ctx::new(Box::new(host), machines),
+        }
+    }
 }
 
 impl Dispatch for EngineDispatch {
@@ -79,6 +100,11 @@ pub fn harness<'a>(shell: Shell) -> Harness<'a, Shell> {
 /// A shell over the bare registry with in-memory files.
 pub fn shell() -> Shell {
     Shell::new(Box::new(EngineDispatch::new(MemHost::default())))
+}
+
+/// A shell over the bare registry with in-memory files and the repository's machine library.
+pub fn shell_with(host: MemHost) -> Shell {
+    Shell::new(Box::new(EngineDispatch::with_library(host)))
 }
 
 /// The shell with a control inbox (`crate::control`), laid out like [`harness`]; each frame

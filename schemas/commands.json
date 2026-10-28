@@ -5126,6 +5126,301 @@
   },
   {
     "docs": {
+      "body": "The library is what the front end loaded at start (`--machines`, `$PATHCRAFT_MACHINES`, `./machines`), sorted by id. A job names its machine by one of these ids (`job.new`, or `/machine` with `job.edit`).",
+      "examples": [
+        {
+          "expect": {
+            "ok": [
+              {
+                "axes": [
+                  {
+                    "kind": "linear",
+                    "name": "X"
+                  },
+                  {
+                    "kind": "linear",
+                    "name": "Y"
+                  },
+                  {
+                    "kind": "linear",
+                    "name": "Z"
+                  }
+                ],
+                "dialect": "grbl-1.1",
+                "id": "generic-grbl-300x300",
+                "name": "Generic GRBL router 300x300",
+                "notes": "A generic 3-axis desktop router for tests and examples; not a product. Limits are typical values, check your machine."
+              }
+            ]
+          },
+          "params": {},
+          "title": "The library"
+        }
+      ],
+      "read_only": true,
+      "summary": "List the machines of the machine library, with their dialect and axes."
+    },
+    "id": "machine.list",
+    "output_schema": {
+      "$defs": {
+        "AxisSummary": {
+          "description": "One machine axis.",
+          "properties": {
+            "kind": {
+              "description": "`linear` or `rotary`.",
+              "type": "string"
+            },
+            "name": {
+              "description": "The axis letter (X, Y, Z, A, B, C).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "kind"
+          ],
+          "type": "object"
+        },
+        "Diagnostic": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Location"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            }
+          },
+          "required": [
+            "severity",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "Location": {
+          "description": "Where a diagnostic points.",
+          "oneOf": [
+            {
+              "description": "A JSON pointer into the command's params.",
+              "properties": {
+                "kind": {
+                  "const": "param",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A place in a file: a JSON pointer, or a line and column.",
+              "properties": {
+                "column": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "file",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An operation by id.",
+              "properties": {
+                "kind": {
+                  "const": "op",
+                  "type": "string"
+                },
+                "op_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "op_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A point in the workpiece frame (mm).",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "point",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A line of a G-code program (1-based).",
+              "properties": {
+                "kind": {
+                  "const": "gcode_line",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "line"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "MachineSummary": {
+          "description": "One machine of the library.",
+          "properties": {
+            "axes": {
+              "description": "Every axis, in the order of the machine file.",
+              "items": {
+                "$ref": "#/$defs/AxisSummary"
+              },
+              "type": "array"
+            },
+            "dialect": {
+              "description": "The controller dialect its programs are posted for.",
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "notes": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "dialect",
+            "axes",
+            "notes"
+          ],
+          "type": "object"
+        },
+        "Severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A command's result: the value plus every warning (warnings never vanish).",
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "type": "array"
+        },
+        "value": {
+          "items": {
+            "$ref": "#/$defs/MachineSummary"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "value",
+        "diagnostics"
+      ],
+      "title": "Output",
+      "type": "object"
+    },
+    "params_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "ListParams",
+      "type": "object"
+    }
+  },
+  {
+    "docs": {
       "body": "The operation is written as in the job file (`tool`, `kind`, `feeds`, …) and validated with the whole job; an invalid one changes nothing and every problem is located in the job as the edit would have left it. `op_id` in the result is its id.",
       "examples": [
         {

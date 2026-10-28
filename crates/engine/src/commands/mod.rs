@@ -2,6 +2,7 @@
 
 pub mod edit;
 pub mod job;
+pub mod machine;
 pub mod meta;
 pub mod part;
 pub mod render;
@@ -26,6 +27,7 @@ pub fn register(r: &mut Registry) {
     r.add::<edit::OpMove>();
     r.add::<edit::Undo>();
     r.add::<edit::Redo>();
+    r.add::<machine::List>();
     r.add::<part::Import>();
     r.add::<toolpath::Generate>();
     r.add::<run::Run>();

@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (D47, D48 block the M1 coverage criterion)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.3 and M2.7 done; their follow-ups in "Open")
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -177,7 +177,7 @@ offscreen snapshot example let agents drive and look at the app, documented in
 |---|---|---|---|
 | M2.1 | App shell: `apps/pathcraft` window (eframe on wgpu) over `crates/ui-egui`, the desktop `Host`, the panic guard, a headless test harness (egui_kittest or equivalent); egui, eframe and wgpu audited and recorded in `ATTRIBUTION.md`. The other M2 packages build on it | 14 | ✓ #26 (1.0 h) |
 | M2.2 | engine: job editing as commands in the session, undo and redo; the property test (random edit sequences, then undo all, returns the job byte for byte) | 14 | ✓ #25 (0.6 h) |
-| M2.3 | The layout of architecture §9.1 (D42): ribbon tabs and the always-visible strip (setup selector, Calculate all, job status); left panel Setup tab (machine and axes, workholding, stock, coordinate origin, clearance) and Geometry & operations tab; operation editors for facing, profile, pocket and drill; tool library editor; manual Calculate with out-of-date marking; every action a registry command, shown as that command (after M2.1; edits through M2.2) | 22 | |
+| M2.3 | The layout of architecture §9.1 (D42): ribbon tabs and the always-visible strip (setup selector, Calculate all, job status); left panel Setup tab (machine and axes, workholding, stock, coordinate origin, clearance) and Geometry & operations tab; operation editors for facing, profile, pocket and drill; tool library editor; manual Calculate with out-of-date marking; every action a registry command, shown as that command (after M2.1; edits through M2.2) | 22 | ✓ #39 (0.8 h) |
 | M2.4 | 3D view: part, stock and toolpath preview coloured by move class; 1 M segments at ≥ 30 fps on the CI reference GPU (software renderer ≥ 10 fps) (after M2.1) | 20 | |
 | M2.5 | Bottom panel and status bar (architecture §9.1): Verify tab (the report with click-to-locate, warnings visible until the job changes, acknowledged, never hidden), G-code tab (in step with playback), Commands tab (every action as its command, copyable); export disabled while a `block` finding stands or an operation is out of date; units, bounding box, machine, dialect and axes always shown (after M2.1) | 14 | |
 | M2.6 | Simulation playback from the oracle's stock model, not from the preview (after M2.4) | 14 | |
@@ -337,6 +337,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
   SDK headers, whose Xcode licence may bear on redistribution (ATTRIBUTION.md, "Desktop UI");
   `dispatch` 0.2.0 ships no licence file at all. The owner deferred both to before the first
   macOS release (M5); until then nothing is distributed for macOS.
+- Desktop UI follow-ups of M2.3: inch as a display setting (lengths are shown and typed in mm
+  only); a native file dialog (paths are typed; `rfd` needs its licence audit); an editor for
+  fixtures (kept, edited with `job.edit`); move, rotate, scale and mirror helpers that write
+  the part transform (today the matrix is typed); a user tool library file outside the job.
 - Desktop UI (D42): whether automatic recalculation is fast enough for large jobs (it is manual
   until then), and how much simulation and verification productive use needs; the owner decides
   once there is experience with M2.

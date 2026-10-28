@@ -1919,6 +1919,7 @@ dependencies = [
  "egui",
  "egui_kittest",
  "pathcraft-engine",
+ "pathcraft-job",
  "serde_json",
  "skrifa",
 ]

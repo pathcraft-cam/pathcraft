@@ -163,6 +163,7 @@ fn command_list_and_describe() {
             "job.save",
             "job.undo",
             "job.validate",
+            "machine.list",
             "op.add",
             "op.move",
             "op.remove",

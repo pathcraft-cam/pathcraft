@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.7: the desktop app's control channel, §9.1 and §13)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (§9: `machine.list`; §9.1: the layout, editors and manual Calculate built, M2.3; the control channel, M2.7)
 
 Status: the design, as built on `main` and as planned; each part says what is built
 (**Built:**) or which milestone adds it. Text marked
@@ -865,7 +865,9 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   `command.list`, `command.describe`, `job.validate`, `part.import` (STL, DXF, SVG; the format
   from the extension), `toolpath.generate` (parts
   imported with their sha256 checked, strategy, linking, `ir::validate`), `job.run`,
-  `gcode.verify`, `sim.render_png`, and the editing commands below.
+  `gcode.verify`, `sim.render_png`, `machine.list` (the machine library the front end loaded:
+  id, name, dialect and axes of each machine, for the UI's machine choice), and the editing
+  commands below.
 * **Editing** (M2.2; `engine::edit`, `commands/edit.rs`). The session holds at most one job
   open for editing, with its undo and redo stacks. `job.new` (an empty job for a machine),
   `job.open` (a file, or an inline job) and `job.get` (the job with every default written out,
@@ -1020,7 +1022,7 @@ frame to `pathcraft_ui_egui::Shell`, which draws the layout above (regions not y
 placeholder naming their package) in egui's dark theme. The shell reaches the engine only
 through a `Dispatch` (`invoke(id, params)`) that the front end supplies, and logs every command
 it runs for the Commands tab as `pathcraft-cli call <id> '<params>'`; on its first frame it runs
-`command.list` through the same path. The app's `Dispatch` is the registry inside
+`command.list` and `machine.list` through the same path. The app's `Dispatch` is the registry inside
 `pathcraft_mcp::invoke_guarded` (§13), followed by `reset_after_panic`, which clears the session
 after an `internal_panic` as the MCP server does
 (the open job and its history stay). Its `Host` (`DesktopHost`) reads and writes
@@ -1037,6 +1039,53 @@ reported. The window icon is drawn in code. A panic in
 the window system itself (a missing system library such as libxkbcommon-x11) ends the app with
 an error message, not a crash. Screen-reader support (eframe's `accesskit` feature) is off for
 now (roadmap, "Open").
+
+**Built: the layout and editors (M2.3).** The shell keeps no job model: after every command
+that may change the job it reads it again with `job.get`, and shows only that. Actions and the
+commands they run (the tooltip of each button names its command):
+
+* *Ribbon.* **Job**: New job (machine from `machine.list`, name; `job.new`), Open, Save and
+  Save as by path (`job.open`, `job.save`; a typed path, no file dialog yet), "Discard unsaved
+  edits" (their `discard`), Undo and Redo (`job.undo`, `job.redo`), Add and Remove setup
+  (`job.edit`), and the tool library. **Geometry**: Import part (`part.import` reads the file
+  and reports its sha256, then one `job.edit` adds the part, its id from the file name);
+  moving, rotating, scaling and mirroring a part is its transform in the inspector.
+  **Toolpaths**: Add facing, profile, pocket or drill, Move up and Move down (`op.move`), Remove
+  operation (`op.remove`), Calculate setup. Simulation and Export carry their packages'
+  placeholders (M2.5, M2.6). The strip: the setup selector (the left panel and new operations
+  follow it), **Calculate all**, and the job status (operations out of date of all enabled
+  ones, the last result, unsaved).
+* *Left panel.* **Setup**: the job's machine (a choice from the library, one `job.edit` of
+  `/machine`) with its axes and controller dialect; for the selected setup: name, workholding,
+  stock (box, from a part, cylinder) and material, WCS register and coordinate origin,
+  clearance, the part to verify against. Fixtures are kept and counted, not edited yet.
+  **Geometry & operations**: the parts, and the operations of the selected setup in run order,
+  each with its status (verified, failed with the error code, out of date, disabled).
+* *Inspector*: the editor of the selection: an operation (facing, profile, pocket, drill: tool,
+  geometry part and selection, the kind's own fields, feeds, heights, entry, leads, retract;
+  `op.update` with a JSON Merge Patch of what changed), a new operation (`op.add`; its feeds
+  start from the tool's preset for the stock's material, else empty, never made up), or a part
+  (units, the 3 × 4 transform; `job.edit`). The **tool library** window edits the job's tools
+  (`job.edit`; a new tool is not centre cutting until the user says so).
+
+An editor is a form over a value of the job: it knows which field is a number, a choice or an
+enum, not what the values mean. Applying sends one command (one undo step) with only what
+changed; an empty optional field is the format's default. A field that does not read as its
+type (`abc`, `inf`, `NaN`, `1e400` for a length, `-2` for a count) is an error beside it, and
+nothing is sent. What the engine rejects (`invalid_job` with every problem and its pointer into
+the job, `unsupported_axis_mode` for rotary workholding) is shown under the ribbon with its
+locations, and the typed values stay to be corrected. Lengths are mm; inch display is open
+(roadmap, "Open").
+
+*Calculate* runs `job.run` on the session's job (`session: true`) for a setup: generate, post
+and verify in one command, never one without the others. A setup is the unit, because the oracle
+verifies a setup's program as one sequence on one stock, so Calculate on an operation calculates
+its setup. The shell keeps the job as each setup was calculated and the outcome (the program and
+report for M2.5's tabs). An operation is **out of date** when anything its result depends on
+differs from that calculated job: the machine, the parts, its setup without the operations, its
+tool, itself, or an operation before it in run order (they leave the stock it starts from).
+Comparing jobs rather than collecting each edit's `changed` pointers makes an undo back to the
+calculated state verified again.
 
 **Built: headless tests (M2.1).** `pathcraft_ui_egui::harness` (feature `harness`; the crate's own tests and
 the app's dev-dependency enable it) runs the shell in `egui_kittest` without a renderer: no
