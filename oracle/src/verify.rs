@@ -1377,15 +1377,19 @@ impl<'a> Run<'a> {
                 continue;
             }
             // Leftover a declared region excuses is intended, not a miss: reported with its
-            // area and counted as covered. Above a region's top, the excess is measured from it.
+            // area and its height above the target, and counted as covered. Above a region's
+            // top, the excess of unexpected leftover is measured from that top.
             let (x, y) = (g.cx(i), g.cy(j));
             let ignored = e.ignore_regions.iter().any(|r| r.excuses(x, y, h, slack));
-            let t = e
-                .ignore_regions
-                .iter()
-                .filter(|r| r.contains(x, y))
-                .filter_map(|r| r.top)
-                .fold(t, f64::max);
+            let t = if ignored {
+                t
+            } else {
+                e.ignore_regions
+                    .iter()
+                    .filter(|r| r.contains(x, y))
+                    .filter_map(|r| r.top)
+                    .fold(t, f64::max)
+            };
             if let Some(mk) = mask.get_mut(k) {
                 *mk = if ignored { 2 } else { 1 };
             }

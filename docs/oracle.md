@@ -1,6 +1,6 @@
 # Oracle (`oracle/`, crate `pathcraft-oracle`) **[ORACLE]**
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** major (D47: the exact tab shape of ignore regions; the reference rebuilds the tabs)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (ignored leftover reports its height above the target)
 
 This file belongs to the owner. Nothing in it changes without the owner's approval (AGENTS.md
 rule 1 and "Owner questions"); it is a separate file so that `CODEOWNERS` can protect it. The
@@ -236,7 +236,7 @@ pub trait HeightField: StockModel {
      farther than `radius` from both its ends (the slot over the tab, minus the discs the tool
      cuts at the ends of the stretches beside it). A region excuses `q` if `q` lies inside its
      shape and `stock_h[q] ≤ top + scallop_max + tol.leftover` (`top: None`: any height). An excused cell counts as covered, and its leftover is still
-     *reported* (`ignored_leftover`, a metric with its area), so a strategy cannot quietly excuse
+     *reported* (`ignored_leftover`, a metric with its area and its height above the target), so a strategy cannot quietly excuse
      itself. Above `top` the cell is judged as everywhere else, its excess measured from `top`.
      The oracle adds no margin: a region is exactly what is declared, so a tab region is the tab
      itself, up to the tab's top. Why: tabs are material the job asks to leave, not a tolerance;
