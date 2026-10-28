@@ -1,5 +1,8 @@
-# CI split while the repository is private (docs/roadmap.md): pull requests run Linux x86_64,
-# Windows x86_64 and wasm; every push to main and a nightly run cover Tier 1 and Tier 2.
+# Reduced CI (D46, docs/roadmap.md): while the Actions minutes are exhausted, pull requests run
+# only `cargo xtask ci --no-deny` on Linux x86_64 (which includes the wasm check). The other jobs,
+# the other platforms, the runs on main and the nightly run come back when the repository
+# variable FULL_CI is set to "true"; contributors run `cargo xtask ci` (with cargo deny) locally.
+# Reinstating the full CI is open in docs/roadmap.md.
 name: ci
 
 on:
@@ -20,12 +23,17 @@ env:
 jobs:
   # Every gate of `cargo xtask ci` except cargo deny, which runs in its own job.
   gates:
+    # Reduced CI (D46): pull requests and manual runs only, Linux x86_64 only.
+    if: vars.FULL_CI == 'true' || github.event_name == 'pull_request'
+      || github.event_name == 'workflow_dispatch'
     name: gates (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         # Tier 1. The full list runs on main and nightly; pull requests take the first two.
-        os: ${{ github.event_name == 'pull_request'
+        os: ${{ vars.FULL_CI != 'true'
+          && fromJSON('["ubuntu-24.04"]')
+          || github.event_name == 'pull_request'
           && fromJSON('["ubuntu-24.04", "windows-2025"]')
           || fromJSON('["ubuntu-24.04", "windows-2025", "ubuntu-24.04-arm", "macos-15"]') }}
     runs-on: ${{ matrix.os }}
@@ -39,7 +47,7 @@ jobs:
 
   # Tier 2: built and smoke-tested; main and nightly only.
   tier2:
-    if: github.event_name != 'pull_request'
+    if: vars.FULL_CI == 'true' && github.event_name != 'pull_request'
     name: tier 2 (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -54,6 +62,7 @@ jobs:
 
   wasm:
     name: wasm
+    if: vars.FULL_CI == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -66,6 +75,7 @@ jobs:
   # natively through `cargo xtask ci`).
   golden-wasip1:
     name: goldens (wasm32-wasip1)
+    if: vars.FULL_CI == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -75,6 +85,7 @@ jobs:
       - run: cargo xtask golden --wasi
 
   deny:
+    if: vars.FULL_CI == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7

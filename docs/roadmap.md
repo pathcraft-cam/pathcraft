@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.1 done; open items from the app shell)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (D46: reduced CI)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -15,6 +15,15 @@ current. While the repository is private, its Actions minutes are limited (macOS
 so pull requests run Linux x86_64, Windows x86_64 and wasm, and every push to `main` plus a
 nightly run covers the full Tier 1 and Tier 2 matrix. An exit criterion counts only once that
 full run is green. The split ends when the repository goes public.
+
+**Reduced CI (D46, temporary).** The Actions minutes are used up, so until they are reinstated
+CI runs only the `gates` job on Linux x86_64 for pull requests and manual runs
+(`cargo xtask ci --no-deny`, which includes the wasm check), plus `owner-paths`. Windows, macOS,
+arm, Tier 2, the wasip1 goldens, `cargo deny`, the runs on `main` and the nightly run are
+switched off, not deleted: setting the repository variable `FULL_CI` to `true` brings them all
+back. Meanwhile every pull request runs the full `cargo xtask ci` (with `cargo deny`) locally and
+says so in its description, and no exit criterion is ticked until the full CI has run green
+again.
 
 Estimates are **agent-hours** (one capable coding agent working with tool access, including test
 writing and review fixes). Measured so far, they run high by a factor of about 5 to 8: M0
@@ -292,6 +301,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Arm runners (`ubuntu-24.04-arm`, `windows-11-arm`) in the main and nightly CI matrix may not be
   available to a private repository on the free plan; check the first run on `main` and adjust
   the matrix or the Tier 1/Tier 2 promise (owner decision).
+- Reinstate the full CI (D46): set the repository variable `FULL_CI` to `true` once Actions
+  minutes are available again, check the first full run on `main`, then remove the D46 switch
+  from `.github/workflows/ci.yml` and the "Reduced CI" paragraph above.
 - Making the repository public (owner decision; after the D1 trademark check): ends the CI split
   and makes the `CODEOWNERS` review and branch protection on `main` enforced (D15). Before it
   goes public, decide whether outside contributions need a DCO sign-off (none is required while
