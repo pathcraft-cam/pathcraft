@@ -96,17 +96,25 @@ pub fn invoke_guarded(
     })
 }
 
-/// After an `internal_panic` from [`invoke_guarded`], clears the session, which a half-run
-/// command may have left inconsistent (§13), and says so in an `info` diagnostic
-/// `session_reset`. Other errors are left alone. Used by the MCP server and the desktop app,
+/// After an `internal_panic` from [`invoke_guarded`], clears the session (except the open job
+/// and its undo history), which a half-run command may have left inconsistent (§13), and says
+/// so in an `info` diagnostic `session_reset`. Other errors are left alone. Used by the MCP server and the desktop app,
 /// which keep one session across commands.
 pub fn reset_after_panic(ctx: &mut Ctx, e: &mut CommandError) {
     if e.code == INTERNAL_PANIC {
-        ctx.session = Session::default();
+        // The open job and its history stay: edit commands replace them only after the whole
+        // edit has succeeded, so a panic cannot leave them half-changed, and the unsaved edits
+        // are the user's work.
+        let job = ctx.session.job.take();
+        ctx.session = Session {
+            job,
+            ..Session::default()
+        };
         e.diagnostics.push(Diagnostic::new(
             Severity::Info,
             "session_reset",
-            "the session was cleared; parts and programs load again from their files",
+            "the session was cleared except the open job and its history; parts and \
+             programs load again from their files",
             None,
         ));
     }

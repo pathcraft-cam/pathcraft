@@ -28,6 +28,20 @@
     "id": "command.describe",
     "output_schema": {
       "$defs": {
+        "Call": {
+          "description": "A command call, as an example's preparation.",
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "params": true
+          },
+          "required": [
+            "command",
+            "params"
+          ],
+          "type": "object"
+        },
         "CommandDocs": {
           "properties": {
             "body": {
@@ -107,6 +121,13 @@
         "Example": {
           "description": "A documented example; every example runs as a test (§9).",
           "properties": {
+            "before": {
+              "description": "Calls that run first, in the same session, and must succeed (opening a job to edit, for\nexample). Default: none.",
+              "items": {
+                "$ref": "#/$defs/Call"
+              },
+              "type": "array"
+            },
             "expect": {
               "$ref": "#/$defs/Expect"
             },
@@ -265,6 +286,23 @@
               "required": [
                 "kind",
                 "line"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
               ],
               "type": "object"
             }
@@ -477,6 +515,23 @@
               "required": [
                 "kind",
                 "line"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
               ],
               "type": "object"
             }
@@ -792,6 +847,23 @@
                 "line"
               ],
               "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
             }
           ]
         },
@@ -860,6 +932,11 @@
             "null"
           ]
         },
+        "session": {
+          "default": false,
+          "description": "True: the job open in the session, with its unsaved edits. Give this, `path` or `job`.",
+          "type": "boolean"
+        },
         "setup": {
           "default": null,
           "description": "The setup id. Default: the job's only setup.",
@@ -883,6 +960,2371 @@
         "gcode"
       ],
       "title": "VerifyParams",
+      "type": "object"
+    }
+  },
+  {
+    "docs": {
+      "body": "Paths are JSON pointers into the job as `job.get` shows it (`/setups/0/stock`, `/parts/0/transform`, `/tools/-`). The operations `add`, `remove`, `replace`, `move`, `copy` and `test` apply in order; then the whole job is validated. If an operation does not apply (`invalid_params`, located at `/patch/<i>/path`) or the result is not a valid job (`invalid_job`, every problem located in the job as the edit would have left it), nothing changes. `changed` lists the pointers of the values that changed. Removing an optional field sets it back to its default.",
+      "examples": [
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "ok": {
+              "changed": [
+                "/setups/0/stock/shape/box/max/2"
+              ],
+              "modified": true,
+              "redo": 0,
+              "undo": 1
+            }
+          },
+          "params": {
+            "patch": [
+              {
+                "op": "replace",
+                "path": "/setups/0/stock/shape/box/max/2",
+                "value": 23
+              }
+            ]
+          },
+          "title": "Make the stock 2 mm taller"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "error": "invalid_job"
+          },
+          "params": {
+            "patch": [
+              {
+                "op": "replace",
+                "path": "/setups/0/stock/shape/box/max/0",
+                "value": -5
+              }
+            ]
+          },
+          "title": "A stock box with its maximum below its minimum is rejected"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "error": "invalid_params"
+          },
+          "params": {
+            "patch": [
+              {
+                "op": "remove",
+                "path": "/setups/7"
+              }
+            ]
+          },
+          "title": "A path that does not exist"
+        }
+      ],
+      "read_only": true,
+      "summary": "Change any part of the open job with a JSON Patch (RFC 6902); one undo step."
+    },
+    "id": "job.edit",
+    "output_schema": {
+      "$defs": {
+        "Diagnostic": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Location"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            }
+          },
+          "required": [
+            "severity",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "EditResult": {
+          "description": "The result of an edit, undo or redo.",
+          "properties": {
+            "changed": {
+              "description": "JSON pointers into the job of every value the step changed (empty when nothing changed).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "modified": {
+              "type": "boolean"
+            },
+            "op_id": {
+              "description": "The id of the added operation (`op.add`).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "redo": {
+              "description": "Steps that can be redone now.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "undo": {
+              "description": "Steps that can be undone now.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "changed",
+            "modified",
+            "undo",
+            "redo"
+          ],
+          "type": "object"
+        },
+        "Location": {
+          "description": "Where a diagnostic points.",
+          "oneOf": [
+            {
+              "description": "A JSON pointer into the command's params.",
+              "properties": {
+                "kind": {
+                  "const": "param",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A place in a file: a JSON pointer, or a line and column.",
+              "properties": {
+                "column": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "file",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An operation by id.",
+              "properties": {
+                "kind": {
+                  "const": "op",
+                  "type": "string"
+                },
+                "op_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "op_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A point in the workpiece frame (mm).",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "point",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A line of a G-code program (1-based).",
+              "properties": {
+                "kind": {
+                  "const": "gcode_line",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "line"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A command's result: the value plus every warning (warnings never vanish).",
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "type": "array"
+        },
+        "value": {
+          "$ref": "#/$defs/EditResult"
+        }
+      },
+      "required": [
+        "value",
+        "diagnostics"
+      ],
+      "title": "Output",
+      "type": "object"
+    },
+    "params_schema": {
+      "$defs": {
+        "PatchOp": {
+          "description": "One JSON Patch operation (RFC 6902). Paths are JSON pointers (RFC 6901) into the job.",
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "description": "Insert into an array (before `index`, or `-` to append) or set an object member.",
+              "properties": {
+                "op": {
+                  "const": "add",
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "value": true
+              },
+              "required": [
+                "op",
+                "path",
+                "value"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Remove an existing value (an array element or object member).",
+              "properties": {
+                "op": {
+                  "const": "remove",
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Replace an existing value.",
+              "properties": {
+                "op": {
+                  "const": "replace",
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "value": true
+              },
+              "required": [
+                "op",
+                "path",
+                "value"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Remove the value at `from` and add it at `path`.",
+              "properties": {
+                "from": {
+                  "type": "string"
+                },
+                "op": {
+                  "const": "move",
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op",
+                "from",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Add a copy of the value at `from` at `path`.",
+              "properties": {
+                "from": {
+                  "type": "string"
+                },
+                "op": {
+                  "const": "copy",
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op",
+                "from",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Fail the whole patch unless the value at `path` equals `value` (numbers compare by value).",
+              "properties": {
+                "op": {
+                  "const": "test",
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "value": true
+              },
+              "required": [
+                "op",
+                "path",
+                "value"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "patch": {
+          "description": "JSON Patch operations (RFC 6902), applied in order as one undo step.",
+          "items": {
+            "$ref": "#/$defs/PatchOp"
+          },
+          "type": "array"
+        },
+        "summary": {
+          "default": null,
+          "description": "What the edit does, for the history. Default: the changed paths.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "patch"
+      ],
+      "title": "EditParams",
+      "type": "object"
+    }
+  },
+  {
+    "docs": {
+      "body": "`undo` lists the steps `job.undo` takes back, newest first; `redo` the steps `job.redo` makes again.",
+      "examples": [
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "ok": null
+          },
+          "params": {},
+          "title": "The open job"
+        },
+        {
+          "expect": {
+            "error": "no_open_job"
+          },
+          "params": {},
+          "title": "No job is open"
+        }
+      ],
+      "read_only": true,
+      "summary": "The job open in the session, whether it is modified, and its history."
+    },
+    "id": "job.get",
+    "output_schema": {
+      "$defs": {
+        "Diagnostic": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Location"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            }
+          },
+          "required": [
+            "severity",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "HistoryEntry": {
+          "description": "One entry of the history, as `job.get` lists it.",
+          "properties": {
+            "command": {
+              "description": "The command that made the edit, such as `op.update`.",
+              "type": "string"
+            },
+            "summary": {
+              "description": "What it changed, in a few words.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "summary"
+          ],
+          "type": "object"
+        },
+        "JobView": {
+          "description": "The open job and its history, as `job.get` returns it.",
+          "properties": {
+            "job": {
+              "description": "The job in `pathcraft.job/1` (its schema is `schemas/pathcraft.job-1.json`), with every\ndefault written out, as `job.save` writes it."
+            },
+            "modified": {
+              "description": "True when the job differs from what was last opened from or saved to `path`.",
+              "type": "boolean"
+            },
+            "path": {
+              "description": "The job file; part paths are relative to it. Absent for a new or inline job.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "redo": {
+              "description": "The steps `job.redo` would make again, next first.",
+              "items": {
+                "$ref": "#/$defs/HistoryEntry"
+              },
+              "type": "array"
+            },
+            "undo": {
+              "description": "The steps `job.undo` would take back, newest first.",
+              "items": {
+                "$ref": "#/$defs/HistoryEntry"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "job",
+            "modified",
+            "undo",
+            "redo"
+          ],
+          "type": "object"
+        },
+        "Location": {
+          "description": "Where a diagnostic points.",
+          "oneOf": [
+            {
+              "description": "A JSON pointer into the command's params.",
+              "properties": {
+                "kind": {
+                  "const": "param",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A place in a file: a JSON pointer, or a line and column.",
+              "properties": {
+                "column": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "file",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An operation by id.",
+              "properties": {
+                "kind": {
+                  "const": "op",
+                  "type": "string"
+                },
+                "op_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "op_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A point in the workpiece frame (mm).",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "point",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A line of a G-code program (1-based).",
+              "properties": {
+                "kind": {
+                  "const": "gcode_line",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "line"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A command's result: the value plus every warning (warnings never vanish).",
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "type": "array"
+        },
+        "value": {
+          "$ref": "#/$defs/JobView"
+        }
+      },
+      "required": [
+        "value",
+        "diagnostics"
+      ],
+      "title": "Output",
+      "type": "object"
+    },
+    "params_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "NoParams",
+      "type": "object"
+    }
+  },
+  {
+    "docs": {
+      "body": "The job has no tools, parts or setups yet; add them with `job.edit` and `op.add`. It replaces the open job and its history; with unsaved edits that is the error `unsaved_changes` unless `discard` is true.",
+      "examples": [
+        {
+          "expect": {
+            "ok": null
+          },
+          "params": {
+            "machine": "generic-grbl-300x300",
+            "name": "bracket"
+          },
+          "title": "A new job"
+        },
+        {
+          "expect": {
+            "error": "invalid_job"
+          },
+          "params": {
+            "machine": "no-such-machine"
+          },
+          "title": "A machine that is not in the library"
+        }
+      ],
+      "read_only": true,
+      "summary": "Open a new, empty job for a machine in the session."
+    },
+    "id": "job.new",
+    "output_schema": {
+      "$defs": {
+        "Diagnostic": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Location"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            }
+          },
+          "required": [
+            "severity",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "HistoryEntry": {
+          "description": "One entry of the history, as `job.get` lists it.",
+          "properties": {
+            "command": {
+              "description": "The command that made the edit, such as `op.update`.",
+              "type": "string"
+            },
+            "summary": {
+              "description": "What it changed, in a few words.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "summary"
+          ],
+          "type": "object"
+        },
+        "JobView": {
+          "description": "The open job and its history, as `job.get` returns it.",
+          "properties": {
+            "job": {
+              "description": "The job in `pathcraft.job/1` (its schema is `schemas/pathcraft.job-1.json`), with every\ndefault written out, as `job.save` writes it."
+            },
+            "modified": {
+              "description": "True when the job differs from what was last opened from or saved to `path`.",
+              "type": "boolean"
+            },
+            "path": {
+              "description": "The job file; part paths are relative to it. Absent for a new or inline job.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "redo": {
+              "description": "The steps `job.redo` would make again, next first.",
+              "items": {
+                "$ref": "#/$defs/HistoryEntry"
+              },
+              "type": "array"
+            },
+            "undo": {
+              "description": "The steps `job.undo` would take back, newest first.",
+              "items": {
+                "$ref": "#/$defs/HistoryEntry"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "job",
+            "modified",
+            "undo",
+            "redo"
+          ],
+          "type": "object"
+        },
+        "Location": {
+          "description": "Where a diagnostic points.",
+          "oneOf": [
+            {
+              "description": "A JSON pointer into the command's params.",
+              "properties": {
+                "kind": {
+                  "const": "param",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A place in a file: a JSON pointer, or a line and column.",
+              "properties": {
+                "column": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "file",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An operation by id.",
+              "properties": {
+                "kind": {
+                  "const": "op",
+                  "type": "string"
+                },
+                "op_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "op_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A point in the workpiece frame (mm).",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "point",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A line of a G-code program (1-based).",
+              "properties": {
+                "kind": {
+                  "const": "gcode_line",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "line"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A command's result: the value plus every warning (warnings never vanish).",
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "type": "array"
+        },
+        "value": {
+          "$ref": "#/$defs/JobView"
+        }
+      },
+      "required": [
+        "value",
+        "diagnostics"
+      ],
+      "title": "Output",
+      "type": "object"
+    },
+    "params_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "discard": {
+          "default": false,
+          "description": "True: replace an open job even if it has unsaved edits. Default: false.",
+          "type": "boolean"
+        },
+        "machine": {
+          "description": "A machine id from the machine library.",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "description": "Default: empty.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "machine"
+      ],
+      "title": "NewParams",
+      "type": "object"
+    }
+  },
+  {
+    "docs": {
+      "body": "The job is validated as `job.validate` does; an invalid job is not opened. It replaces the open job and its history; with unsaved edits that is the error `unsaved_changes` unless `discard` is true. The result is the job in its canonical form, as `job.save` writes it.",
+      "examples": [
+        {
+          "expect": {
+            "ok": null
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "block",
+                  "source": {
+                    "format": "stl",
+                    "path": "part.stl",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "facing": {}
+                      },
+                      "tool": "flat6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            }
+          },
+          "title": "Open an inline job"
+        },
+        {
+          "expect": {
+            "error": "io"
+          },
+          "params": {
+            "path": "missing.pcjob.json"
+          },
+          "title": "A file that does not exist"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "command": "op.update",
+              "params": {
+                "changes": {
+                  "feeds": {
+                    "cut": 900
+                  }
+                },
+                "id": "op-1"
+              }
+            }
+          ],
+          "expect": {
+            "error": "unsaved_changes"
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "block",
+                  "source": {
+                    "format": "stl",
+                    "path": "part.stl",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "facing": {}
+                      },
+                      "tool": "flat6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            }
+          },
+          "title": "Unsaved edits are not discarded silently"
+        }
+      ],
+      "read_only": true,
+      "summary": "Open a job file (or an inline job) in the session for editing."
+    },
+    "id": "job.open",
+    "output_schema": {
+      "$defs": {
+        "Diagnostic": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Location"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            }
+          },
+          "required": [
+            "severity",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "HistoryEntry": {
+          "description": "One entry of the history, as `job.get` lists it.",
+          "properties": {
+            "command": {
+              "description": "The command that made the edit, such as `op.update`.",
+              "type": "string"
+            },
+            "summary": {
+              "description": "What it changed, in a few words.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "summary"
+          ],
+          "type": "object"
+        },
+        "JobView": {
+          "description": "The open job and its history, as `job.get` returns it.",
+          "properties": {
+            "job": {
+              "description": "The job in `pathcraft.job/1` (its schema is `schemas/pathcraft.job-1.json`), with every\ndefault written out, as `job.save` writes it."
+            },
+            "modified": {
+              "description": "True when the job differs from what was last opened from or saved to `path`.",
+              "type": "boolean"
+            },
+            "path": {
+              "description": "The job file; part paths are relative to it. Absent for a new or inline job.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "redo": {
+              "description": "The steps `job.redo` would make again, next first.",
+              "items": {
+                "$ref": "#/$defs/HistoryEntry"
+              },
+              "type": "array"
+            },
+            "undo": {
+              "description": "The steps `job.undo` would take back, newest first.",
+              "items": {
+                "$ref": "#/$defs/HistoryEntry"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "job",
+            "modified",
+            "undo",
+            "redo"
+          ],
+          "type": "object"
+        },
+        "Location": {
+          "description": "Where a diagnostic points.",
+          "oneOf": [
+            {
+              "description": "A JSON pointer into the command's params.",
+              "properties": {
+                "kind": {
+                  "const": "param",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A place in a file: a JSON pointer, or a line and column.",
+              "properties": {
+                "column": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "file",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An operation by id.",
+              "properties": {
+                "kind": {
+                  "const": "op",
+                  "type": "string"
+                },
+                "op_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "op_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A point in the workpiece frame (mm).",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "point",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A line of a G-code program (1-based).",
+              "properties": {
+                "kind": {
+                  "const": "gcode_line",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "line"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A command's result: the value plus every warning (warnings never vanish).",
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "type": "array"
+        },
+        "value": {
+          "$ref": "#/$defs/JobView"
+        }
+      },
+      "required": [
+        "value",
+        "diagnostics"
+      ],
+      "title": "Output",
+      "type": "object"
+    },
+    "params_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "discard": {
+          "default": false,
+          "description": "True: replace an open job even if it has unsaved edits. Default: false.",
+          "type": "boolean"
+        },
+        "job": {
+          "default": null,
+          "description": "The job itself. Give this or `path`."
+        },
+        "path": {
+          "default": null,
+          "description": "Path of a `*.pcjob.json` file. Give this or `job`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "OpenParams",
+      "type": "object"
+    }
+  },
+  {
+    "docs": {
+      "body": "Returns the job exactly to its state after the edit.",
+      "examples": [
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "error": "nothing_to_redo"
+          },
+          "params": {},
+          "title": "Nothing to redo"
+        }
+      ],
+      "read_only": true,
+      "summary": "Make the last undone edit of the open job again."
+    },
+    "id": "job.redo",
+    "output_schema": {
+      "$defs": {
+        "Diagnostic": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Location"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            }
+          },
+          "required": [
+            "severity",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "EditResult": {
+          "description": "The result of an edit, undo or redo.",
+          "properties": {
+            "changed": {
+              "description": "JSON pointers into the job of every value the step changed (empty when nothing changed).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "modified": {
+              "type": "boolean"
+            },
+            "op_id": {
+              "description": "The id of the added operation (`op.add`).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "redo": {
+              "description": "Steps that can be redone now.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "undo": {
+              "description": "Steps that can be undone now.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "changed",
+            "modified",
+            "undo",
+            "redo"
+          ],
+          "type": "object"
+        },
+        "Location": {
+          "description": "Where a diagnostic points.",
+          "oneOf": [
+            {
+              "description": "A JSON pointer into the command's params.",
+              "properties": {
+                "kind": {
+                  "const": "param",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A place in a file: a JSON pointer, or a line and column.",
+              "properties": {
+                "column": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "file",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An operation by id.",
+              "properties": {
+                "kind": {
+                  "const": "op",
+                  "type": "string"
+                },
+                "op_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "op_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A point in the workpiece frame (mm).",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "point",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A line of a G-code program (1-based).",
+              "properties": {
+                "kind": {
+                  "const": "gcode_line",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "line"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A command's result: the value plus every warning (warnings never vanish).",
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "type": "array"
+        },
+        "value": {
+          "$ref": "#/$defs/EditResult"
+        }
+      },
+      "required": [
+        "value",
+        "diagnostics"
+      ],
+      "title": "Output",
+      "type": "object"
+    },
+    "params_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "NoParams",
       "type": "object"
     }
   },
@@ -1138,6 +3580,23 @@
                 "line"
               ],
               "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
             }
           ]
         },
@@ -1257,6 +3716,11 @@
             "null"
           ]
         },
+        "session": {
+          "default": false,
+          "description": "True: the job open in the session, with its unsaved edits. Give this, `path` or `job`.",
+          "type": "boolean"
+        },
         "setup": {
           "default": null,
           "description": "The setup id. Default: the job's only setup.",
@@ -1267,6 +3731,925 @@
         }
       },
       "title": "RunParams",
+      "type": "object"
+    }
+  },
+  {
+    "docs": {
+      "body": "Writes the canonical JSON of `pathcraft.job/1` (keys in a fixed order, a final newline), so saving the same job always gives the same bytes. The history stays; `modified` becomes false. Part paths are kept as they are, so saving into another directory warns (`part_paths_relative`) when a part path is relative.",
+      "examples": [
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "ok": null
+          },
+          "params": {
+            "path": "block.pcjob.json"
+          },
+          "title": "Save a job opened inline"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "error": "invalid_params"
+          },
+          "params": {},
+          "title": "An inline job has no file of its own"
+        }
+      ],
+      "read_only": false,
+      "summary": "Write the open job to its file (or to `path`)."
+    },
+    "id": "job.save",
+    "output_schema": {
+      "$defs": {
+        "Diagnostic": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Location"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            }
+          },
+          "required": [
+            "severity",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "Location": {
+          "description": "Where a diagnostic points.",
+          "oneOf": [
+            {
+              "description": "A JSON pointer into the command's params.",
+              "properties": {
+                "kind": {
+                  "const": "param",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A place in a file: a JSON pointer, or a line and column.",
+              "properties": {
+                "column": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "file",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An operation by id.",
+              "properties": {
+                "kind": {
+                  "const": "op",
+                  "type": "string"
+                },
+                "op_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "op_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A point in the workpiece frame (mm).",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "point",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A line of a G-code program (1-based).",
+              "properties": {
+                "kind": {
+                  "const": "gcode_line",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "line"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Saved": {
+          "properties": {
+            "bytes": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "path": {
+              "type": "string"
+            },
+            "sha256": {
+              "description": "SHA-256 of the written bytes, hex.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "bytes",
+            "sha256"
+          ],
+          "type": "object"
+        },
+        "Severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A command's result: the value plus every warning (warnings never vanish).",
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "type": "array"
+        },
+        "value": {
+          "$ref": "#/$defs/Saved"
+        }
+      },
+      "required": [
+        "value",
+        "diagnostics"
+      ],
+      "title": "Output",
+      "type": "object"
+    },
+    "params_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "default": null,
+          "description": "Where to write the job. Default: the file it was opened from or last saved to.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "SaveParams",
+      "type": "object"
+    }
+  },
+  {
+    "docs": {
+      "body": "Returns the job exactly to its state before the edit (byte for byte as `job.save` writes it). The step moves to the redo list; a new edit clears that list. The history keeps the last 1000 steps.",
+      "examples": [
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "command": "op.update",
+              "params": {
+                "changes": {
+                  "feeds": {
+                    "cut": 900
+                  }
+                },
+                "id": "op-1"
+              }
+            }
+          ],
+          "expect": {
+            "ok": {
+              "changed": [
+                "/setups/0/operations/0/feeds/cut"
+              ],
+              "modified": true,
+              "redo": 1,
+              "undo": 0
+            }
+          },
+          "params": {},
+          "title": "Undo a feed change"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "error": "nothing_to_undo"
+          },
+          "params": {},
+          "title": "Nothing to undo"
+        }
+      ],
+      "read_only": true,
+      "summary": "Take back the last edit of the open job."
+    },
+    "id": "job.undo",
+    "output_schema": {
+      "$defs": {
+        "Diagnostic": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Location"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            }
+          },
+          "required": [
+            "severity",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "EditResult": {
+          "description": "The result of an edit, undo or redo.",
+          "properties": {
+            "changed": {
+              "description": "JSON pointers into the job of every value the step changed (empty when nothing changed).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "modified": {
+              "type": "boolean"
+            },
+            "op_id": {
+              "description": "The id of the added operation (`op.add`).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "redo": {
+              "description": "Steps that can be redone now.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "undo": {
+              "description": "Steps that can be undone now.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "changed",
+            "modified",
+            "undo",
+            "redo"
+          ],
+          "type": "object"
+        },
+        "Location": {
+          "description": "Where a diagnostic points.",
+          "oneOf": [
+            {
+              "description": "A JSON pointer into the command's params.",
+              "properties": {
+                "kind": {
+                  "const": "param",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A place in a file: a JSON pointer, or a line and column.",
+              "properties": {
+                "column": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "file",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An operation by id.",
+              "properties": {
+                "kind": {
+                  "const": "op",
+                  "type": "string"
+                },
+                "op_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "op_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A point in the workpiece frame (mm).",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "point",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A line of a G-code program (1-based).",
+              "properties": {
+                "kind": {
+                  "const": "gcode_line",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "line"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A command's result: the value plus every warning (warnings never vanish).",
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "type": "array"
+        },
+        "value": {
+          "$ref": "#/$defs/EditResult"
+        }
+      },
+      "required": [
+        "value",
+        "diagnostics"
+      ],
+      "title": "Output",
+      "type": "object"
+    },
+    "params_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "NoParams",
       "type": "object"
     }
   },
@@ -1665,6 +5048,23 @@
                 "line"
               ],
               "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
             }
           ]
         },
@@ -1700,7 +5100,7 @@
     "params_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
-      "description": "A job given as a file or inline. Exactly one of the two.",
+      "description": "A job given as a file, inline, or as the job open in the session. Exactly one of the three.",
       "properties": {
         "job": {
           "default": null,
@@ -1713,9 +5113,2098 @@
             "string",
             "null"
           ]
+        },
+        "session": {
+          "default": false,
+          "description": "True: the job open in the session (`job.open`, with its unsaved edits); part paths are\nrelative to its file. Default: false.",
+          "type": "boolean"
         }
       },
       "title": "JobSource",
+      "type": "object"
+    }
+  },
+  {
+    "docs": {
+      "body": "The operation is written as in the job file (`tool`, `kind`, `feeds`, …) and validated with the whole job; an invalid one changes nothing and every problem is located in the job as the edit would have left it. `op_id` in the result is its id.",
+      "examples": [
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "ok": {
+              "changed": [
+                "/setups/0/operations"
+              ],
+              "modified": true,
+              "op_id": "op-2",
+              "redo": 0,
+              "undo": 1
+            }
+          },
+          "params": {
+            "op": {
+              "feeds": {
+                "cut": 900,
+                "plunge": 300,
+                "rpm": 18000
+              },
+              "kind": {
+                "facing": {
+                  "stepover": 0.3
+                }
+              },
+              "tool": "flat6"
+            }
+          },
+          "title": "Add a second facing pass at a finer stepover"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "error": "invalid_job"
+          },
+          "params": {
+            "op": {
+              "feeds": {
+                "cut": 900,
+                "plunge": 300,
+                "rpm": 18000
+              },
+              "kind": {
+                "facing": {}
+              },
+              "tool": "nope"
+            }
+          },
+          "title": "An operation with a tool the job does not have"
+        }
+      ],
+      "read_only": true,
+      "summary": "Add an operation to a setup of the open job; one undo step."
+    },
+    "id": "op.add",
+    "output_schema": {
+      "$defs": {
+        "Diagnostic": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Location"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            }
+          },
+          "required": [
+            "severity",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "EditResult": {
+          "description": "The result of an edit, undo or redo.",
+          "properties": {
+            "changed": {
+              "description": "JSON pointers into the job of every value the step changed (empty when nothing changed).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "modified": {
+              "type": "boolean"
+            },
+            "op_id": {
+              "description": "The id of the added operation (`op.add`).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "redo": {
+              "description": "Steps that can be redone now.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "undo": {
+              "description": "Steps that can be undone now.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "changed",
+            "modified",
+            "undo",
+            "redo"
+          ],
+          "type": "object"
+        },
+        "Location": {
+          "description": "Where a diagnostic points.",
+          "oneOf": [
+            {
+              "description": "A JSON pointer into the command's params.",
+              "properties": {
+                "kind": {
+                  "const": "param",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A place in a file: a JSON pointer, or a line and column.",
+              "properties": {
+                "column": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "file",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An operation by id.",
+              "properties": {
+                "kind": {
+                  "const": "op",
+                  "type": "string"
+                },
+                "op_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "op_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A point in the workpiece frame (mm).",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "point",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A line of a G-code program (1-based).",
+              "properties": {
+                "kind": {
+                  "const": "gcode_line",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "line"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A command's result: the value plus every warning (warnings never vanish).",
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "type": "array"
+        },
+        "value": {
+          "$ref": "#/$defs/EditResult"
+        }
+      },
+      "required": [
+        "value",
+        "diagnostics"
+      ],
+      "title": "Output",
+      "type": "object"
+    },
+    "params_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "index": {
+          "default": null,
+          "description": "Its place in the setup's run order (0 = first). Default: last.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "op": {
+          "description": "The operation, as in the job file. Without `id` it gets the first free `op-<n>`."
+        },
+        "setup": {
+          "default": null,
+          "description": "The setup id. Default: the job's only setup.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "title": "OpAddParams",
+      "type": "object"
+    }
+  },
+  {
+    "docs": {
+      "body": "`index` counts the target setup's operations without the moved one, so 0 makes it the first and the setup's length (without it) the last.",
+      "examples": [
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "command": "op.add",
+              "params": {
+                "op": {
+                  "feeds": {
+                    "cut": 900,
+                    "plunge": 300,
+                    "rpm": 18000
+                  },
+                  "id": "finish",
+                  "kind": {
+                    "facing": {
+                      "stepover": 0.3
+                    }
+                  },
+                  "tool": "flat6"
+                }
+              }
+            }
+          ],
+          "expect": {
+            "ok": null
+          },
+          "params": {
+            "id": "finish",
+            "index": 0
+          },
+          "title": "Run a pocket before the facing"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "error": "invalid_params"
+          },
+          "params": {
+            "id": "op-1",
+            "index": 3
+          },
+          "title": "An index past the end"
+        }
+      ],
+      "read_only": true,
+      "summary": "Move an operation to another place in the run order (or another setup); one undo step."
+    },
+    "id": "op.move",
+    "output_schema": {
+      "$defs": {
+        "Diagnostic": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Location"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            }
+          },
+          "required": [
+            "severity",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "EditResult": {
+          "description": "The result of an edit, undo or redo.",
+          "properties": {
+            "changed": {
+              "description": "JSON pointers into the job of every value the step changed (empty when nothing changed).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "modified": {
+              "type": "boolean"
+            },
+            "op_id": {
+              "description": "The id of the added operation (`op.add`).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "redo": {
+              "description": "Steps that can be redone now.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "undo": {
+              "description": "Steps that can be undone now.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "changed",
+            "modified",
+            "undo",
+            "redo"
+          ],
+          "type": "object"
+        },
+        "Location": {
+          "description": "Where a diagnostic points.",
+          "oneOf": [
+            {
+              "description": "A JSON pointer into the command's params.",
+              "properties": {
+                "kind": {
+                  "const": "param",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A place in a file: a JSON pointer, or a line and column.",
+              "properties": {
+                "column": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "file",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An operation by id.",
+              "properties": {
+                "kind": {
+                  "const": "op",
+                  "type": "string"
+                },
+                "op_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "op_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A point in the workpiece frame (mm).",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "point",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A line of a G-code program (1-based).",
+              "properties": {
+                "kind": {
+                  "const": "gcode_line",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "line"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A command's result: the value plus every warning (warnings never vanish).",
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "type": "array"
+        },
+        "value": {
+          "$ref": "#/$defs/EditResult"
+        }
+      },
+      "required": [
+        "value",
+        "diagnostics"
+      ],
+      "title": "Output",
+      "type": "object"
+    },
+    "params_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "The operation id.",
+          "type": "string"
+        },
+        "index": {
+          "description": "Its new place in that setup's run order (0 = first), counted without the operation.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "setup": {
+          "default": null,
+          "description": "The setup to move it to. Default: its own setup.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "index"
+      ],
+      "title": "OpMoveParams",
+      "type": "object"
+    }
+  },
+  {
+    "docs": {
+      "body": "The other operations keep their ids.",
+      "examples": [
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "ok": {
+              "changed": [
+                "/setups/0/operations"
+              ],
+              "modified": true,
+              "redo": 0,
+              "undo": 1
+            }
+          },
+          "params": {
+            "id": "op-1"
+          },
+          "title": "Remove the facing operation"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "error": "unknown_reference"
+          },
+          "params": {
+            "id": "op-9"
+          },
+          "title": "An unknown operation"
+        }
+      ],
+      "read_only": true,
+      "summary": "Remove an operation from the open job; one undo step."
+    },
+    "id": "op.remove",
+    "output_schema": {
+      "$defs": {
+        "Diagnostic": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Location"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            }
+          },
+          "required": [
+            "severity",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "EditResult": {
+          "description": "The result of an edit, undo or redo.",
+          "properties": {
+            "changed": {
+              "description": "JSON pointers into the job of every value the step changed (empty when nothing changed).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "modified": {
+              "type": "boolean"
+            },
+            "op_id": {
+              "description": "The id of the added operation (`op.add`).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "redo": {
+              "description": "Steps that can be redone now.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "undo": {
+              "description": "Steps that can be undone now.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "changed",
+            "modified",
+            "undo",
+            "redo"
+          ],
+          "type": "object"
+        },
+        "Location": {
+          "description": "Where a diagnostic points.",
+          "oneOf": [
+            {
+              "description": "A JSON pointer into the command's params.",
+              "properties": {
+                "kind": {
+                  "const": "param",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A place in a file: a JSON pointer, or a line and column.",
+              "properties": {
+                "column": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "file",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An operation by id.",
+              "properties": {
+                "kind": {
+                  "const": "op",
+                  "type": "string"
+                },
+                "op_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "op_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A point in the workpiece frame (mm).",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "point",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A line of a G-code program (1-based).",
+              "properties": {
+                "kind": {
+                  "const": "gcode_line",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "line"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A command's result: the value plus every warning (warnings never vanish).",
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "type": "array"
+        },
+        "value": {
+          "$ref": "#/$defs/EditResult"
+        }
+      },
+      "required": [
+        "value",
+        "diagnostics"
+      ],
+      "title": "Output",
+      "type": "object"
+    },
+    "params_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "The operation id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "OpIdParams",
+      "type": "object"
+    }
+  },
+  {
+    "docs": {
+      "body": "`changes` is merged into the operation as in RFC 7396: `{\"feeds\": {\"cut\": 900}}` changes one feed, `{\"heights\": {\"bottom\": null}}` resets a height to its default, and `{\"kind\": {\"facing\": null, \"pocket\": {}}}` turns a facing into a pocket. The job is validated as a whole; an invalid result changes nothing.",
+      "examples": [
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "ok": {
+              "changed": [
+                "/setups/0/operations/0/feeds/cut"
+              ],
+              "modified": true,
+              "redo": 0,
+              "undo": 1
+            }
+          },
+          "params": {
+            "changes": {
+              "feeds": {
+                "cut": 900
+              }
+            },
+            "id": "op-1"
+          },
+          "title": "A slower cutting feed"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "error": "invalid_job"
+          },
+          "params": {
+            "changes": {
+              "kind": {
+                "facing": {
+                  "stepover": -1
+                }
+              }
+            },
+            "id": "op-1"
+          },
+          "title": "A negative stepover is rejected"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "error": "unknown_reference"
+          },
+          "params": {
+            "changes": {},
+            "id": "op-9"
+          },
+          "title": "An unknown operation"
+        }
+      ],
+      "read_only": true,
+      "summary": "Change fields of an operation of the open job; one undo step."
+    },
+    "id": "op.update",
+    "output_schema": {
+      "$defs": {
+        "Diagnostic": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Location"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            }
+          },
+          "required": [
+            "severity",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "EditResult": {
+          "description": "The result of an edit, undo or redo.",
+          "properties": {
+            "changed": {
+              "description": "JSON pointers into the job of every value the step changed (empty when nothing changed).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "modified": {
+              "type": "boolean"
+            },
+            "op_id": {
+              "description": "The id of the added operation (`op.add`).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "redo": {
+              "description": "Steps that can be redone now.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "undo": {
+              "description": "Steps that can be undone now.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "changed",
+            "modified",
+            "undo",
+            "redo"
+          ],
+          "type": "object"
+        },
+        "Location": {
+          "description": "Where a diagnostic points.",
+          "oneOf": [
+            {
+              "description": "A JSON pointer into the command's params.",
+              "properties": {
+                "kind": {
+                  "const": "param",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A place in a file: a JSON pointer, or a line and column.",
+              "properties": {
+                "column": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "file",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An operation by id.",
+              "properties": {
+                "kind": {
+                  "const": "op",
+                  "type": "string"
+                },
+                "op_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "op_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A point in the workpiece frame (mm).",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "point",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A line of a G-code program (1-based).",
+              "properties": {
+                "kind": {
+                  "const": "gcode_line",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "line"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A command's result: the value plus every warning (warnings never vanish).",
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "type": "array"
+        },
+        "value": {
+          "$ref": "#/$defs/EditResult"
+        }
+      },
+      "required": [
+        "value",
+        "diagnostics"
+      ],
+      "title": "Output",
+      "type": "object"
+    },
+    "params_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "changes": {
+          "description": "A JSON Merge Patch (RFC 7396) of the operation: objects merge, `null` removes a field\n(it goes back to its default), anything else replaces."
+        },
+        "id": {
+          "description": "The operation id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "changes"
+      ],
+      "title": "OpUpdateParams",
       "type": "object"
     }
   },
@@ -1976,6 +7465,23 @@
               "required": [
                 "kind",
                 "line"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
               ],
               "type": "object"
             }
@@ -2387,6 +7893,23 @@
                 "line"
               ],
               "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
             }
           ]
         },
@@ -2507,6 +8030,11 @@
             "string",
             "null"
           ]
+        },
+        "session": {
+          "default": false,
+          "description": "True: the job open in the session, with its unsaved edits. Give this, `path` or `job`.",
+          "type": "boolean"
         },
         "setup": {
           "default": null,
@@ -2816,6 +8344,23 @@
                 "line"
               ],
               "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
             }
           ]
         },
@@ -2904,6 +8449,11 @@
             "string",
             "null"
           ]
+        },
+        "session": {
+          "default": false,
+          "description": "True: the job open in the session, with its unsaved edits. Give this, `path` or `job`.",
+          "type": "boolean"
         },
         "setup": {
           "default": null,

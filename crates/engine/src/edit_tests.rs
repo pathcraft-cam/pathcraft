@@ -1,0 +1,644 @@
+//! Job editing in the session: undo and redo, and the M2 property test (roadmap M2.2).
+
+use crate::tests::MemHost;
+use crate::*;
+use serde_json::json;
+
+const MACHINE: &str = include_str!("../../../machines/generic-grbl-300x300.json");
+const JOB_PATH: &str = "jobs/plate.pcjob.json";
+
+/// SplitMix64 (Steele, Lea and Flood, "Fast splittable pseudorandom number generators", 2014):
+/// a seeded generator, so every run makes the same sequences (architecture §10, no getrandom).
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n.max(1) as u64) as usize
+    }
+
+    fn chance(&mut self, percent: u64) -> bool {
+        self.next() % 100 < percent
+    }
+
+    /// A value from `lo` to `hi` in steps of 1/8, so numbers are exact in binary and JSON.
+    fn eighths(&mut self, lo: f64, hi: f64) -> f64 {
+        let steps = ((hi - lo) * 8.0) as u64;
+        lo + (self.next() % (steps + 1)) as f64 / 8.0
+    }
+
+    fn pick<'a>(&mut self, items: &'a [&'a str]) -> &'a str {
+        items[self.below(items.len())]
+    }
+}
+
+/// A plate drawing with one operation of every M1 kind: facing, profile, pocket and drill.
+fn base_job() -> Value {
+    json!({
+        "schema": "pathcraft.job/1",
+        "meta": { "name": "plate" },
+        "machine": { "ref": { "id": "generic-grbl-300x300" } },
+        "tools": [
+            { "id": "flat6", "tool": {
+                "number": 1, "name": "6 mm flat", "cutter": { "kind": "flat", "d": 6 },
+                "flute_length": 20, "shank_d": 6, "stickout": 30, "gauge_length": 70,
+                "flutes": 2, "center_cutting": true } },
+            { "id": "flat3", "tool": {
+                "number": 2, "name": "3 mm flat", "cutter": { "kind": "flat", "d": 3 },
+                "flute_length": 12, "shank_d": 3, "stickout": 20, "gauge_length": 50,
+                "flutes": 2, "center_cutting": true } }
+        ],
+        "parts": [{
+            "id": "plate",
+            "source": { "path": "part.dxf", "sha256": "0".repeat(64), "format": "dxf" },
+            "transform": [[1, 0, 0, 10], [0, 1, 0, 10], [0, 0, 1, 15]]
+        }],
+        "setups": [{
+            "id": "top",
+            "stock": { "shape": { "box": { "min": [0, 0, 0], "max": [80, 60, 16] } }, "material": "aluminium" },
+            "wcs": { "register": "G54", "origin": { "stock_corner": { "x": "min", "y": "min", "z": "top" } } },
+            "operations": [
+                { "id": "face", "tool": "flat6", "kind": { "facing": {} },
+                  "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 } },
+                { "id": "profile", "tool": "flat6", "kind": { "profile": { "side": "outside" } },
+                  "feeds": { "rpm": 18000, "cut": 1000, "plunge": 300 },
+                  "heights": { "bottom": -6, "step_down": 2 } },
+                { "id": "pocket", "tool": "flat3", "kind": { "pocket": { "stepover": 0.4 } },
+                  "feeds": { "rpm": 20000, "cut": 800, "plunge": 200 },
+                  "heights": { "bottom": -4 } },
+                { "id": "drill", "tool": "flat3", "kind": { "drill": { "cycle": { "peck": { "depth": 2 } } } },
+                  "feeds": { "rpm": 20000, "cut": 800, "plunge": 200 },
+                  "heights": { "bottom": -10 } }
+            ]
+        }]
+    })
+}
+
+const KINDS: [&str; 4] = ["facing", "profile", "pocket", "drill"];
+
+fn kind_params(rng: &mut Rng, kind: &str) -> Value {
+    match kind {
+        "facing" => json!({
+            "stepover": rng.eighths(0.125, 1.0),
+            "pattern": rng.pick(&["zigzag", "one_way"]),
+            "angle": rng.eighths(0.0, 90.0),
+        }),
+        "profile" => {
+            let mut p = json!({
+                "side": rng.pick(&["outside", "inside", "on"]),
+                "direction": rng.pick(&["climb", "conventional"]),
+            });
+            if rng.chance(30) {
+                p["tabs"] = json!({ "count": 1 + rng.below(4), "width": rng.eighths(2.0, 6.0), "height": 1 });
+            }
+            p
+        }
+        "pocket" => json!({
+            "stepover": rng.eighths(0.125, 0.75),
+            "pattern": rng.pick(&["offset", "zigzag"]),
+            "direction": rng.pick(&["climb", "conventional"]),
+        }),
+        _ => match rng.below(3) {
+            0 => json!({ "cycle": "simple" }),
+            1 => json!({ "cycle": { "dwell": { "seconds": rng.eighths(0.125, 2.0) } } }),
+            _ => json!({ "cycle": { "peck": { "depth": rng.eighths(0.5, 4.0) } }, "clearance": 3 }),
+        },
+    }
+}
+
+fn random_op(rng: &mut Rng, kind: &str) -> Value {
+    let mut op = json!({
+        "tool": rng.pick(&["flat6", "flat3"]),
+        "kind": { kind: kind_params(rng, kind) },
+        "feeds": { "rpm": 10000 + 1000 * rng.below(10), "cut": rng.eighths(100.0, 1500.0), "plunge": 250 },
+    });
+    if kind != "facing" {
+        op["heights"] = json!({ "bottom": -rng.eighths(1.0, 12.0) });
+    }
+    op
+}
+
+/// The operations of the open job: (id, kind).
+fn ops(ctx: &Ctx) -> Vec<(String, &'static str)> {
+    let job = ctx.session.job.as_ref().unwrap().job();
+    job.setups
+        .iter()
+        .flat_map(|s| s.operations.iter())
+        .map(|o| {
+            let k = match o.kind {
+                pathcraft_job::OpKind::Facing(_) => "facing",
+                pathcraft_job::OpKind::Profile(_) => "profile",
+                pathcraft_job::OpKind::Pocket(_) => "pocket",
+                pathcraft_job::OpKind::Drill(_) => "drill",
+            };
+            (o.id.clone(), k)
+        })
+        .collect()
+}
+
+fn bytes(ctx: &Ctx) -> String {
+    ctx.session.job.as_ref().unwrap().job().to_json()
+}
+
+fn depth(ctx: &Ctx) -> (usize, usize) {
+    let d = ctx.session.job.as_ref().unwrap();
+    (d.undo_len(), d.redo_len())
+}
+
+/// A random edit: a valid one most of the time, sometimes one that must be rejected. Returns the
+/// command, its params, whether it must fail, and the op kind it touches (for the coverage count).
+fn random_edit(rng: &mut Rng, ctx: &Ctx) -> (&'static str, Value, bool, Option<&'static str>) {
+    let ops = ops(ctx);
+    let some_op = |rng: &mut Rng| ops.get(rng.below(ops.len())).cloned();
+    match rng.below(20) {
+        0..=3 => {
+            let kind = KINDS[rng.below(4)];
+            let mut p = json!({ "op": random_op(rng, kind) });
+            if rng.chance(50) {
+                p["index"] = json!(rng.below(ops.len() + 1));
+            }
+            ("op.add", p, false, Some(kind))
+        }
+        4..=8 => match some_op(rng) {
+            Some((id, kind)) => {
+                let changes = match rng.below(6) {
+                    0 => json!({ "feeds": { "cut": rng.eighths(100.0, 1500.0) } }),
+                    // A merge patch keeps an enum's old variant beside a new one (a drill cycle),
+                    // so new kind parameters replace the whole kind through job.edit.
+                    1 => {
+                        let i = ops.iter().position(|o| o.0 == id).unwrap_or(0);
+                        let patch = json!([{ "op": "replace", "path": format!("/setups/0/operations/{i}/kind"), "value": { kind: kind_params(rng, kind) } }]);
+                        return ("job.edit", json!({ "patch": patch }), false, Some(kind));
+                    }
+                    2 => {
+                        json!({ "name": format!("pass {}", rng.below(100)), "enabled": rng.chance(80) })
+                    }
+                    3 if kind != "facing" => {
+                        json!({ "heights": { "bottom": -rng.eighths(1.0, 12.0), "step_down": if rng.chance(50) { json!(null) } else { json!(rng.eighths(0.5, 3.0)) } } })
+                    }
+                    3 => json!({ "heights": { "step_down": rng.eighths(0.5, 3.0) } }),
+                    4 => {
+                        json!({ "tool": rng.pick(&["flat6", "flat3"]), "linking": { "retract": rng.pick(&["full", "minimum"]) } })
+                    }
+                    _ => {
+                        // Turn it into another kind.
+                        let others: Vec<&str> = KINDS.into_iter().filter(|k| *k != kind).collect();
+                        let to = others[rng.below(others.len())];
+                        let mut k = json!({ kind: null });
+                        k[to] = kind_params(rng, to);
+                        let mut c = json!({ "kind": k });
+                        if to != "facing" {
+                            c["heights"] = json!({ "bottom": -rng.eighths(1.0, 12.0) });
+                        }
+                        return (
+                            "op.update",
+                            json!({ "id": id, "changes": c }),
+                            false,
+                            Some(to),
+                        );
+                    }
+                };
+                (
+                    "op.update",
+                    json!({ "id": id, "changes": changes }),
+                    false,
+                    Some(kind),
+                )
+            }
+            None => (
+                "job.edit",
+                json!({ "patch": [{ "op": "replace", "path": "/meta/name", "value": "empty" }] }),
+                false,
+                None,
+            ),
+        },
+        9 => match some_op(rng) {
+            Some((id, kind)) => ("op.remove", json!({ "id": id }), false, Some(kind)),
+            None => (
+                "op.add",
+                json!({ "op": random_op(rng, "drill") }),
+                false,
+                Some("drill"),
+            ),
+        },
+        10..=11 => match some_op(rng) {
+            Some((id, kind)) => (
+                "op.move",
+                json!({ "id": id, "index": rng.below(ops.len()) }),
+                false,
+                Some(kind),
+            ),
+            None => (
+                "op.add",
+                json!({ "op": random_op(rng, "pocket") }),
+                false,
+                Some("pocket"),
+            ),
+        },
+        12..=14 => {
+            let patch = match rng.below(5) {
+                0 => {
+                    json!([{ "op": "replace", "path": "/setups/0/stock/shape/box/max/2", "value": rng.eighths(16.0, 30.0) }])
+                }
+                1 => {
+                    json!([{ "op": "replace", "path": "/parts/0/transform/0/3", "value": rng.eighths(0.0, 20.0) },
+                            { "op": "replace", "path": "/parts/0/transform/1/3", "value": rng.eighths(0.0, 20.0) }])
+                }
+                2 => {
+                    json!([{ "op": "add", "path": "/setups/0/clearance", "value": { "plane": { "safe_z": rng.eighths(20.0, 40.0) } } }])
+                }
+                3 => {
+                    json!([{ "op": "replace", "path": "/meta/name", "value": format!("plate {}", rng.below(1000)) }])
+                }
+                _ => {
+                    json!([{ "op": "replace", "path": "/setups/0/wcs/register", "value": rng.pick(&["G54", "G55", "G56"]) }])
+                }
+            };
+            ("job.edit", json!({ "patch": patch }), false, None)
+        }
+        // Edits that must be rejected and leave everything as it was.
+        _ => match rng.below(7) {
+            0 => (
+                "op.add",
+                json!({ "op": { "tool": "missing", "kind": { "pocket": {} }, "feeds": { "rpm": 1, "cut": 1, "plunge": 1 }, "heights": { "bottom": -1 } } }),
+                true,
+                Some("pocket"),
+            ),
+            1 => match some_op(rng) {
+                Some((id, _)) => (
+                    "op.update",
+                    json!({ "id": id, "changes": { "feeds": { "cut": -5 } } }),
+                    true,
+                    None,
+                ),
+                None => ("op.remove", json!({ "id": "nope" }), true, None),
+            },
+            2 => (
+                "op.update",
+                json!({ "id": "no-such-op", "changes": {} }),
+                true,
+                None,
+            ),
+            3 => (
+                "job.edit",
+                json!({ "patch": [{ "op": "replace", "path": "/machine/ref/id", "value": "no-such-machine" }] }),
+                true,
+                None,
+            ),
+            4 => (
+                "job.edit",
+                json!({ "patch": [{ "op": "replace", "path": "/meta/name", "value": "x" }, { "op": "remove", "path": "/setups/9" }] }),
+                true,
+                None,
+            ),
+            5 => (
+                "op.move",
+                json!({ "id": ops.first().map_or("x".to_owned(), |o| o.0.clone()), "index": ops.len() + 3 }),
+                true,
+                None,
+            ),
+            _ => match some_op(rng) {
+                Some((id, _)) => (
+                    "op.update",
+                    json!({ "id": id, "changes": { "tool_axis": { "indexed": { "joints": { "A": 90 } } } } }),
+                    true,
+                    None,
+                ),
+                None => ("op.update", json!({ "id": "x", "changes": {} }), true, None),
+            },
+        },
+    }
+}
+
+fn open_ctx() -> (Ctx, MemHost, String) {
+    let host = MemHost::default();
+    let machine = Machine::from_json(MACHINE).unwrap();
+    let machines = BTreeMap::from([(machine.id.clone(), machine)]);
+    // The file as PathCraft writes it, so saving it unchanged gives the same bytes.
+    let text = pathcraft_job::Job::from_json(&base_job().to_string(), &machines)
+        .unwrap()
+        .to_json();
+    host.0
+        .borrow_mut()
+        .insert(JOB_PATH.into(), text.clone().into_bytes());
+    let mut ctx = Ctx::new(Box::new(host.clone()), machines);
+    Registry::new()
+        .invoke(&mut ctx, "job.open", json!({ "path": JOB_PATH }))
+        .unwrap();
+    (ctx, host, text)
+}
+
+/// The M2 exit criterion "Undo/redo round-trips for all M1 ops": 100 seeded random sequences of
+/// 60 commands each (edits of every M1 operation kind, setup and part edits, edits that must be
+/// rejected, and undo and redo in between). Every state on the way is checked byte for byte
+/// against a model of the history; undoing everything returns the original job byte for byte
+/// (and saving it writes the original file), redoing everything returns the edited job.
+#[test]
+fn random_edit_sequences_undo_and_redo_byte_for_byte() {
+    const SEQUENCES: u64 = 100;
+    const STEPS: usize = 60;
+    let r = Registry::new();
+    let mut touched = BTreeMap::<&str, usize>::new();
+    let (mut accepted, mut rejected, mut walked) = (0usize, 0usize, 0usize);
+    for seed in 0..SEQUENCES {
+        let mut rng = Rng(seed);
+        let (mut ctx, host, original) = open_ctx();
+        assert_eq!(bytes(&ctx), original);
+        // The states along the undo history; `at` is the current one.
+        let mut model = vec![original.clone()];
+        let mut at = 0usize;
+        for step in 0..STEPS {
+            let ctx_msg = format!("seed {seed}, step {step}");
+            if rng.chance(12) {
+                let back = rng.chance(60);
+                let id = if back { "job.undo" } else { "job.redo" };
+                let res = r.invoke(&mut ctx, id, json!({}));
+                let possible = if back { at > 0 } else { at + 1 < model.len() };
+                assert_eq!(res.is_ok(), possible, "{ctx_msg}: {id}: {res:?}");
+                if possible {
+                    at = if back { at - 1 } else { at + 1 };
+                    walked += 1;
+                }
+                assert_eq!(bytes(&ctx), model[at], "{ctx_msg}: {id}");
+                continue;
+            }
+            let (id, params, must_fail, kind) = random_edit(&mut rng, &ctx);
+            let before = (bytes(&ctx), depth(&ctx));
+            match r.invoke(&mut ctx, id, params.clone()) {
+                Ok(v) => {
+                    assert!(!must_fail, "{ctx_msg}: {id} {params} was accepted");
+                    accepted += 1;
+                    if let Some(k) = kind {
+                        *touched.entry(k).or_default() += 1;
+                    }
+                    let changed = !v["value"]["changed"].as_array().unwrap().is_empty();
+                    assert_eq!(changed, bytes(&ctx) != before.0, "{ctx_msg}: {id} {params}");
+                    if changed {
+                        model.truncate(at + 1);
+                        model.push(bytes(&ctx));
+                        at += 1;
+                    } else {
+                        assert_eq!(depth(&ctx), before.1, "{ctx_msg}: a no-op edit is no step");
+                    }
+                }
+                Err(e) => {
+                    assert!(must_fail, "{ctx_msg}: {id} {params} was rejected: {e:?}");
+                    assert!(e.location.is_some(), "{ctx_msg}: {id}: no location: {e:?}");
+                    rejected += 1;
+                    assert_eq!(
+                        (bytes(&ctx), depth(&ctx)),
+                        before,
+                        "{ctx_msg}: {id} changed the session"
+                    );
+                }
+            }
+            assert_eq!(depth(&ctx).0, at, "{ctx_msg}");
+        }
+        let edited = bytes(&ctx);
+        let (undo, redo) = depth(&ctx);
+        assert_eq!(undo + redo + 1, model.len(), "seed {seed}");
+        // Undo everything, checking each state on the way.
+        for i in (0..undo).rev() {
+            r.invoke(&mut ctx, "job.undo", json!({})).unwrap();
+            assert_eq!(bytes(&ctx), model[i], "seed {seed}: undo to {i}");
+        }
+        assert_eq!(
+            r.invoke(&mut ctx, "job.undo", json!({})).unwrap_err().code,
+            code::NOTHING_TO_UNDO
+        );
+        assert_eq!(bytes(&ctx), original, "seed {seed}: undo all");
+        let got = r.invoke(&mut ctx, "job.get", json!({})).unwrap();
+        assert_eq!(got["value"]["modified"], json!(false), "seed {seed}");
+        r.invoke(&mut ctx, "job.save", json!({})).unwrap();
+        assert_eq!(
+            host.0.borrow()[JOB_PATH],
+            original.as_bytes(),
+            "seed {seed}: saved"
+        );
+        // Redo everything that was done, then the rest of the redo list.
+        for (i, state) in model.iter().enumerate().take(undo + 1).skip(1) {
+            r.invoke(&mut ctx, "job.redo", json!({})).unwrap();
+            assert_eq!(bytes(&ctx), *state, "seed {seed}: redo to {i}");
+        }
+        assert_eq!(bytes(&ctx), edited, "seed {seed}: redo all");
+        for _ in 0..redo {
+            r.invoke(&mut ctx, "job.redo", json!({})).unwrap();
+        }
+        assert_eq!(bytes(&ctx), *model.last().unwrap(), "seed {seed}");
+        assert_eq!(
+            r.invoke(&mut ctx, "job.redo", json!({})).unwrap_err().code,
+            code::NOTHING_TO_REDO
+        );
+    }
+    println!("accepted {accepted}, rejected {rejected}, undo/redo {walked}, by kind {touched:?}");
+    // Every M1 operation kind was edited many times; edits were accepted and rejected.
+    for k in KINDS {
+        assert!(
+            touched.get(k).copied().unwrap_or(0) >= 200,
+            "{k}: {touched:?}"
+        );
+    }
+    assert!(
+        accepted >= 3000 && rejected >= 1000 && walked >= 300,
+        "{accepted} {rejected} {walked}"
+    );
+}
+
+#[test]
+fn rejected_edits_point_at_the_problem() {
+    let r = Registry::new();
+    let (mut ctx, _, _) = open_ctx();
+    let e = r
+        .invoke(
+            &mut ctx,
+            "op.update",
+            json!({ "id": "pocket", "changes": { "kind": { "pocket": { "stepover": 2 } } } }),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, code::INVALID_JOB);
+    assert_eq!(
+        e.location,
+        Some(Location::Job {
+            pointer: "/setups/0/operations/2/kind/pocket/stepover".into()
+        })
+    );
+    let e = r
+        .invoke(
+            &mut ctx,
+            "job.edit",
+            json!({ "patch": [{ "op": "add", "path": "/setups/0/nonsense", "value": 1 }] }),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, code::INVALID_JOB);
+    assert_eq!(
+        e.location,
+        Some(Location::Param {
+            pointer: "/patch".into()
+        })
+    );
+    let e = r
+        .invoke(
+            &mut ctx,
+            "job.edit",
+            json!({ "patch": [{ "op": "test", "path": "/meta/name", "value": "plate" },
+                              { "op": "move", "from": "/tools/7", "path": "/tools/0" }] }),
+        )
+        .unwrap_err();
+    assert_eq!(
+        e.location,
+        Some(Location::Param {
+            pointer: "/patch/1/from".into()
+        })
+    );
+    assert_eq!(depth(&ctx), (0, 0));
+}
+
+#[test]
+fn op_add_assigns_free_ids_and_op_move_reorders() {
+    let r = Registry::new();
+    let (mut ctx, _, _) = open_ctx();
+    let mut rng = Rng(7);
+    let v = r
+        .invoke(
+            &mut ctx,
+            "op.add",
+            json!({ "op": random_op(&mut rng, "drill"), "index": 0 }),
+        )
+        .unwrap();
+    assert_eq!(v["value"]["op_id"], json!("op-1"));
+    let v = r
+        .invoke(
+            &mut ctx,
+            "op.add",
+            json!({ "op": random_op(&mut rng, "drill") }),
+        )
+        .unwrap();
+    assert_eq!(v["value"]["op_id"], json!("op-2"));
+    r.invoke(&mut ctx, "op.move", json!({ "id": "op-2", "index": 1 }))
+        .unwrap();
+    let order: Vec<String> = ops(&ctx).into_iter().map(|o| o.0).collect();
+    assert_eq!(
+        order,
+        ["op-1", "op-2", "face", "profile", "pocket", "drill"]
+    );
+    let v = r.invoke(&mut ctx, "job.get", json!({})).unwrap();
+    assert_eq!(v["value"]["undo"][0]["summary"], json!("move op-2"));
+    assert_eq!(v["value"]["undo"].as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn unsaved_edits_are_kept_until_discarded() {
+    let r = Registry::new();
+    let (mut ctx, host, _) = open_ctx();
+    r.invoke(&mut ctx, "op.remove", json!({ "id": "drill" }))
+        .unwrap();
+    let e = r
+        .invoke(
+            &mut ctx,
+            "job.new",
+            json!({ "machine": "generic-grbl-300x300" }),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, code::UNSAVED_CHANGES);
+    // Saving clears `modified`; undo makes it modified again, redo back to saved.
+    r.invoke(&mut ctx, "job.save", json!({})).unwrap();
+    assert!(
+        !host.0.borrow()[JOB_PATH]
+            .windows(7)
+            .any(|w| w == b"\"drill\"")
+    );
+    r.invoke(&mut ctx, "job.undo", json!({})).unwrap();
+    assert!(ctx.session.job.as_ref().unwrap().modified());
+    r.invoke(&mut ctx, "job.redo", json!({})).unwrap();
+    assert!(!ctx.session.job.as_ref().unwrap().modified());
+    let v = r
+        .invoke(
+            &mut ctx,
+            "job.new",
+            json!({ "machine": "generic-grbl-300x300" }),
+        )
+        .unwrap();
+    assert!(v["diagnostics"].as_array().unwrap().is_empty());
+    assert_eq!(v["value"]["job"]["setups"], json!([]));
+    r.invoke(
+        &mut ctx,
+        "job.edit",
+        json!({ "patch": [{ "op": "replace", "path": "/meta/name", "value": "n" }] }),
+    )
+    .unwrap();
+    let v = r
+        .invoke(
+            &mut ctx,
+            "job.open",
+            json!({ "path": JOB_PATH, "discard": true }),
+        )
+        .unwrap();
+    assert_eq!(v["diagnostics"][0]["code"], json!(code::UNSAVED_CHANGES));
+}
+
+#[test]
+fn a_no_op_edit_records_no_step() {
+    let r = Registry::new();
+    let (mut ctx, _, _) = open_ctx();
+    let v = r
+        .invoke(
+            &mut ctx,
+            "op.update",
+            json!({ "id": "face", "changes": { "kind": { "facing": { "stepover": 0.6 } } } }),
+        )
+        .unwrap();
+    assert_eq!(v["value"]["changed"], json!([]));
+    assert_eq!(v["diagnostics"][0]["code"], json!(code::NO_CHANGE));
+    assert_eq!(depth(&ctx), (0, 0));
+}
+
+#[test]
+fn the_history_is_capped() {
+    let r = Registry::new();
+    let (mut ctx, _, _) = open_ctx();
+    let mut last = Value::Null;
+    for i in 0..=edit::MAX_HISTORY {
+        last = r
+            .invoke(&mut ctx, "job.edit", json!({ "patch": [{ "op": "replace", "path": "/meta/name", "value": format!("n{i}") }] }))
+            .unwrap();
+    }
+    assert_eq!(last["diagnostics"][0]["code"], json!(code::UNDO_TRIMMED));
+    assert_eq!(depth(&ctx), (edit::MAX_HISTORY, 0));
+}
+
+#[test]
+fn pipeline_commands_read_the_session_job() {
+    let r = Registry::new();
+    let (mut ctx, _, _) = open_ctx();
+    // The part file is not in the host; the error proves the session job was read, relative to
+    // its file.
+    let e = r
+        .invoke(&mut ctx, "toolpath.generate", json!({ "session": true }))
+        .unwrap_err();
+    assert_eq!(e.code, code::IO);
+    assert!(e.message.contains("jobs/part.dxf"), "{e:?}");
+    let v = r
+        .invoke(&mut ctx, "job.validate", json!({ "session": true }))
+        .unwrap();
+    assert_eq!(v["value"]["operations"], json!(4));
+    let e = r
+        .invoke(
+            &mut ctx,
+            "job.validate",
+            json!({ "session": true, "path": JOB_PATH }),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, code::INVALID_PARAMS);
+    ctx.session.job = None;
+    let e = r
+        .invoke(&mut ctx, "job.run", json!({ "session": true }))
+        .unwrap_err();
+    assert_eq!(e.code, code::NO_OPEN_JOB);
+}

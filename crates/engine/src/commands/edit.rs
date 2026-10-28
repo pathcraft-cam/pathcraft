@@ -1,0 +1,1061 @@
+//! Editing the job open in the session, with undo and redo (architecture §9, "Editing").
+//!
+//! `job.new`, `job.open`, `job.get` and `job.save` manage the open job; `job.edit` (JSON Patch)
+//! changes any part of it; `op.add`, `op.update`, `op.remove` and `op.move` edit operations by
+//! id; `job.undo` and `job.redo` walk the history. Every edit is validated as a whole job by
+//! `pathcraft-job` before it is accepted, and a rejected edit changes nothing.
+
+use crate::Call;
+use crate::Command;
+use crate::CommandDocs;
+use crate::CommandError;
+use crate::Ctx;
+use crate::Diagnostic;
+use crate::Example;
+use crate::Expect;
+use crate::Location;
+use crate::Output;
+use crate::Severity;
+use crate::code;
+use crate::commands::job::example_job;
+use crate::edit::HistoryEntry;
+use crate::edit::JobDoc;
+use crate::edit::PatchOp;
+use crate::edit::apply_op;
+use crate::edit::merge_patch;
+use crate::edit::push_token;
+use crate::load::JobSource;
+use crate::load::is_absolute;
+use crate::load::load_job;
+use crate::load::no_open_job;
+use crate::sha256;
+use pathcraft_job::JOB_SCHEMA;
+use pathcraft_job::Job;
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde::Serialize;
+use serde_json::Value;
+use serde_json::json;
+
+fn param(pointer: &str) -> Location {
+    Location::Param {
+        pointer: pointer.to_owned(),
+    }
+}
+
+fn doc(ctx: &Ctx) -> Result<&JobDoc, CommandError> {
+    ctx.session.job.as_ref().ok_or_else(no_open_job)
+}
+
+/// Parses and validates a candidate job. Problems point into it (`Location::Job`); a syntax or
+/// type error, which has no pointer, points at `origin` (the params that caused it).
+fn validate(ctx: &Ctx, candidate: &Value, origin: &str) -> Result<Job, CommandError> {
+    Job::from_json(&candidate.to_string(), &ctx.machines).map_err(|errs| {
+        let diagnostics: Vec<Diagnostic> = errs
+            .iter()
+            .map(|e| {
+                let location = match &e.location {
+                    pathcraft_job::Location::Pointer(p) => Location::Job { pointer: p.clone() },
+                    pathcraft_job::Location::Line { .. } => param(origin),
+                };
+                // A line and column into the candidate's text mean nothing to the caller; the
+                // typed reading of the value says what is wrong without them.
+                let message = match &e.location {
+                    pathcraft_job::Location::Line { .. } => {
+                        match serde_json::from_value::<Job>(candidate.clone()) {
+                            Err(te) => te.to_string(),
+                            Ok(_) => e.message.clone(),
+                        }
+                    }
+                    pathcraft_job::Location::Pointer(_) => e.message.clone(),
+                };
+                Diagnostic::new(Severity::Error, e.code, message, Some(location))
+            })
+            .collect();
+        let mut err = CommandError::new(
+            code::INVALID_JOB,
+            format!(
+                "the edit is rejected: the job would have {} problem(s); nothing was changed",
+                diagnostics.len()
+            ),
+        );
+        err.location = diagnostics.first().and_then(|d| d.location.clone());
+        err.diagnostics = diagnostics;
+        err
+    })
+}
+
+/// The open job and its history, as `job.get` returns it.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct JobView {
+    /// The job in `pathcraft.job/1` (its schema is `schemas/pathcraft.job-1.json`), with every
+    /// default written out, as `job.save` writes it.
+    pub job: Value,
+    /// The job file; part paths are relative to it. Absent for a new or inline job.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// True when the job differs from what was last opened from or saved to `path`.
+    pub modified: bool,
+    /// The steps `job.undo` would take back, newest first.
+    pub undo: Vec<HistoryEntry>,
+    /// The steps `job.redo` would make again, next first.
+    pub redo: Vec<HistoryEntry>,
+}
+
+fn view(d: &JobDoc) -> JobView {
+    JobView {
+        job: d.value(),
+        path: d.path.clone(),
+        modified: d.modified(),
+        undo: d.undo_entries(),
+        redo: d.redo_entries(),
+    }
+}
+
+/// The result of an edit, undo or redo.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct EditResult {
+    /// JSON pointers into the job of every value the step changed (empty when nothing changed).
+    pub changed: Vec<String>,
+    pub modified: bool,
+    /// Steps that can be undone now.
+    pub undo: usize,
+    /// Steps that can be redone now.
+    pub redo: usize,
+    /// The id of the added operation (`op.add`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub op_id: Option<String>,
+}
+
+fn result(d: &JobDoc, changed: Vec<String>, op_id: Option<String>) -> EditResult {
+    EditResult {
+        changed,
+        modified: d.modified(),
+        undo: d.undo_len(),
+        redo: d.redo_len(),
+        op_id,
+    }
+}
+
+/// Records the validated job `new` as one undo step.
+fn commit(
+    ctx: &mut Ctx,
+    new: Job,
+    command: &str,
+    summary: String,
+    op_id: Option<String>,
+) -> Result<Output<EditResult>, CommandError> {
+    let d = ctx.session.job.as_mut().ok_or_else(no_open_job)?;
+    let mut diagnostics = Vec::new();
+    let changed = match d.commit(
+        new,
+        HistoryEntry {
+            command: command.to_owned(),
+            summary,
+        },
+    ) {
+        Some((changed, trimmed)) => {
+            if trimmed {
+                diagnostics.push(Diagnostic::new(
+                    Severity::Info,
+                    code::UNDO_TRIMMED,
+                    format!(
+                        "the history keeps {} steps; the oldest was dropped",
+                        crate::edit::MAX_HISTORY
+                    ),
+                    None,
+                ));
+            }
+            changed
+        }
+        None => {
+            diagnostics.push(Diagnostic::new(
+                Severity::Info,
+                code::NO_CHANGE,
+                "the edit leaves the job as it was; no undo step was recorded",
+                None,
+            ));
+            Vec::new()
+        }
+    };
+    Ok(Output {
+        value: result(d, changed, op_id),
+        diagnostics,
+    })
+}
+
+fn guard_unsaved(ctx: &Ctx, discard: bool) -> Result<(), CommandError> {
+    match &ctx.session.job {
+        Some(d) if d.modified() && !discard => Err(CommandError::new(
+            code::UNSAVED_CHANGES,
+            "the open job has unsaved edits; save it with job.save, or pass `discard: true`",
+        )
+        .at(param("/discard"))),
+        _ => Ok(()),
+    }
+}
+
+/// Opening a job replaces the open one; say so when edits are thrown away (golden rule 2).
+fn open(ctx: &mut Ctx, d: JobDoc) -> Output<JobView> {
+    let mut diagnostics = Vec::new();
+    if ctx.session.job.as_ref().is_some_and(JobDoc::modified) {
+        diagnostics.push(Diagnostic::new(
+            Severity::Warning,
+            code::UNSAVED_CHANGES,
+            "the unsaved edits of the previously open job were discarded",
+            None,
+        ));
+    }
+    let value = view(&d);
+    ctx.session.job = Some(d);
+    Output { value, diagnostics }
+}
+
+/// The preparation of the editing examples: the docs' facing job, opened inline.
+fn open_call() -> Call {
+    Call {
+        command: "job.open".into(),
+        params: json!({ "job": example_job() }),
+    }
+}
+
+fn open_example() -> Vec<Call> {
+    vec![open_call()]
+}
+
+pub struct New;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewParams {
+    /// A machine id from the machine library.
+    pub machine: String,
+    /// Default: empty.
+    #[serde(default)]
+    pub name: String,
+    /// True: replace an open job even if it has unsaved edits. Default: false.
+    #[serde(default)]
+    pub discard: bool,
+}
+
+impl Command for New {
+    const ID: &'static str = "job.new";
+    type Params = NewParams;
+    type Output = JobView;
+
+    fn docs() -> CommandDocs {
+        CommandDocs {
+            summary: "Open a new, empty job for a machine in the session.".into(),
+            body: "The job has no tools, parts or setups yet; add them with `job.edit` and \
+                   `op.add`. It replaces the open job and its history; with unsaved edits that \
+                   is the error `unsaved_changes` unless `discard` is true."
+                .into(),
+            read_only: true,
+            examples: vec![
+                Example {
+                    title: "A new job".into(),
+                    before: vec![],
+                    params: json!({ "machine": "generic-grbl-300x300", "name": "bracket" }),
+                    expect: Expect::Ok(None),
+                },
+                Example {
+                    title: "A machine that is not in the library".into(),
+                    before: vec![],
+                    params: json!({ "machine": "no-such-machine" }),
+                    expect: Expect::Error(code::INVALID_JOB.into()),
+                },
+            ],
+        }
+    }
+
+    fn run(ctx: &mut Ctx, p: NewParams) -> Result<Output<JobView>, CommandError> {
+        guard_unsaved(ctx, p.discard)?;
+        let v = json!({
+            "schema": JOB_SCHEMA,
+            "meta": { "name": p.name },
+            "machine": { "ref": { "id": p.machine } },
+            "tools": [], "parts": [], "setups": [],
+        });
+        let job = validate(ctx, &v, "").map_err(|mut e| {
+            for d in &mut e.diagnostics {
+                if d.location
+                    == Some(Location::Job {
+                        pointer: "/machine/ref/id".into(),
+                    })
+                {
+                    d.location = Some(param("/machine"));
+                }
+            }
+            e.location = e.diagnostics.first().and_then(|d| d.location.clone());
+            e
+        })?;
+        Ok(open(ctx, JobDoc::new(job, None, false)))
+    }
+}
+
+pub struct Open;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OpenParams {
+    /// Path of a `*.pcjob.json` file. Give this or `job`.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// The job itself. Give this or `path`.
+    #[serde(default)]
+    pub job: Option<Value>,
+    /// True: replace an open job even if it has unsaved edits. Default: false.
+    #[serde(default)]
+    pub discard: bool,
+}
+
+impl Command for Open {
+    const ID: &'static str = "job.open";
+    type Params = OpenParams;
+    type Output = JobView;
+
+    fn docs() -> CommandDocs {
+        CommandDocs {
+            summary: "Open a job file (or an inline job) in the session for editing.".into(),
+            body: "The job is validated as `job.validate` does; an invalid job is not opened. \
+                   It replaces the open job and its history; with unsaved edits that is the \
+                   error `unsaved_changes` unless `discard` is true. The result is the job in \
+                   its canonical form, as `job.save` writes it."
+                .into(),
+            read_only: true,
+            examples: vec![
+                Example {
+                    title: "Open an inline job".into(),
+                    before: vec![],
+                    params: json!({ "job": example_job() }),
+                    expect: Expect::Ok(None),
+                },
+                Example {
+                    title: "A file that does not exist".into(),
+                    before: vec![],
+                    params: json!({ "path": "missing.pcjob.json" }),
+                    expect: Expect::Error(code::IO.into()),
+                },
+                Example {
+                    title: "Unsaved edits are not discarded silently".into(),
+                    before: vec![
+                        open_call(),
+                        Call {
+                            command: "op.update".into(),
+                            params: json!({ "id": "op-1", "changes": { "feeds": { "cut": 900 } } }),
+                        },
+                    ],
+                    params: json!({ "job": example_job() }),
+                    expect: Expect::Error(code::UNSAVED_CHANGES.into()),
+                },
+            ],
+        }
+    }
+
+    fn run(ctx: &mut Ctx, p: OpenParams) -> Result<Output<JobView>, CommandError> {
+        guard_unsaved(ctx, p.discard)?;
+        let loaded = load_job(
+            ctx,
+            &JobSource {
+                path: p.path,
+                job: p.job,
+                session: false,
+            },
+        )?;
+        let saved = loaded.path.is_some();
+        Ok(open(ctx, JobDoc::new(loaded.job, loaded.path, saved)))
+    }
+}
+
+pub struct Get;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NoParams {}
+
+impl Command for Get {
+    const ID: &'static str = "job.get";
+    type Params = NoParams;
+    type Output = JobView;
+
+    fn docs() -> CommandDocs {
+        CommandDocs {
+            summary: "The job open in the session, whether it is modified, and its history.".into(),
+            body: "`undo` lists the steps `job.undo` takes back, newest first; `redo` the steps \
+                   `job.redo` makes again."
+                .into(),
+            read_only: true,
+            examples: vec![
+                Example {
+                    title: "The open job".into(),
+                    before: open_example(),
+                    params: json!({}),
+                    expect: Expect::Ok(None),
+                },
+                Example {
+                    title: "No job is open".into(),
+                    before: vec![],
+                    params: json!({}),
+                    expect: Expect::Error(code::NO_OPEN_JOB.into()),
+                },
+            ],
+        }
+    }
+
+    fn run(ctx: &mut Ctx, _: NoParams) -> Result<Output<JobView>, CommandError> {
+        Ok(Output::new(view(doc(ctx)?)))
+    }
+}
+
+pub struct Save;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SaveParams {
+    /// Where to write the job. Default: the file it was opened from or last saved to.
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Saved {
+    pub path: String,
+    pub bytes: usize,
+    /// SHA-256 of the written bytes, hex.
+    pub sha256: String,
+}
+
+fn directory(path: &str) -> &str {
+    path.rfind(['/', '\\'])
+        .and_then(|i| path.get(..=i))
+        .unwrap_or_default()
+}
+
+impl Command for Save {
+    const ID: &'static str = "job.save";
+    type Params = SaveParams;
+    type Output = Saved;
+
+    fn docs() -> CommandDocs {
+        CommandDocs {
+            summary: "Write the open job to its file (or to `path`).".into(),
+            body: "Writes the canonical JSON of `pathcraft.job/1` (keys in a fixed order, a \
+                   final newline), so saving the same job always gives the same bytes. The \
+                   history stays; `modified` becomes false. Part paths are kept as they are, so \
+                   saving into another directory warns (`part_paths_relative`) when a part path \
+                   is relative."
+                .into(),
+            read_only: false,
+            examples: vec![
+                Example {
+                    title: "Save a job opened inline".into(),
+                    before: open_example(),
+                    params: json!({ "path": "block.pcjob.json" }),
+                    expect: Expect::Ok(None),
+                },
+                Example {
+                    title: "An inline job has no file of its own".into(),
+                    before: open_example(),
+                    params: json!({}),
+                    expect: Expect::Error(code::INVALID_PARAMS.into()),
+                },
+            ],
+        }
+    }
+
+    fn run(ctx: &mut Ctx, p: SaveParams) -> Result<Output<Saved>, CommandError> {
+        let d = doc(ctx)?;
+        let path = p.path.or_else(|| d.path.clone()).ok_or_else(|| {
+            CommandError::new(code::INVALID_PARAMS, "the job has no file yet; give `path`")
+                .at(param("/path"))
+        })?;
+        let mut diagnostics = Vec::new();
+        let moved = d
+            .path
+            .as_deref()
+            .is_none_or(|old| directory(old) != directory(&path));
+        for (i, part) in d.job().parts.iter().enumerate() {
+            let rel = &part.source.path;
+            if moved && !is_absolute(rel) {
+                diagnostics.push(Diagnostic::new(
+                    Severity::Warning,
+                    code::PART_PATHS_RELATIVE,
+                    format!(
+                        "part path `{rel}` is relative; it is now read from the directory of {path}"
+                    ),
+                    Some(Location::Job {
+                        pointer: format!("/parts/{i}/source/path"),
+                    }),
+                ));
+            }
+        }
+        let text = d.job().to_json();
+        ctx.host.write(&path, text.as_bytes()).map_err(|e| {
+            CommandError::new(code::IO, format!("cannot write {path}: {e}")).at(Location::File {
+                path: path.clone(),
+                pointer: None,
+                line: None,
+                column: None,
+            })
+        })?;
+        if let Some(d) = ctx.session.job.as_mut() {
+            d.mark_saved(path.clone());
+        }
+        Ok(Output {
+            value: Saved {
+                path,
+                bytes: text.len(),
+                sha256: sha256::hex(text.as_bytes()),
+            },
+            diagnostics,
+        })
+    }
+}
+
+pub struct Edit;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EditParams {
+    /// JSON Patch operations (RFC 6902), applied in order as one undo step.
+    pub patch: Vec<PatchOp>,
+    /// What the edit does, for the history. Default: the changed paths.
+    #[serde(default)]
+    pub summary: Option<String>,
+}
+
+impl Command for Edit {
+    const ID: &'static str = "job.edit";
+    type Params = EditParams;
+    type Output = EditResult;
+
+    fn docs() -> CommandDocs {
+        CommandDocs {
+            summary: "Change any part of the open job with a JSON Patch (RFC 6902); one undo step."
+                .into(),
+            body: "Paths are JSON pointers into the job as `job.get` shows it (`/setups/0/stock`, \
+                   `/parts/0/transform`, `/tools/-`). The operations `add`, `remove`, `replace`, \
+                   `move`, `copy` and `test` apply in order; then the whole job is validated. If \
+                   an operation does not apply (`invalid_params`, located at `/patch/<i>/path`) \
+                   or the result is not a valid job (`invalid_job`, every problem located in \
+                   the job as the edit would have left it), nothing changes. `changed` lists the \
+                   pointers of the values that changed. Removing an optional field sets it back \
+                   to its default."
+                .into(),
+            read_only: true,
+            examples: vec![
+                Example {
+                    title: "Make the stock 2 mm taller".into(),
+                    before: open_example(),
+                    params: json!({ "patch": [
+                        { "op": "replace", "path": "/setups/0/stock/shape/box/max/2", "value": 23 }
+                    ] }),
+                    expect: Expect::Ok(Some(json!({
+                        "changed": ["/setups/0/stock/shape/box/max/2"],
+                        "modified": true, "undo": 1, "redo": 0
+                    }))),
+                },
+                Example {
+                    title: "A stock box with its maximum below its minimum is rejected".into(),
+                    before: open_example(),
+                    params: json!({ "patch": [
+                        { "op": "replace", "path": "/setups/0/stock/shape/box/max/0", "value": -5 }
+                    ] }),
+                    expect: Expect::Error(code::INVALID_JOB.into()),
+                },
+                Example {
+                    title: "A path that does not exist".into(),
+                    before: open_example(),
+                    params: json!({ "patch": [{ "op": "remove", "path": "/setups/7" }] }),
+                    expect: Expect::Error(code::INVALID_PARAMS.into()),
+                },
+            ],
+        }
+    }
+
+    fn run(ctx: &mut Ctx, p: EditParams) -> Result<Output<EditResult>, CommandError> {
+        let mut v = doc(ctx)?.value();
+        if p.patch.is_empty() {
+            return Err(
+                CommandError::new(code::INVALID_PARAMS, "the patch has no operations")
+                    .at(param("/patch")),
+            );
+        }
+        for (i, op) in p.patch.iter().enumerate() {
+            apply_op(&mut v, op).map_err(|e| {
+                CommandError::new(
+                    code::INVALID_PARAMS,
+                    format!("patch operation {i}: {}", e.message),
+                )
+                .at(param(&format!("/patch/{i}/{}", e.field)))
+            })?;
+        }
+        let job = validate(ctx, &v, "/patch")?;
+        let summary = p.summary.unwrap_or_else(|| {
+            let paths: Vec<&str> = p.patch.iter().map(PatchOp::path).collect();
+            paths.join(", ")
+        });
+        commit(ctx, job, Self::ID, summary, None)
+    }
+}
+
+/// Where operation `id` is: its setup index and its index there.
+fn find_op(job: &Job, id: &str) -> Result<(usize, usize), CommandError> {
+    job.setups
+        .iter()
+        .enumerate()
+        .find_map(|(s, setup)| {
+            setup
+                .operations
+                .iter()
+                .position(|o| o.id == id)
+                .map(|o| (s, o))
+        })
+        .ok_or_else(|| {
+            CommandError::new(
+                code::UNKNOWN_REFERENCE,
+                format!("no operation `{id}` in the job"),
+            )
+            .at(param("/id"))
+        })
+}
+
+/// The index of setup `id`, or of the only setup when `id` is absent.
+fn find_setup(job: &Job, id: Option<&str>) -> Result<usize, CommandError> {
+    match id {
+        Some(id) => job.setups.iter().position(|s| s.id == id).ok_or_else(|| {
+            CommandError::new(
+                code::UNKNOWN_REFERENCE,
+                format!("no setup `{id}` in the job"),
+            )
+            .at(param("/setup"))
+        }),
+        None if job.setups.len() == 1 => Ok(0),
+        None => Err(CommandError::new(
+            code::INVALID_PARAMS,
+            format!("required: the job has {} setups", job.setups.len()),
+        )
+        .at(param("/setup"))),
+    }
+}
+
+fn op_pointer(s: usize, o: usize) -> String {
+    format!("/setups/{s}/operations/{o}")
+}
+
+/// Applies internally built patch operations and validates the result.
+fn apply_and_validate(ctx: &Ctx, ops: &[PatchOp], origin: &str) -> Result<Job, CommandError> {
+    let mut v = doc(ctx)?.value();
+    for op in ops {
+        apply_op(&mut v, op)
+            .map_err(|e| CommandError::new(code::INVALID_PARAMS, e.message).at(param(origin)))?;
+    }
+    validate(ctx, &v, origin)
+}
+
+pub struct OpAdd;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OpAddParams {
+    /// The setup id. Default: the job's only setup.
+    #[serde(default)]
+    pub setup: Option<String>,
+    /// The operation, as in the job file. Without `id` it gets the first free `op-<n>`.
+    pub op: Value,
+    /// Its place in the setup's run order (0 = first). Default: last.
+    #[serde(default)]
+    pub index: Option<usize>,
+}
+
+impl Command for OpAdd {
+    const ID: &'static str = "op.add";
+    type Params = OpAddParams;
+    type Output = EditResult;
+
+    fn docs() -> CommandDocs {
+        CommandDocs {
+            summary: "Add an operation to a setup of the open job; one undo step.".into(),
+            body: "The operation is written as in the job file (`tool`, `kind`, `feeds`, …) and \
+                   validated with the whole job; an invalid one changes nothing and every problem \
+                   is located in the job as the edit would have left it. `op_id` in the result \
+                   is its id."
+                .into(),
+            read_only: true,
+            examples: vec![
+                Example {
+                    title: "Add a second facing pass at a finer stepover".into(),
+                    before: open_example(),
+                    params: json!({ "op": {
+                        "tool": "flat6", "kind": { "facing": { "stepover": 0.3 } },
+                        "feeds": { "rpm": 18000, "cut": 900, "plunge": 300 }
+                    } }),
+                    expect: Expect::Ok(Some(json!({
+                        "changed": ["/setups/0/operations"], "modified": true,
+                        "undo": 1, "redo": 0, "op_id": "op-2"
+                    }))),
+                },
+                Example {
+                    title: "An operation with a tool the job does not have".into(),
+                    before: open_example(),
+                    params: json!({ "op": {
+                        "tool": "nope", "kind": { "facing": {} },
+                        "feeds": { "rpm": 18000, "cut": 900, "plunge": 300 }
+                    } }),
+                    expect: Expect::Error(code::INVALID_JOB.into()),
+                },
+            ],
+        }
+    }
+
+    fn run(ctx: &mut Ctx, p: OpAddParams) -> Result<Output<EditResult>, CommandError> {
+        let job = doc(ctx)?.job();
+        let s = find_setup(job, p.setup.as_deref())?;
+        let len = job.setups.get(s).map_or(0, |x| x.operations.len());
+        let index = p.index.unwrap_or(len);
+        if index > len {
+            return Err(CommandError::new(
+                code::INVALID_PARAMS,
+                format!("the setup has {len} operations; index must be at most {len}"),
+            )
+            .at(param("/index")));
+        }
+        let mut op = p.op;
+        let Value::Object(m) = &mut op else {
+            return Err(
+                CommandError::new(code::INVALID_PARAMS, "`op` must be an object").at(param("/op")),
+            );
+        };
+        let id = match m.get("id") {
+            Some(Value::String(id)) => id.clone(),
+            Some(_) => {
+                return Err(
+                    CommandError::new(code::INVALID_PARAMS, "`id` must be a string")
+                        .at(param("/op/id")),
+                );
+            }
+            None => {
+                let used: std::collections::BTreeSet<&str> = job
+                    .setups
+                    .iter()
+                    .flat_map(|s| s.operations.iter().map(|o| o.id.as_str()))
+                    .collect();
+                let n = (1..=used.len().saturating_add(1))
+                    .find(|n| !used.contains(format!("op-{n}").as_str()))
+                    .unwrap_or(1);
+                let id = format!("op-{n}");
+                m.insert("id".into(), Value::String(id.clone()));
+                id
+            }
+        };
+        let path = push_token(&format!("/setups/{s}/operations"), &index.to_string());
+        let new = apply_and_validate(ctx, &[PatchOp::Add { path, value: op }], "/op")?;
+        commit(ctx, new, Self::ID, format!("add {id}"), Some(id))
+    }
+}
+
+pub struct OpUpdate;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OpUpdateParams {
+    /// The operation id.
+    pub id: String,
+    /// A JSON Merge Patch (RFC 7396) of the operation: objects merge, `null` removes a field
+    /// (it goes back to its default), anything else replaces.
+    pub changes: Value,
+}
+
+impl Command for OpUpdate {
+    const ID: &'static str = "op.update";
+    type Params = OpUpdateParams;
+    type Output = EditResult;
+
+    fn docs() -> CommandDocs {
+        CommandDocs {
+            summary: "Change fields of an operation of the open job; one undo step.".into(),
+            body: "`changes` is merged into the operation as in RFC 7396: `{\"feeds\": {\"cut\": \
+                   900}}` changes one feed, `{\"heights\": {\"bottom\": null}}` resets a height to \
+                   its default, and `{\"kind\": {\"facing\": null, \"pocket\": {}}}` turns a \
+                   facing into a pocket. The job is validated as a whole; an invalid result \
+                   changes nothing."
+                .into(),
+            read_only: true,
+            examples: vec![
+                Example {
+                    title: "A slower cutting feed".into(),
+                    before: open_example(),
+                    params: json!({ "id": "op-1", "changes": { "feeds": { "cut": 900 } } }),
+                    expect: Expect::Ok(Some(json!({
+                        "changed": ["/setups/0/operations/0/feeds/cut"],
+                        "modified": true, "undo": 1, "redo": 0
+                    }))),
+                },
+                Example {
+                    title: "A negative stepover is rejected".into(),
+                    before: open_example(),
+                    params: json!({ "id": "op-1", "changes": { "kind": { "facing": { "stepover": -1 } } } }),
+                    expect: Expect::Error(code::INVALID_JOB.into()),
+                },
+                Example {
+                    title: "An unknown operation".into(),
+                    before: open_example(),
+                    params: json!({ "id": "op-9", "changes": {} }),
+                    expect: Expect::Error(code::UNKNOWN_REFERENCE.into()),
+                },
+            ],
+        }
+    }
+
+    fn run(ctx: &mut Ctx, p: OpUpdateParams) -> Result<Output<EditResult>, CommandError> {
+        let d = doc(ctx)?;
+        let (s, o) = find_op(d.job(), &p.id)?;
+        if !p.changes.is_object() {
+            return Err(
+                CommandError::new(code::INVALID_PARAMS, "`changes` must be an object")
+                    .at(param("/changes")),
+            );
+        }
+        let path = op_pointer(s, o);
+        let mut op = crate::edit::lookup(&d.value(), &path)
+            .cloned()
+            .unwrap_or(Value::Null);
+        merge_patch(&mut op, &p.changes);
+        let new = apply_and_validate(ctx, &[PatchOp::Replace { path, value: op }], "/changes")?;
+        commit(ctx, new, Self::ID, format!("update {}", p.id), None)
+    }
+}
+
+pub struct OpRemove;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OpIdParams {
+    /// The operation id.
+    pub id: String,
+}
+
+impl Command for OpRemove {
+    const ID: &'static str = "op.remove";
+    type Params = OpIdParams;
+    type Output = EditResult;
+
+    fn docs() -> CommandDocs {
+        CommandDocs {
+            summary: "Remove an operation from the open job; one undo step.".into(),
+            body: "The other operations keep their ids.".into(),
+            read_only: true,
+            examples: vec![
+                Example {
+                    title: "Remove the facing operation".into(),
+                    before: open_example(),
+                    params: json!({ "id": "op-1" }),
+                    expect: Expect::Ok(Some(json!({
+                        "changed": ["/setups/0/operations"], "modified": true, "undo": 1, "redo": 0
+                    }))),
+                },
+                Example {
+                    title: "An unknown operation".into(),
+                    before: open_example(),
+                    params: json!({ "id": "op-9" }),
+                    expect: Expect::Error(code::UNKNOWN_REFERENCE.into()),
+                },
+            ],
+        }
+    }
+
+    fn run(ctx: &mut Ctx, p: OpIdParams) -> Result<Output<EditResult>, CommandError> {
+        let (s, o) = find_op(doc(ctx)?.job(), &p.id)?;
+        let path = op_pointer(s, o);
+        let new = apply_and_validate(ctx, &[PatchOp::Remove { path }], "/id")?;
+        commit(ctx, new, Self::ID, format!("remove {}", p.id), None)
+    }
+}
+
+pub struct OpMove;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OpMoveParams {
+    /// The operation id.
+    pub id: String,
+    /// The setup to move it to. Default: its own setup.
+    #[serde(default)]
+    pub setup: Option<String>,
+    /// Its new place in that setup's run order (0 = first), counted without the operation.
+    pub index: usize,
+}
+
+impl Command for OpMove {
+    const ID: &'static str = "op.move";
+    type Params = OpMoveParams;
+    type Output = EditResult;
+
+    fn docs() -> CommandDocs {
+        CommandDocs {
+            summary: "Move an operation to another place in the run order (or another setup); \
+                      one undo step."
+                .into(),
+            body: "`index` counts the target setup's operations without the moved one, so 0 \
+                   makes it the first and the setup's length (without it) the last."
+                .into(),
+            read_only: true,
+            examples: vec![
+                Example {
+                    title: "Run a pocket before the facing".into(),
+                    before: vec![
+                        open_call(),
+                        Call {
+                            command: "op.add".into(),
+                            params: json!({ "op": {
+                                "id": "finish", "tool": "flat6", "kind": { "facing": { "stepover": 0.3 } },
+                                "feeds": { "rpm": 18000, "cut": 900, "plunge": 300 }
+                            } }),
+                        },
+                    ],
+                    params: json!({ "id": "finish", "index": 0 }),
+                    expect: Expect::Ok(None),
+                },
+                Example {
+                    title: "An index past the end".into(),
+                    before: open_example(),
+                    params: json!({ "id": "op-1", "index": 3 }),
+                    expect: Expect::Error(code::INVALID_PARAMS.into()),
+                },
+            ],
+        }
+    }
+
+    fn run(ctx: &mut Ctx, p: OpMoveParams) -> Result<Output<EditResult>, CommandError> {
+        let job = doc(ctx)?.job();
+        let (s, o) = find_op(job, &p.id)?;
+        let t = match p.setup.as_deref() {
+            Some(_) => find_setup(job, p.setup.as_deref())?,
+            None => s,
+        };
+        let len = job.setups.get(t).map_or(0, |x| x.operations.len());
+        let len = if t == s { len.saturating_sub(1) } else { len };
+        if p.index > len {
+            return Err(CommandError::new(
+                code::INVALID_PARAMS,
+                format!("the setup has {len} other operations; index must be at most {len}"),
+            )
+            .at(param("/index")));
+        }
+        let op = PatchOp::Move {
+            from: op_pointer(s, o),
+            path: op_pointer(t, p.index),
+        };
+        let new = apply_and_validate(ctx, &[op], "/index")?;
+        commit(ctx, new, Self::ID, format!("move {}", p.id), None)
+    }
+}
+
+pub struct Undo;
+pub struct Redo;
+
+fn walk(ctx: &mut Ctx, back: bool) -> Result<Output<EditResult>, CommandError> {
+    let d = doc(ctx)?;
+    let (v, changed, entry) = match d.peek(back) {
+        Some(Ok(x)) => x,
+        Some(Err(e)) => {
+            return Err(CommandError::new(
+                code::INVALID_JOB,
+                format!("the history does not apply to the job: {}", e.message),
+            ));
+        }
+        None if back => {
+            return Err(CommandError::new(
+                code::NOTHING_TO_UNDO,
+                "there is no edit to undo",
+            ));
+        }
+        None => {
+            return Err(CommandError::new(
+                code::NOTHING_TO_REDO,
+                "there is no edit to redo",
+            ));
+        }
+    };
+    let job = validate(ctx, &v, "")?;
+    let d = ctx.session.job.as_mut().ok_or_else(no_open_job)?;
+    d.step(back, job);
+    let verb = if back { "undid" } else { "redid" };
+    Ok(Output {
+        value: result(d, changed, None),
+        diagnostics: vec![Diagnostic::new(
+            Severity::Info,
+            if back { code::UNDONE } else { code::REDONE },
+            format!("{verb} {}: {}", entry.command, entry.summary),
+            None,
+        )],
+    })
+}
+
+impl Command for Undo {
+    const ID: &'static str = "job.undo";
+    type Params = NoParams;
+    type Output = EditResult;
+
+    fn docs() -> CommandDocs {
+        CommandDocs {
+            summary: "Take back the last edit of the open job.".into(),
+            body: "Returns the job exactly to its state before the edit (byte for byte as \
+                   `job.save` writes it). The step moves to the redo list; a new edit clears \
+                   that list. The history keeps the last 1000 steps."
+                .into(),
+            read_only: true,
+            examples: vec![
+                Example {
+                    title: "Undo a feed change".into(),
+                    before: vec![
+                        open_call(),
+                        Call {
+                            command: "op.update".into(),
+                            params: json!({ "id": "op-1", "changes": { "feeds": { "cut": 900 } } }),
+                        },
+                    ],
+                    params: json!({}),
+                    expect: Expect::Ok(Some(json!({
+                        "changed": ["/setups/0/operations/0/feeds/cut"],
+                        "modified": true, "undo": 0, "redo": 1
+                    }))),
+                },
+                Example {
+                    title: "Nothing to undo".into(),
+                    before: open_example(),
+                    params: json!({}),
+                    expect: Expect::Error(code::NOTHING_TO_UNDO.into()),
+                },
+            ],
+        }
+    }
+
+    fn run(ctx: &mut Ctx, _: NoParams) -> Result<Output<EditResult>, CommandError> {
+        walk(ctx, true)
+    }
+}
+
+impl Command for Redo {
+    const ID: &'static str = "job.redo";
+    type Params = NoParams;
+    type Output = EditResult;
+
+    fn docs() -> CommandDocs {
+        CommandDocs {
+            summary: "Make the last undone edit of the open job again.".into(),
+            body: "Returns the job exactly to its state after the edit.".into(),
+            read_only: true,
+            examples: vec![Example {
+                title: "Nothing to redo".into(),
+                before: open_example(),
+                params: json!({}),
+                expect: Expect::Error(code::NOTHING_TO_REDO.into()),
+            }],
+        }
+    }
+
+    fn run(ctx: &mut Ctx, _: NoParams) -> Result<Output<EditResult>, CommandError> {
+        walk(ctx, false)
+    }
+}

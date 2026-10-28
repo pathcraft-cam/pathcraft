@@ -57,6 +57,7 @@ impl Command for List {
                 .into(),
             read_only: true,
             examples: vec![Example {
+                before: vec![],
                 title: "List the commands".into(),
                 params: serde_json::json!({}),
                 expect: Expect::Ok(None),
@@ -84,11 +85,13 @@ impl Command for Describe {
             read_only: true,
             examples: vec![
                 Example {
+                    before: vec![],
                     title: "Describe job.validate".into(),
                     params: serde_json::json!({ "id": "job.validate" }),
                     expect: Expect::Ok(None),
                 },
                 Example {
+                    before: vec![],
                     title: "Unknown id".into(),
                     params: serde_json::json!({ "id": "no.such" }),
                     expect: Expect::Error(code::UNKNOWN_COMMAND.into()),
