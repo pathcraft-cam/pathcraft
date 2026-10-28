@@ -47,6 +47,7 @@ pub use input::IgnoreRegion;
 pub use input::Limits;
 pub use input::ProgramFile;
 pub use input::RapidPolicy;
+pub use input::RegionShape;
 pub use input::Resolution;
 pub use input::StockShape;
 pub use input::VerifyInput;

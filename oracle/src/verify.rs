@@ -254,14 +254,12 @@ impl<'a> Run<'a> {
         }
         let mut vertices = 0usize;
         for r in &e.ignore_regions {
-            vertices = vertices.saturating_add(r.outline.len());
-            if r.outline.len() < 3
-                || !r.outline.iter().flatten().all(|v| fin(*v))
-                || r.top.is_some_and(|t| !fin(t))
-            {
+            vertices = vertices.saturating_add(r.points().len());
+            if !r.is_valid() {
                 bad(
                     col,
-                    "an ignore region needs at least 3 finite outline points and a finite top"
+                    "an ignore region needs finite points (at least 3 for a polygon, 2 for a tab), \
+                     a finite positive tab radius and a finite top"
                         .to_owned(),
                 );
                 ok = false;
@@ -271,7 +269,7 @@ impl<'a> Run<'a> {
             bad(
                 col,
                 format!(
-                    "the ignore regions have {vertices} outline points, more than {}",
+                    "the ignore regions have {vertices} points, more than {}",
                     crate::input::MAX_IGNORE_VERTICES
                 ),
             );

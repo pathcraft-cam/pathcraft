@@ -1,6 +1,6 @@
 # Oracle (`oracle/`, crate `pathcraft-oracle`) **[ORACLE]**
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** major (doc review against the code)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** major (D47: the exact tab shape of ignore regions; the reference rebuilds the tabs)
 
 This file belongs to the owner. Nothing in it changes without the owner's approval (AGENTS.md
 rule 1 and "Owner questions"); it is a separate file so that `CODEOWNERS` can protect it. The
@@ -16,7 +16,10 @@ verification reference, `pathcraft-reference` (`crates/reference/`, L4½, D36): 
 `verify_part` is judged against the part it derives from the job (architecture §3), so a bug there
 can make a wrong program pass. It reads the job, not the strategies, with its own reading of the
 selection rules (even-odd nesting, circles), and a test checks that both readings agree on every
-corpus drawing; `cargo xtask layers` keeps it, like the oracle, off the generator crates.
+corpus drawing; `cargo xtask layers` keeps it, like the oracle, off the generator crates. It also
+rebuilds each profile tab, which the oracle excuses as intended leftover (§2 step 4); for that
+alone it may call `geom`'s offsetting (D47), so a shared offsetting bug could at worst excuse
+leftover inside a tab-sized band, never a `block` finding.
 
 **Enforcement.** `.github/CODEOWNERS` names the owner for `oracle/`, this file,
 `crates/gcode/` and `crates/reference/`, and branch protection on `main` requires the owner's review for them. While the
@@ -227,18 +230,21 @@ pub trait HeightField: StockModel {
      cell's final height, step 3).
    * **Unexpected leftover**: `stock_h[q] > max(part_h[q] + allowance_z, ach[q]) + scallop_max + tol.leftover`
      and `q` not excused by a declared ignore region.
-   * **Ignore regions** (`IgnoreRegion { outline, top }`): leftover the job declares intended,
-     such as a profile's holding tab. A region excuses `q` if `q` lies inside its outline (a
-     polygon in the XY plane, even-odd) and `stock_h[q] ≤ top + scallop_max + tol.leftover`
-     (`top: None`: any height). An excused cell counts as covered, and its leftover is still
+   * **Ignore regions** (`IgnoreRegion { shape, top }`): leftover the job declares intended,
+     such as a profile's holding tab. The shape is a `Polygon` in the XY plane (even-odd) or a
+     `Tab { span, radius }`: the points within `radius` of the tool-centre path `span` that lie
+     farther than `radius` from both its ends (the slot over the tab, minus the discs the tool
+     cuts at the ends of the stretches beside it). A region excuses `q` if `q` lies inside its
+     shape and `stock_h[q] ≤ top + scallop_max + tol.leftover` (`top: None`: any height). An excused cell counts as covered, and its leftover is still
      *reported* (`ignored_leftover`, a metric with its area), so a strategy cannot quietly excuse
      itself. Above `top` the cell is judged as everywhere else, its excess measured from `top`.
      The oracle adds no margin: a region is exactly what is declared, so a tab region is the tab
-     itself (the slot over the tab's span, minus what the tool cuts at the ends of the stretches
-     beside it, up to the tab's top). Why: tabs are material the job asks to leave, not a
-     tolerance; a margin around them would hide a stretch cut short beside a tab
-     (`oracle/tests/ignore_regions.rs`). Where a job's tab regions come from is not decided yet;
-     the engine declares none.
+     itself, up to the tab's top. Why: tabs are material the job asks to leave, not a tolerance;
+     a margin around them would hide a stretch cut short beside a tab
+     (`oracle/tests/ignore_regions.rs`). The tabs come from the verification reference
+     (`reference::tabs`, D47), which rebuilds each profile's tool-centre loops from the job and
+     the placement rule of architecture §3, and the engine passes them as `Tab` regions with
+     the tab's top.
 5. **Report** (JSON, deterministic): pass/fail, counts and the worst instances of every check,
    coverage `%` (cells within tolerance of target or excused by an ignore region), removed volume, max gouge, max leftover,
    simulator resolution and sampling error bounds, runtime (informational, excluded from golden
