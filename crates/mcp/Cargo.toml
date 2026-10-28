@@ -11,4 +11,5 @@ layer = 6
 
 [dependencies]
 pathcraft-engine = { path = "../engine" }
+pathcraft-job = { path = "../job" }
 serde_json.workspace = true
