@@ -264,6 +264,36 @@ pub(crate) fn generate(
     })
 }
 
+/// The length of a move from `from`: straight, or along its arc or helix (a start and end that
+/// coincide in the arc plane are a full turn, as the post writes them).
+fn move_length(from: Vec3, m: &pathcraft_ir::Move) -> f64 {
+    match m.shape {
+        pathcraft_ir::Shape::Line => (m.to.p - from).length(),
+        pathcraft_ir::Shape::Arc {
+            center,
+            normal,
+            ccw,
+            turns,
+        } => {
+            let n = normal.get();
+            let flat = |v: Vec3| v - n * v.dot(n);
+            let (u, e) = (flat(from - center), flat(m.to.p - center));
+            let r = u.length();
+            let tau = 2.0 * pathcraft_geom::m::PI;
+            let a = pathcraft_geom::m::atan2(n.dot(u.cross(e)), u.dot(e));
+            let sweep = if (e - u).length() <= 1e-9 {
+                tau
+            } else {
+                let s = (if ccw { a } else { -a }).rem_euclid(tau);
+                if s <= 0.0 { tau } else { s }
+            } + f64::from(turns) * tau;
+            let along = sweep * r;
+            let h = (m.to.p - from).dot(n);
+            (along * along + h * h).sqrt()
+        }
+    }
+}
+
 fn summarize(op: &str, chains: usize, from: Pose, items: &[Item]) -> OpSummary {
     let mut s = OpSummary {
         op: op.to_owned(),
@@ -276,7 +306,7 @@ fn summarize(op: &str, chains: usize, from: Pose, items: &[Item]) -> OpSummary {
     let mut at = from.p;
     for item in items {
         if let Item::Move(m) = item {
-            let len = (m.to.p - at).length();
+            let len = move_length(at, m);
             match m.kind {
                 MoveKind::Rapid => {
                     s.rapids += 1;
@@ -513,6 +543,9 @@ pub(crate) fn verify_input(
 
     let profile = match machine.controller.dialect.as_str() {
         "grbl-1.1" => pathcraft_gcode::Profile::grbl_1_1(),
+        // RS274NGC with the LinuxCNC additions (gcode.md §4): G61 is exact path, and its arc
+        // tolerance (0.002 mm) is stricter than LinuxCNC's own (gcode.md §5 item 6).
+        "linuxcnc" => pathcraft_gcode::Profile::rs274ngc(),
         other => {
             return Err(CommandError::new(
                 code::UNSUPPORTED,

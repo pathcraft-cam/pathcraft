@@ -322,6 +322,20 @@ const ENTRIES_2D: &[Entry] = &[
             )
         }),
     },
+    Entry {
+        // On the LinuxCNC mill (M1.13): helix and lead arcs as G2/G3, G61 preamble.
+        name: "16-linuxcnc-plate",
+        part: Source::Dxf(|| {
+            dxf(
+                4,
+                &[
+                    rounded_rect(0.0, 0.0, 80.0, 50.0, 6.0),
+                    rounded_rect(20.0, 15.0, 40.0, 20.0, 4.0),
+                ],
+                &[],
+            )
+        }),
+    },
 ];
 
 /// Every corpus entry, 3D then 2D.
@@ -633,13 +647,16 @@ fn facing_is_flat_and_the_faced_volume_is_within_the_bound() {
     }
 }
 
-/// Positions before and after every line of a program (modal X, Y, Z of G0/G1 lines).
+/// Positions before and after every line of a program (modal X, Y, Z of G0/G1/G2/G3 lines).
 fn positions(text: &str, start: Vec3) -> Vec<(Vec3, Vec3)> {
     let mut p = start;
     text.lines()
         .map(|l| {
             let a = p;
-            if l.starts_with("G0 ") || l.starts_with("G1 ") {
+            if ["G0 ", "G1 ", "G2 ", "G3 "]
+                .iter()
+                .any(|g| l.starts_with(g))
+            {
                 for w in l.split(' ') {
                     let v = || w[1..].parse::<f64>().unwrap();
                     match w.chars().next() {
@@ -1165,12 +1182,15 @@ per_entry_2d! {
     c13_slot_inside: 7,
     c14_star_pocket: 8,
     c15_plate_two_tools: 9,
+    c16_linuxcnc_plate: 10,
 }
 
 /// Round trip (gcode.md §7): every corpus program, posted and read back by `pathcraft-gcode`,
 /// moves through the IR's positions, rounded as the post writes them, with each move's kind and
 /// feed. Moves that round to no change are absent (the post writes nothing for them); the only
-/// other moves allowed are the post's own rapids (preamble, retracts between files).
+/// other moves allowed are the post's own rapids (preamble, retracts between files) and the
+/// pieces an IR arc is written as (arcs or chords at its feed, ending within 0.001 mm of its
+/// circle and within its height range).
 #[test]
 fn posted_programs_read_back_as_their_ir() {
     use pathcraft_gcode::EventKind;
@@ -1212,6 +1232,7 @@ fn posted_programs_read_back_as_their_ir() {
         let reader = pathcraft_gcode::Machine::three_axis(input.start);
         // (rapid, end, feed) of every motion event, all files in order.
         let mut events: Vec<(bool, Vec3, f64, String)> = Vec::new();
+        let mut arcs = 0usize;
         for f in &posted {
             let p = pathcraft_gcode::read(
                 f.text.as_bytes(),
@@ -1225,7 +1246,10 @@ fn posted_programs_read_back_as_their_ir() {
                 match ev.kind {
                     EventKind::Rapid { to, .. } => events.push((true, to.xyz, 0.0, at)),
                     EventKind::Linear { to, f, .. } => events.push((false, to.xyz, f, at)),
-                    EventKind::Arc { .. } => panic!("{}: {at}: no arcs are posted yet", e.name),
+                    EventKind::Arc { to, f, .. } => {
+                        arcs += 1;
+                        events.push((false, to.xyz, f, at));
+                    }
                     _ => {}
                 }
             }
@@ -1234,12 +1258,36 @@ fn posted_programs_read_back_as_their_ir() {
         let mut next = events.iter();
         let mut pos: Option<Vec3> = None;
         let mut matched = 0usize;
+        let mut ir_at = g.start.p;
+        let mut ir_arcs = 0usize;
         for item in g.program.blocks.iter().flat_map(|b| &b.items) {
             let Item::Move(mv) = item else { continue };
-            assert!(matches!(mv.shape, Shape::Line), "{}: arc in the IR", e.name);
+            let from = std::mem::replace(&mut ir_at, mv.to.p);
+            // A written piece of an IR arc: a feed at its feed, ending on its circle.
+            let piece = |rapid: bool, to: Vec3, f: f64| -> bool {
+                let (Shape::Arc { center, normal, .. }, MoveKind::Feed { f: fi, .. }) =
+                    (mv.shape, mv.kind)
+                else {
+                    return false;
+                };
+                let n = normal.get();
+                let flat = |v: Vec3| v - n * v.dot(n);
+                let r = flat(from - center).length();
+                let (h0, h1) = (from.dot(n), mv.to.p.dot(n));
+                let h = to.dot(n);
+                !rapid
+                    && (f - written(fi, feed_dec)).abs() <= 1e-6 * f.max(1.0)
+                    && (flat(to - center).length() - r).abs() <= 0.001
+                    && h >= h0.min(h1) - 0.001
+                    && h <= h0.max(h1) + 0.001
+            };
+            if matches!(mv.shape, Shape::Arc { .. }) {
+                ir_arcs += 1;
+            }
             let p = mv.to.p;
             let want = Vec3::new(written(p.x, dec), written(p.y, dec), written(p.z, dec));
-            if pos.is_some_and(|q| close(q, want)) {
+            // A full turn ends where it starts but is written.
+            if matches!(mv.shape, Shape::Line) && pos.is_some_and(|q| close(q, want)) {
                 continue;
             }
             loop {
@@ -1264,7 +1312,7 @@ fn posted_programs_read_back_as_their_ir() {
                     break;
                 }
                 assert!(
-                    rapid,
+                    *rapid || piece(*rapid, *to, *f),
                     "{}: {at}: feed move to {to:?} not in the IR (next IR move: {want:?})",
                     e.name
                 );
@@ -1278,6 +1326,13 @@ fn posted_programs_read_back_as_their_ir() {
             );
         }
         assert!(matched > 0, "{}: no move matched", e.name);
+        // Every IR arc is written as G2/G3 (the corpus dialects have verified arcs).
+        assert_eq!(
+            arcs > 0,
+            ir_arcs > 0,
+            "{}: {ir_arcs} IR arcs, {arcs} G2/G3",
+            e.name
+        );
     }
 }
 

@@ -633,12 +633,39 @@ fn arc_leads_run_on_the_waste_side_tangent_to_the_cut() {
         "{plunge}"
     );
     assert_eq!(*ins.last().unwrap(), Vec3::new(0.0, 0.0, -2.0));
-    // Each arc lies on its circle (chords at most 0.002 mm inside it), on the waste side.
+    // Each lead is one IR arc about its centre on the waste side, counter-clockwise (the waste
+    // is on the left), ending on its circle.
+    assert_eq!((ins.len(), outs.len()), (1, 1));
+    for (class, centre) in [
+        (FeedClass::LeadIn, Vec2::new(-2.0, 0.0)),
+        (FeedClass::LeadOut, Vec2::new(0.0, -2.0)),
+    ] {
+        let shape = l
+            .items
+            .iter()
+            .find_map(|i| match i {
+                Item::Move(Move {
+                    kind: MoveKind::Feed { class: c, .. },
+                    shape,
+                    ..
+                }) if *c == class => Some(*shape),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            shape,
+            Shape::Arc {
+                center: Vec3::new(centre.x, centre.y, -2.0),
+                normal: UnitVec3::Z,
+                ccw: true,
+                turns: 0
+            }
+        );
+    }
     for (pts, centre) in [(&ins, Vec2::new(-2.0, 0.0)), (&outs, Vec2::new(0.0, -2.0))] {
         for q in pts.iter() {
             assert!(q.x <= 1e-9, "{q}");
-            let d = (q.xy() - centre).length();
-            assert!((2.0 - 0.002 - 1e-9..=2.0 + 1e-9).contains(&d), "{q}");
+            assert!(((q.xy() - centre).length() - 2.0).abs() <= 1e-9, "{q}");
         }
     }
     // The lead-out leaves the last move (-x, ending at the start) the same way: centre (0, -2).

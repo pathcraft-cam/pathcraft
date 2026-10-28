@@ -1,8 +1,10 @@
 //! Controller dialects as data (architecture §6). One value per controller; the writer is generic.
 
 mod grbl;
+mod linuxcnc;
 
 pub use grbl::grbl_1_1;
+pub use linuxcnc::linuxcnc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Units {
@@ -43,6 +45,8 @@ pub enum ToolChange {
 pub struct Supports {
     pub g91_1: bool,
     pub g49: bool,
+    /// G61 is documented as exact-path mode, so the preamble sets it (D29, gcode.md §1).
+    pub g61: bool,
     pub m6: bool,
     pub m7: bool,
     pub m8: bool,
@@ -53,8 +57,8 @@ pub struct Dialect {
     pub id: &'static str,
     pub units: Units,
     pub decimals: Decimals,
-    /// Whether the controller's arc semantics are verified (architecture §6). Arc output itself
-    /// lands in M1; until then an arc in the IR is an error.
+    /// Whether the controller's arc semantics are verified (architecture §6): IR arcs are then
+    /// written as G2/G3 in the G17 plane with incremental I/J, otherwise as chords.
     pub arcs: bool,
     pub comments: Comments,
     pub max_line_len: usize,
@@ -64,7 +68,7 @@ pub struct Dialect {
 
 /// Every dialect of this build.
 pub fn all() -> Vec<Dialect> {
-    vec![grbl_1_1()]
+    vec![grbl_1_1(), linuxcnc()]
 }
 
 pub fn by_id(id: &str) -> Option<Dialect> {

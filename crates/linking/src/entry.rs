@@ -4,14 +4,18 @@
 //! along the chain's own path (back and forth when the path is shorter than the ramp), so it
 //! stays where the chain is allowed to cut, then retraces at depth to the chain's start. A helix
 //! descends on a circle through the start, tangent to the chain's first move, then runs one flat
-//! circle at depth so the floor inside it is cut level.
+//! circle at depth so the floor inside it is cut level; its turns are IR arcs, which the post
+//! writes as G2/G3 (or as chords on the circle where a controller has no verified arcs).
 
+use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::Vec3;
 use pathcraft_geom::m;
+use pathcraft_ir::Shape;
 
-/// Circles of the helix are chords within this distance (mm), inside the circle.
-const TOL: f64 = 0.002;
+/// Points with the shape of the move that ends at each.
+pub type Path = Vec<(Vec3, Shape)>;
+
 /// Caps on input-sized work (AGENTS.md rule 3).
 const MAX_POINTS: usize = 1_000_000;
 
@@ -112,8 +116,10 @@ pub fn ramp(pts: &[Vec3], top: f64, angle: f64) -> Result<(Vec<Vec3>, Vec<Vec3>)
 }
 
 /// The helix of radius `r` from height `top` down to `pts[0]`, ending there tangent to the
-/// chain's first move, and the flat circle at depth after it.
-pub fn helix(pts: &[Vec3], top: f64, r: f64, angle: f64) -> Result<(Vec<Vec3>, Vec<Vec3>), String> {
+/// chain's first move, and the flat circle at depth after it: one IR arc per full turn (start
+/// and end coincide in the plane), counter-clockwise about +Z, each ending on the start point.
+/// The post writes them as G2/G3 pieces (architecture §6).
+pub fn helix(pts: &[Vec3], top: f64, r: f64, angle: f64) -> Result<(Path, Path), String> {
     let (Some(&first), Some(&second)) = (pts.first(), pts.get(1)) else {
         return Err("a helix needs a chain with a first move".to_owned());
     };
@@ -125,45 +131,37 @@ pub fn helix(pts: &[Vec3], top: f64, r: f64, angle: f64) -> Result<(Vec<Vec3>, V
     }
     // Counter-clockwise around a centre on the left of the first move: tangent to it at the end.
     let centre = xy(first) + dir.perp() * (r / len);
-    let r0 = xy(first) - centre;
-    let a0 = m::atan2(r0.y, r0.x);
     let (s, c) = m::sin_cos_deg(angle);
     if s.is_nan() || s <= 0.0 {
         return Err("the helix angle must be above 0".to_owned());
     }
     let pitch = 2.0 * m::PI * r * s / c; // depth per turn
     let turns = ((top - depth) / pitch).ceil().max(1.0);
-    let step = if TOL >= r {
-        m::PI / 2.0
-    } else {
-        2.0 * m::acos(1.0 - TOL / r)
-    };
-    let per_turn = (2.0 * m::PI / step).ceil().max(4.0);
-    let count = turns * per_turn;
-    if count.is_nan() || count > MAX_POINTS as f64 {
-        return Err("the helix has too many moves".to_owned());
+    if turns.is_nan() || turns > MAX_POINTS as f64 {
+        return Err("the helix has too many turns".to_owned());
     }
-    let (turns, per_turn) = (turns as usize, per_turn as usize);
-    let at = |k: usize, z: f64| {
-        let a = a0 + 2.0 * m::PI * (k as f64 / per_turn as f64);
-        let p = centre + Vec2::new(m::cos(a), m::sin(a)) * r;
-        Vec3::new(p.x, p.y, z)
+    let turns = turns as usize;
+    let turn = |z: f64| {
+        (
+            Vec3::new(first.x, first.y, z),
+            Shape::Arc {
+                center: Vec3::new(centre.x, centre.y, z),
+                normal: UnitVec3::Z,
+                ccw: true,
+                turns: 0,
+            },
+        )
     };
-    let total = turns * per_turn;
-    let mut down = Vec::with_capacity(total);
-    for k in 1..=total {
-        let z = top - (top - depth) * (k as f64 / total as f64);
-        // The end of every turn lands exactly on the start point.
-        down.push(if k % per_turn == 0 {
-            Vec3::new(first.x, first.y, z)
-        } else {
-            at(k, z)
-        });
-    }
-    let flat = (1..=per_turn)
-        .map(|k| if k == per_turn { first } else { at(k, depth) })
+    let down = (1..=turns)
+        .map(|k| {
+            if k == turns {
+                turn(depth)
+            } else {
+                turn(top - (top - depth) * (k as f64 / turns as f64))
+            }
+        })
         .collect();
-    Ok((down, flat))
+    Ok((down, vec![turn(depth)]))
 }
 
 #[cfg(test)]
@@ -214,20 +212,32 @@ mod tests {
     fn a_helix_ends_tangent_at_the_start_and_stays_within_its_circle() {
         let pts = [Vec3::new(10.0, 0.0, -2.0), Vec3::new(20.0, 0.0, -2.0)];
         let (down, flat) = helix(&pts, 1.0, 1.5, 5.0).unwrap();
-        assert_eq!(*down.last().unwrap(), pts[0]);
-        assert_eq!(*flat.last().unwrap(), pts[0]);
-        assert!(flat.iter().all(|q| q.z == -2.0));
-        // The centre is 1.5 mm left of the first move: every point within 2 r of the start.
-        for q in down.iter().chain(&flat) {
-            assert!(Vec2::new(q.x - 10.0, q.y).length() <= 3.0 + 1e-9);
-            assert!((Vec2::new(q.x - 10.0, q.y - 1.5).length() - 1.5).abs() <= 1e-9);
+        assert_eq!(down.last().unwrap().0, pts[0]);
+        assert_eq!(flat.len(), 1);
+        assert_eq!(flat[0].0, pts[0]);
+        // Every move is a full counter-clockwise turn about the centre 1.5 mm left of the first
+        // move, ending on the start point: tangent to the first move there.
+        for (q, s) in down.iter().chain(&flat) {
+            assert_eq!((q.x, q.y), (10.0, 0.0));
+            assert_eq!(
+                *s,
+                Shape::Arc {
+                    center: Vec3::new(10.0, 1.5, q.z),
+                    normal: UnitVec3::Z,
+                    ccw: true,
+                    turns: 0
+                }
+            );
         }
-        // Depth per turn: 2π r tan 5°.
+        // Depth per turn at most 2π r tan 5°, evenly down to the depth.
         let pitch = 2.0 * m::PI * 1.5 * m::sin_cos_deg(5.0).0 / m::sin_cos_deg(5.0).1;
         let turns = (3.0 / pitch).ceil() as usize;
-        assert_eq!(
-            down.iter().filter(|q| q.x == 10.0 && q.y == 0.0).count(),
-            turns
-        );
+        assert_eq!(down.len(), turns);
+        let mut z = 1.0;
+        for (q, _) in &down {
+            assert!(z - q.z <= pitch + 1e-12 && q.z < z);
+            z = q.z;
+        }
+        assert_eq!(z, -2.0);
     }
 }

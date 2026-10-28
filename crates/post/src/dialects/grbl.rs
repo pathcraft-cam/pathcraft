@@ -33,6 +33,8 @@ pub fn grbl_1_1() -> Dialect {
         supports: Supports {
             g91_1: true,
             g49: true,
+            // GRBL rejects G64 and G61 has no documented exact-path meaning there (D29).
+            g61: false,
             m6: false,
             m7: true,
             m8: true,

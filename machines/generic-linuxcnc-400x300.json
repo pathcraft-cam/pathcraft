@@ -1,0 +1,18 @@
+{
+  "$schema": "../schemas/pathcraft.machine-1.json",
+  "schema": "pathcraft.machine/1",
+  "id": "generic-linuxcnc-400x300",
+  "name": "Generic LinuxCNC mill 400x300",
+  "notes": "A generic 3-axis mill run by LinuxCNC, for tests and examples; not a product. Limits are typical values, check your machine.",
+  "axes": [
+    { "kind": "linear", "name": "X", "dir": [1, 0, 0], "min": 0, "max": 400, "max_feed": 6000, "max_accel": 800 },
+    { "kind": "linear", "name": "Y", "dir": [0, 1, 0], "min": 0, "max": 300, "max_feed": 6000, "max_accel": 800 },
+    { "kind": "linear", "name": "Z", "dir": [0, 0, 1], "min": -120, "max": 0, "max_feed": 2000, "max_accel": 400 }
+  ],
+  "kinematics": { "part_side": [], "tool_side": ["X", "Y", "Z"] },
+  "feeds": { "max_cut": 5000, "max_plunge": 1000, "rapid_estimate": 6000 },
+  "spindle": { "control": "pwm", "min_rpm": 1000, "max_rpm": 24000, "directions": ["cw", "ccw"], "spinup_s": 3.0 },
+  "tool_change": { "type": "manual", "procedure": "split_files" },
+  "controller": { "dialect": "linuxcnc", "overrides": {} },
+  "wcs_hint": { "G54": [200, 150, -60] }
+}
