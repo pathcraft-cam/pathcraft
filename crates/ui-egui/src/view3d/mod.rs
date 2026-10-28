@@ -20,6 +20,7 @@ use egui::Ui;
 use pathcraft_engine::CommandError;
 use pathcraft_engine::code;
 use pathcraft_engine::preview::MoveClass;
+use scene::Bounds;
 use scene::ClassTotal;
 use scene::Frame;
 use scene::Scene;
@@ -57,6 +58,9 @@ pub struct Loaded {
     pub solids: usize,
     pub drawings: usize,
     pub has_stock: bool,
+    /// The parts' and the stock's bounds in `frame`, for the status bar (M2.5).
+    pub part_bounds: Option<Bounds>,
+    pub stock: Option<Bounds>,
     pub segments: usize,
     pub totals: Vec<ClassTotal>,
     pub buffers: Arc<SceneBuffers>,
@@ -86,6 +90,9 @@ pub struct View3d {
     aspect: f64,
     /// The app installed the GPU renderer.
     gpu: bool,
+    /// A point the view was moved to (a located finding, M2.5), marked on the canvas until the
+    /// scene reloads.
+    marker: Option<[f64; 3]>,
     #[cfg(feature = "wgpu")]
     status: Arc<std::sync::Mutex<gpu::GpuStatus>>,
 }
@@ -108,6 +115,7 @@ impl View3d {
             generation: 0,
             aspect: 1.5,
             gpu: false,
+            marker: None,
             #[cfg(feature = "wgpu")]
             status: Arc::default(),
         }
@@ -150,6 +158,7 @@ impl View3d {
     /// a result that does not decode, is shown in the view.
     pub fn load(&mut self, result: Result<Value, CommandError>) {
         self.notes.clear();
+        self.marker = None;
         let v = match result {
             Ok(v) => v,
             Err(e) if e.code == code::NO_OPEN_JOB => {
@@ -202,6 +211,8 @@ impl View3d {
             solids: scene.solids.len(),
             drawings: scene.drawings.len(),
             has_stock: scene.stock.is_some(),
+            part_bounds: scene.part_bounds(),
+            stock: scene.stock,
             segments: scene.toolpath.as_ref().map_or(0, |t| t.segments()),
             totals: scene
                 .toolpath
@@ -218,6 +229,29 @@ impl View3d {
         if let ViewState::Ready(l) = &self.state {
             self.camera.fit(&l.buffers.bounds, self.aspect);
         }
+    }
+
+    /// Centres the view on `p` (workpiece frame, mm) and marks it, zooming in to at most a
+    /// quarter of the scene's size; the orientation stays. Returns false, and changes nothing,
+    /// when no scene is loaded or `p` is not finite.
+    pub fn look_at(&mut self, p: [f64; 3]) -> bool {
+        let ViewState::Ready(l) = &self.state else {
+            return false;
+        };
+        if !p.iter().all(|c| c.is_finite()) {
+            return false;
+        }
+        let near = (l.buffers.bounds.radius() / 4.0).max(5.0);
+        self.camera.target = p;
+        self.camera.half_height = self.camera.half_height.min(near);
+        self.camera.cover(&l.buffers.bounds.union(Bounds::point(p)));
+        self.marker = Some(p);
+        true
+    }
+
+    /// The point marked by [`View3d::look_at`].
+    pub fn marker(&self) -> Option<[f64; 3]> {
+        self.marker
     }
 
     /// The bit mask of drawn line classes.
@@ -318,6 +352,7 @@ impl View3d {
         }
         self.handle_input(ui, &response, rect);
         if !self.gpu {
+            self.paint_marker(ui, rect);
             return;
         }
         #[cfg(feature = "wgpu")]
@@ -361,8 +396,28 @@ impl View3d {
                 );
             }
         }
+        // Over the scene, so after its paint callback.
+        self.paint_marker(ui, rect);
         #[cfg(not(feature = "wgpu"))]
         let _ = l;
+    }
+
+    /// A ring around the marked point, where it lands in `rect`.
+    fn paint_marker(&self, ui: &Ui, rect: egui::Rect) {
+        let Some(p) = self.marker else { return };
+        let [x, y, _] = self.camera.project(p, self.aspect);
+        if !(x.is_finite() && y.is_finite()) {
+            return;
+        }
+        let at = rect.center()
+            + egui::vec2(
+                (x as f32) * rect.width() / 2.0,
+                -(y as f32) * rect.height() / 2.0,
+            );
+        let stroke = egui::Stroke::new(2.0, ui.visuals().warn_fg_color);
+        ui.painter()
+            .with_clip_rect(rect)
+            .circle_stroke(at, 9.0, stroke);
     }
 
     fn handle_input(&mut self, ui: &Ui, response: &egui::Response, rect: egui::Rect) {

@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (D47: tab ignore regions built; D48: holes larger than the drilling tool, §3)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (§9.1: the bottom panel, the status bar and export built, M2.5; D47: tab ignore regions built; D48, §3)
 
 Status: the design, as built on `main` and as planned; each part says what is built
 (**Built:**) or which milestone adds it. Text marked
@@ -1084,8 +1084,8 @@ commands they run (the tooltip of each button names its command):
   and reports its sha256, then one `job.edit` adds the part, its id from the file name);
   moving, rotating, scaling and mirroring a part is its transform in the inspector.
   **Toolpaths**: Add facing, profile, pocket or drill, Move up and Move down (`op.move`), Remove
-  operation (`op.remove`), Calculate setup. Simulation and Export carry their packages'
-  placeholders (M2.5, M2.6). The strip: the setup selector (the left panel and new operations
+  operation (`op.remove`), Calculate setup. **Export**: Export G-code (M2.5, below).
+  Simulation carries its package's placeholder (M2.6). The strip: the setup selector (the left panel and new operations
   follow it), **Calculate all**, and the job status (operations out of date of all enabled
   ones, the last result, unsaved).
 * *Left panel.* **Setup**: the job's machine (a choice from the library, one `job.edit` of
@@ -1114,7 +1114,7 @@ locations, and the typed values stay to be corrected. Lengths are mm; inch displ
 and verify in one command, never one without the others. A setup is the unit, because the oracle
 verifies a setup's program as one sequence on one stock, so Calculate on an operation calculates
 its setup. The shell keeps the job as each setup was calculated and the outcome (the program and
-report for M2.5's tabs). An operation is **out of date** when anything its result depends on
+the findings for the bottom panel, M2.5). An operation is **out of date** when anything its result depends on
 differs from that calculated job: the machine, the parts, its setup without the operations, its
 tool, itself, or an operation before it in run order (they leave the stock it starts from).
 Comparing jobs rather than collecting each edit's `changed` pointers makes an undo back to the
@@ -1178,6 +1178,53 @@ decoding 0.15–0.19 s, buffers with levels of detail 0.11–0.14 s, upload 0.05
 at fit-to-part 30–32 ms (1280 × 800) and 51–58 ms (1920 × 1080), full detail 110–190 ms; the
 whole egui frame with the view 43 ms. The frame rate on the CI reference GPU is not measured
 yet (roadmap, "Open").
+
+**Built: the bottom panel, the status bar and export (M2.5).** The four rules below are kept
+from what the engine returned for the selected setup's last Calculate; the UI judges nothing:
+
+* *Verify tab* (`bottom_panel`, `findings`): the start-up notices, then the findings of the
+  last calculation grouped as blocking, warnings and info (collapsed), each with its code,
+  message and place, and a heading with the verdict, the coverage and the counts. They come
+  from the oracle's report (each finding with its file, line and point in the setup's WCS) and
+  from the pipeline's diagnostics (generation warnings such as `unreachable`, which point into
+  the job); a diagnostic that repeats a report finding is listed once, from the report, and
+  one that does not decode is listed with its raw text. Codes with more findings than the
+  report lists (it keeps the worst 20 of each) say how many there are. `job.run` hands out
+  neither the text nor the report of a program the oracle failed (`verified.rs`), so after
+  `verification_failed` Calculate runs `sim.render_png` (`size: 1`) on the same setup, which
+  reports on failing programs too, for the findings' points; it is in the Commands tab like
+  every command. *Locate* selects the finding's operation (Geometry & operations tab), centres
+  the 3D view on its point and marks it with a ring (`View3d::look_at`; the view keeps its
+  orientation and zooms in to at most a quarter of the scene), and makes its line the G-code
+  tab's current line, opening that tab when the line is all it has. *Acknowledge* marks a
+  warning; it stays listed, dimmed. The findings stay while the job is, for that setup, the job
+  that was calculated (machine, parts, the setup with its operations, their tools); after any
+  other change the tab says that the job changed and how many findings that calculation had,
+  and an undo back to the calculated job shows them again with their acknowledgements.
+* *G-code tab*: the posted program of the last calculation of the selected setup, one tab per
+  tool file (`T1 (n lines)`), read-only, line numbers, drawn row by row so long programs stay
+  fast; it says when the job changed since. A failed calculation has no program to show. The
+  current line is highlighted and scrolled to; `Shell::set_gcode_line(file, line)` is the hook
+  playback keeps in step (M2.6), and clicking a line makes it current.
+* *Commands tab*: every command the shell ran as its CLI call and its MCP `tools/call` params
+  (`{"name": "job_run", "arguments": …}`), each with Copy and Copy MCP, and Copy all (the
+  whole log as CLI calls, one per line); errors beside their command.
+* *Status bar* (`status_bar`): units (mm), the part's and the stock's bounding boxes in the
+  setup's workpiece frame (from `view.scene`; size and extent), the machine (id and name, from
+  the library or the inline machine), its controller dialect and axes, and the export state
+  with the reason when it is locked. The control channel's `ui.state` has the same items
+  (`status_bar`).
+* *Export* (ribbon, Export tab): an output path and **Export G-code**, which runs `job.run`
+  with `session: true`, the setup and `output`, the engine's only G-code write path: it
+  generates, posts and verifies again and writes only files the oracle passed (one per tool,
+  `out.T1.nc`, … for split jobs). The UI writes no G-code itself. The action is locked, with the
+  reason beside it and in the status bar, while the setup is not calculated, has no enabled
+  operation, has an operation out of date or a job that differs from the calculated one, or its
+  last calculation failed or has a `block` finding. Because the job is then the calculated one
+  and the pipeline is deterministic (§10), the files written are the program the G-code tab
+  shows; the export compares their sha256 with it and reports a difference as an error.
+  Verifying a foreign file is `gcode.verify` from the CLI or MCP; the Export tab names it
+  (roadmap, "Open").
 
 Four rules make verification visible:
 

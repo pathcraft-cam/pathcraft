@@ -325,6 +325,7 @@ pub fn ui_state(shell: &mut Shell) -> Value {
         "setups": shell.setups,
         "selected_setup": shell.setup,
         "notices": shell.notices,
+        "status_bar": shell.status_items(),
         "command_count": shell.command_count,
         "log": log,
         "open_job": open_job,
