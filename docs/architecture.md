@@ -199,6 +199,11 @@ Job
      ├─ wcs: { register: G54..G59, origin: StockCorner{..}|StockTopCenter|PartPoint{..}|Explicit(Vec3),
      │         orientation: Rot3 }            # defines the workpiece frame (all rotary joints at 0)
      ├─ workholding: Table | Rotary { joint: JointId, pivot: Option<Vec3> }
+     ├─ rotary_mounted: bool                  # D44: only for a machine with a removable rotary;
+     │                                        # default true. Table + mounted: the joint stays at 0,
+     │                                        # no rotary word is written, its body is a KeepOut.
+     │                                        # Not mounted: a rotary word is an error. Rotary
+     │                                        # workholding requires it mounted
      │                                        # Rotary: the part turns with that joint; pivot = measured
      │                                        # axis position, overriding the machine's nominal one
      ├─ fixtures: [KeepOut { shape, name, frame: Workpiece | Machine }]
@@ -559,7 +564,9 @@ The same router with a 4th axis along X adds one axis and names it on the part s
 * `axes[*].kind`: `linear` | `rotary`. A rotary axis has `dir` (positive rotation by the
   right-hand rule), `pivot` (a point on the axis, in machine coordinates; nominal, a setup can
   override it with a measured value), `range` (`{ "min", "max" }` in degrees, or `"continuous"`),
-  and feeds in deg/min. Linear axes carry `min` and `max` in mm. Axis letters are X, Y, Z for
+  and feeds in deg/min. A rotary axis may be `"removable": true` (a 4th-axis unit taken off
+  the table for 3-axis work) and carry its `body` (a keep-out shape in machine coordinates, the
+  unit's housing and tailstock) (D44). Linear axes carry `min` and `max` in mm. Axis letters are X, Y, Z for
   linear and A, B, C for rotary axes; every axis appears once in the chain, linear ones on the
   tool side. `controller.overrides` defines no keys yet, so any key is an error.
 * v1 reads and validates every machine definition, rotary axes included, so a 4-axis machine

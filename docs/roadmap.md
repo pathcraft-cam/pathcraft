@@ -235,7 +235,9 @@ Exit criteria:
 
 Blocked by: —
 
-Scope: rotary workholding (chuck, tailstock as workpiece-frame fixtures),
+Scope: rotary workholding (chuck, tailstock as workpiece-frame fixtures), removable rotary
+units (D44: `removable` and `body` on the machine's rotary axis, `rotary_mounted` on the setup,
+the mounted unit a keep-out in 3-axis setups),
 cylindrical clearance, the `Indexed` tool-axis policy (the existing 2.5D and 3D strategies run in
 the rotated workpiece frame), `kin::ik` for one part-side rotary joint, rotary post output for
 the v1 dialects that drive a 4th axis, tri-dexel stock model and holder/shank collision in the
