@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.5 done; D47 tab ignore regions built, part 15 coverage; D48 applied)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.8 done: the scripted UI tests)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 

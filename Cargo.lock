@@ -1753,6 +1753,7 @@ dependencies = [
  "pathcraft-job",
  "pathcraft-mcp",
  "pathcraft-mesh",
+ "pathcraft-ui-egui",
  "serde_json",
 ]
 

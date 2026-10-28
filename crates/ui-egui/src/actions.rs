@@ -1,0 +1,162 @@
+//! Every action of the shell that reaches the engine, and the registry commands it runs
+//! (architecture §9.1: every action is a registry command; no command is UI-only).
+//!
+//! The ribbon names a button's commands in its tooltip from this table, and the test
+//! `every_ui_action_maps_to_a_registry_id` clicks every entry and checks that it runs exactly
+//! these commands, through the shell's [`crate::Dispatch`] and nothing else.
+
+/// One thing a user does that runs registry commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Action {
+    /// The accessibility label of the widget the user clicks or chooses in (a button, or a
+    /// combo box for a choice).
+    pub label: &'static str,
+    /// The commands it runs, in order. Besides them, the shell reads back what changed
+    /// ([`READS`]).
+    pub commands: &'static [&'static str],
+    /// Run only after the first command failed with `verification_failed`: `job.run` hands out
+    /// no report of a failing program, `sim.render_png` reports on it (§9.1, M2.5).
+    pub on_failure: Option<&'static str>,
+}
+
+const fn act(label: &'static str, commands: &'static [&'static str]) -> Action {
+    Action {
+        label,
+        commands,
+        on_failure: None,
+    }
+}
+
+const fn calculate(label: &'static str) -> Action {
+    Action {
+        label,
+        commands: &["job.run"],
+        on_failure: Some("sim.render_png"),
+    }
+}
+
+/// Every action that runs a command.
+pub const ACTIONS: &[Action] = &[
+    // Ribbon, Job tab.
+    act("New job", &["job.new"]),
+    act("Open", &["job.open"]),
+    act("Save", &["job.save"]),
+    act("Save as", &["job.save"]),
+    act("Undo", &["job.undo"]),
+    act("Redo", &["job.redo"]),
+    act("Remove setup", &["job.edit"]),
+    // Ribbon, Geometry tab: the file is read and hashed, then added to the job.
+    act("Import part", &["part.import", "job.edit"]),
+    // Ribbon, Toolpaths tab.
+    act("Move up", &["op.move"]),
+    act("Move down", &["op.move"]),
+    act("Remove operation", &["op.remove"]),
+    calculate("Calculate setup"),
+    // The strip beside the ribbon tabs.
+    calculate("Calculate all"),
+    // Ribbon, Export tab.
+    act("Export G-code", &["job.run"]),
+    // Left panel, Setup tab.
+    act("Machine", &["job.edit"]),
+    act("Add the setup", &["job.edit"]),
+    act("Apply setup", &["job.edit"]),
+    // Inspector.
+    act("Add the operation", &["op.add"]),
+    act("Apply operation", &["op.update"]),
+    act("Apply part", &["job.edit"]),
+    act("Remove part", &["job.edit"]),
+    // Tool library window.
+    act("Add the tool", &["job.edit"]),
+    act("Apply tool", &["job.edit"]),
+    act("Remove tool", &["job.edit"]),
+    // 3D view.
+    act("Reload view", &["view.scene"]),
+];
+
+/// Buttons that open an editor and run nothing themselves, with the action that applies it.
+pub const OPENERS: &[(&str, &str)] = &[
+    ("Add setup", "Add the setup"),
+    ("Add facing", "Add the operation"),
+    ("Add profile", "Add the operation"),
+    ("Add pocket", "Add the operation"),
+    ("Add drill", "Add the operation"),
+    ("Edit tools", "Add the tool"),
+    ("New tool", "Add the tool"),
+];
+
+/// Buttons that run no command: they cancel an editor, move the 3D view, locate or acknowledge
+/// a finding, copy text, or are egui's window controls. Tabs ([`crate::RibbonTab`],
+/// [`crate::LeftTab`], [`crate::BottomTab`]) and the rows of lists (tools, parts, operations,
+/// G-code lines and files, which select) run none either.
+pub const LOCAL: &[&str] = &[
+    "Cancel new operation",
+    "Cancel new setup",
+    "Fit",
+    "Top",
+    "Front",
+    "Right",
+    "Iso",
+    "Locate",
+    "Acknowledge",
+    "Copy",
+    "Copy MCP",
+    "Copy all",
+    "Dismiss",
+    "Close window",
+    "Hide",
+    "Show",
+];
+
+/// What the shell reads back after an action changed what it shows: the job (`job.get`) and
+/// the 3D view (`view.scene`). They change nothing.
+pub const READS: [&str; 2] = ["job.get", "view.scene"];
+
+/// What the shell runs on its first frame: the commands on offer and the machine library.
+pub const START: [&str; 2] = ["command.list", "machine.list"];
+
+/// The action labelled `label`.
+pub fn action(label: &str) -> Option<&'static Action> {
+    ACTIONS.iter().find(|a| a.label == label)
+}
+
+/// The tooltip of a button: the commands it runs, or those of the editor it opens.
+pub fn tooltip(label: &str) -> Option<String> {
+    let a = action(label).or_else(|| {
+        OPENERS
+            .iter()
+            .find(|(opener, _)| *opener == label)
+            .and_then(|(_, apply)| action(apply))
+    })?;
+    let mut s = format!("Runs {}", a.commands.join(", then "));
+    if let Some(f) = a.on_failure {
+        s.push_str(&format!(
+            " ({f} when verification fails, for the findings' points)"
+        ));
+    }
+    Some(s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn labels_are_unique_and_openers_open_actions() {
+        let mut labels: Vec<&str> = ACTIONS.iter().map(|a| a.label).collect();
+        labels.extend(OPENERS.iter().map(|(o, _)| *o));
+        labels.extend(LOCAL);
+        let n = labels.len();
+        labels.sort_unstable();
+        labels.dedup();
+        assert_eq!(labels.len(), n, "a label is listed twice");
+        for (opener, apply) in OPENERS {
+            assert!(action(apply).is_some(), "{opener} opens {apply}");
+        }
+        assert_eq!(tooltip("Add pocket").as_deref(), Some("Runs op.add"));
+        assert_eq!(
+            tooltip("Import part").as_deref(),
+            Some("Runs part.import, then job.edit")
+        );
+        assert_eq!(tooltip("Dismiss"), None);
+    }
+}

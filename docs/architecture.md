@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (§9.1: the bottom panel, the status bar and export built, M2.5; D47: tab ignore regions built; D48, §3)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (§9.1: the scripted UI tests and the table of UI actions, M2.8)
 
 Status: the design, as built on `main` and as planned; each part says what is built
 (**Built:**) or which milestone adds it. Text marked
@@ -1075,7 +1075,7 @@ now (roadmap, "Open").
 
 **Built: the layout and editors (M2.3).** The shell keeps no job model: after every command
 that may change the job it reads it again with `job.get`, and shows only that. Actions and the
-commands they run (the tooltip of each button names its command):
+commands they run (the tooltip of each button names its commands, from the table of actions, M2.8):
 
 * *Ribbon.* **Job**: New job (machine from `machine.list`, name; `job.new`), Open, Save and
   Save as by path (`job.open`, `job.save`; a typed path, no file dialog yet), "Discard unsaved
@@ -1225,6 +1225,29 @@ from what the engine returned for the selected setup's last Calculate; the UI ju
   shows; the export compares their sha256 with it and reports a difference as an error.
   Verifying a foreign file is `gcode.verify` from the CLI or MCP; the Export tab names it
   (roadmap, "Open").
+
+**Built: the scripted UI tests (M2.8).** `pathcraft_ui_egui::actions` lists every action that
+runs commands: the label of its button (or of the machine choice) and the registry ids it
+runs, `sim.render_png` after a failed verification marked as such; besides them the buttons
+that only open an editor, and those that run nothing (tabs, list rows, the view's and the
+bottom panel's own buttons, egui's window controls). The ribbon's tooltips come from that
+table. The harness's `Script` drives the shell by label (click, type, choose) and records the
+commands each step ran; `harness::build_pocket_job` builds the M1 pocket job (corpus 07) from a
+new job with it. Two tests close the M2 exit criteria that need a script:
+
+* `the_scripted_ui_builds_the_pocket_job_byte_identical_to_the_cli`
+  (`apps/pathcraft-cli/tests/ui_script.rs`): the shell, on real files, builds the job,
+  calculates and exports it through the Export tab and saves the job; the real
+  `pathcraft-cli run` on the corpus job, and on the job file the UI saved, writes the same
+  bytes, which are also the corpus golden.
+* `every_ui_action_maps_to_a_registry_id` (`crates/ui-egui/src/action_tests.rs`): a script
+  works every action of the table (and a calculation that fails verification) under a
+  recording `Dispatch`. Each action runs exactly the commands the table names, besides the
+  reads `job.get` and `view.scene`; every other step runs only those reads; every id is in
+  `command.list`; every button shown is in one of the lists, so a new one must be classified;
+  every command reached the engine through the `Dispatch` and is in the shell's log as it ran;
+  and replaying the log in a fresh engine returns every result again (jobs, programs, reports,
+  errors) and writes the same files, so nothing the UI does is UI-only.
 
 Four rules make verification visible:
 

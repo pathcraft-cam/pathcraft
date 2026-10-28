@@ -20,6 +20,7 @@
 // The engine's CommandError carries every diagnostic; errors are the cold path.
 #![allow(clippy::result_large_err)]
 
+pub mod actions;
 mod bottom_panel;
 pub mod control;
 mod editors;
@@ -364,6 +365,8 @@ pub fn apply_style(ctx: &egui::Context) {
     ctx.set_theme(egui::ThemePreference::Dark);
 }
 
+#[cfg(test)]
+mod action_tests;
 #[cfg(test)]
 mod bottom_tests;
 #[cfg(test)]
