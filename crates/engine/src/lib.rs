@@ -18,6 +18,7 @@
 
 mod base64;
 pub mod commands;
+pub mod edit;
 mod load;
 pub use load::PartGeom;
 mod pipeline;
@@ -47,6 +48,22 @@ pub mod code {
     pub const INVALID_TOOLPATH: &str = "invalid_toolpath";
     /// Which finished shape the oracle judged a setup against (D30).
     pub const VERIFY_PART: &str = "verify_part";
+    /// A session command needs an open job (`job.new` or `job.open` first).
+    pub const NO_OPEN_JOB: &str = "no_open_job";
+    /// Opening or creating a job would discard unsaved edits (pass `discard: true`).
+    pub const UNSAVED_CHANGES: &str = "unsaved_changes";
+    pub const NOTHING_TO_UNDO: &str = "nothing_to_undo";
+    pub const NOTHING_TO_REDO: &str = "nothing_to_redo";
+    /// An edit left the job as it was; no undo step was recorded.
+    pub const NO_CHANGE: &str = "no_change";
+    /// The oldest undo step was dropped (`edit::MAX_HISTORY`).
+    pub const UNDO_TRIMMED: &str = "undo_trimmed";
+    /// A job saved to another directory keeps part paths relative to the new one.
+    pub const PART_PATHS_RELATIVE: &str = "part_paths_relative";
+    /// Which step `job.undo` took back (info).
+    pub const UNDONE: &str = "undone";
+    /// Which step `job.redo` made again (info).
+    pub const REDONE: &str = "redone";
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -79,6 +96,9 @@ pub enum Location {
     Point { at: [f64; 3] },
     /// A line of a G-code program (1-based).
     GcodeLine { line: u32 },
+    /// A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into
+    /// the job as the edit would have left it.
+    Job { pointer: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -167,9 +187,11 @@ pub trait Host {
     fn write(&mut self, path: &str, bytes: &[u8]) -> Result<(), String>;
 }
 
-/// Open documents. Grows with the commands that need it (undo stack: M2).
+/// Open documents. Grows with the commands that need it.
 #[derive(Debug, Default)]
 pub struct Session {
+    /// The job open for editing, with its undo and redo history (`job.open`, `op.update`, …).
+    pub job: Option<edit::JobDoc>,
     /// Imported parts by path, in mm (file units converted).
     pub parts: BTreeMap<String, PartGeom>,
     /// The last generated toolpath program, by job path or `<inline>`.
@@ -214,10 +236,21 @@ pub enum Expect {
     Error(String),
 }
 
+/// A command call, as an example's preparation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Call {
+    pub command: String,
+    pub params: Value,
+}
+
 /// A documented example; every example runs as a test (§9).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Example {
     pub title: String,
+    /// Calls that run first, in the same session, and must succeed (opening a job to edit, for
+    /// example). Default: none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub before: Vec<Call>,
     pub params: Value,
     pub expect: Expect,
 }
@@ -331,3 +364,6 @@ mod tests;
 
 #[cfg(test)]
 mod corpus_tests;
+
+#[cfg(test)]
+mod edit_tests;

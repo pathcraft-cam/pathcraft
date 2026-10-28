@@ -41,15 +41,15 @@ impl Command for Validate {
                 .into(),
             read_only: true,
             examples: vec![
-                Example { title: "A valid facing job".into(), params: serde_json::json!({ "job": example_job() }), expect: Expect::Ok(None) },
-                Example {
+                Example { before: vec![], title: "A valid facing job".into(), params: serde_json::json!({ "job": example_job() }), expect: Expect::Ok(None) },
+                Example { before: vec![],
                     title: "An indexed tool axis is not machinable in v1".into(),
                     params: serde_json::json!({ "job": example_job_with(|v| {
                         v["setups"][0]["operations"][0]["tool_axis"] = serde_json::json!({ "indexed": { "joints": { "A": 90 } } });
                     }) }),
                     expect: Expect::Error(code::INVALID_JOB.into()),
                 },
-                Example { title: "Neither path nor job".into(), params: serde_json::json!({}), expect: Expect::Error(code::INVALID_PARAMS.into()) },
+                Example { before: vec![], title: "Neither path nor job".into(), params: serde_json::json!({}), expect: Expect::Error(code::INVALID_PARAMS.into()) },
             ],
         }
     }

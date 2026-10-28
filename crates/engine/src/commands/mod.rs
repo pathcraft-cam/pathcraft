@@ -1,5 +1,6 @@
 //! The registry commands, one module per area (AGENTS.md: "Add a command").
 
+pub mod edit;
 pub mod job;
 pub mod meta;
 pub mod part;
@@ -14,6 +15,17 @@ pub fn register(r: &mut Registry) {
     r.add::<meta::List>();
     r.add::<meta::Describe>();
     r.add::<job::Validate>();
+    r.add::<edit::New>();
+    r.add::<edit::Open>();
+    r.add::<edit::Get>();
+    r.add::<edit::Save>();
+    r.add::<edit::Edit>();
+    r.add::<edit::OpAdd>();
+    r.add::<edit::OpUpdate>();
+    r.add::<edit::OpRemove>();
+    r.add::<edit::OpMove>();
+    r.add::<edit::Undo>();
+    r.add::<edit::Redo>();
     r.add::<part::Import>();
     r.add::<toolpath::Generate>();
     r.add::<run::Run>();

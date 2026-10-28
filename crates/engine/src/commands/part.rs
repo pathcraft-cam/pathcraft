@@ -70,12 +70,12 @@ impl Command for Import {
                 .into(),
             read_only: true,
             examples: vec![
-                Example {
+                Example { before: vec![],
                     title: "A missing file".into(),
                     params: serde_json::json!({ "path": "no/such/part.stl" }),
                     expect: Expect::Error(code::IO.into()),
                 },
-                Example {
+                Example { before: vec![],
                     title: "An unknown extension".into(),
                     params: serde_json::json!({ "path": "part.obj" }),
                     expect: Expect::Error(code::UNSUPPORTED.into()),

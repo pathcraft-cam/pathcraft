@@ -20,8 +20,8 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
 
-/// A job given as a file or inline. Exactly one of the two.
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+/// A job given as a file, inline, or as the job open in the session. Exactly one of the three.
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct JobSource {
     /// Path of a `*.pcjob.json` file; part paths are relative to its directory.
@@ -30,21 +30,36 @@ pub struct JobSource {
     /// The job itself; part paths are then as given.
     #[serde(default)]
     pub job: Option<Value>,
+    /// True: the job open in the session (`job.open`, with its unsaved edits); part paths are
+    /// relative to its file. Default: false.
+    #[serde(default)]
+    pub session: bool,
 }
 
 pub(crate) struct Loaded {
     pub job: Job,
     pub path: Option<String>,
+    /// The job open in the session: locations point into it (`Location::Job`).
+    pub session: bool,
 }
 
 impl Loaded {
     /// A key for session storage.
     pub fn label(&self) -> String {
-        self.path.clone().unwrap_or_else(|| "<inline>".to_owned())
+        match (&self.path, self.session) {
+            (Some(p), _) => p.clone(),
+            (None, true) => "<session>".to_owned(),
+            (None, false) => "<inline>".to_owned(),
+        }
     }
 
-    /// A location in the job: in its file, or in the `job` param.
+    /// A location in the job: in the session's job, in its file, or in the `job` param.
     pub fn locate(&self, pointer: &str) -> Location {
+        if self.session {
+            return Location::Job {
+                pointer: pointer.to_owned(),
+            };
+        }
         locate(self.path.as_deref(), pointer)
     }
 }
@@ -80,19 +95,27 @@ pub(crate) fn data_diagnostic(path: Option<&str>, e: &DataError) -> Diagnostic {
 }
 
 pub(crate) fn load_job(ctx: &Ctx, src: &JobSource) -> Result<Loaded, CommandError> {
-    let (text, path) = match (&src.path, &src.job) {
-        (Some(p), None) => {
+    let (text, path) = match (&src.path, &src.job, src.session) {
+        (None, None, true) => {
+            let doc = ctx.session.job.as_ref().ok_or_else(no_open_job)?;
+            return Ok(Loaded {
+                job: doc.job().clone(),
+                path: doc.path.clone(),
+                session: true,
+            });
+        }
+        (Some(p), None, false) => {
             let bytes = ctx.read(p)?;
             let text = String::from_utf8(bytes).map_err(|_| {
                 CommandError::new(code::INVALID_JOB, format!("{p} is not UTF-8 text"))
             })?;
             (text, Some(p.clone()))
         }
-        (None, Some(v)) => (v.to_string(), None),
+        (None, Some(v), false) => (v.to_string(), None),
         _ => {
             return Err(CommandError::new(
                 code::INVALID_PARAMS,
-                "give exactly one of `path` and `job`",
+                "give exactly one of `path`, `job` and `session: true`",
             )
             .at(Location::Param {
                 pointer: String::new(),
@@ -111,12 +134,29 @@ pub(crate) fn load_job(ctx: &Ctx, src: &JobSource) -> Result<Loaded, CommandErro
         e.location = e.diagnostics.first().and_then(|d| d.location.clone());
         e
     })?;
-    Ok(Loaded { job, path })
+    Ok(Loaded {
+        job,
+        path,
+        session: false,
+    })
+}
+
+/// The error of a session command without an open job.
+pub(crate) fn no_open_job() -> CommandError {
+    CommandError::new(
+        code::NO_OPEN_JOB,
+        "no job is open in the session; use job.new or job.open first",
+    )
+}
+
+/// A path from the root (`/…`, `\\…`) or with a drive letter (`C:…`).
+pub(crate) fn is_absolute(path: &str) -> bool {
+    path.starts_with('/') || path.starts_with('\\') || path.get(1..2) == Some(":")
 }
 
 /// `rel` resolved against the directory of `base` (a file path); absolute paths stay.
 pub(crate) fn sibling(base: Option<&str>, rel: &str) -> String {
-    let absolute = rel.starts_with('/') || rel.starts_with('\\') || rel.get(1..2) == Some(":");
+    let absolute = is_absolute(rel);
     match base.and_then(|b| {
         b.rfind(['/', '\\'])
             .map(|i| b.get(..=i).unwrap_or_default())
