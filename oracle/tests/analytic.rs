@@ -72,12 +72,9 @@ fn leftover_is_a_warning_with_its_region() {
 
     // Declared as ignored: reported as a metric with its area, still not hidden.
     let mut inp = inp;
-    inp.expect.ignore_regions = vec![pathcraft_oracle::IgnoreRegion {
-        min_x: -10.0,
-        min_y: 11.0,
-        max_x: 30.0,
-        max_y: 30.0,
-    }];
+    inp.expect.ignore_regions = vec![pathcraft_oracle::IgnoreRegion::rect(
+        -10.0, 11.0, 30.0, 30.0, None,
+    )];
     let r = pathcraft_oracle::verify(&text(&lines), &inp);
     assert_eq!(r.count(pathcraft_oracle::code::UNEXPECTED_LEFTOVER), 0);
     assert_eq!(r.count(pathcraft_oracle::code::IGNORED_LEFTOVER), 1);
