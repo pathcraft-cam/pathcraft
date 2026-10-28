@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (D41: M2 may start; M2 work packages)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-28 · **Change:** minor (D41: M2 may start; D42: UI layout in M2.3/M2.5; D44: removable rotary in M6)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -164,9 +164,9 @@ offscreen snapshot example let agents drive and look at the app, documented in
 |---|---|---|---|
 | M2.1 | App shell: `apps/pathcraft` window (eframe on wgpu) over `crates/ui-egui`, the desktop `Host`, the panic guard, a headless test harness (egui_kittest or equivalent); egui, eframe and wgpu audited and recorded in `ATTRIBUTION.md`. The other M2 packages build on it | 14 | |
 | M2.2 | engine: job editing as commands in the session, undo and redo; the property test (random edit sequences, then undo all, returns the job byte for byte) | 14 | |
-| M2.3 | Job tree (setups → operations), part import, operation editors for facing, profile, pocket and drill, tool library editor, machine picker; every action a registry command, shown as that command (after M2.1; edits through M2.2) | 22 | |
+| M2.3 | The layout of architecture §9.1 (D42): ribbon tabs and the always-visible strip (setup selector, Calculate all, job status); left panel Setup tab (machine and axes, workholding, stock, coordinate origin, clearance) and Geometry & operations tab; operation editors for facing, profile, pocket and drill; tool library editor; manual Calculate with out-of-date marking; every action a registry command, shown as that command (after M2.1; edits through M2.2) | 22 | |
 | M2.4 | 3D view: part, stock and toolpath preview coloured by move class; 1 M segments at ≥ 30 fps on the CI reference GPU (software renderer ≥ 10 fps) (after M2.1) | 20 | |
-| M2.5 | Verify panel and status bar (architecture §9.1): the report with click-to-locate, warnings visible until the job changes (acknowledged, never hidden), export disabled while a `block` finding stands, units, bounding box, machine and dialect always shown (after M2.1) | 14 | |
+| M2.5 | Bottom panel and status bar (architecture §9.1): Verify tab (the report with click-to-locate, warnings visible until the job changes, acknowledged, never hidden), G-code tab (in step with playback), Commands tab (every action as its command, copyable); export disabled while a `block` finding stands or an operation is out of date; units, bounding box, machine, dialect and axes always shown (after M2.1) | 14 | |
 | M2.6 | Simulation playback from the oracle's stock model, not from the preview (after M2.4) | 14 | |
 | M2.7 | Control channel `--control <port>` (run a command, read UI state, `ui.screenshot`), an offscreen snapshot example, `docs/control-protocol.md` (after M2.1) | 14 | |
 | M2.8 | The scripted UI test that builds the M1 pocket job from scratch, byte-identical to the CLI result, and the test that every UI action maps to a registry id (after M2.3, M2.5) | 8 | |
@@ -235,7 +235,9 @@ Exit criteria:
 
 Blocked by: —
 
-Scope: rotary workholding (chuck, tailstock as workpiece-frame fixtures),
+Scope: rotary workholding (chuck, tailstock as workpiece-frame fixtures), removable rotary
+units (D44: `removable` and `body` on the machine's rotary axis, `rotary_mounted` on the setup,
+the mounted unit a keep-out in 3-axis setups),
 cylindrical clearance, the `Indexed` tool-axis policy (the existing 2.5D and 3D strategies run in
 the rotated workpiece frame), `kin::ik` for one part-side rotary joint, rotary post output for
 the v1 dialects that drive a 4th axis, tri-dexel stock model and holder/shank collision in the
@@ -291,6 +293,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
   acceptance; a real GRBL machine for the "parts cut" criterion).
 - Release signing (Apple developer account, Windows code-signing certificate) costs money: owner
   decision before M5.
+- Desktop UI (D42): whether automatic recalculation is fast enough for large jobs (it is manual
+  until then), and how much simulation and verification productive use needs; the owner decides
+  once there is experience with M2.
 - Doc review for the end of M0 (D40): every doc was last reviewed on 2026-10-23, during M0.
   Review `ROADMAP.md` and each file in `docs/` against the code, fix what is stale, and update
   "Last reviewed" (`docs/oracle.md` with the owner's approval).
