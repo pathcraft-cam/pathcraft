@@ -115,20 +115,60 @@ pub enum RapidPolicy {
     KeepDown { clearance: f64 },
 }
 
-/// An axis-aligned rectangle in the WCS XY plane (mm).
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// A region whose leftover the job declares intended, such as a profile's holding tab
+/// (docs/oracle.md §2, step 4). Leftover inside `outline` up to `top` (plus the usual
+/// `scallop_max + tol.leftover`) is reported as `ignored_leftover` with its area and counts as
+/// covered; leftover outside it, or higher than `top`, is judged as everywhere else. The region
+/// is exactly what the job declares: the oracle adds no margin.
+#[derive(Debug, Clone, PartialEq)]
 pub struct IgnoreRegion {
-    pub min_x: f64,
-    pub min_y: f64,
-    pub max_x: f64,
-    pub max_y: f64,
+    /// A polygon in the WCS XY plane (mm), closed implicitly, inside by the even-odd rule.
+    pub outline: Vec<[f64; 2]>,
+    /// The highest final stock the region excuses (WCS z, mm); `None`: any height.
+    pub top: Option<f64>,
 }
 
 impl IgnoreRegion {
+    /// An axis-aligned rectangle up to `top`.
+    pub fn rect(min_x: f64, min_y: f64, max_x: f64, max_y: f64, top: Option<f64>) -> Self {
+        IgnoreRegion {
+            outline: vec![
+                [min_x, min_y],
+                [max_x, min_y],
+                [max_x, max_y],
+                [min_x, max_y],
+            ],
+            top,
+        }
+    }
+
+    /// Whether `(x, y)` lies inside the outline (even-odd; points on an edge may go either way).
     pub fn contains(&self, x: f64, y: f64) -> bool {
-        (self.min_x..=self.max_x).contains(&x) && (self.min_y..=self.max_y).contains(&y)
+        let n = self.outline.len();
+        let mut inside = false;
+        for i in 0..n {
+            let (Some(a), Some(b)) = (self.outline.get(i), self.outline.get((i + 1) % n)) else {
+                continue;
+            };
+            if (a[1] > y) != (b[1] > y) {
+                let xc = a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
+                if xc > x {
+                    inside = !inside;
+                }
+            }
+        }
+        inside
+    }
+
+    /// Whether the region excuses final stock at height `h` at `(x, y)`, with `slack` the
+    /// leftover allowance (`scallop_max + tol.leftover`).
+    pub fn excuses(&self, x: f64, y: f64, h: f64, slack: f64) -> bool {
+        self.top.is_none_or(|t| h <= t + slack) && self.contains(x, y)
     }
 }
+
+/// The most outline vertices over all ignore regions (AGENTS.md rule 3).
+pub const MAX_IGNORE_VERTICES: usize = 1_000_000;
 
 /// Simulator resolution.
 #[derive(Debug, Clone, Copy, PartialEq)]

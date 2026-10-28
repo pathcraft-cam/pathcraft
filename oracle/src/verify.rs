@@ -252,11 +252,30 @@ impl<'a> Run<'a> {
                 .value(clearance),
             );
         }
+        let mut vertices = 0usize;
         for r in &e.ignore_regions {
-            if ![r.min_x, r.min_y, r.max_x, r.max_y].iter().all(|v| fin(*v)) {
-                bad(col, "an ignore region is not finite".to_owned());
+            vertices = vertices.saturating_add(r.outline.len());
+            if r.outline.len() < 3
+                || !r.outline.iter().flatten().all(|v| fin(*v))
+                || r.top.is_some_and(|t| !fin(t))
+            {
+                bad(
+                    col,
+                    "an ignore region needs at least 3 finite outline points and a finite top"
+                        .to_owned(),
+                );
                 ok = false;
             }
+        }
+        if vertices > crate::input::MAX_IGNORE_VERTICES {
+            bad(
+                col,
+                format!(
+                    "the ignore regions have {vertices} outline points, more than {}",
+                    crate::input::MAX_IGNORE_VERTICES
+                ),
+            );
+            ok = false;
         }
         if !input.start.is_finite() {
             bad(col, "start position is not finite".to_owned());
@@ -1359,15 +1378,27 @@ impl<'a> Run<'a> {
                 }
                 continue;
             }
+            // Leftover a declared region excuses is intended, not a miss: reported with its
+            // area and counted as covered. Above a region's top, the excess is measured from it.
             let (x, y) = (g.cx(i), g.cy(j));
-            let ignored = e.ignore_regions.iter().any(|r| r.contains(x, y));
+            let ignored = e.ignore_regions.iter().any(|r| r.excuses(x, y, h, slack));
+            let t = e
+                .ignore_regions
+                .iter()
+                .filter(|r| r.contains(x, y))
+                .filter_map(|r| r.top)
+                .fold(t, f64::max);
             if let Some(mk) = mask.get_mut(k) {
                 *mk = if ignored { 2 } else { 1 };
             }
             if let Some(ex) = excess.get_mut(k) {
                 *ex = (h - t) as f32;
             }
-            if !ignored {
+            if ignored {
+                if !gouged {
+                    good += 1;
+                }
+            } else {
                 met.max_leftover_mm = met.max_leftover_mm.max(h - t);
             }
         }

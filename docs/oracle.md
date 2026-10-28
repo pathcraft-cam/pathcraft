@@ -1,6 +1,6 @@
 # Oracle (`oracle/`, crate `pathcraft-oracle`) **[ORACLE]**
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** major (M1.15: arcs and helices, `KeepOut` fixtures, the achievable surface, G61 where documented; M1.17: the verification reference in the trust boundary; owner review pending)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-28 · **Change:** major (ignore regions: a polygon up to a top, excused cells count as covered; tabs as intended leftover)
 
 This file belongs to the owner. Nothing in it changes without the owner's approval (AGENTS.md
 rule 1 and "Owner questions"); it is a separate file so that `CODEOWNERS` can protect it. The
@@ -220,10 +220,21 @@ pub trait HeightField: StockModel {
      gives location, depth, and the line of the move that caused it (the move that produced the
      cell's final height, step 3).
    * **Unexpected leftover**: `stock_h[q] > max(part_h[q] + allowance_z, ach[q]) + scallop_max + tol.leftover`
-     and `q` not inside a declared `ignore_region`. A declared region is still *reported* (as info),
-     and the corpus tracks its area, so a strategy cannot quietly excuse itself.
+     and `q` not excused by a declared ignore region.
+   * **Ignore regions** (`IgnoreRegion { outline, top }`): leftover the job declares intended,
+     such as a profile's holding tab. A region excuses `q` if `q` lies inside its outline (a
+     polygon in the XY plane, even-odd) and `stock_h[q] ≤ top + scallop_max + tol.leftover`
+     (`top: None`: any height). An excused cell counts as covered, and its leftover is still
+     *reported* (`ignored_leftover`, a metric with its area), so a strategy cannot quietly excuse
+     itself. Above `top` the cell is judged as everywhere else, its excess measured from `top`.
+     The oracle adds no margin: a region is exactly what is declared, so a tab region is the tab
+     itself (the slot over the tab's span, minus what the tool cuts at the ends of the stretches
+     beside it, up to the tab's top). Why: tabs are material the job asks to leave, not a
+     tolerance; a margin around them would hide a stretch cut short beside a tab
+     (`oracle/tests/ignore_regions.rs`). Where a job's tab regions come from is not decided yet;
+     the engine declares none.
 5. **Report** (JSON, deterministic): pass/fail, counts and the worst instances of every check,
-   coverage `%` (cells within tolerance of target), removed volume, max gouge, max leftover,
+   coverage `%` (cells within tolerance of target or excused by an ignore region), removed volume, max gouge, max leftover,
    simulator resolution and sampling error bounds, runtime (informational, excluded from golden
    comparisons).
 
