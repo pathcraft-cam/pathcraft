@@ -69,9 +69,29 @@ pub const ACTIONS: &[Action] = &[
     act("Add the tool", &["job.edit"]),
     act("Apply tool", &["job.edit"]),
     act("Remove tool", &["job.edit"]),
-    // 3D view.
+    // 3D view, and its playback bar (M2.6).
     act("Reload view", &["view.scene"]),
+    act("Simulate", &["sim.stock"]),
+    act("Update stock", &["sim.stock"]),
 ];
+
+/// The playback bar's controls (M2.6) other than *Update stock*: they move the step shown or
+/// change what is drawn, and run nothing themselves. While a playback is open the shell follows
+/// the step shown with [`FOLLOW`] once the position rests, whichever control moved it.
+pub const PLAYBACK: &[&str] = &[
+    "Start",
+    "Back",
+    "Play",
+    "Pause",
+    "Step",
+    "End",
+    "Simulated stock",
+    "Close playback",
+];
+
+/// The stock for the step a playback shows: `sim.stock` without the path (`include_path:
+/// false`), run by the shell's stock policy while a playback is open. It changes nothing.
+pub const FOLLOW: &str = "sim.stock";
 
 /// Buttons that open an editor and run nothing themselves, with the action that applies it.
 pub const OPENERS: &[(&str, &str)] = &[
@@ -145,6 +165,7 @@ mod tests {
         let mut labels: Vec<&str> = ACTIONS.iter().map(|a| a.label).collect();
         labels.extend(OPENERS.iter().map(|(o, _)| *o));
         labels.extend(LOCAL);
+        labels.extend(PLAYBACK);
         let n = labels.len();
         labels.sort_unstable();
         labels.dedup();

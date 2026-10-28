@@ -242,6 +242,34 @@ impl<'h, 'a> Script<'h, 'a> {
         self.record(label, from);
     }
 
+    /// Clicks the button labelled `label`, for a label another widget shares (the playback
+    /// bar's *Step* button and its step slider).
+    pub fn click_button(&mut self, label: &str) {
+        let from = self.h.state().log().len();
+        let role = egui::accesskit::Role::Button;
+        self.h.get_by_role_and_label(role, label).scroll_to_me();
+        self.h.run();
+        self.h.get_by_role_and_label(role, label).click();
+        self.h.run();
+        self.record(label, from);
+    }
+
+    /// Clicks the widget labelled `label` and runs `frames` frames, for what keeps repainting
+    /// (playback while it plays), where running until the UI settles would never end.
+    pub fn click_frames(&mut self, label: &str, frames: usize) {
+        let from = self.h.state().log().len();
+        self.h.get_by_label(label).click();
+        self.h.run_steps(frames);
+        self.record(label, from);
+    }
+
+    /// Lets `frames` frames pass without input, as a user waiting (a step labelled `wait`).
+    pub fn wait(&mut self, frames: usize) {
+        let from = self.h.state().log().len();
+        self.h.run_steps(frames);
+        self.record("wait", from);
+    }
+
     /// Replaces the text of the field labelled `label`, as a user selecting it all and typing.
     pub fn type_into(&mut self, label: &str, text: &str) {
         let from = self.h.state().log().len();

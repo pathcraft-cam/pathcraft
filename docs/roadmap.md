@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.8 done: the scripted UI tests)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.8 done, M2 8 of 8; reviewed at the close of M2, D40: stale "Open" items removed)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -184,7 +184,7 @@ offscreen snapshot example let agents drive and look at the app, documented in
 | M2.5 | Bottom panel and status bar (architecture §9.1): Verify tab (the report with click-to-locate, warnings visible until the job changes, acknowledged, never hidden), G-code tab (in step with playback), Commands tab (every action as its command, copyable); export disabled while a `block` finding stands or an operation is out of date; units, bounding box, machine, dialect and axes always shown (after M2.1) | 14 | ✓ #46 (0.8 h) |
 | M2.6 | Simulation playback from the oracle's stock model, not from the preview (after M2.4) | 14 | ✓ #48 (1.2 h) |
 | M2.7 | Control channel `--control <port>` (run a command, read UI state, `ui.screenshot`), an offscreen snapshot example, `docs/control-protocol.md` (after M2.1) | 14 | ✓ #40 (0.7 h) |
-| M2.8 | The scripted UI test that builds the M1 pocket job from scratch, byte-identical to the CLI result, and the test that every UI action maps to a registry id (after M2.3, M2.5) | 8 | ✓ #52 (0.6 h) |
+| M2.8 | The scripted UI test that builds the M1 pocket job from scratch, byte-identical to the CLI result, and the test that every UI action maps to a registry id (after M2.3, M2.5) | 8 | ✓ #52 (0.9 h) |
 
 Exit criteria:
 - [ ] A scripted UI test (egui_kittest or headless harness) builds the M1 pocket job from scratch. Its G-code is byte-identical to the CLI result.
@@ -363,17 +363,14 @@ Items that belong to no work package yet. Remove an item when a package takes it
   works from the CLI and MCP; the Export tab names it). After `verification_failed`, Calculate
   runs the pipeline a second time (`sim.render_png`) to get the oracle's report with the
   findings' points, which doubles the time of a failing calculation; a report in the
-  `verification_failed` error, or M2.6's stock-state command, could replace that run. The
+  `verification_failed` error could replace that run (`sim.stock`, M2.6, keeps the verdict
+  of a failing program, not its findings). The
   G-code line of a finding in a failing program cannot be shown, because no command hands out
   unverified text, and the posted text carries no operation markers, so a finding that has
   only a line selects no operation.
 - Desktop UI (D42): whether automatic recalculation is fast enough for large jobs (it is manual
   until then), and how much simulation and verification productive use needs; the owner decides
   once there is experience with M2.
-- Doc review of `docs/oracle.md` (D40): the other docs were reviewed against the code on
-  2026-10-28. The owner approved the fixes proposed in #24 (inputs, `StockModel` signature,
-  corpus layout and floors, the planned corpus set, the floor check against `main` and `HEAD`);
-  an oracle-only session the owner assigned applies them (D33).
 - `cargo fuzz` targets for the gcode parser and the importers in M1, ahead of the 24 h run in
   M5. M0 has seeded random-input tests (every command, STL, the parser).
 - Keep real CAD files (the STEP parts of M3) in a separate corpus repository, fetched at pinned
@@ -390,8 +387,7 @@ Items that belong to no work package yet. Remove an item when a package takes it
   before the first move) and the per-file tool of a split job; which parser warnings besides
   those listed in §2 step 1 block (`W-LIMIT` does, the others warn); "rapids across the part"
   read as rapids whose footprint overlaps the stock or part box; `allowance_xy` as a dilation of
-  the part's height field; ignore regions as XY rectangles; and the finding codes not named in
-  oracle.md (`invalid_input`, `unsupported`, `gcode_warning`, `grid_coarsened`).
+  the part's height field; ignore regions as XY rectangles.
 
 ## Later (not scheduled)
 

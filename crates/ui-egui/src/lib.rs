@@ -85,14 +85,14 @@ impl RibbonTab {
         }
     }
 
-    /// What the tab will hold; shown until its package fills it.
+    /// What a tab without actions of its own shows: what it is for, and where its work is.
     fn placeholder(self) -> &'static str {
         match self {
             RibbonTab::Job => "File, setups, tool and machine libraries",
             RibbonTab::Geometry => "Import, move, rotate, scale, mirror",
             RibbonTab::Toolpaths => "Operations by kind and their order",
             RibbonTab::Simulation => {
-                "Playback (M2.6); the verify report is in the bottom panel's Verify tab"
+                "Playback: Simulate in the 3D view; the verify report is in the bottom panel's Verify tab"
             }
             RibbonTab::Export => "G-code export",
         }

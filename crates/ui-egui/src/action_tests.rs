@@ -8,8 +8,10 @@ use crate::LeftTab;
 use crate::RibbonTab;
 use crate::Shell;
 use crate::actions::ACTIONS;
+use crate::actions::FOLLOW;
 use crate::actions::LOCAL;
 use crate::actions::OPENERS;
+use crate::actions::PLAYBACK;
 use crate::actions::READS;
 use crate::actions::START;
 use crate::harness::EngineDispatch;
@@ -149,6 +151,26 @@ fn every_action(s: &mut Script<'_, '_>) {
     s.click("Toolpaths");
     s.click("Calculate setup");
     s.click("Reload view");
+
+    // Playback (M2.6): Simulate, a step back and the stock following it once the position
+    // rests; then, as after a slow request, the stock waits for Update stock.
+    s.click("Simulate");
+    s.click("Back");
+    s.wait(3);
+    if let Some(p) = s.h.state_mut().view_mut().playback_mut() {
+        p.policy.cost = 5.0;
+        p.policy.measuring = false;
+    }
+    s.click_button("Step");
+    s.click("Update stock");
+    s.click("Start");
+    s.click_frames("Play", 3);
+    s.click_frames("Pause", 2);
+    s.click("End");
+    s.click("Simulated stock");
+    s.click("Simulated stock");
+    s.click("Close playback");
+
     s.click("Export");
     s.type_into("Output file", "/w/out.nc");
     s.click("Export G-code");
@@ -182,7 +204,8 @@ fn is_row(label: &str) -> bool {
 ///
 /// * every action of the table runs exactly the commands the table names for it (plus the
 ///   reads of what changed), and every other step (tabs, fields, editors opened) runs only
-///   reads; the only other commands are the start-up ones;
+///   reads, or, while a playback is open, the stock for the step it shows (`sim.stock`
+///   without the path); the only other commands are the start-up ones;
 /// * every button the shell showed is in the table, opens an editor, or is listed as running
 ///   nothing (`crate::actions`): the table is the complete list;
 /// * every command reaches the engine through the shell's `Dispatch`, and the shell logs each
@@ -239,7 +262,9 @@ fn every_ui_action_maps_to_a_registry_id() {
 
     // Each step ran what its action names, every other step only reads; the steps cover the
     // whole log after the start.
+    // While a playback is open, the stock follows the step shown (`FOLLOW`, without the path).
     let mut ran: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let mut follows = 0;
     let mut next = start;
     for step in &steps {
         assert_eq!(step.log.start, next, "a command ran between steps");
@@ -250,8 +275,12 @@ fn every_ui_action_maps_to_a_registry_id() {
             let id = r.id.as_str();
             let named =
                 action.is_some_and(|a| a.commands.contains(&id) || a.on_failure == Some(id));
+            let follow = id == FOLLOW && r.params["include_path"] == json!(false);
+            if follow && action.is_none() {
+                follows += 1;
+            }
             assert!(
-                READS.contains(&id) || named,
+                READS.contains(&id) || named || follow,
                 "step {:?} ran {id}",
                 step.label
             );
@@ -269,6 +298,7 @@ fn every_ui_action_maps_to_a_registry_id() {
         }
     }
     assert_eq!(next, log.len(), "a command ran after the last step");
+    assert!(follows > 0, "the stock never followed the playback");
 
     // Every button on screen during the script is an action of the table, opens an editor, or
     // runs nothing (a tab, a row, the view's and the panel's own buttons): a new button fails
@@ -281,9 +311,14 @@ fn every_ui_action_maps_to_a_registry_id() {
         let known = crate::actions::action(b).is_some()
             || OPENERS.iter().any(|(o, _)| o == b)
             || LOCAL.contains(&b.as_str())
+            || PLAYBACK.contains(&b.as_str())
             || tabs.contains(&b.as_str())
             || is_row(b);
         assert!(known, "the button {b:?} is in no list of crate::actions");
+    }
+    // The playback bar's buttons were all on screen (its checkbox is no button).
+    for p in PLAYBACK.iter().filter(|p| **p != "Simulated stock") {
+        assert!(buttons.contains(*p), "{p}");
     }
     for a in ACTIONS {
         assert!(

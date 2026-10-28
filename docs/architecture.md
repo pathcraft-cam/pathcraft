@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (§9.1: the scripted UI tests and the table of UI actions, M2.8)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (§9.1: the scripted UI tests and the table of UI actions, M2.8; reviewed against the code at the close of M2, D40: §2 layer dependencies, §9.1 Simulation tab, §11 wall time)
 
 Status: the design, as built on `main` and as planned; each part says what is built
 (**Built:**) or which milestone adds it. Text marked
@@ -70,8 +70,8 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L4½ | `pathcraft-oracle` (in `oracle/`) | Simulator, verifier, analytic checks (§8) | **geom, mesh, tool, kin, gcode only** |
 | L4½ | `pathcraft-reference` (`crates/reference`) | The part a 2D job is verified against without `verify_part` (§3, D36): the job's removals with its own selection reading, as a closed mesh | **geom, mesh, job, tool only** |
 | L5 | `pathcraft-engine` | Command registry, session and undo, pipeline (strategy, linking, post, oracle), diagnostics | everything below |
-| L6 | `pathcraft-ui-egui` (`crates/ui-egui`), `pathcraft-mcp` (`crates/mcp`) | Front-end libraries: the egui shell and the MCP server. No CAM logic; they parse input and call commands. The UI crate is swappable | engine (and L0 types for display) |
-| L7 | `pathcraft` (`apps/pathcraft`), `pathcraft-cli` (`apps/pathcraft-cli`) | Binaries: the desktop app, and the CLI (`run`, `verify`, `render`, and `mcp` for the stdio MCP server). They provide the `Host` (§9) and the last-resort panic guard (§13) | L6, engine |
+| L6 | `pathcraft-ui-egui` (`crates/ui-egui`), `pathcraft-mcp` (`crates/mcp`) | Front-end libraries: the egui shell and the MCP server. No CAM logic; they parse input and call commands. The UI crate is swappable | engine; geom for display (UI); the job model for loading machine files (MCP, and the UI crate's test harness) |
+| L7 | `pathcraft` (`apps/pathcraft`), `pathcraft-cli` (`apps/pathcraft-cli`) | Binaries: the desktop app, and the CLI (subcommands for the common commands such as `run`, `verify` and `render`, `call` for any registry id, and `mcp` for the stdio MCP server). They provide the `Host` (§9) and the last-resort panic guard (§13) | L6, engine, job (the machine library), eframe and winit (the desktop app) |
 | — | `xtask` | `ci` (runs every gate below), `layers`, `wasm-check`, `golden`, `verify-corpus`, `floors`, `assets` | anything (dev only) |
 
 Notes on how this refines the proposed layers:
@@ -1081,8 +1081,8 @@ and the report always agree. Whether automatic recalculation is fast enough for 
 how much simulation and verification productive use needs, are open (roadmap, "Open").
 
 **Built: the shell (M2.1).** `apps/pathcraft` opens an eframe window on wgpu and hands each
-frame to `pathcraft_ui_egui::Shell`, which draws the layout above (regions not yet filled carry a
-placeholder naming their package) in egui's dark theme. The shell reaches the engine only
+frame to `pathcraft_ui_egui::Shell`, which draws the layout above
+in egui's dark theme. The shell reaches the engine only
 through a `Dispatch` (`invoke(id, params)`) that the front end supplies, and logs every command
 it runs for the Commands tab as `pathcraft-cli call <id> '<params>'`; on its first frame it runs
 `command.list` and `machine.list` through the same path. The app's `Dispatch` is the registry inside
@@ -1115,7 +1115,7 @@ commands they run (the tooltip of each button names its commands, from the table
   moving, rotating, scaling and mirroring a part is its transform in the inspector.
   **Toolpaths**: Add facing, profile, pocket or drill, Move up and Move down (`op.move`), Remove
   operation (`op.remove`), Calculate setup. **Export**: Export G-code (M2.5, below).
-  Simulation carries its package's placeholder; playback (M2.6) is in the 3D view. The strip: the setup selector (the left panel and new operations
+  **Simulation** has no actions of its own: it points to the 3D view's Simulate (playback, M2.6) and the Verify tab. The strip: the setup selector (the left panel and new operations
   follow it), **Calculate all**, and the job status (operations out of date of all enabled
   ones, the last result, unsaved).
 * *Left panel.* **Setup**: the job's machine (a choice from the library, one `job.edit` of
@@ -1287,12 +1287,15 @@ tab's current line (`Shell::set_gcode_line`, M2.5), so the tab follows playback.
 
 **Built: the scripted UI tests (M2.8).** `pathcraft_ui_egui::actions` lists every action that
 runs commands: the label of its button (or of the machine choice) and the registry ids it
-runs, `sim.render_png` after a failed verification marked as such; besides them the buttons
-that only open an editor, and those that run nothing (tabs, list rows, the view's and the
-bottom panel's own buttons, egui's window controls). The ribbon's tooltips come from that
-table. The harness's `Script` drives the shell by label (click, type, choose) and records the
-commands each step ran; `harness::build_pocket_job` builds the M1 pocket job (corpus 07) from a
-new job with it. Two tests close the M2 exit criteria that need a script:
+runs, `sim.render_png` after a failed verification marked as such. Beside them it lists the
+buttons that only open an editor, the playback bar's controls (they move the step shown; while
+a playback is open the shell follows it with `sim.stock` without the path, the "follow"), and
+the buttons that run nothing (list rows, the view's and the bottom panel's own buttons, egui's
+window controls; tabs are the `RibbonTab`, `LeftTab` and `BottomTab` lists). The ribbon's
+tooltips come from that table. The harness's `Script` drives the shell by label (click, type,
+choose, a button by role where a slider shares its label, frames for a playing playback) and
+records the commands each step ran; `harness::build_pocket_job` builds the M1 pocket job
+(corpus 07) from a new job with it. Two tests close the M2 exit criteria that need a script:
 
 * `the_scripted_ui_builds_the_pocket_job_byte_identical_to_the_cli`
   (`apps/pathcraft-cli/tests/ui_script.rs`): the shell, on real files, builds the job,
@@ -1300,13 +1303,16 @@ new job with it. Two tests close the M2 exit criteria that need a script:
   `pathcraft-cli run` on the corpus job, and on the job file the UI saved, writes the same
   bytes, which are also the corpus golden.
 * `every_ui_action_maps_to_a_registry_id` (`crates/ui-egui/src/action_tests.rs`): a script
-  works every action of the table (and a calculation that fails verification) under a
-  recording `Dispatch`. Each action runs exactly the commands the table names, besides the
-  reads `job.get` and `view.scene`; every other step runs only those reads; every id is in
-  `command.list`; every button shown is in one of the lists, so a new one must be classified;
-  every command reached the engine through the `Dispatch` and is in the shell's log as it ran;
-  and replaying the log in a fresh engine returns every result again (jobs, programs, reports,
-  errors) and writes the same files, so nothing the UI does is UI-only.
+  works every action of the table (with a calculation that fails verification, and a
+  playback) under a recording `Dispatch`. Each action runs exactly the commands the table
+  names, besides the reads `job.get` and `view.scene` and the playback's follow; every other
+  step runs only those; every id is in `command.list`; every button shown is in one of the
+  lists, so a new one must be classified; every command reached the engine through the
+  `Dispatch` and is in the shell's log as it ran; and replaying the log in a fresh engine
+  returns every result again (jobs, programs, reports, stocks, errors) and writes the same
+  files, so nothing the UI does is UI-only. The one command the shell runs without logging
+  it is the control channel's `ui.state` reading the job (`job.get`, which changes nothing;
+  control-protocol.md).
 
 Four rules make verification visible:
 
@@ -1355,7 +1361,7 @@ every Tier 1 platform plus `wasm32-wasip1` (via wasmtime).
 * **Must compile to `wasm32-unknown-unknown`**: geom, mesh, tool, kin, job, ir, import, strategy,
   linking, post, gcode, oracle, reference, engine. CI job: `cargo xtask wasm-check`.
 * Rules for those crates: no `std::fs`, `std::net`, `std::process`, `std::thread::spawn`, or
-  `std::time::Instant` (wall time for reports goes through `Host::now()`). No C/C++ build
+  `std::time::Instant` (no wall-clock time at all: `Host` offers only `read` and `write`; a report that needs the time would get it through a `Host` method). No C/C++ build
   dependencies (no `cc`, no `bindgen`), and no `getrandom`. No crate uses `rayon` yet; when one
   does, it sits behind a default-on `parallel` feature, which is off for wasm.
 * I/O is bytes in and bytes out (`&[u8]` importers, `Host` trait in engine).
