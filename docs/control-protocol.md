@@ -1,0 +1,132 @@
+# Control channel protocol
+
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** major (M2.7: the protocol, first version)
+
+The desktop app's control channel lets an agent drive and look at the running app: run a
+registry command as if the user had clicked it, read what the UI shows, and take a screenshot.
+It complements the MCP server ([architecture §9](architecture.md#9-command-registry-pathcraft-engine-l5)),
+which runs the same commands without a window. Code: `apps/pathcraft/src/control.rs` (the
+socket and the protocol) and `crates/ui-egui/src/control.rs` (the UI thread's side).
+
+## Starting it
+
+```sh
+pathcraft --control 0          # any free port
+pathcraft --control 47110      # a fixed port
+```
+
+The channel is **off** unless `--control <port>` is given. It listens on **127.0.0.1 only**,
+never on another interface, so only processes on the same machine can reach it. The app binds
+the port before it opens its window (a port in use ends it with exit code 2) and prints one JSON
+line on stdout:
+
+```json
+{"control":{"address":"127.0.0.1:47110","token":"9f2c…"}}
+```
+
+The **token** is `$PATHCRAFT_CONTROL_TOKEN` when that is set (at least 16 visible ASCII
+characters, no spaces), else 32 random hex digits made fresh at every start. A launcher that
+starts the app for an agent either reads the line or sets the variable.
+
+Why a token on a local port: every program on the machine, and every web page open in a browser
+on it, can connect to 127.0.0.1. A page can send an HTTP request whose body looks like a request
+line; it cannot know the token, and its first line (`POST / HTTP/1.1`) is not JSON, which closes
+the connection. Other users on a shared machine cannot read the app's stdout. The channel moves
+no machine (the registry has no command that does, §1), but `command.run` can write files
+through the desktop `Host` as the user could.
+
+## Messages
+
+Line-delimited JSON over TCP, UTF-8: one request per line, one response line per request, in
+order. `\r\n` line ends are accepted; blank lines are ignored.
+
+Request:
+
+```json
+{"id": 1, "method": "command.run", "params": {"id": "job.get"}}
+```
+
+* `id`: a string, a number or `null` (or missing); it comes back in the response.
+* `method`: one of the methods below.
+* `params`: an object (missing or `null` is `{}`). Unknown members of the request or of
+  `params` are errors.
+
+Response:
+
+```json
+{"id": 1, "ok": true, "result": {…}}
+{"id": 1, "ok": false, "error": {"code": "unknown_method", "message": "…"}}
+```
+
+An error is always an object with `code` and `message`; a failed command's error is its whole
+`CommandError` (`code`, `message`, `location`, `diagnostics`), as the CLI and MCP report it.
+When a request could not be read far enough to find its `id`, the response's `id` is `null`.
+
+## Methods
+
+| Method | Params | Result |
+|---|---|---|
+| `hello` | `token` | `{ "app": "PathCraft", "version", "protocol": 1, "methods": […] }` |
+| `command.run` | `id` (a registry id), `params` (default `{}`) | the command's `{ "value", "diagnostics" }` |
+| `ui.state` | none | what the UI shows (below) |
+| `ui.screenshot` | none | `{ "width", "height", "pixels_per_point", "png_base64" }` |
+
+* **`hello` comes first.** Until a connection has sent `hello` with the right token, any other
+  request, a wrong token, a line that is not JSON or an overlong line is answered with an error
+  and closes the connection. A connection that sends nothing for 10 s is closed the same way
+  (`unauthorized`). After `hello`, errors leave the connection open, and it may stay idle.
+* **`command.run`** runs the registry command through the same `Dispatch` as every UI action:
+  inside the last-resort panic guard (`internal_panic` clears the session as for MCP), logged
+  in the Commands tab as `pathcraft-cli call <id> '<params>'`. The registry decides what the
+  params mean; file paths are absolute (the desktop `Host`).
+* **`ui.state`** returns `ribbon_tab`, `left_tab`, `bottom_tab` (their labels), `setups` and
+  `selected_setup`, `notices` (start-up warnings in the Verify tab), `command_count`, `log`
+  (every command the UI ran, oldest first: `id`, `params`, `error` (`null` or `{ code, message
+  }`), `cli`), `open_job` (the `job.get` value, or `null` when no job is open) and
+  `open_job_error` (`null`, or why `job.get` failed otherwise). Reading the job is not logged,
+  because it changes nothing.
+* **`ui.screenshot`** captures the next frame the window draws (eframe's viewport screenshot)
+  as an RGB 8-bit PNG in physical pixels, base64-encoded. A renderer that delivers no capture
+  within 30 frames fails it with `screenshot_failed`; at most 8 wait at once.
+
+## Order and threads
+
+A thread accepts connections and one thread serves each (at most 4 at once; one more is told
+`busy` and closed). A request for the UI goes into a queue (at most 64 waiting; more is `busy`)
+and wakes the UI with `request_repaint`. At the start of each frame, before any widget, the UI
+thread takes up to 16 requests in arrival order and runs them; the frame then shows their
+effects. So a command from the channel runs between UI actions, never during one, and the
+requests of one connection run in the order sent. A connection waits for each answer before it
+reads its next line.
+
+A request waits at most 600 s for the UI (`timeout`; the request may still run later). A
+minimized window may draw no frames, so its requests wait. When the window closes, waiting
+requests are answered `ui_closed`, and the app closes every connection and joins every thread
+before it exits.
+
+## Limits and error codes
+
+A request line is at most 16 MiB; a longer one is read to its end, discarded and answered
+`line_too_long`, so input never sizes an allocation beyond that. Nothing a client sends can
+crash the app (AGENTS.md rule 3): every malformed request gets an error.
+
+| Code | Meaning |
+|---|---|
+| `parse_error` | the line is not JSON |
+| `invalid_request` | not a request object, a bad `id`, no `method`, an unknown member |
+| `unknown_method` | no such method |
+| `invalid_params` | the method's params are wrong |
+| `line_too_long` | the line is longer than 16 MiB |
+| `unauthorized` | no `hello` with the right token first; the connection is closed |
+| `busy` | too many connections, queued requests or waiting screenshots |
+| `timeout` | the UI did not answer within 600 s |
+| `ui_closed` | the window has closed |
+| `screenshot_failed` | no frame was captured, or it could not be encoded |
+| anything else | the command's own error code (`command.run`) |
+
+## Offscreen snapshots
+
+`cargo run -p pathcraft --example snapshot --features snapshot -- shell.png` draws the shell in the headless
+harness with egui's wgpu renderer into a PNG, without a window or a display. It needs a wgpu
+adapter, a GPU or a software one (Mesa's lavapipe or llvmpipe); without one it ends with an
+error that says so.

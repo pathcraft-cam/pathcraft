@@ -77,15 +77,34 @@ fn every_registry_command_is_reachable_from_the_shell() {
 
 #[test]
 fn arguments() {
-    assert_eq!(parse(&[]), Ok(None));
+    let args = |v: &[&str]| parse(&v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
+    assert_eq!(args(&[]), Ok(Args::default()));
     assert_eq!(
-        parse(&["--machines".into(), "m".into()]),
-        Ok(Some("m".into()))
+        args(&["--machines", "m"]),
+        Ok(Args {
+            machines: Some("m".into()),
+            control: None
+        })
     );
-    assert!(parse(&["--machines".into()]).is_err());
+    assert_eq!(
+        args(&["--control", "0", "--machines", "m"]),
+        Ok(Args {
+            machines: Some("m".into()),
+            control: Some(0)
+        })
+    );
+    assert!(args(&["--machines"]).is_err());
+    assert!(args(&["--control"]).unwrap_err().contains("needs a value"));
     assert!(
-        parse(&["x".into()])
+        args(&["--control", "70000"])
             .unwrap_err()
-            .contains("unknown argument x")
+            .contains("0 to 65535")
     );
+    assert!(args(&["--control", "-1"]).is_err());
+    assert!(
+        args(&["--control", "1", "--control", "2"])
+            .unwrap_err()
+            .contains("twice")
+    );
+    assert!(args(&["x"]).unwrap_err().contains("unknown argument x"));
 }

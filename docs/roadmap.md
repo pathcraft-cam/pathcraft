@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (owner decisions on the M1.13 and M2 follow-ups)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.7 done: control channel)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -327,7 +327,12 @@ Items that belong to no work package yet. Remove an item when a package takes it
   decision before M5.
 - Desktop UI: screen-reader support (eframe's `accesskit` feature, which pulls zbus and an async
   runtime on Linux) is off since M2.1; decide before beta. Pixel snapshot tests (egui_kittest's
-  `wgpu` feature with a software adapter) are not in CI yet; M2.4 or M2.7 can add them.
+  `wgpu` feature with a software adapter) are not in CI yet; the offscreen snapshot example
+  (M2.7) renders the shell with lavapipe, so M2.4 can add them once CI has a software adapter.
+- Control channel (M2.7): it requires a token on 127.0.0.1 (docs/control-protocol.md); the owner
+  may confirm that choice or ask for another (a Unix socket or named pipe with file
+  permissions, no token). It has no method to switch tabs or click widgets yet; agents drive the
+  app through registry commands.
 - Desktop UI on macOS: the objc2 framework crates winit uses say they are generated from Apple
   SDK headers, whose Xcode licence may bear on redistribution (ATTRIBUTION.md, "Desktop UI");
   `dispatch` 0.2.0 ships no licence file at all. The owner deferred both to before the first
