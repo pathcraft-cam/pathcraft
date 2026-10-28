@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (D46: reduced CI)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (oracle.md doc review done)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -325,9 +325,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Desktop UI (D42): whether automatic recalculation is fast enough for large jobs (it is manual
   until then), and how much simulation and verification productive use needs; the owner decides
   once there is experience with M2.
-- Doc review of `docs/oracle.md` (D40): the other docs were reviewed against the code on
-  2026-10-28; oracle.md waits on the owner's approval of the fixes proposed in the review pull
-  request (inputs, `StockModel` signature, corpus layout and floors, the planned corpus set).
 - `cargo fuzz` targets for the gcode parser and the importers in M1, ahead of the 24 h run in
   M5. M0 has seeded random-input tests (every command, STL, the parser).
 - Keep real CAD files (the STEP parts of M3) in a separate corpus repository, fetched at pinned
