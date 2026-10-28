@@ -24,6 +24,7 @@ pub use load::PartGeom;
 mod pipeline;
 pub mod preview;
 pub mod sha256;
+pub mod sim;
 mod verified;
 
 use pathcraft_job::Machine;
@@ -197,6 +198,9 @@ pub struct Session {
     pub parts: BTreeMap<String, PartGeom>,
     /// The last generated toolpath program, by job path or `<inline>`.
     pub programs: BTreeMap<String, pathcraft_ir::Program>,
+    /// The programs the last `job.run` posted and the oracle judged, by job source (as
+    /// `programs`) and setup id, for simulation playback (`sim.stock`).
+    pub simulations: BTreeMap<(String, String), sim::Simulation>,
 }
 
 pub struct Ctx {

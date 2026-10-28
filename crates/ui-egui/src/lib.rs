@@ -31,6 +31,7 @@ mod form;
 pub mod harness;
 mod left_panel;
 mod ribbon;
+mod simulation;
 pub mod status_bar;
 pub mod view3d;
 mod workspace;
@@ -38,6 +39,8 @@ mod workspace;
 pub use workspace::Message;
 pub use workspace::OpStatus;
 pub use workspace::Selection;
+// Where simulation playback is, for the G-code tab (`Shell::current_line`, M2.6).
+pub use view3d::playback::PlaybackLine;
 
 pub use egui;
 
@@ -179,6 +182,8 @@ pub struct Shell {
     view_stale: bool,
     /// The setup the view was last loaded for.
     view_setup: Option<String>,
+    /// The playback line the G-code tab last followed (file, line).
+    followed: Option<(usize, usize)>,
     /// Something the panels drawn earlier in the frame show changed: draw another frame.
     repaint: bool,
     /// The bottom panel's G-code and Commands tabs and the Export tab (M2.5).
@@ -202,6 +207,7 @@ impl Shell {
             view: view3d::View3d::new(),
             view_stale: true,
             view_setup: None,
+            followed: None,
             repaint: false,
             panel: bottom_panel::Panel::default(),
         }
@@ -350,9 +356,8 @@ impl Shell {
                 self.view.ui(ui)
             })
             .inner;
-        if action == Some(view3d::ViewAction::Reload) {
-            self.refresh_view();
-        }
+        self.view_action(action);
+        self.follow_playback();
         self.tools_window(ui.ctx());
         if std::mem::take(&mut self.repaint) {
             ui.ctx().request_repaint();
