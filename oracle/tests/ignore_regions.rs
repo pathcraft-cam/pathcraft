@@ -128,6 +128,10 @@ fn a_declared_tab_is_intended_leftover_and_counts_as_covered() {
         // Reported, never hidden, with its area.
         assert!(r.count(code::IGNORED_LEFTOVER) >= 1);
         assert!(r.metrics.ignored_leftover_area_mm2 > 1.0);
+        // With its height above the floor: the 2 mm tab, not 0 above its own top.
+        for f in r.with_code(code::IGNORED_LEFTOVER) {
+            assert!((f.value.unwrap() - 2.0).abs() < 1e-3, "{f:?}");
+        }
         assert_eq!(r.metrics.coverage_pct, 100.0);
         assert_eq!(r.metrics.max_leftover_mm, 0.0);
     }
