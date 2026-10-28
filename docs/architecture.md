@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.4: `view.scene` and the 3D view, §9 and §9.1)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (§9: `machine.list`; §9.1: the layout, editors and manual Calculate built, M2.3; the control channel, M2.7; `view.scene` and the 3D view, M2.4)
 
 Status: the design, as built on `main` and as planned; each part says what is built
 (**Built:**) or which milestone adds it. Text marked
@@ -865,7 +865,9 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   `command.list`, `command.describe`, `job.validate`, `part.import` (STL, DXF, SVG; the format
   from the extension), `toolpath.generate` (parts
   imported with their sha256 checked, strategy, linking, `ir::validate`), `job.run`,
-  `gcode.verify`, `sim.render_png`, `view.scene` (below), and the editing commands below.
+  `gcode.verify`, `sim.render_png`, `machine.list` (the machine library the front end loaded:
+  id, name, dialect and axes of each machine, for the UI's machine choice), `view.scene` (below), and the
+  editing commands below.
 * **Editing** (M2.2; `engine::edit`, `commands/edit.rs`). The session holds at most one job
   open for editing, with its undo and redo stacks. `job.new` (an empty job for a machine),
   `job.open` (a file, or an inline job) and `job.get` (the job with every default written out,
@@ -1036,7 +1038,7 @@ frame to `pathcraft_ui_egui::Shell`, which draws the layout above (regions not y
 placeholder naming their package) in egui's dark theme. The shell reaches the engine only
 through a `Dispatch` (`invoke(id, params)`) that the front end supplies, and logs every command
 it runs for the Commands tab as `pathcraft-cli call <id> '<params>'`; on its first frame it runs
-`command.list` through the same path. The app's `Dispatch` is the registry inside
+`command.list` and `machine.list` through the same path. The app's `Dispatch` is the registry inside
 `pathcraft_mcp::invoke_guarded` (§13), followed by `reset_after_panic`, which clears the session
 after an `internal_panic` as the MCP server does
 (the open job and its history stay). Its `Host` (`DesktopHost`) reads and writes
@@ -1054,20 +1056,84 @@ the window system itself (a missing system library such as libxkbcommon-x11) end
 an error message, not a crash. Screen-reader support (eframe's `accesskit` feature) is off for
 now (roadmap, "Open").
 
+**Built: the layout and editors (M2.3).** The shell keeps no job model: after every command
+that may change the job it reads it again with `job.get`, and shows only that. Actions and the
+commands they run (the tooltip of each button names its command):
+
+* *Ribbon.* **Job**: New job (machine from `machine.list`, name; `job.new`), Open, Save and
+  Save as by path (`job.open`, `job.save`; a typed path, no file dialog yet), "Discard unsaved
+  edits" (their `discard`), Undo and Redo (`job.undo`, `job.redo`), Add and Remove setup
+  (`job.edit`), and the tool library. **Geometry**: Import part (`part.import` reads the file
+  and reports its sha256, then one `job.edit` adds the part, its id from the file name);
+  moving, rotating, scaling and mirroring a part is its transform in the inspector.
+  **Toolpaths**: Add facing, profile, pocket or drill, Move up and Move down (`op.move`), Remove
+  operation (`op.remove`), Calculate setup. Simulation and Export carry their packages'
+  placeholders (M2.5, M2.6). The strip: the setup selector (the left panel and new operations
+  follow it), **Calculate all**, and the job status (operations out of date of all enabled
+  ones, the last result, unsaved).
+* *Left panel.* **Setup**: the job's machine (a choice from the library, one `job.edit` of
+  `/machine`) with its axes and controller dialect; for the selected setup: name, workholding,
+  stock (box, from a part, cylinder) and material, WCS register and coordinate origin,
+  clearance, the part to verify against. Fixtures are kept and counted, not edited yet.
+  **Geometry & operations**: the parts, and the operations of the selected setup in run order,
+  each with its status (verified, failed with the error code, out of date, disabled).
+* *Inspector*: the editor of the selection: an operation (facing, profile, pocket, drill: tool,
+  geometry part and selection, the kind's own fields, feeds, heights, entry, leads, retract;
+  `op.update` with a JSON Merge Patch of what changed), a new operation (`op.add`; its feeds
+  start from the tool's preset for the stock's material, else empty, never made up), or a part
+  (units, the 3 × 4 transform; `job.edit`). The **tool library** window edits the job's tools
+  (`job.edit`; a new tool is not centre cutting until the user says so).
+
+An editor is a form over a value of the job: it knows which field is a number, a choice or an
+enum, not what the values mean. Applying sends one command (one undo step) with only what
+changed; an empty optional field is the format's default. A field that does not read as its
+type (`abc`, `inf`, `NaN`, `1e400` for a length, `-2` for a count) is an error beside it, and
+nothing is sent. What the engine rejects (`invalid_job` with every problem and its pointer into
+the job, `unsupported_axis_mode` for rotary workholding) is shown under the ribbon with its
+locations, and the typed values stay to be corrected. Lengths are mm; inch display is open
+(roadmap, "Open").
+
+*Calculate* runs `job.run` on the session's job (`session: true`) for a setup: generate, post
+and verify in one command, never one without the others. A setup is the unit, because the oracle
+verifies a setup's program as one sequence on one stock, so Calculate on an operation calculates
+its setup. The shell keeps the job as each setup was calculated and the outcome (the program and
+report for M2.5's tabs). An operation is **out of date** when anything its result depends on
+differs from that calculated job: the machine, the parts, its setup without the operations, its
+tool, itself, or an operation before it in run order (they leave the stock it starts from).
+Comparing jobs rather than collecting each edit's `changed` pointers makes an undo back to the
+calculated state verified again.
+
 **Built: headless tests (M2.1).** `pathcraft_ui_egui::harness` (feature `harness`; the crate's own tests and
 the app's dev-dependency enable it) runs the shell in `egui_kittest` without a renderer: no
 window, display or GPU, so it runs in `cargo test` on every CI platform. Tests find widgets by
 their accessibility label, click them, run frames and read their rectangles. Text is laid out with
 egui's bundled fonts; labels, layout and state are all there. Pixel snapshots need
-egui_kittest's `wgpu` feature and a GPU or software adapter, and are not part of it.
+egui_kittest's `wgpu` feature and a GPU or software adapter, and are not part of `cargo test`;
+the example `cargo run -p pathcraft --example snapshot --features snapshot -- shell.png` renders the shell offscreen
+that way (it ends with an error when there is no adapter).
+
+**Built: the control channel (M2.7).** `pathcraft --control <port>` lets an agent drive and look
+at the running app over a local socket: `command.run` (a registry command through the same
+guarded `Dispatch` as a UI action, logged in the Commands tab like one), `ui.state` (tabs,
+setups, notices, the command log, the open job) and `ui.screenshot` (a PNG of the next frame,
+from eframe's viewport screenshot). The protocol is in [control-protocol.md](control-protocol.md):
+line-delimited JSON on `std::net::TcpListener`, bound to 127.0.0.1 only and off unless the flag
+is given; every connection starts with `hello` and a token the app prints on stdout (or takes
+from `$PATHCRAFT_CONTROL_TOKEN`), because any local program or web page can reach a loopback
+port. Lines are at most 16 MiB, connections at most 4, and malformed requests get errors. The
+socket threads hand requests to the UI thread through a bounded channel
+(`pathcraft_ui_egui::control`) and wake it with `request_repaint`; the UI thread runs them at
+the start of a frame, before its widgets, in arrival order, so they never interleave with a UI
+action. When the window closes, the app closes the connections and joins every thread.
 
 **Built: the 3D view (M2.4).** `pathcraft_ui_egui::view3d` draws the central region from
 `view.scene` (§9), which the shell runs with `session: true` for the selected setup through
-its `Dispatch` like every action, so it is in the Commands tab. The shell runs it when asked
-(`Shell::refresh_view`, for the packages that open, edit and calculate jobs, and the view's
-*Reload view* button), not on every frame. Without an open job the command answers
-`no_open_job` and the view shows "No job open" and no canvas; any other error, and a result
-that does not decode, is shown in the view. The work is split so that only drawing needs a
+its `Dispatch` like every action, so it is in the Commands tab. The shell runs it before
+drawing the view after the job changed (every edit reads the job again), after a Calculate,
+and when another setup is selected, and on the view's *Reload view* button; not on every
+frame. Without an open job, or with a job that has no setup yet, it is not run: the view
+shows "No job open" and no canvas, or asks for a setup. Any error, and a result that does not
+decode, is shown in the view. The work is split so that only drawing needs a
 GPU: `scene` decodes and checks the result (bad base64, wrong lengths, NaN or infinite
 coordinates, triangle indices past the vertices, unknown classes and counts beyond the caps
 are errors, never a panic or a partial scene), `buffers` builds the vertex and index bytes and
@@ -1229,6 +1295,8 @@ with a location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 
   update check. `deny.toml` bans HTTP and network client crates (`reqwest`, `hyper`, `ureq`, …) in
   every PathCraft crate, and tokio, if a front end ever uses it, runs without its `net`
   feature, so a slip fails CI. An update check would be a separate, opt-in owner decision.
+  The one listener is the desktop app's control channel (§9.1, [control-protocol.md](control-protocol.md)):
+  off unless `--control` is given, bound to 127.0.0.1 only, token first, `std::net` only.
 * **Crash reports** are written locally only: error, stack trace, PathCraft version and platform.
   They contain no part data or file contents, and paths are reduced to file names. The user
   decides whether to attach one to an issue. The CLI (and with it the MCP server) and the

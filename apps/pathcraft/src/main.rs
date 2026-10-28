@@ -17,6 +17,7 @@
 // The engine's CommandError carries every diagnostic; errors are the cold path.
 #![allow(clippy::result_large_err)]
 
+mod control;
 mod fonts;
 mod host;
 mod icon;
@@ -27,18 +28,25 @@ use pathcraft_engine::Registry;
 use pathcraft_job::Machine;
 use pathcraft_ui_egui::Dispatch;
 use pathcraft_ui_egui::Shell;
+use pathcraft_ui_egui::control::Controlled;
+use pathcraft_ui_egui::control::Inbox;
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::io::Write;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
-usage: pathcraft [--machines <dir>]
+usage: pathcraft [--machines <dir>] [--control <port>]
 
 Opens the PathCraft desktop app. The machine library is read from --machines, else
 $PATHCRAFT_MACHINES, else ./machines. Fonts from $PATHCRAFT_FONTS_DIR (a directory of
 .ttf/.otf files) come before the bundled UI fonts. An internal error is reported as internal_panic and
 writes a crash report (no part data, paths reduced to file names) to $PATHCRAFT_CRASH_DIR, else
-pathcraft-crash in the temporary directory.";
+pathcraft-crash in the temporary directory.
+
+--control <port> opens the control channel for agents on 127.0.0.1:<port> only (0: any free
+port; docs/control-protocol.md) and prints {\"control\": {\"address\", \"token\"}} as one line on
+stdout. The token is $PATHCRAFT_CONTROL_TOKEN when set, else a new random one.";
 
 /// The registry behind the last-resort guard: every UI action runs here.
 pub struct GuardedEngine {
@@ -55,13 +63,40 @@ impl Dispatch for GuardedEngine {
     }
 }
 
-/// `--machines <dir>`; anything else is a usage error.
-fn parse(args: &[String]) -> Result<Option<String>, String> {
-    match args {
-        [] => Ok(None),
-        [flag, dir] if flag == "--machines" => Ok(Some(dir.clone())),
-        [flag] if flag == "--machines" => Err("--machines needs a value".to_owned()),
-        [other, ..] => Err(format!("unknown argument {other}")),
+/// The command line.
+#[derive(Debug, Default, PartialEq)]
+struct Args {
+    machines: Option<String>,
+    /// `--control <port>`: the control channel's port (0: the system picks one).
+    control: Option<u16>,
+}
+
+/// `--machines <dir>` and `--control <port>`, each at most once; anything else is a usage error.
+fn parse(args: &[String]) -> Result<Args, String> {
+    let mut out = Args::default();
+    let mut rest = args;
+    loop {
+        match rest {
+            [] => return Ok(out),
+            [flag, value, tail @ ..] if flag == "--machines" && out.machines.is_none() => {
+                out.machines = Some(value.clone());
+                rest = tail;
+            }
+            [flag, value, tail @ ..] if flag == "--control" && out.control.is_none() => {
+                let port = value.parse::<u16>().map_err(|_| {
+                    format!("--control needs a port number from 0 to 65535, not {value:?}")
+                })?;
+                out.control = Some(port);
+                rest = tail;
+            }
+            [flag] if flag == "--machines" || flag == "--control" => {
+                return Err(format!("{flag} needs a value"));
+            }
+            [flag, ..] if flag == "--machines" || flag == "--control" => {
+                return Err(format!("{flag} given twice"));
+            }
+            [other, ..] => return Err(format!("unknown argument {other}")),
+        }
     }
 }
 
@@ -72,15 +107,41 @@ fn load_library(given: Option<String>) -> (BTreeMap<String, Machine>, Vec<String
         .unwrap_or_default()
 }
 
-/// The eframe side: hands each frame to the shell.
+/// The eframe side: hands each frame to the shell, after the control channel's requests.
 struct App {
-    shell: Shell,
+    shell: Controlled,
 }
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut eframe::egui::Ui, _frame: &mut eframe::Frame) {
         self.shell.ui(ui);
     }
+}
+
+/// Starts the control channel on 127.0.0.1:`port` and prints its address and token as one JSON
+/// line on stdout.
+fn start_control(port: u16) -> Result<(control::Server, Inbox), String> {
+    let token = match std::env::var("PATHCRAFT_CONTROL_TOKEN") {
+        Ok(t) => {
+            control::check_token(&t)?;
+            t
+        }
+        Err(std::env::VarError::NotPresent) => control::new_token(),
+        Err(std::env::VarError::NotUnicode(_)) => {
+            return Err("PATHCRAFT_CONTROL_TOKEN is not valid text".to_owned());
+        }
+    };
+    let (outbox, inbox) = pathcraft_ui_egui::control::channel();
+    let server = control::start(port, token.clone(), outbox)
+        .map_err(|e| format!("cannot open the control channel on 127.0.0.1:{port}: {e}"))?;
+    let line = serde_json::json!({
+        "control": { "address": server.addr().to_string(), "token": token }
+    });
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{line}")
+        .and_then(|()| out.flush())
+        .map_err(|e| format!("cannot print the control channel's address: {e}"))?;
+    Ok((server, inbox))
 }
 
 fn main() -> ExitCode {
@@ -91,14 +152,22 @@ fn main() -> ExitCode {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
-    let machines_dir = match parse(&args) {
-        Ok(d) => d,
+    let args = match parse(&args) {
+        Ok(a) => a,
         Err(e) => {
             eprintln!("pathcraft: {e}\n\n{USAGE}");
             return ExitCode::from(2);
         }
     };
-    let (machines, mut notices) = load_library(machines_dir);
+    // Bound before the window opens, so a port in use fails at once.
+    let (control, inbox) = match args.control.map(start_control).transpose() {
+        Ok(c) => c.unzip(),
+        Err(e) => {
+            eprintln!("pathcraft: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let (machines, mut notices) = load_library(args.machines);
     let (prop, mono, font_problems) = fonts::find();
     notices.extend(font_problems);
     let (font_defs, font_problems) = pathcraft_ui_egui::fonts::definitions(prop, mono);
@@ -110,7 +179,10 @@ fn main() -> ExitCode {
         registry: Registry::new(),
         ctx: Ctx::new(Box::new(host::DesktopHost), machines),
     };
-    let mut shell = Some(Shell::new(Box::new(engine)).with_notices(notices));
+    let mut shell = Some(Controlled {
+        shell: Shell::new(Box::new(engine)).with_notices(notices),
+        inbox,
+    });
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("PathCraft")
@@ -131,7 +203,8 @@ fn main() -> ExitCode {
             Box::new(move |cc| {
                 pathcraft_ui_egui::apply_style(&cc.egui_ctx);
                 cc.egui_ctx.set_fonts(font_defs);
-                let mut shell = shell.take().ok_or("the app was created twice")?;
+                let Controlled { mut shell, inbox } =
+                    shell.take().ok_or("the app was created twice")?;
                 // The 3D view draws through egui_wgpu (M2.4).
                 match cc
                     .wgpu_render_state
@@ -145,10 +218,13 @@ fn main() -> ExitCode {
                             .with_notices(vec!["no wgpu renderer: the 3D view cannot draw".into()])
                     }
                 }
+                let shell = Controlled { shell, inbox };
                 Ok(Box::new(App { shell }))
             }),
         )
     }));
+    // The window is gone: close the control channel's connections and join its threads.
+    drop(control);
     match result {
         Ok(Ok(())) => ExitCode::SUCCESS,
         Ok(Err(e)) => {

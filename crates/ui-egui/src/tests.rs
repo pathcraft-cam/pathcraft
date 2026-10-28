@@ -77,7 +77,7 @@ fn tabs_switch_and_the_strip_stays() {
     h.get_by_label("Geometry & operations").click();
     h.run();
     assert_eq!(h.state().left_tab(), LeftTab::GeometryOps);
-    h.get_by_label("Source geometry and the operations in run order (M2.3)");
+    h.get_by_label("No job open: create or open one in the Job tab");
     h.get_by_label("G-code").click();
     h.run();
     assert_eq!(h.state().bottom_tab(), BottomTab::Gcode);
@@ -101,20 +101,21 @@ fn commands_go_through_the_registry_and_are_shown() {
     let mut h = harness(shell());
     let n = Registry::new().entries().count();
     assert_eq!(h.state().command_count(), Some(n));
-    assert_eq!(h.state().log().len(), 1, "one command.list on start");
-    assert_eq!(h.state().log()[0].id, "command.list");
+    let started: Vec<&str> = h.state().log().iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(started, ["command.list", "machine.list"], "on start");
     let err = h
         .state_mut()
         .call("job.validate", json!({ "path": "missing.json" }))
         .unwrap_err();
-    assert_eq!(h.state().log()[1].error.as_ref().unwrap().0, err.code);
+    assert_eq!(h.state().log()[2].error.as_ref().unwrap().0, err.code);
     h.get_by_label("Commands").click();
     h.run();
     h.get_by_label(&format!("{n} registry commands available"));
     h.get_by_label("pathcraft-cli call command.list '{}'");
     h.get_by_label(r#"pathcraft-cli call job.validate '{"path":"missing.json"}'"#);
     h.get_by_label_contains(&format!("{}: ", err.code));
-    assert_eq!(h.get_all_by_label("Copy").count(), 2);
+    h.get_by_label("pathcraft-cli call machine.list '{}'");
+    assert_eq!(h.get_all_by_label("Copy").count(), 3);
 }
 
 use pathcraft_engine::Registry;

@@ -30,6 +30,7 @@ block it.
 | [docs/architecture.md](docs/architecture.md) | Crate layers, job model, toolpath IR, posts, G-code parser, command registry, determinism, multi-axis design |
 | [docs/oracle.md](docs/oracle.md) | The verifier: inputs, pipeline, tolerances, analytic tests, reference corpus (owner-owned) |
 | [docs/gcode.md](docs/gcode.md) | Safe G-code output subset, cross-controller hazards, parser specification |
+| [docs/control-protocol.md](docs/control-protocol.md) | The desktop app's control channel for agents: methods, token, limits, error codes |
 | [docs/roadmap.md](docs/roadmap.md) | Stage gates, milestones M0–M7 with measurable exit criteria, blocking questions, open items |
 | [AGENTS.md](AGENTS.md) | Rules for everyone, human or AI agent, who changes this repository |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Licence terms for contributions, clean-room statement |

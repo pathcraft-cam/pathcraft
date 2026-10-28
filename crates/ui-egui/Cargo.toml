@@ -12,7 +12,8 @@ layer = 6
 [features]
 # The headless test harness (`pathcraft_ui_egui::harness`) for the UI tests of this crate, the
 # app and later packages. It needs no display and no GPU.
-harness = ["dep:egui_kittest"]
+# It loads machine files for the tests' library, hence the job model.
+harness = ["dep:egui_kittest", "dep:pathcraft-job"]
 # The 3D view's GPU renderer (an egui_wgpu paint callback); the desktop app enables it. Without
 # it the view loads and checks its data but says it cannot draw.
 wgpu = ["dep:egui-wgpu"]
@@ -26,6 +27,7 @@ egui_kittest = { version = "0.36.2", optional = true }
 egui-wgpu = { version = "0.36.2", optional = true }
 pathcraft-geom = { path = "../geom" }
 pathcraft-engine = { path = "../engine" }
+pathcraft-job = { path = "../job", optional = true }
 serde_json.workspace = true
 # The font parser egui uses; the shell checks a font file with it before egui sees it, because
 # egui panics on a font it cannot parse. Keep the version egui's epaint resolves.
@@ -33,6 +35,7 @@ skrifa = { version = "0.44.0", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 egui_kittest = "0.36.2"
+pathcraft-job = { path = "../job" }
 # The benchmark builds an IR program.
 pathcraft-ir = { path = "../ir" }
 

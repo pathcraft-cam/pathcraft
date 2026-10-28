@@ -597,11 +597,16 @@ version = "0.36.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5eb3f3effb2726fee23449293e67acbf6cc6ce35525b1722bd5743bb348114d5"
 dependencies = [
+ "eframe",
  "egui",
+ "egui-wgpu",
+ "image",
  "kittest",
  "log",
+ "pollster",
  "serde",
  "toml",
+ "wgpu",
 ]
 
 [[package]]
@@ -1729,10 +1734,12 @@ name = "pathcraft"
 version = "0.0.0"
 dependencies = [
  "eframe",
+ "egui_kittest",
  "pathcraft-engine",
  "pathcraft-job",
  "pathcraft-mcp",
  "pathcraft-ui-egui",
+ "pollster",
  "serde_json",
  "winit",
 ]
@@ -1915,6 +1922,7 @@ dependencies = [
  "pathcraft-engine",
  "pathcraft-geom",
  "pathcraft-ir",
+ "pathcraft-job",
  "serde_json",
  "skrifa",
 ]
