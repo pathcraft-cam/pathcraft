@@ -11,7 +11,7 @@ const MACHINE: &str = include_str!("../../../machines/generic-grbl-300x300.json"
 
 /// An in-memory host; files are shared so a test can look at what was written.
 #[derive(Clone, Default)]
-struct MemHost(Rc<RefCell<BTreeMap<String, Vec<u8>>>>);
+pub(crate) struct MemHost(pub(crate) Rc<RefCell<BTreeMap<String, Vec<u8>>>>);
 
 impl Host for MemHost {
     fn read(&self, path: &str) -> Result<Vec<u8>, String> {
@@ -27,7 +27,7 @@ impl Host for MemHost {
     }
 }
 
-fn ctx_with(files: &[(&str, Vec<u8>)]) -> Ctx {
+pub(crate) fn ctx_with(files: &[(&str, Vec<u8>)]) -> Ctx {
     let host = MemHost::default();
     for (p, b) in files {
         host.0.borrow_mut().insert((*p).to_owned(), b.clone());
@@ -84,6 +84,11 @@ fn documented_examples_run() {
     for e in r.entries() {
         for ex in &e.docs.examples {
             let mut ctx = ctx_with(&[]);
+            for c in &ex.before {
+                if let Err(err) = r.invoke(&mut ctx, &c.command, c.params.clone()) {
+                    panic!("{}: {}: {} failed: {err:?}", e.id, ex.title, c.command);
+                }
+            }
             let got = r.invoke(&mut ctx, e.id, ex.params.clone());
             match (&ex.expect, got) {
                 (Expect::Ok(None), Ok(_)) => {}
@@ -149,8 +154,19 @@ fn command_list_and_describe() {
             "command.describe",
             "command.list",
             "gcode.verify",
+            "job.edit",
+            "job.get",
+            "job.new",
+            "job.open",
+            "job.redo",
             "job.run",
+            "job.save",
+            "job.undo",
             "job.validate",
+            "op.add",
+            "op.move",
+            "op.remove",
+            "op.update",
             "part.import",
             "sim.render_png",
             "toolpath.generate"
@@ -911,6 +927,7 @@ fn nothing_is_written_when_verification_fails() {
         &load::JobSource {
             path: Some("corpus/block/job.json".into()),
             job: None,
+            session: false,
         },
     )
     .unwrap();

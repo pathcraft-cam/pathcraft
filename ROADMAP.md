@@ -1,8 +1,8 @@
 # PathCraft roadmap
 
-**Stage: pre-alpha (Phase 1)** since 2026-10-27 (D37): every M0 exit criterion passes in CI · next: alpha at the end of M1 ([stages](docs/roadmap.md#stages)) · M1 under way: 16 of 17 packages in
+**Stage: pre-alpha (Phase 1)** since 2026-10-27 (D37): every M0 exit criterion passes in CI · next: alpha at the end of M1 ([stages](docs/roadmap.md#stages)) · M1 under way: 16 of 17 packages in · M2 under way: 1 of 8 packages in
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (review against the code, D40)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.2: job editing, undo and redo)
 
 PathCraft turns parts (STL, STEP, DXF/SVG) into G-code that an independent simulator has verified
 against part and stock; a program that fails verification is never written out. v1.0 machines in
@@ -19,8 +19,8 @@ against part and stock; a program that fails verification is never written out. 
 
 | Number | Value | Kind |
 |---|---|---|
-| Code | M0 complete (12 packages): workspace and CI gates, STL import, job/IR/machine formats, facing, GRBL post, G-code reader, oracle for flat cutters, engine, CLI with `run`/`verify`/`render`, MCP server, 5-part corpus. M1: 16 of 17 packages: 2D geometry and offsets, DXF/SVG import, profile, pocket, drilling, ordering, entries and leads, unreachable-material warnings, 2D verification parts and the `pathcraft-reference` crate, the M1 oracle (arcs and helices, `KeepOut` fixtures, achievable surface, G61), 15-part corpus. `cargo xtask ci` passes on `main`; 407 tests. Per package: the Done column in [roadmap.md](docs/roadmap.md) | measured |
-| Remaining to **v1.0** (M1–M5, 3-axis) | **~546 agent-hours** | estimated: the open M1 package (M1.13: 8 h) plus the M2–M5 estimates; so far estimates run 5–8× high ([roadmap.md](docs/roadmap.md), D39) |
+| Code | M0 complete (12 packages): workspace and CI gates, STL import, job/IR/machine formats, facing, GRBL post, G-code reader, oracle for flat cutters, engine, CLI with `run`/`verify`/`render`, MCP server, 5-part corpus. M1: 16 of 17 packages: 2D geometry and offsets, DXF/SVG import, profile, pocket, drilling, ordering, entries and leads, unreachable-material warnings, 2D verification parts and the `pathcraft-reference` crate, the M1 oracle (arcs and helices, `KeepOut` fixtures, achievable surface, G61), 15-part corpus. M2: 1 of 8 packages: job editing commands with undo and redo (M2.2). `cargo xtask ci` passes on `main`; 422 tests. Per package: the Done column in [roadmap.md](docs/roadmap.md) | measured |
+| Remaining to **v1.0** (M1–M5, 3-axis) | **~532 agent-hours** | estimated: the open M1 package (M1.13: 8 h) plus the open M2–M5 estimates; so far estimates run 5–8× high ([roadmap.md](docs/roadmap.md), D39) |
 | Remaining to **4th axis** (M6–M7) | **~290 agent-hours** (±100 %) | estimated |
 | Corpus | **15 parts pass**: 0 gouges, 0 rapid or limit errors; coverage 98.8–100 % (lowest: 09-drill-grid) | measured, `cargo xtask verify-corpus` |
 | Owner questions open | **0** | counted from the issue tracker |

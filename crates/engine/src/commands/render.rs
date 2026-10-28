@@ -42,6 +42,9 @@ pub struct RenderParams {
     /// Path of the job file. Give this or `job`.
     #[serde(default)]
     pub path: Option<String>,
+    /// True: the job open in the session, with its unsaved edits. Give this, `path` or `job`.
+    #[serde(default)]
+    pub session: bool,
     /// The job itself. Give this or `path`.
     #[serde(default)]
     pub job: Option<Value>,
@@ -203,11 +206,13 @@ impl Command for RenderPng {
             read_only: false,
             examples: vec![
                 Example {
+                    before: vec![],
                     title: "A job whose part file is missing".into(),
                     params: serde_json::json!({ "job": crate::commands::job::example_job(), "output": "out.png" }),
                     expect: Expect::Error(code::IO.into()),
                 },
                 Example {
+                    before: vec![],
                     title: "An image size out of range".into(),
                     params: serde_json::json!({ "job": crate::commands::job::example_job(), "size": 0 }),
                     expect: Expect::Error(code::INVALID_PARAMS.into()),
@@ -232,6 +237,7 @@ impl Command for RenderPng {
             &JobSource {
                 path: p.path,
                 job: p.job,
+                session: p.session,
             },
         )?;
         let (input, report, stock, diagnostics) = if p.gcode.is_empty() {

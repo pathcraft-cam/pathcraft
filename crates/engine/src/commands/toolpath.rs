@@ -25,6 +25,9 @@ pub struct GenerateParams {
     /// Path of the job file. Give this or `job`.
     #[serde(default)]
     pub path: Option<String>,
+    /// True: the job open in the session, with its unsaved edits. Give this, `path` or `job`.
+    #[serde(default)]
+    pub session: bool,
     /// The job itself. Give this or `path`.
     #[serde(default)]
     pub job: Option<serde_json::Value>,
@@ -59,6 +62,7 @@ impl Command for Generate {
                     .into(),
             read_only: true,
             examples: vec![Example {
+                before: vec![],
                 title: "A job whose part file is missing".into(),
                 params: serde_json::json!({ "job": crate::commands::job::example_job() }),
                 expect: Expect::Error(code::IO.into()),
@@ -72,6 +76,7 @@ impl Command for Generate {
             &JobSource {
                 path: p.path,
                 job: p.job,
+                session: p.session,
             },
         )?;
         let g = pipeline::generate(ctx, &loaded, p.setup.as_deref())?;
