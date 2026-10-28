@@ -328,12 +328,16 @@ pub(crate) fn transform_drawing(
     let s1 = (a * a + c * c).sqrt();
     let s2 = (b * b + d * d).sqrt();
     let similar = (s1 - s2).abs() <= 1e-9 * s1.max(s2) && (a * b + c * d).abs() <= 1e-9 * s1 * s2;
-    if !flat || !similar || a * d - b * c <= 0.0 {
+    let det = a * d - b * c;
+    if !flat || !similar || det == 0.0 || !det.is_finite() {
         return Err(
-            "a 2D drawing's transform must turn it about Z, scale it uniformly and move it; it cannot tilt, stretch or mirror it"
+            "a 2D drawing's transform must turn it about Z, mirror it in its plane, scale it uniformly and move it; it cannot tilt or stretch it"
                 .to_owned(),
         );
     }
+    // A mirror reverses the turning direction of every arc (D43), as the DXF reader does for a
+    // mirrored object plane.
+    let flip = if det < 0.0 { -1.0 } else { 1.0 };
     let z = r2[3];
     if *t == pathcraft_job::IDENTITY {
         return Ok((curves, z));
@@ -347,7 +351,7 @@ pub(crate) fn transform_drawing(
             let vs = pl
                 .vertices()
                 .iter()
-                .map(|v| pathcraft_geom::Vertex::arc(map(v.p), v.bulge))
+                .map(|v| pathcraft_geom::Vertex::arc(map(v.p), flip * v.bulge))
                 .collect();
             Polyline::new(vs, pl.is_closed())
                 .map_err(|e| format!("the transformed drawing is invalid: {e}"))
@@ -391,7 +395,8 @@ pub(crate) fn import_stl(
     Ok((mesh, diags))
 }
 
-/// Applies a row-major 3×4 affine transform to every vertex.
+/// Applies a row-major 3×4 affine transform to every vertex. A mirror (negative determinant)
+/// also reverses every triangle, so the normals keep pointing out of the solid (D43).
 pub(crate) fn transform(mesh: &Mesh, t: &[[f64; 4]; 3]) -> Result<Mesh, CommandError> {
     if *t == pathcraft_job::IDENTITY {
         return Ok(mesh.clone());
@@ -402,7 +407,18 @@ pub(crate) fn transform(mesh: &Mesh, t: &[[f64; 4]; 3]) -> Result<Mesh, CommandE
         .iter()
         .map(|&p| Vec3::new(row(&t[0], p), row(&t[1], p), row(&t[2], p)))
         .collect();
-    Mesh::new(vertices, mesh.triangles().to_vec()).map_err(|e| {
+    let [r0, r1, r2] = t;
+    let det = r0[0] * (r1[1] * r2[2] - r1[2] * r2[1]) - r0[1] * (r1[0] * r2[2] - r1[2] * r2[0])
+        + r0[2] * (r1[0] * r2[1] - r1[1] * r2[0]);
+    let triangles = if det < 0.0 {
+        mesh.triangles()
+            .iter()
+            .map(|&[a, b, c]| [a, c, b])
+            .collect()
+    } else {
+        mesh.triangles().to_vec()
+    };
+    Mesh::new(vertices, triangles).map_err(|e| {
         CommandError::new(
             code::IMPORT_FAILED,
             format!("the transformed part is invalid: {e}"),
@@ -413,6 +429,112 @@ pub(crate) fn transform(mesh: &Mesh, t: &[[f64; 4]; 3]) -> Result<Mesh, CommandE
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pathcraft_geom::Vec2;
+    use pathcraft_geom::Vertex;
+
+    /// The signed volume of a closed mesh: positive when every triangle faces outwards.
+    fn signed_volume(m: &Mesh) -> f64 {
+        let v = m.vertices();
+        m.triangles()
+            .iter()
+            .map(|&[a, b, c]| {
+                let (p, q, r) = (v[a as usize], v[b as usize], v[c as usize]);
+                p.dot(q.cross(r)) / 6.0
+            })
+            .sum()
+    }
+
+    /// D43: a mirrored solid keeps its volume and its outward winding.
+    #[test]
+    fn a_mirrored_mesh_keeps_its_triangles_facing_out() {
+        let p = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+        // A tetrahedron with outward winding, deliberately not symmetric.
+        let m = Mesh::new(
+            vec![
+                p(0.0, 0.0, 0.0),
+                p(4.0, 0.0, 0.0),
+                p(0.0, 3.0, 0.0),
+                p(1.0, 1.0, 2.0),
+            ],
+            vec![[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]],
+        )
+        .unwrap();
+        let before = signed_volume(&m);
+        assert!(before > 0.0);
+        let mirror = [
+            [-1.0, 0.0, 0.0, 10.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ];
+        let out = transform(&m, &mirror).unwrap();
+        assert!(
+            (signed_volume(&out) - before).abs() < 1e-12,
+            "{}",
+            signed_volume(&out)
+        );
+        assert_eq!(out.vertices()[1], p(6.0, 0.0, 0.0));
+        // A turn keeps the triangles as they are.
+        let turn = [
+            [0.0, -1.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ];
+        let out = transform(&m, &turn).unwrap();
+        assert_eq!(out.triangles(), m.triangles());
+        assert!((signed_volume(&out) - before).abs() < 1e-12);
+    }
+
+    /// D43: a mirrored drawing's arcs are the mirror images of the original arcs, so every
+    /// point along them is mirrored too, and a closed loop keeps its area.
+    #[test]
+    fn a_mirrored_drawing_keeps_its_arcs() {
+        // A D shape: a straight edge from (0, 0) to (0, 10), then a counter-clockwise half
+        // circle (bulge 1) back to the start, through (-5, 5): the arc bulges towards -x.
+        let d = Polyline::new(
+            vec![
+                Vertex::line(Vec2::new(0.0, 0.0)),
+                Vertex::arc(Vec2::new(0.0, 10.0), 1.0),
+            ],
+            true,
+        )
+        .unwrap();
+        let area = d.signed_area().unwrap().abs();
+        let mirror = [
+            [-1.0, 0.0, 0.0, 20.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 3.0],
+        ];
+        let (out, z) = transform_drawing(vec![d.clone()], &mirror).unwrap();
+        assert_eq!(z, 3.0);
+        let m = &out[0];
+        assert!((m.signed_area().unwrap().abs() - area).abs() < 1e-9);
+        let pts = m.linearize(1e-4, 100_000).unwrap();
+        let orig = d.linearize(1e-4, 100_000).unwrap();
+        // Mirrored by x -> 20 - x the arc bulges towards +x: its far point is (25, 5). Without
+        // the bulge flip it would bulge back over the straight edge, to (15, 5).
+        let min_x = pts.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
+        let max_x = pts.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max);
+        assert!(
+            (min_x - 20.0).abs() < 1e-9 && (max_x - 25.0).abs() < 1e-3,
+            "{min_x} {max_x}"
+        );
+        // Every point of the mirrored outline is the mirror of a point of the original.
+        for q in &pts {
+            let back = Vec2::new(20.0 - q.x, q.y);
+            let near = orig
+                .iter()
+                .map(|o| (*o - back).length())
+                .fold(f64::INFINITY, f64::min);
+            assert!(near < 1e-3, "{q:?} has no original near {back:?}");
+        }
+        // A stretch stays refused.
+        let stretch = [
+            [-2.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ];
+        assert!(transform_drawing(vec![d], &stretch).is_err());
+    }
 
     #[test]
     fn sibling_paths() {

@@ -251,8 +251,13 @@ fn references_ids_and_values_are_checked() {
         errors(|v| v["parts"][0]["source"]["sha256"] = json!("ABC")),
         one("invalid_value", "/parts/0/source/sha256")
     );
+    // A mirror is a valid placement (D43); a singular transform is not.
     assert_eq!(
         errors(|v| v["parts"][0]["transform"] = json!([[-1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]])),
+        vec![]
+    );
+    assert_eq!(
+        errors(|v| v["parts"][0]["transform"] = json!([[1, 0, 0, 0], [0, 0, 0, 0], [0, 0, 1, 0]])),
         one("invalid_value", "/parts/0/transform")
     );
     assert_eq!(
