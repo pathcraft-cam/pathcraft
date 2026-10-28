@@ -231,9 +231,11 @@ regenerating them for anything but an additive change (D27) is a format change. 
 tool axis, `{"facing": {…}}` for the operation kind), except cutters and machine axes, which
 carry a `kind` field. A tool-library entry is `{ id, tool, presets }` with the physical `Tool`
 of `pathcraft-tool` inside. Part transforms are row-major 3×4 matrices (default identity; the
-linear part must have a positive determinant; a drawing's may only turn it about Z, scale it
-uniformly and move it, so its arcs stay circular and its plane level, anything else is
-`unsupported`), WCS orientations row-major 3×3 rotations. A
+linear part must be invertible; a negative determinant mirrors the part (D43), and the engine
+then reverses every triangle's winding and every arc's turning direction, so a mirrored solid
+stays closed with outward normals and a mirrored drawing's arcs stay on their mirrored circles;
+a drawing's may only turn it about Z, mirror it in its plane, scale it uniformly and move it, so
+its arcs stay circular and its plane level, anything else is `unsupported`), WCS orientations row-major 3×3 rotations. A
 reference to a missing tool, part or machine is `unknown_reference`; values a build does not
 implement yet (STEP and 3MF parts, face and edge selections, stock from a mesh) are
 `unsupported`.

@@ -140,10 +140,12 @@ impl Job {
             e.id(ptr(&at, "id"), &p.id, &mut part_ids, "part");
             self.check_source(&mut e, &ptr(&at, "source"), &p.source);
             let lin = p.transform.map(|r| [r[0], r[1], r[2]]);
-            if !(det3(lin).is_finite() && det3(lin) > 0.0) {
+            // A negative determinant mirrors the part (D43); the engine then reverses triangle
+            // winding and arc direction, so the placed part stays a valid solid or drawing.
+            if !(det3(lin).is_finite() && det3(lin) != 0.0) {
                 e.invalid(
                     ptr(&at, "transform"),
-                    "the linear part must have a positive determinant (no mirroring, not singular)",
+                    "the linear part must be invertible (its determinant is zero, so the part would collapse)",
                 );
             }
         }

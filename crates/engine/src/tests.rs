@@ -618,14 +618,14 @@ fn a_profile_on_the_curves_passes_against_the_derived_part() {
     );
 }
 
-/// A drawing can turn about Z, scale and move; a tilt or a mirror is an error at the transform.
+/// A drawing can turn about Z, mirror in its plane, scale and move; a tilt or a stretch is an
+/// error at the transform, and a singular transform an invalid job.
 #[test]
 fn a_drawing_transform_must_keep_it_level() {
-    // A mirror is already an invalid job (the transform's determinant); a tilt or a stretch
-    // is valid for a solid but not for a drawing.
+    // A tilt or a stretch is valid for a solid but not for a drawing.
     for (t, want) in [
         (
-            json!([[-1, 0, 0, 80], [0, 1, 0, 15], [0, 0, 1, 21]]),
+            json!([[0, 0, 0, 80], [0, 1, 0, 15], [0, 0, 1, 21]]),
             code::INVALID_JOB,
         ),
         (
@@ -661,6 +661,41 @@ fn a_drawing_transform_must_keep_it_level() {
     assert_eq!(e.code, "verification_failed", "{e}");
     assert!(e.diagnostics.iter().any(|d| d.code == "gouge"));
     assert!(host.0.borrow().get("out.nc").is_none());
+}
+
+/// D43: a mirrored drawing is placed and verified like any other. Mirrored about x = 50 the
+/// 60 × 30 plate lands exactly where the unmirrored one does, so it passes against the same
+/// island STL and cuts the same outline.
+#[test]
+fn job_run_profiles_a_mirrored_dxf_part() {
+    let run = |t: Value| {
+        let (mut ctx, host) = plate_job(Some(t), true);
+        let v = Registry::new()
+            .invoke(
+                &mut ctx,
+                "job.run",
+                json!({ "path": "j/job.json", "output": "out.nc" }),
+            )
+            .unwrap_or_else(|e| panic!("{e}\n{:?}", e.diagnostics));
+        assert_eq!(v["value"]["report"]["pass"], json!(true), "{v:#}");
+        let text = String::from_utf8(host.0.borrow().get("out.nc").cloned().unwrap()).unwrap();
+        let mut xs: Vec<i64> = text
+            .lines()
+            .filter(|l| l.starts_with("G1"))
+            .flat_map(|l| {
+                l.split_whitespace()
+                    .filter_map(|w| w.strip_prefix('X'))
+                    .map(|x| (x.parse::<f64>().unwrap() * 1000.0).round() as i64)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        xs.sort_unstable();
+        xs.dedup();
+        (xs.first().copied(), xs.last().copied())
+    };
+    let plain = run(json!([[1, 0, 0, 20], [0, 1, 0, 15], [0, 0, 1, 21]]));
+    let mirrored = run(json!([[-1, 0, 0, 80], [0, 1, 0, 15], [0, 0, 1, 21]]));
+    assert_eq!(plain, mirrored);
 }
 
 /// part.import reads SVG too; a broken drawing is an import error with a line, never a panic.
