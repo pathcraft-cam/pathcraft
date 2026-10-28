@@ -2,7 +2,7 @@
 
 **Stage: pre-alpha (Phase 1)** since 2026-10-27 (D37): every M0 exit criterion passes in CI · next: alpha at the end of M1 ([stages](docs/roadmap.md#stages)) · M1 under way: 17 of 18 packages in · M2 under way: 2 of 8 packages in
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (D45 applied: bundled UI fonts)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (D47, D48 open)
 
 PathCraft turns parts (STL, STEP, DXF/SVG) into G-code that an independent simulator has verified
 against part and stock; a program that fails verification is never written out. v1.0 machines in
@@ -23,7 +23,7 @@ against part and stock; a program that fails verification is never written out. 
 | Remaining to **v1.0** (M1–M5, 3-axis) | **~512 agent-hours** | estimated: the open M1 package (M1.18, Smoothieware post: 2 h) plus the open M2–M5 estimates; so far estimates run 5–8× high ([roadmap.md](docs/roadmap.md), D39) |
 | Remaining to **4th axis** (M6–M7) | **~290 agent-hours** (±100 %) | estimated |
 | Corpus | **16 parts pass**: 0 gouges, 0 rapid or limit errors; coverage 98.8–100 % (lowest: 09-drill-grid) | measured, `cargo xtask verify-corpus` |
-| Owner questions open | **0** | counted from the issue tracker |
+| Owner questions open | **2** (D47: tab regions; D48: holes larger than the drill) | counted from the issue tracker |
 
 Corpus numbers are measured by the oracle (`cargo xtask verify-corpus`), never estimated.
 
@@ -47,8 +47,10 @@ Agent time is not what limits progress; these items are (D39). In order:
 1. The Smoothieware hardware check (I/J mode, preamble words, firmware build, arc-radius check;
    architecture §6), before the Smoothieware post (M1.18). The GRBL arcs and the LinuxCNC post
    have landed (M1.13).
-2. Add your research notes to `p3rd1x/pathcraft-research` (D34), into the scaffold its README
+2. Answer D47 (where tab ignore regions come from) and D48 (drilled holes larger than the
+   tool): together they block the M1 coverage criterion.
+3. Add your research notes to `p3rd1x/pathcraft-research` (D34), into the scaffold its README
    describes.
-3. At the end of M1: cut at least 3 corpus 2.5D parts on the Smoothieware machine for alpha
+4. At the end of M1: cut at least 3 corpus 2.5D parts on the Smoothieware machine for alpha
    ([stages](docs/roadmap.md#stages)).
-4. Open pull requests waiting for review or merge.
+5. Open pull requests waiting for review or merge.
