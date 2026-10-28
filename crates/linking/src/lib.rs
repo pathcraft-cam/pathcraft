@@ -1,10 +1,10 @@
 //! Leads, ramps, retracts and ordering (architecture §2).
 //!
-//! v1 (M0) links chains with the strict rapid policy of architecture §3: every rapid moves only
+//! Chains are linked with the strict rapid policy of architecture §3: every rapid moves only
 //! along the tool axis or only across it at `safe_z`, and a rapid descent stops `RAPID_STANDOFF`
-//! above the remaining material; the rest of the way down is a plunge at the plunge feed. Between
-//! chains the tool retracts fully to `safe_z`. Ramps, helices, leads and other retract modes
-//! return `unsupported` until they land (M1).
+//! above the remaining material; the rest of the way down is a plunge, a ramp or a helix. Between
+//! chains the tool retracts fully to `safe_z`; the other retract modes return `unsupported`.
+//! Lead arcs and helix turns are IR arcs, which the post writes as G2/G3 (architecture §6).
 #![forbid(unsafe_code)]
 #![deny(
     clippy::unwrap_used,

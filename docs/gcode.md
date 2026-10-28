@@ -1,6 +1,6 @@
 # G-code output and input rules
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (W-PATHCTL: no warning for G61 where the profile documents exact path, D29)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-28 · **Change:** minor (M1.13: arc pieces, LinuxCNC preamble, round trip with arcs)
 
 The detailed rules for the G-code PathCraft writes and reads. The post-processor design is in
 [architecture §6](architecture.md#6-post-processor-design-pathcraft-post-l4) and the parser
@@ -19,12 +19,18 @@ keys are defined in §8.
 - **Motion.** G0, G1, G2, G3 (arcs only where the dialect's arc semantics are verified,
   architecture §6), IJK center format only, with the I/J/K word for each plane axis always emitted explicitly (even when 0, which avoids GRBL error 35 when an offset is omitted [V] GR-IF).
   - Arcs ≤ 180° per block. Split full circles (GR-FAQ advice [V]; GRBL has no P word [V]).
+    PathCraft's posts write pieces of at most 90° and never a P word, so a helix of several
+    turns is a sequence of quarter turns (architecture §6).
   - Helical Z is allowed in G17.
   - G18/G19 arcs are only emitted when the profile flag `arcs_xz_yz` is set (all listed controllers document G17–G19 except where noted). Otherwise linearize.
-- **Arc accuracy.** Guarantee |r_start − r_end| ≤ 0.001 mm (0.00004 in). That beats the strictest documented limit, NIST/Mach3 0.002 mm [V]. Linearize arcs with r < ~0.05 mm or r > ~5 m (helps with GRBL error 33 [V] GR-IF) [J].
+- **Arc accuracy.** Guarantee |r_start − r_end| ≤ 0.001 mm (0.00004 in), checked on the
+  rounded words (architecture §6, "Exactness after rounding"). That beats the strictest documented limit, NIST/Mach3 0.002 mm [V]. Linearize arcs with r < ~0.05 mm or r > ~5 m (helps with GRBL error 33 [V] GR-IF) [J].
 - **Modes.** G17, G20/G21, G90, G94, G54..G59. G91 is never used for toolpaths.
   GRBL 1.1 lists G40, G43.1 and G49, G80, G91.1 and G93/G94 among its modal groups [V] GR-CMD,
   so its preamble carries every mandatory word: `G21`, `G17 G90 G91.1 G94`, `G40 G80 G49`, `G54`.
+  LinuxCNC documents the same words [V] LC-G, plus G61 as exact path, so its preamble is
+  `G21`, `G17 G90 G91.1 G94`, `G40 G80 G49`, `G61`, `G54`. The oracle reads LinuxCNC output
+  with the RS274NGC profile (G61 exact path, arc tolerance 0.002 mm, stricter than LC-G's).
   - **Exact path (D29).** On dialects that document G61 as exact-path mode (LinuxCNC, Mach3/4)
     the preamble sets `G61`. Reason: their default blending (G64) lets the cut path deviate
     from the programmed path by an amount set in the controller's configuration, which the
@@ -250,7 +256,11 @@ The reader must parse every line PathCraft emits for every v1 profile with zero 
 
 - each move's end position equals the IR's, rounded as the post writes it, within 1e-6 mm;
 - each move's kind (rapid or feed) and feed, as written, match the IR's;
-- a move that rounds to no change is absent, and the only other moves allowed are the post's own rapids (preamble, retracts between files).
+- a straight move that rounds to no change is absent, and the only other moves allowed are the
+  post's own rapids (preamble, retracts between files) and the pieces an IR arc is written as:
+  G2/G3 or chords at its feed, each ending within 0.001 mm of its circle and within its height
+  range;
+- every IR arc in the corpus is written with G2/G3 (both corpus dialects have verified arcs).
 
 The oracle judges the text against part, stock and machine, not against what the job asked for, so this test is what catches a post that writes a different feed or position than the IR's.
 

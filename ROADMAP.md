@@ -1,8 +1,8 @@
 # PathCraft roadmap
 
-**Stage: pre-alpha (Phase 1)** since 2026-10-27 (D37): every M0 exit criterion passes in CI · next: alpha at the end of M1 ([stages](docs/roadmap.md#stages)) · M1 under way: 16 of 17 packages in
+**Stage: pre-alpha (Phase 1)** since 2026-10-27 (D37): every M0 exit criterion passes in CI · next: alpha at the end of M1 ([stages](docs/roadmap.md#stages)) · M1 under way: 17 of 18 packages in
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-27 · **Change:** minor (D41: M2 may start; owner list after #20)
+> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-28 · **Change:** minor (M1.13: arcs and LinuxCNC post; M1.18 split off)
 
 PathCraft turns parts (STL, STEP, DXF/SVG) into G-code that an independent simulator has verified
 against part and stock; a program that fails verification is never written out. v1.0 machines in
@@ -19,10 +19,10 @@ against part and stock; a program that fails verification is never written out. 
 
 | Number | Value | Kind |
 |---|---|---|
-| Code | M0 complete (12 packages): workspace and CI gates, STL import, job/IR/machine formats, facing, GRBL post, G-code reader, oracle for flat cutters, engine, CLI with `run`/`verify`/`render`, MCP server, 5-part corpus. M1: 16 of 17 packages: 2D geometry and offsets, DXF/SVG import, profile, pocket, drilling, ordering, entries and leads, unreachable-material warnings, 2D verification parts and the `pathcraft-reference` crate, the M1 oracle (arcs and helices, `KeepOut` fixtures, achievable surface, G61), 15-part corpus. `cargo xtask ci` passes on `main`; 381 tests. Per package: the Done column in [roadmap.md](docs/roadmap.md) | measured |
-| Remaining to **v1.0** (M1–M5, 3-axis) | **~546 agent-hours** | estimated: the open M1 package (M1.13: 8 h) plus the M2–M5 estimates; so far estimates run 5–8× high ([roadmap.md](docs/roadmap.md), D39) |
+| Code | M0 complete (12 packages): workspace and CI gates, STL import, job/IR/machine formats, facing, GRBL post, G-code reader, oracle for flat cutters, engine, CLI with `run`/`verify`/`render`, MCP server, 5-part corpus. M1: 17 of 18 packages: 2D geometry and offsets, DXF/SVG import, profile, pocket, drilling, ordering, entries and leads, unreachable-material warnings, 2D verification parts and the `pathcraft-reference` crate, the M1 oracle (arcs and helices, `KeepOut` fixtures, achievable surface, G61), arc output (G2/G3) and the LinuxCNC post, 16-part corpus. `cargo xtask ci` passes on `main`; TESTCOUNT tests. Per package: the Done column in [roadmap.md](docs/roadmap.md) | measured |
+| Remaining to **v1.0** (M1–M5, 3-axis) | **~540 agent-hours** | estimated: the open M1 package (M1.18, Smoothieware post: 2 h) plus the M2–M5 estimates; so far estimates run 5–8× high ([roadmap.md](docs/roadmap.md), D39) |
 | Remaining to **4th axis** (M6–M7) | **~290 agent-hours** (±100 %) | estimated |
-| Corpus | **15 parts pass**: 0 gouges, 0 rapid or limit errors; coverage 98.5–100 % (lowest: 09-drill-grid) | measured, `cargo xtask verify-corpus` |
+| Corpus | **16 parts pass**: 0 gouges, 0 rapid or limit errors; coverage 98.5–100 % (lowest: 09-drill-grid) | measured, `cargo xtask verify-corpus` |
 | Owner questions open | **0** | counted from the issue tracker |
 
 Corpus numbers are measured by the oracle (`cargo xtask verify-corpus`), never estimated.
@@ -32,7 +32,7 @@ Corpus numbers are measured by the oracle (`cargo xtask verify-corpus`), never e
 | Milestone | Scope | Estimate | Blocked by |
 |---|---|---|---|
 | M0 | Walking skeleton: facing, GRBL post, G-code parser, heightmap oracle, CLI, MCP | ≈ 78 h | — |
-| M1 | 2.5D core: profile, pocket, zigzag, drilling, entries, ordering, DXF/SVG, LinuxCNC and Smoothieware posts | ≈ 166 h | — |
+| M1 | 2.5D core: profile, pocket, zigzag, drilling, entries, ordering, DXF/SVG, LinuxCNC and Smoothieware posts | ≈ 168 h | — |
 | M2 | Desktop UI v1 | ≈ 120 h | — |
 | M3 | 3D finishing and roughing, STEP and 3MF import | ≈ 166 h | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | ≈ 150 h | — |
@@ -45,8 +45,8 @@ Corpus numbers are measured by the oracle (`cargo xtask verify-corpus`), never e
 Agent time is not what limits progress; these items are (D39). In order:
 
 1. The Smoothieware hardware check (I/J mode, preamble words, firmware build, arc-radius check;
-   architecture §6), before the Smoothieware part of M1.13. The GRBL arcs and the LinuxCNC post
-   no longer wait: M1.15 is in.
+   architecture §6), before the Smoothieware post (M1.18). The GRBL arcs and the LinuxCNC post
+   have landed (M1.13).
 2. Add your research notes to `p3rd1x/pathcraft-research` (D34), into the scaffold its README
    describes.
 3. At the end of M1: cut at least 3 corpus 2.5D parts on the Smoothieware machine for alpha
