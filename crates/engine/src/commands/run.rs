@@ -31,6 +31,9 @@ pub struct RunParams {
     /// Path of the job file. Give this or `job`.
     #[serde(default)]
     pub path: Option<String>,
+    /// True: the job open in the session, with its unsaved edits. Give this, `path` or `job`.
+    #[serde(default)]
+    pub session: bool,
     /// The job itself. Give this or `path`.
     #[serde(default)]
     pub job: Option<Value>,
@@ -77,6 +80,9 @@ pub struct VerifyParams {
     /// Path of the job file the program belongs to. Give this or `job`.
     #[serde(default)]
     pub path: Option<String>,
+    /// True: the job open in the session, with its unsaved edits. Give this, `path` or `job`.
+    #[serde(default)]
+    pub session: bool,
     /// The job itself. Give this or `path`.
     #[serde(default)]
     pub job: Option<Value>,
@@ -179,6 +185,7 @@ impl Command for Run {
                 .into(),
             read_only: false,
             examples: vec![Example {
+                before: vec![],
                 title: "A job whose part file is missing".into(),
                 params: serde_json::json!({ "job": crate::commands::job::example_job(), "output": "out.nc" }),
                 expect: Expect::Error(code::IO.into()),
@@ -192,6 +199,7 @@ impl Command for Run {
             &JobSource {
                 path: p.path,
                 job: p.job,
+                session: p.session,
             },
         )?;
         let c = pipeline::check_setup(ctx, &loaded, p.setup.as_deref())?;
@@ -232,6 +240,7 @@ impl Command for Verify {
                 .into(),
             read_only: true,
             examples: vec![Example {
+                before: vec![],
                 title: "No files".into(),
                 params: serde_json::json!({ "gcode": [], "job": crate::commands::job::example_job() }),
                 expect: Expect::Error(code::INVALID_PARAMS.into()),
@@ -245,6 +254,7 @@ impl Command for Verify {
             &JobSource {
                 path: p.path,
                 job: p.job,
+                session: p.session,
             },
         )?;
         let c = pipeline::check_files(ctx, &loaded, p.setup.as_deref(), &p.gcode, &p.tools)?;

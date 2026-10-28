@@ -206,11 +206,22 @@ fn a_panicking_command_is_an_internal_panic_tool_error() {
     let mut r = Registry::new();
     r.add::<Boom>();
     let mut s = server_with(r, &[]);
+    // An open job with an unsaved edit survives the reset (architecture §9).
+    let machine: Value =
+        serde_json::from_str(include_str!("../../../machines/generic-grbl-300x300.json")).unwrap();
+    let mut job = pathcraft_engine::commands::job::example_job();
+    job["machine"] = json!({ "inline": machine });
+    assert!(!call(&mut s, "job_open", json!({ "job": job })).0);
+    let edit = json!({ "id": "op-1", "changes": { "feeds": { "cut": 900 } } });
+    assert!(!call(&mut s, "op_update", edit).0);
     let (err, v) = call(&mut s, "test_boom", json!({}));
     assert!(err);
     assert_eq!(v["code"], json!(INTERNAL_PANIC));
     assert!(v["message"].as_str().unwrap().contains("boom"));
     assert_eq!(v["diagnostics"][0]["code"], json!("session_reset"));
+    let (err, v) = call(&mut s, "job_get", json!({}));
+    assert!(!err, "{v}");
+    assert_eq!(v["value"]["undo"].as_array().unwrap().len(), 1);
     // The server keeps serving.
     assert!(!call(&mut s, "command_list", json!({})).0);
 }

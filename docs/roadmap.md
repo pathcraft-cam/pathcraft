@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-23 · **Last updated:** 2026-10-28 · **Change:** minor (M1.13 done; Smoothieware post split off as M1.18; strategy arcs in Open)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M1.13 done; Smoothieware post split off as M1.18; strategy arcs in Open)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -19,7 +19,7 @@ full run is green. The split ends when the repository goes public.
 Estimates are **agent-hours** (one capable coding agent working with tool access, including test
 writing and review fixes). Measured so far, they run high by a factor of about 5 to 8: M0
 (78 h estimated) landed between 2026-10-23 17:00 and 2026-10-24 08:00 by its commit times, and
-the 14 finished M1 packages (134 h estimated) between 2026-10-26 19:00 and 2026-10-27 13:30. Read
+the 16 finished M1 packages (158 h estimated) between 2026-10-26 19:00 and 2026-10-27 16:30. Read
 them as relative sizes until they are recalibrated at the end of M1 against the elapsed times
 recorded in the Done column (D39): every package's pull request states its elapsed time (from
 starting the package to the pull request being ready), and the Done cell carries it as
@@ -134,7 +134,7 @@ the LinuxCNC post can pass with G61, and coverage is measured against the achiev
 | M1.10 | pocket strategy: offset pocketing with islands, zigzag clearing | 16 | ✓ #6 |
 | M1.11 | entries and leads: plunge, ramp, helix; lead-in and lead-out arcs on the waste side and straight leads along the end moves, within the room the strategy measures | 10 | ✓ #6, #14 |
 | M1.12 | unreachable regions: corner-rest and narrow-slot warnings with locations | 6 | ✓ #6 |
-| M1.13 | posts: arc output (GRBL, LinuxCNC), LinuxCNC (after M1.15 accepts G61); lead arcs and helices as IR arcs; corpus part 16 on a LinuxCNC machine. The Smoothieware part is M1.18 | 8 | ✓ #27 (1 h) |
+| M1.13 | posts: arc output (GRBL, LinuxCNC), LinuxCNC (after M1.15 accepts G61); lead arcs and helices as IR arcs; corpus part 16 on a LinuxCNC machine. The Smoothieware part is M1.18 | 8 | ✓ #27 (0.8 h) |
 | M1.14 | corpus to 15 parts, goldens, injected-fault tests | 8 | ✓ #14 |
 | M1.16 | derived verification part (D30): the stock minus what each 2D operation removes, as a closed mesh (polygon booleans on regions with arcs, conforming edges, walls between depths) | 12 | ✓ #14 |
 | M1.17 | verification reference (D36): `pathcraft-reference` (`crates/reference/`, L4½, may depend on geom, mesh and job, and tool for the job's data types; an owner path) takes the derived part (`engine/src/derive.rs`) and the removal areas built in `engine/src/pipeline.rs` out of the engine, with its own reading of the selection rules (even-odd nesting, circle detection) instead of `strategy::planar`, and a test that both readings agree on every corpus part; goldens and reports unchanged. Updates `cargo xtask layers`, CODEOWNERS, `owner-paths`, AGENTS.md (workspace map, the oracle's paths) and oracle.md (trust boundary). Owner, or an oracle-only agent session (D33); its own pull request | 8 | ✓ #20 (0.4 h) |
@@ -164,7 +164,7 @@ offscreen snapshot example let agents drive and look at the app, documented in
 | ID | Work package | h | Done |
 |---|---|---|---|
 | M2.1 | App shell: `apps/pathcraft` window (eframe on wgpu) over `crates/ui-egui`, the desktop `Host`, the panic guard, a headless test harness (egui_kittest or equivalent); egui, eframe and wgpu audited and recorded in `ATTRIBUTION.md`. The other M2 packages build on it | 14 | |
-| M2.2 | engine: job editing as commands in the session, undo and redo; the property test (random edit sequences, then undo all, returns the job byte for byte) | 14 | |
+| M2.2 | engine: job editing as commands in the session, undo and redo; the property test (random edit sequences, then undo all, returns the job byte for byte) | 14 | ✓ #25 (0.6 h) |
 | M2.3 | The layout of architecture §9.1 (D42): ribbon tabs and the always-visible strip (setup selector, Calculate all, job status); left panel Setup tab (machine and axes, workholding, stock, coordinate origin, clearance) and Geometry & operations tab; operation editors for facing, profile, pocket and drill; tool library editor; manual Calculate with out-of-date marking; every action a registry command, shown as that command (after M2.1; edits through M2.2) | 22 | |
 | M2.4 | 3D view: part, stock and toolpath preview coloured by move class; 1 M segments at ≥ 30 fps on the CI reference GPU (software renderer ≥ 10 fps) (after M2.1) | 20 | |
 | M2.5 | Bottom panel and status bar (architecture §9.1): Verify tab (the report with click-to-locate, warnings visible until the job changes, acknowledged, never hidden), G-code tab (in step with playback), Commands tab (every action as its command, copyable); export disabled while a `block` finding stands or an operation is out of date; units, bounding box, machine, dialect and axes always shown (after M2.1) | 14 | |
@@ -278,6 +278,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
   engine reads LinuxCNC output with the RS274NGC profile, which is stricter (0.002 mm).
 - MCP structured tool output (`outputSchema` from the registry's output schemas,
   `structuredContent`), once a client needs it; today results are JSON text (architecture §9).
+- Editing (architecture §9): the session holds one open job; several open jobs by handle, and
+  editing from the CLI (each `pathcraft-cli` call is a fresh session, so the edit commands are
+  useful over MCP and in the desktop app only), wait until a front end needs them.
 - PR template: the clean-room statement from CONTRIBUTING.md as a checkbox.
 - G-code reader: G53 moves need `Machine::wcs_origin`, and G28/G30 motion is rejected
   (`E-REFPOS`). PathCraft emits neither (D26: the final retract is `G0 Z<safe_z>` in the WCS),
@@ -294,8 +297,8 @@ Items that belong to no work package yet. Remove an item when a package takes it
   goes public, decide whether outside contributions need a DCO sign-off (none is required while
   it is private, D31).
 - Research repository (D34): `p3rd1x/pathcraft-research` exists and cloud sessions can attach
-  it, but it is empty; the owner pushes the current `local/research/` notes to it. Until then,
-  cloud agents put new facts in commit messages.
+  it, but it holds only the scaffold its README describes; the owner pushes the current
+  `local/research/` notes to it. Until then, cloud agents put new facts in commit messages.
 - GRBL 1.1 sign-off path: the owner has no GRBL hardware yet and GRBL has no official simulator.
   Decide before M5 (for example an Arduino Uno with a CNC shield running GRBL 1.1, ~€20–30, for
   acceptance; a real GRBL machine for the "parts cut" criterion).
@@ -304,13 +307,14 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Desktop UI (D42): whether automatic recalculation is fast enough for large jobs (it is manual
   until then), and how much simulation and verification productive use needs; the owner decides
   once there is experience with M2.
-- Doc review for the end of M0 (D40): every doc was last reviewed on 2026-10-23, during M0.
-  Review `ROADMAP.md` and each file in `docs/` against the code, fix what is stale, and update
-  "Last reviewed" (`docs/oracle.md` with the owner's approval).
+- Doc review of `docs/oracle.md` (D40): the other docs were reviewed against the code on
+  2026-10-28; oracle.md waits on the owner's approval of the fixes proposed in the review pull
+  request (inputs, `StockModel` signature, corpus layout and floors, the planned corpus set).
 - `cargo fuzz` targets for the gcode parser and the importers in M1, ahead of the 24 h run in
   M5. M0 has seeded random-input tests (every command, STL, the parser).
-- Generate simple corpus parts in code (`xtask gen-corpus`); keep real CAD files in a separate
-  corpus repository, fetched at pinned commits and sha256-verified, never committed here.
+- Keep real CAD files (the STEP parts of M3) in a separate corpus repository, fetched at pinned
+  commits and sha256-verified, never committed here. The simple corpus parts are generated in
+  code (`crates/engine/src/corpus_tests.rs`, rewritten by `cargo xtask golden --bless`).
 - Verify the citations marked "Not verified" in `local/research/` before an
   algorithm relies on them, and the controller facts in the dialect open items (FluidNC, GRBL M6,
   multi-axis support).

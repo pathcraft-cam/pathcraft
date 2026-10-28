@@ -316,12 +316,20 @@ impl Server {
             }
             Err(mut e) => {
                 if e.code == INTERNAL_PANIC {
-                    // The session may be half-updated; start over from the files (§13).
-                    self.ctx.session = Session::default();
+                    // The session may be half-updated; start over from the files (§13). The open
+                    // job and its history stay: edit commands replace them only after the whole
+                    // edit has succeeded, so a panic cannot leave them half-changed, and the
+                    // unsaved edits are the user's work.
+                    let job = self.ctx.session.job.take();
+                    self.ctx.session = Session {
+                        job,
+                        ..Session::default()
+                    };
                     e.diagnostics.push(Diagnostic::new(
                         Severity::Info,
                         "session_reset",
-                        "the session was cleared; parts and programs load again from their files",
+                        "the session was cleared except the open job and its history; parts and \
+                         programs load again from their files",
                         None,
                     ));
                 }

@@ -544,6 +544,7 @@ fn case(e: &Entry) -> Case {
         &load::JobSource {
             path: Some(job_path(e)),
             job: None,
+            session: false,
         },
     )
     .unwrap();
@@ -1205,6 +1206,7 @@ fn posted_programs_read_back_as_their_ir() {
             &load::JobSource {
                 path: Some(job_path(e)),
                 job: None,
+                session: false,
             },
         )
         .unwrap();
@@ -1353,6 +1355,7 @@ fn the_reference_and_the_strategies_read_every_corpus_selection_alike() {
             &load::JobSource {
                 path: Some(job_path(e)),
                 job: None,
+                session: false,
             },
         )
         .unwrap();
