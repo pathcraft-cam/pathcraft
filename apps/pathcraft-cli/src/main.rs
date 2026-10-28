@@ -20,6 +20,8 @@ mod host;
 use pathcraft_engine::Ctx;
 use pathcraft_engine::Registry;
 use pathcraft_job::Machine;
+use pathcraft_mcp::host::load_machines;
+use pathcraft_mcp::host::machine_dir;
 use pathcraft_mcp::invoke_guarded;
 use serde_json::Value;
 use serde_json::json;
@@ -271,17 +273,6 @@ fn parse_mcp(args: &[String]) -> Result<Option<McpCall>, String> {
     }
 }
 
-/// The machine library directory: `--machines`, else `$PATHCRAFT_MACHINES`, else `./machines`.
-fn machine_dir(given: Option<String>) -> Option<String> {
-    given
-        .or_else(|| std::env::var("PATHCRAFT_MACHINES").ok())
-        .or_else(|| {
-            std::path::Path::new("machines")
-                .is_dir()
-                .then(|| "machines".to_owned())
-        })
-}
-
 fn load_library(given: Option<String>) -> BTreeMap<String, Machine> {
     let (machines, problems) = machine_dir(given)
         .as_deref()
@@ -339,43 +330,6 @@ fn run_mcp(call: McpCall) -> ExitCode {
             ExitCode::from(1)
         }
     }
-}
-
-/// Loads every `*.json` in `dir` as a machine definition; a bad file is reported, not skipped
-/// silently.
-fn load_machines(dir: &str) -> (BTreeMap<String, Machine>, Vec<String>) {
-    let mut machines = BTreeMap::new();
-    let mut problems = Vec::new();
-    let mut paths: Vec<_> = match std::fs::read_dir(dir) {
-        Ok(rd) => rd
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension().is_some_and(|e| e == "json"))
-            .collect(),
-        Err(e) => {
-            problems.push(format!("machine library {dir}: {e}"));
-            Vec::new()
-        }
-    };
-    paths.sort();
-    for p in paths {
-        let shown = p.display().to_string();
-        match std::fs::read_to_string(&p)
-            .map_err(|e| e.to_string())
-            .and_then(|t| {
-                Machine::from_json(&t).map_err(|es| {
-                    es.iter()
-                        .map(|e| e.to_string())
-                        .collect::<Vec<_>>()
-                        .join("; ")
-                })
-            }) {
-            Ok(m) => {
-                machines.insert(m.id.clone(), m);
-            }
-            Err(e) => problems.push(format!("{shown}: {e}")),
-        }
-    }
-    (machines, problems)
 }
 
 fn main() -> ExitCode {

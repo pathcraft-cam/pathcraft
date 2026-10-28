@@ -96,6 +96,30 @@ pub fn invoke_guarded(
     })
 }
 
+/// After an `internal_panic` from [`invoke_guarded`], clears the session (except the open job
+/// and its undo history), which a half-run command may have left inconsistent (§13), and says
+/// so in an `info` diagnostic `session_reset`. Other errors are left alone. Used by the MCP server and the desktop app,
+/// which keep one session across commands.
+pub fn reset_after_panic(ctx: &mut Ctx, e: &mut CommandError) {
+    if e.code == INTERNAL_PANIC {
+        // The open job and its history stay: edit commands replace them only after the whole
+        // edit has succeeded, so a panic cannot leave them half-changed, and the unsaved edits
+        // are the user's work.
+        let job = ctx.session.job.take();
+        ctx.session = Session {
+            job,
+            ..Session::default()
+        };
+        e.diagnostics.push(Diagnostic::new(
+            Severity::Info,
+            "session_reset",
+            "the session was cleared except the open job and its history; parts and \
+             programs load again from their files",
+            None,
+        ));
+    }
+}
+
 /// The MCP tool name of a registry id: `job.validate` → `job_validate`.
 pub fn tool_name(id: &str) -> String {
     id.replace('.', "_")
@@ -315,24 +339,7 @@ impl Server {
                 (serde_json::to_string(&v), false)
             }
             Err(mut e) => {
-                if e.code == INTERNAL_PANIC {
-                    // The session may be half-updated; start over from the files (§13). The open
-                    // job and its history stay: edit commands replace them only after the whole
-                    // edit has succeeded, so a panic cannot leave them half-changed, and the
-                    // unsaved edits are the user's work.
-                    let job = self.ctx.session.job.take();
-                    self.ctx.session = Session {
-                        job,
-                        ..Session::default()
-                    };
-                    e.diagnostics.push(Diagnostic::new(
-                        Severity::Info,
-                        "session_reset",
-                        "the session was cleared except the open job and its history; parts and \
-                         programs load again from their files",
-                        None,
-                    ));
-                }
+                reset_after_panic(&mut self.ctx, &mut e);
                 (serde_json::to_string(&e), true)
             }
         };

@@ -1,0 +1,82 @@
+//! The headless test harness (feature `harness`): the shell inside `egui_kittest`, with no
+//! window, no display and no GPU, so UI tests run in CI on every platform.
+//!
+//! Tests find widgets by their accessibility label (`get_by_label`, from
+//! [`egui_kittest::kittest::Queryable`]), click them and run frames. No fonts are loaded, so no
+//! glyphs are drawn; labels, layout and state are all there. Screenshot tests need a renderer
+//! (egui_kittest's `wgpu` feature) and are not part of this harness.
+
+pub use egui_kittest;
+pub use egui_kittest::Harness;
+pub use egui_kittest::kittest::NodeT;
+pub use egui_kittest::kittest::Queryable;
+
+use crate::Dispatch;
+use crate::Shell;
+use pathcraft_engine::CommandError;
+use pathcraft_engine::Ctx;
+use pathcraft_engine::Host;
+use pathcraft_engine::Registry;
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+/// The window size the harness lays the shell out in, in points.
+pub const SIZE: [f32; 2] = [1280.0, 800.0];
+
+/// Files in memory, for tests that must not touch the file system.
+#[derive(Debug, Default, Clone)]
+pub struct MemHost {
+    pub files: BTreeMap<String, Vec<u8>>,
+}
+
+impl Host for MemHost {
+    fn read(&self, path: &str) -> Result<Vec<u8>, String> {
+        self.files
+            .get(path)
+            .cloned()
+            .ok_or_else(|| format!("{path}: no such file"))
+    }
+
+    fn write(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        self.files.insert(path.to_owned(), bytes.to_vec());
+        Ok(())
+    }
+}
+
+/// The registry without a panic guard (tests only; the desktop app supplies its guarded one).
+pub struct EngineDispatch {
+    pub registry: Registry,
+    pub ctx: Ctx,
+}
+
+impl EngineDispatch {
+    /// Every registry command, files from `host`, an empty machine library.
+    pub fn new(host: MemHost) -> Self {
+        EngineDispatch {
+            registry: Registry::new(),
+            ctx: Ctx::new(Box::new(host), BTreeMap::new()),
+        }
+    }
+}
+
+impl Dispatch for EngineDispatch {
+    fn invoke(&mut self, id: &str, params: Value) -> Result<Value, CommandError> {
+        self.registry.invoke(&mut self.ctx, id, params)
+    }
+}
+
+/// The shell over `dispatch`, laid out at [`SIZE`] in the dark theme, after its first frames.
+pub fn harness<'a>(shell: Shell) -> Harness<'a, Shell> {
+    let mut h = Harness::builder()
+        .with_size(SIZE)
+        .with_theme(egui::Theme::Dark)
+        .build_ui_state(|ui: &mut egui::Ui, shell: &mut Shell| shell.ui(ui), shell);
+    crate::apply_style(&h.ctx);
+    h.run();
+    h
+}
+
+/// A shell over the bare registry with in-memory files.
+pub fn shell() -> Shell {
+    Shell::new(Box::new(EngineDispatch::new(MemHost::default())))
+}
