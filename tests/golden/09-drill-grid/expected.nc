@@ -1,5 +1,5 @@
 (PathCraft job: 09-drill-grid)
-(Tool T1: 6 mm flat)
+(Tool T1: 6.5 mm flat _drill size_)
 (Load this tool, then set Z zero for it before running)
 G21
 G17 G90 G91.1 G94

@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (D47: tab ignore regions built; part 15 coverage)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (D47: tab ignore regions built, part 15 coverage; D48 applied)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -115,7 +115,7 @@ Exit criteria (met 2026-10-27: the full CI run on `main` is green on every platf
 
 ## M1 — 2.5D core (≈ 168 h)
 
-Blocked by: D48 (the coverage exit criterion only)
+Blocked by: —
 
 Scope: profile (inside/outside, climb/conventional, tabs), offset pocketing with islands, zigzag
 clearing, drilling (G81/G82/G83 + expansion where unsupported), ramp/helix/plunge entry, lead-in
@@ -155,9 +155,9 @@ Exit criteria:
 - [ ] Pocket and profile coverage ≥ 99.5 % against the achievable surface. Every remaining region > 0.1 mm² is reported as an `unreachable` warning with location.
   Holding tabs are intended leftover: each tab is a declared ignore region, not a miss (owner
   decision; the oracle accepts such regions). The reference rebuilds the
-  tab regions from the job (D47, architecture §3): 15-plate-two-tools rises from 99.254 % to
-  99.373 %, the rest of its miss being its drilled holes; drilled holes larger than the tool are
-  **(proposed, open: D48)**.
+  tab regions from the job (D47, architecture §3); a drilled hole larger than its tool is a
+  warning, and the corpus drills each hole with a tool that matches it (D48). With both,
+  15-plate-two-tools rises from 99.254 % to 100 %.
 - [ ] Analytic pocket volumes (rectangle, circle, 2 islands) within the bound; hole-centre error ≤ 0.25 cell on the 5-diameter hole grid.
 - [ ] "Slot narrower than tool" yields an `unreachable` warning and no toolpath into it.
 - [ ] Ordering: total rapid length on the hole-grid part ≤ 1.10 × the best known tour (computed offline by brute force or Concorde, stored in expect.json).
