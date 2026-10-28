@@ -307,6 +307,8 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Arm runners (`ubuntu-24.04-arm`, `windows-11-arm`) in the main and nightly CI matrix may not be
   available to a private repository on the free plan; check the first run on `main` and adjust
   the matrix or the Tier 1/Tier 2 promise (owner decision).
+- Binary releases (installers, M5) ship the licence texts of egui's bundled fonts (D45): the
+  Ubuntu Font Licence, SIL OFL 1.1, and Hack's MIT and Bitstream Vera notices (ATTRIBUTION.md).
 - Reinstate the full CI (D46): set the repository variable `FULL_CI` to `true` once Actions
   minutes are available again, check the first full run on `main`, then remove the D46 switch
   from `.github/workflows/ci.yml` and the "Reduced CI" paragraph above.

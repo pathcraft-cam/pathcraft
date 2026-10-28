@@ -1,10 +1,9 @@
-//! Finding the UI's font files at run time (AGENTS.md rule 8: fonts are never committed, and
-//! egui's bundled fonts are not used, see `pathcraft_ui_egui::fonts`).
+//! Finding the UI's own font files at run time (AGENTS.md rule 8: fonts are never committed;
+//! egui's bundled fonts are always there behind them, see `pathcraft_ui_egui::fonts`).
 //!
 //! `PATHCRAFT_FONTS_DIR`, when set, is a directory of font files: every `.ttf`, `.otf` and
-//! `.ttc` in it is used, names containing "mono" for monospace text, in name order. Otherwise
-//! the app takes one sans-serif and one monospace font from the operating system's usual places.
-//! Every file is checked before egui sees it; a problem is reported, never skipped silently.
+//! `.ttc` in it is used, names containing "mono" for monospace text, in name order. Every file
+//! is checked before egui sees it; a problem is reported, never skipped silently.
 
 use pathcraft_mcp::host::read_capped;
 use pathcraft_ui_egui::fonts::FontFile;
@@ -13,36 +12,6 @@ use std::path::PathBuf;
 
 /// The most font files taken from `PATHCRAFT_FONTS_DIR`.
 pub const MAX_FONT_FILES: usize = 32;
-
-/// System fonts tried in order, sans-serif then monospace; the first readable file of each
-/// list is used.
-const SYSTEM_SANS: &[&str] = &[
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/TTF/DejaVuSans.ttf",
-    "/usr/share/fonts/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
-    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-    "/usr/share/fonts/noto/NotoSans-Regular.ttf",
-    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-    "/usr/share/fonts/liberation-sans/LiberationSans-Regular.ttf",
-    "C:\\Windows\\Fonts\\segoeui.ttf",
-    "C:\\Windows\\Fonts\\arial.ttf",
-    "/System/Library/Fonts/Supplemental/Arial.ttf",
-    "/Library/Fonts/Arial.ttf",
-];
-
-const SYSTEM_MONO: &[&str] = &[
-    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-    "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
-    "/usr/share/fonts/dejavu/DejaVuSansMono.ttf",
-    "/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono.ttf",
-    "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
-    "/usr/share/fonts/liberation-mono/LiberationMono-Regular.ttf",
-    "C:\\Windows\\Fonts\\consola.ttf",
-    "C:\\Windows\\Fonts\\cour.ttf",
-    "/System/Library/Fonts/Supplemental/Courier New.ttf",
-    "/Library/Fonts/Courier New.ttf",
-];
 
 fn is_font(p: &Path) -> bool {
     p.extension()
@@ -105,29 +74,11 @@ pub fn from_dir(dir: &Path) -> (Vec<FontFile>, Vec<FontFile>, Vec<String>) {
     (prop, mono, problems)
 }
 
-fn first_readable(candidates: &[&str]) -> Vec<FontFile> {
-    candidates
-        .iter()
-        .map(Path::new)
-        .find_map(|p| {
-            read_capped(p).ok().map(|bytes| FontFile {
-                name: file_name(p),
-                bytes,
-            })
-        })
-        .into_iter()
-        .collect()
-}
-
-/// The UI's fonts: from `PATHCRAFT_FONTS_DIR` when set, else from the system.
+/// The UI's own fonts from `PATHCRAFT_FONTS_DIR`, when set; egui's bundled fonts follow them.
 pub fn find() -> (Vec<FontFile>, Vec<FontFile>, Vec<String>) {
     match std::env::var_os("PATHCRAFT_FONTS_DIR") {
         Some(dir) => from_dir(Path::new(&dir)),
-        None => (
-            first_readable(SYSTEM_SANS),
-            first_readable(SYSTEM_MONO),
-            Vec::new(),
-        ),
+        None => (Vec::new(), Vec::new(), Vec::new()),
     }
 }
 
@@ -149,8 +100,9 @@ mod tests {
         assert!(problems.is_empty());
         // Neither file is a font: both are reported, none reaches egui.
         let (defs, problems) = pathcraft_ui_egui::fonts::definitions(prop, mono);
-        assert!(defs.font_data.is_empty());
-        assert_eq!(problems.len(), 3, "{problems:?}");
+        assert!(!defs.font_data.contains_key("b-Sans.ttf"));
+        assert!(!defs.font_data.contains_key("a-Mono.OTF"));
+        assert_eq!(problems.len(), 2, "{problems:?}");
         std::fs::remove_dir_all(&dir).unwrap();
 
         let (p, m, problems) = from_dir(&dir);

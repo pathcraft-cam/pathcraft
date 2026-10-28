@@ -6,8 +6,8 @@
 //! last-resort panic guard (§13), a test uses the bare registry ([`harness`]). The shell holds no
 //! CAM logic; each command it runs is logged as that command, copyable for the CLI or MCP.
 //!
-//! Fonts come from the front end ([`fonts`]); egui's bundled fonts are not used (AGENTS.md
-//! rule 8).
+//! Fonts: egui's bundled fonts, with fonts the front end supplies in front of them ([`fonts`];
+//! AGENTS.md rule 8, D45).
 #![forbid(unsafe_code)]
 #![deny(
     clippy::unwrap_used,
