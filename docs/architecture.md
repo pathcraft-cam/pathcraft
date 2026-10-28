@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.1: the desktop shell in §9.1, §13)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (D45: egui's bundled UI fonts)
 
 Status: the design, as built on `main` and as planned; each part says what is built
 (**Built:**) or which milestone adds it. Text marked
@@ -1027,13 +1027,13 @@ after an `internal_panic` as the MCP server does
 by absolute path only, atomically; a relative path is refused, because a desktop app's working
 directory is wherever its launcher started it. The machine library loads as for the CLI
 (`--machines`, `$PATHCRAFT_MACHINES`, `./machines`; `pathcraft_mcp::host::load_machines`), and
-its problems, like every start-up problem, stay in the Verify tab as warnings. egui's bundled
-fonts are off (OFL and Ubuntu Font Licence, outside the allow-list; whether to keep them off
-is **(proposed, open: D45)**): the app reads fonts from
+its problems, like every start-up problem, stay in the Verify tab as warnings. The UI's text
+uses egui's bundled fonts (Ubuntu Light, Hack, two emoji fonts; OFL-1.1 and the Ubuntu Font
+Licence are allowed for that crate only, D45), so it always has a font. Fonts in
 `PATHCRAFT_FONTS_DIR` (every `.ttf`/`.otf`/`.ttc`, names with "mono" for monospace, at most 32)
-or one sans-serif and one monospace system font, and `pathcraft_ui_egui::fonts` parses each
-with skrifa before egui sees it, because egui panics on a font it cannot parse; without a usable
-font the UI shows no text and says why on stderr. The window icon is drawn in code. A panic in
+come before them, and `pathcraft_ui_egui::fonts` parses each with skrifa before egui sees it,
+because egui panics on a font it cannot parse; a file that does not parse is left out and
+reported. The window icon is drawn in code. A panic in
 the window system itself (a missing system library such as libxkbcommon-x11) ends the app with
 an error message, not a crash. Screen-reader support (eframe's `accesskit` feature) is off for
 now (roadmap, "Open").
@@ -1041,8 +1041,8 @@ now (roadmap, "Open").
 **Built: headless tests (M2.1).** `pathcraft_ui_egui::harness` (feature `harness`; the crate's own tests and
 the app's dev-dependency enable it) runs the shell in `egui_kittest` without a renderer: no
 window, display or GPU, so it runs in `cargo test` on every CI platform. Tests find widgets by
-their accessibility label, click them, run frames and read their rectangles. It loads no fonts,
-so no glyphs are drawn; labels, layout and state are all there. Pixel snapshots need
+their accessibility label, click them, run frames and read their rectangles. Text is laid out with
+egui's bundled fonts; labels, layout and state are all there. Pixel snapshots need
 egui_kittest's `wgpu` feature and a GPU or software adapter, and are not part of it.
 
 Four rules make verification visible:

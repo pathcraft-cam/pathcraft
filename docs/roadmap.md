@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.1 done; open items from the app shell)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (D45: font licence texts in releases)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -292,6 +292,8 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Arm runners (`ubuntu-24.04-arm`, `windows-11-arm`) in the main and nightly CI matrix may not be
   available to a private repository on the free plan; check the first run on `main` and adjust
   the matrix or the Tier 1/Tier 2 promise (owner decision).
+- Binary releases (installers, M5) ship the licence texts of egui's bundled fonts (D45): the
+  Ubuntu Font Licence, SIL OFL 1.1, and Hack's MIT and Bitstream Vera notices (ATTRIBUTION.md).
 - Making the repository public (owner decision; after the D1 trademark check): ends the CI split
   and makes the `CODEOWNERS` review and branch protection on `main` enforced (D15). Before it
   goes public, decide whether outside contributions need a DCO sign-off (none is required while

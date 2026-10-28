@@ -1,8 +1,8 @@
 # PathCraft roadmap
 
-**Stage: pre-alpha (Phase 1)** since 2026-10-27 (D37): every M0 exit criterion passes in CI · next: alpha at the end of M1 ([stages](docs/roadmap.md#stages)) · M1 under way: 17 of 18 packages in · M2 under way: 1 of 8 packages in
+**Stage: pre-alpha (Phase 1)** since 2026-10-27 (D37): every M0 exit criterion passes in CI · next: alpha at the end of M1 ([stages](docs/roadmap.md#stages)) · M1 under way: 17 of 18 packages in · M2 under way: 2 of 8 packages in
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.1: app shell; D45 open)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (D45 applied: bundled UI fonts)
 
 PathCraft turns parts (STL, STEP, DXF/SVG) into G-code that an independent simulator has verified
 against part and stock; a program that fails verification is never written out. v1.0 machines in
@@ -23,7 +23,7 @@ against part and stock; a program that fails verification is never written out. 
 | Remaining to **v1.0** (M1–M5, 3-axis) | **~512 agent-hours** | estimated: the open M1 package (M1.18, Smoothieware post: 2 h) plus the open M2–M5 estimates; so far estimates run 5–8× high ([roadmap.md](docs/roadmap.md), D39) |
 | Remaining to **4th axis** (M6–M7) | **~290 agent-hours** (±100 %) | estimated |
 | Corpus | **16 parts pass**: 0 gouges, 0 rapid or limit errors; coverage 98.8–100 % (lowest: 09-drill-grid) | measured, `cargo xtask verify-corpus` |
-| Owner questions open | **1** (D45: UI fonts) | counted from the issue tracker |
+| Owner questions open | **0** | counted from the issue tracker |
 
 Corpus numbers are measured by the oracle (`cargo xtask verify-corpus`), never estimated.
 
