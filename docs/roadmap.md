@@ -115,7 +115,7 @@ Exit criteria (met 2026-10-27: the full CI run on `main` is green on every platf
 
 ## M1 — 2.5D core (≈ 168 h)
 
-Blocked by: —
+Blocked by: D47, D48 (the coverage exit criterion only)
 
 Scope: profile (inside/outside, climb/conventional, tabs), offset pocketing with islands, zigzag
 clearing, drilling (G81/G82/G83 + expansion where unsupported), ramp/helix/plunge entry, lead-in
@@ -154,8 +154,8 @@ Exit criteria:
 - [ ] Corpus (15 parts) × applicable ops: 0 gouge, rapid, limit or envelope errors.
 - [ ] Pocket and profile coverage ≥ 99.5 % against the achievable surface. Every remaining region > 0.1 mm² is reported as an `unreachable` warning with location.
   Holding tabs are intended leftover: each tab is a declared ignore region, not a miss (owner
-  decision; applied by an oracle-only pull request, D33, since the reference and the oracle
-  judge it).
+  decision; the oracle accepts such regions). Where the regions come from is
+  **(proposed, open: D47)**; drilled holes larger than the tool are **(proposed, open: D48)**.
 - [ ] Analytic pocket volumes (rectangle, circle, 2 islands) within the bound; hole-centre error ≤ 0.25 cell on the 5-diameter hole grid.
 - [ ] "Slot narrower than tool" yields an `unreachable` warning and no toolpath into it.
 - [ ] Ordering: total rapid length on the hole-grid part ≤ 1.10 × the best known tour (computed offline by brute force or Concorde, stored in expect.json).
@@ -177,7 +177,7 @@ offscreen snapshot example let agents drive and look at the app, documented in
 |---|---|---|---|
 | M2.1 | App shell: `apps/pathcraft` window (eframe on wgpu) over `crates/ui-egui`, the desktop `Host`, the panic guard, a headless test harness (egui_kittest or equivalent); egui, eframe and wgpu audited and recorded in `ATTRIBUTION.md`. The other M2 packages build on it | 14 | ✓ #26 (1.0 h) |
 | M2.2 | engine: job editing as commands in the session, undo and redo; the property test (random edit sequences, then undo all, returns the job byte for byte) | 14 | ✓ #25 (0.6 h) |
-| M2.3 | The layout of architecture §9.1 (D42): ribbon tabs and the always-visible strip (setup selector, Calculate all, job status); left panel Setup tab (machine and axes, workholding, stock, coordinate origin, clearance) and Geometry & operations tab; operation editors for facing, profile, pocket and drill; tool library editor; manual Calculate with out-of-date marking; every action a registry command, shown as that command (after M2.1; edits through M2.2) | 22 | ✓ #PR (ELAPSED h) |
+| M2.3 | The layout of architecture §9.1 (D42): ribbon tabs and the always-visible strip (setup selector, Calculate all, job status); left panel Setup tab (machine and axes, workholding, stock, coordinate origin, clearance) and Geometry & operations tab; operation editors for facing, profile, pocket and drill; tool library editor; manual Calculate with out-of-date marking; every action a registry command, shown as that command (after M2.1; edits through M2.2) | 22 | ✓ #39 (0.8 h) |
 | M2.4 | 3D view: part, stock and toolpath preview coloured by move class; 1 M segments at ≥ 30 fps on the CI reference GPU (software renderer ≥ 10 fps) (after M2.1) | 20 | |
 | M2.5 | Bottom panel and status bar (architecture §9.1): Verify tab (the report with click-to-locate, warnings visible until the job changes, acknowledged, never hidden), G-code tab (in step with playback), Commands tab (every action as its command, copyable); export disabled while a `block` finding stands or an operation is out of date; units, bounding box, machine, dialect and axes always shown (after M2.1) | 14 | |
 | M2.6 | Simulation playback from the oracle's stock model, not from the preview (after M2.4) | 14 | |
