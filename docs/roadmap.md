@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.6 in: simulation playback)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.6 done; its follow-ups in "Open")
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -180,7 +180,7 @@ offscreen snapshot example let agents drive and look at the app, documented in
 | M2.2 | engine: job editing as commands in the session, undo and redo; the property test (random edit sequences, then undo all, returns the job byte for byte) | 14 | ✓ #25 (0.6 h) |
 | M2.3 | The layout of architecture §9.1 (D42): ribbon tabs and the always-visible strip (setup selector, Calculate all, job status); left panel Setup tab (machine and axes, workholding, stock, coordinate origin, clearance) and Geometry & operations tab; operation editors for facing, profile, pocket and drill; tool library editor; manual Calculate with out-of-date marking; every action a registry command, shown as that command (after M2.1; edits through M2.2) | 22 | ✓ #39 (0.8 h) |
 | M2.4 | 3D view: part, stock and toolpath preview coloured by move class; 1 M segments at ≥ 30 fps on the reference GPU (software renderer ≥ 10 fps at fit-to-part) (after M2.1) | 20 | ✓ #41 (1.0 h) |
-| M2.5 | Bottom panel and status bar (architecture §9.1): Verify tab (the report with click-to-locate, warnings visible until the job changes, acknowledged, never hidden), G-code tab (in step with playback), Commands tab (every action as its command, copyable); export disabled while a `block` finding stands or an operation is out of date; units, bounding box, machine, dialect and axes always shown (after M2.1) | 14 | |
+| M2.5 | Bottom panel and status bar (architecture §9.1): Verify tab (the report with click-to-locate, warnings visible until the job changes, acknowledged, never hidden), G-code tab (in step with playback), Commands tab (every action as its command, copyable); export disabled while a `block` finding stands or an operation is out of date; units, bounding box, machine, dialect and axes always shown (after M2.1) | 14 | ✓ #46 (0.8 h) |
 | M2.6 | Simulation playback from the oracle's stock model, not from the preview (after M2.4) | 14 | ✓ #48 (1.2 h) |
 | M2.7 | Control channel `--control <port>` (run a command, read UI state, `ui.screenshot`), an offscreen snapshot example, `docs/control-protocol.md` (after M2.1) | 14 | ✓ #40 (0.7 h) |
 | M2.8 | The scripted UI test that builds the M1 pocket job from scratch, byte-identical to the CLI result, and the test that every UI action maps to a registry id (after M2.3, M2.5) | 8 | |
@@ -358,6 +358,14 @@ Items that belong to no work package yet. Remove an item when a package takes it
   only); a native file dialog (paths are typed; `rfd` needs its licence audit); an editor for
   fixtures (kept, edited with `job.edit`); move, rotate, scale and mirror helpers that write
   the part transform (today the matrix is typed); a user tool library file outside the job.
+- Desktop UI follow-ups of M2.5: verifying a foreign G-code file from the UI (`gcode.verify`
+  works from the CLI and MCP; the Export tab names it). After `verification_failed`, Calculate
+  runs the pipeline a second time (`sim.render_png`) to get the oracle's report with the
+  findings' points, which doubles the time of a failing calculation; a report in the
+  `verification_failed` error, or M2.6's stock-state command, could replace that run. The
+  G-code line of a finding in a failing program cannot be shown, because no command hands out
+  unverified text, and the posted text carries no operation markers, so a finding that has
+  only a line selects no operation.
 - Desktop UI (D42): whether automatic recalculation is fast enough for large jobs (it is manual
   until then), and how much simulation and verification productive use needs; the owner decides
   once there is experience with M2.

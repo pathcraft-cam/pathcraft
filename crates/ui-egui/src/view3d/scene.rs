@@ -132,6 +132,20 @@ pub struct Scene {
 }
 
 impl Scene {
+    /// The bounds of the parts (solids and drawings), `None` without parts.
+    pub fn part_bounds(&self) -> Option<Bounds> {
+        let f = |p: &[f32; 3]| p.map(f64::from);
+        let solids = self
+            .solids
+            .iter()
+            .filter_map(|s| Bounds::of(s.vertices.iter().map(f)));
+        let drawings = self
+            .drawings
+            .iter()
+            .filter_map(|d| Bounds::of(d.lines.iter().flatten().map(f)));
+        solids.chain(drawings).reduce(Bounds::union)
+    }
+
     /// The bounds of everything in the scene, `None` for an empty one.
     pub fn bounds(&self) -> Option<Bounds> {
         let f = |p: &[f32; 3]| p.map(f64::from);

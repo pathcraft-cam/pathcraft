@@ -74,6 +74,8 @@ fn ui_state_reads_the_shell() {
     assert_eq!(s["setups"], json!([]));
     assert_eq!(s["selected_setup"], Value::Null);
     assert_eq!(s["notices"], json!([]));
+    assert_eq!(s["status_bar"][0], "Units: mm");
+    assert_eq!(s["status_bar"][6], "Export locked: no job open");
     assert!(s["command_count"].as_u64().is_some_and(|n| n > 10));
     assert_eq!(s["log"][0]["id"], "command.list");
     assert_eq!(s["log"][0]["cli"], "pathcraft-cli call command.list '{}'");

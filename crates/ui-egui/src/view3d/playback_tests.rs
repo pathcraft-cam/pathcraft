@@ -495,6 +495,8 @@ fn playback_shows_and_scrubbing_changes_the_step() {
     h.run();
     let back = h.state().current_line().unwrap();
     assert!(back.line < last.line, "{back:?} {last:?}");
+    // The G-code tab (M2.5) follows the step shown.
+    assert_eq!(h.state().gcode_line(), (back.file, Some(back.line)));
     h.run_steps(2);
     let calls = sim_calls(&h);
     assert_eq!(calls.len(), 2);
@@ -523,6 +525,10 @@ fn playback_shows_and_scrubbing_changes_the_step() {
     assert!(p.player.position() > 0);
     let playing = h.state().current_line().unwrap();
     assert!(playing.line >= 8, "{playing:?}");
+    assert_eq!(
+        h.state().gcode_line().1,
+        Some(h.state().current_line().unwrap().line)
+    );
     h.get_by_label("Pause").click();
     h.run_steps(2);
     assert!(!h.state().view().playback().unwrap().player.playing());

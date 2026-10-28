@@ -25,11 +25,12 @@ fn the_shell_shows_every_region_of_the_layout() {
     }
     for item in [
         "Units: mm",
-        "Bounding box: none",
+        "Part: none",
+        "Stock: none",
         "Machine: none",
         "Dialect: none",
         "Axes: none",
-        "Export locked: no verified program",
+        "Export locked: no job open",
     ] {
         h.get_by_label(item);
     }
@@ -81,7 +82,7 @@ fn tabs_switch_and_the_strip_stays() {
     h.get_by_label("G-code").click();
     h.run();
     assert_eq!(h.state().bottom_tab(), BottomTab::Gcode);
-    h.get_by_label("No program yet");
+    h.get_by_label("No program yet: open a job with a setup and Calculate it");
 }
 
 #[test]

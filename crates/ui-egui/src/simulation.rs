@@ -17,6 +17,21 @@ impl Shell {
         self.view.current_line()
     }
 
+    /// Keeps the G-code tab's current line in step with playback (M2.5's hook): when the step
+    /// shown moves to another line of the selected setup's program, the tab follows it.
+    pub(crate) fn follow_playback(&mut self) {
+        let now = self
+            .current_line()
+            .filter(|l| self.setup.as_deref() == Some(l.setup.as_str()))
+            .map(|l| (l.file, l.line));
+        if now != self.followed {
+            if let Some((file, line)) = now {
+                self.set_gcode_line(file, line);
+            }
+            self.followed = now;
+        }
+    }
+
     /// Runs what the 3D view asked for.
     pub(crate) fn view_action(&mut self, action: Option<ViewAction>) {
         match action {

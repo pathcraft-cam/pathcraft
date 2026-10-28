@@ -20,8 +20,10 @@
 // The engine's CommandError carries every diagnostic; errors are the cold path.
 #![allow(clippy::result_large_err)]
 
+mod bottom_panel;
 pub mod control;
 mod editors;
+pub mod findings;
 pub mod fonts;
 mod form;
 #[cfg(any(test, feature = "harness"))]
@@ -29,6 +31,7 @@ pub mod harness;
 mod left_panel;
 mod ribbon;
 mod simulation;
+pub mod status_bar;
 pub mod view3d;
 mod workspace;
 
@@ -87,8 +90,10 @@ impl RibbonTab {
             RibbonTab::Job => "File, setups, tool and machine libraries",
             RibbonTab::Geometry => "Import, move, rotate, scale, mirror",
             RibbonTab::Toolpaths => "Operations by kind and their order",
-            RibbonTab::Simulation => "Playback and the verify report (M2.5, M2.6)",
-            RibbonTab::Export => "G-code export and verifying a foreign file (M2.5)",
+            RibbonTab::Simulation => {
+                "Playback (M2.6); the verify report is in the bottom panel's Verify tab"
+            }
+            RibbonTab::Export => "G-code export",
         }
     }
 }
@@ -176,6 +181,12 @@ pub struct Shell {
     view_stale: bool,
     /// The setup the view was last loaded for.
     view_setup: Option<String>,
+    /// The playback line the G-code tab last followed (file, line).
+    followed: Option<(usize, usize)>,
+    /// Something the panels drawn earlier in the frame show changed: draw another frame.
+    repaint: bool,
+    /// The bottom panel's G-code and Commands tabs and the Export tab (M2.5).
+    panel: bottom_panel::Panel,
 }
 
 impl Shell {
@@ -195,6 +206,9 @@ impl Shell {
             view: view3d::View3d::new(),
             view_stale: true,
             view_setup: None,
+            followed: None,
+            repaint: false,
+            panel: bottom_panel::Panel::default(),
         }
     }
 
@@ -224,6 +238,8 @@ impl Shell {
         self.view.load(result);
         self.view_stale = false;
         self.view_setup = self.setup.clone();
+        // The status bar, drawn before the view, shows the scene's bounding boxes.
+        self.repaint = true;
     }
 
     /// Adds problems found while starting; they stay visible in the Verify tab.
@@ -340,65 +356,11 @@ impl Shell {
             })
             .inner;
         self.view_action(action);
+        self.follow_playback();
         self.tools_window(ui.ctx());
-    }
-
-    fn bottom_ui(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            for tab in BottomTab::ALL {
-                ui.selectable_value(&mut self.bottom, tab, tab.label());
-            }
-        });
-        ui.separator();
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| match self.bottom {
-                BottomTab::Verify => {
-                    for n in &self.notices {
-                        ui.colored_label(ui.visuals().warn_fg_color, format!("warning: {n}"));
-                    }
-                    ui.weak("No verification yet");
-                }
-                BottomTab::Gcode => {
-                    ui.weak("No program yet");
-                }
-                BottomTab::Commands => self.commands_ui(ui),
-            });
-    }
-
-    fn commands_ui(&mut self, ui: &mut Ui) {
-        if let Some(n) = self.command_count {
-            ui.weak(format!("{n} registry commands available"));
+        if std::mem::take(&mut self.repaint) {
+            ui.ctx().request_repaint();
         }
-        for r in &self.log {
-            let line = r.cli_line();
-            ui.horizontal(|ui| {
-                if ui.small_button("Copy").clicked() {
-                    ui.ctx().copy_text(line.clone());
-                }
-                ui.monospace(&line);
-                if let Some((code, message)) = &r.error {
-                    ui.colored_label(ui.visuals().error_fg_color, format!("{code}: {message}"));
-                }
-            });
-        }
-    }
-
-    fn status_ui(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            // Units and context are always visible (§9.1); the job fills them from M2.3 on.
-            ui.label("Units: mm");
-            ui.separator();
-            ui.label("Bounding box: none");
-            ui.separator();
-            ui.label("Machine: none");
-            ui.separator();
-            ui.label("Dialect: none");
-            ui.separator();
-            ui.label("Axes: none");
-            ui.separator();
-            ui.label("Export locked: no verified program");
-        });
     }
 }
 
@@ -407,6 +369,8 @@ pub fn apply_style(ctx: &egui::Context) {
     ctx.set_theme(egui::ThemePreference::Dark);
 }
 
+#[cfg(test)]
+mod bottom_tests;
 #[cfg(test)]
 mod editor_tests;
 #[cfg(test)]

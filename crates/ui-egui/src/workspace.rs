@@ -18,6 +18,7 @@ use pathcraft_engine::CommandError;
 use pathcraft_engine::Diagnostic;
 use pathcraft_engine::Location;
 use pathcraft_engine::Severity;
+use pathcraft_engine::commands::run::VERIFICATION_FAILED;
 use serde_json::Value;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -96,6 +97,9 @@ pub(crate) struct Calc {
     pub snapshot: Value,
     /// `job.run`'s value, or its error code and message.
     pub outcome: Result<Value, (String, String)>,
+    /// What the Verify tab shows of it (M2.5): the oracle's findings and the pipeline's
+    /// diagnostics, with the acknowledged warnings.
+    pub report: crate::findings::VerifyReport,
 }
 
 /// An operation's state in the list (§9.1: verified or out of date).
@@ -167,7 +171,7 @@ pub(crate) struct Workspace {
     pub tool_sel: Option<String>,
 }
 
-fn location_text(l: &Location) -> String {
+pub(crate) fn location_text(l: &Location) -> String {
     match l {
         Location::Param { pointer } => format!("params {pointer}"),
         Location::File {
@@ -367,9 +371,14 @@ impl Shell {
             let Some(snapshot) = self.ws.job.as_ref().map(|j| j.job.clone()) else {
                 return;
             };
+            let mut report = None;
+            let mut diagnostics: Vec<Value>;
+            let mut error = None;
             let outcome = match self.call("job.run", json!({ "session": true, "setup": id })) {
                 Ok(v) => {
                     self.ws.last_result = Some(format!("setup {id}: verified"));
+                    report = Some(v["value"]["report"].clone());
+                    diagnostics = v["diagnostics"].as_array().cloned().unwrap_or_default();
                     Ok(v["value"].clone())
                 }
                 Err(e) => {
@@ -379,10 +388,40 @@ impl Shell {
                         *first = format!("setup {id}: {first}");
                     }
                     errors.extend(m.lines);
+                    diagnostics = e
+                        .diagnostics
+                        .iter()
+                        .filter_map(|d| serde_json::to_value(d).ok())
+                        .collect();
+                    if e.code == VERIFICATION_FAILED {
+                        // job.run hands out no text and no report of a program the oracle
+                        // failed; sim.render_png runs the same pipeline and reports on failing
+                        // programs too, with the point of each finding (M2.5, click-to-locate).
+                        let p = json!({ "session": true, "setup": id, "size": 1 });
+                        if let Ok(r) = self.call("sim.render_png", p) {
+                            report = Some(r["value"]["report"].clone());
+                            diagnostics = r["diagnostics"].as_array().cloned().unwrap_or_default();
+                        }
+                    } else {
+                        error = Some(json!({
+                            "code": e.code,
+                            "message": e.message,
+                            "location": e.location,
+                        }));
+                    }
                     Err((e.code, e.message))
                 }
             };
-            self.ws.calcs.insert(id, Calc { snapshot, outcome });
+            let report =
+                crate::findings::build(&snapshot, report.as_ref(), &diagnostics, error.as_ref());
+            self.ws.calcs.insert(
+                id,
+                Calc {
+                    snapshot,
+                    outcome,
+                    report,
+                },
+            );
         }
         self.view_stale = true;
         // The playback showed the program before this calculation.
