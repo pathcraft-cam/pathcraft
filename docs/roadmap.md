@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (M2.8 done, M2 8 of 8; reviewed at the close of M2, D40: stale "Open" items removed)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-29 · **Change:** minor (D50: the STEP corpus is NIST's test case files in `p3rd1x/pathcraft-corpus`; the M3 STEP criterion counts all 33)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -210,7 +210,7 @@ Exit criteria:
 - [ ] Drop-cutter vs oracle opening: max |CL-z − opening-z| ≤ 0.005 mm over 10⁴ random points on 5 meshes (flat, ball, bull).
 - [ ] Z-level roughing leaves allowance 0.3 ± 0.05 mm on all corpus 3D parts; 0 gouges.
 - [ ] Waterline on hemisphere: loop radii match analytic values ±0.005 mm at 10 Z levels.
-- [ ] STEP import succeeds on ≥ 18/20 corpus STEP files (AP203/AP214 from 3 different CAD exporters); every failure is an error, never a wrong part.
+- [ ] STEP import succeeds on ≥ 90 % (30 of 33) of the corpus STEP files: the NIST CTC, FTC and STC files, AP203 and AP242, exported by several CAD programs (D50); every failure is an error, never a wrong part.
 - [ ] A STEP file that makes truck drop an edge or a face produces an import error, not a part (regression test).
 
 ## M4 — Adaptive clearing and rest machining (≈ 150 h)
@@ -373,9 +373,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
   once there is experience with M2.
 - `cargo fuzz` targets for the gcode parser and the importers in M1, ahead of the 24 h run in
   M5. M0 has seeded random-input tests (every command, STL, the parser).
-- Keep real CAD files (the STEP parts of M3) in a separate corpus repository, fetched at pinned
-  commits and sha256-verified, never committed here. The simple corpus parts are generated in
-  code (`crates/engine/src/corpus_tests.rs`, rewritten by `cargo xtask golden --bless`).
 - Verify the citations marked "Not verified" in `local/research/` before an
   algorithm relies on them, and the controller facts in the dialect open items (FluidNC, GRBL M6,
   multi-axis support).
