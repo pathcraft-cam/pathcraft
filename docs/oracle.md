@@ -1,6 +1,6 @@
 # Oracle (`oracle/`, crate `pathcraft-oracle`) **[ORACLE]**
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (stock snapshots in one pass for simulation playback, #50)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (`job.run` on a `block` finding; measured scallop planned for M3, #53)
 
 This file belongs to the owner. Nothing in it changes without the owner's approval (AGENTS.md
 rule 1 and "Owner questions"); it is a separate file so that `CODEOWNERS` can protect it. The
@@ -265,9 +265,9 @@ pub trait HeightField: StockModel {
 
    | Severity | Effect | Findings |
    |---|---|---|
-   | **block** | The program fails. `job.run` returns the report and an error, and writes no file (architecture §13). | `parse_error` and `unsupported_construct` (step 1), `unsupported_axis_mode`, `unsupported` (a construct or input this build cannot judge yet: other cutters, keep-down rapids, an arc of too many chords, a machine-frame fixture without `wcs_origin`), `invalid_input` (malformed oracle input: non-finite limits, bad tool data, a grid too large even when coarsened), `preamble`, `feed_limit`, `rpm_limit`, `feed_missing` (feed move without F), `unknown_tool`, `envelope`, `rapid_contact`, `rapid_clearance`, `shank_contact`, `fixture_contact`, `spindle_off_cut`, `ramp_angle`, `gouge` (either finder), `part_not_closed` |
+   | **block** | The program fails. `job.run` returns the error `verification_failed` with every finding as a diagnostic, and writes no file (architecture §13). | `parse_error` and `unsupported_construct` (step 1), `unsupported_axis_mode`, `unsupported` (a construct or input this build cannot judge yet: other cutters, keep-down rapids, an arc of too many chords, a machine-frame fixture without `wcs_origin`), `invalid_input` (malformed oracle input: non-finite limits, bad tool data, a grid too large even when coarsened), `preamble`, `feed_limit`, `rpm_limit`, `feed_missing` (feed move without F), `unknown_tool`, `envelope`, `rapid_contact`, `rapid_clearance`, `shank_contact`, `fixture_contact`, `spindle_off_cut`, `ramp_angle`, `gouge` (either finder), `part_not_closed` |
    | **warn** | The file is written. The warning stays visible until the job changes and can be acknowledged, not hidden (architecture §9.1). | `unexpected_leftover` (each region with location, area and max height), `envelope_span_only` (no `wcs_origin`), `grid_coarsened` (by the cell cap, §3), `gcode_warning` (a parser warning not listed in step 1, with its code) |
-   | **metric** | A number in the report; the corpus compares it with its floors (§5). | coverage, removed volume, max leftover, measured scallop, `ignored_leftover` (leftover in a declared `ignore_region`, with its area), resolution and error bounds, the blind-spot statement, runtime |
+   | **metric** | A number in the report; the corpus compares it with its floors (§5). | coverage, removed volume, max leftover, measured scallop (planned, M3: not computed yet; the hemisphere exit criterion needs it), `ignored_leftover` (leftover in a declared `ignore_region`, with its area), resolution and error bounds, the blind-spot statement, runtime |
 
    Leftover is not a safety finding on its own: material that one file leaves and the next one
    hits is a `rapid_contact`, `shank_contact` or `gouge`, because a split job is verified as one

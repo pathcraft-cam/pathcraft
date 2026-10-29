@@ -228,6 +228,28 @@ git clone git@github.com:p3rd1x/pathcraft-research.git local/research
   `//! Source:` note (rule 5).
 - Outside contributors without the notes ask a maintainer.
 
+## Corpus repository
+
+Real CAD files that cannot be generated in code (the STEP files of M3) live in the private
+companion repository **`p3rd1x/pathcraft-corpus`** (D50), never in this one. It is checked out
+as `local/corpus/` (gitignored), the same way as the research notes:
+
+```sh
+git clone git@github.com:p3rd1x/pathcraft-corpus.git local/corpus
+```
+
+- It holds the STEP files of NIST's MBE PMI test cases CTC, FTC and STC (33 files, AP203 and
+  AP242, exported by several CAD programs; NIST: "can be used without any restrictions", with
+  an acknowledgement in its README). HTC and MTC are not included: NIST publishes no STEP
+  files for them.
+- PathCraft pins a commit of it and checks every file against its `SHA256SUMS` before use.
+  Files are only added, never changed or removed, so old pins keep working.
+- Its `ATTRIBUTION.md` has a row per source, under the same rule as golden rule 8: no vendor
+  sample files.
+- Cloud agents attach and clone it like the research repository.
+- The simple corpus parts are generated in code (`crates/engine/src/corpus_tests.rs`,
+  rewritten by `cargo xtask golden --bless`) and live in `corpus/`.
+
 ## Task IDs
 
 Every commit subject starts with its work package ID: `M0.4: facing strategy`. Pull request
