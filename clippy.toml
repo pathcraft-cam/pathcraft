@@ -8,7 +8,7 @@ allow-indexing-slicing-in-tests = true
 
 # Determinism (architecture §10): transcendentals go through `libm`, wrapped in `geom::m`, because
 # platform libm results differ in the last ulp; `sqrt` is IEEE-exact and stays allowed. `mul_add`
-# is banned outside `geom::m`. No wall-clock time in L0–L5 (`Host::now()` instead, §11).
+# is banned outside `geom::m`. No wall-clock time in L0–L5 (§11).
 disallowed-methods = [
     { path = "f64::sin", reason = "use geom::m (libm) for deterministic output" },
     { path = "f64::cos", reason = "use geom::m (libm) for deterministic output" },
@@ -41,8 +41,8 @@ disallowed-methods = [
     { path = "f32::cos", reason = "use geom::m (libm) for deterministic output" },
     { path = "f32::atan2", reason = "use geom::m (libm) for deterministic output" },
     { path = "f32::mul_add", reason = "fused multiply-add is allowed only in geom::m" },
-    { path = "std::time::Instant::now", reason = "no wall-clock time in output paths; use Host::now()" },
-    { path = "std::time::SystemTime::now", reason = "no wall-clock time in output paths; use Host::now()" },
+    { path = "std::time::Instant::now", reason = "no wall-clock time in output paths (architecture §10, §11)" },
+    { path = "std::time::SystemTime::now", reason = "no wall-clock time in output paths (architecture §10, §11)" },
 ]
 
 # No hash-map iteration in anything that influences output (architecture §10). Where only lookup

@@ -17,11 +17,15 @@ pub const OP_KINDS: [(&str, &str); 4] = [
     ("drill", "Add drill"),
 ];
 
-/// A button that runs a command; disabled with a reason, the command id as its tooltip.
-fn action(ui: &mut Ui, label: &str, command: &str, enabled: Result<(), &str>) -> bool {
+/// A button that runs commands; disabled with a reason, the commands as its tooltip (from
+/// [`crate::actions`], the table the UI tests check every action against).
+fn action(ui: &mut Ui, label: &str, enabled: Result<(), &str>) -> bool {
     let r = ui.add_enabled(enabled.is_ok(), egui::Button::new(label));
     let r = match enabled {
-        Ok(()) => r.on_hover_text(format!("Runs {command}")),
+        Ok(()) => match crate::actions::tooltip(label) {
+            Some(t) => r.on_hover_text(t),
+            None => r,
+        },
         Err(why) => r.on_disabled_hover_text(why),
     };
     r.clicked()
@@ -71,7 +75,7 @@ impl Shell {
             Some(_) if all == 0 => Err("The job has no enabled operations"),
             Some(_) => Ok(()),
         };
-        if action(ui, "Calculate all", "job.run", enabled) {
+        if action(ui, "Calculate all", enabled) {
             let setups = self.setups.clone();
             self.calculate(setups);
         }
@@ -103,7 +107,7 @@ impl Shell {
         } else {
             Ok(())
         };
-        if action(ui, "New job", "job.new", machine) {
+        if action(ui, "New job", machine) {
             let p = json!({
                 "machine": self.ws.new_machine,
                 "name": self.ws.new_name,
@@ -118,7 +122,7 @@ impl Shell {
         } else {
             Ok(())
         };
-        if action(ui, "Open", "job.open", path_given) {
+        if action(ui, "Open", path_given) {
             let p = json!({ "path": self.ws.file_path.trim(), "discard": self.ws.discard });
             self.open_job("job.open", p);
         }
@@ -132,10 +136,10 @@ impl Shell {
             Some(_) => Err("The job has no file yet: use Save as"),
             None => Err("Open a job first"),
         };
-        if action(ui, "Save", "job.save", has_path) {
+        if action(ui, "Save", has_path) {
             self.edit("job.save", json!({}));
         }
-        if action(ui, "Save as", "job.save", has_job.and(path_given)) {
+        if action(ui, "Save as", has_job.and(path_given)) {
             let p = json!({ "path": self.ws.file_path.trim() });
             self.edit("job.save", p);
         }
@@ -149,14 +153,14 @@ impl Shell {
             Some(j) if !j.redo.is_empty() => Ok(()),
             _ => Err("Nothing to redo"),
         };
-        if action(ui, "Undo", "job.undo", undo) {
+        if action(ui, "Undo", undo) {
             self.edit("job.undo", json!({}));
         }
-        if action(ui, "Redo", "job.redo", redo) {
+        if action(ui, "Redo", redo) {
             self.edit("job.redo", json!({}));
         }
         ui.separator();
-        if action(ui, "Add setup", "job.edit", has_job) {
+        if action(ui, "Add setup", has_job) {
             self.ws.new_setup = true;
             self.left = crate::LeftTab::Setup;
         }
@@ -164,7 +168,7 @@ impl Shell {
             Some(_) => Ok(()),
             None => Err("Select a setup first"),
         };
-        if action(ui, "Remove setup", "job.edit", setup)
+        if action(ui, "Remove setup", setup)
             && let Some(i) = self.setup_index()
         {
             let id = self.setup.clone().unwrap_or_default();
@@ -205,7 +209,7 @@ impl Shell {
             (_, true) => Err("Type the part file's path first"),
             _ => Ok(()),
         };
-        if action(ui, "Import part", "part.import", ok) {
+        if action(ui, "Import part", ok) {
             self.import_part();
         }
         ui.separator();
@@ -286,7 +290,7 @@ impl Shell {
             _ => Ok(()),
         };
         for (kind, label) in OP_KINDS {
-            if action(ui, label, "op.add", setup) {
+            if action(ui, label, setup) {
                 self.ws.selection = Selection::NewOp(kind.to_owned());
                 self.ws.forms.remove("new-op");
                 self.left = crate::LeftTab::GeometryOps;
@@ -316,22 +320,22 @@ impl Shell {
         } else {
             Err("Select an operation first")
         };
-        if action(ui, "Move up", "op.move", up)
+        if action(ui, "Move up", up)
             && let Some((id, _, o)) = &selected
         {
             self.edit("op.move", json!({ "id": id, "index": o.saturating_sub(1) }));
         }
-        if action(ui, "Move down", "op.move", down)
+        if action(ui, "Move down", down)
             && let Some((id, _, o)) = &selected
         {
             self.edit("op.move", json!({ "id": id, "index": o + 1 }));
         }
-        if action(ui, "Remove operation", "op.remove", any)
+        if action(ui, "Remove operation", any)
             && let Some((id, _, _)) = &selected
         {
             self.edit("op.remove", json!({ "id": id }));
         }
-        if action(ui, "Calculate setup", "job.run", setup)
+        if action(ui, "Calculate setup", setup)
             && let Some(id) = self.setup.clone()
         {
             self.calculate(vec![id]);

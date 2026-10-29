@@ -1,0 +1,369 @@
+//! M2.8: every UI action maps to a registry id, and no command is UI-only (the M2 exit
+//! criterion). A script works every action of [`crate::actions::ACTIONS`] through the headless
+//! harness by label; a recording `Dispatch` under the shell sees every command the shell runs.
+
+use crate::BottomTab;
+use crate::Dispatch;
+use crate::LeftTab;
+use crate::RibbonTab;
+use crate::Shell;
+use crate::actions::ACTIONS;
+use crate::actions::FOLLOW;
+use crate::actions::LOCAL;
+use crate::actions::OPENERS;
+use crate::actions::PLAYBACK;
+use crate::actions::READS;
+use crate::actions::START;
+use crate::harness::EngineDispatch;
+use crate::harness::Harness;
+use crate::harness::Script;
+use crate::harness::SharedHost;
+use crate::harness::TALL;
+use crate::harness::harness_sized;
+use crate::harness::library;
+use pathcraft_engine::CommandError;
+use pathcraft_engine::Registry;
+use serde_json::Value;
+use serde_json::json;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+use std::rc::Rc;
+
+const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
+const BLOCK_STL: &[u8] = include_bytes!("../../../corpus/01-block/part.stl");
+const PART_PATH: &str = "/w/plate.dxf";
+const BLOCK_PATH: &str = "/w/block.stl";
+
+/// One command as the engine saw it: id, params and result.
+type Call = (String, Value, Result<Value, CommandError>);
+
+/// The registry under the shell, recording every command it is asked to run, so the test sees
+/// what reaches the engine independently of the shell's own log.
+struct Recorder {
+    inner: EngineDispatch,
+    seen: Rc<RefCell<Vec<Call>>>,
+}
+
+impl Dispatch for Recorder {
+    fn invoke(&mut self, id: &str, params: Value) -> Result<Value, CommandError> {
+        let r = self.inner.invoke(id, params.clone());
+        self.seen
+            .borrow_mut()
+            .push((id.to_owned(), params, r.clone()));
+        r
+    }
+}
+
+fn input_files() -> SharedHost {
+    SharedHost::with(&[(PART_PATH, POCKET_DXF), (BLOCK_PATH, BLOCK_STL)])
+}
+
+/// Works every action of the table at least once (and each `on_failure` command), in an order
+/// a user could: the pocket job, the tool library, the machine, the setup, operations, a
+/// calculation that fails verification, passing ones, export, save and open.
+fn every_action(s: &mut Script<'_, '_>) {
+    crate::harness::build_pocket_job(s, PART_PATH).unwrap();
+
+    // The tool library: the tool renamed, a second tool added and removed.
+    s.click("Job");
+    s.click("Edit tools");
+    s.type_into("Tool name", "6 mm flat end mill");
+    s.click("Apply tool");
+    s.click("New tool");
+    for (label, text) in [
+        ("Tool id", "spare"),
+        ("Tool name", "3 mm flat"),
+        ("Cutter diameter (mm)", "3"),
+        ("Flute length (mm)", "12"),
+        ("Shank diameter (mm)", "3"),
+        ("Stickout (mm)", "20"),
+        ("Gauge length (mm)", "60"),
+        ("Flutes", "2"),
+    ] {
+        s.type_into(label, text);
+    }
+    s.click("Add the tool");
+    s.click("Remove tool");
+    s.click("Edit tools");
+
+    // The machine: another one from the library, undone, redone and undone.
+    s.click("Setup");
+    s.choose("Machine", "generic-linuxcnc-400x300");
+    s.click("Job");
+    s.click("Undo");
+    s.click("Redo");
+    s.click("Undo");
+
+    // The setup's clearance, changed and undone; a second setup, added and removed.
+    s.type_into("Safe Z (mm)", "30");
+    s.click("Apply setup");
+    s.click("Undo");
+    s.click("Add setup");
+    s.type_into("Setup id", "extra");
+    for axis in ["x", "y", "z"] {
+        s.type_into(&format!("Stock min (mm) {axis}"), "0");
+        s.type_into(&format!("Stock max (mm) {axis}"), "10");
+    }
+    s.click("Add the setup");
+    s.click("Remove setup");
+
+    // A facing pass: added, moved, changed and removed.
+    s.click("Toolpaths");
+    s.click("Add facing");
+    for (label, text) in [
+        ("Spindle (rpm)", "18000"),
+        ("Cut feed (mm/min)", "1200"),
+        ("Plunge feed (mm/min)", "300"),
+    ] {
+        s.type_into(label, text);
+    }
+    s.click("Add the operation");
+    s.click("Move up");
+    s.click("Move down");
+    s.type_into("Cut feed (mm/min)", "1100");
+    s.click("Apply operation");
+    s.click("Remove operation");
+
+    // Verification fails: the pocket verified against the 100 × 60 × 20 mm block, which it
+    // cuts into. Both Calculate actions then ask sim.render_png for the findings' points.
+    s.click("Geometry & operations");
+    s.click("pocket · pocket · flat6");
+    s.choose("Geometry part", "plate");
+    s.click("Apply operation");
+    s.click("Geometry");
+    s.type_into("Part file", BLOCK_PATH);
+    s.click("Import part");
+    s.click("Setup");
+    s.choose("Verify against part", "block");
+    s.click("Apply setup");
+    s.click("Toolpaths");
+    s.click("Calculate setup");
+    s.click("Calculate all");
+    s.click("Job");
+    s.click("Undo");
+    s.click("Geometry & operations");
+    s.click("block · stl · mm");
+    s.click("Remove part");
+
+    // Passing calculations, the view, export.
+    s.click("Calculate all");
+    s.click("Toolpaths");
+    s.click("Calculate setup");
+    s.click("Reload view");
+
+    // Playback (M2.6): Simulate, a step back and the stock following it once the position
+    // rests; then, as after a slow request, the stock waits for Update stock.
+    s.click("Simulate");
+    s.click("Back");
+    s.wait(3);
+    if let Some(p) = s.h.state_mut().view_mut().playback_mut() {
+        p.policy.cost = 5.0;
+        p.policy.measuring = false;
+    }
+    s.click_button("Step");
+    s.click("Update stock");
+    s.click("Start");
+    s.click_frames("Play", 3);
+    s.click_frames("Pause", 2);
+    s.click("End");
+    s.click("Simulated stock");
+    s.click("Simulated stock");
+    s.click("Close playback");
+
+    s.click("Export");
+    s.type_into("Output file", "/w/out.nc");
+    s.click("Export G-code");
+
+    // Save as, Save, Open.
+    s.click("Job");
+    s.type_into("Job file", "/w/job.json");
+    s.click("Save as");
+    s.click("Save");
+    s.click("Open");
+
+    // The bottom panel's other tabs, for their buttons; they run nothing.
+    s.click("Calculate all");
+    s.click("G-code");
+    s.click("Commands");
+    s.click("Verify");
+}
+
+/// A button whose label is built from data: a row of a list (tools, parts, operations: they
+/// select), a G-code line or file tab, or a collapsible group of findings.
+fn is_row(label: &str) -> bool {
+    let gcode_line = label
+        .trim_start()
+        .split_once("  ")
+        .is_some_and(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    let gcode_file = label.starts_with('T') && label.ends_with(" lines)");
+    label.contains(" · ") || gcode_line || gcode_file || label.starts_with("Info (")
+}
+
+/// The M2 exit criterion "every UI action maps to a registry id; no command is UI-only":
+///
+/// * every action of the table runs exactly the commands the table names for it (plus the
+///   reads of what changed), and every other step (tabs, fields, editors opened) runs only
+///   reads, or, while a playback is open, the stock for the step it shows (`sim.stock`
+///   without the path); the only other commands are the start-up ones;
+/// * every button the shell showed is in the table, opens an editor, or is listed as running
+///   nothing (`crate::actions`): the table is the complete list;
+/// * every command reaches the engine through the shell's `Dispatch`, and the shell logs each
+///   one (its Commands tab) exactly as the engine saw it: there is no path around the log;
+/// * every id is a registry id (`command.list`);
+/// * replaying the logged commands in a fresh engine gives every result again (the job, the
+///   programs, the reports, the errors) and writes the same files: what the UI did, the CLI
+///   (`pathcraft-cli call`) or MCP does with the same commands.
+#[test]
+fn every_ui_action_maps_to_a_registry_id() {
+    let files = input_files();
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let recorder = Recorder {
+        inner: EngineDispatch::over(Box::new(files.clone()), library()),
+        seen: Rc::clone(&seen),
+    };
+    let mut h: Harness<'_, Shell> = harness_sized(Shell::new(Box::new(recorder)), TALL);
+    let start = h.state().log().len();
+    let mut s = Script::new(&mut h);
+    every_action(&mut s);
+    let steps = s.steps;
+    let buttons = s.buttons;
+    let log = h.state().log().to_vec();
+    let seen: Vec<Call> = seen.borrow().clone();
+
+    // The registry's ids, as the shell asked for them on its first frame.
+    let registry: BTreeSet<String> = Registry::new().entries().map(|e| e.id.to_owned()).collect();
+    assert_eq!(seen[0].0, "command.list");
+    let listed: BTreeSet<String> = seen[0].2.as_ref().unwrap()["value"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(listed, registry);
+
+    // The table names only registry commands.
+    for a in ACTIONS {
+        for id in a.commands.iter().chain(a.on_failure.iter()) {
+            assert!(
+                registry.contains(*id),
+                "{}: {id} is no registry id",
+                a.label
+            );
+        }
+    }
+    for id in READS.iter().chain(START.iter()) {
+        assert!(registry.contains(*id), "{id}");
+    }
+
+    // Before the first step: the start-up commands only.
+    let ids: Vec<&str> = log[..start].iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(ids, START);
+
+    // Each step ran what its action names, every other step only reads; the steps cover the
+    // whole log after the start.
+    // While a playback is open, the stock follows the step shown (`FOLLOW`, without the path).
+    let mut ran: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let mut follows = 0;
+    let mut next = start;
+    for step in &steps {
+        assert_eq!(step.log.start, next, "a command ran between steps");
+        next = step.log.end;
+        let action = crate::actions::action(&step.label);
+        let records = &log[step.log.clone()];
+        for r in records {
+            let id = r.id.as_str();
+            let named =
+                action.is_some_and(|a| a.commands.contains(&id) || a.on_failure == Some(id));
+            let follow = id == FOLLOW && r.params["include_path"] == json!(false);
+            if follow && action.is_none() {
+                follows += 1;
+            }
+            assert!(
+                READS.contains(&id) || named || follow,
+                "step {:?} ran {id}",
+                step.label
+            );
+        }
+        match action {
+            Some(a) => ran
+                .entry(a.label)
+                .or_default()
+                .extend(records.iter().map(|r| r.id.as_str())),
+            None => {
+                if OPENERS.iter().any(|(o, _)| *o == step.label) {
+                    assert!(records.is_empty(), "{} runs nothing", step.label);
+                }
+            }
+        }
+    }
+    assert_eq!(next, log.len(), "a command ran after the last step");
+    assert!(follows > 0, "the stock never followed the playback");
+
+    // Every button on screen during the script is an action of the table, opens an editor, or
+    // runs nothing (a tab, a row, the view's and the panel's own buttons): a new button fails
+    // here until it is listed in `crate::actions`.
+    let tabs: Vec<&str> = (RibbonTab::ALL.iter().map(|t| t.label()))
+        .chain(LeftTab::ALL.iter().map(|t| t.label()))
+        .chain(BottomTab::ALL.iter().map(|t| t.label()))
+        .collect();
+    for b in &buttons {
+        let known = crate::actions::action(b).is_some()
+            || OPENERS.iter().any(|(o, _)| o == b)
+            || LOCAL.contains(&b.as_str())
+            || PLAYBACK.contains(&b.as_str())
+            || tabs.contains(&b.as_str())
+            || is_row(b);
+        assert!(known, "the button {b:?} is in no list of crate::actions");
+    }
+    // The playback bar's buttons were all on screen (its checkbox is no button).
+    for p in PLAYBACK.iter().filter(|p| **p != "Simulated stock") {
+        assert!(buttons.contains(*p), "{p}");
+    }
+    for a in ACTIONS {
+        assert!(
+            buttons.contains(a.label) || a.label == "Machine",
+            "{}",
+            a.label
+        );
+    }
+    for a in ACTIONS {
+        let got = ran.get(a.label).cloned().unwrap_or_default();
+        for id in a.commands.iter().chain(a.on_failure.iter()) {
+            assert!(got.contains(id), "{} never ran {id}: {got:?}", a.label);
+        }
+    }
+
+    // Every command reached the engine through the Dispatch, logged exactly as it was run.
+    assert_eq!(seen.len(), log.len());
+    for (r, (id, params, result)) in log.iter().zip(&seen) {
+        assert_eq!((&r.id, &r.params), (id, params));
+        let error = result
+            .as_ref()
+            .err()
+            .map(|e| (e.code.clone(), e.message.clone()));
+        assert_eq!(r.error, error);
+    }
+    assert!(log.iter().all(|r| registry.contains(&r.id)));
+
+    // The script reached both outcomes of a calculation and wrote its files.
+    let codes: BTreeSet<&str> = log
+        .iter()
+        .filter_map(|r| r.error.as_ref().map(|e| e.0.as_str()))
+        .collect();
+    assert_eq!(codes, BTreeSet::from(["verification_failed"]));
+    let written = files.files();
+    assert!(written.contains_key("/w/out.nc"));
+    assert!(written.contains_key("/w/job.json"));
+
+    // Replayed in a fresh engine, the logged commands give every result and file again.
+    let fresh_files = input_files();
+    let mut fresh = EngineDispatch::over(Box::new(fresh_files.clone()), library());
+    for (r, (_, _, result)) in log.iter().zip(&seen) {
+        let again = fresh.invoke(&r.id, r.params.clone());
+        assert_eq!(&again, result, "{}", r.cli_line());
+    }
+    assert_eq!(fresh_files.files(), written);
+    let job = fresh.invoke("job.get", json!({})).unwrap()["value"]["job"].clone();
+    assert_eq!(h.state().job(), Some(&job));
+}

@@ -18,3 +18,5 @@ serde_json.workspace = true
 [dev-dependencies]
 pathcraft-geom = { path = "../../crates/geom" }
 pathcraft-mesh = { path = "../../crates/mesh" }
+# The scripted UI test (M2.8): the desktop shell in its headless harness, against this binary.
+pathcraft-ui-egui = { path = "../../crates/ui-egui", features = ["harness"] }

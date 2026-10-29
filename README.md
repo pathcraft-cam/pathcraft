@@ -3,9 +3,11 @@
 An open-source, pure-Rust, multi-axis CAM program for CNC mills and routers. PathCraft turns
 parts (STL, STEP, DXF/SVG) into **verified** G-code: an independent simulator replays every
 emitted program against the part and stock, and a program that fails verification is never
-written out. It runs as a CLI and an MCP server that share one command registry; the desktop
-app on the same registry is being built (milestone M2: its window shell and job editing with
-undo and redo exist).
+written out. It runs as a desktop app, a CLI and an MCP server that share one command registry:
+every action in the app is a registry command, so the CLI and agents can do everything the app
+does. The app edits jobs with undo and redo, shows part, stock and toolpath in 3D, plays the
+program back on the verifier's stock model, lists the verifier's findings, and exports only a
+verified program.
 
 Version 1.0 machines in 3 axes. Indexed and simultaneous 4th-axis machining follow directly
 after, then 5-axis. The job, machine and toolpath formats, the post processors and the verifier
@@ -14,7 +16,7 @@ file formats.
 
 ## Status
 
-**Pre-alpha.** The CLI and the MCP server turn STL parts (facing) and DXF/SVG drawings (profile,
+**Pre-alpha.** The desktop app, the CLI and the MCP server turn STL parts (facing) and DXF/SVG drawings (profile,
 pocket, drilling) into G-code for GRBL 1.1 and LinuxCNC, with arcs as G2/G3, that the oracle
 has verified; the hardware checks of
 the alpha stage are still open, so it is not ready for production use yet. The current stage, milestone and

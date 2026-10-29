@@ -5,6 +5,10 @@
 //! [`egui_kittest::kittest::Queryable`]), click them and run frames. Text is laid out with egui's
 //! bundled fonts; labels, layout and state are all there. Screenshot tests need a renderer
 //! (egui_kittest's `wgpu` feature) and are not part of this harness.
+//!
+//! [`Script`] drives the shell as a user does (click, type, choose by label) and records which
+//! commands each step ran; [`build_pocket_job`] builds the M1 pocket job (corpus 07) with it
+//! from nothing, for the UI tests here and in the CLI's (M2.8: byte-identical G-code).
 
 pub use egui_kittest;
 pub use egui_kittest::Harness;
@@ -12,13 +16,19 @@ pub use egui_kittest::kittest::NodeT;
 pub use egui_kittest::kittest::Queryable;
 
 use crate::Dispatch;
+use crate::Selection;
 use crate::Shell;
+use egui::Key;
+use egui::Modifiers;
 use pathcraft_engine::CommandError;
 use pathcraft_engine::Ctx;
 use pathcraft_engine::Host;
 use pathcraft_engine::Registry;
 use serde_json::Value;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::ops::Range;
+use std::rc::Rc;
 
 /// The machine files of the repository's library.
 pub const LIBRARY: [&str; 2] = [
@@ -28,6 +38,9 @@ pub const LIBRARY: [&str; 2] = [
 
 /// The window size the harness lays the shell out in, in points.
 pub const SIZE: [f32; 2] = [1280.0, 800.0];
+
+/// A tall window, so the long editors need little scrolling.
+pub const TALL: [f32; 2] = [1400.0, 1600.0];
 
 /// Files in memory, for tests that must not touch the file system.
 #[derive(Debug, Default, Clone)]
@@ -49,6 +62,53 @@ impl Host for MemHost {
     }
 }
 
+/// Files in memory that the test can still read after the shell took its dispatch (what an
+/// export or a save wrote).
+#[derive(Debug, Default, Clone)]
+pub struct SharedHost(pub Rc<RefCell<BTreeMap<String, Vec<u8>>>>);
+
+impl SharedHost {
+    pub fn with(files: &[(&str, &[u8])]) -> Self {
+        let h = SharedHost::default();
+        for (path, bytes) in files {
+            h.0.borrow_mut().insert((*path).to_owned(), bytes.to_vec());
+        }
+        h
+    }
+
+    /// Every file, by path.
+    pub fn files(&self) -> BTreeMap<String, Vec<u8>> {
+        self.0.borrow().clone()
+    }
+}
+
+impl Host for SharedHost {
+    fn read(&self, path: &str) -> Result<Vec<u8>, String> {
+        self.0
+            .borrow()
+            .get(path)
+            .cloned()
+            .ok_or_else(|| format!("{path}: no such file"))
+    }
+
+    fn write(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        self.0.borrow_mut().insert(path.to_owned(), bytes.to_vec());
+        Ok(())
+    }
+}
+
+/// The repository's machine library (the generic GRBL and LinuxCNC machines), read at compile
+/// time.
+pub fn library() -> BTreeMap<String, pathcraft_job::Machine> {
+    let mut machines = BTreeMap::new();
+    for text in LIBRARY {
+        if let Ok(m) = pathcraft_job::Machine::from_json(text) {
+            machines.insert(m.id.clone(), m);
+        }
+    }
+    machines
+}
+
 /// The registry without a panic guard (tests only; the desktop app supplies its guarded one).
 pub struct EngineDispatch {
     pub registry: Registry,
@@ -58,24 +118,19 @@ pub struct EngineDispatch {
 impl EngineDispatch {
     /// Every registry command, files from `host`, an empty machine library.
     pub fn new(host: MemHost) -> Self {
-        EngineDispatch {
-            registry: Registry::new(),
-            ctx: Ctx::new(Box::new(host), BTreeMap::new()),
-        }
+        Self::over(Box::new(host), BTreeMap::new())
     }
 
-    /// With the machine library of the repository's `machines/` (the generic GRBL and LinuxCNC
-    /// machines), read at compile time.
+    /// With the machine library of the repository's `machines/` ([`library`]).
     pub fn with_library(host: MemHost) -> Self {
-        let mut machines = BTreeMap::new();
-        for text in LIBRARY {
-            if let Ok(m) = pathcraft_job::Machine::from_json(text) {
-                machines.insert(m.id.clone(), m);
-            }
-        }
+        Self::over(Box::new(host), library())
+    }
+
+    /// Every registry command over any host and machine library.
+    pub fn over(host: Box<dyn Host>, machines: BTreeMap<String, pathcraft_job::Machine>) -> Self {
         EngineDispatch {
             registry: Registry::new(),
-            ctx: Ctx::new(Box::new(host), machines),
+            ctx: Ctx::new(host, machines),
         }
     }
 }
@@ -88,8 +143,13 @@ impl Dispatch for EngineDispatch {
 
 /// The shell over `dispatch`, laid out at [`SIZE`] in the dark theme, after its first frames.
 pub fn harness<'a>(shell: Shell) -> Harness<'a, Shell> {
+    harness_sized(shell, SIZE)
+}
+
+/// The shell laid out at `size` points in the dark theme, after its first frames.
+pub fn harness_sized<'a>(shell: Shell, size: [f32; 2]) -> Harness<'a, Shell> {
     let mut h = Harness::builder()
-        .with_size(SIZE)
+        .with_size(size)
         .with_theme(egui::Theme::Dark)
         .build_ui_state(|ui: &mut egui::Ui, shell: &mut Shell| shell.ui(ui), shell);
     crate::apply_style(&h.ctx);
@@ -120,4 +180,214 @@ pub fn controlled<'a>(c: crate::control::Controlled) -> Harness<'a, crate::contr
     crate::apply_style(&h.ctx);
     h.step();
     h
+}
+
+/// One step of a [`Script`]: the label of the widget the user worked, and the commands the
+/// step ran (a range of [`Shell::log`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    pub label: String,
+    pub log: Range<usize>,
+}
+
+/// Drives the shell the way a user does: finds widgets by their label, clicks them, types into
+/// them and chooses in them, and records which commands each step ran.
+///
+/// A widget that is not there fails the test: kittest's `get_by_label` panics (harness code
+/// is test code).
+pub struct Script<'h, 'a> {
+    pub h: &'h mut Harness<'a, Shell>,
+    pub steps: Vec<Step>,
+    /// The labels of every button on screen after any step.
+    pub buttons: std::collections::BTreeSet<String>,
+}
+
+impl<'h, 'a> Script<'h, 'a> {
+    pub fn new(h: &'h mut Harness<'a, Shell>) -> Self {
+        Script {
+            h,
+            steps: Vec::new(),
+            buttons: Default::default(),
+        }
+    }
+
+    pub fn shell(&self) -> &Shell {
+        self.h.state()
+    }
+
+    fn record(&mut self, label: &str, from: usize) {
+        let to = self.h.state().log().len();
+        self.steps.push(Step {
+            label: label.to_owned(),
+            log: from..to,
+        });
+        for node in self.h.query_all_by_role(egui::accesskit::Role::Button) {
+            if let Some(l) = node.accesskit_node().label() {
+                self.buttons.insert(l);
+            }
+        }
+    }
+
+    fn press(&mut self, label: &str) {
+        self.h.get_by_label(label).scroll_to_me();
+        self.h.run();
+        self.h.get_by_label(label).click();
+        self.h.run();
+    }
+
+    /// Clicks the widget labelled `label`.
+    pub fn click(&mut self, label: &str) {
+        let from = self.h.state().log().len();
+        self.press(label);
+        self.record(label, from);
+    }
+
+    /// Clicks the button labelled `label`, for a label another widget shares (the playback
+    /// bar's *Step* button and its step slider).
+    pub fn click_button(&mut self, label: &str) {
+        let from = self.h.state().log().len();
+        let role = egui::accesskit::Role::Button;
+        self.h.get_by_role_and_label(role, label).scroll_to_me();
+        self.h.run();
+        self.h.get_by_role_and_label(role, label).click();
+        self.h.run();
+        self.record(label, from);
+    }
+
+    /// Clicks the widget labelled `label` and runs `frames` frames, for what keeps repainting
+    /// (playback while it plays), where running until the UI settles would never end.
+    pub fn click_frames(&mut self, label: &str, frames: usize) {
+        let from = self.h.state().log().len();
+        self.h.get_by_label(label).click();
+        self.h.run_steps(frames);
+        self.record(label, from);
+    }
+
+    /// Lets `frames` frames pass without input, as a user waiting (a step labelled `wait`).
+    pub fn wait(&mut self, frames: usize) {
+        let from = self.h.state().log().len();
+        self.h.run_steps(frames);
+        self.record("wait", from);
+    }
+
+    /// Replaces the text of the field labelled `label`, as a user selecting it all and typing.
+    pub fn type_into(&mut self, label: &str, text: &str) {
+        let from = self.h.state().log().len();
+        self.press(label);
+        self.h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        self.h.run();
+        self.h.key_press(Key::Backspace);
+        self.h.get_by_label(label).type_text(text);
+        self.h.run();
+        self.record(label, from);
+    }
+
+    /// Opens the combo box labelled `label` and picks `option`.
+    pub fn choose(&mut self, label: &str, option: &str) {
+        let from = self.h.state().log().len();
+        self.press(label);
+        self.h.get_by_label(option).click();
+        self.h.run();
+        self.record(label, from);
+    }
+}
+
+/// Builds the M1 pocket job (`corpus/07-pocket-rect/job.json`) from nothing through the ribbon,
+/// the tool library and the part, setup and operation editors, with the drawing at
+/// `part_path`: a new job named `07-pocket-rect` for the first machine of the library, the
+/// 6 mm flat end mill, the drawing moved by (10, 10, 15), the 80 × 60 × 15 mm aluminium stock,
+/// and the pocket 4 mm deep in steps of 2 mm with a helical entry. An error names the step
+/// that went wrong.
+pub fn build_pocket_job(s: &mut Script<'_, '_>, part_path: &str) -> Result<(), String> {
+    let message = |s: &Script<'_, '_>| format!("{:?}", s.shell().message());
+    // Job tab: a new job for the first machine of the library.
+    s.type_into("Job name", "07-pocket-rect");
+    s.click("New job");
+    if s.shell().job().is_none() {
+        return Err(format!("New job: no job is open: {}", message(s)));
+    }
+
+    // The tool library.
+    s.click("Edit tools");
+    for (label, text) in [
+        ("Tool id", "flat6"),
+        ("Tool name", "6 mm flat"),
+        ("Cutter diameter (mm)", "6"),
+        ("Flute length (mm)", "20"),
+        ("Shank diameter (mm)", "6"),
+        ("Stickout (mm)", "30"),
+        ("Gauge length (mm)", "70"),
+        ("Flutes", "2"),
+    ] {
+        s.type_into(label, text);
+    }
+    s.click("Centre cutting");
+    s.click("Add the tool");
+    if s.shell().message().is_some() {
+        return Err(format!("Add the tool: {}", message(s)));
+    }
+    s.click("Edit tools");
+
+    // Geometry tab: import the drawing; its id comes from the file name.
+    s.click("Geometry");
+    s.type_into("Part file", part_path);
+    s.click("Import part");
+    let part = s
+        .shell()
+        .job()
+        .and_then(|j| j["parts"][0]["id"].as_str())
+        .unwrap_or_default()
+        .to_owned();
+    if part.is_empty() || s.shell().selection() != &Selection::Part(part) {
+        return Err(format!("Import part: no part selected: {}", message(s)));
+    }
+    for (label, text) in [
+        ("Transform row 1 column 4", "10"),
+        ("Transform row 2 column 4", "10"),
+        ("Transform row 3 column 4", "15"),
+    ] {
+        s.type_into(label, text);
+    }
+    s.click("Apply part");
+
+    // Job tab: a setup, edited in the Setup tab.
+    s.click("Job");
+    s.click("Add setup");
+    s.type_into("Setup id", "top");
+    for (axis, min, max) in [("x", "0", "80"), ("y", "0", "60"), ("z", "0", "15")] {
+        s.type_into(&format!("Stock min (mm) {axis}"), min);
+        s.type_into(&format!("Stock max (mm) {axis}"), max);
+    }
+    s.click("Add the setup");
+    if s.shell().selected_setup() != Some("top") {
+        return Err(format!(
+            "Add the setup: top is not selected: {}",
+            message(s)
+        ));
+    }
+
+    // Toolpaths tab: the pocket.
+    s.click("Toolpaths");
+    s.click("Add pocket");
+    for (label, text) in [
+        ("Operation id", "pocket"),
+        ("Spindle (rpm)", "18000"),
+        ("Cut feed (mm/min)", "1000"),
+        ("Plunge feed (mm/min)", "300"),
+        ("Bottom (mm)", "-4"),
+        ("Step down (mm)", "2"),
+    ] {
+        s.type_into(label, text);
+    }
+    s.choose("Entry", "helix");
+    s.type_into("Helix radius (mm)", "2");
+    s.type_into("Helix angle (deg)", "3");
+    s.click("Add the operation");
+    if s.shell().selection() != &Selection::Op("pocket".into()) {
+        return Err(format!(
+            "Add the operation: pocket is not selected: {}",
+            message(s)
+        ));
+    }
+    Ok(())
 }

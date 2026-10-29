@@ -16,9 +16,10 @@ use crate::harness::Harness;
 use crate::harness::MemHost;
 use crate::harness::NodeT;
 use crate::harness::Queryable;
+use crate::harness::Script;
+use crate::harness::TALL;
+use crate::harness::harness_sized;
 use crate::harness::shell_with;
-use egui::Key;
-use egui::Modifiers;
 use serde_json::Value;
 use serde_json::json;
 
@@ -28,13 +29,7 @@ const PART_PATH: &str = "/w/plate.dxf";
 
 /// A tall window, so the long editors need little scrolling.
 fn ui(shell: Shell) -> Harness<'static, Shell> {
-    let mut h = Harness::builder()
-        .with_size([1400.0, 1600.0])
-        .with_theme(egui::Theme::Dark)
-        .build_ui_state(|ui: &mut egui::Ui, shell: &mut Shell| shell.ui(ui), shell);
-    crate::apply_style(&h.ctx);
-    h.run();
-    h
+    harness_sized(shell, TALL)
 }
 
 fn files() -> MemHost {
@@ -44,27 +39,17 @@ fn files() -> MemHost {
 }
 
 fn click(h: &mut Harness<'_, Shell>, label: &str) {
-    h.get_by_label(label).scroll_to_me();
-    h.run();
-    h.get_by_label(label).click();
-    h.run();
+    Script::new(h).click(label);
 }
 
 /// Replaces the text of the field labelled `label`, as a user selecting it all and typing.
 fn type_into(h: &mut Harness<'_, Shell>, label: &str, text: &str) {
-    click(h, label);
-    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
-    h.run();
-    h.key_press(Key::Backspace);
-    h.get_by_label(label).type_text(text);
-    h.run();
+    Script::new(h).type_into(label, text);
 }
 
 /// Opens the combo box labelled `label` and picks `option`.
 fn choose(h: &mut Harness<'_, Shell>, label: &str, option: &str) {
-    click(h, label);
-    h.get_by_label(option).click();
-    h.run();
+    Script::new(h).choose(label, option);
 }
 
 fn ids(shell: &Shell) -> Vec<&str> {
@@ -89,80 +74,11 @@ fn expected_pocket_job() -> Value {
 }
 
 /// Builds the M1 pocket job (corpus 07) from nothing through the ribbon, the tool library,
-/// the part, setup and operation editors.
+/// the part, setup and operation editors (`harness::build_pocket_job`, which the scripted
+/// UI tests of M2.8 share).
 fn build_pocket_job(h: &mut Harness<'_, Shell>) {
-    // Job tab: a new job for the first machine of the library.
-    type_into(h, "Job name", "07-pocket-rect");
-    click(h, "New job");
-    assert!(h.state().job().is_some(), "{:?}", h.state().message());
-
-    // The tool library.
-    click(h, "Edit tools");
-    for (label, text) in [
-        ("Tool id", "flat6"),
-        ("Tool name", "6 mm flat"),
-        ("Cutter diameter (mm)", "6"),
-        ("Flute length (mm)", "20"),
-        ("Shank diameter (mm)", "6"),
-        ("Stickout (mm)", "30"),
-        ("Gauge length (mm)", "70"),
-        ("Flutes", "2"),
-    ] {
-        type_into(h, label, text);
-    }
-    click(h, "Centre cutting");
-    click(h, "Add the tool");
-    assert_eq!(h.state().message(), None);
-    click(h, "Edit tools");
-
-    // Geometry tab: import the drawing; its id comes from the file name.
-    click(h, "Geometry");
-    type_into(h, "Part file", PART_PATH);
-    click(h, "Import part");
-    assert_eq!(h.state().selection(), &Selection::Part("plate".into()));
-    for (label, text) in [
-        ("Transform row 1 column 4", "10"),
-        ("Transform row 2 column 4", "10"),
-        ("Transform row 3 column 4", "15"),
-    ] {
-        type_into(h, label, text);
-    }
-    click(h, "Apply part");
-
-    // Job tab: a setup, edited in the Setup tab.
-    click(h, "Job");
-    click(h, "Add setup");
-    type_into(h, "Setup id", "top");
-    for (axis, min, max) in [("x", "0", "80"), ("y", "0", "60"), ("z", "0", "15")] {
-        type_into(h, &format!("Stock min (mm) {axis}"), min);
-        type_into(h, &format!("Stock max (mm) {axis}"), max);
-    }
-    click(h, "Add the setup");
-    assert_eq!(h.state().selected_setup(), Some("top"));
-
-    // Toolpaths tab: the pocket.
-    click(h, "Toolpaths");
-    click(h, "Add pocket");
-    for (label, text) in [
-        ("Operation id", "pocket"),
-        ("Spindle (rpm)", "18000"),
-        ("Cut feed (mm/min)", "1000"),
-        ("Plunge feed (mm/min)", "300"),
-        ("Bottom (mm)", "-4"),
-        ("Step down (mm)", "2"),
-    ] {
-        type_into(h, label, text);
-    }
-    choose(h, "Entry", "helix");
-    type_into(h, "Helix radius (mm)", "2");
-    type_into(h, "Helix angle (deg)", "3");
-    click(h, "Add the operation");
-    assert_eq!(
-        h.state().selection(),
-        &Selection::Op("pocket".into()),
-        "{:?}",
-        h.state().message()
-    );
+    crate::harness::build_pocket_job(&mut Script::new(h), PART_PATH).unwrap();
+    assert_eq!(h.state().selection(), &Selection::Op("pocket".into()));
 }
 
 /// The pocket job built through the editors is the corpus job, every action was one registry
