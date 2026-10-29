@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-29 · **Change:** minor (D50: the STEP corpus is NIST's test case files in `p3rd1x/pathcraft-corpus`; the M3 STEP criterion counts all 33)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-29 · **Change:** minor (D50 applied to M3.12 and the M3 "Blocked by" line)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -198,7 +198,7 @@ Exit criteria:
 
 ## M3 — 3D finishing and roughing (≈ 152 h)
 
-Blocked by: — (packages: M3.3 by D49, M3.12 by D50)
+Blocked by: — (package: M3.3 by D49)
 
 Scope: STEP import (pinned `truck-stepio` with the validation wrapper, architecture §3) and 3MF import, ball and bull-nose cutters, drop-cutter
 raster/parallel finishing, waterline, Z-level roughing with allowance, hemisphere and freeform corpus
@@ -223,7 +223,7 @@ before the finishing strategies.
 | M3.9 | `zlevel` roughing: the part sliced at step-down levels, each level pocketed with allowance (the M1 pocket on slices), unreachable material reported (after M3.2) | 16 | |
 | M3.10 | job, engine, CLI, MCP and UI: the `dropcutter`, `waterline` and `zlevel` operation kinds (additive, D27), mesh parts in `job.run`, the UI's editors for them and the action table entry for each | 12 | |
 | M3.11 | corpus: hemisphere (R25), stepped bosses, thin wall and a freeform part, generated in code as STL, with goldens, floors and injected faults; the exit-criterion tests on them (after M3.3, M3.7–M3.9) | 10 | |
-| M3.12 | STEP corpus: 20 AP203/AP214 files from 3 CAD exporters in a separate corpus repository, fetched at pinned commits and sha256-verified by `xtask`, never committed here; the import test (≥ 18/20, every failure an error) **(proposed, open: D50, #56)** (after M3.5) | 8 | |
+| M3.12 | STEP corpus: the 33 NIST CTC, FTC and STC files (AP203 and AP242) in `p3rd1x/pathcraft-corpus` (D50), fetched at a pinned commit and checked against its `SHA256SUMS` by `xtask`, never committed here; the import test (≥ 30/33, every failure an error) (after M3.5) | 8 | |
 
 Exit criteria:
 - [ ] Hemisphere R25, ball R3, stepover 1.0 mm: measured scallop within the [oracle.md](oracle.md) §3 analytic band; coverage ≥ 99 % within scallop_max + tol.
