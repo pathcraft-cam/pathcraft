@@ -2,7 +2,7 @@
 
 **Stage: pre-alpha (Phase 1)** since 2026-10-27 (D37): every M0 exit criterion passes in CI · next: alpha at the end of M1 ([stages](docs/roadmap.md#stages)) · M1 under way: 17 of 18 packages in · M2: all 8 packages in, its exit criteria wait for the full CI run on `main` (D46) and the reference-GPU frame rate
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-29 · **Change:** minor (M3 work packages drafted; D49, D50 open)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-29 · **Change:** minor (D50 answered: no longer listed as open)
 
 PathCraft turns parts (STL, STEP, DXF/SVG) into G-code that an independent simulator has verified
 against part and stock; a program that fails verification is never written out. v1.0 machines in
@@ -23,7 +23,7 @@ against part and stock; a program that fails verification is never written out. 
 | Remaining to **v1.0** (M1–M5, 3-axis) | **~406 agent-hours** | estimated: the open M1 package (M1.18, Smoothieware post: 2 h) plus the open M2–M5 estimates; so far estimates run 5–8× high ([roadmap.md](docs/roadmap.md), D39) |
 | Remaining to **4th axis** (M6–M7) | **~290 agent-hours** (±100 %) | estimated |
 | Corpus | **16 parts pass**: 0 gouges, 0 rapid or limit errors; coverage 100 % on every part (the tabs of 15-plate-two-tools excused, D47) | measured, `cargo xtask verify-corpus` |
-| Owner questions open | **2** (D49: who writes the M3 oracle; D50: the STEP corpus) | counted from the issue tracker |
+| Owner questions open | **1** (D49: who writes the M3 oracle) | counted from the issue tracker |
 
 Corpus numbers are measured by the oracle (`cargo xtask verify-corpus`), never estimated.
 
@@ -34,7 +34,7 @@ Corpus numbers are measured by the oracle (`cargo xtask verify-corpus`), never e
 | M0 | Walking skeleton: facing, GRBL post, G-code parser, heightmap oracle, CLI, MCP | ≈ 78 h | — |
 | M1 | 2.5D core: profile, pocket, zigzag, drilling, entries, ordering, DXF/SVG, LinuxCNC and Smoothieware posts | ≈ 168 h | — |
 | M2 | Desktop UI v1 | ≈ 120 h | — |
-| M3 | 3D finishing and roughing, STEP and 3MF import | ≈ 152 h | D49, D50 (two packages) |
+| M3 | 3D finishing and roughing, STEP and 3MF import | ≈ 152 h | D49 (one package) |
 | M4 | Adaptive clearing (Stage A) and rest machining | ≈ 150 h | — |
 | M5 | v1.0 release: all v1 controllers, machine library, engraving, installers | ≈ 102 h | — |
 | M6 | Indexed 4th axis (3+1) | ≈ 130 h | — |
@@ -54,6 +54,5 @@ Agent time is not what limits progress; these items are (D39). In order:
 4. The M2 frame-rate criterion on the reference GPU: `view3d_bench` on the development machine
    (docs/roadmap.md, "Open"); and reinstating the full CI (D46), without which no exit
    criterion of M1 or M2 is ticked.
-5. Review the M3 work packages and answer D49 (who writes the M3 oracle) and D50 (where the
-   20 STEP corpus files come from).
+5. Review the M3 work packages and answer D49 (who writes the M3 oracle).
 6. Open pull requests waiting for review or merge.
