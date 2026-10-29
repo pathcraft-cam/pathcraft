@@ -35,6 +35,7 @@ block it.
 | [docs/control-protocol.md](docs/control-protocol.md) | The desktop app's control channel for agents: methods, token, limits, error codes |
 | [docs/roadmap.md](docs/roadmap.md) | Stage gates, milestones M0–M7 with measurable exit criteria, blocking questions, open items |
 | [AGENTS.md](AGENTS.md) | Rules for everyone, human or AI agent, who changes this repository |
+| [docs/workflow.md](docs/workflow.md) | How to carry out the procedures AGENTS.md names: owner questions, companion repositories, worktrees, Claude Code settings |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Licence terms for contributions, clean-room statement |
 
 The docs describe the current design. The history of how it got there is in the git log. The

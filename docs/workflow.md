@@ -1,0 +1,96 @@
+# Workflow procedures
+
+> **Last reviewed:** 2026-10-29 (written)
+
+The procedures that [AGENTS.md](../AGENTS.md) names but does not spell out. AGENTS.md holds the
+rules; this file says how to carry out the ones that need steps.
+
+## Owner questions
+
+Open questions for the owner are **issues in the repository's GitHub tracker**, labelled
+`owner-question` and titled `Dn: <question>`. Decided rules live only in the tracked docs and
+config: questions outside the repo, decisions in the docs.
+
+- **Adding a question:** take the next free ID `Dn`. IDs are never reused; the used ones are in
+  `gh issue list --label owner-question --state all` and in the `Dn:` commits. Open the issue
+  (`gh issue create --label owner-question`) with recommendation, alternatives and consequences
+  in the body. Mark the affected doc text **(proposed, open: Dn)**, add `Dn` to the "Blocked by"
+  line of the earliest milestone it blocks in `docs/roadmap.md` and to the same milestone's row
+  in `ROADMAP.md`, and list it under "Owner questions open" there; `cargo xtask docs` checks that
+  these agree. The commit that opens a question is a `chore:` commit, never `Dn:`. Without `gh`
+  access, put the drafted issue in your final message and stop; the owner files it.
+- **Applying an answer** (one commit, subject `Dn: <summary>`): write the answer into the docs or
+  config it governs; remove every marker, the "Blocked by" entries and the "Owner questions open"
+  entry (`cargo xtask docs` fails while any is left after a `Dn:` commit exists); close the issue
+  with `Closes #<n>` in the commit message; and put the answer, the rejected alternatives and the
+  reason in the commit message body. For decisions with safety or legal weight (sender, cutter
+  compensation, rapid policy, tolerances, licenses, patents), also keep one or two lines of
+  reasoning next to the rule in the doc, so nobody undoes it without seeing why.
+- **Oracle issues** (suspected oracle bugs, tolerances that look wrong) are issues labelled
+  `oracle`, each with a reproducer (G-code, part, job, command). Only the owner acts on them.
+- The repository is private for now, so its issues are too. Before it goes public, the owner
+  reviews the open `owner-question` and `oracle` issues, because they become public with it.
+
+## Companion repositories
+
+Two private repositories hold what does not belong in this one. Both are checked out under
+`local/` (gitignored); nothing tracked links into `local/`. A fact the design relies on is
+written into the tracked docs (with its reasoning, for safety rules), and an algorithm's sources
+go into its `//! Source:` note. Outside contributors without access ask a maintainer. From a
+worktree, the main checkout's `local/` is
+`"$(git rev-parse --path-format=absolute --git-common-dir)/../local/"`.
+
+### Research notes (D34)
+
+The research behind the design (algorithms and their sources, controller dialect facts such as
+`controller-dialects.md`, dependency licences) lives in **`p3rd1x/pathcraft-research`**:
+
+```sh
+git clone git@github.com:p3rd1x/pathcraft-research.git local/research
+```
+
+- Cloud agents attach the repository to their session and clone it before work that needs it.
+  New facts are committed and pushed there, in a commit whose subject carries the same task ID
+  as the PathCraft change that uses them.
+- Without access, an agent writes the facts and their sources into the commit message of the
+  PathCraft change, and says in the pull request that they still have to be copied into the
+  research repository.
+
+### Corpus files (D50)
+
+Real CAD files that cannot be generated in code (the STEP files of M3) live in
+**`p3rd1x/pathcraft-corpus`**, never in this one:
+
+```sh
+git clone git@github.com:p3rd1x/pathcraft-corpus.git local/corpus
+```
+
+- It holds the STEP files of NIST's MBE PMI test cases CTC, FTC and STC (33 files, AP203 and
+  AP242, exported by several CAD programs; NIST: "can be used without any restrictions", with an
+  acknowledgement in its README). HTC and MTC are not included: NIST publishes no STEP files for
+  them.
+- PathCraft pins a commit of it and checks every file against its `SHA256SUMS` before use. Files
+  are only added, never changed or removed, so old pins keep working.
+- Its `ATTRIBUTION.md` has a row per source, under golden rule 8: no vendor sample files.
+- The simple corpus parts are generated in code (`crates/engine/src/corpus_tests.rs`, rewritten
+  by `cargo xtask golden --bless`) and live in `corpus/`.
+
+## Worktrees
+
+Local agents each work in their own git worktree on their own branch, never in a checkout
+another agent uses: `git worktree add ../pathcraft-<ID> -b <ID>-<slug>`. Each worktree has its
+own `target/`; remove it when the branch has merged. Local worktrees share branches, so a second
+agent sees a claim at once. A cloud agent has its own container and checkout and needs none.
+Bring in the latest `main` before you finish.
+
+## Claude Code settings
+
+`.claude/settings.json` is shared by everyone who runs Claude Code here:
+
+- it allows the read-only and gate commands (`cargo xtask`, `cargo test`, `git log`, …) without
+  a prompt;
+- it asks before any edit to the oracle's paths, so an owner-assigned oracle session still works
+  but no other session changes them unnoticed (AGENTS.md, "Parallel agents");
+- a hook runs `cargo fmt` after every edit of a `.rs` file (`.claude/hooks/fmt.sh`).
+
+Personal additions go in `.claude/settings.local.json` (gitignored by Claude Code).
