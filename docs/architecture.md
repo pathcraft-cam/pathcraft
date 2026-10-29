@@ -965,15 +965,24 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   files in order; `at: k` (default: the last step) asks for the stock after the first `k`
   steps. Below the last step, that is the oracle's own final stock of the program cut off
   after the line of step `k` (`verify_sequence_with_stock` on the prefix, the earlier files
-  whole): the oracle reads line by line and sweeps the moves in order on one stock model, so
-  what it holds after a line does not depend on later lines (oracle.md §2 step 3, "Order"),
-  and the grid depends only on the stock, the resolution and the tools. The engine simulates
-  nothing itself. Each such call costs about a verification of the prefix (measured, the
-  oracle optimised: 0.8 s at half of the block's 37 steps, 0.9 s for 07-pocket-rect, 3.1 s
-  for 16-linuxcnc-plate, 5.9 s for 08-pocket-island); the oracle has no public entry point
-  for the stock after a move, which would make it one pass (roadmap, "Open"). The stock
-  comes as a grid of `f32` heights (base64, little-endian), each clamped to the stock box's
-  bottom and top, the bottom where no material is left; `stride` reports each block of
+  whole; `k = 0` cuts before the first line): the oracle reads line by line and sweeps the
+  moves in order on one stock model, so what it holds after a line does not depend on later
+  lines (oracle.md §2 step 3, "Order"), and the grid depends only on the stock, the
+  resolution and the tools. The oracle's `stock_snapshots` returns that stock bit for bit for
+  many cut points in one pass without its checks (oracle.md §2 step 3, "Snapshots"); the
+  engine passes it each step's file and line, which the oracle cuts with the reader's line rule
+  (`first_lines`, the rule the steps are numbered by), and simulates nothing itself. `at_many` asks for more stocks in the same
+  pass, returned in `stocks` in the order asked; the pass runs up to the furthest step asked,
+  so a batch costs about one snapshot at that step. One call returns at most `max_stocks`
+  stocks (in every result): the oracle's snapshots × cells within its 64 M cells, the returned
+  cells within 64 M, and at most 256; more is an error, never a shorter list. Measured (the
+  view's 256 K cells, release build), one step at the halfway point and 16 steps around it in
+  one call, before (a prefix verification per step) and after: 01-block 0.62 → 0.05 s and
+  9.2 → 0.35 s, 07-pocket-rect 0.73 → 0.12 s and 11.4 → 0.37 s, 16-linuxcnc-plate 1.37 →
+  0.17 s and 22.9 → 0.44 s, 08-pocket-island 3.49 → 1.56 s and 56.0 → 1.89 s. In a debug
+  build (the oracle optimised, the engine not) reducing and encoding a grid adds about 60 ms
+  per stock: 16 steps take 1.2–1.5 s, 2.8 s for 08. The stock comes as a grid of `f32`
+  heights (base64, little-endian), each clamped to the stock box's bottom and top, the bottom where no material is left; `stride` reports each block of
   `stride × stride` cells as its lowest height, by default the smallest stride that fits
   `max_cells` (default 1 M cells, at most the oracle's 64 M), and a grid larger than
   `max_cells` at the given stride is an error naming the stride that fits, never a cut-off
@@ -1271,15 +1280,24 @@ outline at the current pose about its own axis (rule 7), and the oracle's stock 
 field through the cell centres: uncut stock sand-coloured, cut stock blue from the bottom to
 the top as `sim.render_png` colours it, the stock's sides uncut, squares without material
 left out. The view asks for at most 256 K cells (`max_cells`). Every stock comes from
-`sim.stock` with `at` and without the path: paused, once the position has rested 0.15 s;
-playing, at most every 0.25 s and never more often than four times what the last request
-took. A command runs on the UI thread and holds the frame (egui's clock measures it; no wall
-clock is read), so once a request has taken more than 1 s the stock follows only *Update
-stock*, and the bar says when the stock shown is for another step than the tool. The work is
-split as for the view: `view3d::playback` decodes and checks the results (bad base64, wrong
-lengths, NaN or infinite numbers, unknown classes, steps out of order, file indices past the
-files, line 0, grids beyond the cap are errors, never a panic or a partial playback), holds
-the `Player` state machine and the `StockPolicy`, and builds the vertex data; `gpu` draws it
+`sim.stock` without the path, a batch of steps per call (`at` and `at_many`, at most 16 and
+at most the result's `max_stocks`), and the view keeps the stocks it got (`StockCache`, at
+most 48, the farthest from the position dropped first) and shows the latest kept at or before
+the position, so stepping and playing show the oracle's stock without a request per step.
+Paused, once the position has rested 0.15 s on a step without a stock, it asks for that step
+and the steps around it, nearest first (Back and Step then find theirs); playing, once no
+stock is kept for the next `gap` steps, it asks for every `gap`-th step ahead, `gap` chosen so
+that 16 stocks cover what playing moves on between two requests (at most every 0.25 s and
+never more often than four times what the last request took), so the shown stock changes
+every `gap` steps. A command runs on the UI thread and holds the frame (egui's clock measures
+it; no wall clock is read), so once a request has taken more than 1 s stocks are asked for
+only on *Update stock* (a batch around the position), the kept ones are still shown, and the
+bar says when the stock shown is for another step than the tool. The work is split as for
+the view: `view3d::playback` decodes and checks the results (bad base64, wrong lengths, NaN or
+infinite numbers, unknown classes, steps out of order, file indices past the files, line 0,
+grids beyond the cap, a batch that does not hold every step asked in order are errors, never
+a panic or a partial playback), holds the `Player` state machine, the `StockPolicy`, the
+batch rule (`stock_batch`) and the cache, and builds the vertex data; `gpu` draws it
 with a stock pipeline (`vs_stock`/`fs_stock`), the path as a prefix of one index list, and the
 tool from a small buffer rewritten each frame. A Calculate, another setup, or a scene without a
 job ends the playback; a stock for another step or another program than the one shown is

@@ -30,14 +30,15 @@ use serde_json::Value;
 use std::sync::Arc;
 
 /// What the user asked the view for that needs a command.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ViewAction {
     /// Run `view.scene` again.
     Reload,
     /// Start playback: `sim.stock` with the path.
     Simulate,
-    /// The oracle's stock after this many steps: `sim.stock` without the path.
-    SimStock(usize),
+    /// The oracle's stocks after these step counts, in one pass: `sim.stock` without the path,
+    /// `at` the first, `at_many` the others.
+    SimStock(Vec<usize>),
 }
 
 /// The label of a move class in the legend.

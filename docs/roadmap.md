@@ -357,14 +357,13 @@ Items that belong to no work package yet. Remove an item when a package takes it
   (1920 × 1080) at fit-to-part, and 5–9 fps at full detail.
 - Control channel (M2.7): it has no method to switch tabs or click widgets yet; agents drive the
   app through registry commands.
-- Fast simulation playback (M2.6) needs an oracle entry point (owner, oracle-only change):
-  `sim.stock` gets the stock after step `k` by verifying the program cut off after that line,
-  a whole verification per request (0.8–5.9 s on the corpus, the oracle optimised), because the
-  oracle's public API returns only the final stock. A public way to get the stock after given
-  lines in one pass (snapshots during `verify_sequence_with_stock`, or a simulation without the
-  part comparison) would make scrubbing interactive; `sim.stock` keeps its interface. Commands
-  also run on the UI thread, so a slow one holds the window; a worker for long commands
-  (Calculate, playback) is open.
+- Simulation playback (M2.6): `sim.stock` takes its stocks from the oracle's
+  `stock_snapshots`, a batch of steps in one pass (`at_many`), and the view prefetches and keeps
+  them (architecture §9.1). A pass still sweeps the program from its start up to the furthest
+  step asked, so a batch late in a long program takes about 2 s (08-pocket-island, release
+  build) and holds the frame, after which the view asks only on *Update stock*. Commands run
+  on the UI thread, so a slow one holds the window; a worker for long commands (Calculate,
+  playback) is open.
 - Desktop UI on macOS: the objc2 framework crates winit uses say they are generated from Apple
   SDK headers, whose Xcode licence may bear on redistribution (ATTRIBUTION.md, "Desktop UI");
   `dispatch` 0.2.0 ships no licence file at all. The owner deferred both to before the first

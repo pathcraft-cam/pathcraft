@@ -89,8 +89,9 @@ pub const PLAYBACK: &[&str] = &[
     "Close playback",
 ];
 
-/// The stock for the step a playback shows: `sim.stock` without the path (`include_path:
-/// false`), run by the shell's stock policy while a playback is open. It changes nothing.
+/// The stocks for the step a playback shows and the steps around or ahead of it, in one pass:
+/// `sim.stock` without the path (`include_path: false`, `at` and `at_many`), run by the
+/// shell's stock policy while a playback is open and by *Update stock*. It changes nothing.
 pub const FOLLOW: &str = "sim.stock";
 
 /// Buttons that open an editor and run nothing themselves, with the action that applies it.

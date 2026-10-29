@@ -2,13 +2,15 @@
 //! computed it after any step of the program, the tool at that step, and the path up to it.
 //!
 //! Everything here comes from the `sim.stock` registry command, which the shell runs: the
-//! first call with the path and the steps, then the stock alone whenever the shown step
-//! settles (each such call runs the oracle on the program up to that step, so it is not run on
-//! every frame). Nothing here simulates: the stock is the oracle's, never the preview's. The
-//! parts are GPU-independent and tested without one: [`SimData::from_value`] and
+//! first call with the path and the steps, then stocks alone, a batch of steps per call
+//! (`at_many`: the oracle sweeps the program once up to the furthest step asked), kept in a
+//! [`StockCache`], so playing and stepping show the oracle's stock without a request per step.
+//! Nothing here simulates: the stock is the oracle's, never the preview's. The parts are
+//! GPU-independent and tested without one: [`SimData::from_value`] and
 //! [`StockField::from_value`] decode and check the result, [`Player`] is the playback state
-//! machine, [`StockPolicy`] decides when to ask for the stock, and [`build_path`],
-//! [`field_mesh`] and [`tool_lines`] make the vertex data the GPU draws.
+//! machine, [`StockPolicy`] decides when to ask and [`stock_batch`] for which steps,
+//! [`StockCache`] keeps the stocks, and [`build_path`], [`field_mesh`] and [`tool_lines`] make
+//! the vertex data the GPU draws.
 
 use super::View3d;
 use super::ViewAction;
@@ -29,6 +31,7 @@ use pathcraft_engine::sim::MAX_CELLS;
 use pathcraft_engine::sim::seg;
 use pathcraft_geom::m;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Line classes of the playback (palette entries next to the move classes 0…8).
@@ -45,6 +48,13 @@ pub const DEFAULT_SPEED: f64 = 20.0;
 
 /// Most cells the view asks for: enough for a picture, small enough to rebuild on each step.
 pub const VIEW_MAX_CELLS: usize = 1 << 18;
+
+/// Most steps one stock request asks for (`at` and `at_many`; fewer when the grid's
+/// `max_stocks` is smaller).
+pub const BATCH: usize = 16;
+
+/// Most stocks the view keeps (each at most [`VIEW_MAX_CELLS`] heights, 1 MB).
+pub const CACHE_STOCKS: usize = 48;
 
 /// Bytes of one stock vertex: position and normal (6 × f32), and 1.0 where the stock is cut
 /// (below its top, or cut through inside the stock box), 0.0 where it is not.
@@ -87,6 +97,8 @@ pub struct SimData {
     pub step_lines: Vec<u32>,
     /// `(first step, T number)`, in step order.
     pub tool_changes: Vec<(usize, u32)>,
+    /// The most stocks one `sim.stock` call returns for this grid.
+    pub max_stocks: usize,
 }
 
 /// The oracle's stock after `at` steps, on the grid `sim.stock` returned.
@@ -310,7 +322,12 @@ impl SimData {
             }
             tool_changes.push((step, tool));
         }
+        let max_stocks = count(v, "", "max_stocks")?;
+        if max_stocks == 0 {
+            return Err("/max_stocks: no stock per call".to_owned());
+        }
         Ok(SimData {
+            max_stocks,
             setup: text(v, "", "setup")?.to_owned(),
             pass: field(v, "", "pass")?
                 .as_bool()
@@ -487,12 +504,14 @@ impl Player {
     }
 }
 
-/// When to ask for the stock: each request runs the oracle on the program up to the step and
-/// holds the frame until it returns, so paused it waits for the position to settle, and
-/// playing it keeps the view responsive by asking at most every
-/// [`StockPolicy::PLAY_INTERVAL`] seconds and never more often than four times what the last
-/// request took. Once a request has taken longer than [`StockPolicy::AUTO_MAX`], the stock is
-/// updated only on the user's *Update stock* (a long program: the oracle needs seconds).
+/// When to ask for stocks. A request runs the oracle over the program up to the furthest step
+/// it asks for and holds the frame until it returns, so it asks for a batch ([`stock_batch`])
+/// and the view keeps what comes back ([`StockCache`]). Paused, it asks once the position has
+/// rested [`StockPolicy::SETTLE`] on a step without a stock; playing, once no stock is kept for
+/// the next [`StockPolicy::gap`] steps, at most every [`StockPolicy::PLAY_INTERVAL`] seconds and
+/// never more often than four times what the last request took. Once a request has taken longer
+/// than [`StockPolicy::AUTO_MAX`], stocks are asked for only on the user's *Update stock* (a long
+/// program: the oracle needs seconds); the stocks kept are still shown.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct StockPolicy {
     /// When the position last changed, s (egui's clock).
@@ -504,7 +523,7 @@ pub struct StockPolicy {
     pub cost: f64,
     /// A request was made and its cost is measured on the next frame.
     pub measuring: bool,
-    /// A step whose request failed: not asked again.
+    /// A position whose request failed: not asked again from there.
     pub failed: Option<usize>,
 }
 
@@ -516,33 +535,160 @@ impl StockPolicy {
     /// Requests that took longer than this, s, are not made automatically any more.
     pub const AUTO_MAX: f64 = 1.0;
 
-    /// Whether the stock follows the position by itself.
+    /// Whether stocks follow the position by themselves.
     pub fn automatic(&self) -> bool {
         self.cost <= Self::AUTO_MAX
     }
 
-    /// The step to ask the stock for at `now`, if any.
-    pub fn want(&self, player: &Player, shown: usize, now: f64) -> Option<usize> {
-        let k = player.position();
-        if k == shown || self.failed == Some(k) || !self.automatic() {
-            return None;
-        }
-        let ready = if player.playing() {
-            now - self.requested >= Self::PLAY_INTERVAL.max(4.0 * self.cost)
+    /// The time between requests while playing, s.
+    fn interval(&self) -> f64 {
+        Self::PLAY_INTERVAL.max(4.0 * self.cost)
+    }
+
+    /// Playing, the steps between the stocks of one batch: `n` of them cover what playing
+    /// moves on between two requests, so the stock shown changes every `gap` steps.
+    pub fn gap(&self, player: &Player, n: usize) -> usize {
+        let ahead = (player.speed() * self.interval()).ceil();
+        let n = n.max(1) as f64;
+        let g = (ahead / n).ceil();
+        if g.is_finite() && g >= 1.0 {
+            (g.min(player.steps().max(1) as f64)) as usize
         } else {
-            now - self.changed >= Self::SETTLE
-        };
-        ready.then_some(k)
+            1
+        }
+    }
+
+    /// Whether to ask for stocks at `now`, with `shown` the step of the stock shown.
+    pub fn want(
+        &self,
+        player: &Player,
+        shown: usize,
+        cache: &StockCache,
+        n: usize,
+        now: f64,
+    ) -> bool {
+        let k = player.position();
+        if self.failed == Some(k) || !self.automatic() {
+            return false;
+        }
+        if player.playing() {
+            let end = k.saturating_add(self.gap(player, n)).min(player.steps());
+            let covered = k >= player.steps() || cache.any_in(k + 1, end);
+            !covered && now - self.requested >= self.interval()
+        } else {
+            k != shown && !cache.contains(k) && now - self.changed >= Self::SETTLE
+        }
     }
 
     /// How long until [`StockPolicy::want`] may say yes, s (for a repaint).
     pub fn wait(&self, player: &Player, now: f64) -> f64 {
         let due = if player.playing() {
-            self.requested + Self::PLAY_INTERVAL.max(4.0 * self.cost)
+            self.requested + self.interval()
         } else {
             self.changed + Self::SETTLE
         };
         (due - now).max(0.0)
+    }
+}
+
+/// The steps to ask the oracle's stock for in one request at the position: playing, every
+/// `gap` steps from the position on; paused, the position and the steps around it, nearest
+/// first (Back and Step then find their stock kept). Never a step kept in `cache`, at most `n`,
+/// each within `0..=steps`.
+pub fn stock_batch(
+    k: usize,
+    steps: usize,
+    playing: bool,
+    gap: usize,
+    n: usize,
+    cache: &StockCache,
+) -> Vec<usize> {
+    let k = k.min(steps);
+    let mut out = Vec::new();
+    let take = |s: usize, out: &mut Vec<usize>| {
+        if s <= steps && !cache.contains(s) && !out.contains(&s) {
+            out.push(s);
+        }
+    };
+    if playing {
+        let gap = gap.max(1);
+        let mut s = k;
+        while s <= steps && out.len() < n {
+            take(s, &mut out);
+            s = match s.checked_add(gap) {
+                Some(next) => next,
+                None => break,
+            };
+        }
+    } else {
+        take(k, &mut out);
+        for d in 1..=steps {
+            if out.len() >= n || (d > k && k.saturating_add(d) > steps) {
+                break;
+            }
+            take(k.saturating_add(d), &mut out);
+            if out.len() < n
+                && let Some(b) = k.checked_sub(d)
+            {
+                take(b, &mut out);
+            }
+        }
+    }
+    out.truncate(n);
+    out
+}
+
+/// The oracle's stocks the view has, by step: at most [`CACHE_STOCKS`]; past that the ones
+/// farthest from the position go (behind it first on a tie).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct StockCache {
+    stocks: BTreeMap<usize, StockField>,
+}
+
+impl StockCache {
+    /// Keeps `s`, then drops the farthest from `position` beyond the cap.
+    pub fn insert(&mut self, s: StockField, position: usize) {
+        self.stocks.insert(s.at, s);
+        while self.stocks.len() > CACHE_STOCKS {
+            let far = self
+                .stocks
+                .keys()
+                .copied()
+                .max_by_key(|&k| (k.abs_diff(position), std::cmp::Reverse(k)));
+            match far {
+                Some(k) => {
+                    self.stocks.remove(&k);
+                }
+                None => break,
+            }
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.stocks.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.stocks.is_empty()
+    }
+
+    pub fn contains(&self, k: usize) -> bool {
+        self.stocks.contains_key(&k)
+    }
+
+    /// The steps kept, in order.
+    pub fn steps(&self) -> impl Iterator<Item = usize> + '_ {
+        self.stocks.keys().copied()
+    }
+
+    /// Whether a stock is kept for a step in `from..=to`.
+    pub fn any_in(&self, from: usize, to: usize) -> bool {
+        from <= to && self.stocks.range(from..=to).next().is_some()
+    }
+
+    /// The stock to show at step `k`: the latest kept at or before it.
+    pub fn latest_until(&self, k: usize) -> Option<&StockField> {
+        self.stocks.range(..=k).next_back().map(|(_, s)| s)
     }
 }
 
@@ -740,6 +886,8 @@ pub struct Playback {
     pub policy: StockPolicy,
     /// The stock shown: the oracle's after `stock.at` steps.
     pub stock: StockField,
+    /// The stocks the oracle returned, by step.
+    pub cache: StockCache,
     pub buffers: Arc<PlaybackBuffers>,
     /// The scene origin the buffers are relative to.
     pub origin: [f64; 3],
@@ -762,6 +910,51 @@ impl Playback {
         build_path(data, origin, &mut b)?;
         field_mesh(stock, origin, stock_box, &mut b)?;
         Ok(b)
+    }
+
+    /// Steps per stock request: [`BATCH`], or fewer when the grid allows fewer.
+    pub fn batch_size(&self) -> usize {
+        BATCH.min(self.data.max_stocks).max(1)
+    }
+
+    /// The steps the next stock request asks for at the position.
+    pub fn next_batch(&self) -> Vec<usize> {
+        let n = self.batch_size();
+        stock_batch(
+            self.player.position(),
+            self.player.steps(),
+            self.player.playing(),
+            self.policy.gap(&self.player, n),
+            n,
+            &self.cache,
+        )
+    }
+
+    /// Shows the kept stock nearest at or before the position, when it is nearer than the one
+    /// shown (or the one shown is past the position). Returns whether the shown stock changed.
+    fn show_kept(&mut self, generation: &mut u64) -> bool {
+        let k = self.player.position();
+        let Some(best) = self.cache.latest_until(k) else {
+            return false;
+        };
+        let shown = self.stock.at;
+        if best.at == shown || (shown <= k && best.at < shown) {
+            return false;
+        }
+        let mut b = (*self.buffers).clone();
+        match field_mesh(best, self.origin, self.stock_box, &mut b) {
+            Ok(()) => {
+                self.stock = best.clone();
+                self.buffers = Arc::new(b);
+                *generation = generation.wrapping_add(1);
+                self.generation = *generation;
+                true
+            }
+            Err(e) => {
+                self.error = Some(format!("the stock at step {} does not draw: {e}", best.at));
+                false
+            }
+        }
     }
 }
 
@@ -816,7 +1009,10 @@ impl View3d {
             Ok((data, stock, origin, stock_box, buffers)) => {
                 self.generation = self.generation.wrapping_add(1);
                 let player = Player::new(data.steps(), stock.at);
+                let mut cache = StockCache::default();
+                cache.insert(stock.clone(), player.position());
                 self.playback = Some(Box::new(Playback {
+                    cache,
                     data,
                     player,
                     policy: StockPolicy {
@@ -837,22 +1033,25 @@ impl View3d {
         }
     }
 
-    /// Takes a stock-only `sim.stock` result for step `at`.
-    pub fn load_stock(&mut self, at: usize, result: Result<Value, CommandError>) {
+    /// Takes a stock-only `sim.stock` result for the steps `asked` (`at`, then `at_many`):
+    /// every stock is kept and the nearest at or before the position is shown. A result for
+    /// other steps or another program is refused whole and said, never kept in part.
+    pub fn load_stocks(&mut self, asked: &[usize], result: Result<Value, CommandError>) {
         let now = self.now;
         let Some(p) = self.playback.as_deref_mut() else {
             return;
         };
         p.policy.requested = now;
         p.policy.measuring = true;
-        let stock = result
+        let steps_asked = asked
+            .iter()
+            .map(|k| k.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let stocks = result
             .map_err(|e| format!("{}: {}", e.code, e.message))
             .and_then(|v| {
                 let value = v.get("value").ok_or("the result has no value")?;
-                let s = StockField::from_value(value)?;
-                if s.at != at {
-                    return Err(format!("asked for step {at}, got step {}", s.at));
-                }
                 let steps = count(value, "", "steps")?;
                 if steps != p.data.steps() {
                     return Err(format!(
@@ -860,22 +1059,38 @@ impl View3d {
                         p.data.steps()
                     ));
                 }
-                let mut b = (*p.buffers).clone();
-                field_mesh(&s, p.origin, p.stock_box, &mut b)?;
-                Ok((s, b))
+                let mut got = vec![StockField::from_value(value)?];
+                if let Some(more) = value.get("stocks") {
+                    let more = more.as_array().ok_or("/stocks is not a list")?;
+                    for (i, m) in more.iter().enumerate() {
+                        got.push(StockField::from_value(m).map_err(|e| format!("/stocks/{i}{e}"))?);
+                    }
+                }
+                let at: Vec<usize> = got.iter().map(|s| s.at).collect();
+                if at != asked {
+                    let at = at.iter().map(|k| k.to_string()).collect::<Vec<_>>();
+                    return Err(format!(
+                        "asked for step {steps_asked}, got step {}",
+                        at.join(", ")
+                    ));
+                }
+                Ok(got)
             });
-        match stock {
-            Ok((s, b)) => {
-                p.stock = s;
-                p.buffers = Arc::new(b);
+        match stocks {
+            Ok(got) => {
+                let position = p.player.position();
+                for s in got {
+                    p.cache.insert(s, position);
+                }
                 p.error = None;
                 p.policy.failed = None;
-                self.generation = self.generation.wrapping_add(1);
-                p.generation = self.generation;
+                p.show_kept(&mut self.generation);
             }
             Err(e) => {
-                p.policy.failed = Some(at);
-                p.error = Some(format!("the stock at step {at} does not load: {e}"));
+                p.policy.failed = Some(p.player.position());
+                p.error = Some(format!(
+                    "the stocks at steps {steps_asked} do not load: {e}"
+                ));
             }
         }
     }
@@ -998,6 +1213,7 @@ impl View3d {
         if k != before {
             p.policy.changed = now;
         }
+        p.show_kept(&mut self.generation);
         let mut update = false;
         ui.horizontal_wrapped(|ui| {
             let at = match p.data.line_at(k) {
@@ -1017,12 +1233,14 @@ impl View3d {
                 } else {
                     "not this step"
                 };
+                let n = p.batch_size();
                 ui.colored_label(
                     ui.visuals().warn_fg_color,
                     format!("stock: the oracle's after step {} ({note})", p.stock.at),
                 );
                 let r = ui.button("Update stock").on_hover_text(format!(
-                    "Runs sim.stock: the oracle on the program up to step {k}; the last one took {:.1} s",
+                    "Runs sim.stock: the oracle's stocks for step {k} and up to {} steps around or ahead of it, in one pass; the last request took {:.1} s",
+                    n - 1,
                     p.policy.cost
                 ));
                 if r.clicked() {
@@ -1043,17 +1261,17 @@ impl View3d {
         if p.player.playing() {
             ui.ctx().request_repaint();
         }
-        let want = if update {
-            Some(k)
-        } else {
-            p.policy.want(&p.player, p.stock.at, now)
-        };
-        if want.is_none() && p.stock.at != k && p.policy.failed != Some(k) && p.policy.automatic() {
+        let want = update
+            || p.policy
+                .want(&p.player, p.stock.at, &p.cache, p.batch_size(), now);
+        let batch = if want { p.next_batch() } else { Vec::new() };
+        if batch.is_empty() && p.stock.at != k && p.policy.failed != Some(k) && p.policy.automatic()
+        {
             let wait = p.policy.wait(&p.player, now);
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(wait.min(1.0)));
         }
-        want.map(ViewAction::SimStock)
+        (!batch.is_empty()).then_some(ViewAction::SimStock(batch))
     }
 
     /// What the GPU draws of the playback this frame.
