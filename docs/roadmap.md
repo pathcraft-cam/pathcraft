@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-29 · **Change:** minor ("Open": playback from the oracle's stock snapshots in one pass; the UI-thread worker stays open)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-29 · **Change:** minor (D50: the STEP corpus is NIST's test case files in `p3rd1x/pathcraft-corpus`; the M3 STEP criterion counts all 33)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 
@@ -196,21 +196,41 @@ Exit criteria:
   of detail apply by design (owner decision).
 - [ ] Undo/redo round-trips for all M1 ops (property test: random edit sequences, then undo all, returns the original job byte-for-byte).
 
-## M3 — 3D finishing and roughing (≈ 166 h)
+## M3 — 3D finishing and roughing (≈ 152 h)
 
-Blocked by: —
+Blocked by: — (packages: M3.3 by D49, M3.12 by D50)
 
 Scope: STEP import (pinned `truck-stepio` with the validation wrapper, architecture §3) and 3MF import, ball and bull-nose cutters, drop-cutter
 raster/parallel finishing, waterline, Z-level roughing with allowance, hemisphere and freeform corpus
 parts. Oracle (owner approval): golden-section sweep and exact part check for ball and bull-nose
 cutters.
 
+
+Order: the shared change M3.1 and the cutters M3.2 first; the oracle M3.3 lands before the
+generators it judges (M3.7–M3.9 pass the corpus only against it); the drop-cutter core M3.6
+before the finishing strategies.
+
+| ID | Work package | h | Done |
+|---|---|---|---|
+| M3.1 | Shared change (strategy output): arcs through `Chain` (an arc or bulge per segment), profile tabs and ramps along arcs, profiles and pockets emit the drawing's arcs instead of chords; goldens re-blessed with the shorter programs (owner decision: early in M3, before the M3 strategies build on `Chain`) | 6 | |
+| M3.2 | tool: ball and bull-nose cutters (`Cutter::Ball`, `Cutter::Bull` with corner radius), their profile functions, the job and tool schema (additive, D27), the UI's tool editor fields; every consumer that matches on `Cutter` handles them or returns `unsupported` | 6 | |
+| M3.3 | oracle, **owner** (or an oracle-only agent session the owner assigns, D33; **(proposed, open: D49, #55)**): golden-section sweep and exact part check for ball and bull-nose cutters, the measured-scallop metric, the hemisphere analytic band (oracle.md §3), injected-fault and mutation tests for the new shapes (after M3.2) | 20 | |
+| M3.4 | import: 3MF (zip container, the core model's mesh objects and build transforms, units; the browser build reads it too); a zip reader on the existing `miniz_oxide` or an audited permissive crate | 10 | |
+| M3.5 | import: STEP through `truck-stepio` pinned to a git revision, behind the native-only `step` feature, with the validation wrapper of architecture §3 (every declared face meshed, closed mesh, bounding boxes agree, a truck panic caught at the boundary) and the regression test for a file that makes truck drop a face; licences audited (truck is Apache-2.0 only, marked in `ATTRIBUTION.md`) | 18 | |
+| M3.6 | mesh: a spatial index (BVH) for part meshes; drop-cutter core for flat, ball and bull-nose cutters (vertex, edge and facet contact), cutter-location height at any XY; the exit-criterion test against the oracle's opening on 5 meshes (after M3.2) | 16 | |
+| M3.7 | `dropcutter` strategy: raster/parallel finishing (stepover, angle, boundary, allowance, the contact-surface rule that keeps the cutter on the part), linked by M1's linking (after M3.6) | 14 | |
+| M3.8 | `waterline` strategy: constant-Z contours of the cutter-location surface at each level (push-cutter or slice-and-offset), closed loops with direction and ordering (after M3.6) | 16 | |
+| M3.9 | `zlevel` roughing: the part sliced at step-down levels, each level pocketed with allowance (the M1 pocket on slices), unreachable material reported (after M3.2) | 16 | |
+| M3.10 | job, engine, CLI, MCP and UI: the `dropcutter`, `waterline` and `zlevel` operation kinds (additive, D27), mesh parts in `job.run`, the UI's editors for them and the action table entry for each | 12 | |
+| M3.11 | corpus: hemisphere (R25), stepped bosses, thin wall and a freeform part, generated in code as STL, with goldens, floors and injected faults; the exit-criterion tests on them (after M3.3, M3.7–M3.9) | 10 | |
+| M3.12 | STEP corpus: 20 AP203/AP214 files from 3 CAD exporters in a separate corpus repository, fetched at pinned commits and sha256-verified by `xtask`, never committed here; the import test (≥ 18/20, every failure an error) **(proposed, open: D50, #56)** (after M3.5) | 8 | |
+
 Exit criteria:
 - [ ] Hemisphere R25, ball R3, stepover 1.0 mm: measured scallop within the [oracle.md](oracle.md) §3 analytic band; coverage ≥ 99 % within scallop_max + tol.
 - [ ] Drop-cutter vs oracle opening: max |CL-z − opening-z| ≤ 0.005 mm over 10⁴ random points on 5 meshes (flat, ball, bull).
 - [ ] Z-level roughing leaves allowance 0.3 ± 0.05 mm on all corpus 3D parts; 0 gouges.
 - [ ] Waterline on hemisphere: loop radii match analytic values ±0.005 mm at 10 Z levels.
-- [ ] STEP import succeeds on ≥ 18/20 corpus STEP files (AP203/AP214 from 3 different CAD exporters); every failure is an error, never a wrong part.
+- [ ] STEP import succeeds on ≥ 90 % (30 of 33) of the corpus STEP files: the NIST CTC, FTC and STC files, AP203 and AP242, exported by several CAD programs (D50); every failure is an error, never a wrong part.
 - [ ] A STEP file that makes truck drop an edge or a face produces an import error, not a part (regression test).
 
 ## M4 — Adaptive clearing and rest machining (≈ 150 h)
@@ -286,12 +306,6 @@ Exit criteria:
 
 Items that belong to no work package yet. Remove an item when a package takes it or it lands.
 
-- Arcs from the strategies (after M1.13): profiles and pockets still turn the drawing's arcs into
-  chords (`linearize_avoiding`), because `Chain` carries points only. Carrying them to the post
-  (arcs or bulges per segment in `Chain`, profile tabs and ramps along arcs) is a shared change
-  (`crates/strategy/src/lib.rs`) in its own pull request first; the post side is ready. The
-  owner decided it is not an M1 package: it goes early in M3, as a small shared change before
-  the M3 strategies build on `Chain`.
 - A `linuxcnc` reader profile with LC-G's own arc tolerance (owner path, `crates/gcode/`): the
   engine reads LinuxCNC output with the RS274NGC profile, which is stricter (0.002 mm). The
   owner deferred it: PathCraft's own output does not need it; it matters only for verifying
@@ -372,9 +386,8 @@ Items that belong to no work package yet. Remove an item when a package takes it
   once there is experience with M2.
 - `cargo fuzz` targets for the gcode parser and the importers in M1, ahead of the 24 h run in
   M5. M0 has seeded random-input tests (every command, STL, the parser).
-- Keep real CAD files (the STEP parts of M3) in a separate corpus repository, fetched at pinned
-  commits and sha256-verified, never committed here. The simple corpus parts are generated in
-  code (`crates/engine/src/corpus_tests.rs`, rewritten by `cargo xtask golden --bless`).
+- The simple corpus parts are generated in code (`crates/engine/src/corpus_tests.rs`, rewritten
+  by `cargo xtask golden --bless`); real CAD files are M3.12.
 - Verify the citations marked "Not verified" in `local/research/` before an
   algorithm relies on them, and the controller facts in the dialect open items (FluidNC, GRBL M6,
   multi-axis support).

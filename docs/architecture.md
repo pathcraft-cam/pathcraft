@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-29 · **Change:** minor (§9 `sim.stock` from the oracle's stock snapshots in one pass, `at_many`; §9.1 playback prefetches batches of stocks and keeps them, M2.6)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-29 · **Change:** minor (D50: STEP files come from the corpus repository `local/corpus/`)
 
 Status: the design, as built on `main` and as planned; each part says what is built
 (**Built:**) or which milestone adds it. Text marked
@@ -142,7 +142,7 @@ tests/golden/<case>/    # expected.nc (expected.T<n>.nc per tool), expected.veri
 machines/               # machine definition data (*.json)
 xtask/
 docs/                   # architecture, roadmap detail (one-page summary: ROADMAP.md)
-local/                  # gitignored: research notes (AGENTS.md, "Local research notes")
+local/                  # gitignored: research notes, STEP corpus (AGENTS.md, "Local research notes", "Corpus repository")
 ```
 
 ### Platforms and toolchain
@@ -398,6 +398,10 @@ Rules:
   * a panic inside truck is caught with `catch_unwind` at the import boundary, the one documented
     place where PathCraft catches a dependency's panic (it cannot be caught on wasm, hence
     native-only).
+
+  The STEP files it is tested on are real CAD exports from the corpus repository (AGENTS.md,
+  "Corpus repository", D50), never committed here; its unit tests use small files generated in
+  code.
 * **Rapid policy: strict.** XY rapids happen only at or above `safe_z`, whose default is the highest
   of stock top and fixture tops plus 5 mm (clamps often stand above the stock). Every G0 moves either
   only along the tool axis (a retract, or a descent that stops 1.0 mm above the simulated stock) or
