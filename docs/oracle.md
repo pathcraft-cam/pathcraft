@@ -1,6 +1,6 @@
 # Oracle (`oracle/`, crate `pathcraft-oracle`) **[ORACLE]**
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (ignored leftover reports its height above the target)
+> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (stock snapshots in one pass for simulation playback, #50)
 
 This file belongs to the owner. Nothing in it changes without the owner's approval (AGENTS.md
 rule 1 and "Owner questions"); it is a separate file so that `CODEOWNERS` can protect it. The
@@ -150,6 +150,16 @@ pub trait HeightField: StockModel {
      checks that ask what the stock was when a move ran depend on order: rapid contact, rapid
      clearance, cutting with the spindle off, the ramp-angle check, removal per move, and the
      per-file results of a split job. They see the stock as it was before their move.
+   * **Snapshots** (simulation playback, architecture §9.1): `stock_snapshots` returns the
+     stock after each of a set of lines in one pass, each bit for bit the stock of the
+     sequence cut off after that line (`prefix_files`: earlier files whole, that file's first
+     lines). It runs only what changes the stock: no report, no comparison, no rapid, fixture
+     or exact part checks (the exact check fails only where the sweep fails too), and it stops
+     after the last line asked for. Where reading the cut-off text gives other events than the
+     whole file's reading up to that line (a reading error, an unclosed `%`), that point is
+     computed from the cut-off sequence itself. Snapshots × cells is capped
+     (`MAX_SNAPSHOT_CELLS`, 64 M); past it the call is an error. It changes no verdict: verify
+     runs the same code with every check.
    * **Rapids** (G0) are checked conservatively, because some controllers move axes
      independently ("dog-leg") rather than in a straight line. The tool is swept over the
      axis-aligned box spanned by start and end, at the *lower* of the two Z values. Any removal is

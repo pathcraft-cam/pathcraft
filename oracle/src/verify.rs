@@ -12,6 +12,7 @@ use crate::fk;
 use crate::fk::PoseSegment;
 use crate::heightmap::Heightmap;
 use crate::heightmap::StockModel;
+use crate::heightmap::Unsupported;
 use crate::heightmap::part_heights;
 use crate::input::Clearance;
 use crate::input::ProgramFile;
@@ -88,7 +89,7 @@ pub fn verify_sequence_with_stock(
             return (finish(col, Vec::new(), empty_metrics(0.0)), None);
         }
     };
-    let mut run = Run::new(input, &tol, &mut col);
+    let mut run = Run::new(input, &tol, &mut col, true);
     let mut file_reports = Vec::new();
     for (fi, file) in files.iter().enumerate() {
         let (removed, moves) = run.file(fi, file, &mut col);
@@ -97,6 +98,170 @@ pub fn verify_sequence_with_stock(
     run.envelope_spans(&mut col);
     let metrics = run.compare(&mut col);
     (finish(col, file_reports, metrics), run.hm)
+}
+
+/// A point of a sequence: after the first `line` lines of file `file` (0: before its first
+/// line; past its last line: the whole file).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SnapshotAt {
+    pub file: usize,
+    pub line: usize,
+}
+
+/// The most cells one [`stock_snapshots`] call returns over all its snapshots (snapshots × grid
+/// cells; 8 bytes each). Past it the call is an error, never a shorter result.
+pub const MAX_SNAPSHOT_CELLS: u64 = 64_000_000;
+
+/// The first `lines` lines of `text` with their terminators (`\n`, `\r` or `\r\n`); all of it
+/// when it has fewer.
+pub fn first_lines(text: &[u8], lines: usize) -> &[u8] {
+    let mut pos = 0usize;
+    for _ in 0..lines {
+        let Some(rest) = text.get(pos..).filter(|r| !r.is_empty()) else {
+            break;
+        };
+        let end = rest
+            .iter()
+            .position(|&c| c == b'\n' || c == b'\r')
+            .unwrap_or(rest.len());
+        let mut next = end.saturating_add(1);
+        if rest.get(end) == Some(&b'\r') && rest.get(next) == Some(&b'\n') {
+            next = next.saturating_add(1);
+        }
+        pos = pos.saturating_add(next).min(text.len());
+    }
+    text.get(..pos).unwrap_or(text)
+}
+
+/// The cut-off sequence a snapshot stands for: the files before `at.file` whole, then `at.file`
+/// cut after its first `at.line` lines ([`first_lines`]).
+pub fn prefix_files(files: &[ProgramFile], at: SnapshotAt) -> Vec<ProgramFile> {
+    let mut out: Vec<ProgramFile> = files.iter().take(at.file).cloned().collect();
+    if let Some(f) = files.get(at.file) {
+        out.push(ProgramFile {
+            name: f.name.clone(),
+            text: first_lines(&f.text, at.line).to_vec(),
+            tool: f.tool,
+        });
+    }
+    out
+}
+
+/// The stock after each point of `at`, in one pass over the sequence (simulation playback).
+/// Each result is exactly the stock [`verify_sequence_with_stock`] returns for
+/// [`prefix_files`]`(files, at[i])`, cell for cell and bit for bit (`None` where it returns
+/// none). The pass runs only what changes the stock: no report, no comparison with the part, no
+/// rapid, fixture or exact part checks (none of them changes the stock), and it stops after the
+/// last point.
+///
+/// The oracle reads each file whole, so a point's events come from the whole file's reading
+/// only where reading the cut-off text gives the same events up to that line; elsewhere (a
+/// reading error, an unclosed `%`) the point is computed from the cut-off sequence itself. Points
+/// in a file that does not read, and whose cut-off text does not read either, get the stock from
+/// before that file, as the cut-off sequence does.
+///
+/// Errors: a point names no file, or the snapshots need more than [`MAX_SNAPSHOT_CELLS`] cells.
+pub fn stock_snapshots(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    at: &[SnapshotAt],
+) -> Result<Vec<Option<Heightmap>>, Unsupported> {
+    let bad = |m: String| Unsupported {
+        code: code::INVALID_INPUT,
+        message: m,
+    };
+    if let Some(a) = at.iter().find(|a| a.file >= files.len()) {
+        return Err(bad(format!(
+            "snapshot point names file {}, but the sequence has {} file(s)",
+            a.file,
+            files.len()
+        )));
+    }
+    let mut out: Vec<Option<Heightmap>> = vec![None; at.len()];
+    let Ok(tol) = Tolerances::owner() else {
+        return Ok(out); // as verify_sequence_with_stock: no stock model
+    };
+    let mut col = Collector::default();
+    let mut run = Run::new(input, &tol, &mut col, false);
+    let Some(cells) = run.hm.as_ref().map(|h| h.grid.cells() as u64) else {
+        return Ok(out);
+    };
+    if cells.saturating_mul(at.len() as u64) > MAX_SNAPSHOT_CELLS {
+        return Err(bad(format!(
+            "{} snapshots of {cells} cells each are more than {MAX_SNAPSHOT_CELLS} cells",
+            at.len()
+        )));
+    }
+    let mut order: Vec<(SnapshotAt, usize)> = at.iter().copied().zip(0..).collect();
+    order.sort();
+    let mut fallback: Vec<usize> = Vec::new();
+    let mut next = 0usize;
+    for (fi, file) in files.iter().enumerate() {
+        if next >= order.len() {
+            break;
+        }
+        let start = next;
+        while order.get(next).is_some_and(|(a, _)| a.file == fi) {
+            next += 1;
+        }
+        let here = order.get(start..next).unwrap_or(&[]);
+        let full = run.read(&file.text);
+        // (events of this file before the snapshot, result index)
+        let mut direct: Vec<(usize, usize)> = Vec::new();
+        for &(a, i) in here {
+            match (&full, run.read(first_lines(&file.text, a.line))) {
+                (Err(_), Err(_)) => direct.push((0, i)),
+                (Ok(p), Ok(q)) => {
+                    let k = p.events.iter().take_while(|e| e.line <= a.line).count();
+                    if p.events.get(..k) == Some(q.events.as_slice()) {
+                        direct.push((k, i));
+                    } else {
+                        fallback.push(i);
+                    }
+                }
+                _ => fallback.push(i),
+            }
+        }
+        direct.sort();
+        let events: &[gcode::Event] = match &full {
+            Ok(p) => &p.events,
+            Err(_) => &[],
+        };
+        let last = next >= order.len();
+        let mut st = run.begin_file(fi, file, &mut col);
+        let mut d = 0usize;
+        for (k, ev) in events.iter().enumerate() {
+            while let Some(&(_, i)) = direct.get(d).filter(|(dk, _)| *dk == k) {
+                if let Some(o) = out.get_mut(i) {
+                    o.clone_from(&run.hm);
+                }
+                d += 1;
+            }
+            if last && d >= direct.len() {
+                break;
+            }
+            run.event(&mut st, ev, &mut col);
+        }
+        for &(_, i) in direct.get(d..).unwrap_or(&[]) {
+            if let Some(o) = out.get_mut(i) {
+                o.clone_from(&run.hm);
+            }
+        }
+    }
+    // Points whose cut-off text reads differently: the cut-off sequence itself, read whole
+    // (its last file is then its own full text, so this does not recurse further).
+    for i in fallback {
+        let Some(&a) = at.get(i) else { continue };
+        let end = SnapshotAt {
+            file: a.file,
+            line: usize::MAX,
+        };
+        let stock = stock_snapshots(&prefix_files(files, a), input, &[end])?;
+        if let Some(o) = out.get_mut(i) {
+            *o = stock.into_iter().next().flatten();
+        }
+    }
+    Ok(out)
 }
 
 fn finish(col: Collector, per_file: Vec<(String, f64, u64)>, metrics: Metrics) -> Report {
@@ -171,10 +336,20 @@ struct Run<'a> {
     used_tools: BTreeSet<u32>,
     /// Whether an arc was simulated (its chord tolerance is then an error bound).
     had_arcs: bool,
+    /// False for a snapshot run: only what changes the stock runs.
+    checks: bool,
 }
 
 impl<'a> Run<'a> {
-    fn new(input: &'a VerifyInput, tol: &'a Tolerances, col: &mut Collector) -> Run<'a> {
+    /// `checks: false` builds a run for stock snapshots only ([`stock_snapshots`]): it skips the
+    /// closed-mesh check, the exact part, the rapid checks and the per-feed fixture and exact
+    /// checks, none of which changes the stock.
+    fn new(
+        input: &'a VerifyInput,
+        tol: &'a Tolerances,
+        col: &mut Collector,
+        checks: bool,
+    ) -> Run<'a> {
         let bad = |col: &mut Collector, m: String| {
             col.push(Finding::new(code::INVALID_INPUT, Severity::Block, m));
         };
@@ -339,7 +514,7 @@ impl<'a> Run<'a> {
                 format!("the part has more than {MAX_TRIANGLES} triangles"),
             );
             ok = false;
-        } else {
+        } else if checks {
             match first_open_edge(&input.part) {
                 Some(e) => {
                     let mid = (e.a + e.b) * 0.5;
@@ -423,6 +598,7 @@ impl<'a> Run<'a> {
             obstacles,
             used_tools: BTreeSet::new(),
             had_arcs: false,
+            checks,
         }
     }
 
@@ -446,8 +622,8 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// Runs one file; returns its removed volume and move count.
-    fn file(&mut self, fi: usize, file: &ProgramFile, col: &mut Collector) -> (f64, u64) {
+    /// Reads a program as the oracle does: strictly, with the target dialect's profile.
+    fn read(&self, text: &[u8]) -> Result<gcode::Program, gcode::Diagnostic> {
         let profile = gcode::Profile {
             strict: true,
             ..self.input.dialect.clone()
@@ -456,7 +632,12 @@ impl<'a> Run<'a> {
             max_warnings: 100_000,
             ..gcode::Limits::default()
         };
-        let program = match gcode::read(&file.text, &profile, &self.machine(), &limits) {
+        gcode::read(text, &profile, &self.machine(), &limits)
+    }
+
+    /// Runs one file; returns its removed volume and move count.
+    fn file(&mut self, fi: usize, file: &ProgramFile, col: &mut Collector) -> (f64, u64) {
+        let program = match self.read(&file.text) {
             Ok(p) => p,
             Err(d) => {
                 let c = if d.code == gcode::code::UNSUPPORTED_AXIS_MODE {
@@ -484,6 +665,15 @@ impl<'a> Run<'a> {
                     .detail(w.code),
             );
         }
+        let mut st = self.begin_file(fi, file, col);
+        for ev in &program.events {
+            self.event(&mut st, ev, col);
+        }
+        (st.removed, st.moves)
+    }
+
+    /// The state at the start of a file: the tool named for it, or the job's only tool.
+    fn begin_file(&mut self, fi: usize, file: &ProgramFile, col: &mut Collector) -> FileState {
         let mut st = FileState {
             fi,
             tool: None,
@@ -522,10 +712,7 @@ impl<'a> Run<'a> {
             }
             None => {}
         }
-        for ev in &program.events {
-            self.event(&mut st, ev, col);
-        }
-        (st.removed, st.moves)
+        st
     }
 
     fn event(&mut self, st: &mut FileState, ev: &gcode::Event, col: &mut Collector) {
@@ -1006,6 +1193,9 @@ impl<'a> Run<'a> {
                 out.push(fixture_finding(o, &h, "rapid"));
             }
         }
+        if !self.checks {
+            return false; // rapids never change the stock
+        }
         let Some(hm) = &self.hm else { return false };
         match hm.rapid_contact(&tool.shape, s, self.tol.height_noise_mm) {
             Err(u) => {
@@ -1097,11 +1287,14 @@ impl<'a> Run<'a> {
             to: Pose::new(s.to.p - down, s.to.axis),
         };
         let column = column_of(tool, grow);
-        for o in &self.obstacles {
+        let obstacles: &[Obstacle] = if self.checks { &self.obstacles } else { &[] };
+        for o in obstacles {
             if let Some(h) = o.feed_contact(&column, lowered.from.p, lowered.to.p) {
                 out.push(fixture_finding(o, &h, "feed"));
             }
         }
+        // A snapshot run has no exact part. The exact check fails only where `cut` below fails
+        // too (a tool axis other than +Z), so skipping it never changes which moves cut.
         if let Some(ex) = &self.exact {
             let shape = match tool.shape {
                 CutterShape::Flat {
