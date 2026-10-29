@@ -6,6 +6,7 @@ use crate::sim;
 use crate::tests::block_ctx;
 use crate::tests::block_files;
 use crate::tests::ctx_with;
+use pathcraft_oracle::heightmap::Heightmap;
 use serde_json::Value;
 use serde_json::json;
 
@@ -95,6 +96,29 @@ fn the_last_step_is_the_oracle_final_stock_of_job_run() {
     // The facing took the top 1 mm off: the middle is at z = -1 in the WCS.
     let mid = heights[hm.grid.ny / 2 * hm.grid.nx + hm.grid.nx / 2];
     assert!((mid - -1.0).abs() < 1e-6, "{mid}");
+    // A reduced grid is the lowest clamped height of each block (partial blocks at the edges).
+    let mut p = full(None);
+    p["stride"] = json!(3);
+    let reduced = &call(&mut ctx, p).unwrap()["value"]["stock"];
+    let (nx, ny) = (hm.grid.nx.div_ceil(3), hm.grid.ny.div_ceil(3));
+    assert_eq!(
+        (reduced["nx"].clone(), reduced["ny"].clone()),
+        (json!(nx), json!(ny))
+    );
+    let mut want = vec![f32::INFINITY; nx * ny];
+    for j in 0..hm.grid.ny {
+        for i in 0..hm.grid.nx {
+            let c = &mut want[j / 3 * nx + i / 3];
+            *c = c.min(heights[j * hm.grid.nx + i]);
+        }
+    }
+    let got = f32s(&reduced["heights_f32"]);
+    assert!(
+        got.iter()
+            .zip(&want)
+            .all(|(a, b)| a.to_bits() == b.to_bits()),
+        "min pooling"
+    );
 }
 
 #[test]
@@ -290,7 +314,9 @@ fn the_timeline_reads_arcs_and_files() {
     ));
     // The stock after the first file's arc is the oracle's on that prefix: lower along the
     // arc, untouched far from it.
-    let hm = sim::stock_after(&s, &t.steps, 3).unwrap();
+    let hm = sim::stocks_after(&s, &t.steps, &[3]).unwrap()[0]
+        .clone()
+        .unwrap();
     let at = |x: f64, y: f64| {
         let (i, j) = hm.grid.cell_of(x, y).unwrap();
         hm.cell(i, j).unwrap().0
@@ -299,15 +325,174 @@ fn the_timeline_reads_arcs_and_files() {
     assert_eq!(at(80.0, 50.0), 0.0);
 }
 
+/// The oracle cuts a program with the line rule the timeline's steps are numbered by (the
+/// reader's: `\n`, `\r` or `\r\n`), so a step's line is where its snapshot cuts.
 #[test]
-fn first_lines_ends_lines_as_the_reader_does() {
+fn the_oracle_cuts_lines_as_the_reader_numbers_them() {
     let t = b"a\nb\r\nc\rd";
-    assert_eq!(sim::first_lines(t, 0), b"");
-    assert_eq!(sim::first_lines(t, 1), b"a\n");
-    assert_eq!(sim::first_lines(t, 2), b"a\nb\r\n");
-    assert_eq!(sim::first_lines(t, 3), b"a\nb\r\nc\r");
-    assert_eq!(sim::first_lines(t, 4), t);
-    assert_eq!(sim::first_lines(t, 99), t);
+    let first_lines = pathcraft_oracle::first_lines;
+    assert_eq!(first_lines(t, 0), b"");
+    assert_eq!(first_lines(t, 1), b"a\n");
+    assert_eq!(first_lines(t, 2), b"a\nb\r\n");
+    assert_eq!(first_lines(t, 3), b"a\nb\r\nc\r");
+    assert_eq!(first_lines(t, 4), t);
+    assert_eq!(first_lines(t, 99), t);
+    let steps = [
+        sim::Step {
+            file: 0,
+            line: 7,
+            end: 1,
+        },
+        sim::Step {
+            file: 1,
+            line: 5,
+            end: 2,
+        },
+    ];
+    let at = |file, line| pathcraft_oracle::SnapshotAt { file, line };
+    assert_eq!(sim::snapshot_at(&steps, 0), at(0, 0));
+    assert_eq!(sim::snapshot_at(&steps, 1), at(0, 7));
+    assert_eq!(sim::snapshot_at(&steps, 2), at(1, 5));
+}
+
+/// Heights, grid and blame tags, bit for bit.
+fn same_stock(a: &Heightmap, b: &Heightmap) -> bool {
+    let bits = |h: &Heightmap| h.heights().iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    let blame = |h: &Heightmap| {
+        (0..h.grid.ny)
+            .flat_map(|j| (0..h.grid.nx).map(move |i| (i, j)))
+            .map(|(i, j)| h.cell(i, j).map(|c| c.1))
+            .collect::<Vec<_>>()
+    };
+    a.grid == b.grid
+        && a.bottom() == b.bottom()
+        && a.coarsened == b.coarsened
+        && bits(a) == bits(b)
+        && blame(a) == blame(b)
+}
+
+/// The stocks of one pass are, for every step asked, the oracle's final stock of the program cut
+/// off after that step's line (what `sim.stock` computed per request before the oracle had
+/// snapshots), on corpus programs: two files (05), a pocket with helical entries and arcs (07),
+/// and the LinuxCNC dialect (16).
+#[test]
+fn one_pass_stocks_equal_the_cut_off_programs() {
+    for name in ["05-two-tools", "07-pocket-rect", "16-linuxcnc-plate"] {
+        let mut ctx = crate::corpus_tests::ctx();
+        let job = format!("corpus/{name}/job.json");
+        call(&mut ctx, json!({ "path": job, "include_path": false })).unwrap();
+        let s = ctx.session.simulations.values().next().cloned().unwrap();
+        let t = sim::timeline(&s, 0.01, 1_000_000).unwrap();
+        let n = t.steps.len();
+        // The start, the first step, a third of the way, the last step of each file and the
+        // first of the next, the step before the end, and the end.
+        let mut ks = vec![0, 1, n / 3, n - 1, n];
+        for w in t.steps.windows(2) {
+            if w[0].file != w[1].file {
+                let i = t.steps.iter().position(|x| x == &w[1]).unwrap();
+                ks.extend([i, i + 1]);
+            }
+        }
+        if name == "16-linuxcnc-plate" {
+            ks = vec![0, n / 3, n - 1, n];
+        }
+        let stocks = sim::stocks_after(&s, &t.steps, &ks).unwrap();
+        for (&k, got) in ks.iter().zip(&stocks) {
+            let want = if k == n {
+                s.final_stock.clone()
+            } else {
+                let at = sim::snapshot_at(&t.steps, k);
+                let prefix = pathcraft_oracle::prefix_files(&s.files, at);
+                pathcraft_oracle::verify_sequence_with_stock(&prefix, &s.input).1
+            };
+            let (got, want) = (got.as_ref().unwrap(), want.unwrap());
+            assert!(same_stock(got, &want), "{name}: step {k} of {n}");
+        }
+    }
+}
+
+/// `at_many` returns, in one call, the bytes single calls return; the order asked is kept,
+/// repeats and the last step included.
+#[test]
+fn a_batch_equals_single_requests() {
+    let (mut ctx, _) = block_ctx(&[]);
+    let v = call(&mut ctx, json!({ "path": JOB, "include_path": false })).unwrap();
+    let steps = v["value"]["steps"].as_u64().unwrap() as usize;
+    // The block's 2.8 M-cell grid: 22 snapshots fit the oracle's 64 M cells.
+    assert_eq!(v["value"]["max_stocks"], json!(22));
+    assert!(v["value"].get("stocks").is_none());
+    let ks = [steps / 2, 3, steps, 0, 3, steps - 1];
+    let batch = call(
+        &mut ctx,
+        json!({ "path": JOB, "include_path": false, "at": ks[0], "at_many": &ks[1..] }),
+    )
+    .unwrap();
+    let single = |ctx: &mut crate::Ctx, k: usize| {
+        call(ctx, json!({ "path": JOB, "include_path": false, "at": k })).unwrap()["value"].clone()
+    };
+    let first = single(&mut ctx, ks[0]);
+    for key in ["at", "file", "line", "stock", "steps", "pass", "files"] {
+        assert_eq!(batch["value"][key], first[key], "{key}");
+    }
+    let stocks = batch["value"]["stocks"].as_array().unwrap();
+    assert_eq!(stocks.len(), ks.len() - 1);
+    for (&k, got) in ks[1..].iter().zip(stocks) {
+        let want = single(&mut ctx, k);
+        assert_eq!(got["at"], json!(k));
+        for key in ["file", "line", "stock"] {
+            assert_eq!(got.get(key), want.get(key), "step {k}: {key}");
+        }
+    }
+    // Same request, same bytes, in this session and in a fresh one.
+    let p = json!({ "path": JOB, "include_path": false, "at": 5, "at_many": [9, 20, steps] });
+    let a = serde_json::to_string(&call(&mut ctx, p.clone()).unwrap()["value"]).unwrap();
+    let (mut other, _) = block_ctx(&[]);
+    let b = serde_json::to_string(&call(&mut other, p).unwrap()["value"]).unwrap();
+    assert_eq!(a, b);
+}
+
+/// More stocks than the oracle's cap or the command's, or a step past the end, is an error at
+/// its place, never a shorter list.
+#[test]
+fn batches_stay_within_the_caps() {
+    let (mut ctx, _) = block_ctx(&[]);
+    let max = |ctx: &mut crate::Ctx, stride: u32| {
+        let p =
+            json!({ "path": JOB, "include_path": false, "stride": stride, "max_cells": 4_000_000 });
+        call(ctx, p).unwrap()["value"]["max_stocks"]
+            .as_u64()
+            .unwrap() as usize
+    };
+    // The cap is the oracle's cells (2.8 M), whatever the stride returned.
+    assert_eq!(max(&mut ctx, 1), 22);
+    assert_eq!(max(&mut ctx, 4), 22);
+    let p =
+        |n: usize| json!({ "path": JOB, "include_path": false, "at": 0, "at_many": vec![1; n] });
+    call(&mut ctx, p(21)).unwrap();
+    for (params, pointer) in [
+        (p(22), "/at_many"),
+        (p(255), "/at_many"),
+        (p(256), "/at_many"),
+        (
+            json!({ "path": JOB, "include_path": false, "at_many": [1, 1_000_000] }),
+            "/at_many/1",
+        ),
+    ] {
+        let e = call(&mut ctx, params.clone()).unwrap_err();
+        assert_eq!(e.code, "invalid_params");
+        let at = serde_json::to_value(&e.location).unwrap();
+        assert_eq!(at["pointer"], json!(pointer), "{e:?}");
+    }
+    let e = call(&mut ctx, p(22)).unwrap_err();
+    assert!(e.message.contains("allows 22"), "{}", e.message);
+    let e = call(&mut ctx, json!({ "path": JOB, "at_many": "all" })).unwrap_err();
+    assert_eq!(e.code, "invalid_params");
+    // The oracle's own cap, past the engine's check: an error, never fewer stocks.
+    let s = ctx.session.simulations.values().next().cloned().unwrap();
+    let t = sim::timeline(&s, 0.01, 1_000_000).unwrap();
+    let e = sim::stocks_after(&s, &t.steps, &(0..30).collect::<Vec<_>>()).unwrap_err();
+    assert_eq!(e.code, "invalid_params");
+    assert!(e.message.contains("invalid_input"), "{}", e.message);
 }
 
 #[test]

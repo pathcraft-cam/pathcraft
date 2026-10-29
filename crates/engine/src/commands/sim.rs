@@ -31,6 +31,8 @@ pub const DEFAULT_MAX_CELLS: usize = 1 << 20;
 pub const DEFAULT_TOLERANCE: f64 = 0.01;
 /// Default most segments of the path.
 pub const DEFAULT_MAX_SEGMENTS: usize = 4_000_000;
+/// The most stocks one call returns (`at` and `at_many` together), whatever the grid.
+pub const MAX_STOCKS: usize = 256;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -51,6 +53,11 @@ pub struct StockParams {
     /// the last step, the oracle's final stock.
     #[serde(default)]
     pub at: Option<usize>,
+    /// More step counts (each 0 to the step count), whose stocks come in `stocks` in this
+    /// order, from the same pass over the program as `at` (playback prefetches with it). With
+    /// `at` at most `max_stocks` stocks per call; more is an error, never a shorter list.
+    #[serde(default)]
+    pub at_many: Option<Vec<usize>>,
     /// Report every `stride × stride` block of the oracle's cells as one cell, the lowest of
     /// them (1 to 256). Default: the smallest stride that fits `max_cells`.
     #[serde(default)]
@@ -145,6 +152,18 @@ pub struct SimGrid {
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct SimStockAt {
+    /// The stock is the oracle's after this many steps.
+    pub at: usize,
+    /// The file and line of the last step run (absent at step 0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
+    pub stock: SimGrid,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct SimStock {
     pub setup: String,
     /// Whether the oracle passed the program (the stock is shown either way).
@@ -161,6 +180,13 @@ pub struct SimStock {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<usize>,
     pub stock: SimGrid,
+    /// The stocks after each step count of `at_many`, in its order (only with `at_many`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stocks: Option<Vec<SimStockAt>>,
+    /// The most stocks one call can return for this grid at this stride (`at` and `at_many`
+    /// together): the oracle's snapshots × cells within its cap, the returned cells within
+    /// 64 000 000, and at most 256.
+    pub max_stocks: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<SimPath>,
 }
@@ -195,15 +221,16 @@ impl Command for Stock {
                    post, verify; nothing is written) and keeps the result. A step is a line with \
                    at least one move, over the files in order; `at: k` is the stock after the \
                    first k steps: the oracle's own final stock of the program cut off after that \
-                   line, so playback shows what the oracle checked, never the preview. Each call \
-                   below the last step runs the oracle on that prefix, which takes about as long \
-                   as verifying it. The grid is reduced by `stride` (each cell the lowest of \
-                   the cells it covers) to fit `max_cells`; more cells than that are an error, \
-                   never a cut-off grid. The path (`include_path`) is the program read with the \
-                   dialect's profile and the oracle's forward kinematics, arcs as chords within \
-                   `tolerance`, with each step's file and line so a G-code view can follow. \
-                   Bulk arrays are base64 of little-endian numbers. No G-code is returned or \
-                   written."
+                   line, so playback shows what the oracle checked, never the preview. `at_many` \
+                   asks for more stocks (in `stocks`) in the same pass: the oracle sweeps the \
+                   program once, up to the furthest step asked, without its checks; at most \
+                   `max_stocks` stocks per call. The grid is reduced by `stride` (each cell the \
+                   lowest of the cells it covers) to fit `max_cells`; more cells than that are an \
+                   error, never a cut-off grid. The path (`include_path`) is the program read \
+                   with the dialect's profile and the oracle's forward kinematics, arcs as chords \
+                   within `tolerance`, with each step's file and line so a G-code view can \
+                   follow. Bulk arrays are base64 of little-endian numbers. No G-code is returned \
+                   or written."
                 .into(),
             read_only: true,
             examples: vec![
@@ -218,6 +245,12 @@ impl Command for Stock {
                     title: "A job whose part file is missing".into(),
                     params: serde_json::json!({ "job": crate::commands::job::example_job() }),
                     expect: Expect::Error(code::IO.into()),
+                },
+                Example {
+                    before: vec![],
+                    title: "More stocks than one call returns".into(),
+                    params: serde_json::json!({ "session": true, "at_many": vec![0; MAX_STOCKS] }),
+                    expect: Expect::Error(code::INVALID_PARAMS.into()),
                 },
                 Example {
                     before: vec![],
@@ -252,6 +285,16 @@ impl Command for Stock {
             return Err(param_error(
                 "/max_cells",
                 format!("max_cells {max_cells} is outside 1 to {}", sim::MAX_CELLS),
+            ));
+        }
+        let at_many = p.at_many.unwrap_or_default();
+        if at_many.len() >= MAX_STOCKS {
+            return Err(param_error(
+                "/at_many",
+                format!(
+                    "{} more stocks asked; one call returns at most {MAX_STOCKS} with `at`",
+                    at_many.len()
+                ),
             ));
         }
         if let Some(s) = p.stride
@@ -317,18 +360,79 @@ impl Command for Stock {
                 format!("at {at} is past the last step ({steps})"),
             ));
         }
-        let hm = sim::stock_after(sim, &timeline.steps, at).ok_or_else(|| {
+        if let Some((i, k)) = at_many.iter().enumerate().find(|(_, k)| **k > steps) {
+            return Err(param_error(
+                &format!("/at_many/{i}"),
+                format!("at_many[{i}] {k} is past the last step ({steps})"),
+            ));
+        }
+        let no_model = || {
             let mut e = CommandError::new(
                 crate::commands::render::NO_STOCK_MODEL,
                 "the oracle could not model the stock, so there is nothing to play back",
             );
             e.diagnostics = diagnostics.clone();
             e
-        })?;
-        let stride = sim::pick_stride(hm.grid.nx, hm.grid.ny, p.stride, max_cells)?;
-        let grid = sim::reduce(&hm, &sim.input.stock, stride)?;
-        let heights: Vec<u8> = grid.heights.iter().flat_map(|h| h.to_le_bytes()).collect();
-        let last = at.checked_sub(1).and_then(|i| timeline.steps.get(i));
+        };
+        // The grid depends only on the stock, the resolution and the tools, so the final
+        // stock's is every snapshot's.
+        let final_grid = sim.final_stock.as_ref().ok_or_else(no_model)?.grid;
+        let stride = sim::pick_stride(final_grid.nx, final_grid.ny, p.stride, max_cells)?;
+        let s = stride.max(1) as usize;
+        let reported = final_grid
+            .nx
+            .div_ceil(s)
+            .saturating_mul(final_grid.ny.div_ceil(s))
+            .max(1);
+        let oracle_cells = u64::try_from(final_grid.cells()).unwrap_or(u64::MAX).max(1);
+        let max_stocks = usize::try_from(pathcraft_oracle::MAX_SNAPSHOT_CELLS / oracle_cells)
+            .unwrap_or(usize::MAX)
+            .min(sim::MAX_CELLS / reported)
+            .clamp(1, MAX_STOCKS);
+        let asked: Vec<usize> = std::iter::once(at).chain(at_many.iter().copied()).collect();
+        if asked.len() > max_stocks {
+            return Err(param_error(
+                "/at_many",
+                format!(
+                    "{} stocks asked; this grid ({} × {} oracle cells, {reported} returned at stride {stride}) allows {max_stocks} per call with `at`",
+                    asked.len(),
+                    final_grid.nx,
+                    final_grid.ny
+                ),
+            ));
+        }
+        let mut grids = Vec::with_capacity(asked.len());
+        for (k, hm) in asked
+            .iter()
+            .zip(sim::stocks_after(sim, &timeline.steps, &asked)?)
+        {
+            let hm = hm.ok_or_else(no_model)?;
+            let g = sim::reduce(&hm, &sim.input.stock, stride)?;
+            let heights: Vec<u8> = g.heights.iter().flat_map(|h| h.to_le_bytes()).collect();
+            let last = k.checked_sub(1).and_then(|i| timeline.steps.get(i));
+            grids.push(SimStockAt {
+                at: *k,
+                file: last.map(|s| s.file),
+                line: last.map(|s| s.line),
+                stock: SimGrid {
+                    nx: g.nx,
+                    ny: g.ny,
+                    stride: g.stride,
+                    cell_mm: g.cell,
+                    oracle_cell_mm: g.oracle_cell,
+                    origin: g.origin,
+                    bottom: g.bottom,
+                    top: g.top,
+                    heights_f32: base64::encode(&heights),
+                    material_cells: g.material_cells,
+                },
+            });
+        }
+        let mut grids = grids.into_iter();
+        let first = grids
+            .next()
+            .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no stock"))?;
+        let stocks = (!at_many.is_empty()).then(|| grids.collect());
         let files =
             sim.files
                 .iter()
@@ -399,21 +503,12 @@ impl Command for Stock {
                 files,
                 tools,
                 steps,
-                at,
-                file: last.map(|s| s.file),
-                line: last.map(|s| s.line),
-                stock: SimGrid {
-                    nx: grid.nx,
-                    ny: grid.ny,
-                    stride: grid.stride,
-                    cell_mm: grid.cell,
-                    oracle_cell_mm: grid.oracle_cell,
-                    origin: grid.origin,
-                    bottom: grid.bottom,
-                    top: grid.top,
-                    heights_f32: base64::encode(&heights),
-                    material_cells: grid.material_cells,
-                },
+                at: first.at,
+                file: first.file,
+                line: first.line,
+                stock: first.stock,
+                stocks,
+                max_stocks,
                 path,
             },
             diagnostics,

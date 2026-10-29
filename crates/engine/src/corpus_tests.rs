@@ -43,7 +43,7 @@ impl Host for RepoHost {
     }
 }
 
-fn ctx() -> Ctx {
+pub(crate) fn ctx() -> Ctx {
     let mut machines = BTreeMap::new();
     for entry in std::fs::read_dir(root().join("machines")).unwrap() {
         let path = entry.unwrap().path();

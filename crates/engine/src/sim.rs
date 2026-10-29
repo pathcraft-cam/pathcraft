@@ -6,10 +6,11 @@
 //! simulates nothing itself (architecture §9.1: playback shows what the oracle checked).
 //! * The stock after the first `k` steps is the oracle's final stock of the program cut off
 //!   after the line of step `k` (`verify_sequence_with_stock` on that prefix, the earlier files
-//!   whole). The oracle reads a program line by line and sweeps its moves in order on one stock
-//!   model, so what it holds after line `L` does not depend on any later line (docs/oracle.md
-//!   §2 step 3, "Order"). The grid does not depend on the program either: it comes from the
-//!   stock, the resolution and the largest tool of the input.
+//!   whole), which the oracle's `stock_snapshots` returns bit for bit for many steps in one pass
+//!   (docs/oracle.md §2 step 3). The oracle reads a program line by line and sweeps its moves in
+//!   order on one stock model, so what it holds after line `L` does not depend on any later
+//!   line ("Order"). The grid does not depend on the program either: it comes from the stock,
+//!   the resolution and the largest tool of the input.
 //! * The path is the program as the oracle reads it: `pathcraft-gcode` with the dialect's
 //!   profile in strict mode, the oracle's forward kinematics (`oracle::fk`, which also splits
 //!   moves that turn a rotary joint) and its arc paths (`oracle::arc`, chords of equal angle).
@@ -25,6 +26,7 @@ use pathcraft_gcode as gcode;
 use pathcraft_gcode::EventKind;
 use pathcraft_geom::Pose;
 use pathcraft_oracle::ProgramFile;
+use pathcraft_oracle::SnapshotAt;
 use pathcraft_oracle::StockShape;
 use pathcraft_oracle::VerifyInput;
 use pathcraft_oracle::arc::ArcPath;
@@ -313,45 +315,86 @@ pub fn timeline(sim: &Simulation, tol: f64, max_segments: usize) -> Result<Timel
     Ok(b.t)
 }
 
-/// The first `lines` lines of `text`, ending as the reader ends a line (`\n`, `\r` or `\r\n`).
-pub fn first_lines(text: &[u8], lines: usize) -> &[u8] {
-    let mut pos = 0usize;
-    for _ in 0..lines {
-        let Some(rest) = text.get(pos..).filter(|r| !r.is_empty()) else {
-            break;
-        };
-        let end = rest
-            .iter()
-            .position(|&c| c == b'\n' || c == b'\r')
-            .unwrap_or(rest.len());
-        let mut next = end.saturating_add(1);
-        if rest.get(end) == Some(&b'\r') && rest.get(next) == Some(&b'\n') {
-            next = next.saturating_add(1);
-        }
-        pos = pos.saturating_add(next).min(text.len());
+/// The point of the program the stock after the first `k` steps stands for (`k` below the step
+/// count): after the line of step `k` in its file, the earlier files whole; before the first
+/// line of the first file for `k = 0`. The oracle cuts the program there with its own line rule
+/// (`pathcraft_oracle::first_lines`: `\n`, `\r` or `\r\n`, as its reader numbers lines).
+pub fn snapshot_at(steps: &[Step], k: usize) -> SnapshotAt {
+    match k.checked_sub(1).and_then(|i| steps.get(i)) {
+        Some(s) => SnapshotAt {
+            file: s.file,
+            line: s.line,
+        },
+        None => SnapshotAt { file: 0, line: 0 },
     }
-    text.get(..pos).unwrap_or(text)
 }
 
-/// The oracle's stock after the first `k` steps (`k ≤ steps.len()`): its final stock for `k`
-/// equal to the step count, else its final stock of the prefix. `None` when the oracle could
-/// not model the stock.
-pub fn stock_after(sim: &Simulation, steps: &[Step], k: usize) -> Option<Heightmap> {
-    if k >= steps.len() {
-        return sim.final_stock.clone();
-    }
-    let mut files: Vec<ProgramFile> = Vec::new();
-    if let Some(step) = k.checked_sub(1).and_then(|i| steps.get(i)) {
-        files.extend(sim.files.iter().take(step.file).cloned());
-        if let Some(f) = sim.files.get(step.file) {
-            files.push(ProgramFile {
-                name: f.name.clone(),
-                text: first_lines(&f.text, step.line).to_vec(),
-                tool: f.tool,
-            });
+/// The oracle's stock after the first `k` steps, for each `k` of `at` (each at most the step
+/// count), in one pass over the program: its final stock for `k` equal to the step count, else
+/// `stock_snapshots` at [`snapshot_at`], which is bit for bit its final stock of the program cut
+/// off there (`verify_sequence_with_stock` on `prefix_files`). `None` where the oracle could not
+/// model the stock. The caller keeps the count within `MAX_SNAPSHOT_CELLS`; past it the oracle's
+/// error comes back as `invalid_params` at `/at_many`.
+pub fn stocks_after(
+    sim: &Simulation,
+    steps: &[Step],
+    at: &[usize],
+) -> Result<Vec<Option<Heightmap>>, CommandError> {
+    let mut points: Vec<SnapshotAt> = at
+        .iter()
+        .filter(|&&k| k < steps.len())
+        .map(|&k| snapshot_at(steps, k))
+        .collect();
+    points.sort_unstable();
+    points.dedup();
+    let snapshots = if points.is_empty() {
+        Vec::new()
+    } else {
+        pathcraft_oracle::stock_snapshots(&sim.files, &sim.input, &points).map_err(|e| {
+            CommandError::new(
+                code::INVALID_PARAMS,
+                format!("the oracle's stock snapshots: {} ({})", e.message, e.code),
+            )
+            .at(Location::Param {
+                pointer: "/at_many".into(),
+            })
+        })?
+    };
+    // Each snapshot moves to its last use and is cloned for earlier repeats (a stock is
+    // 8 bytes per oracle cell).
+    let index: Vec<Option<usize>> = at
+        .iter()
+        .map(|&k| {
+            (k < steps.len())
+                .then(|| points.binary_search(&snapshot_at(steps, k)).ok())
+                .flatten()
+        })
+        .collect();
+    let mut uses = vec![0usize; snapshots.len()];
+    for i in index.iter().flatten() {
+        if let Some(u) = uses.get_mut(*i) {
+            *u += 1;
         }
     }
-    pathcraft_oracle::verify_sequence_with_stock(&files, &sim.input).1
+    let mut snapshots = snapshots;
+    Ok(at
+        .iter()
+        .zip(index)
+        .map(|(&k, i)| {
+            if k >= steps.len() {
+                return sim.final_stock.clone();
+            }
+            let i = i?;
+            let left = uses.get_mut(i)?;
+            *left = left.saturating_sub(1);
+            let slot = snapshots.get_mut(i)?;
+            if *left == 0 {
+                slot.take()
+            } else {
+                slot.clone()
+            }
+        })
+        .collect())
 }
 
 /// A stock model on a (possibly) reduced grid, every height finite.
@@ -435,19 +478,31 @@ pub fn reduce(hm: &Heightmap, shape: &StockShape, stride: u32) -> Result<StockGr
     // Every block holds at least one cell, so no height stays infinite.
     let mut heights = vec![f32::INFINITY; nx.saturating_mul(ny)];
     let src = hm.heights();
+    // Clamping is monotone, so the lowest of the clamped heights is the clamped lowest height;
+    // no material (outside the stock, or cut through, or a cell the map lacks) reads as -inf,
+    // which clamps to the bottom.
+    let clamp = |h: f32| f64::from(h).clamp(bottom, top) as f32;
     for j in 0..g.ny {
         let row = j / s * nx;
-        for i in 0..g.nx {
-            let h = src.get(j * g.nx + i).copied().unwrap_or(f32::NEG_INFINITY);
-            // No material (outside the stock, or cut through) reads as the bottom.
-            let v = if h.is_finite() {
-                f64::from(h).clamp(bottom, top) as f32
-            } else {
-                bottom as f32
-            };
-            if let Some(c) = heights.get_mut(row + i / s) {
-                *c = c.min(v);
+        let Some(dst) = heights.get_mut(row..row.saturating_add(nx)) else {
+            continue;
+        };
+        let start = j.saturating_mul(g.nx);
+        let src_row = src.get(start..start.saturating_add(g.nx)).unwrap_or(&[]);
+        if src_row.len() < g.nx {
+            for c in dst.iter_mut() {
+                *c = c.min(clamp(f32::NEG_INFINITY));
             }
+        }
+        for (c, block) in dst.iter_mut().zip(src_row.chunks(s)) {
+            let mut low = f32::INFINITY;
+            for &h in block {
+                let h = if h.is_finite() { h } else { f32::NEG_INFINITY };
+                if h < low {
+                    low = h;
+                }
+            }
+            *c = c.min(clamp(low));
         }
     }
     let material_cells = heights.iter().filter(|&&h| f64::from(h) > bottom).count();

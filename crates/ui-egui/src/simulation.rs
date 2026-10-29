@@ -37,7 +37,7 @@ impl Shell {
         match action {
             Some(ViewAction::Reload) => self.refresh_view(),
             Some(ViewAction::Simulate) => self.start_playback(),
-            Some(ViewAction::SimStock(k)) => self.playback_stock(k),
+            Some(ViewAction::SimStock(at)) => self.playback_stocks(&at),
             None => {}
         }
     }
@@ -58,12 +58,19 @@ impl Shell {
         self.view.load_playback(result);
     }
 
-    /// The oracle's stock after `k` steps for the playback shown.
-    pub fn playback_stock(&mut self, k: usize) {
+    /// The oracle's stocks after each of `at` steps for the playback shown, in one
+    /// `sim.stock` call (`at` the first, `at_many` the others), which the view keeps.
+    pub fn playback_stocks(&mut self, at: &[usize]) {
+        let Some((&first, rest)) = at.split_first() else {
+            return;
+        };
         let mut params = self.sim_params();
-        params["at"] = json!(k);
+        params["at"] = json!(first);
+        if !rest.is_empty() {
+            params["at_many"] = json!(rest);
+        }
         params["include_path"] = json!(false);
         let result = self.call("sim.stock", params);
-        self.view.load_stock(k, result);
+        self.view.load_stocks(at, result);
     }
 }

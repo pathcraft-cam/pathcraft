@@ -160,6 +160,9 @@ fn every_action(s: &mut Script<'_, '_>) {
     if let Some(p) = s.h.state_mut().view_mut().playback_mut() {
         p.policy.cost = 5.0;
         p.policy.measuring = false;
+        // The steps around the last one came with the follow: forget them, so Step needs a
+        // request.
+        p.cache = Default::default();
     }
     s.click_button("Step");
     s.click("Update stock");
