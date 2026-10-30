@@ -205,6 +205,7 @@ impl Strategy for Facing {
                     }
                     chains.push(Chain {
                         points,
+                        bends: vec![],
                         material_top,
                         enters_material,
                         dwell: None,
@@ -219,6 +220,7 @@ impl Strategy for Facing {
                     for &t in &centres {
                         chains.push(Chain {
                             points: vec![at(a, t, z), at(b, t, z)],
+                            bends: vec![],
                             material_top,
                             enters_material,
                             dwell: None,

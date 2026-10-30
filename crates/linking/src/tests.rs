@@ -243,6 +243,7 @@ fn safe_z_must_clear_the_material() {
     let tp = Toolpath {
         axis: UnitVec3::Z,
         chains: vec![Chain {
+            bends: vec![],
             points: vec![Vec3::new(0.0, 0.0, -1.0), Vec3::new(10.0, 0.0, -1.0)],
             material_top: 4.5,
             enters_material: false,
@@ -284,6 +285,7 @@ fn a_start_above_or_below_safe_z_moves_along_the_axis_first() {
     let tp = Toolpath {
         axis: UnitVec3::Z,
         chains: vec![Chain {
+            bends: vec![],
             points: vec![Vec3::new(10.0, 0.0, -1.0), Vec3::new(20.0, 0.0, -1.0)],
             material_top: 0.0,
             enters_material: false,
@@ -329,6 +331,7 @@ fn a_drill_chain_plunges_dwells_and_retracts() {
     let tp = Toolpath {
         axis: UnitVec3::Z,
         chains: vec![Chain {
+            bends: vec![],
             points: vec![Vec3::new(10.0, 10.0, -8.0)],
             material_top: 1.0,
             enters_material: true,
@@ -392,6 +395,7 @@ fn groups_are_reordered_and_stay_together() {
             .into_iter()
             .enumerate()
             .map(move |(k, z)| Chain {
+                bends: vec![],
                 points: vec![Vec3::new(x, 0.0, z)],
                 material_top: if k == 0 { 1.0 } else { -4.0 },
                 enters_material: true,
@@ -492,6 +496,7 @@ fn cut(room: f64) -> Toolpath {
     Toolpath {
         axis: UnitVec3::Z,
         chains: vec![Chain {
+            bends: vec![],
             points: vec![Vec3::new(0.0, 0.0, -3.0), Vec3::new(50.0, 0.0, -3.0)],
             material_top: 0.0,
             enters_material: true,
@@ -586,6 +591,7 @@ fn square_chain(room: f64) -> Toolpath {
     Toolpath {
         axis: UnitVec3::Z,
         chains: vec![Chain {
+            bends: vec![],
             points: vec![
                 Vec3::new(0.0, 0.0, -2.0),
                 Vec3::new(0.0, 10.0, -2.0),
@@ -713,4 +719,147 @@ fn line_leads_extend_the_end_moves() {
     let e = link(&square_chain(1.0), &params, start).unwrap_err();
     assert_eq!(e.pointer, "/o/linking/lead_in/line/length");
     assert!(e.message.contains("room for 1.000 mm"), "{}", e.message);
+}
+
+/// A half circle of radius 10 about the origin at depth -3, clockwise from (0, 10) to
+/// (0, -10), with the waste on the left (outside the circle).
+fn half_circle() -> Toolpath {
+    Toolpath {
+        axis: UnitVec3::Z,
+        chains: vec![Chain {
+            points: vec![Vec3::new(0.0, 10.0, -3.0), Vec3::new(0.0, -10.0, -3.0)],
+            bends: vec![Bend::Arc {
+                center: Vec3::new(0.0, 0.0, -3.0),
+                ccw: false,
+            }],
+            material_top: 0.0,
+            enters_material: true,
+            dwell: None,
+            group: 0,
+            entry_room: 0.0,
+            waste: Some(Side::Left),
+            lead_room: [2.0, 2.0],
+            line_room: [5.0, 5.0],
+        }],
+        reorder: false,
+    }
+}
+
+/// The chain's arcs become IR arcs; leads are tangent to them, and a ramp along one is a helix
+/// on its circle.
+#[test]
+fn arcs_of_a_chain_are_ir_arcs_with_tangent_leads_and_ramps() {
+    let start = Pose::new(Vec3::new(0.0, 10.0, 5.0), UnitVec3::Z);
+    let mut params = entry_params(Entry::Plunge, 90.0);
+    let l = link(&half_circle(), &params, start).unwrap();
+    let cut = l
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Move(Move {
+                kind: MoveKind::Feed {
+                    class: FeedClass::Cut,
+                    ..
+                },
+                shape,
+                to,
+                ..
+            }) => Some((*shape, to.p)),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        cut,
+        (
+            Shape::Arc {
+                center: Vec3::new(0.0, 0.0, -3.0),
+                normal: UnitVec3::Z,
+                ccw: false,
+                turns: 0
+            },
+            Vec3::new(0.0, -10.0, -3.0)
+        )
+    );
+    // Lead arcs on the waste side, tangent to the circle: their centres lie on its radius.
+    params.linking.lead_in = Some(Lead::Arc { r: 2.0 });
+    params.linking.lead_out = Some(Lead::Line { length: 5.0 });
+    let l = link(&half_circle(), &params, start).unwrap();
+    let lead_in = l
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Move(Move {
+                kind: MoveKind::Feed {
+                    class: FeedClass::LeadIn,
+                    ..
+                },
+                shape: Shape::Arc { center, .. },
+                ..
+            }) => Some(*center),
+            _ => None,
+        })
+        .unwrap();
+    assert!((Vec2::new(lead_in.x, lead_in.y) - Vec2::new(0.0, 12.0)).length() < 1e-12);
+    // The line lead leaves along the tangent at the end, (-1, 0) clockwise at (0, -10).
+    let out = feed_moves(&l)
+        .into_iter()
+        .rfind(|(c, _)| *c == FeedClass::LeadOut)
+        .unwrap();
+    assert!((out.1 - Vec3::new(-5.0, -10.0, -3.0)).length() < 1e-12);
+    // A ramp at 10° along the arc: one helix on its circle, then back the other way.
+    let params = entry_params(Entry::Ramp { angle: 10.0 }, 90.0);
+    let l = link(&half_circle(), &params, start).unwrap();
+    let ramps: Vec<(Shape, Vec3)> = l
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Move(Move {
+                kind: MoveKind::Feed { class, .. },
+                shape,
+                to,
+                ..
+            }) if *class == FeedClass::Ramp => Some((*shape, to.p)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ramps.len(), 1);
+    assert!(matches!(ramps[0].0, Shape::Arc { ccw: false, .. }));
+    assert!((Vec2::new(ramps[0].1.x, ramps[0].1.y).length() - 10.0).abs() < 1e-9);
+    assert_eq!(ramps[0].1.z, -3.0);
+    // The IR is valid: every arc starts and ends on its circle.
+    let program = Program {
+        setup: "s".into(),
+        blocks: vec![Block {
+            source: OpRef {
+                op_id: "o".into(),
+                region: None,
+            },
+            axis_mode: AxisMode::Fixed,
+            items: [
+                vec![
+                    Item::ToolChange {
+                        tool: "t".into(),
+                        number: 1,
+                    },
+                    Item::Spindle {
+                        rpm: 1000.0,
+                        dir: SpindleDir::Cw,
+                    },
+                ],
+                l.items.clone(),
+            ]
+            .concat(),
+        }],
+    };
+    pathcraft_ir::validate(&program, start).unwrap();
+}
+
+/// A chain whose bends do not fit its points is an error, not a guess.
+#[test]
+fn bends_that_do_not_fit_the_points_are_an_error() {
+    let mut tp = half_circle();
+    tp.chains[0].bends.push(Bend::Straight);
+    let start = Pose::new(Vec3::new(0.0, 10.0, 5.0), UnitVec3::Z);
+    let e = link(&tp, &entry_params(Entry::Plunge, 90.0), start).unwrap_err();
+    assert_eq!(e.code, "invalid_value");
 }
