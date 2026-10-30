@@ -525,3 +525,96 @@ fn the_exact_check_finds_ball_and_bull_nose_gouges_at_their_depth() {
         assert!((g.depth - 0.1).abs() < 1e-6, "{s:?} side: {}", g.depth);
     }
 }
+
+#[test]
+fn the_profile_closing_is_the_brute_force_bit_for_bit() {
+    use pathcraft_oracle::achievable::{closing_brute, closing_profile, closing_profile_brute};
+    let (nx, ny, cell) = (36usize, 30usize, 0.1);
+    let mut rng = Rng(0x1357_9bdf_2468_ace0);
+    for case in 0..6 {
+        // A rough random field with a few walls and pits.
+        let field: Vec<f64> = (0..nx * ny)
+            .map(|_| {
+                let x = rng.next();
+                if x < 0.05 {
+                    2.0
+                } else if x < 0.1 {
+                    -1.0
+                } else {
+                    0.3 * rng.next()
+                }
+            })
+            .collect();
+        let target = |i: usize, j: usize| field[j * nx + i];
+        let cells: Vec<(usize, usize)> = (0..ny)
+            .step_by(3)
+            .flat_map(|j| (0..nx).step_by(2).map(move |i| (i, j)))
+            .collect();
+        for s in [ball(0.6), bull(0.7, 0.3), bull(0.5, 0.05)] {
+            let mut work = u64::MAX;
+            let got = closing_profile(&target, nx, ny, cell, &s, &cells, &mut work);
+            for (&(i, j), g) in cells.iter().zip(&got) {
+                let want = closing_profile_brute(&target, nx, ny, cell, &s, i, j);
+                assert_eq!(
+                    g.unwrap().to_bits(),
+                    want.to_bits(),
+                    "case {case} {s:?} ({i},{j})"
+                );
+            }
+        }
+        // A flat profile gives the flat closing's terms.
+        let flat = CutterShape::Flat {
+            radius: 0.6,
+            flute_length: 20.0,
+            shank_radius: 0.6,
+        };
+        let mut work = u64::MAX;
+        let got = closing_profile(&target, nx, ny, cell, &flat, &cells, &mut work);
+        for (&(i, j), g) in cells.iter().zip(&got) {
+            let want = closing_brute(&target, nx, ny, cell, 0.6, i, j);
+            assert_eq!(g.unwrap().to_bits(), want.to_bits());
+        }
+        // Past the work cap the remaining cells have no value, never a wrong one.
+        let mut work = 500;
+        let got = closing_profile(&target, nx, ny, cell, &ball(0.6), &cells, &mut work);
+        assert!(got.iter().any(Option::is_none));
+        for (&(i, j), g) in cells.iter().zip(&got) {
+            if let Some(g) = g {
+                let want = closing_profile_brute(&target, nx, ny, cell, &ball(0.6), i, j);
+                assert_eq!(g.to_bits(), want.to_bits());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_ball_cannot_reach_into_a_corner_that_a_flat_cutter_reaches() {
+    use pathcraft_oracle::achievable::{closing_brute, closing_profile_brute};
+    // A floor at 0 and a wall (height 5) for i ≥ 20: the flat cutter reaches the floor up to
+    // the wall; a ball of radius 1 leaves the fillet R − √(R² − (R − x)²) at distance x from it.
+    let (nx, ny, cell) = (100usize, 10usize, 0.05);
+    let target = |i: usize, _j: usize| if i >= 60 { 5.0 } else { 0.0 };
+    let s = ball(1.0);
+    let mut last = 0.0;
+    for i in 30..60 {
+        let flat = closing_brute(&target, nx, ny, cell, 1.0, i, 5);
+        assert_eq!(flat, 0.0, "{i}");
+        let b = closing_profile_brute(&target, nx, ny, cell, &s, i, 5);
+        // The wall's cell at i = 60 starts half a cell before its centre (its square); the ball is taken
+        // to reach the square h sooner, so its fillet sits h further out.
+        let x = (59.5 - i as f64) * cell - pathcraft_oracle::achievable::half_diagonal(cell);
+        let want = if x >= 1.0 {
+            0.0
+        } else {
+            1.0 - (1.0 - sq(1.0 - x.max(0.0))).sqrt()
+        };
+        // The fillet is nearly vertical next to the wall, where the cell centres' spacing moves
+        // it most: compare where its slope is moderate.
+        if x >= 0.1 {
+            assert!(b >= want - 0.03 && b <= want + 0.03, "{i}: {b} vs {want}");
+        }
+        assert!(b >= flat);
+        assert!(b >= last, "{i}: the fillet must rise towards the wall");
+        last = b;
+    }
+}

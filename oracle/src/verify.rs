@@ -19,6 +19,7 @@ use crate::input::ProgramFile;
 use crate::input::RapidPolicy;
 use crate::input::StockShape;
 use crate::input::VerifyInput;
+use crate::profile::CutterShape;
 use crate::profile::ToolModel;
 use crate::report::BLIND_SPOT;
 use crate::report::Collector;
@@ -302,6 +303,7 @@ fn empty_metrics(cell: f64) -> Metrics {
         tessellation_tol_mm: None,
         ignored_leftover_area_mm2: 0.0,
         achievable_surface: false,
+        achievable_skipped_cells: 0,
         part_closed: false,
         runtime_ms: None,
     }
@@ -1505,17 +1507,19 @@ impl<'a> Run<'a> {
             }
         }
         // The achievable surface (§2 step 4) of the program's tools over the cells that fail
-        // against the target alone, on their bounding window.
-        let radii: Vec<f64> = self
+        // against the target alone: flat cutters on their bounding window, others per cell
+        // (branch and bound, under a work cap). A cell where some tool's surface is unknown gets
+        // none and is judged against the target alone, which never excuses leftover.
+        let shapes: Vec<CutterShape> = self
             .used_tools
             .iter()
             .filter_map(|t| self.tools.get(t))
-            .map(|t| t.shape.radius())
+            .map(|t| t.shape)
             .collect();
-        met.achievable_surface = !radii.is_empty();
+        met.achievable_surface = !shapes.is_empty();
         let mut ach: BTreeMap<usize, f64> = BTreeMap::new();
         if let (false, Some(i0), Some(i1), Some(j0), Some(j1)) = (
-            radii.is_empty(),
+            shapes.is_empty(),
             high.iter().map(|&(k, _)| k % g.nx).min(),
             high.iter().map(|&(k, _)| k % g.nx).max(),
             high.first().map(|&(k, _)| k / g.nx),
@@ -1528,15 +1532,44 @@ impl<'a> Run<'a> {
                 j1: j1 + 1,
             };
             let mut best: Vec<f64> = vec![f64::INFINITY; win.cells()];
-            for &r in &radii {
-                let a = achievable::closing_flat(&target, g.nx, g.ny, g.cell, r, win);
+            for s in shapes
+                .iter()
+                .filter(|s| matches!(s, CutterShape::Flat { .. }))
+            {
+                let a = achievable::closing_flat(&target, g.nx, g.ny, g.cell, s.radius(), win);
                 for (b, v) in best.iter_mut().zip(a) {
                     *b = b.min(v);
                 }
             }
-            for &(k, _) in &high {
+            let cells: Vec<(usize, usize)> =
+                high.iter().map(|&(k, _)| (k % g.nx, k / g.nx)).collect();
+            let mut known = vec![true; cells.len()];
+            let mut work = achievable::PROFILE_WORK_CAP;
+            for s in shapes
+                .iter()
+                .filter(|s| !matches!(s, CutterShape::Flat { .. }))
+            {
+                let a =
+                    achievable::closing_profile(&target, g.nx, g.ny, g.cell, s, &cells, &mut work);
+                for (n, (&(i, j), v)) in cells.iter().zip(a).enumerate() {
+                    let w = (j - win.j0) * win.width() + (i - win.i0);
+                    match (v, best.get_mut(w)) {
+                        (Some(v), Some(b)) => *b = b.min(v),
+                        _ => {
+                            if let Some(kn) = known.get_mut(n) {
+                                *kn = false;
+                            }
+                        }
+                    }
+                }
+            }
+            for (n, &(k, _)) in high.iter().enumerate() {
                 let (i, j) = (k % g.nx, k / g.nx);
                 let w = (j - win.j0) * win.width() + (i - win.i0);
+                if !known.get(n).copied().unwrap_or(false) {
+                    met.achievable_skipped_cells += 1;
+                    continue;
+                }
                 if let Some(&v) = best.get(w) {
                     ach.insert(k, v);
                 }
