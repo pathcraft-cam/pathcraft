@@ -362,3 +362,166 @@ fn a_ball_sweep_reaches_every_stamp_and_does_not_depend_on_move_order() {
         }
     }
 }
+
+/// A point's depth into the cutter with its tip at `c`, written out independently: the largest
+/// `d` with the point inside the cutter shrunk by `d` (its distance to the cutter's boundary,
+/// from inside), by bisection on point membership.
+fn point_depth(s: &CutterShape, c: Vec3, y: Vec3) -> f64 {
+    let inside_shrunk = |d: f64| {
+        // Inside the cutter shrunk by d: the tip moves up by d, the radius and corner shrink
+        // by d (the corner not below 0), the top comes down by d.
+        let rho = sq(y.x - c.x) + sq(y.y - c.y);
+        let rho = rho.sqrt();
+        let (r, l) = (s.radius() - d, s.flute_length() - 2.0 * d);
+        if r < 0.0 || l < 0.0 {
+            return false;
+        }
+        let zr = y.z - (c.z + d);
+        if zr < 0.0 || zr > l || rho > r {
+            return false;
+        }
+        let corner = (s.corner() - d).max(0.0);
+        let flat = r - corner;
+        let floor = if rho <= flat {
+            0.0
+        } else {
+            corner - (sq(corner) - sq(rho - flat)).max(0.0).sqrt()
+        };
+        zr >= floor
+    };
+    if !inside_shrunk(0.0) {
+        return -1.0;
+    }
+    let (mut lo, mut hi) = (0.0, s.radius());
+    for _ in 0..60 {
+        let mid = 0.5 * (lo + hi);
+        if inside_shrunk(mid) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
+
+/// The deepest of a dense barycentric grid of the triangle; the depth is 1-Lipschitz, so the
+/// true maximum is at most the grid's spacing above it.
+fn sampled_depth(s: &CutterShape, c: Vec3, tri: &[Vec3; 3], n: usize) -> (f64, f64) {
+    let mut best = f64::NEG_INFINITY;
+    for i in 0..=n {
+        for j in 0..=n - i {
+            let (u, w) = (i as f64 / n as f64, j as f64 / n as f64);
+            let y = tri[0] + (tri[1] - tri[0]) * u + (tri[2] - tri[0]) * w;
+            best = best.max(point_depth(s, c, y));
+        }
+    }
+    let edge = (tri[1] - tri[0]).length().max((tri[2] - tri[0]).length());
+    (best, edge / n as f64)
+}
+
+#[test]
+fn the_exact_depth_matches_dense_sampling_for_ball_and_bull_nose() {
+    use pathcraft_oracle::exact::depth_shape;
+    let mut rng = Rng(0xfeed_beef_1234_5678);
+    let mut deep = 0;
+    for s in [ball(3.0), bull(4.0, 1.0), bull(2.0, 0.5)] {
+        for _ in 0..150 {
+            let c = v(0.0, 0.0, 0.0);
+            let r = s.radius();
+            let p = |rng: &mut Rng| v(rng.range(-r, r), rng.range(-r, r), rng.range(-0.5, 2.0 * r));
+            let tri = [p(&mut rng), p(&mut rng), p(&mut rng)];
+            let got = depth_shape(&tri, c, &s);
+            let (want, spacing) = sampled_depth(&s, c, &tri, 120);
+            if want <= 0.0 && got <= 0.0 {
+                continue;
+            }
+            assert!(
+                got >= want - 1e-7,
+                "{s:?}: exact {got} below sampled {want}"
+            );
+            assert!(
+                got <= want.max(0.0) + spacing + 1e-7,
+                "{s:?}: exact {got} above sampled {want} + {spacing}"
+            );
+            if want > 0.1 {
+                deep += 1;
+            }
+        }
+    }
+    assert!(deep > 100, "{deep}");
+}
+
+#[test]
+fn the_unified_depth_agrees_with_the_flat_one_and_a_near_flat_bull_nose() {
+    use pathcraft_oracle::exact::depth_shape;
+    use pathcraft_oracle::exact::depth_static;
+    let mut rng = Rng(0x7777_1111_2222_3333);
+    let flat = CutterShape::Flat {
+        radius: 3.0,
+        flute_length: 20.0,
+        shank_radius: 3.0,
+    };
+    let near = bull(3.0, 1e-6);
+    for _ in 0..500 {
+        let p = |rng: &mut Rng| {
+            v(
+                rng.range(-3.0, 3.0),
+                rng.range(-3.0, 3.0),
+                rng.range(-0.5, 6.0),
+            )
+        };
+        let tri = [p(&mut rng), p(&mut rng), p(&mut rng)];
+        let c = v(0.0, 0.0, 0.0);
+        let old = depth_static(&tri, c, 3.0, 20.0);
+        assert!((depth_shape(&tri, c, &flat) - old).abs() < 1e-9);
+        if old > 0.0 {
+            // The bull-nose is the flat cutter less a corner of 1e-6 mm.
+            assert!((depth_shape(&tri, c, &near) - old).abs() < 2e-6, "{old}");
+        }
+    }
+}
+
+#[test]
+fn the_exact_check_finds_ball_and_bull_nose_gouges_at_their_depth() {
+    use pathcraft_oracle::exact::ExactPart;
+    // A block whose top is z = 0; a cutter whose tip moves along z = −δ over it gouges by δ;
+    // one that rides at z = +0.001 does not.
+    let part = box_mesh(v(0.0, 0.0, -10.0), v(20.0, 20.0, 0.0));
+    let ex = ExactPart::new(&part);
+    let seg = |a: Vec3, b: Vec3| PoseSegment {
+        from: Pose::new(a, UnitVec3::Z),
+        to: Pose::new(b, UnitVec3::Z),
+    };
+    for s in [ball(3.0), bull(4.0, 1.0)] {
+        let tol = 0.01;
+        for delta in [0.02, 0.5] {
+            let g = ex
+                .gouge(&s, &seg(v(5.0, 10.0, -delta), v(15.0, 10.0, -delta)), tol)
+                .unwrap()
+                .expect("gouge");
+            assert!(
+                (g.depth - delta).abs() < 1e-6,
+                "{s:?}: {} vs {delta}",
+                g.depth
+            );
+        }
+        assert!(
+            ex.gouge(&s, &seg(v(5.0, 10.0, 0.001), v(15.0, 10.0, 0.001)), tol)
+                .unwrap()
+                .is_none()
+        );
+        // Beside a wall: the ball's side 0.1 mm into the block's x = 20 face, its tip above
+        // the top. A ball centred 2.9 mm from the face at the height of its centre... only
+        // the sphere reaches: depth 0.1 at the sphere's equator.
+        let r = s.radius();
+        let g = ex
+            .gouge(
+                &s,
+                &seg(v(20.0 + r - 0.1, 5.0, -5.0), v(20.0 + r - 0.1, 15.0, -5.0)),
+                tol,
+            )
+            .unwrap()
+            .expect("side gouge");
+        assert!((g.depth - 0.1).abs() < 1e-6, "{s:?} side: {}", g.depth);
+    }
+}
