@@ -22,10 +22,10 @@
     },
     {
       "counts": {},
-      "moves": 1035,
+      "moves": 222,
       "name": "T2",
       "pass": true,
-      "removed_volume_mm3": 8835.039999997862
+      "removed_volume_mm3": 8835.039999997805
     }
   ],
   "findings": [

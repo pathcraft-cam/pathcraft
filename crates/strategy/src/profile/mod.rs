@@ -8,11 +8,14 @@
 //! conventional). Levels are spread evenly from the top to the bottom, as in facing; tabs are
 //! uncut spans of the lowest levels, spaced evenly along each loop.
 //!
-//! Arcs are replaced by straight edges within `LINEARIZE_TOL` until `Chain` can carry arcs to
-//! the post (a shared change, roadmap "Open"; the posts write IR arcs since M1.13): chords where the remaining material is outside the
-//! arc, tangent polygons where it is inside, so the path never moves towards that material. A loop's levels form one group (depth first), so linking orders
-//! the loops. Linking enters each level at the loop's start (plunge, or a ramp along the loop;
-//! a helix has no room on the wall).
+//! The loops keep their arcs (`track`): tab positions, a loop's start and the rooms for leads
+//! are measured on the loop linearised within `LINEARIZE_TOL` (chords where the remaining
+//! material is outside an arc, tangent polygons where it is inside), which is the loop the
+//! reference rebuilds (D47); the cut follows the exact loop, arcs as arcs, and the linearised
+//! one only from a tab's end or the loop's start to the nearest point on an arc's circle. A
+//! loop's levels form one group (depth first), so linking orders the loops. Linking enters each
+//! level at the loop's start (plunge, or a ramp along the loop; a helix has no room on the
+//! wall).
 
 #[cfg(test)]
 mod tests;
@@ -30,19 +33,19 @@ use crate::facing::DEFAULT_STEP_DOWN;
 use crate::fixed_axis;
 use crate::planar;
 use crate::rest;
+use crate::track::Traced;
+use crate::track::Track;
 use pathcraft_geom::OffsetLimits;
 use pathcraft_geom::Polyline;
 use pathcraft_geom::Region;
 use pathcraft_geom::Side;
 use pathcraft_geom::Vec2;
-use pathcraft_geom::Vec3;
 use pathcraft_job::CutDirection;
 use pathcraft_job::Profile;
 use pathcraft_job::ProfileSide;
 use pathcraft_job::Tabs;
 
-/// Arcs become chords within this distance (mm), the arc tolerance of the safe common subset.
-pub const LINEARIZE_TOL: f64 = 0.002;
+pub use crate::track::LINEARIZE_TOL;
 /// Caps on input-sized work (AGENTS.md rule 3).
 pub const MAX_LEVELS: usize = 10_000;
 pub const MAX_POINTS: usize = 2_000_000;
@@ -76,116 +79,6 @@ fn levels(top: f64, bottom: f64, step: f64, extra: Option<f64>) -> Option<Vec<f6
         out.sort_by(|a, b| b.total_cmp(a));
     }
     Some(out)
-}
-
-/// A loop or open curve as points, closed loops repeating their first point at the end.
-struct Path {
-    points: Vec<Vec2>,
-    closed: bool,
-}
-
-impl Path {
-    /// `avoid`: the side of travel where the material that remains lies; arcs bending towards
-    /// it are linearised outwards, so the chords never cut into it.
-    fn from(
-        p: &Polyline,
-        reverse: bool,
-        avoid: Option<Side>,
-        budget: &mut usize,
-    ) -> Result<Path, String> {
-        let pl = if reverse { p.reversed() } else { p.clone() };
-        let mut points = pl
-            .linearize_avoiding(LINEARIZE_TOL, *budget, avoid)
-            .map_err(|e| e.to_string())?;
-        if pl.is_closed() {
-            // Start in the middle of the longest edge, not on a corner: an entry, a ramp or a
-            // lead arc there has room on both sides.
-            let n = points.len();
-            let longest = (0..n)
-                .max_by(|&i, &j| {
-                    let len = |k: usize| match (points.get(k), points.get((k + 1) % n)) {
-                        (Some(a), Some(b)) => (*b - *a).length(),
-                        _ => 0.0,
-                    };
-                    len(i).total_cmp(&len(j)).then(j.cmp(&i))
-                })
-                .unwrap_or(0);
-            if let (Some(&a), Some(&b)) = (points.get(longest), points.get((longest + 1) % n)) {
-                let mid = (a + b) * 0.5;
-                let mut rotated = Vec::with_capacity(n + 2);
-                rotated.push(mid);
-                for k in 1..=n {
-                    if let Some(&q) = points.get((longest + k) % n) {
-                        rotated.push(q);
-                    }
-                }
-                rotated.push(mid);
-                points = rotated;
-            }
-        }
-        *budget = budget.saturating_sub(points.len());
-        Ok(Path {
-            points,
-            closed: pl.is_closed(),
-        })
-    }
-
-    /// Cumulative length at every point.
-    fn lengths(&self) -> Vec<f64> {
-        let mut acc = 0.0;
-        let mut out = Vec::with_capacity(self.points.len());
-        let mut prev = self.points.first().copied();
-        for p in &self.points {
-            if let Some(q) = prev {
-                acc += (*p - q).length();
-            }
-            out.push(acc);
-            prev = Some(*p);
-        }
-        out
-    }
-
-    /// The points between arc lengths `s0 < s1`, which may run past the end of a closed loop
-    /// (it wraps), with interpolated end points.
-    fn between(&self, cum: &[f64], s0: f64, s1: f64) -> Vec<Vec2> {
-        let total = cum.last().copied().unwrap_or(0.0);
-        let at = |s: f64| -> Vec2 {
-            let s = if self.closed && total > 0.0 {
-                s.rem_euclid(total)
-            } else {
-                s.clamp(0.0, total)
-            };
-            let k = cum.partition_point(|&c| c < s).max(1);
-            let (Some(&c0), Some(&c1), Some(&p0), Some(&p1)) = (
-                cum.get(k - 1),
-                cum.get(k),
-                self.points.get(k - 1),
-                self.points.get(k),
-            ) else {
-                return self.points.last().copied().unwrap_or(Vec2::ZERO);
-            };
-            let t = if c1 > c0 { (s - c0) / (c1 - c0) } else { 0.0 };
-            p0 + (p1 - p0) * t
-        };
-        // A stretch covers less than one full turn, so two passes over the vertices suffice.
-        let mut out = vec![at(s0)];
-        let push = |out: &mut Vec<Vec2>, p: Vec2| {
-            if out.last().is_none_or(|q| (*q - p).length() > EPS) {
-                out.push(p);
-            }
-        };
-        let passes = if self.closed { 2 } else { 1 };
-        for w in 0..passes {
-            for (&c, &p) in cum.iter().zip(&self.points) {
-                let sc = c + w as f64 * total;
-                if sc > s0 + EPS && sc < s1 - EPS {
-                    push(&mut out, p);
-                }
-            }
-        }
-        push(&mut out, at(s1));
-        out
-    }
 }
 
 /// Largest radius (mm, up to 10 times the reach of any sane lead) of an arc on the `side` of
@@ -232,6 +125,10 @@ pub(crate) fn lead_room(
     }
     lo
 }
+
+/// The room for an arc lead and for a line lead at both ends of a chain (`Chain::lead_room`,
+/// `Chain::line_room`).
+type Rooms = ([f64; 2], [f64; 2]);
 
 /// Lead rooms are not measured beyond this (mm).
 const LEAD_ROOM_MAX: f64 = 50.0;
@@ -290,6 +187,19 @@ pub(crate) fn line_room(
         good = t;
     }
     good
+}
+
+/// The tool-centre curve `p` in the direction of travel (reversed when asked), starting in the
+/// middle of its longest linearised edge when closed. `avoid`: the side of travel where the
+/// material that remains lies; arcs bending towards it are linearised outwards.
+fn traced(
+    p: &Polyline,
+    reverse: bool,
+    avoid: Option<Side>,
+    budget: &mut usize,
+) -> Result<Traced, String> {
+    let pl = if reverse { p.reversed() } else { p.clone() };
+    Traced::new(&pl, avoid, true, budget)
 }
 
 impl Strategy for Profile {
@@ -366,7 +276,7 @@ impl Strategy for Profile {
         let mut diagnostics = Vec::new();
         let mut budget = MAX_POINTS;
         let too_many = |m: String| StrategyError::new(code::TOO_LARGE, format!("{op}/geometry"), m);
-        let mut paths: Vec<Path> = Vec::new();
+        let mut paths: Vec<Traced> = Vec::new();
         // The tool-centre areas the paths bound (for measuring room for leads).
         let mut sets: Vec<Region> = Vec::new();
         let climb = self.direction == CutDirection::Climb;
@@ -437,8 +347,7 @@ impl Strategy for Profile {
                     sets.extend(grown.iter().cloned());
                     for g in &grown {
                         for b in std::iter::once(g.outer()).chain(g.holes()) {
-                            paths
-                                .push(Path::from(b, reverse, keep, &mut budget).map_err(too_many)?);
+                            paths.push(traced(b, reverse, keep, &mut budget).map_err(too_many)?);
                         }
                     }
                 }
@@ -454,7 +363,7 @@ impl Strategy for Profile {
                         !climb
                     };
                     // On the curve itself both sides are cut; chords are as good as tangents.
-                    paths.push(Path::from(c, reverse, None, &mut budget).map_err(too_many)?);
+                    paths.push(traced(c, reverse, None, &mut budget).map_err(too_many)?);
                 }
             }
         }
@@ -472,69 +381,43 @@ impl Strategy for Profile {
             _ => Some(if climb { Side::Left } else { Side::Right }),
         };
         let edges: Vec<(Vec2, Vec2)> = if ctx.wants_leads && waste.is_some() {
-            paths
-                .iter()
-                .flat_map(|p| {
-                    p.points
-                        .windows(2)
-                        .filter_map(|w| Some((*w.first()?, *w.get(1)?)))
-                })
-                .collect()
+            paths.iter().flat_map(Traced::edges).collect()
         } else {
             vec![]
         };
         let outside = self.side == ProfileSide::Outside;
-        let rooms = |pts: &[Vec3]| -> [f64; 2] {
-            let Some(side) = waste else { return [0.0, 0.0] };
-            if edges.is_empty() {
-                return [0.0, 0.0];
-            }
-            let at = |p: Vec3, q: Vec3| {
-                lead_room(p.xy(), q.xy() - p.xy(), side, &edges, &|c| {
-                    let inside = sets.iter().any(|r| r.contains(c));
-                    if outside { !inside } else { inside }
-                })
-            };
-            match (pts.first(), pts.get(1), pts.len()) {
-                (Some(&a), Some(&b), n) if n >= 2 => {
-                    let (Some(&y), Some(&z)) = (pts.get(n - 2), pts.get(n - 1)) else {
-                        return [0.0, 0.0];
-                    };
-                    // The lead-out leaves along the last move: measured looking back.
-                    [at(a, b), at(z, z + (z - y))]
-                }
-                _ => [0.0, 0.0],
-            }
+        let allowed = |c: Vec2| {
+            let inside = sets.iter().any(|r| r.contains(c));
+            if outside { !inside } else { inside }
         };
-        let line_rooms = |pts: &[Vec3]| -> [f64; 2] {
-            if waste.is_none() || edges.is_empty() {
-                return [0.0, 0.0];
-            }
-            let at = |p: Vec3, away: Vec2| {
-                line_room(p.xy(), away, &edges, &|c| {
-                    let inside = sets.iter().any(|r| r.contains(c));
-                    if outside { !inside } else { inside }
-                })
+        // Room for an arc and for a line lead at both ends of a track, measured along the
+        // direction of travel there (an arc's tangent).
+        let rooms = |t: &Track| -> Rooms {
+            let (Some(side), Some(a), Some(z)) = (waste, t.first(), t.last()) else {
+                return ([0.0, 0.0], [0.0, 0.0]);
             };
-            let n = pts.len();
-            match (
-                pts.first(),
-                pts.get(1),
-                n.checked_sub(2).and_then(|i| pts.get(i)),
-                pts.last(),
-            ) {
-                (Some(&a), Some(&b), Some(&y), Some(&z)) if n >= 2 => {
-                    [at(a, a.xy() - b.xy()), at(z, z.xy() - y.xy())]
-                }
-                _ => [0.0, 0.0],
+            if edges.is_empty() || t.pts.len() < 2 {
+                return ([0.0, 0.0], [0.0, 0.0]);
             }
+            let (din, dout) = (t.start_direction(), t.end_direction());
+            (
+                // The lead-out leaves along the last move: measured looking back.
+                [
+                    lead_room(a, din, side, &edges, &allowed),
+                    lead_room(z, dout, side, &edges, &allowed),
+                ],
+                [
+                    line_room(a, -din, &edges, &allowed),
+                    line_room(z, dout, &edges, &allowed),
+                ],
+            )
         };
 
         let mut chains = Vec::new();
         for (gi, path) in paths.iter().enumerate() {
-            let cum = path.lengths();
-            let total = cum.last().copied().unwrap_or(0.0);
-            // Tab spans along the loop: centred at (k + ½)·L/n, `width` long.
+            let total = path.length();
+            // Tab spans along the linearised loop (the reference's, D47): centred at
+            // (k + ½)·L/n, `width` long.
             let spans: Vec<(f64, f64)> = match (&self.tabs, path.closed) {
                 (Some(t), true) => {
                     let n = t.count.max(1) as f64;
@@ -557,56 +440,48 @@ impl Strategy for Profile {
                 }
                 _ => vec![],
             };
+            let whole = path.whole();
+            let whole_rooms = rooms(&whole);
+            // The stretches between the tabs, each from one tab's end to the next one's start.
+            let stretches: Vec<(Track, Rooms)> = (0..spans.len())
+                .filter_map(|k| {
+                    let (_, s0) = *spans.get(k)?;
+                    let (next, _) = *spans.get((k + 1) % spans.len())?;
+                    let s1 = if k + 1 == spans.len() {
+                        next + total
+                    } else {
+                        next
+                    };
+                    let t = path.stretch(path.locate(s0), path.locate(s1));
+                    let r = rooms(&t);
+                    Some((t, r))
+                })
+                .collect();
             let mut prev = ctx.stock.max.z.max(top);
             for &z in &levels {
-                let lift = |p: Vec2| Vec3::new(p.x, p.y, z);
                 let below_tabs = tab_top.is_some_and(|t| z < t - EPS) && !spans.is_empty();
-                if !below_tabs {
-                    let points: Vec<Vec3> = path.points.iter().map(|&p| lift(p)).collect();
-                    let lead_room = rooms(&points);
-                    let line_room = line_rooms(&points);
+                // Below the tab top, each stretch is entered beside a tab, whose top is the
+                // highest material under the tool there.
+                let one = [(whole.clone(), whole_rooms)];
+                let (tracks, material_top) = if below_tabs {
+                    (&stretches[..], prev.max(tab_top.unwrap_or(prev)))
+                } else {
+                    (&one[..], prev)
+                };
+                for (track, (lead_room, line_room)) in tracks {
+                    let (points, bends) = track.lift(z);
                     chains.push(Chain {
                         points,
-                        material_top: prev,
+                        bends,
+                        material_top,
                         enters_material: true,
                         dwell: None,
                         group: gi,
                         entry_room: 0.0,
                         waste,
-                        lead_room,
-                        line_room,
+                        lead_room: *lead_room,
+                        line_room: *line_room,
                     });
-                } else {
-                    // Cut between the tabs; each stretch is entered beside a tab, whose top is
-                    // the highest material under the tool there.
-                    let entry_top = prev.max(tab_top.unwrap_or(prev));
-                    for k in 0..spans.len() {
-                        let (Some(&(_, s0)), Some(&(next, _))) =
-                            (spans.get(k), spans.get((k + 1) % spans.len()))
-                        else {
-                            continue;
-                        };
-                        let s1 = if k + 1 == spans.len() {
-                            next + total
-                        } else {
-                            next
-                        };
-                        let points: Vec<Vec3> =
-                            path.between(&cum, s0, s1).into_iter().map(lift).collect();
-                        let lead_room = rooms(&points);
-                        let line_room = line_rooms(&points);
-                        chains.push(Chain {
-                            points,
-                            material_top: entry_top,
-                            enters_material: true,
-                            dwell: None,
-                            group: gi,
-                            entry_room: 0.0,
-                            waste,
-                            lead_room,
-                            line_room,
-                        });
-                    }
                 }
                 prev = z;
             }

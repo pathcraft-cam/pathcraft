@@ -243,14 +243,14 @@ fn references_ids_and_values_are_checked() {
         errors(|v| v["setups"][0]["stock"]["shape"]["box"]["max"][1] = json!(0)),
         one("invalid_value", "/setups/0/stock/shape/box/max")
     );
-    // STEP parts are read (M3.5, native builds); 3MF is not yet (M3.4).
+    // STEP (M3.5, native builds) and 3MF (M3.4) parts are read.
     assert_eq!(
         errors(|v| v["parts"][0]["source"]["format"] = json!("step")),
         vec![]
     );
     assert_eq!(
         errors(|v| v["parts"][0]["source"]["format"] = json!("3mf")),
-        one("unsupported", "/parts/0/source/format")
+        vec![]
     );
     assert_eq!(
         errors(|v| v["parts"][0]["source"]["sha256"] = json!("ABC")),

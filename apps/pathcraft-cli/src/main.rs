@@ -35,7 +35,7 @@ commands (each is one registry command):
   list                                  command.list
   describe <id>                         command.describe
   validate <job.json>                   job.validate
-  import <part.stl|.dxf|.svg> [--inch]  part.import
+  import <part> [--inch]                part.import: an STL, 3MF, DXF or SVG file
   generate <job.json> [--setup <id>]    toolpath.generate
   run <job.json> [--setup <id>] [-o <out.nc>]
                                         job.run: generate, post, verify; writes only a passing

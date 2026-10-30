@@ -19,6 +19,7 @@ pub mod dxf;
 #[cfg(feature = "step")]
 pub mod step;
 pub mod svg;
+pub mod threemf;
 
 pub use drawing::CHAIN_TOL;
 pub use drawing::Curve;

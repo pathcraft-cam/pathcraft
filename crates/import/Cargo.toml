@@ -18,6 +18,8 @@ native_features = ["step"]
 step = ["dep:truck-stepio", "dep:truck-meshalgo"]
 
 [dependencies]
+# Deflate for the ZIP container of 3MF; pure Rust, no C (ATTRIBUTION.md).
+miniz_oxide = { version = "0.8.9", default-features = false, features = ["with-alloc"] }
 roxmltree = { version = "0.21.1", default-features = false, features = ["std", "positions"] }
 pathcraft-geom = { path = "../geom" }
 pathcraft-mesh = { path = "../mesh" }

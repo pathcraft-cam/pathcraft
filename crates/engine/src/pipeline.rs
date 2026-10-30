@@ -443,7 +443,7 @@ fn verification_part(
             }
             Some(PartGeom::Drawing { .. }) => Err(CommandError::new(
                 code::UNSUPPORTED,
-                format!("part `{id}` is a 2D drawing; `verify_part` names a 3D part (STL or STEP)"),
+                format!("part `{id}` is a 2D drawing; `verify_part` names a 3D part (STL, STEP or 3MF)"),
             )
             .at(at("/verify_part"))),
             None => Err(CommandError::new(
@@ -479,7 +479,7 @@ fn verification_part(
                 CommandError::new(
                     code::UNSUPPORTED,
                     format!(
-                        "cannot derive the part to verify against: {e}; set the setup's `verify_part` to an STL or STEP of the finished shape"
+                        "cannot derive the part to verify against: {e}; set the setup's `verify_part` to an STL, STEP or 3MF model of the finished shape"
                     ),
                 )
                 .at(at("/verify_part"))

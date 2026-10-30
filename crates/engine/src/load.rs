@@ -218,11 +218,11 @@ pub(crate) fn load_part(
             diags.extend(d);
             Ok((PartGeom::Solid(transform(&mesh, &part.transform)?), diags))
         }
-        PartFormat::ThreeMf => Err(CommandError::new(
-            code::UNSUPPORTED,
-            format!("{path}: 3MF is not imported yet (roadmap M3)"),
-        )
-        .at(loaded.locate(&format!("{at}/format")))),
+        PartFormat::ThreeMf => {
+            let (mesh, d) = import_3mf(&path, &bytes, part.units_in_file)?;
+            diags.extend(d);
+            Ok((PartGeom::Solid(transform(&mesh, &part.transform)?), diags))
+        }
     }
 }
 
@@ -518,6 +518,63 @@ pub(crate) fn import_step(
             "{path}: this build of PathCraft does not read STEP (the browser build reads STL and 3MF); export the part as STL or 3MF"
         ),
     ))
+}
+
+/// Reads a 3MF package; the report becomes the bounding-box diagnostic, then a diagnostic for
+/// each thing the import ignored (info) or left out or doubts (warning).
+pub(crate) fn import_3mf(
+    path: &str,
+    bytes: &[u8],
+    units: pathcraft_job::Units,
+) -> Result<(Mesh, Vec<Diagnostic>), CommandError> {
+    use pathcraft_import::threemf;
+    let at = |line: Option<usize>| Location::File {
+        path: path.to_owned(),
+        pointer: None,
+        line,
+        column: None,
+    };
+    let units = match units {
+        pathcraft_job::Units::Mm => stl::Units::Millimetres,
+        pathcraft_job::Units::Inch => stl::Units::Inches,
+    };
+    let (mesh, report) = threemf::read(bytes, units, threemf::Limits::default()).map_err(|e| {
+        // These messages give lines of the model part inside the package, not of the file.
+        let in_model = matches!(
+            e,
+            threemf::ThreeMfError::Model { .. }
+                | threemf::ThreeMfError::Unsupported { .. }
+                | threemf::ThreeMfError::Cycle { .. }
+                | threemf::ThreeMfError::ComponentsTooDeep { .. }
+                | threemf::ThreeMfError::NotClosed { .. }
+                | threemf::ThreeMfError::Orientation { .. }
+        );
+        let part = if in_model { " (model part)" } else { "" };
+        CommandError::new(code::IMPORT_FAILED, format!("{path}{part}: {e}")).at(at(None))
+    })?;
+    let mut diags = vec![Diagnostic::new(
+        Severity::Info,
+        code::BOUNDING_BOX,
+        format!("{path}: {report}"),
+        Some(at(None)),
+    )];
+    for n in &report.notes {
+        let (severity, code) = match n.level {
+            threemf::Level::Info => (Severity::Info, code::IMPORT_INFO),
+            threemf::Level::Warning => (Severity::Warning, code::IMPORT_WARNING),
+        };
+        let line = n
+            .line
+            .map(|l| format!(" ({}, line {l})", report.model_part))
+            .unwrap_or_default();
+        diags.push(Diagnostic::new(
+            severity,
+            code,
+            format!("{path}{line}: {}", n.message),
+            Some(at(None)),
+        ));
+    }
+    Ok((mesh, diags))
 }
 
 /// Applies a row-major 3×4 affine transform to every vertex. A mirror (negative determinant)

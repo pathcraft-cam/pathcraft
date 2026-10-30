@@ -89,7 +89,7 @@ impl Box3 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PartKind {
-    /// A 3D part (STL or STEP): `vertices_f32` and `triangles_u32`.
+    /// A 3D part (STL, STEP or 3MF): `vertices_f32` and `triangles_u32`.
     Solid,
     /// A 2D drawing: `lines_f32`.
     Drawing,

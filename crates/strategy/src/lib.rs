@@ -21,6 +21,7 @@ pub mod planar;
 pub mod pocket;
 pub mod profile;
 pub mod rest;
+mod track;
 
 pub use context::Context;
 use pathcraft_geom::UnitVec3;
@@ -61,10 +62,28 @@ pub struct Toolpath {
     pub reorder: bool,
 }
 
+/// The shape of one move of a chain: straight, or an arc in the plane normal to the toolpath's
+/// axis (a helix when its ends differ along the axis). An arc's sweep is below a full turn.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Bend {
+    Straight,
+    Arc {
+        /// A point on the arc's axis (parallel to the toolpath's axis through the centre);
+        /// only its projection onto the arc's plane matters.
+        center: Vec3,
+        /// Counter-clockwise seen from the tip of the toolpath's axis (looking down it).
+        ccw: bool,
+    },
+}
+
 /// One continuous cut: the tool enters at `points[0]` and feeds through every point.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Chain {
     pub points: Vec<Vec3>,
+    /// The shape of each move: `bends[k]` runs from `points[k]` to `points[k + 1]`, so there
+    /// are `points.len() - 1` of them; empty when every move is straight. An arc's ends lie on
+    /// its circle (within 1e-6 mm, architecture §4).
+    pub bends: Vec<Bend>,
     /// The highest remaining material under the tool at the entry, along the axis; rapids
     /// must stop 1 mm above it (architecture §3, rapid policy).
     pub material_top: f64,
@@ -87,6 +106,52 @@ pub struct Chain {
     /// The longest straight lead (mm) along the first move, before it, and along the last move,
     /// after it, that keeps the tool off the part.
     pub line_room: [f64; 2],
+}
+
+impl Bend {
+    /// The direction of travel of the move from `from` to `to` in the plane normal to `axis`,
+    /// at its start (`at_end` false) or at its end; not normalised (an arc's has the length of
+    /// its radius), zero for a move along the axis.
+    pub fn direction(self, from: Vec3, to: Vec3, axis: UnitVec3, at_end: bool) -> Vec3 {
+        let a = axis.get();
+        let flat = |v: Vec3| v - a * v.dot(a);
+        match self {
+            Bend::Straight => flat(to - from),
+            Bend::Arc { center, ccw } => {
+                let r = flat(if at_end { to } else { from } - center);
+                let t = a.cross(r);
+                if ccw { t } else { t * -1.0 }
+            }
+        }
+    }
+}
+
+impl Chain {
+    /// The shape of the move from `points[k]` to `points[k + 1]`.
+    pub fn bend(&self, k: usize) -> Bend {
+        self.bends.get(k).copied().unwrap_or(Bend::Straight)
+    }
+
+    /// Whether `bends` fits `points`: empty, or one per move.
+    pub fn bends_fit(&self) -> bool {
+        self.bends.is_empty() || self.bends.len() + 1 == self.points.len()
+    }
+
+    /// The direction of travel (across `axis`) at the start of the first move, `None` without
+    /// a move.
+    pub fn start_direction(&self, axis: UnitVec3) -> Option<Vec3> {
+        let (&a, &b) = (self.points.first()?, self.points.get(1)?);
+        Some(self.bend(0).direction(a, b, axis, false))
+    }
+
+    /// The direction of travel (across `axis`) at the end of the last move, `None` without a
+    /// move.
+    pub fn end_direction(&self, axis: UnitVec3) -> Option<Vec3> {
+        let n = self.points.len();
+        let k = n.checked_sub(2)?;
+        let (&a, &b) = (self.points.get(k)?, self.points.get(k + 1)?);
+        Some(self.bend(k).direction(a, b, axis, true))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,4 +242,38 @@ pub fn fixed_axis(policy: &ToolAxis, op_pointer: &str) -> Result<UnitVec3, Strat
             "simultaneous tool axes are not implemented yet",
         )),
     }
+}
+
+/// The chain's path as points, its arcs as chords within 1e-5 mm (for tests that measure the
+/// path as straight edges).
+#[cfg(test)]
+pub(crate) fn dense(chain: &Chain) -> Vec<Vec3> {
+    use pathcraft_geom::m;
+    let mut out: Vec<Vec3> = chain.points.first().copied().into_iter().collect();
+    for (k, w) in chain.points.windows(2).enumerate() {
+        let (a, b) = (w[0], w[1]);
+        match chain.bend(k) {
+            Bend::Straight => out.push(b),
+            Bend::Arc { center, ccw } => {
+                let (r0, r1) = (a.xy() - center.xy(), b.xy() - center.xy());
+                let (a0, a1) = (m::atan2(r0.y, r0.x), m::atan2(r1.y, r1.x));
+                let turn = if ccw { a1 - a0 } else { a0 - a1 }.rem_euclid(2.0 * m::PI);
+                let r = r0.length();
+                let step = 2.0 * m::acos(1.0 - (1e-5 / r).min(1.0));
+                let n = (turn / step).ceil().max(1.0) as usize;
+                let sign = if ccw { 1.0 } else { -1.0 };
+                for i in 1..n {
+                    let t = i as f64 / n as f64;
+                    let ang = a0 + sign * turn * t;
+                    out.push(Vec3::new(
+                        center.x + r * m::cos(ang),
+                        center.y + r * m::sin(ang),
+                        a.z + (b.z - a.z) * t,
+                    ));
+                }
+                out.push(b);
+            }
+        }
+    }
+    out
 }

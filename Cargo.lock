@@ -2051,6 +2051,7 @@ dependencies = [
 name = "pathcraft-import"
 version = "0.0.0"
 dependencies = [
+ "miniz_oxide",
  "pathcraft-geom",
  "pathcraft-mesh",
  "roxmltree",
