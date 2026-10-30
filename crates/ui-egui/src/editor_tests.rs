@@ -235,6 +235,65 @@ fn bad_field_input_is_shown_and_nothing_is_sent() {
     h.get_by_label("8 field(s) cannot be read; nothing was sent (see the marked fields)");
 }
 
+/// The tool library edits every cutter kind: a ball end mill added, made a bull-nose with a
+/// corner radius, a corner radius of half the diameter refused at its field, and back to flat.
+#[test]
+fn the_tool_library_edits_ball_and_bull_nose_cutters() {
+    let mut h = ui(shell_with(files()));
+    click(&mut h, "New job");
+    click(&mut h, "Edit tools");
+    for (label, text) in [
+        ("Tool id", "ball6"),
+        ("Tool name", "6 mm ball"),
+        ("Flute length (mm)", "20"),
+        ("Shank diameter (mm)", "6"),
+        ("Stickout (mm)", "30"),
+        ("Gauge length (mm)", "70"),
+        ("Flutes", "2"),
+    ] {
+        type_into(&mut h, label, text);
+    }
+    choose(&mut h, "Cutter", "ball");
+    // The bull-nose's corner radius is not a field of a ball.
+    assert!(h.query_by_label("Corner radius (mm)").is_none());
+    type_into(&mut h, "Cutter diameter (mm)", "6");
+    click(&mut h, "Add the tool");
+    assert!(h.state().message().is_none(), "{:?}", h.state().message());
+    let cutter =
+        |h: &Harness<'_, Shell>| h.state().job().unwrap()["tools"][0]["tool"]["cutter"].clone();
+    assert_eq!(cutter(&h), json!({ "kind": "ball", "d": 6.0 }));
+
+    // The added tool is selected; it becomes a bull-nose, keeping its diameter.
+    choose(&mut h, "Cutter", "bull");
+    assert_eq!(
+        h.get_by_label("Cutter diameter (mm)").value().as_deref(),
+        Some("6")
+    );
+    type_into(&mut h, "Corner radius (mm)", "1");
+    click(&mut h, "Apply tool");
+    assert!(h.state().message().is_none(), "{:?}", h.state().message());
+    assert_eq!(cutter(&h), json!({ "kind": "bull", "d": 6.0, "r": 1.0 }));
+    assert_eq!(*ids(h.state()).last().unwrap(), "job.edit");
+
+    // Half the diameter is a ball: the engine refuses it at the field, the job is unchanged.
+    type_into(&mut h, "Corner radius (mm)", "3");
+    click(&mut h, "Apply tool");
+    let m = h.state().message().unwrap();
+    assert!(m.error, "{m:?}");
+    assert!(
+        m.lines
+            .iter()
+            .any(|l| l.contains("ball end mill") && l.contains("/tools/0/tool/cutter/r")),
+        "{m:?}"
+    );
+    assert_eq!(cutter(&h), json!({ "kind": "bull", "d": 6.0, "r": 1.0 }));
+
+    // Back to flat: the corner radius goes with the kind.
+    choose(&mut h, "Cutter", "flat");
+    click(&mut h, "Apply tool");
+    assert_eq!(cutter(&h), json!({ "kind": "flat", "d": 6.0 }));
+}
+
 /// What the engine rejects is shown with every problem and where it is; the job is unchanged.
 #[test]
 fn a_rejected_edit_is_shown_with_its_location() {

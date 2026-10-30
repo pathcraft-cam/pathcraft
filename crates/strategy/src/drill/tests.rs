@@ -257,3 +257,8 @@ fn errors_name_the_field() {
     let e = plan(&drill(DrillKind::Peck { depth: 1e-6 }), &ctx()).unwrap_err();
     assert_eq!(e.code, code::TOO_LARGE);
 }
+
+#[test]
+fn ball_and_bull_nose_end_mills_are_refused() {
+    crate::assert_refuses_round_cutters(&ctx(), &drill(DrillKind::Simple), "drill");
+}

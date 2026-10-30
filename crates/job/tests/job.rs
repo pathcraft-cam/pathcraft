@@ -117,6 +117,61 @@ fn writing_is_deterministic_and_round_trips() {
     assert_eq!(again, job);
 }
 
+/// Ball and bull-nose end mills read, write and validate in a job (roadmap M3.2).
+#[test]
+fn ball_and_bull_nose_cutters_round_trip_and_are_validated() {
+    for (cutter, read) in [
+        (
+            json!({ "kind": "ball", "d": 6 }),
+            pathcraft_tool::Cutter::Ball { d: 6.0 },
+        ),
+        (
+            json!({ "kind": "bull", "d": 6, "r": 1.5 }),
+            pathcraft_tool::Cutter::Bull { d: 6.0, r: 1.5 },
+        ),
+    ] {
+        let mut v = base();
+        v["tools"][0]["tool"]["cutter"] = cutter;
+        let job = parse(&v).unwrap();
+        assert_eq!(job.tools[0].tool.cutter, read);
+        let text = job.to_json();
+        let again = Job::from_json(&text, &library()).unwrap();
+        assert_eq!(again, job);
+        assert_eq!(again.to_json(), text);
+    }
+    let bull = |r: Value| {
+        move |v: &mut Value| {
+            v["tools"][0]["tool"]["cutter"] = json!({ "kind": "bull", "d": 6, "r": r.clone() });
+        }
+    };
+    for r in [json!(0), json!(-1), json!(3), json!(4)] {
+        assert_eq!(
+            errors(bull(r)),
+            one("invalid_value", "/tools/0/tool/cutter/r")
+        );
+    }
+    assert_eq!(
+        errors(|v| {
+            bull(json!(2))(v);
+            v["tools"][0]["tool"]["measured_d"] = json!(4);
+        }),
+        one("invalid_value", "/tools/0/tool/measured_d")
+    );
+    assert_eq!(
+        errors(|v| v["tools"][0]["tool"]["cutter"] = json!({ "kind": "ball", "d": 0 })),
+        one("invalid_value", "/tools/0/tool/cutter/d")
+    );
+    // A missing corner radius, or one on a ball, does not read.
+    for cutter in [
+        json!({ "kind": "bull", "d": 6 }),
+        json!({ "kind": "ball", "d": 6, "r": 1 }),
+    ] {
+        let mut v = base();
+        v["tools"][0]["tool"]["cutter"] = cutter;
+        assert!(parse(&v).is_err());
+    }
+}
+
 #[test]
 fn an_inline_machine_works_and_is_validated() {
     let machine: Value = serde_json::from_str(MACHINE).unwrap();

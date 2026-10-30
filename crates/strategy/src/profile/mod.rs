@@ -31,6 +31,7 @@ use crate::Toolpath;
 use crate::code;
 use crate::facing::DEFAULT_STEP_DOWN;
 use crate::fixed_axis;
+use crate::flat_end_mill;
 use crate::planar;
 use crate::rest;
 use crate::track::Traced;
@@ -206,6 +207,7 @@ impl Strategy for Profile {
     fn plan(&self, ctx: &Context) -> Result<Plan, StrategyError> {
         let op = ctx.op_pointer.as_str();
         let axis = fixed_axis(&ctx.tool_axis, op)?;
+        let d = flat_end_mill(ctx, "profile")?;
         let err = |code, field: &str, msg: String| {
             Err(StrategyError::new(code, format!("{op}{field}"), msg))
         };
@@ -226,7 +228,6 @@ impl Strategy for Profile {
                 format!("{bottom} (with allowance_z) is not below the top {top}"),
             );
         }
-        let d = ctx.tool.effective_diameter();
         let step = h.step_down.unwrap_or(DEFAULT_STEP_DOWN * d);
         if step > ctx.tool.flute_length + EPS {
             return err(
