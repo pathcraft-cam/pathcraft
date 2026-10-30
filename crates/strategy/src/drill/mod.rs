@@ -231,6 +231,7 @@ impl Strategy for Drill {
             for (k, &z) in depths.iter().enumerate() {
                 chains.push(Chain {
                     points: vec![Vec3::new(p.x, p.y, z)],
+                    bends: vec![],
                     material_top: above,
                     enters_material: true,
                     dwell: if k + 1 == depths.len() { dwell } else { None },

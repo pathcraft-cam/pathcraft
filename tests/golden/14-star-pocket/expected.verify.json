@@ -4,10 +4,10 @@
   "files": [
     {
       "counts": {},
-      "moves": 1620,
+      "moves": 358,
       "name": "T1",
       "pass": true,
-      "removed_volume_mm3": 1739.7499999999986
+      "removed_volume_mm3": 1739.7499999999961
     }
   ],
   "findings": [],
