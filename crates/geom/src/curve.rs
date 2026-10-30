@@ -252,6 +252,24 @@ impl Segment {
         odd
     }
 
+    /// The points [`Polyline::linearize_avoiding`] puts in for this segment: from (excluding) `a`
+    /// to (including) `b`, at most `limit` of them, computed exactly as there, so a caller that
+    /// linearises segment by segment gets the polyline's points and knows which segment each
+    /// straight edge stands for.
+    pub fn linearize_avoiding(
+        &self,
+        tol: f64,
+        limit: usize,
+        avoid: Option<Side>,
+    ) -> Result<Vec<Vec2>, GeomError> {
+        if !(tol.is_finite() && tol > 0.0) {
+            return Err(GeomError::BadTolerance);
+        }
+        let mut out = Vec::new();
+        self.push_points(tol, &mut out, limit, avoid)?;
+        Ok(out)
+    }
+
     /// Points from (excluding) `a` to (including) `b`, with every chord within `tol` of the arc.
     /// When `avoid` names the side of travel the centre lies on, the arc is replaced by a
     /// circumscribed polygon instead (edges tangent to the arc, vertices outside it), so no
@@ -837,6 +855,40 @@ mod tests {
             .linearize_avoiding(tol, 10_000, Some(Side::Right))
             .unwrap();
         assert!(cw.iter().all(|p| p.length() >= 10.0 - 1e-12));
+    }
+
+    /// Segment by segment, the points are the polyline's, bit for bit.
+    #[test]
+    fn segment_linearisation_gives_the_polylines_points() {
+        let tol = 0.002;
+        let c = Polyline::new(
+            vec![
+                Vertex::line(v(0.0, 0.0)),
+                Vertex::arc(v(10.0, 0.0), 0.4),
+                Vertex::arc(v(10.0, 7.0), -0.3),
+                Vertex::line(v(0.0, 7.0)),
+            ],
+            true,
+        )
+        .unwrap();
+        for avoid in [None, Some(Side::Left), Some(Side::Right)] {
+            let whole = c.linearize_avoiding(tol, 10_000, avoid).unwrap();
+            let mut parts = vec![c.vertices()[0].p];
+            for s in c.segments() {
+                parts.extend(s.linearize_avoiding(tol, 10_000, avoid).unwrap());
+            }
+            parts.pop(); // a closed polyline does not repeat its first point
+            assert_eq!(parts, whole, "{avoid:?}");
+        }
+        let s = c.segments().nth(1).unwrap();
+        assert_eq!(
+            s.linearize_avoiding(0.0, 10, None),
+            Err(GeomError::BadTolerance)
+        );
+        assert_eq!(
+            s.linearize_avoiding(1e-9, 10, None),
+            Err(GeomError::TooManyPoints { limit: 10 })
+        );
     }
 
     #[test]
