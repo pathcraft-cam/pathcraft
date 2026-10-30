@@ -198,7 +198,7 @@ Exit criteria:
 
 ## M3 — 3D finishing and roughing (≈ 152 h)
 
-Blocked by: — (package: M3.3 by D49)
+Blocked by: —
 
 Scope: STEP import (pinned `truck-stepio` with the validation wrapper, architecture §3) and 3MF import, ball and bull-nose cutters, drop-cutter
 raster/parallel finishing, waterline, Z-level roughing with allowance, hemisphere and freeform corpus
@@ -214,7 +214,7 @@ before the finishing strategies.
 |---|---|---|---|
 | M3.1 | Shared change (strategy output): arcs through `Chain` (an arc or bulge per segment), profile tabs and ramps along arcs, profiles and pockets emit the drawing's arcs instead of chords; goldens re-blessed with the shorter programs (owner decision: early in M3, before the M3 strategies build on `Chain`) | 6 | |
 | M3.2 | tool: ball and bull-nose cutters (`Cutter::Ball`, `Cutter::Bull` with corner radius), their profile functions, the job and tool schema (additive, D27), the UI's tool editor fields; every consumer that matches on `Cutter` handles them or returns `unsupported` | 6 | |
-| M3.3 | oracle, **owner** (or an oracle-only agent session the owner assigns, D33; **(proposed, open: D49, #55)**): golden-section sweep and exact part check for ball and bull-nose cutters, the measured-scallop metric, the hemisphere analytic band (oracle.md §3), injected-fault and mutation tests for the new shapes (after M3.2) | 20 | |
+| M3.3 | oracle, by the oracle-only agent session the owner assigned (D49, under D33; it writes no M3 generator package): golden-section sweep and exact part check for ball and bull-nose cutters, the measured-scallop metric, the hemisphere analytic band (oracle.md §3), injected-fault and mutation tests for the new shapes (after M3.2) | 20 | |
 | M3.4 | import: 3MF (zip container, the core model's mesh objects and build transforms, units; the browser build reads it too); a zip reader on the existing `miniz_oxide` or an audited permissive crate | 10 | |
 | M3.5 | import: STEP through `truck-stepio` pinned to a git revision, behind the native-only `step` feature, with the validation wrapper of architecture §3 (every declared face meshed, closed mesh, bounding boxes agree, a truck panic caught at the boundary) and the regression test for a file that makes truck drop a face; licences audited (truck is Apache-2.0 only, marked in `ATTRIBUTION.md`) | 18 | |
 | M3.6 | mesh: a spatial index (BVH) for part meshes; drop-cutter core for flat, ball and bull-nose cutters (vertex, edge and facet contact), cutter-location height at any XY; the exit-criterion test against the oracle's opening on 5 meshes (after M3.2) | 16 | |
