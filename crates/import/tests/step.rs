@@ -1,0 +1,360 @@
+//! STEP import: a box generated in code, its units, the validation wrapper (faces and edges that
+//! truck drops, a truck panic) and hostile input. The real CAD files are the corpus (M3.12).
+#![cfg(feature = "step")]
+
+use pathcraft_geom::Vec3;
+use pathcraft_import::step::Limits;
+use pathcraft_import::step::StepError;
+use pathcraft_import::step::read;
+use pathcraft_mesh::stl::Units;
+
+const MM: Units = Units::Millimetres;
+
+/// How the generated box deviates from a valid file.
+#[derive(Clone, Copy, Default)]
+struct Opts {
+    inch: bool,
+    /// Face 0's surface is an OFFSET_SURFACE, which truck does not read: it drops the face.
+    offset_surface: bool,
+    /// Edge 0's curve is an OFFSET_CURVE_3D, which truck does not read: it drops the edge.
+    offset_curve: bool,
+    /// A rational B-spline curve without weights, which truck indexes without checking: it
+    /// panics while reading the file.
+    truck_panic: bool,
+    /// Face 0 refers to itself (a cycle).
+    cycle: bool,
+    /// The solid's shell is used reversed (ORIENTED_CLOSED_SHELL .F.): inside out.
+    inside_out: bool,
+}
+
+/// The first instance `#n=KEYWORD(…);` of a keyword: its id and its whole statement.
+fn first(text: &str, keyword: &str) -> (usize, String) {
+    let line = text
+        .lines()
+        .find(|l| {
+            l.split_once('=')
+                .is_some_and(|(_, r)| r.starts_with(&format!("{keyword}(")))
+        })
+        .unwrap_or_else(|| panic!("no {keyword}"));
+    let id = line[1..line.find('=').unwrap()].parse().unwrap();
+    (id, line.to_owned())
+}
+
+/// Adds instances before the end of the DATA section.
+fn append(text: &str, lines: &str) -> String {
+    text.replace(
+        "\nENDSEC;\nEND-ISO",
+        &format!("\n{lines}\nENDSEC;\nEND-ISO"),
+    )
+}
+
+/// The box (0,0,0)–(10,20,30) of [`pathcraft_import::step::box_file`], with the faults of `o`.
+fn box_step(o: Opts) -> String {
+    let mut t = pathcraft_import::step::box_file([10.0, 20.0, 30.0], o.inch);
+    if o.offset_surface {
+        let (plane, _) = first(&t, "PLANE");
+        let (_, face) = first(&t, "ADVANCED_FACE");
+        let changed = face.replace(&format!(",#{plane},"), ",#90001,");
+        t = append(
+            &t.replace(&face, &changed),
+            &format!("#90001=OFFSET_SURFACE('',#{plane},0.,.F.);"),
+        );
+    }
+    if o.offset_curve {
+        let (line, _) = first(&t, "LINE");
+        let (dir, _) = first(&t, "DIRECTION");
+        let (_, edge) = first(&t, "EDGE_CURVE");
+        let changed = edge.replace(&format!(",#{line},"), ",#90002,");
+        t = append(
+            &t.replace(&edge, &changed),
+            &format!("#90002=OFFSET_CURVE_3D('',#{line},0.,.F.,#{dir});"),
+        );
+    }
+    if o.truck_panic {
+        t = append(
+            &t,
+            "#90003=(BOUNDED_CURVE() B_SPLINE_CURVE(1,(#1,#3),.UNSPECIFIED.,.F.,.F.) B_SPLINE_CURVE_WITH_KNOTS((2,2),(0.,1.),.UNSPECIFIED.) CURVE() GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_CURVE() REPRESENTATION_ITEM(''));",
+        );
+    }
+    if o.cycle {
+        // The face's bound list names the face itself.
+        let (id, face) = first(&t, "ADVANCED_FACE");
+        let changed = face.replacen("),#", &format!(",#{id}),#"), 1);
+        t = t.replace(&face, &changed);
+    }
+    if o.inside_out {
+        let (shell, _) = first(&t, "CLOSED_SHELL");
+        let (_, solid) = first(&t, "MANIFOLD_SOLID_BREP");
+        let changed = solid.replace(&format!("#{shell})"), "#90004)");
+        t = append(
+            &t.replace(&solid, &changed),
+            &format!("#90004=ORIENTED_CLOSED_SHELL('',*,#{shell},.F.);"),
+        );
+    }
+    t
+}
+
+fn err(text: &str, units: Units) -> StepError {
+    match read(text.as_bytes(), units, Limits::default()) {
+        Ok((m, r)) => panic!(
+            "expected an error, got {r} ({} triangles)",
+            m.triangle_count()
+        ),
+        Err(e) => {
+            assert!(e.to_string().contains("STL or 3MF"), "{e}");
+            e
+        }
+    }
+}
+
+#[test]
+fn reads_a_box_as_a_closed_mesh() {
+    let (mesh, report) = read(box_step(Opts::default()).as_bytes(), MM, Limits::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report.faces, 6);
+    assert_eq!(report.solids, 1);
+    assert_eq!(report.units_in_file, MM);
+    assert_eq!(mesh.vertices().len(), 8);
+    assert_eq!(mesh.triangle_count(), 12);
+    assert_eq!(mesh.bbox().min, Vec3::new(0.0, 0.0, 0.0));
+    assert_eq!(mesh.bbox().max, Vec3::new(10.0, 20.0, 30.0));
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let text = report.to_string();
+    assert!(text.contains("units in file: mm"), "{text}");
+    assert!(text.contains("within 0.01 mm"), "{text}");
+    // Outward: the signed volume is the box's.
+    let v = mesh.vertices();
+    let volume: f64 = mesh
+        .triangles()
+        .iter()
+        .map(|t| {
+            let [a, b, c] = t.map(|i| v[i as usize]);
+            a.dot(b.cross(c)) / 6.0
+        })
+        .sum();
+    assert!((volume - 6000.0).abs() < 1e-9, "{volume}");
+}
+
+#[test]
+fn the_same_file_gives_the_same_mesh() {
+    let text = box_step(Opts::default());
+    let a = read(text.as_bytes(), MM, Limits::default()).unwrap().0;
+    let b = read(text.as_bytes(), MM, Limits::default()).unwrap().0;
+    assert_eq!(a, b);
+}
+
+#[test]
+fn units_come_from_the_file() {
+    let text = box_step(Opts {
+        inch: true,
+        ..Opts::default()
+    });
+    let (mesh, report) = read(text.as_bytes(), Units::Inches, Limits::default()).unwrap();
+    assert_eq!(report.scale, 25.4);
+    assert_eq!(mesh.bbox().max, Vec3::new(254.0, 508.0, 762.0));
+    // The part says mm, the file inches: an error, never a guess.
+    let e = err(&text, MM);
+    assert_eq!(
+        e,
+        StepError::UnitsMismatch {
+            file: Units::Inches,
+            part: MM
+        }
+    );
+    assert!(e.to_string().contains("set units_in_file to inch"), "{e}");
+    // A file without a length unit.
+    let no_unit = box_step(Opts::default()).replace(
+        "(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.))",
+        "(NAMED_UNIT(*) SOLID_ANGLE_UNIT() SI_UNIT($,.STERADIAN.))",
+    );
+    assert_eq!(err(&no_unit, MM), StepError::UnitsMissing);
+    // Metres are metric: the scale is 1000.
+    let metres =
+        box_step(Opts::default()).replace("SI_UNIT(.MILLI.,.METRE.)", "SI_UNIT($,.METRE.)");
+    let (mesh, _) = read(metres.as_bytes(), MM, Limits::default()).unwrap();
+    assert_eq!(mesh.bbox().max, Vec3::new(10_000.0, 20_000.0, 30_000.0));
+}
+
+/// The M3 exit criterion "a STEP file that makes truck drop an edge or a face produces an import
+/// error, not a part": truck reads no OFFSET_SURFACE, drops that face and still returns a shell.
+#[test]
+fn a_face_truck_drops_is_an_error() {
+    let e = err(
+        &box_step(Opts {
+            offset_surface: true,
+            ..Opts::default()
+        }),
+        MM,
+    );
+    assert_eq!(
+        e,
+        StepError::FacesMissing {
+            declared: 6,
+            meshed: 5,
+            first: None
+        }
+    );
+}
+
+/// The edge half of that criterion: truck reads no OFFSET_CURVE_3D and drops the edge (which
+/// also shifts the indices of the edges after it); the shell it returns is not the box.
+#[test]
+fn an_edge_truck_drops_is_an_error() {
+    let e = err(
+        &box_step(Opts {
+            offset_curve: true,
+            ..Opts::default()
+        }),
+        MM,
+    );
+    // truck still meshes all six faces, but with the wrong edges: the shell has holes.
+    assert!(matches!(e, StepError::NotClosed { .. }), "{e:?}");
+}
+
+/// truck panics on a rational B-spline without weights (an unchecked index); the panic is
+/// caught at the import boundary, even in an entity the solid does not use.
+#[test]
+fn a_truck_panic_is_an_error() {
+    let e = err(
+        &box_step(Opts {
+            truck_panic: true,
+            ..Opts::default()
+        }),
+        MM,
+    );
+    assert!(matches!(e, StepError::Panicked { .. }), "{e:?}");
+}
+
+#[test]
+fn an_inside_out_solid_is_an_error() {
+    let e = err(
+        &box_step(Opts {
+            inside_out: true,
+            ..Opts::default()
+        }),
+        MM,
+    );
+    assert!(matches!(e, StepError::Inverted { .. }), "{e:?}");
+}
+
+#[test]
+fn a_reference_cycle_is_an_error() {
+    let e = err(
+        &box_step(Opts {
+            cycle: true,
+            ..Opts::default()
+        }),
+        MM,
+    );
+    assert!(matches!(e, StepError::Cyclic { .. }), "{e:?}");
+}
+
+#[test]
+fn files_without_a_solid_are_errors() {
+    let text =
+        box_step(Opts::default()).replace("MANIFOLD_SOLID_BREP", "SHELL_BASED_SURFACE_MODEL");
+    assert_eq!(err(&text, MM), StepError::NoSolid);
+    let assembly = box_step(Opts::default()).replace(
+        "ENDSEC;\nEND-ISO",
+        "#9000=NEXT_ASSEMBLY_USAGE_OCCURRENCE('','','',#1,#2,$);\nENDSEC;\nEND-ISO",
+    );
+    assert!(matches!(err(&assembly, MM), StepError::Unsupported { .. }));
+}
+
+#[test]
+fn faces_outside_the_solid_are_a_warning() {
+    let text = box_step(Opts::default()).replace(
+        "ENDSEC;\nEND-ISO",
+        "#9000=ADVANCED_FACE('',(#1),#1,.T.);\n#9001=COMPLEX_TRIANGULATED_SURFACE_SET('',#1,0,(),(),(),());\nENDSEC;\nEND-ISO",
+    );
+    let (_, report) = read(text.as_bytes(), MM, Limits::default()).unwrap();
+    let w: Vec<String> = report.warnings.iter().map(ToString::to_string).collect();
+    assert_eq!(w.len(), 2, "{w:?}");
+    assert!(w[0].contains("1 entity instances"), "{w:?}");
+    assert!(w[0].contains("COMPLEX_TRIANGULATED_SURFACE_SET"), "{w:?}");
+    assert!(w[1].contains("1 faces outside the solid"), "{w:?}");
+}
+
+#[test]
+fn hostile_input_is_an_error_not_a_panic() {
+    let good = box_step(Opts::default());
+    let cases: Vec<String> = vec![
+        String::new(),
+        "garbage".into(),
+        "ISO-10303-21;".into(),
+        "ISO-10303-21;HEADER;ENDSEC;DATA;#1=A(".into(),
+        format!(
+            "ISO-10303-21;DATA;#1=A({}1{});ENDSEC;",
+            "(".repeat(5000),
+            ")".repeat(5000)
+        ),
+        good.replace("#1=", "#2="),
+        good.replace(
+            "CARTESIAN_POINT('',(0.0,0.0,0.0))",
+            "CARTESIAN_POINT('',(0.0,0.0))",
+        ),
+        good.replace("(10.0,0.0,0.0)", "(1.0E400,0.0,0.0)"),
+        good.replace(
+            "DIRECTION('',(0.0,0.0,-1.0))",
+            "DIRECTION('',(0.0,0.0,0.0))",
+        ),
+        good.replace("CLOSED_SHELL('',(#", "CLOSED_SHELL('',(#999999,#"),
+        good.get(..good.len() / 2).unwrap_or_default().to_owned(),
+    ];
+    for (i, c) in cases.iter().enumerate() {
+        let r = read(c.as_bytes(), MM, Limits::default());
+        if let Err(e) = &r {
+            assert!(e.to_string().contains("STL or 3MF"), "case {i}: {e}");
+        }
+        assert!(r.is_err(), "case {i} imported");
+    }
+    let tiny = Limits {
+        max_bytes: 100,
+        ..Limits::default()
+    };
+    assert!(matches!(
+        read(good.as_bytes(), MM, tiny),
+        Err(StepError::TooLarge { what: "bytes", .. })
+    ));
+    let few_faces = Limits {
+        max_faces: 5,
+        ..Limits::default()
+    };
+    assert!(matches!(
+        read(good.as_bytes(), MM, few_faces),
+        Err(StepError::TooLarge { what: "faces", .. })
+    ));
+    let few_triangles = Limits {
+        max_triangles: 11,
+        ..Limits::default()
+    };
+    assert!(matches!(
+        read(good.as_bytes(), MM, few_triangles),
+        Err(StepError::TooLarge {
+            what: "triangles",
+            ..
+        })
+    ));
+}
+
+/// Seeded byte mutations of a valid file never panic (AGENTS.md rule 3).
+#[test]
+fn mutated_files_never_panic() {
+    let good = box_step(Opts::default()).into_bytes();
+    let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut rand = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let alphabet = b"#=(),;'.$*0123456789EABCDEFGHIJKLMNOPQRSTUVWXYZ_- \n";
+    for _ in 0..300 {
+        let mut bytes = good.clone();
+        for _ in 0..1 + rand() % 4 {
+            let at = (rand() as usize) % bytes.len();
+            bytes[at] = alphabet[(rand() as usize) % alphabet.len()];
+        }
+        let _ = read(&bytes, MM, Limits::default());
+    }
+}

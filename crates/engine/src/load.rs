@@ -212,11 +212,17 @@ pub(crate) fn load_part(
             })?;
             Ok((PartGeom::Drawing { curves, z }, diags))
         }
-        PartFormat::Step | PartFormat::ThreeMf => Err(CommandError::new(
-            code::UNSUPPORTED,
-            format!("{path}: STEP and 3MF are not imported yet (roadmap M3)"),
-        )
-        .at(loaded.locate(&format!("{at}/format")))),
+        PartFormat::Step => {
+            let (mesh, d) = import_step(&path, &bytes, part.units_in_file)
+                .map_err(|e| unsupported_here(e, loaded.locate(&format!("{at}/format"))))?;
+            diags.extend(d);
+            Ok((PartGeom::Solid(transform(&mesh, &part.transform)?), diags))
+        }
+        PartFormat::ThreeMf => {
+            let (mesh, d) = import_3mf(&path, &bytes, part.units_in_file)?;
+            diags.extend(d);
+            Ok((PartGeom::Solid(transform(&mesh, &part.transform)?), diags))
+        }
     }
 }
 
@@ -430,6 +436,142 @@ pub(crate) fn import_stl(
             code::IMPORT_WARNING,
             format!("{path}: {w}"),
             Some(file()),
+        ));
+    }
+    Ok((mesh, diags))
+}
+
+/// Locates an `unsupported` error (a build without STEP) at the part's format field; import
+/// errors keep their file location.
+fn unsupported_here(e: CommandError, at: Location) -> CommandError {
+    if e.code == code::UNSUPPORTED && e.location.is_none() {
+        e.at(at)
+    } else {
+        e
+    }
+}
+
+/// Reads a STEP file's solid as a validated mesh (architecture §3, "STEP import"); the report
+/// becomes the bounding-box diagnostic plus import warnings.
+#[cfg(feature = "step")]
+pub(crate) fn import_step(
+    path: &str,
+    bytes: &[u8],
+    units: pathcraft_job::Units,
+) -> Result<(Mesh, Vec<Diagnostic>), CommandError> {
+    use pathcraft_import::step;
+    let at_line = |line: Option<usize>| Location::File {
+        path: path.to_owned(),
+        pointer: None,
+        line,
+        column: None,
+    };
+    let units = match units {
+        pathcraft_job::Units::Mm => stl::Units::Millimetres,
+        pathcraft_job::Units::Inch => stl::Units::Inches,
+    };
+    let line = |e: &step::StepError| match e {
+        step::StepError::TooDeep { line, .. } => Some(*line),
+        _ => None,
+    };
+    let (mesh, report) = step::read(bytes, units, step::Limits::default()).map_err(|e| {
+        CommandError::new(code::IMPORT_FAILED, format!("{path}: {e}")).at(at_line(line(&e)))
+    })?;
+    let mut diags = vec![Diagnostic::new(
+        Severity::Info,
+        code::BOUNDING_BOX,
+        format!("{path}: {report}"),
+        Some(at_line(None)),
+    )];
+    for w in &report.warnings {
+        diags.push(Diagnostic::new(
+            Severity::Warning,
+            code::IMPORT_WARNING,
+            format!("{path}: {w}"),
+            Some(at_line(w.line)),
+        ));
+    }
+    Ok((mesh, diags))
+}
+
+/// The tessellation tolerance (mm) of a part read from `format`, when it is a tessellation of a
+/// CAD model (STEP); STL and drawings are taken as they are.
+pub(crate) fn tessellation_tolerance(format: PartFormat) -> Option<f64> {
+    #[cfg(feature = "step")]
+    if format == PartFormat::Step {
+        return Some(pathcraft_import::step::TOLERANCE_MM);
+    }
+    let _ = format;
+    None
+}
+
+/// This build reads no STEP (the `step` feature is off, as in the browser build).
+#[cfg(not(feature = "step"))]
+pub(crate) fn import_step(
+    path: &str,
+    _bytes: &[u8],
+    _units: pathcraft_job::Units,
+) -> Result<(Mesh, Vec<Diagnostic>), CommandError> {
+    Err(CommandError::new(
+        code::UNSUPPORTED,
+        format!(
+            "{path}: this build of PathCraft does not read STEP (the browser build reads STL and 3MF); export the part as STL or 3MF"
+        ),
+    ))
+}
+
+/// Reads a 3MF package; the report becomes the bounding-box diagnostic, then a diagnostic for
+/// each thing the import ignored (info) or left out or doubts (warning).
+pub(crate) fn import_3mf(
+    path: &str,
+    bytes: &[u8],
+    units: pathcraft_job::Units,
+) -> Result<(Mesh, Vec<Diagnostic>), CommandError> {
+    use pathcraft_import::threemf;
+    let at = |line: Option<usize>| Location::File {
+        path: path.to_owned(),
+        pointer: None,
+        line,
+        column: None,
+    };
+    let units = match units {
+        pathcraft_job::Units::Mm => stl::Units::Millimetres,
+        pathcraft_job::Units::Inch => stl::Units::Inches,
+    };
+    let (mesh, report) = threemf::read(bytes, units, threemf::Limits::default()).map_err(|e| {
+        // These messages give lines of the model part inside the package, not of the file.
+        let in_model = matches!(
+            e,
+            threemf::ThreeMfError::Model { .. }
+                | threemf::ThreeMfError::Unsupported { .. }
+                | threemf::ThreeMfError::Cycle { .. }
+                | threemf::ThreeMfError::ComponentsTooDeep { .. }
+                | threemf::ThreeMfError::NotClosed { .. }
+                | threemf::ThreeMfError::Orientation { .. }
+        );
+        let part = if in_model { " (model part)" } else { "" };
+        CommandError::new(code::IMPORT_FAILED, format!("{path}{part}: {e}")).at(at(None))
+    })?;
+    let mut diags = vec![Diagnostic::new(
+        Severity::Info,
+        code::BOUNDING_BOX,
+        format!("{path}: {report}"),
+        Some(at(None)),
+    )];
+    for n in &report.notes {
+        let (severity, code) = match n.level {
+            threemf::Level::Info => (Severity::Info, code::IMPORT_INFO),
+            threemf::Level::Warning => (Severity::Warning, code::IMPORT_WARNING),
+        };
+        let line = n
+            .line
+            .map(|l| format!(" ({}, line {l})", report.model_part))
+            .unwrap_or_default();
+        diags.push(Diagnostic::new(
+            severity,
+            code,
+            format!("{path}{line}: {}", n.message),
+            Some(at(None)),
         ));
     }
     Ok((mesh, diags))

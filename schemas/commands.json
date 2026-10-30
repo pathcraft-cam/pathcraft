@@ -7505,7 +7505,7 @@
   },
   {
     "docs": {
-      "body": "STL has no units, so `units_in_file` must be right: an inch file read as mm is 25.4 times too small, and the bounding box (an `info` diagnostic) is how you see it. A drawing reports its curves; anything it skips or joins is a warning. The part stays in the session for later commands.",
+      "body": "STL has no units, so `units_in_file` must be right: an inch file read as mm is 25.4 times too small, and the bounding box (an `info` diagnostic) is how you see it. A STEP file's solid is tessellated within 0.01 mm and validated (every face meshed, the mesh closed, the bounding boxes agreeing); any failure is an error that suggests exporting STL or 3MF, and builds without STEP (the browser) say so. A 3MF package states its unit; its build items become one closed mesh, materials and colours are ignored (`import_info`), support objects are left out (`import_warning`), and beam lattices, slices and objects in other model parts are errors. A drawing reports its curves; anything it skips or joins is a warning. The part stays in the session for later commands.",
       "examples": [
         {
           "expect": {
@@ -7518,6 +7518,16 @@
         },
         {
           "expect": {
+            "error": "io"
+          },
+          "params": {
+            "path": "no/such/part.3mf",
+            "units_in_file": "inch"
+          },
+          "title": "A missing 3MF package, in inches"
+        },
+        {
+          "expect": {
             "error": "unsupported"
           },
           "params": {
@@ -7527,7 +7537,7 @@
         }
       ],
       "read_only": true,
-      "summary": "Import an STL part or a DXF/SVG drawing and report its size; the bounding box is always reported."
+      "summary": "Import an STL, STEP or 3MF part or a DXF/SVG drawing and report its size; the bounding box is always reported."
     },
     "id": "part.import",
     "output_schema": {
@@ -7825,13 +7835,13 @@
       "additionalProperties": false,
       "properties": {
         "path": {
-          "description": "An STL (binary or ASCII), DXF or SVG file; the extension names the format.",
+          "description": "An STL (binary or ASCII), STEP (`.step`, `.stp`; native builds only), 3MF, DXF or SVG\nfile; the extension names the format.",
           "type": "string"
         },
         "units_in_file": {
           "$ref": "#/$defs/Units",
           "default": "mm",
-          "description": "The file's units where it does not state them (STL never does; DXF `$INSUNITS` and SVG\nlengths with units win, a contradiction is an error). Default: `mm`."
+          "description": "The file's units where it does not state them (STL never does; DXF `$INSUNITS`, SVG\nlengths with units, STEP's length unit and the 3MF model `unit` win, a contradiction is an\nerror; for STEP, 3MF and SVG the unit's family must agree: metric with `mm`, inch and foot\nwith `inch`). Default: `mm`."
         }
       },
       "required": [
@@ -10176,7 +10186,7 @@
           "oneOf": [
             {
               "const": "solid",
-              "description": "A 3D part (STL): `vertices_f32` and `triangles_u32`.",
+              "description": "A 3D part (STL, STEP or 3MF): `vertices_f32` and `triangles_u32`.",
               "type": "string"
             },
             {

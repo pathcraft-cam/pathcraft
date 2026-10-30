@@ -9,7 +9,9 @@ use crate::Expect;
 use crate::Output;
 use crate::code;
 use crate::load::PartGeom;
+use crate::load::import_3mf;
 use crate::load::import_drawing;
+use crate::load::import_step;
 use crate::load::import_stl;
 use pathcraft_job::PartFormat;
 use pathcraft_job::Units;
@@ -22,10 +24,13 @@ pub struct Import;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ImportParams {
-    /// An STL (binary or ASCII), DXF or SVG file; the extension names the format.
+    /// An STL (binary or ASCII), STEP (`.step`, `.stp`; native builds only), 3MF, DXF or SVG
+    /// file; the extension names the format.
     pub path: String,
-    /// The file's units where it does not state them (STL never does; DXF `$INSUNITS` and SVG
-    /// lengths with units win, a contradiction is an error). Default: `mm`.
+    /// The file's units where it does not state them (STL never does; DXF `$INSUNITS`, SVG
+    /// lengths with units, STEP's length unit and the 3MF model `unit` win, a contradiction is an
+    /// error; for STEP, 3MF and SVG the unit's family must agree: metric with `mm`, inch and foot
+    /// with `inch`). Default: `mm`.
     #[serde(default)]
     pub units_in_file: Units,
 }
@@ -62,17 +67,28 @@ impl Command for Import {
 
     fn docs() -> CommandDocs {
         CommandDocs {
-            summary: "Import an STL part or a DXF/SVG drawing and report its size; the bounding box is always reported.".into(),
+            summary: "Import an STL, STEP or 3MF part or a DXF/SVG drawing and report its size; the bounding box is always reported.".into(),
             body: "STL has no units, so `units_in_file` must be right: an inch file read as mm is \
                    25.4 times too small, and the bounding box (an `info` diagnostic) is how you see \
-                   it. A drawing reports its curves; anything it skips or joins is a warning. The \
-                   part stays in the session for later commands."
+                   it. A STEP file's solid is tessellated within 0.01 mm and validated (every face \
+                   meshed, the mesh closed, the bounding boxes agreeing); any failure is an error \
+                   that suggests exporting STL or 3MF, and builds without STEP (the browser) say \
+                   so. A 3MF package states its unit; its build items become one closed mesh, \
+                   materials and colours are ignored (`import_info`), support objects are left \
+                   out (`import_warning`), and beam lattices, slices and objects in other model \
+                   parts are errors. A drawing reports its curves; anything it skips or joins is a \
+                   warning. The part stays in the session for later commands."
                 .into(),
             read_only: true,
             examples: vec![
                 Example { before: vec![],
                     title: "A missing file".into(),
                     params: serde_json::json!({ "path": "no/such/part.stl" }),
+                    expect: Expect::Error(code::IO.into()),
+                },
+                Example { before: vec![],
+                    title: "A missing 3MF package, in inches".into(),
+                    params: serde_json::json!({ "path": "no/such/part.3mf", "units_in_file": "inch" }),
                     expect: Expect::Error(code::IO.into()),
                 },
                 Example { before: vec![],
@@ -92,13 +108,15 @@ impl Command for Import {
             .unwrap_or_default();
         let format = match ext.as_str() {
             "stl" => PartFormat::Stl,
+            "step" | "stp" => PartFormat::Step,
+            "3mf" => PartFormat::ThreeMf,
             "dxf" => PartFormat::Dxf,
             "svg" => PartFormat::Svg,
             _ => {
                 return Err(CommandError::new(
                     code::UNSUPPORTED,
                     format!(
-                        "{}: the extension names no format this command reads (stl, dxf, svg)",
+                        "{}: the extension names no format this command reads (stl, step, stp, 3mf, dxf, svg)",
                         p.path
                     ),
                 ));
@@ -108,6 +126,14 @@ impl Command for Import {
         let (part, diagnostics) = match format {
             PartFormat::Stl => {
                 let (mesh, d) = import_stl(&p.path, &bytes, p.units_in_file)?;
+                (PartGeom::Solid(mesh), d)
+            }
+            PartFormat::Step => {
+                let (mesh, d) = import_step(&p.path, &bytes, p.units_in_file)?;
+                (PartGeom::Solid(mesh), d)
+            }
+            PartFormat::ThreeMf => {
+                let (mesh, d) = import_3mf(&p.path, &bytes, p.units_in_file)?;
                 (PartGeom::Solid(mesh), d)
             }
             _ => {

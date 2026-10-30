@@ -64,7 +64,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L1 | `pathcraft-ir` | Machine-neutral toolpath IR (§4) | L0 |
 | L1 | `pathcraft-import` | DXF, SVG, 3MF and STEP (§3) to geom/mesh; tessellation. Takes `&[u8]`, never touches the file system | L0 |
 | L2 | `pathcraft-strategy` | `facing`, `profile`, `pocket`, `drill`, `adaptive`, `dropcutter`, `waterline`, `zlevel`, … each in its own module behind a common `Strategy` trait | L0, L1 |
-| L3 | `pathcraft-linking` | Leads, ramps, helices, retract policy, ordering (TSP: nearest neighbour on a bucket grid, then 2-opt up to 3000 groups, open path from the tool's position), entries (a ramp descends along the chain's own path and retraces at depth; a helix through the start, tangent to the first move, needs the room the strategy reports and a radius below the tool's; a tool that cannot plunge needs one of them; quarter-arc leads on the waste side of outside and inside profiles, and straight leads along the first and last moves, each within the room the strategy measures for each chain end; lead arcs and helix turns are IR arcs), keep-down links | L0–L2 |
+| L3 | `pathcraft-linking` | Leads, ramps, helices, retract policy, ordering (TSP: nearest neighbour on a bucket grid, then 2-opt up to 3000 groups, open path from the tool's position), entries (a ramp descends along the chain's own path, a helix about the centre of each arc of it, and retraces at depth; a helix through the start, tangent to the first move (an arc's tangent), needs the room the strategy reports and a radius below the tool's; a tool that cannot plunge needs one of them; quarter-arc leads on the waste side of outside and inside profiles, and straight leads along the first and last moves, each within the room the strategy measures for each chain end; the chains' arcs, lead arcs and helix turns are IR arcs), keep-down links | L0–L2 |
 | L4 | `pathcraft-post` | Post processors: IR to joint values (inverse kinematics) to text, driven by dialect data (§6) | L0–L3 |
 | L4 | `pathcraft-gcode` | G-code lexer, parser and modal interpreter producing canonical motions (§7) | **L0 only** |
 | L4½ | `pathcraft-oracle` (in `oracle/`) | Simulator, verifier, analytic checks (§8) | **geom, mesh, tool, kin, gcode only** |
@@ -240,7 +240,8 @@ stays closed with outward normals and a mirrored drawing's arcs stay on their mi
 a drawing's may only turn it about Z, mirror it in its plane, scale it uniformly and move it, so
 its arcs stay circular and its plane level, anything else is `unsupported`), WCS orientations row-major 3×3 rotations. A
 reference to a missing tool, part or machine is `unknown_reference`; values a build does not
-implement yet (STEP and 3MF parts, face and edge selections, stock from a mesh) are
+implement yet (STEP parts without the `step` feature, face and edge selections, stock from a
+mesh) are
 `unsupported`.
 v1 rejects with `unsupported_axis_mode`: a tool axis other than `{"fixed": [0, 0, 1]}`,
 rotary workholding, cylinder stock, cylindrical clearance, and a WCS orientation that tilts
@@ -327,21 +328,28 @@ on a corner. A region narrower than the tool is an `unreachable`
 warning with its extent. Levels are even (default step a quarter of the diameter) and depth
 first per loop; linking orders the loops. Tabs add a level at their top; below it each tab span
 is skipped and every stretch between tabs is its own chain, entered beside a tab. **Tab
-placement** (the rule the reference rebuilds, D47): on each closed tool-centre loop (arcs as
-above, within 0.002 mm), starting in the middle of its longest edge (the first on ties) and
-running in the cut direction, with loop length L and n tabs, tab k is centred at
-(k + ½)·L/n and spans `width` along the loop. Arcs become
-straight edges within 0.002 mm, because `Chain` carries points only (carrying the arcs to the
-post is a shared change still open, roadmap "Open"): chords where the remaining material is
-outside the arc, tangent polygons where it is inside (a convex corner of an outside profile),
-so a path never moves towards the material it must leave (`geom::Polyline::linearize_avoiding`).
-Linking chooses each level's entry (plunge, ramp or
-helix, §2); a plunge into material needs a tool that cuts at its centre. **Built: pocket.**
+placement** (the rule the reference rebuilds, D47): on each closed tool-centre loop, linearised
+within 0.002 mm (chords where the remaining material is outside an arc, tangent polygons where
+it is inside, a convex corner of an outside profile: `geom::Polyline::linearize_avoiding`),
+starting in the middle of its longest straight edge (the first on ties) and running in the cut
+direction, with loop length L and n tabs, tab k is centred at (k + ½)·L/n and spans `width`
+along the loop. **Arcs stay arcs** (`strategy::track`, M3.1): the linearised loop is only
+measured (the start, the tab spans, the rooms for leads), and the chains follow the exact
+loop, its arcs as `Chain` arcs that linking passes on as IR arcs and the posts write as G2/G3
+(§6). Where a chain starts or ends on the linearised loop inside an arc (a loop's start on a
+chord, a tab's end), it follows the linearised edges to the nearest point where they touch the
+arc's circle (a chord's end, a tangent's tangent point) and runs on the arc from there, so the
+tab spans are the reference's exactly, and a path never moves towards the material it must
+leave, on the edges as on the arcs. Arcs with a radius below 0.05 mm or above 5 m (which the
+posts would write as chords without knowing the material's side) stay linearised. Linking
+chooses each level's entry (plunge, ramp or helix, §2); a plunge into material needs a tool
+that cuts at its centre. **Built: pocket.**
 The tool centre stays in the zone (the regions shrunk by the tool radius plus `allowance_xy`
 plus the wall margin). The wall margin (`strategy::WALL_MARGIN`, 0.001 mm) is more than the
 post's rounding to 0.001 mm can move a path (up to 0.0007 mm), so no posted coordinate cuts into
 the part, even below the gouge tolerance; the material it leaves is far below `tol.leftover`.
-`offset`: rings of the zone shrunk again by k·stepover, cut from the deepest outwards in one chain
+`offset`: rings of the zone shrunk again by k·stepover (with their arcs, entered as profile loops
+are where a ring starts inside an arc), cut from the deepest outwards in one chain
 per level, each ring joined to the nearest point of the next ring out (a straight move that
 stays in the zone, because along the shortest path to a level set of the boundary distance
 that distance never drops below the level). `zigzag`: scan lines at `angle`, joined where the
@@ -386,6 +394,25 @@ Rules:
   ignored with a warning; `use`, nested `svg` and units on shape attributes are errors. XML is
   read with `roxmltree` (no DTDs), after a linear scan rejects element nesting deeper than 64,
   because its parser recurses per level.
+* **Built: 3MF** (`import::threemf`, 3MF Core Specification 1.4). The package is a ZIP, read by
+  a bounded reader of PathCraft's own on `miniz_oxide`: stored and Deflate entries, Zip64, the
+  CRC-32 checked, at most 10 000 entries, 512 MiB per entry and 1 GiB in all uncompressed, and
+  above 1 MiB no more than 256 times the compressed size (zip bombs). `_rels/.rels` names the 3D
+  model part (the StartPart relationship), whose content type `[Content_Types].xml` must
+  confirm. The build becomes one mesh: each item's object, a `mesh` of type `model` or
+  `components` placed by their transforms (nested at most 32 deep; a cycle is an error), placed
+  by the item's transform and converted from the model's `unit` (micron to meter) to mm. The
+  unit's family must agree with `units_in_file` as for SVG (metric with mm, inch and foot with
+  inch). Every mesh must be closed, edge-manifold and consistently oriented (the spec's §4.1),
+  else the import fails; a mirroring transform reverses its triangles (D43). Placed meshes keep
+  their own vertices, so touching ones stay manifold, and are not united: where two bounding
+  boxes overlap, a warning says so. Materials and colours are ignored with an info, support
+  objects are left out with a warning, and elements from namespaces PathCraft does not read are
+  ignored with an info (the spec's §2.3.3.1); beam lattices, slices, objects in other model
+  parts (the production extension's `path`), surface objects and any extension the model
+  requires but PathCraft does not read are errors. The XML is read as for SVG (no DTDs, nesting
+  at most 32), vertex and triangle counts are capped at 10 million each, and coordinates
+  beyond 10^6 mm are errors. Being bytes in, it runs in the browser build too.
 * **STEP import** uses `truck-stepio` pinned to a git revision (its last release is from 2024),
   behind a `step` feature that is native-only in v1; the browser build reads STL and 3MF. truck is
   Apache-2.0 only, which `ATTRIBUTION.md` marks (AGENTS.md rule 5). A wrong mesh is as dangerous as a
@@ -402,6 +429,51 @@ Rules:
   The STEP files it is tested on are real CAD exports from the corpus repository (docs/workflow.md,
   "Corpus files", D50), never committed here; its unit tests use small files generated in
   code.
+* **Built: STEP** (`import::step`, M3.5). truck is pinned to revision `88ed005249e5` (2026-09-28)
+  of `ricosjp/truck`; the `step` feature of `pathcraft-import` and `pathcraft-engine` is off by
+  default, the desktop app and the CLI turn it on, and `cargo xtask layers` keeps it out of the
+  wasm build (a crate's `native_features`). A build without it answers a STEP part with
+  `unsupported` and the advice to export STL or 3MF. `part.import` reads `.step` and `.stp`;
+  `job.run` reads `"format": "step"` parts like STL ones (also as `verify_part`), and the oracle's
+  report states the tessellation tolerance.
+  * Before truck runs, a linear scan splits the file into statements outside strings and
+    comments, caps its size (256 MiB), its statements (5 M) and the nesting of parentheses (32),
+    and truck's parser (ruststep) reads one entity instance at a time. An instance it cannot read
+    (it rejects the empty lists of AP242's tessellated PMI) is skipped with a warning when the
+    solid does not use it, and is an error when it does.
+  * PathCraft reads the solid itself, independently of truck: the `MANIFOLD_SOLID_BREP`s (one part:
+    all in one representation; assemblies, `BREP_WITH_VOIDS`, faceted and tessellated models are
+    errors), the faces of their `CLOSED_SHELL`, and every instance they reach, which must exist,
+    hold finite numbers and non-zero directions, form no cycle and be at most 64 references deep
+    (truck recurses along them and loops on an infinite coordinate). `ADVANCED_FACE`s outside the
+    solid (supplemental or PMI surfaces) are named in a warning.
+  * Units come from the file: the length unit in the context of the solid's representation, an
+    SI metre with any prefix (metric) or a conversion-based unit of 25.4 or 304.8 mm (inch-based).
+    It must agree with the part's `units_in_file`, like DXF; a missing or other unit is an error.
+  * Tessellation: truck's `robust_triangulation` within **0.01 mm** (`TOLERANCE_MM`, the largest
+    distance between mesh and B-rep that truck's division allows; equal to the oracle's gouge
+    limit, so the mesh's own error stays within what verification judges anyway), on rayon
+    threads with order-preserving collects. The faces' vertices are merged within 1e-6 mm (truck
+    evaluates a shared edge's ends and a seam once per use, a few ulps apart), in
+    first-appearance order; triangles that collapse are dropped. Faces, triangles (20 M) and the
+    reference depth are capped.
+  * Validation, in this order: truck converted every face of the shell and meshed each with at
+    least one triangle (`FacesMissing` names the first missing face when it can); each shell's
+    mesh uses every edge exactly once in each direction and encloses a positive volume; the mesh
+    holds every B-rep vertex, and lies within the bound of the solid's edges (a line: its
+    vertices; a circle or ellipse: its box; B-splines and polylines: their points) and of its
+    curved surfaces (sphere, torus, B-spline and NURBS control points, surfaces of revolution),
+    within 0.01 mm. Planes, cylinders, cones and extrusions add nothing to the bound: they are
+    ruled, so a face's extremes lie on its edges. A surface or curve the bound cannot handle is
+    an error.
+  * truck evaluates circles, spheres and tori with `std` transcendental functions, so the last bits
+    of a STEP part's mesh may differ between platforms (§10); goldens use parts generated in code.
+    Accepting this, and the unmaintained `cgmath` and `proc-macro-error` truck brings, is
+    **(proposed, open: D51)**.
+  * On the 33 NIST files of the corpus (D50), truck's meshes pass for 9; the others fail as errors
+    (14 open meshes, 6 with faces truck cannot tessellate, 2 truck panics, 1 tessellated-only
+    model, 1 file truck works on for more than five minutes). How the M3 criterion of 30 is
+    reached is **(proposed, open: D52)**.
 * **Rapid policy: strict.** XY rapids happen only at or above `safe_z`, whose default is the highest
   of stock top and fixture tops plus 5 mm (clamps often stand above the stock). Every G0 moves either
   only along the tool axis (a retract, or a descent that stops 1.0 mm above the simulated stock) or
@@ -428,7 +500,7 @@ Rules:
 
 ```text
 Tool { id, number: u32 (T word), name,
-       cutter: Flat{d} | Ball{d} | Bull{d, corner_r} | VBit{d, angle, tip_d} | Drill{d, point_angle}
+       cutter: Flat{d} | Ball{d} | Bull{d, r} | VBit{d, angle, tip_d} | Drill{d, point_angle}
              | Chamfer{d, angle, tip_d} | Engraver{d, angle, tip_d},
        measured_d: Option<f64>,                          # measured cutting diameter; replaces d when set
        flute_length, shank_d, stickout, gauge_length, flutes, center_cutting: bool,
@@ -442,16 +514,33 @@ Tool { id, number: u32 (T word), name,
 
 `pathcraft-tool` holds the physical data (`Tool` without `id` and `presets`). The job model's
 tool-library entry adds those two, because a preset names a job `material` and L0 cannot depend
-on L1. v1 implements the `Flat` cutter; the other shapes come with the strategies and oracle
-checks that use them (M3, M5).
+on L1. **Built:** `Flat`, `Ball` and `Bull` (M0.2, M3.2), written `{"kind": "flat", "d": 6}`,
+`{"kind": "ball", "d": 6}` and `{"kind": "bull", "d": 6, "r": 1}`. A bull-nose's corner radius
+`r` lies strictly between 0 and d/2; validation sends r = d/2 to `ball` and r = 0 to `flat`, so
+each shape has one spelling. V-bit, drill, chamfer and engraver come with the strategies and
+oracle checks that use them (M5).
 
-`Cutter::profile(r) -> Option<z>` gives the height of the cutter's lower envelope above the tip at
-radial distance `r`. Every strategy and the simulator reason with this one function (the oracle
-re-implements its own copy).
+`Cutter::profile(ρ) -> Option<z>` gives the height of the cutter's lower envelope above the tip
+at radial distance ρ: 0 for a flat end mill; R − √(R² − ρ²) for a ball (R = d/2); 0 out to
+R − r and then r − √(r² − (ρ − (R − r))²) for a bull-nose; `None` beyond R, below 0, for NaN
+and for a shape that is none. Every strategy and the simulator reason with this one function
+(the oracle re-implements its own copy).
+
+Each operation decides which cutters it takes and refuses the others with `unsupported` at its
+`tool`, naming the cutter and the operation (golden rule 2). Facing, profile, pocket and drill
+take flat end mills only: they plan a flat floor at the tip's height and a vertical wall at the
+tool's radius, and a rounded tip would leave scallops between facing passes, a fillet at the
+foot of every wall and a rounded hole bottom short of the drill depth, all reported as cut. The
+3D operations (M3.7–M3.9) take all three. Until the oracle simulates ball and bull-nose end
+mills (M3.3), it blocks every program for one (§8).
 
 `measured_d` is PathCraft's answer to controller wear compensation. To hold a dimension as the
 tool wears, the operator measures the cutter, enters the value and re-posts. Strategies, post and
-oracle all use the same effective diameter, so the verified path is the cut path. PathCraft never
+oracle all use the same effective diameter, so the verified path is the cut path. A measured
+diameter keeps a bull-nose's corner radius: it is measured across the side, where wear and
+runout show, and says nothing about the separately ground corner, so the nominal `r` stays the
+best known value and the flat bottom absorbs the difference (scaling `r` would model a corner
+change nobody measured); it must stay above 2r. PathCraft never
 emits G41/G42 (§6), because then the controller would offset the path by a radius from its own
 tool table that the oracle never sees.
 
@@ -465,6 +554,11 @@ Toolpath { axis: UnitVec3,            # one tool axis for every chain (workpiece
            chains: [Chain],
            reorder: bool }            # linking may reorder the groups to shorten rapids
 Chain    { points: [Vec3],            # tool-tip positions; entered at points[0], fed through all
+           bends: [Straight | Arc { center: Vec3, ccw: bool }],
+                                      # the shape of each move (points[k] → points[k+1]); empty:
+                                      # all straight. An arc lies in the plane normal to `axis`
+                                      # (ccw about it), below a full turn; a helix when its ends
+                                      # differ along the axis
            material_top: f64,         # highest remaining material under the entry, along axis
            enters_material: bool,     # the entry lowers the tool into material
            dwell: Option<f64>,        # seconds at the last point (drill dwell)
@@ -480,7 +574,8 @@ The strategy measures, linking decides: a strategy reports the room it knows abo
 or returns an error naming the room it lacks. Strategies never add entries, leads or rapids.
 
 **Fixed-axis by design.** One `axis` holds for every chain; points are tip positions,
-`material_top` is a height along the axis, and `waste` is a side in the plane normal to it.
+`material_top` is a height along the axis, and `waste` is a side in the plane normal to it,
+the plane the arcs lie in.
 That covers 3-axis work and indexed 3+1 (M6: one `Toolpath` per index position, in a rotated
 frame). Simultaneous work (M7) needs a `Pose` per point and clearance as a surface; it gets its
 own chain type then. Until it exists, strategies match the full tool-axis policy and return
@@ -738,8 +833,9 @@ Dialect {
   written range, pieces no centre fits, an arc before the controller's X/Y position is
   written): chords with both ends on the circle and a sagitta ≤ 0.00025 mm. They deviate from
   the arc to neither side by more than rounding plus 0.00025 mm (within `WALL_MARGIN` at
-  3 decimals), so the post needs no idea which side the material is on. Strategies that turn
-  arcs into chords themselves bias them away from the material (`linearize_avoiding`).
+  3 decimals), so the post needs no idea which side the material is on. Profiles and pockets
+  hand their arcs to the post as arcs (§3); where they keep straight edges themselves they bias
+  them away from the material (`linearize_avoiding`).
 * **Rotary output** (designed now, built in M6). Per block: inverse kinematics (§5.1), then
   unwrapping, then joint-space subdivision to `linearize_tol`, then feed conversion (inverse time
   where the dialect supports it, otherwise an error), then words. Rotary joints move only on the
@@ -883,8 +979,8 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   **`job.run`** (generate + post + verify), **`gcode.verify`**, **`sim.render_png`**, **`part.import`**,
   **`toolpath.generate`**, `job.new`, `job.open`, `job.save`, `op.add`, `op.update`, `op.remove`,
   `post.export`, `machine.list`, `post.list`. Built so far:
-  `command.list`, `command.describe`, `job.validate`, `part.import` (STL, DXF, SVG; the format
-  from the extension), `toolpath.generate` (parts
+  `command.list`, `command.describe`, `job.validate`, `part.import` (STL, 3MF, DXF, SVG; the
+  format from the extension), `toolpath.generate` (parts
   imported with their sha256 checked, strategy, linking, `ir::validate`), `job.run`,
   `gcode.verify`, `sim.render_png`, `machine.list` (the machine library the front end loaded:
   id, name, dialect and axes of each machine, for the UI's machine choice), `view.scene` and
@@ -997,7 +1093,7 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   same bytes; no G-code is returned.
 * Part hashes use an in-crate SHA-256 (FIPS 180-4), so hashing adds no dependency.
 * **CLI** (`pathcraft-cli`): each subcommand is one registry id: `list`, `describe <id>`,
-  `validate <job>`, `import <part.stl|.dxf|.svg> [--inch]`, `generate <job> [--setup <id>]`, and
+  `validate <job>`, `import <part> [--inch]` (STL, 3MF, DXF or SVG), `generate <job> [--setup <id>]`, and
   `run <job> [--setup <id>] [-o <out.nc>]`, `verify <file.nc>... --job <job> [--setup <id>]
   [--tool <n>]...`, `render <job> -o <out.png> [--setup <id>] [--gcode <file.nc>]...
   [--tool <n>]... [--size <px>]`, `call <id> [<json> | @<file>]` for any id, and
@@ -1142,7 +1238,8 @@ commands they run (the tooltip of each button names its commands, from the table
   `op.update` with a JSON Merge Patch of what changed), a new operation (`op.add`; its feeds
   start from the tool's preset for the stock's material, else empty, never made up), or a part
   (units, the 3 × 4 transform; `job.edit`). The **tool library** window edits the job's tools
-  (`job.edit`; a new tool is not centre cutting until the user says so).
+  (`job.edit`; a new tool is a flat end mill until the user picks ball or bull-nose, whose
+  corner radius is then a field of its own, and is not centre cutting until the user says so).
 
 An editor is a form over a value of the job: it knows which field is a number, a choice or an
 enum, not what the values mean. Applying sends one command (one undo step) with only what
@@ -1363,7 +1460,7 @@ it: the oracle verifies every program on the platform that produced it.
 | Hash-map iteration | No `HashMap`/`HashSet` iteration in anything that influences output. Use `BTreeMap`/`IndexMap`. Enforced by a clippy `disallowed-types` list in L1–L5, with an allow-attribute and comment where only lookup is used. |
 | Parallelism | `rayon` only as `par_iter().map(pure).collect()` (order-preserving). No parallel float reductions. `xtask golden` runs each case with `RAYON_NUM_THREADS=1` and `=8` and compares bytes. |
 | Transcendentals | `sin/cos/atan2/sqrt…`: `sqrt` is IEEE-exact. Everything else goes through the `libm` crate (pure Rust), wrapped in `geom::m`, never `f64::sin`. Platform libm results differ in the last ulp. `disallowed-methods` enforces this. |
-| Dependencies | A dependency that influences output (offset kernels, geometry, import) is audited for `std` transcendental calls before it is adopted, and the audit is recorded in `ATTRIBUTION.md`. One that uses them is fixed upstream, forked, or kept out of output-affecting code. The cross-platform golden comparison catches any slip. |
+| Dependencies | A dependency that influences output (offset kernels, geometry, import) is audited for `std` transcendental calls before it is adopted, and the audit is recorded in `ATTRIBUTION.md`. One that uses them is fixed upstream, forked, or kept out of output-affecting code. The cross-platform golden comparison catches any slip. truck (STEP import, §3) uses them and is used as it is: STEP parts may differ in the last bits between platforms **(proposed, open: D51)**. |
 | FMA / fast-math | Rust never fuses implicitly. `mul_add` is banned outside `geom::m`. |
 | Float formatting | `core::fmt` (exact, platform independent) via `post::fmt_fixed`. |
 | Time, randomness, environment | No timestamps, user names, hostnames or paths in output. Optional header metadata comes only from the job. Any RNG is seeded from the job. |
@@ -1387,6 +1484,13 @@ every Tier 1 platform plus `wasm32-wasip1` (via wasmtime).
   dependencies (no `cc`, no `bindgen`), and no `getrandom`. No crate uses `rayon` yet; when one
   does, it sits behind a default-on `parallel` feature, which is off for wasm.
 * I/O is bytes in and bytes out (`&[u8]` importers, `Host` trait in engine).
+* **Native-only features.** A portable crate may have a feature that only native builds turn on,
+  listed as `native_features` in its `[package.metadata.pathcraft]`: today `step` in
+  `pathcraft-import` and `pathcraft-engine` (truck, which spawns rayon threads and whose panics are
+  caught, §3). `cargo xtask layers` checks that such a feature is off by default, enables only
+  optional dependencies, and is only turned on by another portable crate's native feature; the
+  native-only walk does not follow it. `wasm-check` builds without it, and `pathcraft-import`
+  refuses to compile it for wasm32.
 * Native-only crates: `tokio` (if MCP uses it), `wgpu`/`eframe` (ui; eframe does have a web
   backend, but the browser build is a later decision), `rfd`, `clap`, and `serialport` if a
   sender ever lands.

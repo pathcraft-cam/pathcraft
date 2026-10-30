@@ -8,6 +8,13 @@ publish.workspace = true
 
 [package.metadata.pathcraft]
 layer = 5
+# Only native builds turn these on (architecture §11; `cargo xtask layers`).
+native_features = ["step"]
+
+[features]
+# STEP parts through pathcraft-import's native-only `step` feature (architecture §3, §11); the
+# desktop app and the CLI turn it on, the wasm build never does.
+step = ["pathcraft-import/step"]
 
 [dependencies]
 pathcraft-geom = { path = "../geom" }

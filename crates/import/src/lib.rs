@@ -10,9 +10,16 @@
     clippy::indexing_slicing
 )]
 
+// The STEP reader catches truck's panics, which wasm cannot (architecture §3, §11).
+#[cfg(all(feature = "step", target_arch = "wasm32"))]
+compile_error!("the `step` feature is native-only (architecture §11)");
+
 mod drawing;
 pub mod dxf;
+#[cfg(feature = "step")]
+pub mod step;
 pub mod svg;
+pub mod threemf;
 
 pub use drawing::CHAIN_TOL;
 pub use drawing::Curve;

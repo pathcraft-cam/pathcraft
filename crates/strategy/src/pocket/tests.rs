@@ -1,6 +1,7 @@
 use super::*;
 use crate::plan;
 use pathcraft_geom::Aabb3;
+use pathcraft_geom::Vec3;
 use pathcraft_geom::Vertex;
 use pathcraft_geom::regions_from_loops;
 use pathcraft_job::Heights;
@@ -127,7 +128,7 @@ fn bottom_segments(p: &Plan) -> Vec<(Vec2, Vec2)> {
         .iter()
         .filter(|c| c.points[0].z == z)
         .flat_map(|c| {
-            let pts: Vec<Vec2> = c.points.iter().map(|q| q.xy()).collect();
+            let pts: Vec<Vec2> = crate::dense(c).iter().map(|q| q.xy()).collect();
             let mut segs: Vec<(Vec2, Vec2)> = pts.windows(2).map(|w| (w[0], w[1])).collect();
             if pts.len() == 1 {
                 segs.push((pts[0], pts[0]));
@@ -373,4 +374,16 @@ fn zigzag_passes_get_room_for_a_helix() {
     c.helix_r = Some(2.0);
     let p = plan(&pocket(PocketPattern::Zigzag, 0.4), &c).unwrap();
     assert!(p.toolpath.chains.iter().all(|ch| ch.entry_room < 4.0));
+}
+
+#[test]
+fn ball_and_bull_nose_end_mills_are_refused() {
+    let c = ctx(vec![poly(&[
+        (0.0, 0.0),
+        (40.0, 0.0),
+        (40.0, 20.0),
+        (0.0, 20.0),
+    ])]);
+    let kind = pocket(PocketPattern::Offset, 1.5);
+    crate::assert_refuses_round_cutters(&c, &kind, "pocket");
 }

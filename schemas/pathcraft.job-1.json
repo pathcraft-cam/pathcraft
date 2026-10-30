@@ -267,7 +267,7 @@
       ]
     },
     "Cutter": {
-      "description": "The cutting shape. v1 implements the flat end mill; ball, bull-nose, V-bit, drill, chamfer and\nengraver follow with the strategies and oracle checks that use them (roadmap M3, M5).",
+      "description": "The cutting shape. Flat, ball and bull-nose end mills are defined; V-bit, drill, chamfer and\nengraver follow with the strategies and oracle checks that use them (roadmap M5). Which\noperations accept which shape is each strategy's decision (architecture §3, \"Tool\").",
       "oneOf": [
         {
           "description": "Flat end mill of diameter `d` (mm).",
@@ -286,6 +286,50 @@
           "required": [
             "kind",
             "d"
+          ]
+        },
+        {
+          "description": "Ball end mill of diameter `d` (mm): a hemisphere of radius d/2 at the tip.",
+          "type": "object",
+          "properties": {
+            "d": {
+              "type": "number",
+              "format": "double"
+            },
+            "kind": {
+              "type": "string",
+              "const": "ball"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "d"
+          ]
+        },
+        {
+          "description": "Bull-nose (corner-radius) end mill of diameter `d` (mm) with corner radius `r` (mm),\n0 < r < d/2: a flat bottom of diameter d − 2r rounding into the side. A corner radius of\nd/2 is written as `ball`, none as `flat`.",
+          "type": "object",
+          "properties": {
+            "d": {
+              "type": "number",
+              "format": "double"
+            },
+            "kind": {
+              "type": "string",
+              "const": "bull"
+            },
+            "r": {
+              "description": "Corner radius (mm), above 0 and below d/2.",
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "d",
+            "r"
           ]
         }
       ]
@@ -1823,7 +1867,7 @@
           "type": "boolean"
         },
         "cutter": {
-          "description": "Cutting shape. v1: `flat`.",
+          "description": "Cutting shape: `flat`, `ball` or `bull`.",
           "$ref": "#/$defs/Cutter"
         },
         "flute_length": {

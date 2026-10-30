@@ -19,6 +19,7 @@ use crate::StrategyError;
 use crate::Toolpath;
 use crate::code;
 use crate::fixed_axis;
+use crate::flat_end_mill;
 use pathcraft_geom::Vec3;
 use pathcraft_geom::m;
 use pathcraft_job::Facing;
@@ -43,7 +44,7 @@ impl Strategy for Facing {
             Err(StrategyError::new(code, format!("{op}{field}"), msg))
         };
 
-        let d = ctx.tool.effective_diameter();
+        let d = flat_end_mill(ctx, "facing")?;
         let r = d / 2.0;
         let stock = ctx.stock;
         let h = ctx.heights;
@@ -205,6 +206,7 @@ impl Strategy for Facing {
                     }
                     chains.push(Chain {
                         points,
+                        bends: vec![],
                         material_top,
                         enters_material,
                         dwell: None,
@@ -219,6 +221,7 @@ impl Strategy for Facing {
                     for &t in &centres {
                         chains.push(Chain {
                             points: vec![at(a, t, z), at(b, t, z)],
+                            bends: vec![],
                             material_top,
                             enters_material,
                             dwell: None,

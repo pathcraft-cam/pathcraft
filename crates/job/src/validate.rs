@@ -177,13 +177,6 @@ impl Job {
         {
             e.invalid(ptr(at, "sha256"), "must be 64 lower-case hex digits");
         }
-        if matches!(s.format, PartFormat::Step | PartFormat::ThreeMf) {
-            e.push(
-                code::UNSUPPORTED,
-                ptr(at, "format"),
-                "this build imports STL, DXF and SVG (STEP and 3MF: M3)",
-            );
-        }
     }
 
     fn check_setup(&self, e: &mut Errors, at: &str, s: &Setup) {
@@ -256,11 +249,18 @@ impl Job {
             let at = ptr(at, "verify_part");
             match self.part(id) {
                 None => e.push(code::UNKNOWN_REFERENCE, at, format!("no part `{id}`")),
-                Some(p) if p.source.format != PartFormat::Stl => e.push(
-                    code::UNSUPPORTED,
-                    at,
-                    format!("part `{id}` is not a 3D part; verify_part names an STL of the finished shape"),
-                ),
+                Some(p)
+                    if !matches!(
+                        p.source.format,
+                        PartFormat::Stl | PartFormat::Step | PartFormat::ThreeMf
+                    ) =>
+                {
+                    e.push(
+                        code::UNSUPPORTED,
+                        at,
+                        format!("part `{id}` is not a 3D part; verify_part names an STL, STEP or 3MF of the finished shape"),
+                    )
+                }
                 Some(_) => {}
             }
         }

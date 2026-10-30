@@ -22,6 +22,7 @@ use crate::StrategyError;
 use crate::Toolpath;
 use crate::code;
 use crate::fixed_axis;
+use crate::flat_end_mill;
 use crate::planar;
 use pathcraft_geom::Vec3;
 use pathcraft_job::DRILL_CLEARANCE;
@@ -114,6 +115,7 @@ impl Strategy for Drill {
     fn plan(&self, ctx: &Context) -> Result<Plan, StrategyError> {
         let op = ctx.op_pointer.as_str();
         let axis = fixed_axis(&ctx.tool_axis, op)?;
+        let d_tool = flat_end_mill(ctx, "drill")?;
         let err = |code, field: &str, msg: String| {
             Err(StrategyError::new(code, format!("{op}{field}"), msg))
         };
@@ -198,7 +200,6 @@ impl Strategy for Drill {
                 "no full circles to drill among the selected curves".to_owned(),
             );
         }
-        let d_tool = ctx.tool.effective_diameter();
         let mut chains = Vec::with_capacity(holes.len() * depths.len());
         for (i, p, d) in holes {
             if d < d_tool - 1e-3 {
@@ -230,6 +231,7 @@ impl Strategy for Drill {
             for (k, &z) in depths.iter().enumerate() {
                 chains.push(Chain {
                     points: vec![Vec3::new(p.x, p.y, z)],
+                    bends: vec![],
                     material_top: above,
                     enters_material: true,
                     dwell: if k + 1 == depths.len() { dwell } else { None },
