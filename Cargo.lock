@@ -2111,6 +2111,7 @@ name = "pathcraft-mesh"
 version = "0.0.0"
 dependencies = [
  "pathcraft-geom",
+ "pathcraft-tool",
 ]
 
 [[package]]

@@ -11,9 +11,14 @@
 )]
 
 pub mod bvh;
+pub mod dropcutter;
 mod mesh;
 pub mod stl;
 
 pub use bvh::Bvh;
+pub use dropcutter::Contact;
+pub use dropcutter::ContactKind;
+pub use dropcutter::DropCutter;
+pub use dropcutter::DropError;
 pub use mesh::Mesh;
 pub use mesh::MeshError;
