@@ -65,3 +65,6 @@ features = [{ crate = "tokio", deny = ["net"] }]
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# truck, the STEP reader, pinned to a git revision because its last release is from 2024
+# (architecture §3, roadmap M3.5); Apache-2.0, recorded in ATTRIBUTION.md.
+allow-git = ["https://github.com/ricosjp/truck"]
