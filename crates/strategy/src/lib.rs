@@ -22,6 +22,7 @@ pub mod pocket;
 pub mod profile;
 pub mod rest;
 mod track;
+pub mod zlevel;
 
 pub use context::Context;
 use pathcraft_geom::UnitVec3;
@@ -50,6 +51,9 @@ pub mod code {
     pub const HOLE_LARGER_THAN_TOOL: &str = "hole_larger_than_tool";
     /// Geometry the tool cannot reach (narrower than the tool), reported with its location.
     pub const UNREACHABLE: &str = "unreachable";
+    /// A ball or bull-nose end mill roughs with a flat end mill's clearance and leaves its corner
+    /// radius and scallops on the levels (an info).
+    pub const ROUNDED_CUTTER: &str = "rounded_cutter";
 }
 
 /// Cutting chains along a fixed tool axis.
