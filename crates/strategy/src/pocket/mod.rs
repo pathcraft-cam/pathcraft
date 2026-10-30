@@ -9,8 +9,10 @@
 //! next ring's along the shortest path to it. Zigzag cuts scan lines across the zone and
 //! finishes with the zone's boundary.
 //!
-//! Arcs become straight edges that never leave the zone (`linearize_avoiding`), until `Chain`
-//! can carry arcs to the post (roadmap "Open"). Every link and connector is checked against the zone's edges; one
+//! The rings keep their arcs (`track`); they are measured (nearest points, crossings, rooms) on
+//! their straight edges that never leave the zone (`linearize_avoiding`), and a ring entered
+//! inside an arc follows those edges to the arc's circle. Every link and connector is checked
+//! against the zone's edges; one
 //! that would cross them ends the chain instead. Each chain records how far its start is from
 //! the zone's edges, the room a helix entry may use (linking, M1.11). With a helix entry, a path
 //! that starts with less room than the helix needs (zigzag passes start on the zone's edge) gets
@@ -33,14 +35,14 @@ use crate::code;
 use crate::facing::DEFAULT_STEP_DOWN;
 use crate::fixed_axis;
 use crate::planar;
-use crate::profile::LINEARIZE_TOL;
 use crate::rest;
+use crate::track::Traced;
+use crate::track::Track;
 use pathcraft_geom::OffsetLimits;
 use pathcraft_geom::Polyline;
 use pathcraft_geom::Region;
 use pathcraft_geom::Side;
 use pathcraft_geom::Vec2;
-use pathcraft_geom::Vec3;
 use pathcraft_geom::m;
 use pathcraft_job::CutDirection;
 use pathcraft_job::Pocket;
@@ -54,25 +56,18 @@ pub const MAX_POINTS: usize = 5_000_000;
 
 const EPS: f64 = 1e-9;
 
-/// A closed path of the tool centre, first point repeated at the end.
+/// A closed path of the tool centre, starting on its first vertex.
 #[derive(Debug, Clone)]
 struct Ring {
     depth: usize,
-    points: Vec<Vec2>,
+    path: Traced,
 }
 
-fn closed_points(p: &Polyline, reverse: bool, budget: &mut usize) -> Result<Vec<Vec2>, String> {
+fn ring(p: &Polyline, reverse: bool, budget: &mut usize) -> Result<Traced, String> {
     let pl = if reverse { p.reversed() } else { p.clone() };
     // The zone is on the left of its boundaries; its walls and islands on the right.
     let avoid = if reverse { Side::Left } else { Side::Right };
-    let mut pts = pl
-        .linearize_avoiding(LINEARIZE_TOL, *budget, Some(avoid))
-        .map_err(|e| e.to_string())?;
-    if let Some(&f) = pts.first() {
-        pts.push(f);
-    }
-    *budget = budget.saturating_sub(pts.len());
-    Ok(pts)
+    Traced::new(&pl, Some(avoid), false, budget)
 }
 
 /// Whether segments `ab` and `cd` cross at a point that is not an end of `ab`.
@@ -185,24 +180,6 @@ fn nearest(pts: &[Vec2], p: Vec2) -> Option<(f64, usize, Vec2)> {
     best
 }
 
-/// The closed path `pts` started at point `q` on segment `i`, ending at `q` again.
-fn rotate(pts: &[Vec2], i: usize, q: Vec2) -> Vec<Vec2> {
-    let n = pts.len().saturating_sub(1); // without the repeated first point
-    let mut out = Vec::with_capacity(n + 2);
-    out.push(q);
-    for k in 1..=n {
-        if let Some(&p) = pts.get((i + k) % n)
-            && (p - q).length() > EPS
-        {
-            out.push(p);
-        }
-    }
-    if out.last().is_none_or(|l| (*l - q).length() > EPS) {
-        out.push(q);
-    }
-    out
-}
-
 impl Strategy for Pocket {
     fn plan(&self, ctx: &Context) -> Result<Plan, StrategyError> {
         let op = ctx.op_pointer.as_str();
@@ -308,15 +285,9 @@ impl Strategy for Pocket {
             let mut edges = Vec::new();
             for z in &zone {
                 for b in std::iter::once(z.outer()).chain(z.holes()) {
-                    let pts = closed_points(b, reverse, &mut budget).map_err(big)?;
-                    edges.extend(
-                        pts.windows(2)
-                            .filter_map(|w| Some((*w.first()?, *w.get(1)?))),
-                    );
-                    rings.push(Ring {
-                        depth: 0,
-                        points: pts,
-                    });
+                    let path = ring(b, reverse, &mut budget).map_err(big)?;
+                    edges.extend(path.edges());
+                    rings.push(Ring { depth: 0, path });
                 }
             }
             let edges = Edges(edges);
@@ -335,8 +306,8 @@ impl Strategy for Pocket {
                         }
                         for z in &inner {
                             for b in std::iter::once(z.outer()).chain(z.holes()) {
-                                let points = closed_points(b, reverse, &mut budget).map_err(big)?;
-                                rings.push(Ring { depth: k, points });
+                                let path = ring(b, reverse, &mut budget).map_err(big)?;
+                                rings.push(Ring { depth: k, path });
                             }
                         }
                         k += 1;
@@ -344,10 +315,14 @@ impl Strategy for Pocket {
                     offset_paths(&rings, &edges)
                 }
                 PocketPattern::Zigzag => {
-                    let mut paths =
-                        zigzag_paths(&zone, &edges, over, self.angle, &mut budget).map_err(big)?;
+                    let mut paths: Vec<Track> =
+                        zigzag_paths(&zone, &edges, over, self.angle, &mut budget)
+                            .map_err(big)?
+                            .into_iter()
+                            .map(Track::lines)
+                            .collect();
                     // The finishing pass along the zone's boundary.
-                    paths.extend(rings.iter().map(|r| r.points.clone()));
+                    paths.extend(rings.iter().map(|r| r.path.whole()));
                     paths
                 }
             };
@@ -361,14 +336,13 @@ impl Strategy for Pocket {
                 let need = 2.0 * r;
                 let roomy = roomy_points(&zone, &edges, need);
                 for p in &mut paths {
-                    let Some(&s) = p.first() else { continue };
+                    let Some(s) = p.first() else { continue };
                     if edges.room(s) >= need {
                         continue;
                     }
-                    let closed = p.len() > 2 && p.first() == p.last();
                     // A closed ring may start anywhere along it: try a few starts.
-                    let tries: Vec<usize> = if closed {
-                        let n = p.len() - 1;
+                    let tries: Vec<usize> = if p.is_closed() {
+                        let n = p.pts.len() - 1;
                         let k = n.min(64);
                         (0..k).map(|i| i * n / k).collect()
                     } else {
@@ -377,31 +351,31 @@ impl Strategy for Pocket {
                     let best = tries
                         .iter()
                         .filter_map(|&i| {
-                            let start = *p.get(i)?;
+                            let start = *p.pts.get(i)?;
                             let (d, q) = entry_point(&roomy, &edges, start)?;
                             Some((d, i, q))
                         })
                         .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
                     if let Some((_, i, q)) = best {
                         if i > 0 {
-                            let mut rotated = p.get(i..).unwrap_or(&[]).to_vec();
-                            rotated.extend_from_slice(p.get(1..=i).unwrap_or(&[]));
-                            *p = rotated;
+                            *p = p.rotated(i);
                         }
-                        p.insert(0, q);
+                        *p = p.entered_from(q);
                     }
                 }
             }
             // Room for a helix at each path's start: its distance to the zone's edges.
             let rooms: Vec<f64> = paths
                 .iter()
-                .map(|p| p.first().map_or(0.0, |&s| edges.room(s)))
+                .map(|p| p.first().map_or(0.0, |s| edges.room(s)))
                 .collect();
             let mut prev = ctx.stock.max.z.max(top);
             for &z in &levels {
                 for (p, &room) in paths.iter().zip(&rooms) {
+                    let (points, bends) = p.lift(z);
                     chains.push(Chain {
-                        points: p.iter().map(|q| Vec3::new(q.x, q.y, z)).collect(),
+                        points,
+                        bends,
                         material_top: prev,
                         enters_material: true,
                         dwell: None,
@@ -436,7 +410,7 @@ impl Strategy for Pocket {
 /// Offset rings into chains: from each deepest uncut ring outwards, every ring linked to the
 /// nearest point of the next ring out, until that ring is cut already or the link would cross
 /// the zone's edges.
-fn offset_paths(rings: &[Ring], edges: &Edges) -> Vec<Vec<Vec2>> {
+fn offset_paths(rings: &[Ring], edges: &Edges) -> Vec<Track> {
     let mut order: Vec<usize> = (0..rings.len()).collect();
     // Deepest first; equal depths in the order they were made.
     order.sort_by(|&a, &b| {
@@ -456,16 +430,16 @@ fn offset_paths(rings: &[Ring], edges: &Edges) -> Vec<Vec<Vec2>> {
         if let Some(f) = done.get_mut(start) {
             *f = true;
         }
-        let mut path = first.points.clone();
+        let mut path = first.path.whole();
         let mut depth = first.depth;
         while depth > 0 {
-            let Some(&p) = path.last() else { break };
+            let Some(p) = path.last() else { break };
             // The nearest point among the rings one step out.
             let target = rings
                 .iter()
                 .enumerate()
                 .filter(|(_, r)| r.depth == depth - 1)
-                .filter_map(|(j, r)| nearest(&r.points, p).map(|n| (j, n)))
+                .filter_map(|(j, r)| nearest(&r.path.lin, p).map(|n| (j, n)))
                 .min_by(|a, b| a.1.0.total_cmp(&b.1.0).then(a.0.cmp(&b.0)));
             let Some((j, (_, seg, q))) = target else {
                 break;
@@ -477,7 +451,7 @@ fn offset_paths(rings: &[Ring], edges: &Edges) -> Vec<Vec<Vec2>> {
             if let Some(f) = done.get_mut(j) {
                 *f = true;
             }
-            path.extend(rotate(&next.points, seg, q));
+            path.append(&next.path.round_from(q, seg));
             depth = next.depth;
         }
         out.push(path);

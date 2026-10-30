@@ -64,7 +64,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L1 | `pathcraft-ir` | Machine-neutral toolpath IR (§4) | L0 |
 | L1 | `pathcraft-import` | DXF, SVG, 3MF and STEP (§3) to geom/mesh; tessellation. Takes `&[u8]`, never touches the file system | L0 |
 | L2 | `pathcraft-strategy` | `facing`, `profile`, `pocket`, `drill`, `adaptive`, `dropcutter`, `waterline`, `zlevel`, … each in its own module behind a common `Strategy` trait | L0, L1 |
-| L3 | `pathcraft-linking` | Leads, ramps, helices, retract policy, ordering (TSP: nearest neighbour on a bucket grid, then 2-opt up to 3000 groups, open path from the tool's position), entries (a ramp descends along the chain's own path and retraces at depth; a helix through the start, tangent to the first move, needs the room the strategy reports and a radius below the tool's; a tool that cannot plunge needs one of them; quarter-arc leads on the waste side of outside and inside profiles, and straight leads along the first and last moves, each within the room the strategy measures for each chain end; lead arcs and helix turns are IR arcs), keep-down links | L0–L2 |
+| L3 | `pathcraft-linking` | Leads, ramps, helices, retract policy, ordering (TSP: nearest neighbour on a bucket grid, then 2-opt up to 3000 groups, open path from the tool's position), entries (a ramp descends along the chain's own path, a helix about the centre of each arc of it, and retraces at depth; a helix through the start, tangent to the first move (an arc's tangent), needs the room the strategy reports and a radius below the tool's; a tool that cannot plunge needs one of them; quarter-arc leads on the waste side of outside and inside profiles, and straight leads along the first and last moves, each within the room the strategy measures for each chain end; the chains' arcs, lead arcs and helix turns are IR arcs), keep-down links | L0–L2 |
 | L4 | `pathcraft-post` | Post processors: IR to joint values (inverse kinematics) to text, driven by dialect data (§6) | L0–L3 |
 | L4 | `pathcraft-gcode` | G-code lexer, parser and modal interpreter producing canonical motions (§7) | **L0 only** |
 | L4½ | `pathcraft-oracle` (in `oracle/`) | Simulator, verifier, analytic checks (§8) | **geom, mesh, tool, kin, gcode only** |
@@ -327,21 +327,28 @@ on a corner. A region narrower than the tool is an `unreachable`
 warning with its extent. Levels are even (default step a quarter of the diameter) and depth
 first per loop; linking orders the loops. Tabs add a level at their top; below it each tab span
 is skipped and every stretch between tabs is its own chain, entered beside a tab. **Tab
-placement** (the rule the reference rebuilds, D47): on each closed tool-centre loop (arcs as
-above, within 0.002 mm), starting in the middle of its longest edge (the first on ties) and
-running in the cut direction, with loop length L and n tabs, tab k is centred at
-(k + ½)·L/n and spans `width` along the loop. Arcs become
-straight edges within 0.002 mm, because `Chain` carries points only (carrying the arcs to the
-post is a shared change still open, roadmap "Open"): chords where the remaining material is
-outside the arc, tangent polygons where it is inside (a convex corner of an outside profile),
-so a path never moves towards the material it must leave (`geom::Polyline::linearize_avoiding`).
-Linking chooses each level's entry (plunge, ramp or
-helix, §2); a plunge into material needs a tool that cuts at its centre. **Built: pocket.**
+placement** (the rule the reference rebuilds, D47): on each closed tool-centre loop, linearised
+within 0.002 mm (chords where the remaining material is outside an arc, tangent polygons where
+it is inside, a convex corner of an outside profile: `geom::Polyline::linearize_avoiding`),
+starting in the middle of its longest straight edge (the first on ties) and running in the cut
+direction, with loop length L and n tabs, tab k is centred at (k + ½)·L/n and spans `width`
+along the loop. **Arcs stay arcs** (`strategy::track`, M3.1): the linearised loop is only
+measured (the start, the tab spans, the rooms for leads), and the chains follow the exact
+loop, its arcs as `Chain` arcs that linking passes on as IR arcs and the posts write as G2/G3
+(§6). Where a chain starts or ends on the linearised loop inside an arc (a loop's start on a
+chord, a tab's end), it follows the linearised edges to the nearest point where they touch the
+arc's circle (a chord's end, a tangent's tangent point) and runs on the arc from there, so the
+tab spans are the reference's exactly, and a path never moves towards the material it must
+leave, on the edges as on the arcs. Arcs with a radius below 0.05 mm or above 5 m (which the
+posts would write as chords without knowing the material's side) stay linearised. Linking
+chooses each level's entry (plunge, ramp or helix, §2); a plunge into material needs a tool
+that cuts at its centre. **Built: pocket.**
 The tool centre stays in the zone (the regions shrunk by the tool radius plus `allowance_xy`
 plus the wall margin). The wall margin (`strategy::WALL_MARGIN`, 0.001 mm) is more than the
 post's rounding to 0.001 mm can move a path (up to 0.0007 mm), so no posted coordinate cuts into
 the part, even below the gouge tolerance; the material it leaves is far below `tol.leftover`.
-`offset`: rings of the zone shrunk again by k·stepover, cut from the deepest outwards in one chain
+`offset`: rings of the zone shrunk again by k·stepover (with their arcs, entered as profile loops
+are where a ring starts inside an arc), cut from the deepest outwards in one chain
 per level, each ring joined to the nearest point of the next ring out (a straight move that
 stays in the zone, because along the shortest path to a level set of the boundary distance
 that distance never drops below the level). `zigzag`: scan lines at `angle`, joined where the
@@ -465,6 +472,11 @@ Toolpath { axis: UnitVec3,            # one tool axis for every chain (workpiece
            chains: [Chain],
            reorder: bool }            # linking may reorder the groups to shorten rapids
 Chain    { points: [Vec3],            # tool-tip positions; entered at points[0], fed through all
+           bends: [Straight | Arc { center: Vec3, ccw: bool }],
+                                      # the shape of each move (points[k] → points[k+1]); empty:
+                                      # all straight. An arc lies in the plane normal to `axis`
+                                      # (ccw about it), below a full turn; a helix when its ends
+                                      # differ along the axis
            material_top: f64,         # highest remaining material under the entry, along axis
            enters_material: bool,     # the entry lowers the tool into material
            dwell: Option<f64>,        # seconds at the last point (drill dwell)
@@ -480,7 +492,8 @@ The strategy measures, linking decides: a strategy reports the room it knows abo
 or returns an error naming the room it lacks. Strategies never add entries, leads or rapids.
 
 **Fixed-axis by design.** One `axis` holds for every chain; points are tip positions,
-`material_top` is a height along the axis, and `waste` is a side in the plane normal to it.
+`material_top` is a height along the axis, and `waste` is a side in the plane normal to it,
+the plane the arcs lie in.
 That covers 3-axis work and indexed 3+1 (M6: one `Toolpath` per index position, in a rotated
 frame). Simultaneous work (M7) needs a `Pose` per point and clearance as a surface; it gets its
 own chain type then. Until it exists, strategies match the full tool-axis policy and return
@@ -738,8 +751,9 @@ Dialect {
   written range, pieces no centre fits, an arc before the controller's X/Y position is
   written): chords with both ends on the circle and a sagitta ≤ 0.00025 mm. They deviate from
   the arc to neither side by more than rounding plus 0.00025 mm (within `WALL_MARGIN` at
-  3 decimals), so the post needs no idea which side the material is on. Strategies that turn
-  arcs into chords themselves bias them away from the material (`linearize_avoiding`).
+  3 decimals), so the post needs no idea which side the material is on. Profiles and pockets
+  hand their arcs to the post as arcs (§3); where they keep straight edges themselves they bias
+  them away from the material (`linearize_avoiding`).
 * **Rotary output** (designed now, built in M6). Per block: inverse kinematics (§5.1), then
   unwrapping, then joint-space subdivision to `linearize_tol`, then feed conversion (inverse time
   where the dialect supports it, otherwise an error), then words. Rotary joints move only on the

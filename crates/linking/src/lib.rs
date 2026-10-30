@@ -4,7 +4,8 @@
 //! along the tool axis or only across it at `safe_z`, and a rapid descent stops `RAPID_STANDOFF`
 //! above the remaining material; the rest of the way down is a plunge, a ramp or a helix. Between
 //! chains the tool retracts fully to `safe_z`; the other retract modes return `unsupported`.
-//! Lead arcs and helix turns are IR arcs, which the post writes as G2/G3 (architecture §6).
+//! The arcs of a chain, lead arcs and helix turns are IR arcs, which the post writes as G2/G3
+//! (architecture §6); a ramp along an arc of the chain is a helix about the arc's centre.
 #![forbid(unsafe_code)]
 #![deny(
     clippy::unwrap_used,
@@ -33,6 +34,7 @@ use pathcraft_job::Feeds;
 use pathcraft_job::Lead;
 use pathcraft_job::Linking;
 use pathcraft_job::Retract;
+use pathcraft_strategy::Bend;
 use pathcraft_strategy::Chain;
 use pathcraft_strategy::StrategyError;
 use pathcraft_strategy::Toolpath;
@@ -173,8 +175,19 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
         class: FeedClass::LeadIn,
     };
     for chain in ordered(toolpath, from.p) {
+        if !chain.bends_fit() {
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                op,
+                format!(
+                    "a chain of {} points has {} bends (one per move expected)",
+                    chain.points.len(),
+                    chain.bends.len()
+                ),
+            ));
+        }
         // The chain with its leads: lead-in arc, the cut, lead-out arc.
-        let (lead_in, lead_out) = leads(chain, &p.linking, op)?;
+        let (lead_in, lead_out) = leads(chain, toolpath.axis, &p.linking, op)?;
         let n_in = lead_in.points.len();
         let n_cut = chain.points.len();
         let mut path: Vec<Vec3> = lead_in.points;
@@ -184,6 +197,19 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
         // The shape of the move that ends at each point: the lead-in arc ends on the cut's
         // first point, the lead-out arc on its own end.
         let mut shapes: Vec<Shape> = vec![Shape::Line; path.len()];
+        // The chain's own moves: move k ends on its point k + 1.
+        for k in 0..n_cut.saturating_sub(1) {
+            if let Bend::Arc { center, ccw } = chain.bend(k)
+                && let Some(s) = shapes.get_mut(n_in + k + 1)
+            {
+                *s = Shape::Arc {
+                    center,
+                    normal: toolpath.axis,
+                    ccw,
+                    turns: 0,
+                };
+            }
+        }
         if n_in > 0
             && let Some(s) = shapes.get_mut(n_in)
         {
@@ -261,11 +287,11 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
                     items.push(mv(plunge, start));
                 }
                 Entry::Ramp { angle } => {
-                    let (down, back) = entry::ramp(pts, at.z, angle).map_err(|m| {
+                    let (down, back) = entry::ramp(pts, &shapes, at.z, angle).map_err(|m| {
                         StrategyError::new(code::INVALID_VALUE, entry_at("/ramp/angle"), m)
                     })?;
-                    items.extend(down.into_iter().map(|q| mv(ramp, q)));
-                    items.extend(back.into_iter().map(|q| mv(cut, q)));
+                    items.extend(down.into_iter().map(|(q, s)| shaped(ramp, s, q)));
+                    items.extend(back.into_iter().map(|(q, s)| shaped(cut, s, q)));
                 }
                 Entry::Helix { r, angle } => {
                     if chain.entry_room < 2.0 * r {
@@ -279,7 +305,7 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
                             ),
                         ));
                     }
-                    let (down, flat) = entry::helix(pts, at.z, r, angle).map_err(|m| {
+                    let (down, flat) = entry::helix(pts, &shapes, at.z, r, angle).map_err(|m| {
                         StrategyError::new(code::INVALID_VALUE, entry_at("/helix"), m)
                     })?;
                     items.extend(down.into_iter().map(|(q, s)| shaped(ramp, s, q)));
@@ -325,9 +351,15 @@ impl LeadPath {
 }
 
 /// The leads of `chain`. A lead arc is a quarter circle on the waste side, tangent to the
-/// chain's first or last move, as one IR arc (the post writes it as G2/G3, architecture §6). A
-/// lead that does not fit the room the strategy measured is an error.
-fn leads(chain: &Chain, l: &Linking, op: &str) -> Result<(LeadPath, LeadPath), StrategyError> {
+/// chain's first or last move (an arc's tangent there), as one IR arc (the post writes it as
+/// G2/G3, architecture §6). A lead that does not fit the room the strategy measured is an
+/// error.
+fn leads(
+    chain: &Chain,
+    axis: UnitVec3,
+    l: &Linking,
+    op: &str,
+) -> Result<(LeadPath, LeadPath), StrategyError> {
     let mut out = (LeadPath::none(), LeadPath::none());
     for (k, lead) in [&l.lead_in, &l.lead_out].into_iter().enumerate() {
         let name = if k == 0 { "lead_in" } else { "lead_out" };
@@ -338,6 +370,7 @@ fn leads(chain: &Chain, l: &Linking, op: &str) -> Result<(LeadPath, LeadPath), S
                 let line = LeadPath {
                     points: line_lead(
                         chain,
+                        axis,
                         k,
                         *length,
                         &format!("{op}/linking/{name}/line/length"),
@@ -360,16 +393,12 @@ fn leads(chain: &Chain, l: &Linking, op: &str) -> Result<(LeadPath, LeadPath), S
                 "this operation has no waste side for a lead (only outside and inside profiles do)",
             ));
         };
-        let n = chain.points.len();
-        let (a, b) = if k == 0 {
-            (chain.points.first(), chain.points.get(1))
+        let (end, dir) = if k == 0 {
+            (chain.points.first(), chain.start_direction(axis))
         } else {
-            (
-                n.checked_sub(1).and_then(|i| chain.points.get(i)),
-                n.checked_sub(2).and_then(|i| chain.points.get(i)),
-            )
+            (chain.points.last(), chain.end_direction(axis))
         };
-        let (Some(&p), Some(&q)) = (a, b) else {
+        let (Some(&p), Some(dir)) = (end, dir) else {
             return Err(StrategyError::new(
                 code::INVALID_VALUE,
                 at,
@@ -386,7 +415,6 @@ fn leads(chain: &Chain, l: &Linking, op: &str) -> Result<(LeadPath, LeadPath), S
             ));
         }
         // Direction of travel at that end, and the waste-side normal.
-        let dir = if k == 0 { q - p } else { p - q };
         let len = Vec2::new(dir.x, dir.y).length();
         if len <= 1e-9 {
             return Err(StrategyError::new(
@@ -421,19 +449,25 @@ fn leads(chain: &Chain, l: &Linking, op: &str) -> Result<(LeadPath, LeadPath), S
 }
 
 /// A straight lead of `length` along the chain's first move, ending at its first point
-/// (`k` = 0), or along its last move, starting at its last point (`k` = 1); the point beyond
-/// the chain's end. It must fit the room the strategy measured.
-fn line_lead(chain: &Chain, k: usize, length: f64, at: &str) -> Result<Vec<Vec3>, StrategyError> {
-    let n = chain.points.len();
-    let (end, next) = if k == 0 {
-        (chain.points.first(), chain.points.get(1))
-    } else {
+/// (`k` = 0), or along its last move, starting at its last point (`k` = 1), tangent to an arc
+/// there; the point beyond the chain's end. It must fit the room the strategy measured.
+fn line_lead(
+    chain: &Chain,
+    axis: UnitVec3,
+    k: usize,
+    length: f64,
+    at: &str,
+) -> Result<Vec<Vec3>, StrategyError> {
+    // Away from the chain: back along the first move, on along the last (an arc's tangent).
+    let (end, away) = if k == 0 {
         (
-            n.checked_sub(1).and_then(|i| chain.points.get(i)),
-            n.checked_sub(2).and_then(|i| chain.points.get(i)),
+            chain.points.first(),
+            chain.start_direction(axis).map(|d| -d),
         )
+    } else {
+        (chain.points.last(), chain.end_direction(axis))
     };
-    let (Some(&p), Some(&q)) = (end, next) else {
+    let (Some(&p), Some(away)) = (end, away) else {
         return Err(StrategyError::new(
             code::INVALID_VALUE,
             at,
@@ -450,7 +484,7 @@ fn line_lead(chain: &Chain, k: usize, length: f64, at: &str) -> Result<Vec<Vec3>
             ),
         ));
     }
-    let away = Vec2::new(p.x - q.x, p.y - q.y);
+    let away = Vec2::new(away.x, away.y);
     let len = away.length();
     if len <= 1e-9 {
         return Err(StrategyError::new(
