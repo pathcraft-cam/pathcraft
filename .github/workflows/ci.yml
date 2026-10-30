@@ -3,10 +3,15 @@
 # the other platforms, the runs on main and the nightly run come back when the repository
 # variable FULL_CI is set to "true"; contributors run `cargo xtask ci` (with cargo deny) locally.
 # Reinstating the full CI is open in docs/roadmap.md.
+# To save minutes, pull requests run CI only once they are ready for review (not as drafts), a new
+# push cancels the run of the commit it replaces, and a pull request that changes only Markdown
+# runs just the `assets` and `docs` gates.
 name: ci
 
 on:
   pull_request:
+    # `ready_for_review` runs CI when a draft is marked ready; drafts themselves run nothing.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   schedule:
@@ -16,6 +21,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run for the commit it replaces; runs on main, the
+# nightly run and manual runs are never cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
@@ -23,9 +34,10 @@ env:
 jobs:
   # Every gate of `cargo xtask ci` except cargo deny, which runs in its own job.
   gates:
-    # Reduced CI (D46): pull requests and manual runs only, Linux x86_64 only.
-    if: vars.FULL_CI == 'true' || github.event_name == 'pull_request'
-      || github.event_name == 'workflow_dispatch'
+    # Reduced CI (D46): pull requests and manual runs only, Linux x86_64 only. Never on drafts.
+    if: (vars.FULL_CI == 'true' || github.event_name == 'pull_request'
+      || github.event_name == 'workflow_dispatch')
+      && github.event.pull_request.draft != true
     name: gates (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -42,11 +54,41 @@ jobs:
         with:
           # `xtask docs` reads the `Dn:` commits of the whole history.
           fetch-depth: 0
+      # A pull request whose every changed file is Markdown needs only the gates that read
+      # Markdown. Corpus READMEs are excluded: a test checks that they exist.
+      - name: markdown-only change?
+        id: changes
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          changed=$(git diff --name-only "$BASE...$HEAD")
+          markdown_only=true
+          [ -n "$changed" ] || markdown_only=false
+          while IFS= read -r f; do
+            case "$f" in
+              corpus/*) markdown_only=false ;;
+              *.md) ;;
+              *) markdown_only=false ;;
+            esac
+          done <<<"$changed"
+          echo "markdown_only=$markdown_only" >> "$GITHUB_OUTPUT"
+          if [ "$markdown_only" = true ]; then
+            echo "Markdown-only change: running the assets and docs gates only." >> "$GITHUB_STEP_SUMMARY"
+          fi
       # The runner's rustup installs the toolchain, components and targets from
       # rust-toolchain.toml on first use.
       - run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@v2
-      - run: cargo xtask ci --no-deny
+        with:
+          # A Markdown-only run builds only xtask; its cache would be incomplete.
+          save-if: ${{ steps.changes.outputs.markdown_only != 'true' }}
+      - if: steps.changes.outputs.markdown_only != 'true'
+        run: cargo xtask ci --no-deny
+      - if: steps.changes.outputs.markdown_only == 'true'
+        run: cargo xtask assets && cargo xtask docs
 
   # Tier 2: built and smoke-tested; main and nightly only.
   tier2:
@@ -65,7 +107,7 @@ jobs:
 
   wasm:
     name: wasm
-    if: vars.FULL_CI == 'true'
+    if: vars.FULL_CI == 'true' && github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -78,7 +120,7 @@ jobs:
   # natively through `cargo xtask ci`).
   golden-wasip1:
     name: goldens (wasm32-wasip1)
-    if: vars.FULL_CI == 'true'
+    if: vars.FULL_CI == 'true' && github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -88,7 +130,7 @@ jobs:
       - run: cargo xtask golden --wasi
 
   deny:
-    if: vars.FULL_CI == 'true'
+    if: vars.FULL_CI == 'true' && github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
