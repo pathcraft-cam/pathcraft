@@ -23,7 +23,10 @@ arm, Tier 2, the wasip1 goldens, `cargo deny`, the runs on `main` and the nightl
 switched off, not deleted: setting the repository variable `FULL_CI` to `true` brings them all
 back. Meanwhile every pull request runs the full `cargo xtask ci` (with `cargo deny`) locally and
 says so in its description, and no exit criterion is ticked until the full CI has run green
-again.
+again. To save minutes further, draft pull requests run no CI (it starts when the pull request
+is marked ready for review), a new push cancels the run of the commit it replaces, and a pull
+request that changes only Markdown files (outside `corpus/`) runs just the `assets` and `docs`
+gates.
 
 Estimates are **agent-hours** (one capable coding agent working with tool access, including test
 writing and review fixes). Measured so far, they run high by a factor of about 5 to 8: M0
