@@ -443,7 +443,9 @@ fn verification_part(
             }
             Some(PartGeom::Drawing { .. }) => Err(CommandError::new(
                 code::UNSUPPORTED,
-                format!("part `{id}` is a 2D drawing; `verify_part` names a 3D part (STL, STEP or 3MF)"),
+                format!(
+                    "part `{id}` is a 2D drawing; `verify_part` names a 3D part (STL, STEP or 3MF)"
+                ),
             )
             .at(at("/verify_part"))),
             None => Err(CommandError::new(
