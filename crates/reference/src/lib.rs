@@ -236,8 +236,22 @@ pub(crate) fn tool_diameter(
             format!("no tool `{}`", op.tool),
         )
     })?;
+    // The derived part takes every removal down to a flat bottom, which only a flat end mill
+    // cuts: any other kind is unsupported here (a 3D part with `verify_part` judges it instead).
+    // Unreachable while `Flat` is the only kind.
+    #[allow(unreachable_patterns)]
     let nominal = match t.tool.cutter {
         Cutter::Flat { d } => d,
+        _ => {
+            return Err(Error::new(
+                code::UNSUPPORTED,
+                format!("{at}/tool"),
+                format!(
+                    "tool `{}`: the 2D verification reference models flat end mills only",
+                    op.tool
+                ),
+            ));
+        }
     };
     let d = t.tool.measured_d.unwrap_or(nominal);
     if d.is_finite() && d > 0.0 {

@@ -152,13 +152,23 @@ fn positive(name: &str, x: f64) -> Result<f64, String> {
     }
 }
 
+/// The error for a cutter kind the oracle does not simulate.
+fn unsupported_kind(c: &Cutter) -> String {
+    format!("cutter kind {c:?} is not supported by the verifier yet")
+}
+
 impl ToolModel {
     /// Reads tool data with the oracle's own checks: the measured diameter replaces the nominal
     /// one, and the ramp limit defaults to 90° for centre-cutting tools and 0° otherwise
     /// (oracle.md §2).
     pub fn from_tool(t: &Tool) -> Result<ToolModel, String> {
+        // A cutter kind the oracle cannot simulate yet is an error, so a program for it is never
+        // passed (the caller turns it into a blocking finding). Unreachable while `Flat` is the
+        // only kind; kept for the kinds M3.2 adds until M3.3 simulates them.
+        #[allow(unreachable_patterns)]
         let nominal = match t.cutter {
             Cutter::Flat { d } => d,
+            _ => return Err(unsupported_kind(&t.cutter)),
         };
         let d = positive("cutter diameter", t.measured_d.unwrap_or(nominal))?;
         let flute_length = positive("flute_length", t.flute_length)?;
@@ -169,12 +179,14 @@ impl ToolModel {
             None if t.center_cutting => 90.0,
             None => 0.0,
         };
+        #[allow(unreachable_patterns)]
         let shape = match t.cutter {
             Cutter::Flat { .. } => CutterShape::Flat {
                 radius: d / 2.0,
                 flute_length,
                 shank_radius: shank_d / 2.0,
             },
+            _ => return Err(unsupported_kind(&t.cutter)),
         };
         Ok(ToolModel {
             number: t.number,
