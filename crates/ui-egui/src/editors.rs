@@ -363,10 +363,19 @@ pub(crate) fn tool_fields() -> Vec<Field> {
             "/tool/cutter",
             Kind::Tagged {
                 tag: "kind".to_owned(),
-                variants: vec![Variant::with(
-                    "flat",
-                    vec![Field::req("Cutter diameter (mm)", "/d")],
-                )],
+                // The diameter is one field of every kind (a pointer, not a label, keys it), so
+                // it stays when the user picks another kind.
+                variants: vec![
+                    Variant::with("flat", vec![Field::req("Cutter diameter (mm)", "/d")]),
+                    Variant::with("ball", vec![Field::req("Cutter diameter (mm)", "/d")]),
+                    Variant::with(
+                        "bull",
+                        vec![
+                            Field::req("Cutter diameter (mm)", "/d"),
+                            Field::req("Corner radius (mm)", "/r"),
+                        ],
+                    ),
+                ],
             },
         ),
         Field::num("Measured diameter (mm)", "/tool/measured_d"),
@@ -645,8 +654,9 @@ impl Shell {
                 }
             }
             None => {
-                // A new flat end mill; every dimension must be typed in, and it is not taken for
-                // centre cutting until the user says so (a plunge needs a centre-cutting tool).
+                // A new tool, a flat end mill until the user picks another cutter kind; every
+                // dimension must be typed in, and it is not taken for centre cutting until the
+                // user says so (a plunge needs a centre-cutting tool).
                 let number = tools
                     .iter()
                     .filter_map(|t| t["tool"]["number"].as_u64())

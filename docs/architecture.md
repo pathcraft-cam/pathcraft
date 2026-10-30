@@ -428,7 +428,7 @@ Rules:
 
 ```text
 Tool { id, number: u32 (T word), name,
-       cutter: Flat{d} | Ball{d} | Bull{d, corner_r} | VBit{d, angle, tip_d} | Drill{d, point_angle}
+       cutter: Flat{d} | Ball{d} | Bull{d, r} | VBit{d, angle, tip_d} | Drill{d, point_angle}
              | Chamfer{d, angle, tip_d} | Engraver{d, angle, tip_d},
        measured_d: Option<f64>,                          # measured cutting diameter; replaces d when set
        flute_length, shank_d, stickout, gauge_length, flutes, center_cutting: bool,
@@ -442,16 +442,33 @@ Tool { id, number: u32 (T word), name,
 
 `pathcraft-tool` holds the physical data (`Tool` without `id` and `presets`). The job model's
 tool-library entry adds those two, because a preset names a job `material` and L0 cannot depend
-on L1. v1 implements the `Flat` cutter; the other shapes come with the strategies and oracle
-checks that use them (M3, M5).
+on L1. **Built:** `Flat`, `Ball` and `Bull` (M0.2, M3.2), written `{"kind": "flat", "d": 6}`,
+`{"kind": "ball", "d": 6}` and `{"kind": "bull", "d": 6, "r": 1}`. A bull-nose's corner radius
+`r` lies strictly between 0 and d/2; validation sends r = d/2 to `ball` and r = 0 to `flat`, so
+each shape has one spelling. V-bit, drill, chamfer and engraver come with the strategies and
+oracle checks that use them (M5).
 
-`Cutter::profile(r) -> Option<z>` gives the height of the cutter's lower envelope above the tip at
-radial distance `r`. Every strategy and the simulator reason with this one function (the oracle
-re-implements its own copy).
+`Cutter::profile(ρ) -> Option<z>` gives the height of the cutter's lower envelope above the tip
+at radial distance ρ: 0 for a flat end mill; R − √(R² − ρ²) for a ball (R = d/2); 0 out to
+R − r and then r − √(r² − (ρ − (R − r))²) for a bull-nose; `None` beyond R, below 0, for NaN
+and for a shape that is none. Every strategy and the simulator reason with this one function
+(the oracle re-implements its own copy).
+
+Each operation decides which cutters it takes and refuses the others with `unsupported` at its
+`tool`, naming the cutter and the operation (golden rule 2). Facing, profile, pocket and drill
+take flat end mills only: they plan a flat floor at the tip's height and a vertical wall at the
+tool's radius, and a rounded tip would leave scallops between facing passes, a fillet at the
+foot of every wall and a rounded hole bottom short of the drill depth, all reported as cut. The
+3D operations (M3.7–M3.9) take all three. Until the oracle simulates ball and bull-nose end
+mills (M3.3), it blocks every program for one (§8).
 
 `measured_d` is PathCraft's answer to controller wear compensation. To hold a dimension as the
 tool wears, the operator measures the cutter, enters the value and re-posts. Strategies, post and
-oracle all use the same effective diameter, so the verified path is the cut path. PathCraft never
+oracle all use the same effective diameter, so the verified path is the cut path. A measured
+diameter keeps a bull-nose's corner radius: it is measured across the side, where wear and
+runout show, and says nothing about the separately ground corner, so the nominal `r` stays the
+best known value and the flat bottom absorbs the difference (scaling `r` would model a corner
+change nobody measured); it must stay above 2r. PathCraft never
 emits G41/G42 (§6), because then the controller would offset the path by a radius from its own
 tool table that the oracle never sees.
 
@@ -1142,7 +1159,8 @@ commands they run (the tooltip of each button names its commands, from the table
   `op.update` with a JSON Merge Patch of what changed), a new operation (`op.add`; its feeds
   start from the tool's preset for the stock's material, else empty, never made up), or a part
   (units, the 3 × 4 transform; `job.edit`). The **tool library** window edits the job's tools
-  (`job.edit`; a new tool is not centre cutting until the user says so).
+  (`job.edit`; a new tool is a flat end mill until the user picks ball or bull-nose, whose
+  corner radius is then a field of its own, and is not centre cutting until the user says so).
 
 An editor is a form over a value of the job: it knows which field is a number, a choice or an
 enum, not what the values mean. Applying sends one command (one undo step) with only what

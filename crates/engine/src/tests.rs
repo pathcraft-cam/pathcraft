@@ -918,6 +918,83 @@ fn a_setup_fixture_in_the_tool_path_fails_the_run() {
     );
 }
 
+/// The block job with its 6 mm tool made `cutter`, written as `corpus/block/job.json`.
+fn block_with_cutter(cutter: Value) -> (Ctx, MemHost) {
+    let (_, mut job) = block_files();
+    job["tools"][0]["tool"]["cutter"] = cutter;
+    block_ctx(&[("corpus/block/job.json", serde_json::to_vec(&job).unwrap())])
+}
+
+/// A ball or bull-nose end mill on a facing operation: the strategy refuses it at the
+/// operation's tool, and nothing is written (roadmap M3.2).
+#[test]
+fn facing_with_a_ball_or_bull_nose_end_mill_is_unsupported() {
+    for (cutter, kind) in [
+        (json!({ "kind": "ball", "d": 6 }), "ball end mill"),
+        (
+            json!({ "kind": "bull", "d": 6, "r": 1 }),
+            "bull-nose end mill",
+        ),
+    ] {
+        let (mut ctx, host) = block_with_cutter(cutter);
+        let before = host.0.borrow().len();
+        let e = Registry::new()
+            .invoke(
+                &mut ctx,
+                "job.run",
+                json!({ "path": "corpus/block/job.json", "output": "out.nc" }),
+            )
+            .unwrap_err();
+        assert_eq!(e.code, "unsupported", "{e:?}");
+        assert!(
+            e.message.starts_with(&format!(
+                "facing cuts with a flat end mill only: tool T1 (6 mm flat) is a {kind}"
+            )),
+            "{}",
+            e.message
+        );
+        assert!(
+            matches!(&e.location, Some(Location::File { pointer: Some(p), .. })
+                if p == "/setups/0/operations/0/tool"),
+            "{:?}",
+            e.location
+        );
+        assert_eq!(host.0.borrow().len(), before, "nothing was written");
+    }
+}
+
+/// A hand-written program for a ball end mill: the verifier cannot judge that cutter yet
+/// (until M3.3), so the program does not pass and blocks with `invalid_input`.
+#[test]
+fn the_verifier_blocks_a_program_for_a_ball_end_mill() {
+    let program = posted_text();
+    for cutter in [
+        json!({ "kind": "ball", "d": 6 }),
+        json!({ "kind": "bull", "d": 6, "r": 1 }),
+    ] {
+        let (mut ctx, _) = block_with_cutter(cutter);
+        ctx.host.write("in.nc", program.as_bytes()).unwrap();
+        let v = Registry::new()
+            .invoke(
+                &mut ctx,
+                "gcode.verify",
+                json!({ "gcode": ["in.nc"], "path": "corpus/block/job.json" }),
+            )
+            .unwrap();
+        assert_eq!(v["value"]["pass"], json!(false), "{v}");
+        let blocking: Vec<&Value> = v["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["severity"] == json!("error"))
+            .collect();
+        assert!(
+            blocking.iter().any(|d| d["code"] == json!("invalid_input")),
+            "{blocking:?}"
+        );
+    }
+}
+
 #[test]
 fn nothing_is_written_when_verification_fails() {
     let good = posted_text();
