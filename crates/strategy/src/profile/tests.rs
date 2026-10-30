@@ -1,6 +1,8 @@
 use super::*;
+use crate::Bend;
 use crate::plan;
 use pathcraft_geom::Aabb3;
+use pathcraft_geom::Vec3;
 use pathcraft_geom::Vertex;
 use pathcraft_geom::m;
 use pathcraft_job::Heights;
@@ -95,7 +97,7 @@ fn profile(side: ProfileSide, direction: CutDirection) -> OpKind {
 
 /// Signed area of a chain's XY path (positive: counter-clockwise).
 fn area(c: &Chain) -> f64 {
-    c.points
+    crate::dense(c)
         .windows(2)
         .map(|w| w[0].x * w[1].y - w[1].x * w[0].y)
         .sum::<f64>()
@@ -144,15 +146,24 @@ fn outside_climb_runs_clockwise_around_the_part_and_inside_its_hole_the_other_wa
     // tolerance), closed.
     assert!(area(outline) < 0.0);
     assert_eq!(outline.points.first(), outline.points.last());
-    for q in &outline.points {
+    let path = crate::dense(outline);
+    for q in &path {
         assert!(
             (rect_distance(*q) - 3.0 - crate::WALL_MARGIN).abs() <= LINEARIZE_TOL + 1e-9,
             "{q}"
         );
     }
-    // No point of any edge comes closer to the part than the tool radius: the rounded corners
-    // are tangent polygons outside the arcs, not chords inside them.
-    for w in outline.points.windows(2) {
+    // The rounded corners are arcs, not chords: four quarter circles about the corners.
+    assert_eq!(
+        outline
+            .bends
+            .iter()
+            .filter(|b| matches!(b, Bend::Arc { ccw: false, .. }))
+            .count(),
+        4
+    );
+    // No point of any move comes closer to the part than the tool radius.
+    for w in path.windows(2) {
         for k in 0..=20 {
             let q = w[0] + (w[1] - w[0]) * (k as f64 / 20.0);
             assert!(rect_distance(q) >= 3.0 - 1e-9, "{q}: {}", rect_distance(q));
@@ -172,8 +183,13 @@ fn outside_climb_runs_clockwise_around_the_part_and_inside_its_hole_the_other_wa
     let hole = &p.toolpath.chains[4];
     assert!(area(hole) > 0.0);
     let want = 2.0 - crate::WALL_MARGIN;
-    for q in &hole.points {
-        // On the circle, or on a chord's midpoint (the start) at most 0.002 mm inside it.
+    assert!(
+        hole.bends
+            .iter()
+            .any(|b| matches!(b, Bend::Arc { ccw: true, .. }))
+    );
+    for q in &crate::dense(hole) {
+        // On the circle, or on a chord near the start at most 0.002 mm inside it.
         let r = (*q - Vec3::new(20.0, 10.0, q.z)).length();
         assert!(
             (want - LINEARIZE_TOL - 1e-9..=want + 1e-9).contains(&r),
@@ -273,7 +289,7 @@ fn tabs_leave_spans_uncut_on_the_lowest_levels() {
     let z: Vec<f64> = ch.iter().map(|c| c.points[0].z).collect();
     assert_eq!(z, [-1.5, -3.0, -4.0, -4.5, -4.5, -6.0, -6.0]);
     let len = |c: &Chain| {
-        c.points
+        crate::dense(c)
             .windows(2)
             .map(|w| (w[1] - w[0]).length())
             .sum::<f64>()
@@ -437,4 +453,89 @@ fn line_rooms_run_along_the_end_moves_until_the_part() {
         "{:?}",
         ch.line_room
     );
+}
+
+/// Tabs on a disc: every tab end lies inside an arc of the tool-centre circle. The stretches
+/// start and end exactly where the placement rule puts the tab ends on the linearised loop
+/// (what the reference rebuilds, D47), reach the circle along the linearised edges, and cut the
+/// rest as arcs; nothing comes closer to the disc than the tool radius plus the margin.
+#[test]
+fn tabs_on_arcs_end_where_the_rule_puts_them() {
+    let tabs = Tabs {
+        count: 3,
+        width: 4.0,
+        height: 2.0,
+    };
+    let k = OpKind::Profile(Profile {
+        side: ProfileSide::Outside,
+        direction: CutDirection::Climb,
+        tabs: Some(tabs),
+    });
+    let disc = circle(20.0, 10.0, 8.0);
+    let p = plan(&k, &ctx(vec![disc.clone()])).unwrap();
+    let rho = 8.0 + 3.0 + crate::WALL_MARGIN;
+    // The rule, rebuilt here: the tool-centre circle clockwise (climb, outside), linearised
+    // avoiding the disc, started in the middle of its longest edge.
+    let grown = Region::new(disc, vec![])
+        .unwrap()
+        .offset(3.0 + crate::WALL_MARGIN, OffsetLimits::default())
+        .unwrap();
+    let pts = grown[0]
+        .outer()
+        .reversed()
+        .linearize_avoiding(LINEARIZE_TOL, 100_000, Some(Side::Right))
+        .unwrap();
+    let n = pts.len();
+    let edge = |k: usize| (pts[(k + 1) % n] - pts[k]).length();
+    let mut l = 0;
+    for k in 1..n {
+        if edge(k) > edge(l) {
+            l = k;
+        }
+    }
+    let mut ring = vec![(pts[l] + pts[(l + 1) % n]) * 0.5];
+    ring.extend((1..=n).map(|k| pts[(l + k) % n]));
+    ring.push(ring[0]);
+    let mut cum = vec![0.0];
+    for w in ring.windows(2) {
+        cum.push(cum.last().unwrap() + (w[1] - w[0]).length());
+    }
+    let total = *cum.last().unwrap();
+    let at = |s: f64| {
+        let s = s.rem_euclid(total);
+        let k = cum.partition_point(|&c| c < s).max(1);
+        ring[k - 1] + (ring[k] - ring[k - 1]) * ((s - cum[k - 1]) / (cum[k] - cum[k - 1]))
+    };
+    let bottom: Vec<&Chain> = p
+        .toolpath
+        .chains
+        .iter()
+        .filter(|c| c.points[0].z == -6.0)
+        .collect();
+    assert_eq!(bottom.len(), 3);
+    for (k, ch) in bottom.iter().enumerate() {
+        let c = (k as f64 + 0.5) * total / 3.0;
+        let next = (k as f64 + 1.5) * total / 3.0;
+        let (s0, s1) = (at(c + 2.0), at(next - 2.0));
+        assert!((ch.points[0].xy() - s0).length() < 1e-9, "{k}: start");
+        assert!(
+            (ch.points.last().unwrap().xy() - s1).length() < 1e-9,
+            "{k}: end"
+        );
+        assert!(
+            ch.bends
+                .iter()
+                .any(|b| matches!(b, Bend::Arc { ccw: false, .. }))
+        );
+        for q in crate::dense(ch) {
+            let r = (q.xy() - v(20.0, 10.0)).length();
+            assert!(
+                (rho - 1e-9..=rho + LINEARIZE_TOL + 1e-9).contains(&r),
+                "{k}: {r}"
+            );
+        }
+    }
+    // Above the tabs, whole circles of arcs: a handful of moves instead of hundreds of chords.
+    let top = &p.toolpath.chains[0];
+    assert!(top.points.len() < 10, "{} points", top.points.len());
 }
