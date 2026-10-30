@@ -757,10 +757,11 @@ fn arcs_of_a_chain_are_ir_arcs_with_tangent_leads_and_ramps() {
         .iter()
         .find_map(|i| match i {
             Item::Move(Move {
-                kind: MoveKind::Feed {
-                    class: FeedClass::Cut,
-                    ..
-                },
+                kind:
+                    MoveKind::Feed {
+                        class: FeedClass::Cut,
+                        ..
+                    },
                 shape,
                 to,
                 ..
@@ -789,10 +790,11 @@ fn arcs_of_a_chain_are_ir_arcs_with_tangent_leads_and_ramps() {
         .iter()
         .find_map(|i| match i {
             Item::Move(Move {
-                kind: MoveKind::Feed {
-                    class: FeedClass::LeadIn,
-                    ..
-                },
+                kind:
+                    MoveKind::Feed {
+                        class: FeedClass::LeadIn,
+                        ..
+                    },
                 shape: Shape::Arc { center, .. },
                 ..
             }) => Some(*center),

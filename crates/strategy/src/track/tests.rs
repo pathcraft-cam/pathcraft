@@ -131,10 +131,16 @@ fn a_loop_started_inside_an_arc_reaches_the_circle_along_its_edges() {
             let r = p.length();
             if inside {
                 // Chords: on the circle or inside it by at most the tolerance.
-                assert!((5.0 - LINEARIZE_TOL - 1e-9..=5.0 + 1e-9).contains(&r), "{r}");
+                assert!(
+                    (5.0 - LINEARIZE_TOL - 1e-9..=5.0 + 1e-9).contains(&r),
+                    "{r}"
+                );
             } else {
                 // Tangents: never inside the circle.
-                assert!((5.0 - 1e-9..=5.0 + LINEARIZE_TOL + 1e-9).contains(&r), "{r}");
+                assert!(
+                    (5.0 - 1e-9..=5.0 + LINEARIZE_TOL + 1e-9).contains(&r),
+                    "{r}"
+                );
             }
         }
         assert!((length(&w) - 2.0 * m::PI * 5.0).abs() < 1e-3);
