@@ -1,4 +1,4 @@
-//! Triangle mesh, STL, BVH and slicing.
+//! Triangle mesh, STL, the BVH and the drop-cutter.
 #![forbid(unsafe_code)]
 #![deny(
     clippy::unwrap_used,
@@ -10,8 +10,10 @@
     clippy::indexing_slicing
 )]
 
+pub mod bvh;
 mod mesh;
 pub mod stl;
 
+pub use bvh::Bvh;
 pub use mesh::Mesh;
 pub use mesh::MeshError;
