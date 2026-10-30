@@ -175,9 +175,8 @@ pub struct ImportReport {
 impl fmt::Display for ImportReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let s = self.bbox.size();
-        let plural = |n: usize, one: &str, many: &str| {
-            format!("{n} {}", if n == 1 { one } else { many })
-        };
+        let plural =
+            |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
         write!(
             f,
             "3MF (units in file: {}): {}, {} placed, {} triangles, {} vertices; bounding box {} to {} mm, size {} x {} x {} mm",
@@ -286,7 +285,10 @@ impl fmt::Display for ThreeMfError {
                 message,
             } => write!(f, "{part}, line {line}: {message}"),
             ThreeMfError::TooDeep { part, line, limit } => {
-                write!(f, "{part}, line {line}: elements nested deeper than {limit}")
+                write!(
+                    f,
+                    "{part}, line {line}: elements nested deeper than {limit}"
+                )
             }
             ThreeMfError::Model { line, message } => write!(f, "line {line}: {message}"),
             ThreeMfError::Unsupported { line, what } => {
@@ -385,9 +387,7 @@ pub fn read(
         });
     }
     // The entry's own spelling, for messages.
-    let model_part = zip
-        .find(&model_part)
-        .map_or(model_part, |e| e.name.clone());
+    let model_part = zip.find(&model_part).map_or(model_part, |e| e.name.clone());
     let xml = read_part(&mut zip, &model_part)?;
     let doc_text = utf8(&xml, &model_part)?;
     let doc = parse_xml(doc_text, &model_part, &limits)?;
@@ -492,7 +492,8 @@ impl ContentTypes {
         const PART: &str = "[Content_Types].xml";
         let doc = parse_xml(utf8(bytes, PART)?, PART, limits)?;
         let root = doc.root_element();
-        if root.tag_name().name() != "Types" || root.tag_name().namespace() != Some(CONTENT_TYPES_NS)
+        if root.tag_name().name() != "Types"
+            || root.tag_name().namespace() != Some(CONTENT_TYPES_NS)
         {
             return Err(ThreeMfError::Package {
                 message: format!("{PART} is not an OPC content types part (root <Types>)"),

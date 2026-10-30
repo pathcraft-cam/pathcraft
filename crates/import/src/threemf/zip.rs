@@ -49,27 +49,56 @@ pub enum ZipError {
     /// No end-of-central-directory record: not a ZIP file, or cut off at the end.
     NotZip,
     /// A structure runs past the end of the file or into the wrong place.
-    Truncated { what: &'static str },
+    Truncated {
+        what: &'static str,
+    },
     /// A record does not start with its signature where the directory says it is.
-    BadSignature { what: &'static str, offset: u64 },
+    BadSignature {
+        what: &'static str,
+        offset: u64,
+    },
     /// The archive spans several disks.
     MultiDisk,
-    TooManyEntries { limit: usize },
+    TooManyEntries {
+        limit: usize,
+    },
     /// Two entries with the same name (ignoring ASCII case, as OPC part names compare).
-    DuplicateName { name: String },
-    Encrypted { name: String },
-    UnsupportedMethod { name: String, method: u16 },
+    DuplicateName {
+        name: String,
+    },
+    Encrypted {
+        name: String,
+    },
+    UnsupportedMethod {
+        name: String,
+        method: u16,
+    },
     /// The uncompressed size is over the cap for one entry.
-    EntryTooLarge { name: String, size: u64, limit: u64 },
+    EntryTooLarge {
+        name: String,
+        size: u64,
+        limit: u64,
+    },
     /// The entries read so far would uncompress to more than the cap.
-    TotalTooLarge { limit: u64 },
+    TotalTooLarge {
+        limit: u64,
+    },
     /// The entry would uncompress to more than `limit` times its compressed size.
-    Ratio { name: String, limit: u64 },
+    Ratio {
+        name: String,
+        limit: u64,
+    },
     /// The data does not have the size the directory declares.
-    SizeMismatch { name: String },
+    SizeMismatch {
+        name: String,
+    },
     /// The Deflate data is corrupt.
-    Inflate { name: String },
-    Crc { name: String },
+    Inflate {
+        name: String,
+    },
+    Crc {
+        name: String,
+    },
 }
 
 impl fmt::Display for ZipError {
@@ -303,8 +332,7 @@ fn find_eocd(bytes: &[u8]) -> Option<usize> {
     let first = last.saturating_sub(MAX_COMMENT);
     (first..=last).rev().find(|&at| {
         u32_at(bytes, at) == Some(EOCD_SIG)
-            && u16_at(bytes, at + 20)
-                .is_some_and(|c| at + EOCD_LEN + usize::from(c) == bytes.len())
+            && u16_at(bytes, at + 20).is_some_and(|c| at + EOCD_LEN + usize::from(c) == bytes.len())
     })
 }
 
@@ -393,7 +421,9 @@ fn read_central(cd: &[u8], at: usize, cd_start: usize) -> Result<(Entry, usize),
     let extra_at = name_at + name_len;
     let next = extra_at + extra_len + comment_len;
     let raw_name = cd.get(name_at..extra_at).ok_or(trunc.clone())?;
-    let extra = cd.get(extra_at..extra_at + extra_len).ok_or(trunc.clone())?;
+    let extra = cd
+        .get(extra_at..extra_at + extra_len)
+        .ok_or(trunc.clone())?;
     if next > cd.len() {
         return Err(trunc);
     }

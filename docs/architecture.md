@@ -240,7 +240,7 @@ stays closed with outward normals and a mirrored drawing's arcs stay on their mi
 a drawing's may only turn it about Z, mirror it in its plane, scale it uniformly and move it, so
 its arcs stay circular and its plane level, anything else is `unsupported`), WCS orientations row-major 3×3 rotations. A
 reference to a missing tool, part or machine is `unknown_reference`; values a build does not
-implement yet (STEP and 3MF parts, face and edge selections, stock from a mesh) are
+implement yet (STEP parts, face and edge selections, stock from a mesh) are
 `unsupported`.
 v1 rejects with `unsupported_axis_mode`: a tool axis other than `{"fixed": [0, 0, 1]}`,
 rotary workholding, cylinder stock, cylindrical clearance, and a WCS orientation that tilts
@@ -386,6 +386,25 @@ Rules:
   ignored with a warning; `use`, nested `svg` and units on shape attributes are errors. XML is
   read with `roxmltree` (no DTDs), after a linear scan rejects element nesting deeper than 64,
   because its parser recurses per level.
+* **Built: 3MF** (`import::threemf`, 3MF Core Specification 1.4). The package is a ZIP, read by
+  a bounded reader of PathCraft's own on `miniz_oxide`: stored and Deflate entries, Zip64, the
+  CRC-32 checked, at most 10 000 entries, 512 MiB per entry and 1 GiB in all uncompressed, and
+  above 1 MiB no more than 256 times the compressed size (zip bombs). `_rels/.rels` names the 3D
+  model part (the StartPart relationship), whose content type `[Content_Types].xml` must
+  confirm. The build becomes one mesh: each item's object, a `mesh` of type `model` or
+  `components` placed by their transforms (nested at most 32 deep; a cycle is an error), placed
+  by the item's transform and converted from the model's `unit` (micron to meter) to mm. The
+  unit's family must agree with `units_in_file` as for SVG (metric with mm, inch and foot with
+  inch). Every mesh must be closed, edge-manifold and consistently oriented (the spec's §4.1),
+  else the import fails; a mirroring transform reverses its triangles (D43). Placed meshes keep
+  their own vertices, so touching ones stay manifold, and are not united: where two bounding
+  boxes overlap, a warning says so. Materials and colours are ignored with an info, support
+  objects are left out with a warning, and elements from namespaces PathCraft does not read are
+  ignored with an info (the spec's §2.3.3.1); beam lattices, slices, objects in other model
+  parts (the production extension's `path`), surface objects and any extension the model
+  requires but PathCraft does not read are errors. The XML is read as for SVG (no DTDs, nesting
+  at most 32), vertex and triangle counts are capped at 10 million each, and coordinates
+  beyond 10^6 mm are errors. Being bytes in, it runs in the browser build too.
 * **STEP import** uses `truck-stepio` pinned to a git revision (its last release is from 2024),
   behind a `step` feature that is native-only in v1; the browser build reads STL and 3MF. truck is
   Apache-2.0 only, which `ATTRIBUTION.md` marks (AGENTS.md rule 5). A wrong mesh is as dangerous as a
@@ -883,8 +902,8 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   **`job.run`** (generate + post + verify), **`gcode.verify`**, **`sim.render_png`**, **`part.import`**,
   **`toolpath.generate`**, `job.new`, `job.open`, `job.save`, `op.add`, `op.update`, `op.remove`,
   `post.export`, `machine.list`, `post.list`. Built so far:
-  `command.list`, `command.describe`, `job.validate`, `part.import` (STL, DXF, SVG; the format
-  from the extension), `toolpath.generate` (parts
+  `command.list`, `command.describe`, `job.validate`, `part.import` (STL, 3MF, DXF, SVG; the
+  format from the extension), `toolpath.generate` (parts
   imported with their sha256 checked, strategy, linking, `ir::validate`), `job.run`,
   `gcode.verify`, `sim.render_png`, `machine.list` (the machine library the front end loaded:
   id, name, dialect and axes of each machine, for the UI's machine choice), `view.scene` and
@@ -997,7 +1016,7 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   same bytes; no G-code is returned.
 * Part hashes use an in-crate SHA-256 (FIPS 180-4), so hashing adds no dependency.
 * **CLI** (`pathcraft-cli`): each subcommand is one registry id: `list`, `describe <id>`,
-  `validate <job>`, `import <part.stl|.dxf|.svg> [--inch]`, `generate <job> [--setup <id>]`, and
+  `validate <job>`, `import <part> [--inch]` (STL, 3MF, DXF or SVG), `generate <job> [--setup <id>]`, and
   `run <job> [--setup <id>] [-o <out.nc>]`, `verify <file.nc>... --job <job> [--setup <id>]
   [--tool <n>]...`, `render <job> -o <out.png> [--setup <id>] [--gcode <file.nc>]...
   [--tool <n>]... [--size <px>]`, `call <id> [<json> | @<file>]` for any id, and

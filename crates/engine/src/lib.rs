@@ -47,6 +47,8 @@ pub mod code {
     pub const PART_CHANGED: &str = "part_changed";
     pub const BOUNDING_BOX: &str = "bounding_box";
     pub const IMPORT_WARNING: &str = "import_warning";
+    /// Content an import ignored because it does not change the shape (3MF materials).
+    pub const IMPORT_INFO: &str = "import_info";
     pub const INVALID_TOOLPATH: &str = "invalid_toolpath";
     /// Which finished shape the oracle judged a setup against (D30).
     pub const VERIFY_PART: &str = "verify_part";
@@ -372,3 +374,6 @@ mod corpus_tests;
 
 #[cfg(test)]
 mod edit_tests;
+
+#[cfg(test)]
+mod threemf_tests;

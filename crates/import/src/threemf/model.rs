@@ -236,7 +236,10 @@ impl Parser<'_, '_> {
         match ns {
             BEAM_NS | BEAM_BALLS_NS => {
                 let line = self.line(n);
-                Err(unsupported(line, "a beam lattice (3MF beam lattice extension)"))
+                Err(unsupported(
+                    line,
+                    "a beam lattice (3MF beam lattice extension)",
+                ))
             }
             SLICE_NS => {
                 let line = self.line(n);
@@ -306,8 +309,12 @@ impl Parser<'_, '_> {
         let raw = n
             .attribute("objectid")
             .ok_or_else(|| model_err(line, format!("<{what}> has no objectid")))?;
-        let object = resource_id(raw)
-            .ok_or_else(|| model_err(line, format!("<{what}> objectid `{raw}` is not 1 to 2^31 - 1")))?;
+        let object = resource_id(raw).ok_or_else(|| {
+            model_err(
+                line,
+                format!("<{what}> objectid `{raw}` is not 1 to 2^31 - 1"),
+            )
+        })?;
         let transform = match n.attribute("transform") {
             Some(t) => matrix(t).map_err(|m| model_err(line, m))?,
             None => Affine::ID,
@@ -534,8 +541,15 @@ pub(crate) fn parse(doc: &roxmltree::Document, limits: &Limits) -> Result<Parsed
         })?,
     };
     let mut notes = Vec::new();
-    for (attr, required) in [("requiredextensions", true), ("recommendedextensions", false)] {
-        for prefix in root.attribute(attr).unwrap_or_default().split_ascii_whitespace() {
+    for (attr, required) in [
+        ("requiredextensions", true),
+        ("recommendedextensions", false),
+    ] {
+        for prefix in root
+            .attribute(attr)
+            .unwrap_or_default()
+            .split_ascii_whitespace()
+        {
             let ns = root.lookup_namespace_uri(Some(prefix)).ok_or_else(|| {
                 model_err(
                     root_line,
@@ -575,7 +589,9 @@ pub(crate) fn parse(doc: &roxmltree::Document, limits: &Limits) -> Result<Parsed
                 resources_seen = true;
                 for r in Parser::elements(&c) {
                     if r.tag_name().namespace() != Some(CORE_NS) {
-                        if r.tag_name().namespace() == Some(MATERIAL_NS) && r.attribute("id").is_some() {
+                        if r.tag_name().namespace() == Some(MATERIAL_NS)
+                            && r.attribute("id").is_some()
+                        {
                             p.new_resource(&r, r.tag_name().name())?;
                         }
                         p.foreign(&r)?;
@@ -630,7 +646,13 @@ pub(crate) fn parse(doc: &roxmltree::Document, limits: &Limits) -> Result<Parsed
         });
     }
     if !p.ignored.namespaces.is_empty() {
-        let list: Vec<&str> = p.ignored.namespaces.iter().map(String::as_str).take(8).collect();
+        let list: Vec<&str> = p
+            .ignored
+            .namespaces
+            .iter()
+            .map(String::as_str)
+            .take(8)
+            .collect();
         let more = p.ignored.namespaces.len().saturating_sub(list.len());
         notes.push(Note {
             level: Level::Info,
@@ -686,12 +708,10 @@ struct Builder<'p> {
 
 impl<'p> Builder<'p> {
     fn object(&self, r: &Ref) -> Result<&'p Object, ThreeMfError> {
-        self.parsed.objects.get(&r.object).ok_or_else(|| {
-            model_err(
-                r.line,
-                format!("object {} does not exist", r.object),
-            )
-        })
+        self.parsed
+            .objects
+            .get(&r.object)
+            .ok_or_else(|| model_err(r.line, format!("object {} does not exist", r.object)))
     }
 
     /// The totals of the object `r` places; checks references, cycles, depth and types.
@@ -730,7 +750,10 @@ impl<'p> Builder<'p> {
             } => match o.kind {
                 Kind::Model => {
                     if triangles.is_empty() {
-                        return Err(model_err(o.line, format!("the mesh of object {id} has no triangles")));
+                        return Err(model_err(
+                            o.line,
+                            format!("the mesh of object {id} has no triangles"),
+                        ));
                     }
                     t.triangles = triangles.len() as u64;
                     t.vertices = vertices.len() as u64;
@@ -853,8 +876,14 @@ pub(crate) fn build(parsed: &Parsed, limits: &Limits) -> Result<Built, ThreeMfEr
     }
     // Every model mesh the build uses must be a closed, consistently oriented solid (§4.1).
     for (&id, o) in &parsed.objects {
-        if let (Some(t), Kind::Model, Shape::Mesh { vertices, triangles }) =
-            (b.memo.get(&id), o.kind, &o.shape)
+        if let (
+            Some(t),
+            Kind::Model,
+            Shape::Mesh {
+                vertices,
+                triangles,
+            },
+        ) = (b.memo.get(&id), o.kind, &o.shape)
             && t.meshes > 0
         {
             check_closed(id, o.line, vertices, triangles)?;
