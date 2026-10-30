@@ -10,6 +10,11 @@
 //!   through normal or build dependencies (architecture §11);
 //! - an L4½ crate (the oracle and the verification reference, which judge the generators'
 //!   output) has no `allow` list, or its list names a generator crate ([`GENERATORS`]);
+//! - a feature named in a crate's `native_features` (a native-only feature, such as import's
+//!   `step`) is on by default, enables a dependency that is not optional, or is enabled by a
+//!   portable crate's feature that is not native itself; the native-only walk does not follow
+//!   the optional dependencies such a feature enables, because the wasm build never turns it on
+//!   (`cargo xtask wasm-check` builds without it);
 //! - a crate whose metadata lists `deny_calls` calls one of those methods (a source grep),
 //!   except in the files its `allow_calls` names for that method; an `allow_calls` entry for a
 //!   missing file or a method not in `deny_calls` is an error too;
@@ -77,6 +82,12 @@ pub struct Crate {
     /// Per source file (relative to the manifest directory), the denied methods it may call.
     pub allow_calls: BTreeMap<String, Vec<String>>,
     pub license: Option<String>,
+    /// Features that only native builds turn on (`native_features` in the metadata).
+    pub native_features: Vec<String>,
+    /// The crate's features, as `cargo metadata` lists them.
+    pub features: BTreeMap<String, Vec<String>>,
+    /// Names of its optional normal dependencies.
+    pub optional_deps: BTreeSet<String>,
     /// Source files of the crate's lib and bin targets.
     pub roots: Vec<PathBuf>,
     /// Names of normal and build dependencies (as published, not renamed).
@@ -84,6 +95,40 @@ pub struct Crate {
 }
 
 impl Crate {
+    /// The features `feature` turns on, itself included (its own features, transitively).
+    fn feature_closure(&self, feature: &str) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        let mut todo = vec![feature.to_owned()];
+        while let Some(f) = todo.pop() {
+            if !out.insert(f.clone()) {
+                continue;
+            }
+            for e in self.features.get(&f).into_iter().flatten() {
+                if self.features.contains_key(e) {
+                    todo.push(e.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// The optional dependencies the native features turn on (`dep:x`, `x`, `x/f`, `x?/f`).
+    pub fn native_deps(&self) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        for f in &self.native_features {
+            for g in self.feature_closure(f) {
+                for e in self.features.get(&g).into_iter().flatten() {
+                    let name = e.strip_prefix("dep:").unwrap_or(e);
+                    let name = name.split('/').next().unwrap_or(name).trim_end_matches('?');
+                    if self.optional_deps.contains(name) {
+                        out.insert(name.to_owned());
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// L0–L5 crates and allow-listed crates (the oracle) must stay portable (architecture §11).
     pub fn is_portable(&self) -> bool {
         match self.layer {
@@ -179,6 +224,28 @@ pub fn workspace_crates(meta: &Value) -> Result<Vec<Crate>, String> {
                 })
                 .unwrap_or_default(),
             license: p.get("license").and_then(Value::as_str).map(str::to_owned),
+            native_features: str_list(pc.and_then(|m| m.get("native_features")))
+                .unwrap_or_default(),
+            features: p
+                .get("features")
+                .and_then(Value::as_object)
+                .map(|o| {
+                    o.iter()
+                        .map(|(f, v)| (f.clone(), str_list(Some(v)).unwrap_or_default()))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            optional_deps: p
+                .get("dependencies")
+                .and_then(Value::as_array)
+                .map(|ds| {
+                    ds.iter()
+                        .filter(|d| d.get("optional").and_then(Value::as_bool) == Some(true))
+                        .filter_map(|d| d.get("name").and_then(Value::as_str))
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default(),
             roots,
             deps,
         });
@@ -278,8 +345,65 @@ pub fn check_graph(meta: &Value, workspace_root: &Path) -> Result<Vec<String>, S
         }
     }
 
+    errs.extend(check_native_features(&crates));
     errs.extend(check_native_only(meta, &crates)?);
     Ok(errs)
+}
+
+/// The `native_features` rules (see the module documentation).
+fn check_native_features(crates: &[Crate]) -> Vec<String> {
+    let by_name: BTreeMap<&str, &Crate> = crates.iter().map(|c| (c.name.as_str(), c)).collect();
+    let mut errs = Vec::new();
+    for c in crates {
+        let default = c.feature_closure("default");
+        for f in &c.native_features {
+            if !c.features.contains_key(f) {
+                errs.push(format!(
+                    "{}: native_features names `{f}`, which is not a feature",
+                    c.name
+                ));
+            }
+            if default.contains(f) {
+                errs.push(format!(
+                    "{}: the native-only feature `{f}` is on by default",
+                    c.name
+                ));
+            }
+            for g in c.feature_closure(f) {
+                for e in c.features.get(&g).into_iter().flatten() {
+                    if let Some(d) = e.strip_prefix("dep:")
+                        && !c.optional_deps.contains(d)
+                    {
+                        errs.push(format!(
+                            "{}: the native-only feature `{f}` enables `{d}`, which is not optional",
+                            c.name
+                        ));
+                    }
+                }
+            }
+        }
+        if !c.is_portable() {
+            continue;
+        }
+        for (f, entries) in &c.features {
+            for e in entries {
+                let Some((dep, g)) = e.split_once('/') else {
+                    continue;
+                };
+                let dep = dep.trim_end_matches('?');
+                let native = by_name
+                    .get(dep)
+                    .is_some_and(|d| d.native_features.iter().any(|n| n == g));
+                if native && !c.native_features.contains(f) {
+                    errs.push(format!(
+                        "{}: feature `{f}` turns on the native-only `{dep}/{g}`; list `{f}` in native_features",
+                        c.name
+                    ));
+                }
+            }
+        }
+    }
+    errs
 }
 
 /// Walks the resolved graph (normal and build edges) from every portable crate.
@@ -321,6 +445,11 @@ fn check_native_only(meta: &Value, crates: &[Crate]) -> Result<Vec<String>, Stri
         edges.insert(id, next);
     }
 
+    // Edges into the optional dependencies of native-only features are not followed.
+    let skip: BTreeMap<&str, BTreeSet<String>> = crates
+        .iter()
+        .map(|c| (c.id.as_str(), c.native_deps()))
+        .collect();
     let mut errs = Vec::new();
     for c in crates.iter().filter(|c| c.is_portable()) {
         // Breadth-first, remembering the parent of each node to print the path.
@@ -345,7 +474,12 @@ fn check_native_only(meta: &Value, crates: &[Crate]) -> Result<Vec<String>, Stri
                 ));
                 continue;
             }
+            let skipped = skip.get(id);
             for next in edges.get(id).into_iter().flatten() {
+                let next_name = names.get(next).copied().unwrap_or(next);
+                if skipped.is_some_and(|s| s.contains(next_name)) {
+                    continue;
+                }
                 if seen.insert(next) {
                     parent.insert(next, id);
                     queue.push_back(next);
@@ -830,6 +964,9 @@ mod tests {
                 ("src/main.rs".to_owned(), vec!["unwrap".to_owned()]),
             ]),
             license: None,
+            native_features: vec![],
+            features: BTreeMap::new(),
+            optional_deps: BTreeSet::new(),
             roots: vec![],
             deps: vec![],
         };
@@ -854,5 +991,95 @@ mod tests {
         assert_eq!(e.len(), 2, "{e:?}");
         assert!(e[0].contains("a.rs:1"), "{e:?}");
         assert!(e[1].contains("a.rs:3"), "{e:?}");
+    }
+
+    /// Gives a fake package features, optional dependencies and `native_features`.
+    fn with_features(
+        m: &mut Value,
+        name: &str,
+        features: Value,
+        optional: &[&str],
+        native: &[&str],
+    ) {
+        let packages = m["packages"].as_array_mut().unwrap();
+        let p = packages.iter_mut().find(|p| p["name"] == name).unwrap();
+        p["features"] = features;
+        p["metadata"]["pathcraft"]["native_features"] = json!(native);
+        for d in p["dependencies"].as_array_mut().unwrap() {
+            if optional.contains(&d["name"].as_str().unwrap()) {
+                d["optional"] = json!(true);
+            }
+        }
+    }
+
+    fn step_workspace() -> Value {
+        meta(
+            &[
+                (
+                    "pathcraft-import",
+                    json!(1),
+                    None,
+                    vec!["truck"],
+                    "crates/import",
+                ),
+                (
+                    "pathcraft-engine",
+                    json!(5),
+                    None,
+                    vec!["pathcraft-import"],
+                    "crates/engine",
+                ),
+            ],
+            &[("truck", vec!["getrandom"]), ("getrandom", vec![])],
+        )
+    }
+
+    /// M3.5: a native-only feature may reach native-only crates; the wasm build never turns it
+    /// on (wasm-check builds without it).
+    #[test]
+    fn native_features_may_reach_native_only_crates() {
+        let mut m = step_workspace();
+        assert_eq!(errors(&m).len(), 2, "{:?}", errors(&m));
+        with_features(
+            &mut m,
+            "pathcraft-import",
+            json!({ "step": ["dep:truck"] }),
+            &["truck"],
+            &["step"],
+        );
+        with_features(
+            &mut m,
+            "pathcraft-engine",
+            json!({ "step": ["pathcraft-import/step"] }),
+            &[],
+            &["step"],
+        );
+        assert_eq!(errors(&m), Vec::<String>::new());
+    }
+
+    #[test]
+    fn native_features_are_off_by_default_and_declared_by_their_users() {
+        let mut m = step_workspace();
+        with_features(
+            &mut m,
+            "pathcraft-import",
+            json!({ "step": ["dep:truck"], "default": ["step"] }),
+            &["truck"],
+            &["step"],
+        );
+        with_features(
+            &mut m,
+            "pathcraft-engine",
+            json!({ "files": ["pathcraft-import/step"] }),
+            &[],
+            &[],
+        );
+        let e = errors(&m);
+        assert_eq!(e.len(), 2, "{e:?}");
+        assert!(e[0].contains("`step` is on by default"), "{e:?}");
+        assert!(
+            e[1].contains("feature `files` turns on the native-only `pathcraft-import/step`"),
+            "{e:?}"
+        );
     }
 }

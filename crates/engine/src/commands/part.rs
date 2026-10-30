@@ -10,6 +10,7 @@ use crate::Output;
 use crate::code;
 use crate::load::PartGeom;
 use crate::load::import_drawing;
+use crate::load::import_step;
 use crate::load::import_stl;
 use pathcraft_job::PartFormat;
 use pathcraft_job::Units;
@@ -22,10 +23,12 @@ pub struct Import;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ImportParams {
-    /// An STL (binary or ASCII), DXF or SVG file; the extension names the format.
+    /// An STL (binary or ASCII), STEP (`.step`, `.stp`; native builds only), DXF or SVG file;
+    /// the extension names the format.
     pub path: String,
-    /// The file's units where it does not state them (STL never does; DXF `$INSUNITS` and SVG
-    /// lengths with units win, a contradiction is an error). Default: `mm`.
+    /// The file's units where it does not state them (STL never does; DXF `$INSUNITS`, SVG
+    /// lengths with units and STEP's length unit win, a contradiction is an error). Default:
+    /// `mm`.
     #[serde(default)]
     pub units_in_file: Units,
 }
@@ -62,10 +65,13 @@ impl Command for Import {
 
     fn docs() -> CommandDocs {
         CommandDocs {
-            summary: "Import an STL part or a DXF/SVG drawing and report its size; the bounding box is always reported.".into(),
+            summary: "Import an STL or STEP part or a DXF/SVG drawing and report its size; the bounding box is always reported.".into(),
             body: "STL has no units, so `units_in_file` must be right: an inch file read as mm is \
                    25.4 times too small, and the bounding box (an `info` diagnostic) is how you see \
-                   it. A drawing reports its curves; anything it skips or joins is a warning. The \
+                   it. A STEP file's solid is tessellated within 0.01 mm and validated (every face \
+                   meshed, the mesh closed, the bounding boxes agreeing); any failure is an error \
+                   that suggests exporting STL or 3MF, and builds without STEP (the browser) say \
+                   so. A drawing reports its curves; anything it skips or joins is a warning. The \
                    part stays in the session for later commands."
                 .into(),
             read_only: true,
@@ -92,13 +98,14 @@ impl Command for Import {
             .unwrap_or_default();
         let format = match ext.as_str() {
             "stl" => PartFormat::Stl,
+            "step" | "stp" => PartFormat::Step,
             "dxf" => PartFormat::Dxf,
             "svg" => PartFormat::Svg,
             _ => {
                 return Err(CommandError::new(
                     code::UNSUPPORTED,
                     format!(
-                        "{}: the extension names no format this command reads (stl, dxf, svg)",
+                        "{}: the extension names no format this command reads (stl, step, stp, dxf, svg)",
                         p.path
                     ),
                 ));
@@ -108,6 +115,10 @@ impl Command for Import {
         let (part, diagnostics) = match format {
             PartFormat::Stl => {
                 let (mesh, d) = import_stl(&p.path, &bytes, p.units_in_file)?;
+                (PartGeom::Solid(mesh), d)
+            }
+            PartFormat::Step => {
+                let (mesh, d) = import_step(&p.path, &bytes, p.units_in_file)?;
                 (PartGeom::Solid(mesh), d)
             }
             _ => {

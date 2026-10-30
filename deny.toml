@@ -7,7 +7,15 @@ all-features = false
 [advisories]
 version = 2
 yanked = "deny"
-ignore = []
+# Unmaintained (not vulnerable) crates that truck, the STEP reader, depends on (roadmap M3.5,
+# architecture §3); they reach only the native-only `step` feature of pathcraft-import. For the
+# owner to confirm with M3.5 (its pull request names them).
+ignore = [
+    # cgmath: truck's vector and matrix types.
+    { id = "RUSTSEC-2026-0196", reason = "truck (STEP import) is built on cgmath; native-only step feature" },
+    # proc-macro-error: build time only, in truck's and ruststep's derive macros.
+    { id = "RUSTSEC-2024-0370", reason = "build-time helper of truck's and ruststep's derive macros" },
+]
 
 [licenses]
 version = 2
@@ -35,6 +43,12 @@ unused-allowed-license = "allow"
 exceptions = [
     { crate = "epaint_default_fonts", allow = ["OFL-1.1", "Ubuntu-font-1.0"] },
 ]
+# truck-assembly states no licence in its manifest; the truck repository it is built from is
+# Apache-2.0 as a whole (its root LICENSE, read at the pinned revision; ATTRIBUTION.md).
+[[licenses.clarify]]
+crate = "truck-assembly"
+expression = "Apache-2.0"
+license-files = []
 
 [bans]
 multiple-versions = "warn"

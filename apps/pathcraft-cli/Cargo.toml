@@ -10,7 +10,7 @@ publish.workspace = true
 layer = 7
 
 [dependencies]
-pathcraft-engine = { path = "../../crates/engine" }
+pathcraft-engine = { path = "../../crates/engine", features = ["step"] }
 pathcraft-job = { path = "../../crates/job" }
 pathcraft-mcp = { path = "../../crates/mcp" }
 serde_json.workspace = true

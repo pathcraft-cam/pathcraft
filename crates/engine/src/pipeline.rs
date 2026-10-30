@@ -413,13 +413,14 @@ pub(crate) fn planar_in_workpiece(
 
 /// The finished shape the oracle judges a setup against, in the WCS (D30): the setup's
 /// `verify_part`; else the operations' one 3D part; else, when every operation works on a
-/// drawing, the part derived from them (`derive`). The note says which.
+/// drawing, the part derived from them (`derive`). The note says which, and the id is the job
+/// part's when the shape is one.
 fn verification_part(
     loaded: &Loaded,
     setup: usize,
     context: &Context,
     parts: &BTreeMap<String, PartGeom>,
-) -> Result<(Mesh, Diagnostic), CommandError> {
+) -> Result<(Mesh, Diagnostic, Option<String>), CommandError> {
     let job = &loaded.job;
     let s = job
         .setups
@@ -442,7 +443,7 @@ fn verification_part(
             }
             Some(PartGeom::Drawing { .. }) => Err(CommandError::new(
                 code::UNSUPPORTED,
-                format!("part `{id}` is a 2D drawing; `verify_part` names a 3D part (STL)"),
+                format!("part `{id}` is a 2D drawing; `verify_part` names a 3D part (STL or STEP)"),
             )
             .at(at("/verify_part"))),
             None => Err(CommandError::new(
@@ -455,6 +456,7 @@ fn verification_part(
         return Ok((
             solid(id)?,
             note(format!("verified against `verify_part` `{id}`")),
+            Some(id.clone()),
         ));
     }
     let mut ids: Vec<&str> = s
@@ -469,6 +471,7 @@ fn verification_part(
         [one] if !drawing(one) => Ok((
             solid(one)?,
             note(format!("verified against part `{one}`")),
+            Some((*one).to_owned()),
         )),
         list if !list.is_empty() && list.iter().all(drawing) => {
             let cuts = setup_cuts(loaded, setup, context, parts)?;
@@ -476,7 +479,7 @@ fn verification_part(
                 CommandError::new(
                     code::UNSUPPORTED,
                     format!(
-                        "cannot derive the part to verify against: {e}; set the setup's `verify_part` to an STL of the finished shape"
+                        "cannot derive the part to verify against: {e}; set the setup's `verify_part` to an STL or STEP of the finished shape"
                     ),
                 )
                 .at(at("/verify_part"))
@@ -487,6 +490,7 @@ fn verification_part(
                 note(format!(
                     "verified against a part derived from the drawing and the operations ({n} triangles); `verify_part` with a model of the finished shape checks more (D30)"
                 )),
+                None,
             ))
         }
         _ => Err(CommandError::new(
@@ -584,7 +588,11 @@ pub(crate) fn verify_input(
         .setups
         .get(setup)
         .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no setup"))?;
-    let (part, note) = verification_part(loaded, setup, context, parts)?;
+    let (part, note, part_id) = verification_part(loaded, setup, context, parts)?;
+    // A STEP part is a tessellation; the oracle's report states its tolerance (oracle.md §1).
+    let tessellation_tol = part_id
+        .and_then(|id| job.parts.iter().find(|p| p.id == id))
+        .and_then(|p| crate::load::tessellation_tolerance(p.source.format));
 
     let profile = match machine.controller.dialect.as_str() {
         "grbl-1.1" => pathcraft_gcode::Profile::grbl_1_1(),
@@ -676,7 +684,7 @@ pub(crate) fn verify_input(
         },
         resolution: pathcraft_oracle::Resolution::owner(&tolerances),
         start: start.p,
-        tessellation_tol: None,
+        tessellation_tol,
         // Fixtures in the WCS (the job gives them in the job frame, architecture §3).
         fixtures: s
             .fixtures

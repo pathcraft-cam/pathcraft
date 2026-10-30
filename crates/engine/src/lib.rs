@@ -372,3 +372,6 @@ mod corpus_tests;
 
 #[cfg(test)]
 mod edit_tests;
+
+#[cfg(test)]
+mod step_tests;

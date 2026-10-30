@@ -8,6 +8,8 @@ publish.workspace = true
 
 [package.metadata.pathcraft]
 layer = 1
+# Only native builds turn these on (architecture §11; `cargo xtask layers`).
+native_features = ["step"]
 
 [features]
 # STEP import through truck (architecture §3). Native only: a panic inside truck can only be
