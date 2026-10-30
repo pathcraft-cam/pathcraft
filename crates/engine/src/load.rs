@@ -459,23 +459,17 @@ pub(crate) fn import_3mf(
         pathcraft_job::Units::Inch => stl::Units::Inches,
     };
     let (mesh, report) = threemf::read(bytes, units, threemf::Limits::default()).map_err(|e| {
-        // Lines are lines of the model part inside the package, which the message names.
-        let line = match &e {
-            threemf::ThreeMfError::Model { line, .. }
-            | threemf::ThreeMfError::Unsupported { line, .. }
-            | threemf::ThreeMfError::Cycle { line, .. }
-            | threemf::ThreeMfError::ComponentsTooDeep { line, .. }
-            | threemf::ThreeMfError::NotClosed { line, .. }
-            | threemf::ThreeMfError::Orientation { line, .. } => Some(*line),
-            _ => None,
-        };
-        let part = match &e {
-            threemf::ThreeMfError::Xml { .. } | threemf::ThreeMfError::TooDeep { .. } => {
-                String::new()
-            }
-            _ if line.is_some() => " (model part)".to_owned(),
-            _ => String::new(),
-        };
+        // These messages give lines of the model part inside the package, not of the file.
+        let in_model = matches!(
+            e,
+            threemf::ThreeMfError::Model { .. }
+                | threemf::ThreeMfError::Unsupported { .. }
+                | threemf::ThreeMfError::Cycle { .. }
+                | threemf::ThreeMfError::ComponentsTooDeep { .. }
+                | threemf::ThreeMfError::NotClosed { .. }
+                | threemf::ThreeMfError::Orientation { .. }
+        );
+        let part = if in_model { " (model part)" } else { "" };
         CommandError::new(code::IMPORT_FAILED, format!("{path}{part}: {e}")).at(at(None))
     })?;
     let mut diags = vec![Diagnostic::new(
