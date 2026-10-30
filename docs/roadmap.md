@@ -201,7 +201,8 @@ Exit criteria:
 
 ## M3 — 3D finishing and roughing (≈ 152 h)
 
-Blocked by: —
+Blocked by: D51, D52 (the STEP criterion and M3.12; truck's transcendentals and unmaintained
+dependencies)
 
 Scope: STEP import (pinned `truck-stepio` with the validation wrapper, architecture §3) and 3MF import, ball and bull-nose cutters, drop-cutter
 raster/parallel finishing, waterline, Z-level roughing with allowance, hemisphere and freeform corpus
@@ -219,14 +220,14 @@ before the finishing strategies.
 | M3.2 | tool: ball and bull-nose cutters (`Cutter::Ball`, `Cutter::Bull` with corner radius), their profile functions, the job and tool schema (additive, D27), the UI's tool editor fields; every consumer that matches on `Cutter` handles them or returns `unsupported` | 6 | ✓ #69 (0.6 h) |
 | M3.3 | oracle, by the oracle-only agent session the owner assigned (D49, under D33; it writes no M3 generator package): golden-section sweep and exact part check for ball and bull-nose cutters, the measured-scallop metric, the hemisphere analytic band (oracle.md §3), injected-fault and mutation tests for the new shapes (after M3.2) | 20 | |
 | M3.4 | import: 3MF (zip container, the core model's mesh objects and build transforms, units; the browser build reads it too); a zip reader on the existing `miniz_oxide` or an audited permissive crate | 10 | ✓ #66 (1 h) |
-| M3.5 | import: STEP through `truck-stepio` pinned to a git revision, behind the native-only `step` feature, with the validation wrapper of architecture §3 (every declared face meshed, closed mesh, bounding boxes agree, a truck panic caught at the boundary) and the regression test for a file that makes truck drop a face; licences audited (truck is Apache-2.0 only, marked in `ATTRIBUTION.md`) | 18 | |
+| M3.5 | import: STEP through `truck-stepio` pinned to a git revision, behind the native-only `step` feature, with the validation wrapper of architecture §3 (every declared face meshed, closed mesh, bounding boxes agree, a truck panic caught at the boundary) and the regression test for a file that makes truck drop a face; licences audited (truck is Apache-2.0 only, marked in `ATTRIBUTION.md`) | 18 | ✓ #68 (2 h) |
 | M3.6 | mesh: a spatial index (BVH) for part meshes; drop-cutter core for flat, ball and bull-nose cutters (vertex, edge and facet contact), cutter-location height at any XY; the exit-criterion test against the oracle's opening on 5 meshes (after M3.2) | 16 | |
 | M3.7 | `dropcutter` strategy: raster/parallel finishing (stepover, angle, boundary, allowance, the contact-surface rule that keeps the cutter on the part), linked by M1's linking (after M3.6) | 14 | |
 | M3.8 | `waterline` strategy: constant-Z contours of the cutter-location surface at each level (push-cutter or slice-and-offset), closed loops with direction and ordering (after M3.6) | 16 | |
 | M3.9 | `zlevel` roughing: the part sliced at step-down levels, each level pocketed with allowance (the M1 pocket on slices), unreachable material reported (after M3.2) | 16 | |
 | M3.10 | job, engine, CLI, MCP and UI: the `dropcutter`, `waterline` and `zlevel` operation kinds (additive, D27), mesh parts in `job.run`, the UI's editors for them and the action table entry for each | 12 | |
 | M3.11 | corpus: hemisphere (R25), stepped bosses, thin wall and a freeform part, generated in code as STL, with goldens, floors and injected faults; the exit-criterion tests on them (after M3.3, M3.7–M3.9) | 10 | |
-| M3.12 | STEP corpus: the 33 NIST CTC, FTC and STC files (AP203 and AP242) in `p3rd1x/pathcraft-corpus` (D50), fetched at a pinned commit and checked against its `SHA256SUMS` by `xtask`, never committed here; the import test (≥ 30/33, every failure an error) (after M3.5) | 8 | |
+| M3.12 | STEP corpus: the 33 NIST CTC, FTC and STC files (AP203 and AP242) in `p3rd1x/pathcraft-corpus` (D50), fetched at a pinned commit and checked against its `SHA256SUMS` by `xtask`, never committed here; the import test (≥ 30/33, every failure an error) (after M3.5; **(proposed, open: D52)**: truck meshes 9 of the 33 files) | 8 | |
 
 Exit criteria:
 - [ ] Hemisphere R25, ball R3, stepover 1.0 mm: measured scallop within the [oracle.md](oracle.md) §3 analytic band; coverage ≥ 99 % within scallop_max + tol.
@@ -390,6 +391,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Desktop UI (D42): whether automatic recalculation is fast enough for large jobs (it is manual
   until then), and how much simulation and verification productive use needs; the owner decides
   once there is experience with M2.
+- STEP import (M3.5) has no time limit: truck works on `nist_ftc_08_asme1_rc.stp` for more than
+  five minutes (optimised build) before any check can run. A time budget needs a clock or a
+  cancellation flag from the `Host` (§11 forbids wall-clock time below L6); until then the
+  native front end's user cancels it.
 - `cargo fuzz` targets for the gcode parser and the importers in M1, ahead of the 24 h run in
   M5. M0 has seeded random-input tests (every command, STL, the parser).
 - The simple corpus parts are generated in code (`crates/engine/src/corpus_tests.rs`, rewritten

@@ -376,4 +376,7 @@ mod corpus_tests;
 mod edit_tests;
 
 #[cfg(test)]
+mod step_tests;
+
+#[cfg(test)]
 mod threemf_tests;

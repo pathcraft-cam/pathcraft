@@ -14,7 +14,7 @@ layer = 7
 # (opening URLs), no web screen reader; accesskit for screen readers is off for now (roadmap,
 # "Open").
 eframe = { version = "0.36.2", default-features = false, features = ["wgpu", "wayland", "x11"] }
-pathcraft-engine = { path = "../../crates/engine" }
+pathcraft-engine = { path = "../../crates/engine", features = ["step"] }
 pathcraft-job = { path = "../../crates/job" }
 pathcraft-mcp = { path = "../../crates/mcp" }
 pathcraft-ui-egui = { path = "../../crates/ui-egui", features = ["wgpu"] }
