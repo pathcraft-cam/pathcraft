@@ -292,3 +292,9 @@ fn other_tool_axes_are_unsupported() {
         "unsupported_axis_mode"
     );
 }
+
+#[test]
+fn ball_and_bull_nose_end_mills_are_refused() {
+    let kind = pathcraft_job::OpKind::Facing(facing());
+    crate::assert_refuses_round_cutters(&ctx(), &kind, "facing");
+}

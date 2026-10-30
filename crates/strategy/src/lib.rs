@@ -216,6 +216,36 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
     }
 }
 
+/// The cutting diameter (the measured one when set) of an operation that cuts with a flat end
+/// mill only, or `unsupported` at the operation's `tool`, naming the cutter and the operation.
+///
+/// Facing, profile, pocket and drill plan a flat floor at the tip's height and a vertical wall
+/// at the tool's radius, which only a flat end mill cuts. A ball or bull-nose end mill would
+/// leave its rounded tip's profile in the floor and the foot of every wall: scallops between
+/// facing passes, a fillet along profiles and pocket walls, a rounded hole bottom whose
+/// full-diameter depth is short of the drill depth. The operation would report that material
+/// as cut, so it refuses such a tool (golden rule 2); the 3D operations of M3 take them.
+pub fn flat_end_mill(ctx: &Context, operation: &str) -> Result<f64, StrategyError> {
+    let tool = &ctx.tool;
+    match tool.cutter {
+        pathcraft_tool::Cutter::Flat { .. } => Ok(tool.effective_diameter()),
+        pathcraft_tool::Cutter::Ball { .. } | pathcraft_tool::Cutter::Bull { .. } => {
+            Err(StrategyError::new(
+                code::UNSUPPORTED,
+                format!("{}/tool", ctx.op_pointer),
+                format!(
+                    "{operation} cuts with a flat end mill only: tool T{} ({}) is a {}, whose \
+                     rounded tip would leave material where {operation} plans a flat floor and a \
+                     vertical wall",
+                    tool.number,
+                    tool.name,
+                    tool.cutter.kind_name()
+                ),
+            ))
+        }
+    }
+}
+
 /// The fixed tool axis of a policy, or `unsupported_axis_mode` for everything v1 cannot machine.
 pub fn fixed_axis(policy: &ToolAxis, op_pointer: &str) -> Result<UnitVec3, StrategyError> {
     let at = format!("{op_pointer}/tool_axis");
@@ -241,6 +271,40 @@ pub fn fixed_axis(policy: &ToolAxis, op_pointer: &str) -> Result<UnitVec3, Strat
             format!("{at}/simultaneous"),
             "simultaneous tool axes are not implemented yet",
         )),
+    }
+}
+
+/// Checks that `kind` plans with its flat end mill in `c` and refuses a ball and a bull-nose
+/// end mill of the same diameter with `unsupported` at the operation's tool, naming both.
+#[cfg(test)]
+pub(crate) fn assert_refuses_round_cutters(c: &Context, kind: &OpKind, operation: &str) {
+    use pathcraft_tool::Cutter;
+    assert!(
+        plan(kind, c).is_ok(),
+        "{operation} plans with its flat end mill"
+    );
+    let d = c.tool.cutter.diameter();
+    for (cutter, name) in [
+        (Cutter::Ball { d }, "ball end mill"),
+        (Cutter::Bull { d, r: d / 4.0 }, "bull-nose end mill"),
+    ] {
+        let mut c = c.clone();
+        c.tool.cutter = cutter;
+        // A measured diameter changes nothing: the shape is what is refused.
+        for measured in [None, Some(d - 0.01)] {
+            c.tool.measured_d = measured;
+            let e = plan(kind, &c).unwrap_err();
+            assert_eq!(e.code, code::UNSUPPORTED, "{operation}, {name}: {e:?}");
+            assert_eq!(e.pointer, format!("{}/tool", c.op_pointer));
+            assert!(
+                e.message.starts_with(&format!(
+                    "{operation} cuts with a flat end mill only: tool T{} ({}) is a {name}",
+                    c.tool.number, c.tool.name
+                )),
+                "{}",
+                e.message
+            );
+        }
     }
 }
 

@@ -455,6 +455,12 @@ fn line_rooms_run_along_the_end_moves_until_the_part() {
     );
 }
 
+#[test]
+fn ball_and_bull_nose_end_mills_are_refused() {
+    let kind = profile(ProfileSide::Outside, CutDirection::Climb);
+    crate::assert_refuses_round_cutters(&plate(), &kind, "profile");
+}
+
 /// Tabs on a disc: every tab end lies inside an arc of the tool-centre circle. The stretches
 /// start and end exactly where the placement rule puts the tab ends on the linearised loop
 /// (what the reference rebuilds, D47), reach the circle along the linearised edges, and cut the
