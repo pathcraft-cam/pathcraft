@@ -17,7 +17,9 @@
 //! A face is labelled at one point inside it: from the middle of a boundary edge along the
 //! normal into the face, halfway to the nearest boundary crossing. Where a face's boundaries
 //! meet themselves or each other at a vertex, each copy of the vertex moves `PINCH` into the
-//! face, which keeps the regions valid and only ever makes the material smaller.
+//! face, which keeps the regions valid and only makes the material smaller. Points a boundary
+//! can do without (nearly straight runs) are left out within `SIMPLIFY`, far below the wall
+//! margin.
 
 use super::slice;
 use pathcraft_geom::Aabb2;
@@ -28,13 +30,22 @@ use pathcraft_geom::Vec2;
 use pathcraft_geom::Vec3;
 use pathcraft_geom::Vertex;
 use pathcraft_geom::arrange;
+use pathcraft_geom::m;
 use pathcraft_mesh::Mesh;
 use std::collections::BTreeMap;
 
 /// How far (mm) the copies of a vertex where boundaries meet move into their face.
-const PINCH: f64 = 1e-6;
+const PINCH: f64 = 1e-4;
+/// How far (mm) a boundary may move when points it can do without are left out: far below
+/// the wall margin (1e-3 mm), which leaves room for it beside the posts' rounding (7e-4 mm).
+const SIMPLIFY: f64 = 1e-5;
+/// Points left out in a row at most.
+const MAX_SKIPPED: usize = 256;
 /// Faces and rings with less area (mm²) are dropped.
 const MIN_FACE_AREA: f64 = 1e-9;
+/// Arcs of the material's boundary (the grown stock outline's corners) become chords within
+/// this (mm), well below what `rest` tells apart (1e-3 mm).
+const ARC_TOL: f64 = 1e-4;
 /// Boundary edges tried when looking for a point inside a face.
 const PROBE_EDGES: usize = 8;
 
@@ -202,7 +213,7 @@ pub(crate) fn subtract(
     let mut rings: Vec<Vec<Vec2>> = Vec::new();
     for r in prev {
         for b in std::iter::once(r.outer()).chain(r.holes()) {
-            rings.push(b.vertices().iter().map(|v| v.p).collect());
+            rings.push(b.linearize(ARC_TOL, limit)?);
         }
     }
     rings.extend(slab.iter().cloned());
@@ -319,9 +330,9 @@ fn region(face: &pathcraft_geom::Face, vertices: &[Vec2]) -> Result<Option<Regio
                 .get(k)
                 .is_some_and(|i| count.get(i).copied().unwrap_or(0) > 1);
             if shared {
-                pts.push(p + into_face(pos(k + n - 1), p, pos(k + 1)) * PINCH);
+                pts.push((p + into_face(pos(k + n - 1), p, pos(k + 1)) * PINCH, true));
             } else {
-                pts.push(p);
+                pts.push((p, false));
             }
         }
         simplify(pts)
@@ -363,53 +374,131 @@ fn into_face(prev: Vec2, p: Vec2, next: Vec2) -> Vec2 {
     }
 }
 
-/// The ring without points where it runs straight on (within 1e-12 of the edge lengths) and
-/// without repeated points.
-fn simplify(pts: Vec<Vec2>) -> Vec<Vec2> {
-    let mut pts = pts;
-    let mut changed = true;
-    let mut rounds = 0;
-    while changed && pts.len() > 3 && rounds < 4 {
-        changed = false;
-        rounds += 1;
-        let n = pts.len();
-        let mut keep = Vec::with_capacity(n);
-        for k in 0..n {
-            let (Some(&a), Some(&p), Some(&b)) =
-                (pts.get((k + n - 1) % n), pts.get(k), pts.get((k + 1) % n))
-            else {
-                continue;
-            };
-            let (u, v) = (p - a, b - p);
-            let straight = u.cross(v).abs() <= 1e-12 * u.length() * v.length() && u.dot(v) > 0.0;
-            if p == a || straight {
-                changed = true;
-            } else {
-                keep.push(p);
-            }
+/// The ring without repeated points and without the points it can do without: walking round
+/// it, a point is left out while every point left out since the last one kept lies within
+/// [`SIMPLIFY`] of the straight edge from that one to the next point (a sleeve, after
+/// K. Reumann, A. P. M. Witkam, "Optimizing curve segmentation in computer graphics", 1974).
+/// Points marked `fixed` (moved apart where boundaries meet) are always kept. Nearly straight
+/// runs (a mesh in single precision has them everywhere) otherwise make offsetting fail.
+fn simplify(pts: Vec<(Vec2, bool)>) -> Vec<Vec2> {
+    let n = pts.len();
+    // Start at a fixed point or the first, so the loop's own start is a point kept anyway.
+    let start = pts.iter().position(|p| p.1).unwrap_or(0);
+    let at = |k: usize| pts.get((start + k) % n).copied();
+    let Some((first, _)) = at(0) else {
+        return Vec::new();
+    };
+    let mut out = vec![first];
+    let mut skipped: Vec<Vec2> = Vec::new();
+    for k in 1..n {
+        let (Some((p, fixed)), Some((next, _))) = (at(k), at(k + 1)) else {
+            continue;
+        };
+        let Some(&anchor) = out.last() else { continue };
+        if p == anchor {
+            continue;
         }
-        if keep.len() < 3 {
-            return pts;
+        let fits = !fixed
+            && skipped.len() < MAX_SKIPPED
+            && std::iter::once(p)
+                .chain(skipped.iter().copied())
+                .all(|q| seg_dist(q, anchor, next) <= SIMPLIFY);
+        if fits && next != anchor {
+            skipped.push(p);
+        } else {
+            out.push(p);
+            skipped.clear();
         }
-        pts = keep;
     }
-    pts
+    while out.len() > 1 && out.first() == out.last() {
+        out.pop();
+    }
+    if out.len() < 3 {
+        return pts.into_iter().map(|p| p.0).collect();
+    }
+    out
 }
 
-/// The stock outline grown by `grow` on every side, as a region.
+fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
+    let d = b - a;
+    let dd = d.dot(d);
+    let t = if dd > 0.0 {
+        ((p - a).dot(d) / dd).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (p - (a + d * t)).length()
+}
+
+/// The stock outline grown by `grow`: the rectangle `[min, max]` dilated by a disc of that
+/// radius (rounded corners), so shrinking it by `grow` gives the rectangle back, and the
+/// opening of it by any smaller disc is itself (no unreachable corners).
 pub(crate) fn grown_rect(min: Vec2, max: Vec2, grow: f64) -> Result<Region, GeomError> {
-    let (a, b) = (
-        min - Vec2::new(grow, grow),
-        max + Vec2::new(grow, grow),
-    );
+    // A quarter turn counter-clockwise: tan(90° / 4).
+    let q = m::tan(m::PI / 8.0);
+    let g = grow;
     let outer = Polyline::new(
         vec![
-            Vertex::line(a),
-            Vertex::line(Vec2::new(b.x, a.y)),
-            Vertex::line(b),
-            Vertex::line(Vec2::new(a.x, b.y)),
+            Vertex::line(Vec2::new(min.x, min.y - g)),
+            Vertex::arc(Vec2::new(max.x, min.y - g), q),
+            Vertex::line(Vec2::new(max.x + g, min.y)),
+            Vertex::arc(Vec2::new(max.x + g, max.y), q),
+            Vertex::line(Vec2::new(max.x, max.y + g)),
+            Vertex::arc(Vec2::new(min.x, max.y + g), q),
+            Vertex::line(Vec2::new(min.x - g, max.y)),
+            Vertex::arc(Vec2::new(min.x - g, min.y), q),
         ],
         true,
     )?;
     Region::new(outer, Vec::new())
+}
+
+/// Whether `region` and the open rectangle `(min, max)` share a point: an edge of the region
+/// passes through the rectangle's inside, or the region holds its centre.
+pub(crate) fn meets_rect(region: &Region, min: Vec2, max: Vec2) -> bool {
+    let inside = |p: Vec2| p.x > min.x && p.x < max.x && p.y > min.y && p.y < max.y;
+    if region.contains((min + max) * 0.5) {
+        return true;
+    }
+    std::iter::once(region.outer())
+        .chain(region.holes())
+        .any(|b| {
+            let Ok(pts) = b.linearize(ARC_TOL, usize::MAX) else {
+                // Unreadable: count it as meeting, so nothing is skipped.
+                return true;
+            };
+            let n = pts.len();
+            (0..n).any(|i| {
+                let (Some(&a), Some(&c)) = (pts.get(i), pts.get((i + 1) % n)) else {
+                    return false;
+                };
+                clip_segment(a, c, min, max).is_some_and(|(p, q)| inside((p + q) * 0.5))
+            })
+        })
+}
+
+/// The piece of the segment `ab` inside the closed rectangle `[min, max]` (Liang–Barsky).
+fn clip_segment(a: Vec2, b: Vec2, min: Vec2, max: Vec2) -> Option<(Vec2, Vec2)> {
+    let d = b - a;
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    for (p, q) in [
+        (-d.x, a.x - min.x),
+        (d.x, max.x - a.x),
+        (-d.y, a.y - min.y),
+        (d.y, max.y - a.y),
+    ] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return None;
+            }
+        } else {
+            let r = q / p;
+            if p < 0.0 {
+                t0 = t0.max(r);
+            } else {
+                t1 = t1.min(r);
+            }
+        }
+    }
+    (t0 <= t1).then(|| (a + d * t0, a + d * t1))
 }

@@ -407,12 +407,11 @@ pub(crate) fn clear(
             offset_paths(&rings, &edges)
         }
         PocketPattern::Zigzag => {
-            let mut paths: Vec<Track> =
-                zigzag_paths(zone, &edges, c.over, c.angle, budget)
-                    .map_err(ClearError::TooLarge)?
-                    .into_iter()
-                    .map(Track::lines)
-                    .collect();
+            let mut paths: Vec<Track> = zigzag_paths(zone, &edges, c.over, c.angle, budget)
+                .map_err(ClearError::TooLarge)?
+                .into_iter()
+                .map(Track::lines)
+                .collect();
             // The finishing pass along the zone's boundary.
             paths.extend(rings.iter().map(|r| r.path.whole()));
             paths

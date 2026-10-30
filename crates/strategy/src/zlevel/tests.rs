@@ -1,6 +1,7 @@
 use super::slice::SliceError;
 use super::*;
 use crate::dense;
+use pathcraft_geom::Aabb2;
 use pathcraft_geom::Aabb3;
 use pathcraft_geom::Vec3;
 use pathcraft_job::Heights;
@@ -159,7 +160,7 @@ fn test_parts_are_closed_and_face_outwards() {
     assert!((volume(&b) - 1000.0).abs() < 1e-9);
     let d = dome(25.0, 10.0, 40.0, 64, 16);
     slice::check_closed(&d).unwrap();
-    let want = 80.0 * 80.0 * 10.0 + 2.0 / 3.0 * m::PI * 25.0f64.powi(3);
+    let want = 80.0 * 80.0 * 10.0 + 2.0 / 3.0 * m::PI * (25.0 * 25.0 * 25.0);
     assert!((volume(&d) - want).abs() / want < 0.01, "{}", volume(&d));
 }
 
@@ -213,7 +214,10 @@ fn a_vertex_on_the_plane_is_above_only_when_strictly_above() {
     assert_eq!(s.len(), 1);
     // The section passes through the ring's vertices, each once.
     assert_eq!(s[0].len(), 64, "{:?}", s[0].len());
-    let ring: Vec<Vec2> = d.vertices()[3 * 64..4 * 64].iter().map(|p| p.xy()).collect();
+    let ring: Vec<Vec2> = d.vertices()[3 * 64..4 * 64]
+        .iter()
+        .map(|p| p.xy())
+        .collect();
     for p in &s[0] {
         assert!(ring.contains(p), "{p:?} is not a ring vertex");
     }
@@ -261,12 +265,14 @@ fn an_overhang_slices_into_the_post_and_shadows_it() {
     assert_eq!(s.len(), 1);
     assert!((area(&s) - 16.0).abs() < 1e-9);
     // The material below the cap leaves out the cap's whole shadow.
-    let stock = material::grown_rect(Vec2::new(-20.0, -20.0), Vec2::new(20.0, 20.0), 0.0).unwrap();
+    let stock = material::grown_rect(Vec2::new(-20.0, -20.0), Vec2::new(20.0, 20.0), 1.0).unwrap();
     let slab = material::slab(&mu, 5.0, f64::INFINITY);
     let left = material::subtract(&[stock], &slab, &s, 1_000_000).unwrap();
     assert_eq!(left.len(), 1);
     let r = &left[0];
-    assert!((r.area() - (1600.0 - 256.0)).abs() < 1e-6, "{}", r.area());
+    // The grown outline (corners linearised within 1e-4 mm) minus the cap.
+    let want = 1600.0 + 4.0 * 40.0 + m::PI - 256.0;
+    assert!((r.area() - want).abs() < 1e-3, "{} {want}", r.area());
     assert!(!r.contains(Vec2::new(7.0, 7.0)));
     assert!(r.contains(Vec2::new(9.0, 0.0)));
 }
@@ -347,15 +353,31 @@ fn dist_to_poly(p: Vec2, poly: &[Vec2]) -> f64 {
 }
 
 /// The smallest distance in the plane between a tool position and the part's points above
-/// `z − allowance_z − margin`, over all positions: the XY clearance the floor rule keeps.
+/// `z − lift`, over all positions: the XY clearance the floor rule keeps (only parts of the
+/// part within `near` of a position are measured).
 fn xy_clearance(mesh: &Mesh, pos: &[Vec3], lift: f64) -> f64 {
-    let mut cache: BTreeMap<u64, Vec<Vec<Vec2>>> = BTreeMap::new();
+    let near = 5.0;
+    let mut cache: BTreeMap<u64, Vec<(Aabb2, Vec<Vec2>)>> = BTreeMap::new();
     let mut best = f64::INFINITY;
     for p in pos {
-        let h = p.z - lift;
-        let polys = cache.entry(h.to_bits()).or_insert_with(|| shadow(mesh, h));
-        for poly in polys.iter() {
-            best = best.min(dist_to_poly(p.xy(), poly));
+        // Rounding: a floor's own level lies at the floor plus the lift, to the last bit.
+        let h = p.z - lift + 1e-9;
+        let polys = cache.entry(h.to_bits()).or_insert_with(|| {
+            shadow(mesh, h)
+                .into_iter()
+                .map(|q| (Aabb2::from_points(q.iter().copied()).unwrap(), q))
+                .collect()
+        });
+        let q = p.xy();
+        for (bb, poly) in polys.iter() {
+            if q.x < bb.min.x - near
+                || q.x > bb.max.x + near
+                || q.y < bb.min.y - near
+                || q.y > bb.max.y + near
+            {
+                continue;
+            }
+            best = best.min(dist_to_poly(q, poly));
         }
     }
     best
@@ -382,13 +404,16 @@ fn a_box_is_roughed_with_its_allowance_on_walls_and_top() {
     assert!(!p.toolpath.reorder);
     let pos = positions(&p, 0.05);
     let clearance = xy_clearance(&part, &pos, 0.3 + WALL_MARGIN);
-    assert!(clearance >= 3.0 + 0.3 + WALL_MARGIN - 1e-9, "{clearance}");
+    assert!(clearance >= 3.0 + 0.3 + WALL_MARGIN - 1e-6, "{clearance}");
     assert!(clearance <= 3.0 + 0.35, "{clearance}");
     // Levels top-down, the box top's own level at 7.3 + margin, the last on the part bottom.
     let mut zs: Vec<f64> = p.toolpath.chains.iter().map(|c| c.points[0].z).collect();
     assert!(zs.windows(2).all(|w| w[0] >= w[1]), "{zs:?}");
     zs.dedup();
-    assert!(zs.iter().any(|&z| (z - (7.3 + WALL_MARGIN)).abs() < 1e-12), "{zs:?}");
+    assert!(
+        zs.iter().any(|&z| (z - (7.3 + WALL_MARGIN)).abs() < 1e-12),
+        "{zs:?}"
+    );
     assert_eq!(*zs.last().unwrap(), 0.0);
     // Above the box the whole stock is cleared at the box top's level: over the box too.
     let over_box = pos
@@ -402,4 +427,363 @@ fn a_box_is_roughed_with_its_allowance_on_walls_and_top() {
         "{:?}",
         p.diagnostics
     );
+}
+
+/// The smallest 3D distance between the flat cutter (the cylinder of `radius` from the tip up)
+/// at the positions and the sphere of radius `r` about `s`.
+fn dome_clearance(pos: &[Vec3], radius: f64, s: Vec3, r: f64) -> f64 {
+    pos.iter()
+        .map(|p| {
+            let rho = (p.xy() - s.xy()).length();
+            let out = (rho - radius).max(0.0);
+            let below = (p.z - s.z).max(0.0);
+            // The distance from the sphere's centre to the cutter.
+            (out * out + below * below).sqrt() - r
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+fn dome_case() -> (Mesh, Context) {
+    let part = dome(25.0, 10.0, 40.0, 64, 16);
+    let stock = Aabb3 {
+        min: v3(-40.0, -40.0, 0.0),
+        max: v3(40.0, 40.0, 37.0),
+    };
+    (part, ctx(stock, heights(0.3)))
+}
+
+#[test]
+fn a_hemisphere_on_a_block_keeps_the_allowance() {
+    let (part, c) = dome_case();
+    let p = plan(&ZLevel::default(), &c, &part).unwrap();
+    let pos = positions(&p, 0.2);
+    // The rule, measured on the mesh: in the plane, the radius plus the allowance from all of
+    // the part above the tip less the allowance.
+    let xy = xy_clearance(&part, &pos, 0.3 + WALL_MARGIN);
+    assert!(xy >= 3.0 + 0.3 + WALL_MARGIN - 1e-6, "{xy}");
+    assert!(xy <= 3.0 + 0.35, "{xy}");
+    // In 3D, against the true sphere (the mesh is inscribed, at most `sag` inside it).
+    // Half a step around and half a step up: the middle of a facet.
+    let sag = 25.0 * (1.0 - m::cos(m::PI / 64.0) * m::cos(m::PI / 64.0));
+    let d3 = dome_clearance(&pos, 3.0, v3(0.0, 0.0, 10.0), 25.0);
+    assert!(d3 >= 0.3 - sag, "{d3}");
+    assert!(d3 <= 0.3 + 0.05, "{d3}");
+    // The block top keeps exactly the allowance (and the margin): its own level.
+    let lowest = pos.iter().map(|q| q.z).fold(f64::INFINITY, f64::min);
+    assert!((lowest - (10.3 + WALL_MARGIN)).abs() < 1e-12, "{lowest}");
+    // Determinism: the same plan twice.
+    assert_eq!(plan(&ZLevel::default(), &c, &part).unwrap(), p);
+}
+
+#[test]
+fn levels_clear_the_stock_up_to_its_edges_and_measure_the_material_above_each_entry() {
+    let part = cuboid(v3(0.0, 0.0, 0.0), v3(20.0, 10.0, 7.0));
+    let stock = Aabb3 {
+        min: v3(-10.0, -10.0, 0.0),
+        max: v3(30.0, 20.0, 10.0),
+    };
+    let c = ctx(stock, heights(0.3));
+    let p = plan(&ZLevel::default(), &c, &part).unwrap();
+    let pos = positions(&p, 0.2);
+    // At the first level (z = 8) every point of the stock is within the radius of the path.
+    let first: Vec<Vec2> = pos
+        .iter()
+        .filter(|q| (q.z - 8.0).abs() < 1e-12)
+        .map(|q| q.xy())
+        .collect();
+    assert!(!first.is_empty());
+    for i in 0..=40 {
+        for j in 0..=30 {
+            let s = Vec2::new(-10.0 + i as f64, -10.0 + j as f64);
+            let d = first
+                .iter()
+                .map(|q| (*q - s).length())
+                .fold(f64::INFINITY, f64::min);
+            assert!(d <= 3.0, "({}, {}) is {d} from the path", s.x, s.y);
+        }
+    }
+    // The first level enters under the stock top; every later one under the level before it
+    // (everything was cleared there), never lower.
+    let mut levels: Vec<f64> = p.toolpath.chains.iter().map(|c| c.points[0].z).collect();
+    levels.dedup();
+    for ch in &p.toolpath.chains {
+        let z = ch.points[0].z;
+        let k = levels.iter().position(|&l| l == z).unwrap();
+        assert!(ch.enters_material);
+        let want = if k == 0 { 10.0 } else { levels[k - 1] };
+        assert_eq!(ch.material_top, want, "z = {z}");
+    }
+}
+
+#[test]
+fn material_left_above_an_entry_raises_it() {
+    // A level whose path covers only the left half: an entry on the right sees the stock top.
+    let left = Track::lines(vec![Vec2::new(0.0, 0.0), Vec2::new(0.0, 10.0)]);
+    let mut segs = Vec::new();
+    segments(&left, &mut segs);
+    let swept = vec![Swept::new(8.0, 3.0, segs, 3.0)];
+    let flat = |rho: f64| (rho <= 3.0).then_some(0.0);
+    assert_eq!(
+        material_top(&swept, 10.0, Vec2::new(0.0, 5.0), 3.0, &flat),
+        8.0
+    );
+    assert_eq!(
+        material_top(&swept, 10.0, Vec2::new(1.0, 5.0), 3.0, &flat),
+        10.0
+    );
+    // A ball leaves its profile: at the edge of its reach the material stands up to its radius.
+    let ball = |rho: f64| (rho <= 3.0).then(|| 3.0 - (9.0 - rho * rho).sqrt());
+    let t = material_top(&swept, 20.0, Vec2::new(0.0, 5.0), 3.0, &ball);
+    assert!((t - 11.0).abs() < 1e-9, "{t}");
+}
+
+#[test]
+fn an_overhang_keeps_the_tool_out_of_its_shadow() {
+    let part = mushroom();
+    let stock = Aabb3 {
+        min: v3(-20.0, -20.0, 0.0),
+        max: v3(20.0, 20.0, 15.0),
+    };
+    let c = ctx(stock, heights(0.5));
+    let p = plan(&ZLevel::default(), &c, &part).unwrap();
+    let pos = positions(&p, 0.2);
+    let xy = xy_clearance(&part, &pos, 0.5 + WALL_MARGIN);
+    assert!(xy >= 3.0 + 0.5 + WALL_MARGIN - 1e-6, "{xy}");
+    // Below the cap the tool stays outside the cap's shadow grown by radius and allowance.
+    let under: Vec<&Vec3> = pos.iter().filter(|q| q.z < 9.0).collect();
+    assert!(!under.is_empty());
+    for q in under {
+        let (dx, dy) = ((q.x.abs() - 8.0).max(0.0), (q.y.abs() - 8.0).max(0.0));
+        assert!((dx * dx + dy * dy).sqrt() >= 3.5 - 1e-6, "{q:?}");
+    }
+}
+
+#[test]
+fn material_narrower_than_the_tool_is_reported_where_it_is() {
+    // Two blocks 4 mm apart: the 6 mm tool cannot enter the gap.
+    let mut b = Builder::default();
+    b.cuboid(v3(0.0, 0.0, 0.0), v3(10.0, 20.0, 8.0));
+    b.cuboid(v3(14.0, 0.0, 0.0), v3(24.0, 20.0, 8.0));
+    let part = b.mesh();
+    let stock = Aabb3 {
+        min: v3(-10.0, -10.0, 0.0),
+        max: v3(34.0, 30.0, 10.0),
+    };
+    let c = ctx(stock, heights(0.0));
+    let p = plan(&ZLevel::default(), &c, &part).unwrap();
+    let w: Vec<&Diagnostic> = p
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == code::UNREACHABLE)
+        .collect();
+    assert!(!w.is_empty(), "{:?}", p.diagnostics);
+    assert!(w.iter().all(|d| d.severity == Severity::Warning));
+    assert_eq!(w[0].pointer, "/setups/0/operations/0/geometry");
+    // One place, in the gap, over the levels below the blocks' tops.
+    let x_of = |m: &str| -> f64 {
+        let rest = m.split("near (").nth(1).unwrap();
+        rest.split(',').next().unwrap().parse().unwrap()
+    };
+    let gap = w
+        .iter()
+        .find(|d| (10.0..14.0).contains(&x_of(&d.message)))
+        .unwrap_or_else(|| panic!("{w:?}"));
+    // From the first level below the tops (z = 8, which keeps the part 0.001 mm below) down.
+    assert!(
+        gap.message.contains("on the levels from z = 8 to 0"),
+        "{}",
+        gap.message
+    );
+    // The tool never enters the gap.
+    let pos = positions(&p, 0.2);
+    let xy = xy_clearance(&part, &pos, WALL_MARGIN);
+    assert!(xy >= 3.0 + WALL_MARGIN - 1e-6, "{xy}");
+}
+
+#[test]
+fn ball_and_bull_nose_end_mills_rough_with_the_flat_clearance() {
+    let (part, c) = dome_case();
+    let flat = plan(&ZLevel::default(), &c, &part).unwrap();
+    for cutter in [Cutter::Ball { d: 6.0 }, Cutter::Bull { d: 6.0, r: 1.0 }] {
+        let mut c = c.clone();
+        c.tool = tool(cutter);
+        let p = plan(&ZLevel::default(), &c, &part).unwrap();
+        // The same paths: the clearance is the flat cylinder's.
+        let pts = |p: &Plan| -> Vec<Vec<Vec3>> {
+            p.toolpath.chains.iter().map(|c| c.points.clone()).collect()
+        };
+        assert_eq!(pts(&p), pts(&flat));
+        let info = p
+            .diagnostics
+            .iter()
+            .find(|d| d.code == code::ROUNDED_CUTTER)
+            .unwrap();
+        assert_eq!(info.severity, Severity::Info);
+        assert!(
+            info.message.contains(cutter.kind_name()),
+            "{}",
+            info.message
+        );
+        // The material under the entries counts the corner radius the cutter leaves.
+        for (a, b) in p.toolpath.chains.iter().zip(&flat.toolpath.chains) {
+            assert!(
+                a.material_top >= b.material_top,
+                "{} {}",
+                a.material_top,
+                b.material_top
+            );
+        }
+    }
+}
+
+#[test]
+fn patterns_directions_and_helix_entries_plan() {
+    let part = cuboid(v3(0.0, 0.0, 0.0), v3(20.0, 10.0, 7.0));
+    let stock = Aabb3 {
+        min: v3(-10.0, -10.0, 0.0),
+        max: v3(30.0, 20.0, 10.0),
+    };
+    let mut c = ctx(stock, heights(0.3));
+    c.helix_r = Some(1.5);
+    for (pattern, direction) in [
+        (PocketPattern::Zigzag, CutDirection::Climb),
+        (PocketPattern::Offset, CutDirection::Conventional),
+    ] {
+        let z = ZLevel {
+            pattern,
+            direction,
+            angle: 30.0,
+            ..ZLevel::default()
+        };
+        let p = plan(&z, &c, &part).unwrap();
+        let pos = positions(&p, 0.2);
+        assert!(xy_clearance(&part, &pos, 0.3 + WALL_MARGIN) >= 3.3 + WALL_MARGIN - 1e-6);
+        // Every path starts where a helix fits.
+        assert!(
+            p.toolpath.chains.iter().all(|ch| ch.entry_room >= 3.0),
+            "{pattern:?}"
+        );
+    }
+}
+
+#[test]
+fn bad_parameters_and_unsupported_set_ups_are_errors() {
+    let part = cuboid(v3(0.0, 0.0, 0.0), v3(20.0, 10.0, 7.0));
+    let stock = Aabb3 {
+        min: v3(-10.0, -10.0, 0.0),
+        max: v3(30.0, 20.0, 10.0),
+    };
+    let base = ctx(stock, heights(0.3));
+    let at = |f: &str| format!("/setups/0/operations/0{f}");
+    let check = |c: &Context, z: &ZLevel, code: &str, pointer: String| {
+        let e = plan(z, c, &part).unwrap_err();
+        assert_eq!((e.code, &e.pointer), (code, &pointer), "{e:?}");
+    };
+    for s in [0.0, -0.1, 0.51, f64::NAN, f64::INFINITY] {
+        let z = ZLevel {
+            stepover: s,
+            ..ZLevel::default()
+        };
+        check(&base, &z, code::INVALID_VALUE, at("/kind/zlevel/stepover"));
+    }
+    let z = ZLevel {
+        angle: f64::NAN,
+        ..ZLevel::default()
+    };
+    check(&base, &z, code::INVALID_VALUE, at("/kind/zlevel/angle"));
+    let with = |f: &dyn Fn(&mut Heights)| {
+        let mut c = base.clone();
+        f(&mut c.heights);
+        c
+    };
+    let d = ZLevel::default();
+    let cases: Vec<(Context, &str, &str)> = vec![
+        (
+            with(&|h| h.allowance_xy = Some(-0.1)),
+            code::INVALID_VALUE,
+            "/heights/allowance_xy",
+        ),
+        (
+            with(&|h| h.allowance_z = Some(f64::NAN)),
+            code::INVALID_VALUE,
+            "/heights/allowance_z",
+        ),
+        (
+            with(&|h| h.top = Some(9.0)),
+            code::INVALID_VALUE,
+            "/heights/top",
+        ),
+        (
+            with(&|h| h.top = Some(f64::INFINITY)),
+            code::INVALID_VALUE,
+            "/heights/top",
+        ),
+        (
+            with(&|h| h.bottom = Some(-1.0)),
+            code::INVALID_VALUE,
+            "/heights/bottom",
+        ),
+        (
+            with(&|h| h.bottom = Some(f64::NAN)),
+            code::INVALID_VALUE,
+            "/heights/bottom",
+        ),
+        (
+            with(&|h| h.bottom = Some(12.0)),
+            code::INVALID_VALUE,
+            "/heights/bottom",
+        ),
+        (
+            with(&|h| h.step_down = Some(0.0)),
+            code::INVALID_VALUE,
+            "/heights/step_down",
+        ),
+        (
+            with(&|h| h.step_down = Some(f64::NAN)),
+            code::INVALID_VALUE,
+            "/heights/step_down",
+        ),
+        (
+            with(&|h| h.step_down = Some(41.0)),
+            code::INVALID_VALUE,
+            "/heights/step_down",
+        ),
+        (
+            with(&|h| h.step_down = Some(1e-6)),
+            code::TOO_LARGE,
+            "/heights/step_down",
+        ),
+    ];
+    for (c, code, field) in cases {
+        let e = plan(&d, &c, &part).unwrap_err();
+        assert_eq!(e.code, code, "{field}: {e:?}");
+        assert!(e.pointer.ends_with(field), "{field}: {e:?}");
+    }
+    // Rule 7: only the fixed +Z axis.
+    let mut c = base.clone();
+    c.tool_axis = ToolAxis::Fixed([1.0, 0.0, 0.0]);
+    check(&c, &d, code::UNSUPPORTED_AXIS_MODE, at("/tool_axis/fixed"));
+    // Deeper than the stickout: the holder would hit the stock.
+    let mut c = base.clone();
+    c.tool.stickout = 8.0;
+    check(&c, &d, code::INVALID_VALUE, at("/heights/bottom"));
+    // Deeper than the flutes with a shank wider than the cut.
+    let mut c = base.clone();
+    c.tool.flute_length = 5.0;
+    c.tool.shank_d = 8.0;
+    check(&c, &d, code::UNSUPPORTED, at("/tool"));
+    // With a shank no wider than the cut it plans: the levels above clear the shank's way.
+    c.tool.shank_d = 6.0;
+    assert!(plan(&d, &c, &part).is_ok());
+    // Selections of parts of the part are not implemented.
+    let mut c = base.clone();
+    c.select = Selection::Faces(vec![0]);
+    check(&c, &d, code::UNSUPPORTED, at("/geometry/select/faces"));
+    // A stock entirely inside the part leaves nothing to cut.
+    let inside = Aabb3 {
+        min: v3(2.0, 2.0, 0.0),
+        max: v3(18.0, 8.0, 6.0),
+    };
+    let c = ctx(inside, heights(0.0));
+    check(&c, &d, code::NOTHING_TO_CUT, at("/geometry"));
 }

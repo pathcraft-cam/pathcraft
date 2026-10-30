@@ -54,6 +54,7 @@ use pathcraft_geom::Vec2;
 use pathcraft_geom::m;
 use pathcraft_job::CutDirection;
 use pathcraft_job::PocketPattern;
+use pathcraft_job::Selection;
 use pathcraft_mesh::Mesh;
 use pathcraft_tool::Cutter;
 use std::collections::BTreeMap;
@@ -217,9 +218,8 @@ fn num(x: f64) -> String {
 pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyError> {
     let op = ctx.op_pointer.as_str();
     let axis = fixed_axis(&ctx.tool_axis, op)?;
-    let err = |code, field: &str, msg: String| {
-        Err(StrategyError::new(code, format!("{op}{field}"), msg))
-    };
+    let err =
+        |code, field: &str, msg: String| Err(StrategyError::new(code, format!("{op}{field}"), msg));
     let tool = &ctx.tool;
     let d = tool.effective_diameter();
     let radius = d / 2.0;
@@ -280,6 +280,21 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
     let a_xy = allowance(h.allowance_xy, "allowance_xy")?;
     let a_z = allowance(h.allowance_z, "allowance_z")?;
 
+    let select = match &ctx.select {
+        Selection::All => None,
+        Selection::Faces(_) => Some("faces"),
+        Selection::Edges(_) => Some("edges"),
+        Selection::Curves(_) => Some("curves"),
+        Selection::Regions(_) => Some("regions"),
+    };
+    if let Some(kind) = select {
+        return Err(StrategyError::new(
+            code::UNSUPPORTED,
+            format!("{op}/geometry/select/{kind}"),
+            "Z-level roughing clears the whole part (`all`); selecting parts of it is not \
+             implemented yet",
+        ));
+    }
     slice::check_closed(part).map_err(|e| {
         StrategyError::new(
             code::INVALID_VALUE,
@@ -301,9 +316,7 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
             ),
         );
     }
-    let bottom = h
-        .bottom
-        .unwrap_or(part.bbox().min.z.max(stock.min.z));
+    let bottom = h.bottom.unwrap_or(part.bbox().min.z.max(stock.min.z));
     if !bottom.is_finite() || bottom < stock.min.z {
         return err(
             code::INVALID_VALUE,
@@ -336,7 +349,8 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
             ),
         );
     }
-    let depth = top - bottom;
+    // How deep the tool goes into the stock (levels above it cut air).
+    let depth = stock_top - bottom;
     if depth > tool.stickout {
         return err(
             code::INVALID_VALUE,
@@ -365,10 +379,7 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
     }
 
     let levels = levels(part, top, bottom, step, a_z)?;
-    let levels: Vec<Level> = levels
-        .into_iter()
-        .filter(|l| l.z < stock_top)
-        .collect();
+    let levels: Vec<Level> = levels.into_iter().filter(|l| l.z < stock_top).collect();
 
     let base = radius + a_xy + WALL_MARGIN;
     let clearing = Clearing {
@@ -406,9 +417,8 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
 
         let mut paths: Vec<(Track, f64)> = Vec::new();
         for face in &material {
-            let bb = face.bbox();
-            if !(bb.max.x > smin.x && bb.min.x < smax.x && bb.max.y > smin.y && bb.min.y < smax.y)
-            {
+            // Material outside the stock (the band the outline was grown by) is air.
+            if !material::meets_rect(face, smin, smax) {
                 continue;
             }
             let at_level = |e: pathcraft_geom::GeomError| {
@@ -436,10 +446,13 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
             if zone.is_empty() {
                 continue;
             }
-            let found = pocket::clear(face, &zone, &clearing, &mut budget).map_err(|e| match e {
-                ClearError::Geom(e) => geo(format!("the material at z = {}: {e}", num(level.z))),
-                ClearError::TooLarge(e) => big(e),
-            })?;
+            let found =
+                pocket::clear(face, &zone, &clearing, &mut budget).map_err(|e| match e {
+                    ClearError::Geom(e) => {
+                        geo(format!("the material at z = {}: {e}", num(level.z)))
+                    }
+                    ClearError::TooLarge(e) => big(e),
+                })?;
             paths.extend(found);
         }
 

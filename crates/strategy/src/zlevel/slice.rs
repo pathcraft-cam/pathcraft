@@ -132,7 +132,8 @@ pub fn section(mesh: &Mesh, h: f64) -> Result<Vec<Vec<Vec2>>, SliceError> {
             if ui == uj {
                 continue;
             }
-            let (Some(&a), Some(&b), Some(&pa), Some(&pb)) = (t.get(i), t.get(j), c.get(i), c.get(j))
+            let (Some(&a), Some(&b), Some(&pa), Some(&pb)) =
+                (t.get(i), t.get(j), c.get(i), c.get(j))
             else {
                 continue;
             };
