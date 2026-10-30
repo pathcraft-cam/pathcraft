@@ -22,8 +22,44 @@ fn box_depth(p: Vec3, min: Vec3, max: Vec3) -> f64 {
         .min(max.z - p.z)
 }
 
-/// Dense sampled depth of a flat cutter (radius r, flutes l) swept from a to b inside a box.
-fn reference_depth(a: Vec3, b: Vec3, r: f64, l: f64, min: Vec3, max: Vec3) -> f64 {
+/// The cutters every base runs with: a 6 mm flat end mill, ball and bull-nose (corner 1 mm).
+fn cutters() -> Vec<pathcraft_tool::Cutter> {
+    use pathcraft_tool::Cutter;
+    vec![
+        Cutter::Flat { d: 6.0 },
+        Cutter::Ball { d: 6.0 },
+        Cutter::Bull { d: 6.0, r: 1.0 },
+    ]
+}
+
+/// Height of the cutter's lower envelope above its tip at radial distance `rr ≤ d/2`, written
+/// out here independently of the oracle's profile.
+fn lower_envelope(c: pathcraft_tool::Cutter, rr: f64) -> f64 {
+    use pathcraft_tool::Cutter;
+    let (radius, corner) = match c {
+        Cutter::Flat { d } => (d / 2.0, 0.0),
+        Cutter::Ball { d } => (d / 2.0, d / 2.0),
+        Cutter::Bull { d, r } => (d / 2.0, r),
+    };
+    let u = rr - (radius - corner);
+    if u <= 0.0 {
+        0.0
+    } else {
+        corner - (corner * corner - u * u).max(0.0).sqrt()
+    }
+}
+
+/// Dense sampled depth of a cutter (radius r, flutes l) swept from a to b inside a box: points
+/// of the cutter from its lower envelope up a tenth of its flutes.
+fn reference_depth(
+    cutter: pathcraft_tool::Cutter,
+    a: Vec3,
+    b: Vec3,
+    r: f64,
+    l: f64,
+    min: Vec3,
+    max: Vec3,
+) -> f64 {
     let mut best: f64 = 0.0;
     for k in 0..=200 {
         let c = a + (b - a) * (k as f64 / 200.0);
@@ -32,8 +68,13 @@ fn reference_depth(a: Vec3, b: Vec3, r: f64, l: f64, min: Vec3, max: Vec3) -> f6
             for ai in 0..48 {
                 let ang = 2.0 * std::f64::consts::PI * ai as f64 / 48.0;
                 let (s, co) = (pathcraft_geom::m::sin(ang), pathcraft_geom::m::cos(ang));
+                let floor = lower_envelope(cutter, rr);
                 for zi in 0..=4 {
-                    let p = Vec3::new(c.x + rr * co, c.y + rr * s, c.z + l * zi as f64 / 40.0);
+                    let p = Vec3::new(
+                        c.x + rr * co,
+                        c.y + rr * s,
+                        c.z + floor + l * zi as f64 / 40.0,
+                    );
                     best = best.max(box_depth(p, min, max));
                 }
             }
@@ -122,12 +163,25 @@ fn caught_at(r: &Report, c: &str, line: usize) -> bool {
     r.with_code(c).any(|f| f.line == line)
 }
 
+/// The bases with the given cutter as T1.
+fn bases_with(cutter: pathcraft_tool::Cutter) -> Vec<Base> {
+    let mut out = bases();
+    for b in &mut out {
+        if let Some(t) = b.input.tools.get_mut(&1) {
+            t.cutter = cutter;
+        }
+    }
+    out
+}
+
 #[test]
 fn bases_pass() {
-    for b in bases() {
-        let r = verify(&text(&b.lines), &b.input);
-        assert!(r.pass, "{}: {:?}", b.name, blocks(&r));
-        assert_eq!(r.count(code::GOUGE), 0, "{}", b.name);
+    for cutter in cutters() {
+        for b in bases_with(cutter) {
+            let r = verify(&text(&b.lines), &b.input);
+            assert!(r.pass, "{} {cutter:?}: {:?}", b.name, blocks(&r));
+            assert_eq!(r.count(code::GOUGE), 0, "{} {cutter:?}", b.name);
+        }
     }
 }
 
@@ -139,7 +193,10 @@ fn every_block_mutant_deeper_than_twice_tol_gouge_is_caught_at_its_line() {
     let mut caught = 0;
     let mut grey = 0;
     let mut grey_caught = 0;
-    for b in bases() {
+    for (cutter, b) in cutters()
+        .into_iter()
+        .flat_map(|c| bases_with(c).into_iter().map(move |b| (c, b)))
+    {
         let pos = positions(&b.lines, b.input.start);
         // 1. Move one feed endpoint toward the part (facing: down into the top; wall: in +Y
         //    toward the wall) by δ, and the same away from it.
@@ -148,7 +205,14 @@ fn every_block_mutant_deeper_than_twice_tol_gouge_is_caught_at_its_line() {
                 continue;
             }
             let (a, e) = pos[i];
-            for delta in [0.005, 0.012, 0.018, 0.025, 0.05, 0.2, 0.5] {
+            // Ball and bull-nose runs judge mostly uncut stock, whose achievable surface is the
+            // slow part of verification: fewer offsets for them, the grey zone and deep ones.
+            let deltas: &[f64] = if matches!(cutter, pathcraft_tool::Cutter::Flat { .. }) {
+                &[0.005, 0.012, 0.018, 0.025, 0.05, 0.2, 0.5]
+            } else {
+                &[0.012, 0.025, 0.2]
+            };
+            for &delta in deltas {
                 for toward in [true, false] {
                     let sgn = if toward { 1.0 } else { -1.0 };
                     let (mutated, end) = if b.name == "facing" {
@@ -162,7 +226,7 @@ fn every_block_mutant_deeper_than_twice_tol_gouge_is_caught_at_its_line() {
                     let mut lines = b.lines.clone();
                     lines[i] = mutated;
                     let rep = verify(&text(&lines), &b.input);
-                    let depth = reference_depth(a, end, r, l, b.part.0, b.part.1);
+                    let depth = reference_depth(cutter, a, end, r, l, b.part.0, b.part.1);
                     if !toward {
                         assert_eq!(
                             rep.count(code::GOUGE),
@@ -248,5 +312,5 @@ fn every_block_mutant_deeper_than_twice_tol_gouge_is_caught_at_its_line() {
          between tol.gouge and 2 × tol.gouge: {grey_caught}/{grey}"
     );
     assert_eq!(caught, must);
-    assert!(must >= 20, "{must}");
+    assert!(must >= 40, "{must}");
 }

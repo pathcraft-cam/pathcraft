@@ -163,11 +163,11 @@ impl ToolModel {
     /// (oracle.md §2).
     pub fn from_tool(t: &Tool) -> Result<ToolModel, String> {
         // A cutter kind the oracle cannot simulate yet is an error, so a program for it is never
-        // passed (the caller turns it into a blocking finding). Unreachable while `Flat` is the
-        // only kind; kept for the kinds M3.2 adds until M3.3 simulates them.
+        // passed (the caller turns it into a blocking finding). Unreachable while every kind is
+        // simulated; kept for the kinds M5 adds (V-bit, chamfer, engraver).
         #[allow(unreachable_patterns)]
         let nominal = match t.cutter {
-            Cutter::Flat { d } => d,
+            Cutter::Flat { d } | Cutter::Ball { d } | Cutter::Bull { d, .. } => d,
             _ => return Err(unsupported_kind(&t.cutter)),
         };
         let d = positive("cutter diameter", t.measured_d.unwrap_or(nominal))?;
@@ -186,6 +186,30 @@ impl ToolModel {
                 flute_length,
                 shank_radius: shank_d / 2.0,
             },
+            // The measured diameter scales a ball.
+            Cutter::Ball { .. } => CutterShape::Ball {
+                radius: d / 2.0,
+                flute_length,
+                shank_radius: shank_d / 2.0,
+            },
+            // A bull-nose's measured diameter is across its side; its corner radius is kept as
+            // written, so the flat bottom takes the difference. The oracle checks the corner
+            // itself: above 0 and below the radius (equal to it is a ball).
+            Cutter::Bull { r, .. } => {
+                let corner = positive("cutter corner radius r", r)?;
+                if corner >= d / 2.0 {
+                    return Err(format!(
+                        "corner radius r {corner} must be below the cutter radius {}",
+                        d / 2.0
+                    ));
+                }
+                CutterShape::Bull {
+                    radius: d / 2.0,
+                    corner,
+                    flute_length,
+                    shank_radius: shank_d / 2.0,
+                }
+            }
             _ => return Err(unsupported_kind(&t.cutter)),
         };
         Ok(ToolModel {
