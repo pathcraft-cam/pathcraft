@@ -1911,6 +1911,7 @@ dependencies = [
  "pathcraft-geom",
  "schemars",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

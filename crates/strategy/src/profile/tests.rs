@@ -438,3 +438,9 @@ fn line_rooms_run_along_the_end_moves_until_the_part() {
         ch.line_room
     );
 }
+
+#[test]
+fn ball_and_bull_nose_end_mills_are_refused() {
+    let kind = profile(ProfileSide::Outside, CutDirection::Climb);
+    crate::assert_refuses_round_cutters(&plate(), &kind, "profile");
+}

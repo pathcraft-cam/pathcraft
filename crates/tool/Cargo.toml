@@ -15,3 +15,6 @@ allow = ["pathcraft-geom"]
 pathcraft-geom = { path = "../geom" }
 schemars.workspace = true
 serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

@@ -32,6 +32,7 @@ use crate::Toolpath;
 use crate::code;
 use crate::facing::DEFAULT_STEP_DOWN;
 use crate::fixed_axis;
+use crate::flat_end_mill;
 use crate::planar;
 use crate::profile::LINEARIZE_TOL;
 use crate::rest;
@@ -207,6 +208,7 @@ impl Strategy for Pocket {
     fn plan(&self, ctx: &Context) -> Result<Plan, StrategyError> {
         let op = ctx.op_pointer.as_str();
         let axis = fixed_axis(&ctx.tool_axis, op)?;
+        let d = flat_end_mill(ctx, "pocket")?;
         let err = |code, field: &str, msg: String| {
             Err(StrategyError::new(code, format!("{op}{field}"), msg))
         };
@@ -227,7 +229,6 @@ impl Strategy for Pocket {
                 format!("{bottom} (with allowance_z) is not below the top {top}"),
             );
         }
-        let d = ctx.tool.effective_diameter();
         if top - bottom > ctx.tool.flute_length {
             return err(
                 code::INVALID_VALUE,

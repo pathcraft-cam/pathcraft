@@ -374,3 +374,15 @@ fn zigzag_passes_get_room_for_a_helix() {
     let p = plan(&pocket(PocketPattern::Zigzag, 0.4), &c).unwrap();
     assert!(p.toolpath.chains.iter().all(|ch| ch.entry_room < 4.0));
 }
+
+#[test]
+fn ball_and_bull_nose_end_mills_are_refused() {
+    let c = ctx(vec![poly(&[
+        (0.0, 0.0),
+        (40.0, 0.0),
+        (40.0, 20.0),
+        (0.0, 20.0),
+    ])]);
+    let kind = pocket(PocketPattern::Offset, 1.5);
+    crate::assert_refuses_round_cutters(&c, &kind, "pocket");
+}
