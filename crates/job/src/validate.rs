@@ -177,11 +177,11 @@ impl Job {
         {
             e.invalid(ptr(at, "sha256"), "must be 64 lower-case hex digits");
         }
-        if matches!(s.format, PartFormat::Step | PartFormat::ThreeMf) {
+        if matches!(s.format, PartFormat::Step) {
             e.push(
                 code::UNSUPPORTED,
                 ptr(at, "format"),
-                "this build imports STL, DXF and SVG (STEP and 3MF: M3)",
+                "this build imports STL, 3MF, DXF and SVG (STEP: M3)",
             );
         }
     }

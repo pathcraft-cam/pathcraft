@@ -215,7 +215,7 @@ before the finishing strategies.
 | M3.1 | Shared change (strategy output): arcs through `Chain` (an arc or bulge per segment), profile tabs and ramps along arcs, profiles and pockets emit the drawing's arcs instead of chords; goldens re-blessed with the shorter programs (owner decision: early in M3, before the M3 strategies build on `Chain`) | 6 | ✓ #64 (1 h) |
 | M3.2 | tool: ball and bull-nose cutters (`Cutter::Ball`, `Cutter::Bull` with corner radius), their profile functions, the job and tool schema (additive, D27), the UI's tool editor fields; every consumer that matches on `Cutter` handles them or returns `unsupported` | 6 | |
 | M3.3 | oracle, by the oracle-only agent session the owner assigned (D49, under D33; it writes no M3 generator package): golden-section sweep and exact part check for ball and bull-nose cutters, the measured-scallop metric, the hemisphere analytic band (oracle.md §3), injected-fault and mutation tests for the new shapes (after M3.2) | 20 | |
-| M3.4 | import: 3MF (zip container, the core model's mesh objects and build transforms, units; the browser build reads it too); a zip reader on the existing `miniz_oxide` or an audited permissive crate | 10 | |
+| M3.4 | import: 3MF (zip container, the core model's mesh objects and build transforms, units; the browser build reads it too); a zip reader on the existing `miniz_oxide` or an audited permissive crate | 10 | ✓ #66 (1 h) |
 | M3.5 | import: STEP through `truck-stepio` pinned to a git revision, behind the native-only `step` feature, with the validation wrapper of architecture §3 (every declared face meshed, closed mesh, bounding boxes agree, a truck panic caught at the boundary) and the regression test for a file that makes truck drop a face; licences audited (truck is Apache-2.0 only, marked in `ATTRIBUTION.md`) | 18 | |
 | M3.6 | mesh: a spatial index (BVH) for part meshes; drop-cutter core for flat, ball and bull-nose cutters (vertex, edge and facet contact), cutter-location height at any XY; the exit-criterion test against the oracle's opening on 5 meshes (after M3.2) | 16 | |
 | M3.7 | `dropcutter` strategy: raster/parallel finishing (stepover, angle, boundary, allowance, the contact-surface rule that keeps the cutter on the part), linked by M1's linking (after M3.6) | 14 | |
@@ -316,6 +316,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
   editing from the CLI (each `pathcraft-cli` call is a fresh session, so the edit commands are
   useful over MCP and in the desktop app only), wait until a front end needs them.
 - PR template: the clean-room statement from CONTRIBUTING.md as a checkbox.
+- 3MF objects kept in other model parts (the production extension's `path`, as some slicer
+  project files store them) are an import error (M3.4); reading them, with the extension's rule
+  that only the root model part may point elsewhere, waits until a user needs it.
 - G-code reader: G53 moves need `Machine::wcs_origin`, and G28/G30 motion is rejected
   (`E-REFPOS`). PathCraft emits neither (D26: the final retract is `G0 Z<safe_z>` in the WCS),
   so this only affects verifying hand-edited or foreign files.

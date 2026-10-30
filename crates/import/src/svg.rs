@@ -1039,7 +1039,7 @@ fn rect_path(x: f64, y: f64, w: f64, h: f64, rx: f64, ry: f64) -> SubPath {
 /// before the (recursive) XML parser sees it. Comments, processing instructions, CDATA sections
 /// and quoted attribute values are skipped as XML defines them, so the count never undercounts
 /// what the parser would nest.
-fn too_deep(text: &[u8], limit: usize) -> Option<usize> {
+pub(crate) fn too_deep(text: &[u8], limit: usize) -> Option<usize> {
     let find = |from: usize, pat: &[u8]| -> usize {
         text.get(from..)
             .and_then(|rest| rest.windows(pat.len()).position(|w| w == pat))
