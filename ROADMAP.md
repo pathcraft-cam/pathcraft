@@ -2,7 +2,7 @@
 
 **Stage: pre-alpha (Phase 1)** since 2026-10-27 (D37): every M0 exit criterion passes in CI · next: alpha at the end of M1 ([stages](docs/roadmap.md#stages)) · M1 under way: 17 of 18 packages in · M2: all 8 packages in, its exit criteria wait for the full CI run on `main` (D46) and the reference-GPU frame rate
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-29 · **Change:** minor (D50 answered: no longer listed as open)
+> **Last reviewed:** 2026-10-28 (M2 close)
 
 PathCraft turns parts (STL, STEP, DXF/SVG) into G-code that an independent simulator has verified
 against part and stock; a program that fails verification is never written out. v1.0 machines in

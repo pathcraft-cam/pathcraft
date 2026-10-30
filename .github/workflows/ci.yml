@@ -39,6 +39,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          # `xtask docs` reads the `Dn:` commits of the whole history.
+          fetch-depth: 0
       # The runner's rustup installs the toolchain, components and targets from
       # rust-toolchain.toml on first use.
       - run: rustup show active-toolchain

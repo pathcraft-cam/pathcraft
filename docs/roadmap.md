@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-29 · **Change:** minor (D50 applied to M3.12 and the M3 "Blocked by" line)
+> **Last reviewed:** 2026-10-28 (M2 close)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md).
 

@@ -11,6 +11,7 @@
 
 mod assets;
 mod corpus;
+mod docs;
 mod layers;
 
 use serde_json::Value;
@@ -28,6 +29,7 @@ commands:
   layers           crate layer rules, licence fields and lint headers (architecture §2)
   wasm-check       build the L0–L5 and L4½ crates for wasm32-unknown-unknown (§11)
   assets           every asset attributed, no font files (golden rule 8)
+  docs             status lines, open owner questions and package counts agree (golden rule 6)
   golden [--bless | --wasi]
                    compare the corpus goldens in tests/golden byte for byte, with 1 and 8
                    threads (architecture §10); --bless rewrites them (and the generated
@@ -50,6 +52,7 @@ fn main() -> ExitCode {
         Some("layers") => workspace_root().and_then(|root| layers(&root)),
         Some("wasm-check") => workspace_root().and_then(|root| wasm_check(&root)),
         Some("assets") => workspace_root().and_then(|root| assets(&root)),
+        Some("docs") => workspace_root().and_then(|root| docs(&root)),
         Some("golden") => workspace_root().and_then(|root| {
             if has(&args, "--wasi") {
                 golden_wasi(&root)
@@ -192,6 +195,72 @@ fn assets(root: &Path) -> Result<(), String> {
     }
 }
 
+fn read(root: &Path, path: &str) -> Result<(String, String), String> {
+    std::fs::read_to_string(root.join(path))
+        .map(|text| (path.to_owned(), text))
+        .map_err(|e| format!("cannot read {path}: {e}"))
+}
+
+fn docs(root: &Path) -> Result<(), String> {
+    let mut names: Vec<String> = std::fs::read_dir(root.join("docs"))
+        .map_err(|e| format!("cannot read docs/: {e}"))?
+        .filter_map(Result::ok)
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n.ends_with(".md"))
+        .map(|n| format!("docs/{n}"))
+        .collect();
+    names.sort();
+    names.insert(0, "ROADMAP.md".to_owned());
+    let status_docs = names
+        .iter()
+        .map(|n| read(root, n))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut marked_docs = status_docs.clone();
+    for n in ["AGENTS.md", "README.md", "CONTRIBUTING.md"] {
+        marked_docs.push(read(root, n)?);
+    }
+
+    // Answered questions are the `Dn:` commits (AGENTS.md, "Owner questions").
+    let mut cmd = Command::new("git");
+    cmd.args(["rev-parse", "--is-shallow-repository"]);
+    if output(root, cmd)?.trim() == "true" {
+        println!(
+            "docs: shallow clone; answered questions are checked against the fetched history only"
+        );
+    }
+    let mut cmd = Command::new("git");
+    cmd.args(["log", "--format=%s"]);
+    let answered = output(root, cmd)?
+        .lines()
+        .filter_map(|s| s.split_once(':'))
+        .filter(|(id, _)| id.starts_with('D'))
+        .filter_map(|(id, _)| id.get(1..)?.parse().ok())
+        .collect();
+
+    let summary = &status_docs.first().map(|d| d.1.clone()).unwrap_or_default();
+    let detail = &read(root, "docs/roadmap.md")?.1;
+    let errs = docs::check(&docs::Inputs {
+        status_docs: &status_docs,
+        marked_docs: &marked_docs,
+        summary,
+        detail,
+        answered: &answered,
+    });
+    if errs.is_empty() {
+        println!(
+            "docs: {} docs, status lines, open questions and package counts agree",
+            status_docs.len()
+        );
+        Ok(())
+    } else {
+        Err(format!(
+            "docs: {} problem(s)\n  {}",
+            errs.len(),
+            errs.join("\n  ")
+        ))
+    }
+}
+
 /// Every gate in order; runs them all and reports each failure, so one run shows everything.
 fn ci(no_deny: bool) -> Result<(), String> {
     let root = workspace_root()?;
@@ -224,6 +293,7 @@ fn ci(no_deny: bool) -> Result<(), String> {
         ("layers", Box::new(|| layers(&root))),
         ("wasm-check", Box::new(|| wasm_check(&root))),
         ("assets", Box::new(|| assets(&root))),
+        ("docs", Box::new(|| docs(&root))),
         ("golden", Box::new(|| golden(&root, false))),
         ("floors --check", Box::new(|| floors(&root, true, false))),
         ("verify-corpus", Box::new(|| verify_corpus(&root))),

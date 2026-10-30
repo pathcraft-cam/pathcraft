@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-29 · **Change:** minor (D50: STEP files come from the corpus repository `local/corpus/`)
+> **Last reviewed:** 2026-10-28 (M2 close)
 
 Status: the design, as built on `main` and as planned; each part says what is built
 (**Built:**) or which milestone adds it. Text marked
@@ -142,7 +142,7 @@ tests/golden/<case>/    # expected.nc (expected.T<n>.nc per tool), expected.veri
 machines/               # machine definition data (*.json)
 xtask/
 docs/                   # architecture, roadmap detail (one-page summary: ROADMAP.md)
-local/                  # gitignored: research notes, STEP corpus (AGENTS.md, "Local research notes", "Corpus repository")
+local/                  # gitignored: research notes, STEP corpus (docs/workflow.md, "Companion repositories")
 ```
 
 ### Platforms and toolchain
@@ -399,8 +399,8 @@ Rules:
     place where PathCraft catches a dependency's panic (it cannot be caught on wasm, hence
     native-only).
 
-  The STEP files it is tested on are real CAD exports from the corpus repository (AGENTS.md,
-  "Corpus repository", D50), never committed here; its unit tests use small files generated in
+  The STEP files it is tested on are real CAD exports from the corpus repository (docs/workflow.md,
+  "Corpus files", D50), never committed here; its unit tests use small files generated in
   code.
 * **Rapid policy: strict.** XY rapids happen only at or above `safe_z`, whose default is the highest
   of stock top and fixture tops plus 5 mm (clamps often stand above the stock). Every G0 moves either
