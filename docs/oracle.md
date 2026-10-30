@@ -1,6 +1,6 @@
 # Oracle (`oracle/`, crate `pathcraft-oracle`) **[ORACLE]**
 
-> **Last reviewed:** 2026-10-28 · **Last updated:** 2026-10-28 · **Change:** minor (`job.run` on a `block` finding; measured scallop planned for M3, #53)
+> **Last reviewed:** 2026-10-28 (M2 close)
 
 This file belongs to the owner. Nothing in it changes without the owner's approval (AGENTS.md
 rule 1 and "Owner questions"); it is a separate file so that `CODEOWNERS` can protect it. The

@@ -1,6 +1,7 @@
 use super::*;
 use crate::plan;
 use pathcraft_geom::Aabb3;
+use pathcraft_geom::Vec3;
 use pathcraft_geom::Vertex;
 use pathcraft_geom::regions_from_loops;
 use pathcraft_job::Heights;
@@ -127,7 +128,7 @@ fn bottom_segments(p: &Plan) -> Vec<(Vec2, Vec2)> {
         .iter()
         .filter(|c| c.points[0].z == z)
         .flat_map(|c| {
-            let pts: Vec<Vec2> = c.points.iter().map(|q| q.xy()).collect();
+            let pts: Vec<Vec2> = crate::dense(c).iter().map(|q| q.xy()).collect();
             let mut segs: Vec<(Vec2, Vec2)> = pts.windows(2).map(|w| (w[0], w[1])).collect();
             if pts.len() == 1 {
                 segs.push((pts[0], pts[0]));
