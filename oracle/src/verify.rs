@@ -304,6 +304,7 @@ fn empty_metrics(cell: f64) -> Metrics {
         ignored_leftover_area_mm2: 0.0,
         achievable_surface: false,
         achievable_skipped_cells: 0,
+        scallop_mm: None,
         part_closed: false,
         runtime_ms: None,
     }
@@ -1461,6 +1462,8 @@ impl<'a> Run<'a> {
         // Cells above target + slack: (cell, gouged too); judged against the achievable
         // surface below.
         let mut high: Vec<(usize, bool)> = Vec::new();
+        // Measured scallop: the highest stock above its target among the covered cells.
+        let mut scallop = 0.0f64;
         for j in 0..g.ny {
             for i in 0..g.nx {
                 let k = j * g.nx + i;
@@ -1497,12 +1500,16 @@ impl<'a> Run<'a> {
                     }
                     met.max_gouge_mm = met.max_gouge_mm.max(depth);
                 }
-                if h > bottom && h > target(i, j) + slack {
+                let t = target(i, j);
+                if h > bottom && h > t + slack {
                     high.push((k, !ok));
                     continue;
                 }
                 if ok {
                     good += 1;
+                    if h > bottom {
+                        scallop = scallop.max(h - t);
+                    }
                 }
             }
         }
@@ -1588,6 +1595,7 @@ impl<'a> Run<'a> {
             if h <= t + slack {
                 if !gouged {
                     good += 1;
+                    scallop = scallop.max(h - t);
                 }
                 continue;
             }
@@ -1620,6 +1628,12 @@ impl<'a> Run<'a> {
             }
         }
         met.removed_volume_mm3 = removed * area;
+        if shapes
+            .iter()
+            .any(|s| !matches!(s, CutterShape::Flat { .. }))
+        {
+            met.scallop_mm = Some(scallop);
+        }
         met.coverage_pct = if total > 0 {
             100.0 * good as f64 / total as f64
         } else {

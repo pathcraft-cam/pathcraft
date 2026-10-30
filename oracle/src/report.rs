@@ -170,6 +170,11 @@ pub struct Metrics {
     /// bull-nose cutter ran past its work cap there (never excuses leftover); omitted when 0.
     #[serde(skip_serializing_if = "is_zero")]
     pub achievable_skipped_cells: u64,
+    /// Measured scallop (mm): the highest final stock above its target (part + allowance, or
+    /// the achievable surface) among the cells counted as covered, i.e. within `scallop_max +
+    /// tol.leftover` of it. Reported when the program uses a ball or bull-nose cutter.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scallop_mm: Option<f64>,
     pub part_closed: bool,
     /// Informational; set by the caller (the oracle has no clock), excluded from goldens.
     #[serde(skip_serializing_if = "Option::is_none")]
