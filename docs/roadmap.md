@@ -221,7 +221,7 @@ before the finishing strategies.
 | M3.3 | oracle, by the oracle-only agent session the owner assigned (D49, under D33; it writes no M3 generator package): golden-section sweep and exact part check for ball and bull-nose cutters, the measured-scallop metric, the hemisphere analytic band (oracle.md §3), injected-fault and mutation tests for the new shapes (after M3.2) | 20 | |
 | M3.4 | import: 3MF (zip container, the core model's mesh objects and build transforms, units; the browser build reads it too); a zip reader on the existing `miniz_oxide` or an audited permissive crate | 10 | ✓ #66 (1 h) |
 | M3.5 | import: STEP through `truck-stepio` pinned to a git revision, behind the native-only `step` feature, with the validation wrapper of architecture §3 (every declared face meshed, closed mesh, bounding boxes agree, a truck panic caught at the boundary) and the regression test for a file that makes truck drop a face; licences audited (truck is Apache-2.0 only, marked in `ATTRIBUTION.md`) | 18 | ✓ #68 (2 h) |
-| M3.6 | mesh: a spatial index (BVH) for part meshes; drop-cutter core for flat, ball and bull-nose cutters (vertex, edge and facet contact), cutter-location height at any XY; the exit-criterion test against the oracle's opening on 5 meshes (after M3.2) | 16 | |
+| M3.6 | mesh: a spatial index (BVH) for part meshes; drop-cutter core for flat, ball and bull-nose cutters (vertex, edge and facet contact), cutter-location height at any XY; the exit-criterion test against the oracle's opening on 5 meshes (after M3.2) | 16 | ✓ #75 (0.7 h) |
 | M3.7 | `dropcutter` strategy: raster/parallel finishing (stepover, angle, boundary, allowance, the contact-surface rule that keeps the cutter on the part), linked by M1's linking (after M3.6) | 14 | |
 | M3.8 | `waterline` strategy: constant-Z contours of the cutter-location surface at each level (push-cutter or slice-and-offset), closed loops with direction and ordering (after M3.6) | 16 | |
 | M3.9 | `zlevel` roughing: the part sliced at step-down levels, each level pocketed with allowance (the M1 pocket on slices), unreachable material reported (after M3.2) | 16 | |
@@ -395,6 +395,17 @@ Items that belong to no work package yet. Remove an item when a package takes it
   five minutes (optimised build) before any check can run. A time budget needs a clock or a
   cancellation flag from the `Host` (§11 forbids wall-clock time below L6); until then the
   native front end's user cancels it.
+- M3 exit criterion "drop-cutter vs oracle opening" (oracle path, for the oracle-only session):
+  the oracle has no entry point for the opening at one XY, that is, the lowest tip height of a
+  cutter over a mesh that stays out of the part. Its achievable surface is the closing of a grid
+  height field, sampled at cell centres and widened by half a cell diagonal (oracle.md §2,
+  step 4), so it cannot be compared to 0.005 mm. Until the oracle has one, the
+  `random_points_*` tests in `crates/mesh` compare the drop-cutter (M3.6) with an independent
+  dense-sampling reference on the same 10⁴ points over five meshes. The largest difference
+  they measure is 10⁻⁷ mm.
+- The oracle's `deny_calls` (oracle path) do not name the drop-cutter's and the BVH's methods
+  (`drop_at`, `drop_many`, `for_each_in_xy`, `triangles_in_xy`). The oracle depends on
+  `pathcraft-mesh`, so it could call this generator code (architecture §2).
 - `cargo fuzz` targets for the gcode parser and the importers in M1, ahead of the 24 h run in
   M5. M0 has seeded random-input tests (every command, STL, the parser).
 - The simple corpus parts are generated in code (`crates/engine/src/corpus_tests.rs`, rewritten

@@ -16,9 +16,10 @@
 //! there). The maximum of a concave function over the convex set triangle ∩ disc is either the
 //! maximiser over the whole disc on the triangle's plane, when it lies inside the triangle
 //! (**facet** contact), or on the triangle's boundary: on an edge (**edge** contact) or at a
-//! corner (**vertex** contact). A maximiser on the disc's rim strictly inside the triangle but
-//! not on an edge is never needed: from such a point the segment towards the plane maximiser
-//! rises and leaves the triangle through an edge first. Per triangle, with the facet's upward
+//! corner (**vertex** contact). When the plane maximiser lies outside the triangle, no point of
+//! the disc's rim inside the triangle and off its edges is the maximum: from such a point the
+//! segment towards the plane maximiser rises and leaves the triangle through an edge, at a
+//! higher value. Per triangle, with the facet's upward
 //! unit normal n (|n.xy| = s, uphill direction u = −n.xy / s) and r the corner radius:
 //!
 //! * facet: the contact lies at radius (R − r) + r·s along u (the rim for a flat end mill,
@@ -318,7 +319,7 @@ impl<'a> DropCutter<'a> {
             if a.z.max(b.z) < floor {
                 continue;
             }
-            if let Some(cand) = self.edge(c, a, b, ContactKind::Edge(k))? {
+            if let Some(cand) = self.edge(c, a, b, ContactKind::Edge(k), floor)? {
                 offer(cand);
             }
         }
@@ -379,8 +380,16 @@ impl<'a> DropCutter<'a> {
         }))
     }
 
-    /// Edge contact strictly between `a` and `b` (their ends are the vertex contacts).
-    fn edge(&self, c: Vec2, a: Vec3, b: Vec3, kind: ContactKind) -> Result<Option<Cand>, Bad> {
+    /// Edge contact strictly between `a` and `b` (their ends are the vertex contacts), unless it
+    /// certainly lies below `floor`.
+    fn edge(
+        &self,
+        c: Vec2,
+        a: Vec3,
+        b: Vec3,
+        kind: ContactKind,
+        floor: f64,
+    ) -> Result<Option<Cand>, Bad> {
         let e = b - a;
         let exy = Vec2::new(e.x, e.y);
         let l2 = exy.dot(exy);
@@ -403,9 +412,17 @@ impl<'a> DropCutter<'a> {
             let p = at(t);
             Ok(p.z - self.profile((Vec2::new(p.x, p.y) - c).length())?)
         };
-        // Every edge contact lies at or below the edge's upper end; the cap keeps rounding and
-        // the bull-nose solve's bound from passing it (the search's pruning relies on it).
-        let top = a.z.max(b.z);
+        // No edge contact lies above the higher end of the part inside the disc less the
+        // profile at the line's closest approach; the cap keeps rounding and the bull-nose
+        // solve's bound from passing it, which the pruning here and in the search relies on.
+        let (lo, hi) = ((tf - half).max(0.0), (tf + half).min(1.0));
+        if lo > hi {
+            return Ok(None);
+        }
+        let top = (at(lo).z.max(at(hi).z) - self.profile(d)?).min(a.z.max(b.z));
+        if top < floor {
+            return Ok(None);
+        }
         let cand = match self.cutter {
             Cutter::Flat { .. } => {
                 // The height is linear along the edge: the higher rim crossing on the segment.
@@ -436,11 +453,6 @@ impl<'a> DropCutter<'a> {
                 })
             }
             Cutter::Bull { .. } => {
-                let lo = (tf - half).max(0.0);
-                let hi = (tf + half).min(1.0);
-                if lo > hi {
-                    return Ok(None);
-                }
                 let (t, upper) = max_concave(lo, hi, g)?;
                 Some(Cand {
                     z: upper,
