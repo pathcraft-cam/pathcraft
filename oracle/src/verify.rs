@@ -19,7 +19,6 @@ use crate::input::ProgramFile;
 use crate::input::RapidPolicy;
 use crate::input::StockShape;
 use crate::input::VerifyInput;
-use crate::profile::CutterShape;
 use crate::profile::ToolModel;
 use crate::report::BLIND_SPOT;
 use crate::report::Collector;
@@ -1296,17 +1295,7 @@ impl<'a> Run<'a> {
         // A snapshot run has no exact part. The exact check fails only where `cut` below fails
         // too (a tool axis other than +Z), so skipping it never changes which moves cut.
         if let Some(ex) = &self.exact {
-            let shape = match tool.shape {
-                CutterShape::Flat {
-                    radius,
-                    flute_length,
-                    shank_radius,
-                } => CutterShape::Flat {
-                    radius: radius + grow,
-                    flute_length: flute_length + 2.0 * grow,
-                    shank_radius: shank_radius + grow,
-                },
-            };
+            let shape = tool.shape.grown(grow);
             match ex.gouge(&shape, &lowered, self.tol.gouge_mm) {
                 Ok(Some(g)) => out.push(
                     Finding::new(

@@ -74,6 +74,12 @@ impl ExactPart {
                 flute_length,
                 ..
             } => (radius, flute_length),
+            CutterShape::Ball { .. } | CutterShape::Bull { .. } => {
+                return Err(Unsupported {
+                    code: crate::code::UNSUPPORTED,
+                    message: "the exact part check for ball and bull-nose cutters is not built yet (M3.3)".into(),
+                });
+            }
         };
         let mut best: Option<ExactGouge> = None;
         let mut take = |g: ExactGouge| {

@@ -1,0 +1,364 @@
+//! Ball and bull-nose cutters (M3.3): their profile, the grown shape that stands for an arc's
+//! chords, and the golden-section sweep against closed forms and dense sampling.
+
+mod common;
+use common::*;
+use pathcraft_geom::Pose;
+use pathcraft_geom::UnitVec3;
+use pathcraft_geom::Vec3;
+use pathcraft_oracle::StockShape;
+use pathcraft_oracle::fk::PoseSegment;
+use pathcraft_oracle::heightmap::Heightmap;
+use pathcraft_oracle::heightmap::StockModel;
+use pathcraft_oracle::heightmap::cutter_min_z;
+use pathcraft_oracle::profile::CutterShape;
+use pathcraft_oracle::profile::height;
+
+fn ball(r: f64) -> CutterShape {
+    CutterShape::Ball {
+        radius: r,
+        flute_length: 20.0,
+        shank_radius: r,
+    }
+}
+
+fn bull(r: f64, c: f64) -> CutterShape {
+    CutterShape::Bull {
+        radius: r,
+        corner: c,
+        flute_length: 20.0,
+        shank_radius: r,
+    }
+}
+
+/// The profile written out again, independently of `profile::height`.
+fn profile_ref(s: &CutterShape, rho: f64) -> f64 {
+    match *s {
+        CutterShape::Flat { .. } => 0.0,
+        CutterShape::Ball { radius, .. } => radius - (radius * radius - rho * rho).sqrt(),
+        CutterShape::Bull { radius, corner, .. } => {
+            let u = rho - (radius - corner);
+            if u <= 0.0 {
+                0.0
+            } else {
+                corner - (corner * corner - u * u).sqrt()
+            }
+        }
+    }
+}
+
+fn sq(x: f64) -> f64 {
+    x * x
+}
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> f64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 11) as f64 / (1u64 << 53) as f64
+    }
+    fn range(&mut self, lo: f64, hi: f64) -> f64 {
+        lo + (hi - lo) * self.next()
+    }
+}
+
+#[test]
+fn profiles_are_the_ball_and_the_torus() {
+    let b = ball(3.0);
+    assert_eq!(height(&b, 0.0), Some(0.0));
+    assert!((height(&b, 3.0).unwrap() - 3.0).abs() < 1e-12);
+    assert!((height(&b, 1.8).unwrap() - (3.0 - 2.4)).abs() < 1e-12); // 3-4-5 triangle ×0.6
+    assert_eq!(height(&b, 3.0 + 1e-9), None);
+    assert_eq!(height(&b, -0.1), None);
+    let t = bull(4.0, 1.0);
+    assert_eq!(height(&t, 2.9), Some(0.0));
+    assert_eq!(height(&t, 3.0), Some(0.0));
+    assert!((height(&t, 4.0).unwrap() - 1.0).abs() < 1e-12);
+    assert!((height(&t, 3.6).unwrap() - 0.2).abs() < 1e-12); // u = 0.6: 1 − 0.8
+    // Convex and nondecreasing on [0, R] (oracle.md §2 step 3 relies on it).
+    for s in [ball(3.0), bull(4.0, 1.0), bull(2.0, 0.5)] {
+        let r = s.radius();
+        let n = 2000;
+        let hs: Vec<f64> = (0..=n)
+            .map(|k| height(&s, r * k as f64 / n as f64).unwrap())
+            .collect();
+        for w in hs.windows(3) {
+            assert!(w[1] >= w[0] - 1e-15);
+            assert!(w[2] - 2.0 * w[1] + w[0] >= -1e-12, "{s:?} not convex");
+        }
+        for k in 0..=n {
+            let rho = r * k as f64 / n as f64;
+            assert!((height(&s, rho).unwrap() - profile_ref(&s, rho)).abs() < 1e-12);
+        }
+    }
+}
+
+/// Inside the cutter with its tip at the origin (up to its flute length).
+fn inside(s: &CutterShape, p: Vec3) -> bool {
+    let rho = (p.x * p.x + p.y * p.y).sqrt();
+    rho <= s.radius() && p.z <= s.flute_length() && height(s, rho).is_some_and(|h| p.z >= h)
+}
+
+#[test]
+fn a_grown_shape_holds_the_shape_moved_by_up_to_its_growth() {
+    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    let e = 0.0025;
+    for s in [
+        ball(3.0),
+        bull(4.0, 1.0),
+        bull(2.0, 0.5),
+        CutterShape::Flat {
+            radius: 3.0,
+            flute_length: 20.0,
+            shank_radius: 3.0,
+        },
+    ] {
+        let g = s.grown(e);
+        let mut n = 0;
+        while n < 20_000 {
+            let r = s.radius();
+            let p = v(
+                rng.range(-r, r),
+                rng.range(-r, r),
+                rng.range(0.0, s.flute_length()),
+            );
+            if !inside(&s, p) {
+                continue;
+            }
+            // A random shift of length ≤ e.
+            let d = v(
+                rng.range(-1.0, 1.0),
+                rng.range(-1.0, 1.0),
+                rng.range(-1.0, 1.0),
+            );
+            let len = d.length();
+            if len == 0.0 || len > 1.0 {
+                continue;
+            }
+            let q = p + d * (e * rng.next() / len);
+            // The grown shape's tip is e lower.
+            assert!(inside(&g, q + v(0.0, 0.0, e)), "{s:?}: {p:?} → {q:?}");
+            n += 1;
+        }
+    }
+}
+
+#[test]
+fn the_sweep_is_exact_on_horizontal_and_vertical_moves() {
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    for s in [ball(1.5), bull(2.0, 0.5), bull(3.0, 2.5)] {
+        let r = s.radius();
+        for _ in 0..2000 {
+            let q = (rng.range(-1.0, 7.0), rng.range(-1.0, 7.0));
+            let a = v(
+                rng.range(0.0, 6.0),
+                rng.range(0.0, 6.0),
+                rng.range(-3.0, 0.0),
+            );
+            // Horizontal: z + profile(distance from q to the segment).
+            let b = v(rng.range(0.0, 6.0), rng.range(0.0, 6.0), a.z);
+            let (ex, ey) = (b.x - a.x, b.y - a.y);
+            let l = ex * ex + ey * ey;
+            let t = if l > 0.0 {
+                (((q.0 - a.x) * ex + (q.1 - a.y) * ey) / l).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let d = (sq(a.x + ex * t - q.0) + sq(a.y + ey * t - q.1)).sqrt();
+            let got = cutter_min_z(&s, q.0, q.1, a, b);
+            if d <= r {
+                let want = a.z + profile_ref(&s, d);
+                let got = got.unwrap();
+                assert!(
+                    (got - want).abs() < 1e-9,
+                    "{s:?} horizontal: {got} vs {want}"
+                );
+            } else {
+                assert_eq!(got, None);
+            }
+            // Vertical: the lower end plus the profile at the fixed distance.
+            let c = v(a.x, a.y, rng.range(-3.0, 0.0));
+            let d = (sq(a.x - q.0) + sq(a.y - q.1)).sqrt();
+            let got = cutter_min_z(&s, q.0, q.1, a, c);
+            if d <= r {
+                let want = a.z.min(c.z) + profile_ref(&s, d);
+                assert!((got.unwrap() - want).abs() < 1e-12);
+            } else {
+                assert_eq!(got, None);
+            }
+        }
+    }
+}
+
+/// `min_t z(t) + profile(ρ(t))` by dense sampling (without the stretch ends).
+fn sampled_min(s: &CutterShape, q: (f64, f64), a: Vec3, b: Vec3) -> Option<f64> {
+    let r = s.radius();
+    let f = |t: f64| {
+        let (x, y) = (a.x + t * (b.x - a.x), a.y + t * (b.y - a.y));
+        let rho = (sq(x - q.0) + sq(y - q.1)).sqrt();
+        (rho <= r).then(|| a.z + t * (b.z - a.z) + profile_ref(s, rho))
+    };
+    let n = 200_000;
+    let mut best: Option<f64> = None;
+    let mut take = |v: Option<f64>| {
+        if let Some(v) = v {
+            best = Some(best.map_or(v, |b: f64| b.min(v)));
+        }
+    };
+    for k in 0..=n {
+        take(f(k as f64 / n as f64));
+    }
+    best
+}
+
+#[test]
+fn the_sweep_finds_the_minimum_of_ramps() {
+    let mut rng = Rng(0x0123_4567_89ab_cdef);
+    let mut compared = 0;
+    for s in [ball(1.5), bull(2.0, 0.5), bull(3.0, 2.5)] {
+        for _ in 0..300 {
+            let q = (rng.range(0.0, 6.0), rng.range(0.0, 6.0));
+            let a = v(
+                rng.range(0.0, 6.0),
+                rng.range(0.0, 6.0),
+                rng.range(-3.0, 0.0),
+            );
+            let b = v(
+                rng.range(0.0, 6.0),
+                rng.range(0.0, 6.0),
+                rng.range(-3.0, 0.0),
+            );
+            let got = cutter_min_z(&s, q.0, q.1, a, b);
+            let want = sampled_min_shape(&s, q, a, b);
+            match (got, want) {
+                (Some(g), Some(w)) => {
+                    // The golden-section minimum is never above a sampled value by more than its
+                    // own accuracy, and sampling at 200 000 points comes within 1e-3 mm of it.
+                    assert!(g <= w + 1e-7, "{s:?}: golden {g} above sampled {w}");
+                    assert!(w - g <= 1e-3, "{s:?}: sampled {w} far above golden {g}");
+                    compared += 1;
+                }
+                (None, None) => {}
+                (g, w) => {
+                    // Only a centre exactly on the reach can disagree.
+                    let d = dist_xy(q, a, b);
+                    assert!(
+                        (d - s.radius()).abs() < 1e-9,
+                        "{s:?}: {g:?} vs {w:?} at {d}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(compared > 300, "{compared}");
+}
+
+fn dist_xy(q: (f64, f64), a: Vec3, b: Vec3) -> f64 {
+    let (ex, ey) = (b.x - a.x, b.y - a.y);
+    let l = ex * ex + ey * ey;
+    let t = if l > 0.0 {
+        (((q.0 - a.x) * ex + (q.1 - a.y) * ey) / l).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (sq(a.x + ex * t - q.0) + sq(a.y + ey * t - q.1)).sqrt()
+}
+
+/// [`sampled_min`] with the rim height of `s` itself at the stretch ends.
+fn sampled_min_shape(s: &CutterShape, q: (f64, f64), a: Vec3, b: Vec3) -> Option<f64> {
+    let base = sampled_min(s, q, a, b);
+    let r = s.radius();
+    let (dx, dy, ex, ey) = (a.x - q.0, a.y - q.1, b.x - a.x, b.y - a.y);
+    let (qa, qb, qc) = (
+        ex * ex + ey * ey,
+        2.0 * (dx * ex + dy * ey),
+        dx * dx + dy * dy - r * r,
+    );
+    let mut best = base;
+    if qa > 0.0 && qb * qb - 4.0 * qa * qc >= 0.0 {
+        let sq = (qb * qb - 4.0 * qa * qc).sqrt();
+        for t in [(-qb - sq) / (2.0 * qa), (-qb + sq) / (2.0 * qa)] {
+            if (0.0..=1.0).contains(&t) {
+                let v = a.z + t * (b.z - a.z) + profile_ref(s, r);
+                best = Some(best.map_or(v, |b: f64| b.min(v)));
+            }
+        }
+    }
+    best
+}
+
+#[test]
+fn a_ball_sweep_reaches_every_stamp_and_does_not_depend_on_move_order() {
+    // The heightmap with a ball: no cell is left above any densely stamped position of the
+    // tool's lower envelope, and the final stock does not depend on the order or direction of
+    // the moves.
+    let t = tolerances();
+    let stock = StockShape::Box {
+        min: v(0.0, 0.0, -5.0),
+        max: v(6.0, 6.0, 0.0),
+    };
+    let fresh = || {
+        Heightmap::from_stock(
+            &stock,
+            &pathcraft_oracle::Resolution::owner(&t),
+            1.5,
+            t.cell_cap,
+            &t.cell_coarsening_mm,
+        )
+        .unwrap()
+    };
+    let seg = |a: Vec3, b: Vec3| PoseSegment {
+        from: Pose::new(a, UnitVec3::Z),
+        to: Pose::new(b, UnitVec3::Z),
+    };
+    let s = ball(1.5);
+    let mut rng = Rng(0x5151_5151_abcd_0001);
+    let moves: Vec<(Vec3, Vec3)> = (0..12)
+        .map(|_| {
+            (
+                v(
+                    rng.range(0.0, 6.0),
+                    rng.range(0.0, 6.0),
+                    rng.range(-2.0, 0.2),
+                ),
+                v(
+                    rng.range(0.0, 6.0),
+                    rng.range(0.0, 6.0),
+                    rng.range(-2.0, 0.2),
+                ),
+            )
+        })
+        .collect();
+    let mut fwd = fresh();
+    for (k, &(a, b)) in moves.iter().enumerate() {
+        fwd.cut(&s, &seg(a, b), k as u32 + 1, 0.0).unwrap();
+    }
+    let mut rev = fresh();
+    for (k, &(a, b)) in moves.iter().enumerate().rev() {
+        rev.cut(&s, &seg(b, a), k as u32 + 1, 0.0).unwrap();
+    }
+    assert_eq!(fwd.heights(), rev.heights());
+    let g = fwd.grid;
+    for j in 0..g.ny {
+        for i in 0..g.nx {
+            let h = fwd.heights()[j * g.nx + i];
+            if h == f32::NEG_INFINITY {
+                continue;
+            }
+            let (x, y) = (g.cx(i), g.cy(j));
+            // Dense stamps: no stamp is below the cell's height.
+            for &(a, b) in &moves {
+                for k in 0..=400 {
+                    let p = a + (b - a) * (k as f64 / 400.0);
+                    let rho = (sq(x - p.x) + sq(y - p.y)).sqrt();
+                    if rho <= 1.5 {
+                        let z = p.z + profile_ref(&s, rho);
+                        assert!(h as f64 <= z + 1e-6, "({i},{j}): {h} above a stamp at {z}");
+                    }
+                }
+            }
+        }
+    }
+}
