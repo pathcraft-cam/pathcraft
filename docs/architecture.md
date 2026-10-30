@@ -468,12 +468,16 @@ Rules:
     an error.
   * truck evaluates circles, spheres and tori with `std` transcendental functions, so the last bits
     of a STEP part's mesh may differ between platforms (§10); goldens use parts generated in code.
-    Accepting this, and the unmaintained `cgmath` and `proc-macro-error` truck brings, is
-    **(proposed, open: D51)**.
+    The owner accepted this for v1, with the unmaintained `cgmath` and `proc-macro-error` truck
+    brings (D51), to be evaluated again later (roadmap, "Open"): goldens never depend on a STEP
+    part, so cross-platform results stay bit-identical, and the advisories are unmaintained
+    crates, not vulnerabilities.
   * On the 33 NIST files of the corpus (D50), truck's meshes pass for 9; the others fail as errors
     (14 open meshes, 6 with faces truck cannot tessellate, 2 truck panics, 1 tessellated-only
-    model, 1 file truck works on for more than five minutes). How the M3 criterion of 30 is
-    reached is **(proposed, open: D52)**.
+    model, 1 file truck works on for more than five minutes). To reach the M3 criterion of 30,
+    PathCraft meshes the faces itself from truck's B-rep (D52, package M3.13): truck keeps
+    reading the file and building the solid; the open meshes and untessellated faces, 20 of the
+    24 failures, come from its tessellation.
 * **Rapid policy: strict.** XY rapids happen only at or above `safe_z`, whose default is the highest
   of stock top and fixture tops plus 5 mm (clamps often stand above the stock). Every G0 moves either
   only along the tool axis (a retract, or a descent that stops 1.0 mm above the simulated stock) or
@@ -1460,7 +1464,7 @@ it: the oracle verifies every program on the platform that produced it.
 | Hash-map iteration | No `HashMap`/`HashSet` iteration in anything that influences output. Use `BTreeMap`/`IndexMap`. Enforced by a clippy `disallowed-types` list in L1–L5, with an allow-attribute and comment where only lookup is used. |
 | Parallelism | `rayon` only as `par_iter().map(pure).collect()` (order-preserving). No parallel float reductions. `xtask golden` runs each case with `RAYON_NUM_THREADS=1` and `=8` and compares bytes. |
 | Transcendentals | `sin/cos/atan2/sqrt…`: `sqrt` is IEEE-exact. Everything else goes through the `libm` crate (pure Rust), wrapped in `geom::m`, never `f64::sin`. Platform libm results differ in the last ulp. `disallowed-methods` enforces this. |
-| Dependencies | A dependency that influences output (offset kernels, geometry, import) is audited for `std` transcendental calls before it is adopted, and the audit is recorded in `ATTRIBUTION.md`. One that uses them is fixed upstream, forked, or kept out of output-affecting code. The cross-platform golden comparison catches any slip. truck (STEP import, §3) uses them and is used as it is: STEP parts may differ in the last bits between platforms **(proposed, open: D51)**. |
+| Dependencies | A dependency that influences output (offset kernels, geometry, import) is audited for `std` transcendental calls before it is adopted, and the audit is recorded in `ATTRIBUTION.md`. One that uses them is fixed upstream, forked, or kept out of output-affecting code. The cross-platform golden comparison catches any slip. truck (STEP import, §3) uses them and is used as it is: STEP parts may differ in the last bits between platforms, accepted for v1 (D51); goldens use parts generated in code. |
 | FMA / fast-math | Rust never fuses implicitly. `mul_add` is banned outside `geom::m`. |
 | Float formatting | `core::fmt` (exact, platform independent) via `post::fmt_fixed`. |
 | Time, randomness, environment | No timestamps, user names, hostnames or paths in output. Optional header metadata comes only from the job. Any RNG is seeded from the job. |
