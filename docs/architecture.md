@@ -240,7 +240,8 @@ stays closed with outward normals and a mirrored drawing's arcs stay on their mi
 a drawing's may only turn it about Z, mirror it in its plane, scale it uniformly and move it, so
 its arcs stay circular and its plane level, anything else is `unsupported`), WCS orientations row-major 3×3 rotations. A
 reference to a missing tool, part or machine is `unknown_reference`; values a build does not
-implement yet (STEP and 3MF parts, face and edge selections, stock from a mesh) are
+implement yet (3MF parts, STEP parts without the `step` feature, face and edge selections, stock
+from a mesh) are
 `unsupported`.
 v1 rejects with `unsupported_axis_mode`: a tool axis other than `{"fixed": [0, 0, 1]}`,
 rotary workholding, cylinder stock, cylindrical clearance, and a WCS orientation that tilts
@@ -402,6 +403,51 @@ Rules:
   The STEP files it is tested on are real CAD exports from the corpus repository (docs/workflow.md,
   "Corpus files", D50), never committed here; its unit tests use small files generated in
   code.
+* **Built: STEP** (`import::step`, M3.5). truck is pinned to revision `88ed005249e5` (2026-09-28)
+  of `ricosjp/truck`; the `step` feature of `pathcraft-import` and `pathcraft-engine` is off by
+  default, the desktop app and the CLI turn it on, and `cargo xtask layers` keeps it out of the
+  wasm build (a crate's `native_features`). A build without it answers a STEP part with
+  `unsupported` and the advice to export STL or 3MF. `part.import` reads `.step` and `.stp`;
+  `job.run` reads `"format": "step"` parts like STL ones (also as `verify_part`), and the oracle's
+  report states the tessellation tolerance.
+  * Before truck runs, a linear scan splits the file into statements outside strings and
+    comments, caps its size (256 MiB), its statements (5 M) and the nesting of parentheses (32),
+    and truck's parser (ruststep) reads one entity instance at a time. An instance it cannot read
+    (it rejects the empty lists of AP242's tessellated PMI) is skipped with a warning when the
+    solid does not use it, and is an error when it does.
+  * PathCraft reads the solid itself, independently of truck: the `MANIFOLD_SOLID_BREP`s (one part:
+    all in one representation; assemblies, `BREP_WITH_VOIDS`, faceted and tessellated models are
+    errors), the faces of their `CLOSED_SHELL`, and every instance they reach, which must exist,
+    hold finite numbers and non-zero directions, form no cycle and be at most 64 references deep
+    (truck recurses along them and loops on an infinite coordinate). `ADVANCED_FACE`s outside the
+    solid (supplemental or PMI surfaces) are named in a warning.
+  * Units come from the file: the length unit in the context of the solid's representation, an
+    SI metre with any prefix (metric) or a conversion-based unit of 25.4 or 304.8 mm (inch-based).
+    It must agree with the part's `units_in_file`, like DXF; a missing or other unit is an error.
+  * Tessellation: truck's `robust_triangulation` within **0.01 mm** (`TOLERANCE_MM`, the largest
+    distance between mesh and B-rep that truck's division allows; equal to the oracle's gouge
+    limit, so the mesh's own error stays within what verification judges anyway), on rayon
+    threads with order-preserving collects. The faces' vertices are merged within 1e-6 mm (truck
+    evaluates a shared edge's ends and a seam once per use, a few ulps apart), in
+    first-appearance order; triangles that collapse are dropped. Faces, triangles (20 M) and the
+    reference depth are capped.
+  * Validation, in this order: truck converted every face of the shell and meshed each with at
+    least one triangle (`FacesMissing` names the first missing face when it can); each shell's
+    mesh uses every edge exactly once in each direction and encloses a positive volume; the mesh
+    holds every B-rep vertex, and lies within the bound of the solid's edges (a line: its
+    vertices; a circle or ellipse: its box; B-splines and polylines: their points) and of its
+    curved surfaces (sphere, torus, B-spline and NURBS control points, surfaces of revolution),
+    within 0.01 mm. Planes, cylinders, cones and extrusions add nothing to the bound: they are
+    ruled, so a face's extremes lie on its edges. A surface or curve the bound cannot handle is
+    an error.
+  * truck evaluates circles, spheres and tori with `std` transcendental functions, so the last bits
+    of a STEP part's mesh may differ between platforms (§10); goldens use parts generated in code.
+    Accepting this, and the unmaintained `cgmath` and `proc-macro-error` truck brings, is
+    **(proposed, open: D51)**.
+  * On the 33 NIST files of the corpus (D50), truck's meshes pass for 9; the others fail as errors
+    (14 open meshes, 6 with faces truck cannot tessellate, 2 truck panics, 1 tessellated-only
+    model, 1 file truck works on for more than five minutes). How the M3 criterion of 30 is
+    reached is **(proposed, open: D52)**.
 * **Rapid policy: strict.** XY rapids happen only at or above `safe_z`, whose default is the highest
   of stock top and fixture tops plus 5 mm (clamps often stand above the stock). Every G0 moves either
   only along the tool axis (a retract, or a descent that stops 1.0 mm above the simulated stock) or
@@ -1363,7 +1409,7 @@ it: the oracle verifies every program on the platform that produced it.
 | Hash-map iteration | No `HashMap`/`HashSet` iteration in anything that influences output. Use `BTreeMap`/`IndexMap`. Enforced by a clippy `disallowed-types` list in L1–L5, with an allow-attribute and comment where only lookup is used. |
 | Parallelism | `rayon` only as `par_iter().map(pure).collect()` (order-preserving). No parallel float reductions. `xtask golden` runs each case with `RAYON_NUM_THREADS=1` and `=8` and compares bytes. |
 | Transcendentals | `sin/cos/atan2/sqrt…`: `sqrt` is IEEE-exact. Everything else goes through the `libm` crate (pure Rust), wrapped in `geom::m`, never `f64::sin`. Platform libm results differ in the last ulp. `disallowed-methods` enforces this. |
-| Dependencies | A dependency that influences output (offset kernels, geometry, import) is audited for `std` transcendental calls before it is adopted, and the audit is recorded in `ATTRIBUTION.md`. One that uses them is fixed upstream, forked, or kept out of output-affecting code. The cross-platform golden comparison catches any slip. |
+| Dependencies | A dependency that influences output (offset kernels, geometry, import) is audited for `std` transcendental calls before it is adopted, and the audit is recorded in `ATTRIBUTION.md`. One that uses them is fixed upstream, forked, or kept out of output-affecting code. The cross-platform golden comparison catches any slip. truck (STEP import, §3) uses them and is used as it is: STEP parts may differ in the last bits between platforms **(proposed, open: D51)**. |
 | FMA / fast-math | Rust never fuses implicitly. `mul_add` is banned outside `geom::m`. |
 | Float formatting | `core::fmt` (exact, platform independent) via `post::fmt_fixed`. |
 | Time, randomness, environment | No timestamps, user names, hostnames or paths in output. Optional header metadata comes only from the job. Any RNG is seeded from the job. |
@@ -1387,6 +1433,13 @@ every Tier 1 platform plus `wasm32-wasip1` (via wasmtime).
   dependencies (no `cc`, no `bindgen`), and no `getrandom`. No crate uses `rayon` yet; when one
   does, it sits behind a default-on `parallel` feature, which is off for wasm.
 * I/O is bytes in and bytes out (`&[u8]` importers, `Host` trait in engine).
+* **Native-only features.** A portable crate may have a feature that only native builds turn on,
+  listed as `native_features` in its `[package.metadata.pathcraft]`: today `step` in
+  `pathcraft-import` and `pathcraft-engine` (truck, which spawns rayon threads and whose panics are
+  caught, §3). `cargo xtask layers` checks that such a feature is off by default, enables only
+  optional dependencies, and is only turned on by another portable crate's native feature; the
+  native-only walk does not follow it. `wasm-check` builds without it, and `pathcraft-import`
+  refuses to compile it for wasm32.
 * Native-only crates: `tokio` (if MCP uses it), `wgpu`/`eframe` (ui; eframe does have a web
   backend, but the browser build is a later decision), `rfd`, `clap`, and `serialport` if a
   sender ever lands.

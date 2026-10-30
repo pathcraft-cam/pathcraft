@@ -7505,7 +7505,7 @@
   },
   {
     "docs": {
-      "body": "STL has no units, so `units_in_file` must be right: an inch file read as mm is 25.4 times too small, and the bounding box (an `info` diagnostic) is how you see it. A drawing reports its curves; anything it skips or joins is a warning. The part stays in the session for later commands.",
+      "body": "STL has no units, so `units_in_file` must be right: an inch file read as mm is 25.4 times too small, and the bounding box (an `info` diagnostic) is how you see it. A STEP file's solid is tessellated within 0.01 mm and validated (every face meshed, the mesh closed, the bounding boxes agreeing); any failure is an error that suggests exporting STL or 3MF, and builds without STEP (the browser) say so. A drawing reports its curves; anything it skips or joins is a warning. The part stays in the session for later commands.",
       "examples": [
         {
           "expect": {
@@ -7527,7 +7527,7 @@
         }
       ],
       "read_only": true,
-      "summary": "Import an STL part or a DXF/SVG drawing and report its size; the bounding box is always reported."
+      "summary": "Import an STL or STEP part or a DXF/SVG drawing and report its size; the bounding box is always reported."
     },
     "id": "part.import",
     "output_schema": {
@@ -7825,13 +7825,13 @@
       "additionalProperties": false,
       "properties": {
         "path": {
-          "description": "An STL (binary or ASCII), DXF or SVG file; the extension names the format.",
+          "description": "An STL (binary or ASCII), STEP (`.step`, `.stp`; native builds only), DXF or SVG file;\nthe extension names the format.",
           "type": "string"
         },
         "units_in_file": {
           "$ref": "#/$defs/Units",
           "default": "mm",
-          "description": "The file's units where it does not state them (STL never does; DXF `$INSUNITS` and SVG\nlengths with units win, a contradiction is an error). Default: `mm`."
+          "description": "The file's units where it does not state them (STL never does; DXF `$INSUNITS`, SVG\nlengths with units and STEP's length unit win, a contradiction is an error). Default:\n`mm`."
         }
       },
       "required": [
@@ -10176,7 +10176,7 @@
           "oneOf": [
             {
               "const": "solid",
-              "description": "A 3D part (STL): `vertices_f32` and `triangles_u32`.",
+              "description": "A 3D part (STL or STEP): `vertices_f32` and `triangles_u32`.",
               "type": "string"
             },
             {

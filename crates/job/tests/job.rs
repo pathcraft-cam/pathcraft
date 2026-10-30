@@ -243,8 +243,13 @@ fn references_ids_and_values_are_checked() {
         errors(|v| v["setups"][0]["stock"]["shape"]["box"]["max"][1] = json!(0)),
         one("invalid_value", "/setups/0/stock/shape/box/max")
     );
+    // STEP parts are read (M3.5, native builds); 3MF is not yet (M3.4).
     assert_eq!(
         errors(|v| v["parts"][0]["source"]["format"] = json!("step")),
+        vec![]
+    );
+    assert_eq!(
+        errors(|v| v["parts"][0]["source"]["format"] = json!("3mf")),
         one("unsupported", "/parts/0/source/format")
     );
     assert_eq!(
@@ -431,6 +436,17 @@ fn verify_part_names_a_3d_part() {
     assert!(
         planar_errors(k.clone(), |v| {
             v["parts"].as_array_mut().unwrap().push(stl.clone());
+            v["setups"][0]["operations"][0]["geometry"] = json!({ "part": "plate" });
+            v["setups"][0]["verify_part"] = json!("finished");
+        })
+        .is_empty()
+    );
+    // A STEP model of the finished shape is a 3D part too (M3.5).
+    let mut step = stl.clone();
+    step["source"]["format"] = json!("step");
+    assert!(
+        planar_errors(k.clone(), |v| {
+            v["parts"].as_array_mut().unwrap().push(step.clone());
             v["setups"][0]["operations"][0]["geometry"] = json!({ "part": "plate" });
             v["setups"][0]["verify_part"] = json!("finished");
         })
