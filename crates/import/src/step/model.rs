@@ -30,7 +30,7 @@ pub(super) enum Inst<'a> {
 
 impl<'a> Inst<'a> {
     /// The record named `name`: the instance itself or one of its partial records.
-    fn part(&self, name: &str) -> Option<&'a Record> {
+    pub(super) fn part(&self, name: &str) -> Option<&'a Record> {
         match self {
             Inst::Simple(r) => (r.name == name).then_some(*r),
             Inst::Complex(rs) => rs.iter().find(|r| r.name == name),
@@ -38,7 +38,7 @@ impl<'a> Inst<'a> {
     }
 
     /// The record of a simple instance named `name`.
-    fn simple(&self, name: &str) -> Option<&'a Record> {
+    pub(super) fn simple(&self, name: &str) -> Option<&'a Record> {
         match self {
             Inst::Simple(r) if r.name == name => Some(*r),
             _ => None,
@@ -46,7 +46,7 @@ impl<'a> Inst<'a> {
     }
 
     /// The entity name (a complex instance's partial names in parentheses).
-    fn name(&self) -> String {
+    pub(super) fn name(&self) -> String {
         match self {
             Inst::Simple(r) => r.name.clone(),
             Inst::Complex(rs) => {
@@ -56,7 +56,7 @@ impl<'a> Inst<'a> {
         }
     }
 
-    fn records(&self) -> &'a [Record] {
+    pub(super) fn records(&self) -> &'a [Record] {
         match self {
             Inst::Simple(r) => std::slice::from_ref(*r),
             Inst::Complex(rs) => rs,
@@ -128,6 +128,8 @@ pub(super) struct Solid {
     pub id: u64,
     pub shell: u64,
     pub faces: Vec<u64>,
+    /// The solid uses its shell reversed (`ORIENTED_CLOSED_SHELL` with orientation `.F.`).
+    pub reversed: bool,
 }
 
 /// What the import takes from the file: the solids (in entity order) and their unit.
@@ -135,6 +137,9 @@ pub(super) struct Solid {
 pub(super) struct Part {
     pub solids: Vec<Solid>,
     pub unit: Unit,
+    /// Radians per plane angle unit of the file, when it states one (conical surfaces give
+    /// their semi-angle in it).
+    pub angle: Option<f64>,
     /// `ADVANCED_FACE`s that belong to no solid.
     pub other_faces: usize,
 }
@@ -191,7 +196,7 @@ impl Part {
             }
             solids.push(solid);
         }
-        let unit = solid_unit(index, &solid_ids)?;
+        let (unit, angle) = solid_unit(index, &solid_ids)?;
         let in_solids: BTreeSet<u64> = solids
             .iter()
             .flat_map(|s| s.faces.iter().copied())
@@ -200,6 +205,7 @@ impl Part {
         Ok(Part {
             solids,
             unit,
+            angle,
             other_faces,
         })
     }
@@ -211,35 +217,35 @@ impl Part {
 
 // ---- record access ----
 
-fn args(r: &Record) -> &[Parameter] {
+pub(super) fn args(r: &Record) -> &[Parameter] {
     match &r.parameter {
         Parameter::List(v) => v,
         _ => &[],
     }
 }
 
-fn arg(id: u64, r: &Record, i: usize) -> Result<&Parameter, StepError> {
+pub(super) fn arg(id: u64, r: &Record, i: usize) -> Result<&Parameter, StepError> {
     args(r).get(i).ok_or_else(|| StepError::Malformed {
         id: Some(id),
         message: format!("{} has fewer than {} attributes", r.name, i + 1),
     })
 }
 
-fn malformed(id: u64, r: &Record, i: usize, what: &str) -> StepError {
+pub(super) fn malformed(id: u64, r: &Record, i: usize, what: &str) -> StepError {
     StepError::Malformed {
         id: Some(id),
         message: format!("attribute {} of {} is not {what}", i + 1, r.name),
     }
 }
 
-fn as_ref(p: &Parameter) -> Option<u64> {
+pub(super) fn as_ref(p: &Parameter) -> Option<u64> {
     match p {
         Parameter::Ref(Name::Entity(id)) => Some(*id),
         _ => None,
     }
 }
 
-fn as_real(p: &Parameter) -> Option<f64> {
+pub(super) fn as_real(p: &Parameter) -> Option<f64> {
     match p {
         Parameter::Real(x) => Some(*x),
         Parameter::Integer(i) => Some(*i as f64),
@@ -253,22 +259,22 @@ fn as_real(p: &Parameter) -> Option<f64> {
     .filter(|x| x.is_finite())
 }
 
-fn arg_ref(id: u64, r: &Record, i: usize) -> Result<u64, StepError> {
+pub(super) fn arg_ref(id: u64, r: &Record, i: usize) -> Result<u64, StepError> {
     as_ref(arg(id, r, i)?).ok_or_else(|| malformed(id, r, i, "a reference"))
 }
 
-fn arg_list(id: u64, r: &Record, i: usize) -> Result<&[Parameter], StepError> {
+pub(super) fn arg_list(id: u64, r: &Record, i: usize) -> Result<&[Parameter], StepError> {
     match arg(id, r, i)? {
         Parameter::List(v) => Ok(v),
         _ => Err(malformed(id, r, i, "a list")),
     }
 }
 
-fn arg_real(id: u64, r: &Record, i: usize) -> Result<f64, StepError> {
+pub(super) fn arg_real(id: u64, r: &Record, i: usize) -> Result<f64, StepError> {
     as_real(arg(id, r, i)?).ok_or_else(|| malformed(id, r, i, "a finite number"))
 }
 
-fn ref_list(id: u64, r: &Record, i: usize) -> Result<Vec<u64>, StepError> {
+pub(super) fn ref_list(id: u64, r: &Record, i: usize) -> Result<Vec<u64>, StepError> {
     arg_list(id, r, i)?
         .iter()
         .map(|p| as_ref(p).ok_or_else(|| malformed(id, r, i, "a list of references")))
@@ -379,7 +385,9 @@ fn read_solid(index: &Index<'_>, id: u64) -> Result<Solid, StepError> {
         })?;
     let mut shell = arg_ref(id, r, 1)?;
     let mut si = index.get(shell)?;
+    let mut reversed = false;
     if let Some(o) = si.simple("ORIENTED_CLOSED_SHELL") {
+        reversed = matches!(arg(shell, o, 3)?, Parameter::Enumeration(e) if e == "F");
         let inner = arg_ref(shell, o, 2)?;
         shell = inner;
         si = index.get(inner)?;
@@ -394,11 +402,16 @@ fn read_solid(index: &Index<'_>, id: u64) -> Result<Solid, StepError> {
     for &f in &faces {
         face_record(index, f)?;
     }
-    Ok(Solid { id, shell, faces })
+    Ok(Solid {
+        id,
+        shell,
+        faces,
+        reversed,
+    })
 }
 
 /// The face record behind a shell's face reference (through an `ORIENTED_FACE`) and its id.
-fn face_record<'a>(index: &Index<'a>, id: u64) -> Result<(u64, &'a Record), StepError> {
+pub(super) fn face_record<'a>(index: &Index<'a>, id: u64) -> Result<(u64, &'a Record), StepError> {
     let inst = index.get(id)?;
     let (id, inst) = match inst.simple("ORIENTED_FACE") {
         Some(o) => {
@@ -420,7 +433,7 @@ fn face_record<'a>(index: &Index<'a>, id: u64) -> Result<(u64, &'a Record), Step
 
 /// The length unit of the representations that hold the solids; they must all hold every
 /// solid (one part, not an assembly) and agree on it.
-fn solid_unit(index: &Index<'_>, solids: &[u64]) -> Result<Unit, StepError> {
+fn solid_unit(index: &Index<'_>, solids: &[u64]) -> Result<(Unit, Option<f64>), StepError> {
     let wanted: BTreeSet<u64> = solids.iter().copied().collect();
     // Representation id -> (its context, the solids among its items).
     let mut reps: BTreeMap<u64, (u64, BTreeSet<u64>)> = BTreeMap::new();
@@ -451,6 +464,16 @@ fn solid_unit(index: &Index<'_>, solids: &[u64]) -> Result<Unit, StepError> {
             what: "solids in separate representations (an assembly)".into(),
         });
     }
+    let mut angle: Option<f64> = None;
+    for (ctx, _) in reps.values() {
+        let Some(a) = context_angle_unit(index, *ctx)? else {
+            continue;
+        };
+        match angle {
+            Some(prev) if prev != a => return Err(StepError::UnitsAmbiguous),
+            _ => angle = Some(a),
+        }
+    }
     let mut unit: Option<Unit> = None;
     for (ctx, _) in reps.values() {
         let Some(u) = context_unit(index, *ctx)? else {
@@ -461,7 +484,59 @@ fn solid_unit(index: &Index<'_>, solids: &[u64]) -> Result<Unit, StepError> {
             _ => unit = Some(u),
         }
     }
-    unit.ok_or(StepError::UnitsMissing)
+    Ok((unit.ok_or(StepError::UnitsMissing)?, angle))
+}
+
+/// Radians per plane angle unit of a representation context, if it assigns one PathCraft reads
+/// (the radian, or a conversion-based unit of it such as the degree). A unit it cannot read is
+/// `None`: only a conical surface needs it, and then its absence is an error.
+fn context_angle_unit(index: &Index<'_>, ctx: u64) -> Result<Option<f64>, StepError> {
+    let Some(r) = index.get(ctx)?.part("GLOBAL_UNIT_ASSIGNED_CONTEXT") else {
+        return Ok(None);
+    };
+    for u in ref_list(ctx, r, 0)? {
+        let inst = index.get(u)?;
+        if inst.part("PLANE_ANGLE_UNIT").is_none() {
+            continue;
+        }
+        return Ok(angle_unit(index, u, 0));
+    }
+    Ok(None)
+}
+
+fn angle_unit(index: &Index<'_>, id: u64, depth: usize) -> Option<f64> {
+    if depth > MAX_UNIT_DEPTH {
+        return None;
+    }
+    let inst = index.get(id).ok()?;
+    if let Some(si) = inst.part("SI_UNIT") {
+        let a = args(si);
+        let (prefix, name) = match a {
+            [.., p, n] => (p, n),
+            _ => return None,
+        };
+        let plain = matches!(prefix, Parameter::NotProvided | Parameter::Omitted);
+        return (plain && matches!(name, Parameter::Enumeration(n) if n == "RADIAN"))
+            .then_some(1.0);
+    }
+    let cb = inst.part("CONVERSION_BASED_UNIT")?;
+    let Some(Parameter::Ref(Name::Entity(f))) = args(cb).last() else {
+        return None;
+    };
+    let m = index.get(*f).ok()?;
+    let mr = m
+        .part("PLANE_ANGLE_MEASURE_WITH_UNIT")
+        .filter(|r| args(r).len() == 2)
+        .or_else(|| m.part("MEASURE_WITH_UNIT"))?;
+    let value = as_real(args(mr).first()?)?;
+    let base = angle_unit(index, as_ref(args(mr).get(1)?)?, depth + 1)?;
+    let rad = value * base;
+    // Files write the degree as 0.0174532925 or so; within 1e-6 it is π/180 exactly.
+    let degree = pathcraft_geom::m::PI / 180.0;
+    if (rad - degree).abs() <= 1e-6 * degree {
+        return Some(degree);
+    }
+    (rad > 0.0 && rad.is_finite()).then_some(rad)
 }
 
 /// The length unit a representation context assigns, if any.
@@ -662,7 +737,7 @@ pub(super) fn bounds(index: &Index<'_>, part: &Part) -> Result<Bounds, StepError
     }
 }
 
-fn point(index: &Index<'_>, id: u64) -> Result<Vec3, StepError> {
+pub(super) fn point(index: &Index<'_>, id: u64) -> Result<Vec3, StepError> {
     let inst = index.get(id)?;
     let r = inst
         .simple("CARTESIAN_POINT")
@@ -679,7 +754,7 @@ fn point(index: &Index<'_>, id: u64) -> Result<Vec3, StepError> {
     }
 }
 
-fn vertex_point(index: &Index<'_>, id: u64) -> Result<Vec3, StepError> {
+pub(super) fn vertex_point(index: &Index<'_>, id: u64) -> Result<Vec3, StepError> {
     let inst = index.get(id)?;
     let r = inst
         .simple("VERTEX_POINT")
@@ -691,7 +766,7 @@ fn vertex_point(index: &Index<'_>, id: u64) -> Result<Vec3, StepError> {
 }
 
 /// A unit direction, `None` when the attribute is omitted.
-fn direction(index: &Index<'_>, p: &Parameter) -> Result<Option<Vec3>, StepError> {
+pub(super) fn direction(index: &Index<'_>, p: &Parameter) -> Result<Option<Vec3>, StepError> {
     let Some(id) = as_ref(p) else {
         return Ok(None);
     };
@@ -717,7 +792,7 @@ fn direction(index: &Index<'_>, p: &Parameter) -> Result<Option<Vec3>, StepError
 }
 
 /// The location and axis of an `AXIS2_PLACEMENT_3D` or `AXIS1_PLACEMENT` (axis default +Z).
-fn placement(index: &Index<'_>, id: u64) -> Result<(Vec3, Vec3), StepError> {
+pub(super) fn placement(index: &Index<'_>, id: u64) -> Result<(Vec3, Vec3), StepError> {
     let inst = index.get(id)?;
     let r = inst
         .simple("AXIS2_PLACEMENT_3D")

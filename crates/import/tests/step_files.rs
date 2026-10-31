@@ -12,6 +12,8 @@ use std::time::Instant;
 
 #[test]
 #[ignore = "reads files outside the repository (PATHCRAFT_STEP_FILES)"]
+// The time is measured, never output (architecture §10).
+#[allow(clippy::disallowed_methods)]
 fn import_the_named_files() {
     let list = std::env::var("PATHCRAFT_STEP_FILES").unwrap_or_default();
     for path in list.lines().map(str::trim).filter(|l| !l.is_empty()) {
@@ -26,10 +28,11 @@ fn import_the_named_files() {
                 Err(StepError::UnitsMismatch { .. }) => continue,
                 Ok((mesh, report)) => {
                     line = format!(
-                        "{name}\tOK\t{secs:.2} s\t{} faces, {} triangles, {} vertices",
+                        "{name}\tOK\t{secs:.2} s\t{} faces, {} triangles, {} vertices, {} steps of work",
                         report.faces,
                         mesh.triangle_count(),
-                        mesh.vertices().len()
+                        mesh.vertices().len(),
+                        report.work
                     );
                 }
                 Err(e) => line = format!("{name}\tERR\t{secs:.2} s\t{e}"),

@@ -47,13 +47,27 @@
 //! use parts generated in code). The import is otherwise deterministic: solids in entity order,
 //! faces in shell order, vertices merged in first-appearance order.
 
+mod brep;
+mod bspline;
+mod face;
+mod geometry;
+mod mesher;
 mod model;
+mod predicates;
+mod refine;
 mod sample;
 mod scan;
 mod tessellate;
 mod validate;
+mod work;
 
+pub use sample::block_file;
 pub use sample::box_file;
+pub use sample::bspline_top_file;
+pub use sample::cone_file;
+pub use sample::cylinder_file;
+pub use sample::sphere_file;
+pub use sample::torus_file;
 
 use crate::Warning;
 use pathcraft_geom::Aabb3;
@@ -86,6 +100,9 @@ pub struct Limits {
     pub max_faces: usize,
     /// Triangles of the mesh.
     pub max_triangles: usize,
+    /// Steps of PathCraft's tessellation (evaluations, Newton iterations, triangulation and
+    /// refinement steps): a deterministic bound on the import's time.
+    pub max_work: u64,
 }
 
 impl Default for Limits {
@@ -97,6 +114,7 @@ impl Default for Limits {
             max_reference_depth: 64,
             max_faces: 200_000,
             max_triangles: 20_000_000,
+            max_work: 400_000_000,
         }
     }
 }
@@ -149,6 +167,8 @@ pub enum StepError {
     Inverted { shell: u64 },
     /// The mesh misses a B-rep vertex, or reaches beyond the bound of the B-rep (mm).
     BoundingBox { message: String },
+    /// PathCraft cannot tessellate this face (or edge, by its id).
+    Tessellation { face: u64, message: String },
 }
 
 const HINT: &str = "export the part as STL or 3MF instead";
@@ -232,6 +252,9 @@ impl fmt::Display for StepError {
                 f,
                 "the bounding boxes of the STEP geometry and of its mesh disagree: {message}"
             ),
+            StepError::Tessellation { face, message } => {
+                write!(f, "#{face}: cannot be tessellated: {message}")
+            }
         }?;
         write!(f, "; {HINT}")
     }
@@ -254,6 +277,8 @@ pub struct StepReport {
     pub bbox: Aabb3,
     /// The tessellation tolerance in millimetres ([`TOLERANCE_MM`]).
     pub tolerance: f64,
+    /// Steps of tessellation work the import took (of [`Limits::max_work`]).
+    pub work: u64,
     pub warnings: Vec<Warning>,
 }
 
@@ -307,7 +332,8 @@ pub fn read(
     }
 
     let tolerance_file = TOLERANCE_MM / unit.scale;
-    let solids = tessellate::solids(&data, &part, tolerance_file)?;
+    let (solids, work) =
+        tessellate::solids(&index, &data, &part, tolerance_file, unit.scale, &limits)?;
     let mesh = validate::build(&part, &solids, unit.scale, &limits)?;
     validate::bounding_boxes(&index, &part, &mesh, unit.scale)?;
 
@@ -341,6 +367,7 @@ pub fn read(
         vertices: mesh.vertices().len(),
         bbox: mesh.bbox(),
         tolerance: TOLERANCE_MM,
+        work,
         warnings,
     };
     Ok((mesh, report))
