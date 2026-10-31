@@ -163,7 +163,8 @@ pub trait HeightField: StockModel {
    * **Rapids** (G0) are checked conservatively, because some controllers move axes
      independently ("dog-leg") rather than in a straight line. The tool is swept over the
      axis-aligned box spanned by start and end, at the *lower* of the two Z values. Any removal is
-     `rapid_contact`. Rapids that rotate a joint are swept over the whole angle interval (M6).
+     `rapid_contact`. The tool here, as in the shank and fixture checks, is the cylinder of the
+     cutter's radius from its tip, which holds a ball or bull-nose cutter: on the safe side. Rapids that rotate a joint are swept over the whole angle interval (M6).
    * A **feed move that removes material with the spindle off** is an error.
    * **Ramp angle.** A feed move that descends along the tool axis and lowers a cell below the
      tip height at the move's start is `ramp_angle` if its descent angle (measured from the plane
@@ -197,7 +198,10 @@ pub trait HeightField: StockModel {
 
 3b. **Exact part check.** For every feed move, the oracle measures, without the grid, how deep
    the swept cutter enters the part solid (the closed mesh, §1). The cutter is the solid of
-   revolution of its profile from the tip up to `flute_length`; above that, the shank check
+   revolution of its profile from the tip up to `flute_length` (every supported cutter is its
+   *core*, the vertical solid cylinder of radius `R − ρ` from `ρ` above the tip, grown by its
+   corner radius `ρ`: a segment for a ball, `ρ = R`; the cylinder of radius `R` for a flat end
+   mill, `ρ = 0`); above that, the shank check
    applies. A move gouges if the swept cutter reaches a point of the part more than `tol.gouge`
    from the part surface; the depth is the largest such distance. Two cases cover every gouge:
    * The swept cutter crosses the part surface. Every supported cutter is convex and translates
@@ -220,7 +224,7 @@ pub trait HeightField: StockModel {
      `allowance_xy` where that is higher, and the stock bottom where there is no part; the
      opening of the material, seen from the tool) by the profile of each tool the program
      loads, taking the minimum over tools:
-     `drop[p] = max_q (target[q] − profile(|q−p|))` over `|q−p| ≤ R + h`, then
+     `drop[p] = max_q (target[q] − profile(max(0, |q−p| − h)))` over `|q−p| ≤ R + h`, then
      `ach[q] = min_p (drop[p] + profile(|q−p|))` over `|q−p| ≤ R`, with `h = cell·√2/2`. A cell
      height stands for the part over the whole cell, and a cutter can touch that square while
      its disc holds no cell centre of it; `h` makes every cell whose square the cutter could
@@ -267,7 +271,7 @@ pub trait HeightField: StockModel {
    |---|---|---|
    | **block** | The program fails. `job.run` returns the error `verification_failed` with every finding as a diagnostic, and writes no file (architecture §13). | `parse_error` and `unsupported_construct` (step 1), `unsupported_axis_mode`, `unsupported` (a construct or input this build cannot judge yet: other cutters, keep-down rapids, an arc of too many chords, a machine-frame fixture without `wcs_origin`), `invalid_input` (malformed oracle input: non-finite limits, bad tool data, a grid too large even when coarsened), `preamble`, `feed_limit`, `rpm_limit`, `feed_missing` (feed move without F), `unknown_tool`, `envelope`, `rapid_contact`, `rapid_clearance`, `shank_contact`, `fixture_contact`, `spindle_off_cut`, `ramp_angle`, `gouge` (either finder), `part_not_closed` |
    | **warn** | The file is written. The warning stays visible until the job changes and can be acknowledged, not hidden (architecture §9.1). | `unexpected_leftover` (each region with location, area and max height), `envelope_span_only` (no `wcs_origin`), `grid_coarsened` (by the cell cap, §3), `gcode_warning` (a parser warning not listed in step 1, with its code) |
-   | **metric** | A number in the report; the corpus compares it with its floors (§5). | coverage, removed volume, max leftover, measured scallop (planned, M3: not computed yet; the hemisphere exit criterion needs it), `ignored_leftover` (leftover in a declared `ignore_region`, with its area), resolution and error bounds, the blind-spot statement, runtime |
+   | **metric** | A number in the report; the corpus compares it with its floors (§5). | coverage, removed volume, max leftover, measured scallop (`scallop_mm`: the highest stock above its target among the cells counted as covered; reported for programs with a ball or bull-nose cutter), `ignored_leftover` (leftover in a declared `ignore_region`, with its area), resolution and error bounds, the blind-spot statement, runtime |
 
    Leftover is not a safety finding on its own: material that one file leaves and the next one
    hits is a `rapid_contact`, `shank_contact` or `gouge`, because a split job is verified as one
@@ -298,7 +302,7 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 | Envelope | exact (0 mm margin), tool tip position | Holder or stick-out envelope comes later with holder geometry. |
 | Post arc rounding | radius mismatch ≤ **0.001 mm** after rounding; IJK only, never R-format; ≤ 180° per block | Beats the strictest *documented* controller limit (NIST RS274NGC / Mach3: 0.002 mm). GRBL's limit is not documented. See [gcode.md](gcode.md) §1. |
 | Analytic: volume | `|V_sim − V_true| ≤ √2·P·cell·d` (P = boundary length, d = depth) and ≤ 1 % | Derived from boundary-cell count. Typical observed error is far smaller. |
-| Analytic: scallop | `h_true − m·cell/2 − 1e-4 ≤ h_meas ≤ h_true + 1e-4` (`m` = surface slope at cusp) | A cusp between samples is under-measured by at most slope × half cell. |
+| Analytic: scallop | `h_true − m·cell/2 − e − 1e-4 ≤ h_meas ≤ h_true + 1e-4` (`m` = slope of the stock above the surface at the cusp; `e` = how far the program's chords sag below its curved passes, 0 for straight passes; the `e` term is proposed to the owner in M3.3's pull request, #65) | A cusp between samples is under-measured by at most slope × half cell. Chords lie inside a convex pass, so they cut lower and under-measure the cusp by at most their sag. Hemisphere R25, ball R3, stepover 1.0: `h_true` = 0.0376 mm at the top (test `ball_raster_on_the_hemisphere_matches_the_closed_form_cell_by_cell`). |
 | Analytic: hole position | centroid of removed cells within **0.25 × cell** of nominal | Digitised-disk centroid error is a small fraction of a cell. |
 
 Rationale for "slow and simple": with a 6 mm tool at 0.05 mm, a 1 mm move touches ~3 k cells
@@ -328,6 +332,16 @@ span of cells per row offset, so a disc maximum (or minimum) is the maximum over
 sliding-window maximum, computed once per row and span width with a monotone deque, about
 cells × (R/cell) operations per pass. Maxima and minima are exact in floating point, so it agrees
 with the loops bit for bit (test `the_fast_closing_matches_the_brute_force_loops_bit_for_bit`).
+A ball or bull-nose profile is not flat, so the oracle evaluates its terms per failing cell by
+branch and bound: offsets nearest first, a maximum (minimum) stopping once the flat dilation
+(erosion) of the target over the remaining offsets, less (plus) the profile at the next distance,
+cannot beat it; `drop` is shared between cells. Every skipped term is no better in floating point
+(rounding is monotone), so it agrees with the loops bit for bit too (test
+`the_profile_closing_is_the_brute_force_bit_for_bit`). Its work is capped at
+`PROFILE_WORK_CAP` offset evaluations (2·10⁹, about seconds: a value proposed to the owner in
+M3.3's pull request, #65);
+cells past the cap are judged against the target alone, which never excuses leftover, and the
+report counts them (`achievable_skipped_cells`).
 
 ## 4. Analytic tests (known answers)
 
@@ -336,6 +350,10 @@ with the loops bit for bit (test `the_fast_closing_matches_the_brute_force_loops
 * **Ball-end scallop** on a flat floor: `h = R − √(R² − (s/2)²)`. Stepover is chosen as a multiple
   of the cell so cusps land on sample points.
 * **Scallop on a slope** θ: effective stepover `s/cos θ` for raster passes perpendicular to the slope.
+* **Hemisphere** R25, ball R3, raster stepover 1.0: the ball's centre runs on circles of the sphere
+  of radius 28, so its lower envelope over a column is the inner surface of a torus,
+  `z = √((Q − w)² − x²)` (`Q` the circle's radius, `w = √(R² − (y − y_k)²)`): every cell is
+  checked against it, and the measured scallop against the band of §3.
 * **Hole positions**: drill a grid. Hole centres come from removed-cell centroids and from
   the canonical event positions.
 * **Facing flatness**: max-min of `stock_h` over the faced area must be 0 (flat tool, same Z).
