@@ -422,10 +422,12 @@ Rules:
   beyond 10^6 mm are errors. Being bytes in, it runs in the browser build too.
 * **STEP import** uses `truck-stepio` pinned to a git revision (its last release is from 2024),
   behind a `step` feature that is native-only in v1; the browser build reads STL and 3MF. truck is
-  Apache-2.0 only, which `ATTRIBUTION.md` marks (AGENTS.md rule 5). A wrong mesh is as dangerous as a
-  wrong unit, because the oracle verifies faithfully against it, and truck has been seen to drop
-  edges while still returning success. So every import is validated, and any failure is an error
-  that suggests exporting STL or 3MF:
+  Apache-2.0 only, which `ATTRIBUTION.md` marks (AGENTS.md rule 5). truck parses the file and
+  builds the solid's B-rep; PathCraft tessellates the faces itself (D52). A wrong mesh is as
+  dangerous as a wrong unit, because the oracle verifies faithfully against it, and truck has been
+  seen to drop edges while still returning success. So every import is validated, and any failure
+  is an error that suggests exporting STL or 3MF:
+  * truck's B-rep has every face, edge and vertex of the file, in the file's loops;
   * every face the file declares (`ADVANCED_FACE`) appears in the tessellated mesh;
   * the mesh is closed (watertight and manifold);
   * the bounding box of the STEP geometry and of the mesh agree within tolerance;
@@ -436,7 +438,7 @@ Rules:
   The STEP files it is tested on are real CAD exports from the corpus repository (docs/workflow.md,
   "Corpus files", D50), never committed here; its unit tests use small files generated in
   code.
-* **Built: STEP** (`import::step`, M3.5). truck is pinned to revision `88ed005249e5` (2026-09-28)
+* **Built: STEP** (`import::step`, M3.5, M3.13). truck is pinned to revision `88ed005249e5` (2026-09-28)
   of `ricosjp/truck`; the `step` feature of `pathcraft-import` and `pathcraft-engine` is off by
   default, the desktop app and the CLI turn it on, and `cargo xtask layers` keeps it out of the
   wasm build (a crate's `native_features`). A build without it answers a STEP part with
@@ -457,15 +459,52 @@ Rules:
   * Units come from the file: the length unit in the context of the solid's representation, an
     SI metre with any prefix (metric) or a conversion-based unit of 25.4 or 304.8 mm (inch-based).
     It must agree with the part's `units_in_file`, like DXF; a missing or other unit is an error.
-  * Tessellation: truck's `robust_triangulation` within **0.01 mm** (`TOLERANCE_MM`, the largest
-    distance between mesh and B-rep that truck's division allows; equal to the oracle's gouge
-    limit, so the mesh's own error stays within what verification judges anyway), on rayon
-    threads with order-preserving collects. The faces' vertices are merged within 1e-6 mm (truck
-    evaluates a shared edge's ends and a seam once per use, a few ulps apart), in
-    first-appearance order; triangles that collapse are dropped. Faces, triangles (20 M) and the
-    reference depth are capped.
-  * Validation, in this order: truck converted every face of the shell and meshed each with at
-    least one triangle (`FacesMissing` names the first missing face when it can); each shell's
+  * truck builds the B-rep (`to_compressed_solid`); PathCraft reads the same topology from the
+    file (faces in shell order, their loops, oriented edges and vertices, vertex loops; each
+    edge loop must connect head to tail) and requires truck's to be identical, vertex for vertex
+    and edge for edge (truck drops an edge whose curve it cannot convert and renumbers the rest;
+    a dropped face is `FacesMissing`, any other difference names the entity). The mesh is then
+    PathCraft's alone: it evaluates the file's curves and surfaces itself (lines, circles,
+    ellipses, polylines, B-spline and NURBS curves with knots, also uniform, quasi-uniform and
+    Bézier, and the 3D curve of surface and seam curves and the basis of trimmed curves; planes,
+    cylinders, cones, spheres, tori, B-spline and NURBS surfaces, surfaces of revolution and of
+    linear extrusion, with the parameterisations of ISO 10303-42), in `geom::m` arithmetic. A
+    cone's semi-angle is in the file's plane angle unit (radian or degree, snapped to π/180
+    within 1e-6); a cone in a file without one is an error.
+  * Tessellation within **0.01 mm** (`TOLERANCE_MM`; equal to the oracle's gouge limit, so the
+    mesh's own error stays within what verification judges anyway). Every edge is sampled once
+    from its start to its end vertex, its parameter range found by inverting the vertices on its
+    curve (closed curves and edges handled; a vertex more than 0.05 mm off its curve is an error),
+    in steps whose chord error `M h² / 8` (`M` bounding `|C''|`: exact for conics, sampled per
+    knot span with a margin of 1.5 for B-splines) is within half the tolerance and that turn at
+    most 45° on a circle. Both faces that use an edge take exactly its samples, which closes the
+    shell by construction. Each face maps its boundary samples into its surface's parameters
+    (closed form for the elementary surfaces, Newton's method from a grid otherwise; a sample
+    more than 0.05 mm off the surface is an error), continuous across a periodic seam; at a pole
+    (a sphere's, a cone's apex, a collapsed B-spline row) the free parameter is taken from the
+    neighbouring samples and the pole becomes a stretch of the pole line, every point of it the
+    pole. Loops that close in the parameter domain are an outer boundary and holes; a face that
+    goes round a closed surface (two loops round it, or one and a pole on the face's side of it,
+    from the loop's orientation; on a torus the orientation also picks which of the two strips)
+    is cut open along a straight line in the other parameter, whose two sides share their points.
+    A face's segment whose bound (below) exceeds half the tolerance, or that turns more than an
+    eighth of a period, asks for finer samples on its edge; both faces then get them (at most 12
+    rounds). The face's domain is triangulated by a constrained Delaunay triangulation (exact
+    orientation predicates; constraints inserted by flipping the edges they cross; inside and
+    outside by the parity of the constraints crossed) that keeps every boundary sample and
+    segment, and refined by splitting interior edges at their midpoints until every triangle's
+    bound `(A Δu² + 2 C Δu Δv + B Δv²) / 8` is within the tolerance (`A`, `B`, `C` bounding
+    `|Suu|`, `|Svv|`, `|Suv|` over the triangle's parameter box: closed form for planes,
+    cylinders, cones, spheres and tori, sampled on a 16 × 16 grid with a margin of 1.5
+    otherwise). A sliver that no split can enter is kept only if its distance from the surface,
+    sampled at 28 points, is within the tolerance. Points within 1e-6 mm are one vertex, in
+    first-appearance order; triangles that collapse (at a pole) are dropped. Faces, control
+    points, edge samples, triangles (20 M) and the reference depth are capped, and the
+    tessellation counts its steps (evaluations, Newton iterations, triangulation and refinement
+    steps) against a budget of 400 M (`Limits::max_work`, a deterministic bound on its time;
+    §11 forbids wall-clock time below L6): the corpus's largest file takes 32 M.
+  * Validation, in this order: truck converted every face of the shell and PathCraft meshed each
+    with at least one triangle (`FacesMissing` names the first missing face when it can); each shell's
     mesh uses every edge exactly once in each direction and encloses a positive volume; the mesh
     holds every B-rep vertex, and lies within the bound of the solid's edges (a line: its
     vertices; a circle or ellipse: its box; B-splines and polylines: their points) and of its
@@ -473,14 +512,19 @@ Rules:
     within 0.01 mm. Planes, cylinders, cones and extrusions add nothing to the bound: they are
     ruled, so a face's extremes lie on its edges. A surface or curve the bound cannot handle is
     an error.
-  * truck evaluates circles, spheres and tori with `std` transcendental functions, so the last bits
-    of a STEP part's mesh may differ between platforms (§10); goldens use parts generated in code.
-    Accepting this, and the unmaintained `cgmath` and `proc-macro-error` truck brings, is
-    **(proposed, open: D51)**.
-  * On the 33 NIST files of the corpus (D50), truck's meshes pass for 9; the others fail as errors
-    (14 open meshes, 6 with faces truck cannot tessellate, 2 truck panics, 1 tessellated-only
-    model, 1 file truck works on for more than five minutes). How the M3 criterion of 30 is
-    reached is **(proposed, open: D52)**.
+  * truck evaluates circles, spheres and tori with `std` transcendental functions while it
+    converts the file. The owner accepted this for v1, with the unmaintained `cgmath` and
+    `proc-macro-error` truck brings (D51), to be evaluated again later (roadmap, "Open"). None of
+    truck's float results reaches the mesh: PathCraft compares truck's topology and the vertex
+    coordinates it copied with its own reading, and computes every point of the mesh itself, so
+    a STEP part's mesh is the same on every platform. Goldens still use parts generated in code.
+  * On the 33 NIST files of the corpus (D50), 31 import (truck's own tessellation passed for 9):
+    the two errors are `nist_ftc_08_asme1_ap242-e1-tg.stp`, a tessellated-only AP242 model with
+    no B-rep, and `nist_ftc_08_asme1_rc.stp`, whose circles truck cannot convert (their placement
+    axis is not a unit vector and has no reference direction: "Failed to convert Circle"), so
+    truck's B-rep drops 34 edges; PathCraft's own reading meshes it. Each file takes 0.1–4 s in
+    an optimised build (truck needed more than five minutes on `nist_ftc_08_asme1_rc.stp`); the
+    meshes have 8 k to 1.3 M triangles.
 * **Rapid policy: strict.** XY rapids happen only at or above `safe_z`, whose default is the highest
   of stock top and fixture tops plus 5 mm (clamps often stand above the stock). Every G0 moves either
   only along the tool axis (a retract, or a descent that stops 1.0 mm above the simulated stock) or
@@ -1516,7 +1560,7 @@ it: the oracle verifies every program on the platform that produced it.
 | Hash-map iteration | No `HashMap`/`HashSet` iteration in anything that influences output. Use `BTreeMap`/`IndexMap`. Enforced by a clippy `disallowed-types` list in L1–L5, with an allow-attribute and comment where only lookup is used. |
 | Parallelism | `rayon` only as `par_iter().map(pure).collect()` (order-preserving). No parallel float reductions. `xtask golden` runs each case with `RAYON_NUM_THREADS=1` and `=8` and compares bytes. |
 | Transcendentals | `sin/cos/atan2/sqrt…`: `sqrt` is IEEE-exact. Everything else goes through the `libm` crate (pure Rust), wrapped in `geom::m`, never `f64::sin`. Platform libm results differ in the last ulp. `disallowed-methods` enforces this. |
-| Dependencies | A dependency that influences output (offset kernels, geometry, import) is audited for `std` transcendental calls before it is adopted, and the audit is recorded in `ATTRIBUTION.md`. One that uses them is fixed upstream, forked, or kept out of output-affecting code. The cross-platform golden comparison catches any slip. truck (STEP import, §3) uses them and is used as it is: STEP parts may differ in the last bits between platforms **(proposed, open: D51)**. |
+| Dependencies | A dependency that influences output (offset kernels, geometry, import) is audited for `std` transcendental calls before it is adopted, and the audit is recorded in `ATTRIBUTION.md`. One that uses them is fixed upstream, forked, or kept out of output-affecting code. The cross-platform golden comparison catches any slip. truck (STEP import, §3) uses them while it converts the file and is used as it is (accepted for v1, D51); none of its float results reaches a STEP part's mesh, which PathCraft computes itself (M3.13). Goldens use parts generated in code. |
 | FMA / fast-math | Rust never fuses implicitly. `mul_add` is banned outside `geom::m`. |
 | Float formatting | `core::fmt` (exact, platform independent) via `post::fmt_fixed`. |
 | Time, randomness, environment | No timestamps, user names, hostnames or paths in output. Optional header metadata comes only from the job. Any RNG is seeded from the job. |
