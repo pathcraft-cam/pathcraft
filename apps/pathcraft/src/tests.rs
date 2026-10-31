@@ -108,3 +108,61 @@ fn arguments() {
     );
     assert!(args(&["x"]).unwrap_err().contains("unknown argument x"));
 }
+
+/// M2b.5: the recent files go to the configuration directory through the desktop host and
+/// come back on the next start; a corrupt list there is a notice, not a crash. The dialog is
+/// the harness's fake: rfd's real one cannot run headless.
+#[test]
+fn recent_files_persist_in_the_config_directory() {
+    use pathcraft_ui_egui::harness::FakeDialog;
+    let dir = std::env::temp_dir().join(format!("pathcraft-recent-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let job_dir = std::fs::canonicalize(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../corpus/07-pocket-rect"
+    ))
+    .unwrap();
+    let job_dir = job_dir.to_str().unwrap().to_owned();
+    let job = format!("{job_dir}/job.json");
+    let machines = pathcraft_ui_egui::harness::library();
+    let config = dir.join("pathcraft");
+    let app = |dialog: &FakeDialog| {
+        let engine = GuardedEngine {
+            registry: Registry::new(),
+            ctx: Ctx::new(Box::new(host::DesktopHost), machines.clone()),
+        };
+        Shell::new(Box::new(engine))
+            .with_dialog(Box::new(dialog.clone()))
+            .with_settings(Box::new(settings::ConfigStore::new(config.clone())))
+    };
+    let dialog = FakeDialog::default();
+    let mut h = harness(app(&dialog));
+    dialog.pick(&job);
+    h.get_by_label("Open a job…").click();
+    h.run();
+    assert!(h.state().job().is_some(), "{:?}", h.state().message());
+    let stored = std::fs::read_to_string(config.join("recent.json")).unwrap();
+    assert!(stored.contains(&job), "{stored}");
+    drop(h);
+
+    // The next start reads it and lists it on the start screen.
+    let h = harness(app(&dialog));
+    assert_eq!(h.state().recent().entries().len(), 1);
+    h.get_by_label(&format!("Recent job: job.json in {job_dir}"));
+    drop(h);
+
+    // A corrupt list: a notice, an empty list.
+    std::fs::write(config.join("recent.json"), b"\x00garbage").unwrap();
+    let h = harness(app(&dialog));
+    assert!(h.state().recent().entries().is_empty());
+    assert!(
+        h.state()
+            .notices()
+            .iter()
+            .any(|n| n.contains("recent files list is not valid JSON")),
+        "{:?}",
+        h.state().notices()
+    );
+    drop(h);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -8,14 +8,21 @@ use crate::LeftTab;
 use crate::RibbonTab;
 use crate::Shell;
 use crate::actions::ACTIONS;
+use crate::actions::DROPS;
 use crate::actions::FOLLOW;
 use crate::actions::LOCAL;
 use crate::actions::OPENERS;
 use crate::actions::PLAYBACK;
 use crate::actions::READS;
+use crate::actions::ROWS;
 use crate::actions::START;
+use crate::files::Example;
+use crate::files::FileKind;
+use crate::files::RecentFiles;
 use crate::harness::EngineDispatch;
+use crate::harness::FakeDialog;
 use crate::harness::Harness;
+use crate::harness::MemSettings;
 use crate::harness::Script;
 use crate::harness::SharedHost;
 use crate::harness::TALL;
@@ -32,8 +39,12 @@ use std::rc::Rc;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
 const BLOCK_STL: &[u8] = include_bytes!("../../../corpus/01-block/part.stl");
+const POCKET_JOB: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/job.json");
 const PART_PATH: &str = "/w/plate.dxf";
 const BLOCK_PATH: &str = "/w/block.stl";
+/// An example of the start screen (M2b.5): the corpus job with its drawing beside it.
+const EXAMPLE_JOB: &str = "/w/examples/07-pocket-rect/job.json";
+const EXAMPLE_PART: &str = "/w/examples/07-pocket-rect/part.dxf";
 
 /// One command as the engine saw it: id, params and result.
 type Call = (String, Value, Result<Value, CommandError>);
@@ -56,13 +67,20 @@ impl Dispatch for Recorder {
 }
 
 fn input_files() -> SharedHost {
-    SharedHost::with(&[(PART_PATH, POCKET_DXF), (BLOCK_PATH, BLOCK_STL)])
+    SharedHost::with(&[
+        (PART_PATH, POCKET_DXF),
+        (BLOCK_PATH, BLOCK_STL),
+        (EXAMPLE_JOB, POCKET_JOB),
+        (EXAMPLE_PART, POCKET_DXF),
+    ])
 }
 
 /// Works every action of the table at least once (and each `on_failure` command), in an order
 /// a user could: the pocket job, the tool library, the machine, the setup, operations, a
-/// calculation that fails verification, passing ones, export, save and open.
-fn every_action(s: &mut Script<'_, '_>) {
+/// calculation that fails verification, passing ones, export, save and open, then the file
+/// dialogs, the recent files and drops with a job open (M2b.5). The start screen's actions
+/// need no job open, so each runs in a session of its own ([`START_SCREEN`]).
+fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     crate::harness::build_pocket_job(s, PART_PATH).unwrap();
 
     // The tool library: the tool renamed, a second tool added and removed.
@@ -177,6 +195,9 @@ fn every_action(s: &mut Script<'_, '_>) {
     s.click("Export");
     s.type_into("Output file", "/w/out.nc");
     s.click("Export G-code");
+    // The same through the native save dialog (M2b.5): a name without an extension gets .nc.
+    dialog.pick("/w/out2");
+    s.click("Export G-code…");
 
     // Save as, Save, Open.
     s.click("Job");
@@ -184,6 +205,27 @@ fn every_action(s: &mut Script<'_, '_>) {
     s.click("Save as");
     s.click("Save");
     s.click("Open");
+
+    // M2b.5: the native dialogs pick the paths; the commands are the same.
+    dialog.pick("/w/job2");
+    s.click("Save as…");
+    dialog.pick("/w/job.json");
+    s.click("Open…");
+    s.click("Geometry");
+    dialog.pick(PART_PATH);
+    s.click("Import part…");
+    // The recent files, from the Job tab's menu: the job (its unsaved import discarded), then
+    // the drawing imported into it again.
+    s.click("Job");
+    s.click("Discard unsaved edits");
+    s.click("Open recent");
+    s.click("Recent job: job.json in /w");
+    s.click("Open recent");
+    s.click("Recent part: plate.dxf in /w");
+    // Dropped onto the window: a job file opens, a part is imported into it.
+    s.drop_files("Drop a job file", &["/w/job.json"]);
+    s.drop_files("Drop a part file", &[BLOCK_PATH]);
+    s.click("Discard unsaved edits");
 
     // The bottom panel's other tabs, for their buttons; they run nothing.
     s.click("Calculate all");
@@ -217,23 +259,202 @@ fn is_row(label: &str) -> bool {
 /// * replaying the logged commands in a fresh engine gives every result again (the job, the
 ///   programs, the reports, the errors) and writes the same files: what the UI did, the CLI
 ///   (`pathcraft-cli call`) or MCP does with the same commands.
-#[test]
-fn every_ui_action_maps_to_a_registry_id() {
+/// What one session of the script did: the steps, the buttons shown, the shell's log, what
+/// reached the engine, the files at the end and the job the shell shows.
+struct Session {
+    start: usize,
+    steps: Vec<crate::harness::Step>,
+    buttons: BTreeSet<String>,
+    log: Vec<crate::CommandRecord>,
+    seen: Vec<Call>,
+    files: BTreeMap<String, Vec<u8>>,
+    job: Option<Value>,
+}
+
+/// Runs `script` on a fresh shell over the recording engine, the input files, a fake dialog
+/// and a settings store holding `recent`.
+fn session(recent: &RecentFiles, script: impl FnOnce(&mut Script<'_, '_>, &FakeDialog)) -> Session {
     let files = input_files();
     let seen = Rc::new(RefCell::new(Vec::new()));
     let recorder = Recorder {
         inner: EngineDispatch::over(Box::new(files.clone()), library()),
         seen: Rc::clone(&seen),
     };
-    let mut h: Harness<'_, Shell> = harness_sized(Shell::new(Box::new(recorder)), TALL);
+    let dialog = FakeDialog::default();
+    let settings = MemSettings::over(&files);
+    if !recent.entries().is_empty() {
+        settings
+            .store
+            .borrow_mut()
+            .insert(crate::files::RECENT_NAME.into(), recent.to_bytes());
+    }
+    let example = Example {
+        name: "07-pocket-rect".into(),
+        job: EXAMPLE_JOB.into(),
+        notes: String::new(),
+    };
+    let shell = Shell::new(Box::new(recorder))
+        .with_dialog(Box::new(dialog.clone()))
+        .with_settings(Box::new(settings))
+        .with_examples(vec![example], None);
+    let mut h: Harness<'_, Shell> = harness_sized(shell, TALL);
     let start = h.state().log().len();
     let mut s = Script::new(&mut h);
-    every_action(&mut s);
+    script(&mut s, &dialog);
     let steps = s.steps;
     let buttons = s.buttons;
     let log = h.state().log().to_vec();
     let seen: Vec<Call> = seen.borrow().clone();
+    Session {
+        start,
+        steps,
+        buttons,
+        log,
+        seen,
+        files: files.files(),
+        job: h.state().job().cloned(),
+    }
+}
 
+/// The start screen's actions (M2b.5), each in a session of its own because each opens a job
+/// and the screen shows only while none is open: a new job, a job from the dialog, a part from
+/// the dialog (into a new job), an example, a part dropped without a job, and a recent part.
+type StartScript = fn(&mut Script<'_, '_>, &FakeDialog);
+const START_SCREEN: [StartScript; 6] = [
+    |s, _| s.click("Start a new job"),
+    |s, d| {
+        d.pick(EXAMPLE_JOB);
+        s.click("Open a job…");
+    },
+    |s, d| {
+        d.pick(PART_PATH);
+        s.click("Import a part…");
+    },
+    |s, _| s.click("Example: 07-pocket-rect"),
+    |s, _| s.drop_files("Drop a part file", &[PART_PATH]),
+    |s, _| s.click("Recent part: plate.dxf in /w"),
+];
+
+/// The M2 exit criterion "every UI action maps to a registry id; no command is UI-only", over
+/// the main script and the start screen's sessions ([`check_session`] for each):
+///
+/// * every button the shell showed is in the table, opens an editor, or is listed as running
+///   nothing (`crate::actions`): the table is the complete list;
+/// * every action of the table, every row kind and every drop ran, and each ran every command
+///   the table names for it.
+#[test]
+fn every_ui_action_maps_to_a_registry_id() {
+    let mut sessions = vec![session(&RecentFiles::default(), every_action)];
+    let mut recent = RecentFiles::default();
+    recent.add(PART_PATH, FileKind::Part);
+    for script in START_SCREEN {
+        sessions.push(session(&recent, script));
+    }
+    let mut ran: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let mut buttons: BTreeSet<String> = BTreeSet::new();
+    for (i, run) in sessions.iter().enumerate() {
+        check_session(run, i == 0, &mut ran);
+        buttons.extend(run.buttons.iter().cloned());
+    }
+    let labels: BTreeSet<&str> = sessions
+        .iter()
+        .flat_map(|r| r.steps.iter().map(|s| s.label.as_str()))
+        .collect();
+
+    // Every button on screen during the script is an action of the table, opens an editor, or
+    // runs nothing (a tab, a row, the view's and the panel's own buttons): a new button fails
+    // here until it is listed in `crate::actions`.
+    let tabs: Vec<&str> = (RibbonTab::ALL.iter().map(|t| t.label()))
+        .chain(LeftTab::ALL.iter().map(|t| t.label()))
+        .chain(BottomTab::ALL.iter().map(|t| t.label()))
+        .collect();
+    for b in &buttons {
+        let known = crate::actions::action(b).is_some()
+            || OPENERS.iter().any(|(o, _)| o == b)
+            || LOCAL.contains(&b.as_str())
+            || PLAYBACK.contains(&b.as_str())
+            || tabs.contains(&b.as_str())
+            || is_row(b);
+        assert!(known, "the button {b:?} is in no list of crate::actions");
+    }
+    // The playback bar's buttons were all on screen (its checkbox is no button).
+    for p in PLAYBACK.iter().filter(|p| **p != "Simulated stock") {
+        assert!(buttons.contains(*p), "{p}");
+    }
+    for a in ACTIONS {
+        assert!(
+            buttons.contains(a.label) || a.label == "Machine",
+            "{}",
+            a.label
+        );
+    }
+    for a in ROWS {
+        assert!(
+            buttons.iter().any(|b| b.starts_with(a.label)),
+            "no {} row",
+            a.label
+        );
+    }
+    for a in DROPS {
+        assert!(labels.contains(a.label), "never {}", a.label);
+    }
+    for a in ACTIONS.iter().chain(ROWS).chain(DROPS) {
+        let got = ran.get(a.label).cloned().unwrap_or_default();
+        for id in a.commands.iter().chain(a.on_failure.iter()) {
+            assert!(got.contains(id), "{} never ran {id}: {got:?}", a.label);
+        }
+    }
+
+    // The main session reached both outcomes of a calculation and wrote its files.
+    let main = &sessions[0];
+    let codes: BTreeSet<&str> = main
+        .log
+        .iter()
+        .filter_map(|r| r.error.as_ref().map(|e| e.0.as_str()))
+        .collect();
+    assert_eq!(codes, BTreeSet::from(["verification_failed"]));
+    for f in [
+        "/w/out.nc",
+        "/w/out2.nc",
+        "/w/job.json",
+        "/w/job2.pcjob.json",
+    ] {
+        assert!(main.files.contains_key(f), "{f}");
+    }
+    // Each start screen session ended with a job open and no error.
+    for (i, run) in sessions.iter().enumerate().skip(1) {
+        assert!(run.job.is_some(), "start screen session {i}");
+        assert!(run.log.iter().all(|r| r.error.is_none()), "session {i}");
+    }
+}
+
+/// The checks of one session (`main`: the long script, with the playback and its follows):
+///
+/// * each step ran what its action names (plus the reads of what changed), and every other
+///   step (tabs, fields, editors opened) only reads, or, while a playback is open, the stock
+///   for the step it shows (`sim.stock` without the path); the only other commands are the
+///   start-up ones;
+/// * every command reaches the engine through the shell's `Dispatch`, and the shell logs each
+///   one (its Commands tab) exactly as the engine saw it: there is no path around the log;
+/// * every id is a registry id (`command.list`);
+/// * replaying the logged commands in a fresh engine gives every result again (the job, the
+///   programs, the reports, the errors) and writes the same files: what the UI did, the CLI
+///   (`pathcraft-cli call`) or MCP does with the same commands.
+fn check_session<'a>(
+    run: &'a Session,
+    main: bool,
+    ran: &mut BTreeMap<&'static str, BTreeSet<&'a str>>,
+) {
+    let Session {
+        start,
+        steps,
+        log,
+        seen,
+        files: written,
+        job: shown,
+        ..
+    } = run;
+    let start = *start;
     // The registry's ids, as the shell asked for them on its first frame.
     let registry: BTreeSet<String> = Registry::new().entries().map(|e| e.id.to_owned()).collect();
     assert_eq!(seen[0].0, "command.list");
@@ -266,10 +487,9 @@ fn every_ui_action_maps_to_a_registry_id() {
     // Each step ran what its action names, every other step only reads; the steps cover the
     // whole log after the start.
     // While a playback is open, the stock follows the step shown (`FOLLOW`, without the path).
-    let mut ran: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     let mut follows = 0;
     let mut next = start;
-    for step in &steps {
+    for step in steps {
         assert_eq!(step.log.start, next, "a command ran between steps");
         next = step.log.end;
         let action = crate::actions::action(&step.label);
@@ -301,45 +521,13 @@ fn every_ui_action_maps_to_a_registry_id() {
         }
     }
     assert_eq!(next, log.len(), "a command ran after the last step");
-    assert!(follows > 0, "the stock never followed the playback");
-
-    // Every button on screen during the script is an action of the table, opens an editor, or
-    // runs nothing (a tab, a row, the view's and the panel's own buttons): a new button fails
-    // here until it is listed in `crate::actions`.
-    let tabs: Vec<&str> = (RibbonTab::ALL.iter().map(|t| t.label()))
-        .chain(LeftTab::ALL.iter().map(|t| t.label()))
-        .chain(BottomTab::ALL.iter().map(|t| t.label()))
-        .collect();
-    for b in &buttons {
-        let known = crate::actions::action(b).is_some()
-            || OPENERS.iter().any(|(o, _)| o == b)
-            || LOCAL.contains(&b.as_str())
-            || PLAYBACK.contains(&b.as_str())
-            || tabs.contains(&b.as_str())
-            || is_row(b);
-        assert!(known, "the button {b:?} is in no list of crate::actions");
-    }
-    // The playback bar's buttons were all on screen (its checkbox is no button).
-    for p in PLAYBACK.iter().filter(|p| **p != "Simulated stock") {
-        assert!(buttons.contains(*p), "{p}");
-    }
-    for a in ACTIONS {
-        assert!(
-            buttons.contains(a.label) || a.label == "Machine",
-            "{}",
-            a.label
-        );
-    }
-    for a in ACTIONS {
-        let got = ran.get(a.label).cloned().unwrap_or_default();
-        for id in a.commands.iter().chain(a.on_failure.iter()) {
-            assert!(got.contains(id), "{} never ran {id}: {got:?}", a.label);
-        }
+    if main {
+        assert!(follows > 0, "the stock never followed the playback");
     }
 
     // Every command reached the engine through the Dispatch, logged exactly as it was run.
     assert_eq!(seen.len(), log.len());
-    for (r, (id, params, result)) in log.iter().zip(&seen) {
+    for (r, (id, params, result)) in log.iter().zip(seen) {
         assert_eq!((&r.id, &r.params), (id, params));
         let error = result
             .as_ref()
@@ -349,24 +537,14 @@ fn every_ui_action_maps_to_a_registry_id() {
     }
     assert!(log.iter().all(|r| registry.contains(&r.id)));
 
-    // The script reached both outcomes of a calculation and wrote its files.
-    let codes: BTreeSet<&str> = log
-        .iter()
-        .filter_map(|r| r.error.as_ref().map(|e| e.0.as_str()))
-        .collect();
-    assert_eq!(codes, BTreeSet::from(["verification_failed"]));
-    let written = files.files();
-    assert!(written.contains_key("/w/out.nc"));
-    assert!(written.contains_key("/w/job.json"));
-
     // Replayed in a fresh engine, the logged commands give every result and file again.
     let fresh_files = input_files();
     let mut fresh = EngineDispatch::over(Box::new(fresh_files.clone()), library());
-    for (r, (_, _, result)) in log.iter().zip(&seen) {
+    for (r, (_, _, result)) in log.iter().zip(seen) {
         let again = fresh.invoke(&r.id, r.params.clone());
         assert_eq!(&again, result, "{}", r.cli_line());
     }
-    assert_eq!(fresh_files.files(), written);
+    assert_eq!(&fresh_files.files(), written);
     let job = fresh.invoke("job.get", json!({})).unwrap()["value"]["job"].clone();
-    assert_eq!(h.state().job(), Some(&job));
+    assert_eq!(shown.as_ref(), Some(&job));
 }

@@ -291,6 +291,18 @@ impl Shell {
         if r.clicked() {
             self.export();
         }
+        // The native save dialog picks the output file (M2b.5).
+        let picked = match &lock {
+            Some(why) => Err(format!("Export locked: {why}")),
+            None => self.dialog_ready().map_err(str::to_owned),
+        };
+        if crate::ribbon::action(
+            ui,
+            "Export G-code…",
+            picked.as_ref().map(|_| ()).map_err(String::as_str),
+        ) {
+            self.export_dialog();
+        }
         use crate::theme::Severity;
         match lock {
             Some(why) => {

@@ -25,15 +25,15 @@ pub const OP_KINDS: [(&str, &str); 4] = [
 pub(crate) fn action_icon(label: &str) -> Option<Icon> {
     Some(match label {
         "New job" => Icon::NewJob,
-        "Open" => Icon::Open,
+        "Open" | "Open…" => Icon::Open,
         "Save" => Icon::Save,
-        "Save as" => Icon::SaveAs,
+        "Save as" | "Save as…" => Icon::SaveAs,
         "Undo" => Icon::Undo,
         "Redo" => Icon::Redo,
         "Add setup" => Icon::AddSetup,
         "Remove setup" => Icon::RemoveSetup,
         "Edit tools" => Icon::Tool,
-        "Import part" => Icon::Import,
+        "Import part" | "Import part…" => Icon::Import,
         "Add facing" => Icon::Facing,
         "Add profile" => Icon::Profile,
         "Add pocket" => Icon::Pocket,
@@ -42,7 +42,7 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         "Move down" => Icon::MoveDown,
         "Remove operation" => Icon::Remove,
         "Calculate setup" | "Calculate all" => Icon::Calculate,
-        "Export G-code" => Icon::Export,
+        "Export G-code" | "Export G-code…" => Icon::Export,
         _ => return None,
     })
 }
@@ -66,7 +66,7 @@ pub(crate) fn action_button(label: &str) -> ActionButton<'_> {
 
 /// A button that runs commands; disabled with a reason, the commands as its tooltip (from
 /// [`crate::actions`], the table the UI tests check every action against).
-fn action(ui: &mut Ui, label: &str, enabled: Result<(), &str>) -> bool {
+pub(crate) fn action(ui: &mut Ui, label: &str, enabled: Result<(), &str>) -> bool {
     let r = ui.add_enabled(enabled.is_ok(), action_button(label));
     let r = match enabled {
         Ok(()) => match crate::actions::tooltip(label) {
@@ -169,6 +169,13 @@ impl Shell {
             self.open_job("job.new", p);
         }
         theme::divider(ui);
+        // The native dialogs (M2b.5); the typed path below stays.
+        let dialog = self.dialog_ready();
+        if action(ui, "Open…", dialog) {
+            self.open_dialog();
+        }
+        self.recent_menu(ui);
+        theme::divider(ui);
         labelled_text(ui, "Job file", &mut self.ws.file_path, 220.0);
         let path_given = if self.ws.file_path.trim().is_empty() {
             Err("Type the job file's path first")
@@ -176,8 +183,8 @@ impl Shell {
             Ok(())
         };
         if action(ui, "Open", path_given) {
-            let p = json!({ "path": self.ws.file_path.trim(), "discard": self.ws.discard });
-            self.open_job("job.open", p);
+            let path = self.ws.file_path.trim().to_owned();
+            self.open_job_file(&path);
         }
         let has_job = if self.ws.job.is_some() {
             Ok(())
@@ -190,11 +197,14 @@ impl Shell {
             None => Err("Open a job first"),
         };
         if action(ui, "Save", has_path) {
-            self.edit("job.save", json!({}));
+            self.save_job();
         }
         if action(ui, "Save as", has_job.and(path_given)) {
-            let p = json!({ "path": self.ws.file_path.trim() });
-            self.edit("job.save", p);
+            let path = self.ws.file_path.trim().to_owned();
+            self.save_job_to(&path);
+        }
+        if action(ui, "Save as…", has_job.and(dialog)) {
+            self.save_as_dialog();
         }
         ui.checkbox(&mut self.ws.discard, "Discard unsaved edits");
         theme::divider(ui);
@@ -241,30 +251,44 @@ impl Shell {
         }
     }
 
-    /// `job.new` or `job.open`; a different job starts with nothing calculated.
-    fn open_job(&mut self, id: &str, params: Value) {
-        if self.act(id, params).is_some() {
-            self.ws.calcs.clear();
-            self.ws.last_result = None;
-            self.ws.selection = Selection::None;
-            self.ws.new_setup = false;
-            self.ws.tool_sel = None;
-            self.ws.forms.clear();
-            self.refresh();
+    /// `job.new` or `job.open`; a different job starts with nothing calculated. False when
+    /// the command failed (its error is the message).
+    pub(crate) fn open_job(&mut self, id: &str, params: Value) -> bool {
+        if self.act(id, params).is_none() {
+            return false;
         }
+        self.ws.calcs.clear();
+        self.ws.last_result = None;
+        self.ws.selection = Selection::None;
+        self.ws.new_setup = false;
+        self.ws.tool_sel = None;
+        self.ws.forms.clear();
+        self.refresh();
+        true
     }
 
     fn geometry_tab(&mut self, ui: &mut Ui) {
+        let has_job = if self.ws.job.is_some() {
+            Ok(())
+        } else {
+            Err("Open a job first")
+        };
+        // The native dialog (M2b.5); the typed path beside it stays.
+        if action(ui, "Import part…", has_job.and(self.dialog_ready())) {
+            self.import_dialog();
+        }
+        theme::divider(ui);
         labelled_text(ui, "Part file", &mut self.ws.import_path, 220.0);
-        ui.checkbox(&mut self.ws.import_inch, "File in inches");
         let ok = match (&self.ws.job, self.ws.import_path.trim().is_empty()) {
             (None, _) => Err("Open a job first"),
             (_, true) => Err("Type the part file's path first"),
             _ => Ok(()),
         };
         if action(ui, "Import part", ok) {
-            self.import_part();
+            let path = self.ws.import_path.trim().to_owned();
+            self.import_into_job(&path);
         }
+        ui.checkbox(&mut self.ws.import_inch, "File in inches");
         theme::divider(ui);
         theme::hint(
             ui,
@@ -272,15 +296,15 @@ impl Shell {
         );
     }
 
-    /// `part.import` reads the file and reports its hash; `job.edit` adds it to the job.
-    fn import_part(&mut self) {
-        let path = self.ws.import_path.trim().to_owned();
+    /// `part.import` reads the file and reports its hash; `job.edit` adds it to the job. False
+    /// when either failed (the error is the message).
+    pub(crate) fn import_part_at(&mut self, path: &str) -> bool {
         let units = if self.ws.import_inch { "inch" } else { "mm" };
         let Some(v) = self.act(
             "part.import",
             json!({ "path": path, "units_in_file": units }),
         ) else {
-            return;
+            return false;
         };
         let sha = v["value"]["sha256"].as_str().unwrap_or_default().to_owned();
         let ext = path
@@ -325,7 +349,7 @@ impl Shell {
             "units_in_file": units,
         });
         let summary = format!("import part {id}");
-        if self
+        let added = self
             .edit(
                 "job.edit",
                 json!({
@@ -333,10 +357,11 @@ impl Shell {
                     "summary": summary,
                 }),
             )
-            .is_some()
-        {
+            .is_some();
+        if added {
             self.ws.selection = Selection::Part(id);
         }
+        added
     }
 
     fn toolpaths_tab(&mut self, ui: &mut Ui) {
