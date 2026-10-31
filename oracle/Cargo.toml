@@ -8,11 +8,12 @@ publish.workspace = true
 
 # The oracle is a side column (architecture §2): L4½, allow-listed dependencies only, and no
 # calls into the shared geometry it must judge independently (tool profile and data helpers,
-# kin's fk/ik/unwrap, offsetting). `cargo xtask layers` enforces both.
+# kin's fk/ik/unwrap, offsetting, mesh's BVH queries and drop-cutter). `cargo xtask layers`
+# enforces both.
 [package.metadata.pathcraft]
 layer = 4.5
 allow = ["pathcraft-geom", "pathcraft-mesh", "pathcraft-tool", "pathcraft-kin", "pathcraft-gcode"]
-deny_calls = ["profile", "effective_diameter", "effective_cutter", "ramp_limit", "validate", "offset", "fk", "ik", "unwrap"]
+deny_calls = ["profile", "effective_diameter", "effective_cutter", "ramp_limit", "validate", "offset", "fk", "ik", "unwrap", "drop_at", "drop_many", "for_each_in_xy", "triangles_in_xy"]
 
 [dependencies]
 pathcraft-gcode = { path = "../crates/gcode" }

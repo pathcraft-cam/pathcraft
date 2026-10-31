@@ -897,3 +897,45 @@ fn bends_that_do_not_fit_the_points_are_an_error() {
     let e = link(&tp, &entry_params(Entry::Plunge, 90.0), start).unwrap_err();
     assert_eq!(e.code, "invalid_value");
 }
+
+/// A chain that ends with a move up along the axis (a waterline loop's exit) feeds that move at
+/// the plunge feed, and the other moves at the cut feed; a move down along the axis inside a
+/// chain stays a cut.
+#[test]
+fn a_chain_leaves_the_material_up_the_axis_at_the_plunge_feed() {
+    let mut tp = cut(0.0);
+    tp.chains[0].points = vec![
+        Vec3::new(0.0, 0.0, -3.0),
+        Vec3::new(50.0, 0.0, -3.0),
+        Vec3::new(50.0, 0.0, -4.0),
+        Vec3::new(50.0, 0.0, 0.0),
+    ];
+    let start = Pose::new(Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z);
+    let l = link(&tp, &entry_params(Entry::Plunge, 90.0), start).unwrap();
+    let feeds: Vec<(MoveKind, Vec3)> = l
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Move(m) => Some((m.kind, m.to.p)),
+            _ => None,
+        })
+        .collect();
+    let plunge = MoveKind::Feed {
+        f: 50.0,
+        class: FeedClass::Plunge,
+    };
+    let cut = MoveKind::Feed {
+        f: 100.0,
+        class: FeedClass::Cut,
+    };
+    let tail: Vec<(MoveKind, Vec3)> = feeds[feeds.len() - 4..].to_vec();
+    assert_eq!(
+        tail,
+        vec![
+            (cut, Vec3::new(50.0, 0.0, -3.0)),
+            (cut, Vec3::new(50.0, 0.0, -4.0)),
+            (plunge, Vec3::new(50.0, 0.0, 0.0)),
+            (MoveKind::Rapid, Vec3::new(50.0, 0.0, 5.0)),
+        ]
+    );
+}

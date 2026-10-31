@@ -114,6 +114,104 @@ impl ExactPart {
         }
         Ok(best)
     }
+
+    /// The opening at one XY (oracle.md §2, "Opening at one XY"): the lowest tip height at
+    /// which the cutter, its axis +Z through `(x, y)`, touches the part's surface without
+    /// entering it. The cutter is its profile continued upward without end by the cylinder of
+    /// its radius (flute length and shank do not limit it). `None` when no triangle lies within
+    /// the radius of `(x, y)`.
+    ///
+    /// Computed without the heightmap and without `pathcraft-mesh`'s drop-cutter: per
+    /// triangle in reach, bisection on the tip height `z` (to 1e-9 mm) of "the cutter at `z`
+    /// meets the triangle", which holds exactly for `z` up to the triangle's contact height
+    /// because the cutter only grows as it descends. A ball or bull-nose cutter meets it when
+    /// the triangle comes within `ρ` of the core ([`depth_shape`]; GJK), a flat end mill when
+    /// the triangle clipped to `z ≥ tip` comes within `R` of the axis. An undecided GJK counts
+    /// as a meeting, which can only raise the opening.
+    pub fn opening(
+        &self,
+        cutter: &CutterShape,
+        x: f64,
+        y: f64,
+    ) -> Result<Option<f64>, Unsupported> {
+        let (r, rho) = (cutter.radius(), cutter.corner());
+        if !(x.is_finite() && y.is_finite()) {
+            return Err(invalid(format!(
+                "the opening at ({x}, {y}): not a finite XY"
+            )));
+        }
+        if !(r.is_finite() && r > 0.0 && rho.is_finite() && (0.0..=r).contains(&rho)) {
+            return Err(invalid(format!(
+                "the opening for a cutter of radius {r} and corner {rho}: not a valid cutter"
+            )));
+        }
+        let min = Vec3::new(x - r, y - r, f64::NEG_INFINITY);
+        let max = Vec3::new(x + r, y + r, f64::INFINITY);
+        let mut best: Option<f64> = None;
+        self.bvh.for_each_overlapping(min, max, |tri| {
+            let top = tri[0].z.max(tri[1].z).max(tri[2].z);
+            // The contact height never exceeds the triangle's top.
+            if best.is_some_and(|b| top <= b) {
+                return;
+            }
+            if let Some(z) = contact_height(tri, x, y, r, rho) {
+                best = Some(best.map_or(z, |b| b.max(z)));
+            }
+        });
+        Ok(best)
+    }
+}
+
+fn invalid(message: String) -> Unsupported {
+    Unsupported {
+        code: crate::report::code::INVALID_INPUT,
+        message,
+    }
+}
+
+/// The highest tip height at which the cutter of radius `r` and corner `ρ`, axis +Z through
+/// `(x, y)` and without upper end, meets the triangle: `max p_z − profile(|p_xy − (x, y)|)`
+/// over its points within `r`. `None` when none is within `r`.
+fn contact_height(tri: &[Vec3; 3], x: f64, y: f64, r: f64, rho: f64) -> Option<f64> {
+    let lowest = tri[0].z.min(tri[1].z).min(tri[2].z);
+    let top = tri[0].z.max(tri[1].z).max(tri[2].z);
+    let meets = |z: f64| -> bool {
+        // Any height above the triangle stands in for the cutter's missing upper end.
+        let above = top + r + 1.0;
+        if rho <= 0.0 {
+            feasible(tri, Vec3::new(x, y, z), r, above - z, 0.0)
+        } else {
+            let core = Core {
+                x,
+                y,
+                a: (r - rho).max(0.0),
+                z0: z + rho,
+                z1: above.max(z + rho),
+            };
+            within(tri, &core, rho)
+        }
+    };
+    // The profile lies between 0 and ρ, so the contact is within [lowest − ρ, top].
+    let mut lo = lowest - rho;
+    let mut hi = top;
+    if !meets(lo) {
+        return None;
+    }
+    if meets(hi) {
+        return Some(hi);
+    }
+    for _ in 0..BISECT_STEPS {
+        if hi - lo <= 1e-9 {
+            break;
+        }
+        let mid = 0.5 * (lo + hi);
+        if meets(mid) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    Some(lo)
 }
 
 /// `max_t g(t)` and its argument for one triangle (golden-section on the concave `g`), with

@@ -21,6 +21,11 @@ rebuilds each profile tab, which the oracle excuses as intended leftover (§2 st
 alone it may call `geom`'s offsetting (D47), so a shared offsetting bug could at worst excuse
 leftover inside a tab-sized band, never a `block` finding.
 
+The oracle uses `pathcraft-mesh` for the mesh type and STL reading only. Since M3 that crate also
+holds generator code, its BVH queries and drop-cutter (`for_each_in_xy`, `triangles_in_xy`,
+`drop_at`, `drop_many`), which the oracle may never call: they are on its `deny_calls`, which
+`cargo xtask layers` enforces, and the oracle has its own BVH (#78).
+
 **Enforcement.** `.github/CODEOWNERS` names the owner for `oracle/`, this file,
 `crates/gcode/` and `crates/reference/`, and branch protection on `main` requires the owner's review for them. While the
 repository is private on GitHub's free plan neither is enforced. Until it is public, the rules
@@ -213,6 +218,19 @@ pub trait HeightField: StockModel {
    A `gouge` has location, depth and line, on walls and floors alike. This is a second,
    independent gouge finder next to the heightmap comparison in step 4; a gouge either one finds
    fails the program.
+
+   **Opening at one XY** (`ExactPart::opening`, #78). The same exact geometry answers, for a flat,
+   ball or bull-nose cutter with its axis +Z through one XY, the lowest tip height at which it
+   touches the part surface without entering it (the cutter continued upward without end). Per
+   triangle within the radius, bisection to 1e-9 mm on the tip height of "the cutter meets the
+   triangle", which is monotone because the cutter only grows as it descends: for a ball or
+   bull-nose cutter the triangle comes within `ρ` of the core (GJK, undecided counts as meeting,
+   which can only raise the opening), for a flat end mill the triangle clipped to `z ≥ tip`
+   comes within `R` of the axis. It uses neither the heightmap nor `pathcraft-mesh`'s
+   drop-cutter, so it is the reference that drop-cutter is compared against (M3 exit criterion,
+   ≤ 0.005 mm). Tests: closed forms on flat tops and their edges, sloped planes and ridges, and
+   on a bumpy solid the defining property, checked with the exact depth of step 3b (no triangle
+   entered at the opening, one entered 1e-4 mm below it).
 4. **Comparison with the part**:
    * `part_h[q]`: the part's upper envelope at cell centre `q` (the max z of all triangles covering `q`,
      found by rasterising each triangle over the cells in its bbox). Cells outside the part get

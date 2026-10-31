@@ -385,4 +385,7 @@ mod step_tests;
 mod threemf_tests;
 
 #[cfg(test)]
+mod waterline_tests;
+
+#[cfg(test)]
 mod zlevel_tests;

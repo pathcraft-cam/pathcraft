@@ -1,0 +1,25 @@
+# Development shell for NixOS and Nix users: `nix-shell`, then `cargo run --release -p pathcraft`.
+#
+# rustup reads the pinned toolchain from rust-toolchain.toml. The desktop app loads the window
+# system and graphics libraries at run time (winit's `wayland-dlopen`, X11, xkbcommon, the
+# Vulkan loader, OpenGL as wgpu's fallback), so they go on LD_LIBRARY_PATH: NixOS has no global
+# library directory to find them in. The GPU drivers themselves come from the system
+# (`hardware.graphics.enable = true;` on NixOS, which provides /run/opengl-driver).
+{ pkgs ? import <nixpkgs> { } }:
+
+let
+  runtimeLibs = with pkgs; [
+    wayland
+    libxkbcommon
+    vulkan-loader
+    libGL
+    xorg.libX11
+    xorg.libXcursor
+    xorg.libXrandr
+    xorg.libXi
+  ];
+in
+pkgs.mkShell {
+  packages = [ pkgs.rustup ];
+  LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath runtimeLibs;
+}

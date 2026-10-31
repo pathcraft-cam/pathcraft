@@ -43,6 +43,10 @@
 //! `unsupported_axis_mode` (golden rule 7), and the query and the result are 3D points so that
 //! an indexed axis can follow without a new interface.
 
+mod along;
+
+pub use along::Above;
+
 use crate::Bvh;
 use crate::bvh::MAX_COORD;
 use pathcraft_geom::Aabb3;

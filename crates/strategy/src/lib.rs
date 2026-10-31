@@ -23,6 +23,7 @@ pub mod pocket;
 pub mod profile;
 pub mod rest;
 mod track;
+pub mod waterline;
 pub mod zlevel;
 
 pub use context::Context;
@@ -55,6 +56,9 @@ pub mod code {
     /// A ball or bull-nose end mill roughs with a flat end mill's clearance and leaves its corner
     /// radius and scallops on the levels (an info).
     pub const ROUNDED_CUTTER: &str = "rounded_cutter";
+    /// Part of the part rises above a level over less than a strategy's sampling resolves; the
+    /// levels below cut it (an info, with its location).
+    pub const SMALL_FEATURE: &str = "small_feature";
 }
 
 /// Cutting chains along a fixed tool axis.
