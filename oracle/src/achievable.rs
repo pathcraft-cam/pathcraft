@@ -267,3 +267,178 @@ pub fn closing_brute(
     }
     ach
 }
+
+/// Work cap of [`closing_profile`] (offset evaluations over all its cells): proposed for the
+/// owner (oracle.md §3, "Cost of the achievable surface"). Past it, the remaining cells get no
+/// achievable height and are judged against the target alone, which never excuses leftover.
+pub const PROFILE_WORK_CAP: u64 = 2_000_000_000;
+
+/// Offsets within `radius` (the [`disc`] membership), nearest first: `(di, dj, ρ)`.
+fn offsets_by_distance(radius: f64, cell: f64) -> Vec<(i64, i64, f64)> {
+    let mut out = Vec::new();
+    for (dj, w) in disc(radius, cell) {
+        for di in -w..=w {
+            out.push((di, dj, di * di + dj * dj));
+        }
+    }
+    out.sort_by_key(|&(di, dj, k)| (k, dj, di));
+    out.into_iter()
+        .map(|(di, dj, k)| (di, dj, cell * (k as f64).sqrt()))
+        .collect()
+}
+
+/// The closing for a cutter with a non-flat profile (ball, bull-nose) at the given cells:
+/// `drop[p] = max_{q∈D_{R+h}(p)} target[q] − profile(max(0, |q−p| − h))` (the lowest tip height
+/// at `p` that stays out of the target; a cell's height stands for its whole square, so the
+/// cutter is taken to reach it `h` sooner) and `ach[q] = min_{p∈D_R(q)} drop[p] +
+/// profile(|q−p|)`. With a flat profile these are [`closing_brute`]'s terms.
+///
+/// Exact by branch and bound: the offsets run nearest first, and a maximum (minimum) stops once
+/// the flat dilation (erosion) of the target over the rest, less (plus) the profile at the next
+/// distance, cannot beat it. Every term it skips is no better in floating point either (the
+/// rounding of `a − b` and `a + b` is monotone), so the result is bit for bit the brute force's
+/// ([`closing_profile_brute`], in the tests). `drop` is kept per cell and shared. A cell left
+/// when `work` runs out gets `None`.
+pub fn closing_profile(
+    target: &dyn Fn(usize, usize) -> f64,
+    nx: usize,
+    ny: usize,
+    cell: f64,
+    shape: &crate::profile::CutterShape,
+    cells: &[(usize, usize)],
+    work: &mut u64,
+) -> Vec<Option<f64>> {
+    let r = shape.radius();
+    let h = half_diagonal(cell);
+    let prof = |rho: f64| crate::profile::height(shape, rho.clamp(0.0, r)).unwrap_or(0.0);
+    let ach_off = offsets_by_distance(r, cell);
+    let drop_off = offsets_by_distance(r + h, cell);
+    let ach_prof: Vec<f64> = ach_off.iter().map(|&(_, _, rho)| prof(rho)).collect();
+    let drop_prof: Vec<f64> = drop_off.iter().map(|&(_, _, rho)| prof(rho - h)).collect();
+    let (Some(i0), Some(i1), Some(j0), Some(j1)) = (
+        cells.iter().map(|c| c.0).min(),
+        cells.iter().map(|c| c.0).max(),
+        cells.iter().map(|c| c.1).min(),
+        cells.iter().map(|c| c.1).max(),
+    ) else {
+        return Vec::new();
+    };
+    let win = Window {
+        i0,
+        i1: i1 + 1,
+        j0,
+        j1: j1 + 1,
+    };
+    let d_r = disc(r, cell);
+    let d_rh = disc(r + h, cell);
+    let drop_win = win.grown(reach(&d_r), nx, ny);
+    let src_win = drop_win.grown(reach(&d_rh), nx, ny);
+    let mut src = Vec::with_capacity(src_win.cells());
+    for j in src_win.j0..src_win.j1 {
+        for i in src_win.i0..src_win.i1 {
+            src.push(target(i, j));
+        }
+    }
+    // Bounds: the flat dilation of the target over D_{R+h} at every drop cell, and the flat
+    // erosion of the target over D_R at every asked cell (drop[p] ≥ target[p]).
+    let dil = disc_filter(&src, src_win, drop_win, &d_rh, Op::Max);
+    let tgt_drop: Vec<f64> = (drop_win.j0..drop_win.j1)
+        .flat_map(|j| (drop_win.i0..drop_win.i1).map(move |i| (i, j)))
+        .map(|(i, j)| target(i, j))
+        .collect();
+    let ero = disc_filter(&tgt_drop, drop_win, win, &d_r, Op::Min);
+    let mut drop_memo: Vec<f64> = vec![f64::NAN; drop_win.cells()];
+    let at = |w: &Window, i: i64, j: i64| -> Option<usize> {
+        (i >= w.i0 as i64 && i < w.i1 as i64 && j >= w.j0 as i64 && j < w.j1 as i64)
+            .then(|| (j as usize - w.j0) * w.width() + (i as usize - w.i0))
+    };
+    let mut out = Vec::with_capacity(cells.len());
+    for &(ci, cj) in cells {
+        if *work == 0 {
+            out.push(None);
+            continue;
+        }
+        let Some(wk) = at(&win, ci as i64, cj as i64) else {
+            out.push(None);
+            continue;
+        };
+        let lower = ero.get(wk).copied().unwrap_or(f64::NEG_INFINITY);
+        let mut best = f64::INFINITY;
+        let mut ok = true;
+        for (k, &(di, dj, _)) in ach_off.iter().enumerate() {
+            let pk = ach_prof.get(k).copied().unwrap_or(0.0);
+            if lower + pk >= best {
+                break;
+            }
+            let (pi, pj) = (ci as i64 + di, cj as i64 + dj);
+            if pi < 0 || pj < 0 || pi >= nx as i64 || pj >= ny as i64 {
+                continue;
+            }
+            let Some(dk) = at(&drop_win, pi, pj) else {
+                continue;
+            };
+            let mut d = drop_memo.get(dk).copied().unwrap_or(f64::NAN);
+            if d.is_nan() {
+                // drop[p], branch and bound over D_{R+h}(p).
+                let upper = dil.get(dk).copied().unwrap_or(f64::INFINITY);
+                let mut m = f64::NEG_INFINITY;
+                for (l, &(qi, qj, _)) in drop_off.iter().enumerate() {
+                    let ql = drop_prof.get(l).copied().unwrap_or(0.0);
+                    if upper - ql <= m {
+                        break;
+                    }
+                    *work = work.saturating_sub(1);
+                    let (qi, qj) = (pi + qi, pj + qj);
+                    if qi < 0 || qj < 0 || qi >= nx as i64 || qj >= ny as i64 {
+                        continue;
+                    }
+                    m = m.max(target(qi as usize, qj as usize) - ql);
+                }
+                if *work == 0 {
+                    ok = false;
+                    break;
+                }
+                d = m;
+                if let Some(slot) = drop_memo.get_mut(dk) {
+                    *slot = d;
+                }
+            }
+            *work = work.saturating_sub(1);
+            best = best.min(d + pk);
+        }
+        out.push(ok.then_some(best));
+    }
+    out
+}
+
+/// The reference for [`closing_profile`]: the same terms by plain loops (tests only; slow).
+pub fn closing_profile_brute(
+    target: &dyn Fn(usize, usize) -> f64,
+    nx: usize,
+    ny: usize,
+    cell: f64,
+    shape: &crate::profile::CutterShape,
+    i: usize,
+    j: usize,
+) -> f64 {
+    let r = shape.radius();
+    let h = half_diagonal(cell);
+    let prof = |rho: f64| crate::profile::height(shape, rho.clamp(0.0, r)).unwrap_or(0.0);
+    let inside = |x: i64, y: i64| x >= 0 && y >= 0 && x < nx as i64 && y < ny as i64;
+    let mut ach = f64::INFINITY;
+    for (di, dj, rho) in offsets_by_distance(r, cell) {
+        let (pi, pj) = (i as i64 + di, j as i64 + dj);
+        if !inside(pi, pj) {
+            continue;
+        }
+        let mut drop = f64::NEG_INFINITY;
+        for (qi, qj, rq) in offsets_by_distance(r + h, cell) {
+            let (qi, qj) = (pi + qi, pj + qj);
+            if inside(qi, qj) {
+                drop = drop.max(target(qi as usize, qj as usize) - prof(rq - h));
+            }
+        }
+        ach = ach.min(drop + prof(rho));
+    }
+    ach
+}

@@ -963,16 +963,17 @@ fn facing_with_a_ball_or_bull_nose_end_mill_is_unsupported() {
     }
 }
 
-/// A hand-written program for a ball end mill: the verifier cannot judge that cutter yet
-/// (until M3.3), so the program does not pass and blocks with `invalid_input`.
+/// The block facing program, posted for a flat end mill, verified as if a ball or bull-nose
+/// cutter ran it (M3.3): the oracle judges the round tip, nothing blocks, and it reports the
+/// material the tip leaves between the passes and along the edges, and the measured scallop.
 #[test]
-fn the_verifier_blocks_a_program_for_a_ball_end_mill() {
+fn the_verifier_judges_a_flat_program_run_with_a_ball_or_bull_nose_end_mill() {
     let program = posted_text();
     for cutter in [
         json!({ "kind": "ball", "d": 6 }),
         json!({ "kind": "bull", "d": 6, "r": 1 }),
     ] {
-        let (mut ctx, _) = block_with_cutter(cutter);
+        let (mut ctx, _) = block_with_cutter(cutter.clone());
         ctx.host.write("in.nc", program.as_bytes()).unwrap();
         let v = Registry::new()
             .invoke(
@@ -981,17 +982,20 @@ fn the_verifier_blocks_a_program_for_a_ball_end_mill() {
                 json!({ "gcode": ["in.nc"], "path": "corpus/block/job.json" }),
             )
             .unwrap();
-        assert_eq!(v["value"]["pass"], json!(false), "{v}");
-        let blocking: Vec<&Value> = v["diagnostics"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|d| d["severity"] == json!("error"))
-            .collect();
+        let diagnostics = v["diagnostics"].as_array().unwrap();
         assert!(
-            blocking.iter().any(|d| d["code"] == json!("invalid_input")),
-            "{blocking:?}"
+            diagnostics.iter().all(|d| d["severity"] != json!("error")),
+            "{cutter}: {v}"
         );
+        assert_eq!(v["value"]["pass"], json!(true), "{cutter}: {v}");
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d["code"] == json!("unexpected_leftover")),
+            "{cutter}: {v}"
+        );
+        let scallop = v["value"]["report"]["metrics"]["scallop_mm"].as_f64();
+        assert!(scallop.is_some_and(|s| s > 0.0), "{cutter}: {v}");
     }
 }
 
