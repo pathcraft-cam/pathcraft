@@ -413,8 +413,11 @@ stock top within the stickout (the holder). Selections other than `all` are `uns
 M3.10, until then the strategy is planned directly, `dropcutter::plan` with the part's mesh in
 the workpiece frame). **Built.** Parallel passes at `angle` (degrees from +X), spread evenly
 across the boundary at most `stepover` mm apart (above 0, at most the diameter), the outermost
-on its extremes. The boundary is where the tool centre may go: the stock's top outline by
-default, or regions in the workpiece XY (their union, each with its holes, clipped by the
+on its extremes. The boundary is where the tool centre may go: by default the stock's top
+outline grown by the cutter's radius (and the radial allowance; rounded corners), so the cutter
+reaches every point of the stock top whatever the slope there (on a slope it touches the part
+uphill of its centre: with the centre held to the outline, a strip along a sloping edge stays
+uncut); or regions in the workpiece XY (their union, each with its holes, clipped by the
 even-odd crossing rule). `zigzag` alternates the passes and joins each to the next along the
 boundary where that straight move stays inside it and on the part; `one_way` cuts every pass in
 the same direction; linking keeps the order (`reorder` off). Along a pass the tip rides on the
@@ -446,11 +449,21 @@ contact (bisection to 0.002 mm) and starts again at the next; those stretches ar
 (default the stock bottom) the tip rides on it (info `held_at_bottom`); `top` and `step_down`
 are errors, selections other than `all` are `unsupported`. Each chain's `material_top` is the
 stock top (a finishing pass cannot know what earlier operations left), so the rapid descent
-stops 1 mm above it and the tool plunges onto the surface; chains have no waste side and no
+stops 1 mm above it and the tool plunges onto the surface; each chain ends with a feed move
+straight up to the stock top, because a rapid retract from the surface would sweep the cutter's
+cylinder (as the oracle judges rapids) through the material its own profile leaves around it
+and through passes not cut yet; chains have no waste side and no
 lead or helix room, so linking refuses leads and helices, and a ramp along a chain that rises
 within the ramp's reach. Caps: 10⁵ passes, 2·10⁷ drop-cutter queries (`too_large`). End to end
-through the oracle (`ball_raster_on_a_hemisphere_passes_the_oracle_with_its_scallop_in_the_band`):
-RESULTS_PLACEHOLDER
+through the oracle (`crates/engine/src/dropcutter_tests.rs`):
+a ball R3 at stepover 1.0 over the top of the hemisphere R25 (stock 9 × 11 mm) passes with 0
+gouges, coverage 100 % within the flat floor's scallop (0.042 mm) + tol, and the measured
+scallop near the top 0.0350 mm in the band [0.0308, 0.0377] of oracle.md §3 (`e` there: the
+moves lie up to 0.0024 mm below the ideal passes, chords and the mesh's 0.5 mm facets). Over the
+whole hemisphere on its 60 × 60 mm block (an ignored test, about 9 minutes): 0 gouges, the
+scallop near the top 0.0349 mm in [0.0307, 0.0376], coverage 81.4 % within that scallop + tol,
+the rest on the flanks that slope across the passes, where the scallop grows with the effective
+stepover s / cos θ (up to 5 mm on the near-vertical flank).
 
 Rules:
 
