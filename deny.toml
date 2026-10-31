@@ -11,9 +11,9 @@ yanked = "deny"
 # architecture §3); they reach only the native-only `step` feature of pathcraft-import. For the
 # owner to confirm with M3.5 (its pull request names them).
 ignore = [
-    # cgmath: truck's vector and matrix types.
+    # cgmath: truck's vector and matrix types. Accepted for v1 by the owner (D51).
     { id = "RUSTSEC-2026-0196", reason = "truck (STEP import) is built on cgmath; native-only step feature" },
-    # proc-macro-error: build time only, in truck's and ruststep's derive macros.
+    # proc-macro-error: build time only, in truck's and ruststep's derive macros (D51).
     { id = "RUSTSEC-2024-0370", reason = "build-time helper of truck's and ruststep's derive macros" },
 ]
 

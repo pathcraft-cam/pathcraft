@@ -15,7 +15,7 @@ native_features = ["step"]
 # STEP import through truck (architecture §3). Native only: a panic inside truck can only be
 # caught where panics unwind, and truck tessellates on rayon threads; the browser build reads STL
 # and 3MF.
-step = ["dep:truck-stepio", "dep:truck-meshalgo"]
+step = ["dep:truck-stepio"]
 
 [dependencies]
 # Deflate for the ZIP container of 3MF; pure Rust, no C (ATTRIBUTION.md).
@@ -26,4 +26,3 @@ pathcraft-mesh = { path = "../mesh" }
 # Pinned to a git revision: truck's last release is from 2024 (architecture §3). Apache-2.0 only
 # (ATTRIBUTION.md).
 truck-stepio = { git = "https://github.com/ricosjp/truck", rev = "88ed005249e5e3a6b07f62425399435905cd3ab6", optional = true }
-truck-meshalgo = { git = "https://github.com/ricosjp/truck", rev = "88ed005249e5e3a6b07f62425399435905cd3ab6", default-features = false, features = ["tessellation"], optional = true }
