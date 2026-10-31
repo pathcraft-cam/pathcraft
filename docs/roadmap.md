@@ -231,7 +231,7 @@ before the finishing strategies.
 
 Exit criteria:
 - [ ] Hemisphere R25, ball R3, stepover 1.0 mm: measured scallop within the [oracle.md](oracle.md) §3 analytic band; coverage ≥ 99 % within scallop_max + tol.
-- [ ] Drop-cutter vs oracle opening: max |CL-z − opening-z| ≤ 0.005 mm over 10⁴ random points on 5 meshes (flat, ball, bull).
+- [ ] Drop-cutter vs oracle opening: max |CL-z − opening-z| ≤ 0.005 mm over 10⁴ random points on 5 meshes (flat, ball, bull). Test: `the_drop_cutter_matches_the_oracle_opening_on_ten_thousand_points` (`crates/engine`), against the oracle's `ExactPart::opening`.
 - [ ] Z-level roughing leaves allowance 0.3 ± 0.05 mm on all corpus 3D parts; 0 gouges.
 - [ ] Waterline on hemisphere: loop radii match analytic values ±0.005 mm at 10 Z levels.
 - [ ] STEP import succeeds on ≥ 90 % (30 of 33) of the corpus STEP files: the NIST CTC, FTC and STC files, AP203 and AP242, exported by several CAD programs (D50); every failure is an error, never a wrong part.
@@ -415,17 +415,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Oracle run time for rounded cutters (oracle path): verifying one waterline loop of about 200
   short moves with a bull-nose takes about 90 s in the test build, a ball about a third of that
   per loop; the engine's waterline tests are the slowest of the suite.
-- M3 exit criterion "drop-cutter vs oracle opening" (oracle path, for the oracle-only session):
-  the oracle has no entry point for the opening at one XY, that is, the lowest tip height of a
-  cutter over a mesh that stays out of the part. Its achievable surface is the closing of a grid
-  height field, sampled at cell centres and widened by half a cell diagonal (oracle.md §2,
-  step 4), so it cannot be compared to 0.005 mm. Until the oracle has one, the
-  `random_points_*` tests in `crates/mesh` compare the drop-cutter (M3.6) with an independent
-  dense-sampling reference on the same 10⁴ points over five meshes. The largest difference
-  they measure is 10⁻⁷ mm.
-- The oracle's `deny_calls` (oracle path) do not name the drop-cutter's and the BVH's methods
-  (`drop_at`, `drop_many`, `for_each_in_xy`, `triangles_in_xy`). The oracle depends on
-  `pathcraft-mesh`, so it could call this generator code (architecture §2).
 - `cargo fuzz` targets for the gcode parser and the importers in M1, ahead of the 24 h run in
   M5. M0 has seeded random-input tests (every command, STL, the parser).
 - The simple corpus parts are generated in code (`crates/engine/src/corpus_tests.rs`, rewritten
