@@ -1,0 +1,647 @@
+//! Waterline finishing: at each level, closed loops of the cutter-location surface at that
+//! height, the places where the cutter with its tip at the level touches the part without
+//! entering it.
+//!
+//! Source: the cutter-location surface is the drop-cutter's (inverse tool offset, B. K. Choi,
+//! R. B. Jerard, "Sculptured Surface Machining: Theory and Applications", Kluwer 1998, as in
+//! `pathcraft_mesh::dropcutter`), and a waterline is its contour at the level, traced through a
+//! CL-net (S. C. Park, "Tool-path generation for Z-constant contour machining", Computer-Aided
+//! Design 35(1), 2003; `net`). The loops are made exact and safe by subdivision against an
+//! interference test of every straight move (`refine`): the cutter location along a segment is
+//! the maximum of functions that are concave per triangle, so a segment is certified clear
+//! without sampling (`DropCutter::above_along`). Allowance: the cutter grown by a ball of the
+//! smaller allowance and by a cylinder of the rest (the Minkowski sum keeps every supported
+//! shape a flat, ball or bull-nose end mill; Choi and Jerard's offset-cutter view of an offset
+//! surface).
+//!
+//! Three cutters of one shape, each the one before grown in the plane, fix the margins:
+//!
+//! * the *base* cutter: the tool grown by the allowance, its tip `allowance_z` below the tool's;
+//! * the *check* cutter: the base grown by `WALL_MARGIN` in the plane, its tip a further
+//!   `Z_MARGIN` lower. Every move must keep it out of the part. The posts round coordinates to
+//!   0.001 mm, moving a point by up to 0.0007 mm in the plane and 0.0005 mm in height; the
+//!   check cutter covers the tool at every such position, so no posted move takes the tool
+//!   closer to the part than the allowance;
+//! * the *vertex* cutter: the check cutter grown by another `WALL_MARGIN`. The loop vertices
+//!   lie on its boundary, `WALL_MARGIN` clear of the check cutter's, which leaves each move
+//!   room to sag inside the vertex cutter's boundary before it reaches the check cutter's.
+//!
+//! A loop therefore lies between 0.001 and 0.002 mm (in the plane) outside the base cutter's
+//! exact contour, plus what lowering the tip by 0.0005 mm moves it on a slope.
+
+mod net;
+mod refine;
+#[cfg(test)]
+mod tests;
+
+use crate::Chain;
+use crate::Context;
+use crate::Diagnostic;
+use crate::Plan;
+use crate::Severity;
+use crate::StrategyError;
+use crate::Toolpath;
+use crate::WALL_MARGIN;
+use crate::code;
+use crate::facing::DEFAULT_STEP_DOWN;
+use crate::fixed_axis;
+use crate::zlevel::slice;
+use net::Cutters;
+use net::Net;
+use net::PlaceError;
+use pathcraft_geom::Side;
+use pathcraft_geom::Vec2;
+use pathcraft_geom::Vec3;
+use pathcraft_job::CutDirection;
+use pathcraft_job::Selection;
+use pathcraft_mesh::Bvh;
+use pathcraft_mesh::DropCutter;
+use pathcraft_mesh::DropError;
+use pathcraft_mesh::Mesh;
+use pathcraft_tool::Cutter;
+use refine::Probe;
+
+/// How far (mm) the check cutter's tip lies below the base cutter's: the posts' rounding of a
+/// height to 0.001 mm.
+pub const Z_MARGIN: f64 = 0.0005;
+/// The net's spacing as a fraction of the tool radius (before the limits below).
+pub const NET_FRACTION: f64 = 1.0 / 4.0;
+/// The net's spacing (mm) at least and at most.
+pub const NET_MIN: f64 = 0.01;
+pub const NET_MAX: f64 = 2.0;
+/// The most nodes a net may have; a larger stock gets a coarser net (an info says so).
+pub const MAX_NET_NODES: usize = 4_000_000;
+/// Caps on input-sized work (AGENTS.md rule 3).
+pub const MAX_LEVELS: usize = crate::pocket::MAX_LEVELS;
+/// Points of all loops together at most.
+pub const MAX_POINTS: usize = 20_000_000;
+/// Two levels closer than this (mm) are one.
+const SAME_LEVEL: f64 = 1e-6;
+/// Unresolved features closer than this many tool radii are one place.
+const SAME_PLACE: f64 = 1.0;
+/// At most this many places are reported one by one; the rest are counted.
+const MAX_REPORTED: usize = 20;
+
+/// The parameters of a waterline operation. Heights (`top`, `bottom`, `step_down`,
+/// `allowance_xy`, `allowance_z`) come from the operation's `heights`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Waterline {
+    /// `climb`: the part on the right of the travel; `conventional`: on the left.
+    pub direction: CutDirection,
+    /// A level at every horizontal upward face of the part (plus `allowance_z`), besides the
+    /// evenly spaced ones.
+    pub flat_levels: bool,
+}
+
+impl Default for Waterline {
+    fn default() -> Self {
+        Waterline {
+            direction: CutDirection::default(),
+            flat_levels: true,
+        }
+    }
+}
+
+/// The supported shape with radius `radius` and corner radius `corner` (0 flat, `radius` ball).
+fn shape(radius: f64, corner: f64) -> Cutter {
+    if corner <= 0.0 {
+        Cutter::Flat { d: 2.0 * radius }
+    } else if corner >= radius {
+        Cutter::Ball { d: 2.0 * radius }
+    } else {
+        Cutter::Bull {
+            d: 2.0 * radius,
+            r: corner,
+        }
+    }
+}
+
+fn num(x: f64) -> String {
+    format!("{}", (x * 1000.0).round() / 1000.0)
+}
+
+/// The distance in the plane from `p` to the rectangle `min..max` (0 inside).
+fn rect_dist(p: Vec2, min: Vec2, max: Vec2) -> f64 {
+    let dx = (min.x - p.x).max(p.x - max.x).max(0.0);
+    let dy = (min.y - p.y).max(p.y - max.y).max(0.0);
+    Vec2::new(dx, dy).length()
+}
+
+/// A feature the net is too coarse to see: where, at which level, how high above it.
+#[derive(Debug, Clone, Copy)]
+struct Missed {
+    at: Vec2,
+    z: f64,
+    rise: f64,
+}
+
+/// Plans waterline finishing of `part` (a closed mesh in the workpiece frame, like
+/// `Context::planar`) inside the stock of `ctx`.
+///
+/// Heights: `top` (default: the part's top, at most the stock top; the first level lies one
+/// step below it), `bottom` (default: the part's lowest point, at least the stock bottom;
+/// below the stock bottom is an error), `step_down` (default a quarter of the effective
+/// diameter), `allowance_xy` and `allowance_z` (default 0). Levels are spread evenly from `top`
+/// to `bottom`, the last on `bottom`; with `flat_levels` every horizontal upward face between
+/// them adds a level at its height plus `allowance_z` (and `Z_MARGIN`), so its floor keeps
+/// exactly the allowance. Levels at or above the stock top cut nothing and are left out. Every
+/// level's loops run nearest first, top level first.
+pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyError> {
+    let op = ctx.op_pointer.as_str();
+    let axis = fixed_axis(&ctx.tool_axis, op)?;
+    let err =
+        |code, field: &str, msg: String| Err(StrategyError::new(code, format!("{op}{field}"), msg));
+    let geo_at = format!("{op}/geometry/part");
+    let drop_err = |e: DropError| StrategyError::new(e.code(), geo_at.clone(), e.to_string());
+    let tool = &ctx.tool;
+    let real = tool.effective_cutter();
+    let d = tool.effective_diameter();
+    let radius = d / 2.0;
+    let mut diagnostics = Vec::new();
+
+    let h = ctx.heights;
+    let allowance = |v: Option<f64>, field: &str| -> Result<f64, StrategyError> {
+        let a = v.unwrap_or(0.0);
+        if a.is_finite() && a >= 0.0 {
+            Ok(a)
+        } else {
+            Err(StrategyError::new(
+                code::INVALID_VALUE,
+                format!("{op}/heights/{field}"),
+                format!("{a} is not a finite allowance of at least 0"),
+            ))
+        }
+    };
+    let a_xy = allowance(h.allowance_xy, "allowance_xy")?;
+    let a_z = allowance(h.allowance_z, "allowance_z")?;
+
+    let select = match &ctx.select {
+        Selection::All => None,
+        Selection::Faces(_) => Some("faces"),
+        Selection::Edges(_) => Some("edges"),
+        Selection::Curves(_) => Some("curves"),
+        Selection::Regions(_) => Some("regions"),
+    };
+    if let Some(kind) = select {
+        return Err(StrategyError::new(
+            code::UNSUPPORTED,
+            format!("{op}/geometry/select/{kind}"),
+            "waterline finishes the whole part (`all`); selecting parts of it is not \
+             implemented yet",
+        ));
+    }
+    if part.triangle_count() == part.degenerate_count() {
+        return err(
+            code::INVALID_VALUE,
+            "/geometry/part",
+            "the part's mesh has no triangle with area".to_owned(),
+        );
+    }
+    slice::check_closed(part)
+        .map_err(|e| StrategyError::new(code::INVALID_VALUE, geo_at.clone(), e.to_string()))?;
+
+    let stock = ctx.stock;
+    let stock_top = stock.max.z;
+    let bbox = part.bbox();
+    let top = h.top.unwrap_or(bbox.max.z.min(stock_top));
+    if !top.is_finite() {
+        return err(
+            code::INVALID_VALUE,
+            "/heights/top",
+            format!("{top} is not a finite height"),
+        );
+    }
+    let bottom = h.bottom.unwrap_or(bbox.min.z.max(stock.min.z));
+    if !bottom.is_finite() || bottom < stock.min.z {
+        return err(
+            code::INVALID_VALUE,
+            "/heights/bottom",
+            format!("{bottom} is below the stock bottom {}", stock.min.z),
+        );
+    }
+    if bottom >= top {
+        return err(
+            code::INVALID_VALUE,
+            "/heights/bottom",
+            format!("{bottom} is not below the top {top}"),
+        );
+    }
+    let step = h.step_down.unwrap_or(DEFAULT_STEP_DOWN * d);
+    if !(step.is_finite() && step > 0.0) {
+        return err(
+            code::INVALID_VALUE,
+            "/heights/step_down",
+            format!("{step} is not a positive step"),
+        );
+    }
+    if step > tool.flute_length {
+        return err(
+            code::INVALID_VALUE,
+            "/heights/step_down",
+            format!(
+                "{step} mm is more than the flute length {} mm",
+                tool.flute_length
+            ),
+        );
+    }
+    let depth = stock_top - bottom;
+    if depth > tool.stickout {
+        return err(
+            code::INVALID_VALUE,
+            "/heights/bottom",
+            format!(
+                "the waterline reaches {} mm into the stock, more than the tool's stickout {} \
+                 mm: the holder would reach the stock",
+                num(depth),
+                tool.stickout
+            ),
+        );
+    }
+    if depth > tool.flute_length && tool.shank_d > d {
+        return Err(StrategyError::new(
+            code::UNSUPPORTED,
+            format!("{op}/tool"),
+            format!(
+                "the waterline reaches {} mm into the stock, more than the flute length {} mm, \
+                 and the shank ({} mm) is wider than the cut ({d} mm): the shank would rub the \
+                 material above",
+                num(depth),
+                tool.flute_length,
+                tool.shank_d
+            ),
+        ));
+    }
+    let levels = levels(part, top, bottom, step, a_z, w.flat_levels)?;
+
+    // The cutters (module note): base, check, vertex, and the check cutter for arcs.
+    let m_ball = a_xy.min(a_z);
+    let base_r = radius + a_xy;
+    let corner = real.corner_radius() + m_ball;
+    let margin = WALL_MARGIN;
+    let base_c = shape(base_r, corner);
+    let check_c = shape(base_r + margin, corner);
+    let vertex_c = shape(base_r + 2.0 * margin, corner);
+    let arc_c = shape(base_r + margin + refine::ARC_SAG, corner);
+    let drop_by = a_z + Z_MARGIN;
+
+    let bvh =
+        Bvh::new(part).map_err(|e| StrategyError::new(e.code(), geo_at.clone(), e.to_string()))?;
+    let new = |c: &Cutter| {
+        DropCutter::new(&bvh, c, axis)
+            .map_err(|e| StrategyError::new(e.code(), format!("{op}/tool"), e.to_string()))
+    };
+    let (base, vertex, check, arc) = (new(&base_c)?, new(&vertex_c)?, new(&check_c)?, new(&arc_c)?);
+
+    // The net over the stock, wide enough that every loop around material the tool can reach
+    // lies inside it.
+    let (smin, smax) = (stock.min.xy(), stock.max.xy());
+    let mut spacing = (radius * NET_FRACTION).clamp(NET_MIN, NET_MAX);
+    let wanted = spacing;
+    let (nx, ny, origin) = loop {
+        let pad = base_r + 2.0 * margin + 2.0 * spacing;
+        let size = smax - smin + Vec2::new(2.0 * pad, 2.0 * pad);
+        let nx = (size.x / spacing).ceil();
+        let ny = (size.y / spacing).ceil();
+        let nodes = (nx + 1.0) * (ny + 1.0);
+        if !nodes.is_finite() {
+            return err(
+                code::TOO_LARGE,
+                "/geometry/part",
+                "the stock is too large for a net".to_owned(),
+            );
+        }
+        if nodes <= MAX_NET_NODES as f64 {
+            break (nx as usize, ny as usize, smin - Vec2::new(pad, pad));
+        }
+        spacing *= (nodes / MAX_NET_NODES as f64).sqrt() * 1.01;
+    };
+    if spacing > wanted {
+        diagnostics.push(Diagnostic {
+            severity: Severity::Info,
+            code: code::SMALL_FEATURE,
+            pointer: format!("{op}/geometry"),
+            message: format!(
+                "the stock is large for the tool: the waterline's net has a spacing of {} mm \
+                 instead of {} mm, so features of the part that rise less above a level than \
+                 the cutter's profile at that distance may get no loop there",
+                num(spacing),
+                num(wanted)
+            ),
+        });
+    }
+    let mut net = Net::new(&base, origin, spacing, nx, ny).map_err(drop_err)?;
+    let probe = Probe {
+        cut: Cutters {
+            base,
+            vertex,
+            gap: 2.0 * margin,
+            reach: 4.0 * spacing,
+        },
+        check,
+        arc,
+        bvh: &bvh,
+        w: margin,
+    };
+    let unresolved = |z: f64, at: Vec2| {
+        StrategyError::new(
+            code::UNSUPPORTED,
+            geo_at.clone(),
+            format!(
+                "the waterline at z = {} cannot be kept off the part near ({}, {}): a feature \
+                 there is finer than the margin of {margin} mm",
+                num(z),
+                num(at.x),
+                num(at.y)
+            ),
+        )
+    };
+    let place_err = |z: f64| {
+        move |e: PlaceError| match e {
+            PlaceError::Drop(e) => drop_err(e),
+            PlaceError::Unresolved { at } => unresolved(z, at),
+        }
+    };
+
+    let (side, reverse) = match w.direction {
+        CutDirection::Climb => (Side::Left, true),
+        CutDirection::Conventional => (Side::Right, false),
+    };
+    let mut chains: Vec<Chain> = Vec::new();
+    let mut missed: Vec<Missed> = Vec::new();
+    let mut at: Option<Vec2> = None;
+    let mut budget = MAX_POINTS;
+    for (li, &z) in levels.iter().enumerate() {
+        if z >= stock_top {
+            continue;
+        }
+        let limit = z - drop_by;
+        let found = net.contours(&probe.cut, limit).map_err(place_err(z))?;
+        let mut loops: Vec<Vec<Vec2>> = Vec::with_capacity(found.len());
+        for ring in found {
+            let mut ring = probe.refine(&ring, limit).map_err(place_err(z))?;
+            // Loops whose tool never overlaps the stock cut air.
+            if !ring.iter().any(|&p| rect_dist(p, smin, smax) < radius) {
+                continue;
+            }
+            budget = budget.checked_sub(ring.len() + 1).ok_or_else(|| {
+                StrategyError::new(
+                    code::TOO_LARGE,
+                    geo_at.clone(),
+                    format!("the loops have more than {MAX_POINTS} points"),
+                )
+            })?;
+            if reverse {
+                ring.reverse();
+            }
+            loops.push(ring);
+        }
+        // Material the net is too coarse to see: a part corner above the limit (its own cutter
+        // location is above it) in a cell whose corners are all free.
+        let mut worst: Option<Missed> = None;
+        for v in part.vertices() {
+            if v.z <= limit {
+                continue;
+            }
+            let Some((i, j)) = net.cell_of(v.xy()) else {
+                continue;
+            };
+            if !net.cell_free(i, j, limit) || rect_dist(v.xy(), smin, smax) >= radius {
+                continue;
+            }
+            let rise = v.z - limit;
+            if worst.is_none_or(|m| rise > m.rise) {
+                worst = Some(Missed {
+                    at: v.xy(),
+                    z,
+                    rise,
+                });
+            }
+        }
+        missed.extend(worst);
+
+        // Nearest first from where the previous loop ended, each entered at its vertex nearest
+        // to there.
+        let mut left = loops;
+        while !left.is_empty() {
+            let dist = |ring: &Vec<Vec2>| {
+                at.map_or(0.0, |p| {
+                    ring.iter()
+                        .map(|&q| (q - p).length())
+                        .fold(f64::INFINITY, f64::min)
+                })
+            };
+            let pick = left
+                .iter()
+                .enumerate()
+                .map(|(i, r)| (i, dist(r)))
+                .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
+                .map_or(0, |(i, _)| i);
+            let mut ring = left.remove(pick.min(left.len() - 1));
+            if let Some(p) = at {
+                let k = ring
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &q)| (i, (q - p).length()))
+                    .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
+                    .map_or(0, |(i, _)| i);
+                ring.rotate_left(k);
+            }
+            let Some(&start) = ring.first() else { continue };
+            at = Some(start);
+            chains.push(
+                chain(&probe, &ring, z, limit, li, side, ctx, smin, smax, radius)
+                    .map_err(drop_err)?,
+            );
+        }
+    }
+
+    diagnostics.extend(report(&missed, radius, spacing, &format!("{op}/geometry")));
+    if chains.is_empty() {
+        return err(
+            code::NOTHING_TO_CUT,
+            "/geometry",
+            "no level has a loop where the tool meets the stock".to_owned(),
+        );
+    }
+    Ok(Plan {
+        toolpath: Toolpath {
+            axis,
+            chains,
+            reorder: false,
+        },
+        diagnostics,
+    })
+}
+
+/// The chain of one closed loop at height `z`, with the room for leads when the operation asks
+/// for them.
+#[allow(clippy::too_many_arguments)]
+fn chain(
+    probe: &Probe,
+    ring: &[Vec2],
+    z: f64,
+    limit: f64,
+    group: usize,
+    side: Side,
+    ctx: &Context,
+    smin: Vec2,
+    smax: Vec2,
+    radius: f64,
+) -> Result<Chain, DropError> {
+    let mut points: Vec<Vec3> = ring.iter().map(|p| Vec3::new(p.x, p.y, z)).collect();
+    if let Some(&first) = points.first() {
+        points.push(first);
+    }
+    let start = ring.first().copied().unwrap_or(Vec2::ZERO);
+    let (mut lead_room, mut line_room) = ([0.0, 0.0], [0.0, 0.0]);
+    if ctx.wants_leads {
+        let n = ring.len();
+        let unit = |v: Vec2| {
+            let l = v.length();
+            (l > 0.0).then(|| v * (1.0 / l))
+        };
+        let first = ring.get(1).and_then(|&b| unit(b - start));
+        let last = n
+            .checked_sub(1)
+            .and_then(|k| ring.get(k))
+            .and_then(|&a| unit(start - a));
+        for (k, dir) in [(0usize, first), (1, last)] {
+            let Some(u) = dir else { continue };
+            let left = u.perp();
+            let nrm = if side == Side::Left { left } else { -left };
+            let away = if k == 0 { -u } else { u };
+            if let (Some(lead), Some(line)) = (lead_room.get_mut(k), line_room.get_mut(k)) {
+                *lead = probe.arc_room(start, u, nrm, k == 1, limit)?;
+                *line = probe.line_room(start, away, limit)?;
+            }
+        }
+    }
+    Ok(Chain {
+        points,
+        bends: vec![],
+        material_top: ctx.stock.max.z.max(z),
+        enters_material: rect_dist(start, smin, smax) < radius,
+        dwell: None,
+        group,
+        entry_room: 0.0,
+        waste: Some(side),
+        lead_room,
+        line_room,
+    })
+}
+
+/// The levels from just below `top` down to `bottom`: evenly spread, `step` apart at most, and
+/// with `flat` one at every upward horizontal face's height plus `a_z` (and `Z_MARGIN`) in
+/// between; top-down.
+fn levels(
+    part: &Mesh,
+    top: f64,
+    bottom: f64,
+    step: f64,
+    a_z: f64,
+    flat: bool,
+) -> Result<Vec<f64>, StrategyError> {
+    let too_many = || {
+        StrategyError::new(
+            code::TOO_LARGE,
+            "/heights/step_down",
+            format!("more than {MAX_LEVELS} levels"),
+        )
+    };
+    let n = ((top - bottom) / step - 1e-9).ceil().max(1.0);
+    if !(n.is_finite() && n <= MAX_LEVELS as f64) {
+        return Err(too_many());
+    }
+    let n = n as usize;
+    let mut out: Vec<f64> = (1..=n)
+        .map(|k| {
+            if k == n {
+                bottom
+            } else {
+                top - (top - bottom) * (k as f64 / n as f64)
+            }
+        })
+        .collect();
+    if flat {
+        let mut floors: Vec<f64> = part
+            .iter_triangles()
+            .filter_map(|c| {
+                let hi = c.iter().map(|p| p.z).fold(f64::NEG_INFINITY, f64::max);
+                let lo = c.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
+                let nz = (c[1] - c[0]).cross(c[2] - c[0]).z;
+                (hi - lo <= 1e-9 && nz > 0.0).then_some(hi)
+            })
+            .collect();
+        floors.sort_by(f64::total_cmp);
+        floors.dedup();
+        for f in floors {
+            let z = f + a_z + Z_MARGIN;
+            if z < bottom || z >= top || out.iter().any(|l| (l - z).abs() <= SAME_LEVEL) {
+                continue;
+            }
+            if out.len() >= MAX_LEVELS {
+                return Err(too_many());
+            }
+            out.push(z);
+        }
+    }
+    out.sort_by(|a, b| b.total_cmp(a));
+    Ok(out)
+}
+
+/// The features the net was too coarse to see, as infos, those near each other on any level
+/// as one place.
+fn report(missed: &[Missed], radius: f64, spacing: f64, pointer: &str) -> Vec<Diagnostic> {
+    // Places: (point, highest level, lowest level, largest rise).
+    let mut places: Vec<(Vec2, f64, f64, f64)> = Vec::new();
+    for m in missed {
+        match places
+            .iter_mut()
+            .find(|q| (q.0 - m.at).length() <= SAME_PLACE * radius)
+        {
+            Some(q) => {
+                q.1 = q.1.max(m.z);
+                q.2 = q.2.min(m.z);
+                q.3 = q.3.max(m.rise);
+            }
+            None => places.push((m.at, m.z, m.z, m.rise)),
+        }
+    }
+    let mut out: Vec<Diagnostic> = places
+        .iter()
+        .take(MAX_REPORTED)
+        .map(|&(at, hi, lo, rise)| {
+            let levels = if hi - lo > SAME_LEVEL {
+                format!("the levels from z = {} to {}", num(hi), num(lo))
+            } else {
+                format!("the level z = {}", num(lo))
+            };
+            Diagnostic {
+                severity: Severity::Info,
+                code: code::SMALL_FEATURE,
+                pointer: pointer.to_owned(),
+                message: format!(
+                    "the part near ({}, {}) rises up to {} mm above {levels} over less than the \
+                     waterline's net spacing ({} mm): no loop goes around it there; the levels \
+                     below cut it",
+                    num(at.x),
+                    num(at.y),
+                    num(rise),
+                    num(spacing)
+                ),
+            }
+        })
+        .collect();
+    if places.len() > MAX_REPORTED {
+        out.push(Diagnostic {
+            severity: Severity::Info,
+            code: code::SMALL_FEATURE,
+            pointer: pointer.to_owned(),
+            message: format!(
+                "{} more places rise above a level over less than the net spacing",
+                places.len() - MAX_REPORTED
+            ),
+        });
+    }
+    out
+}
