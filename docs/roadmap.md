@@ -242,7 +242,7 @@ Exit criteria:
 
 ## M3 — 3D finishing and roughing (≈ 176 h)
 
-Blocked by: —
+Blocked by: D54 (the hemisphere criterion only)
 
 Scope: STEP import (pinned `truck-stepio` with the validation wrapper, architecture §3) and 3MF import, ball and bull-nose cutters, drop-cutter
 raster/parallel finishing, waterline, Z-level roughing with allowance, hemisphere and freeform corpus
@@ -271,7 +271,7 @@ before the finishing strategies.
 | M3.13 | import: PathCraft's own face tessellation on truck's B-rep (D52): truck reads the file and builds the solid; PathCraft samples each face's surface within 0.01 mm, meshes the trimmed face with the vertices of its edges shared with the neighbouring faces so every shell closes, in `geom::m` arithmetic; the validation wrapper unchanged; a limit on the import's work (truck works on `nist_ftc_08_asme1_rc.stp` for more than five minutes: a step budget, or a cancellation flag from the `Host`, since §11 forbids wall-clock time below L6); the corpus results before and after (after M3.5) | 24 | ✓ #74 (2 h) |
 
 Exit criteria:
-- [ ] Hemisphere R25, ball R3, stepover 1.0 mm: measured scallop within the [oracle.md](oracle.md) §3 analytic band; coverage ≥ 99 % within scallop_max + tol. It is measured on a steep-and-shallow job (D53): raster finishing (M3.7) where the surface is shallower than 45° and waterline (M3.8) where it is steeper, each bounded by the slope region from the part's normals (M3.10); a raster alone covers 81.4 % of the whole hemisphere, its passes too far apart on the steep flanks.
+- [ ] Hemisphere R25, ball R3, stepover 1.0 mm: measured scallop within the [oracle.md](oracle.md) §3 analytic band; coverage ≥ 99 % within scallop_max + tol. It is measured on a steep-and-shallow job (D53): raster finishing (M3.7) where the surface is shallower than 45° and waterline (M3.8) where it is steeper, each bounded by the slope region from the part's normals (M3.10); a raster alone covers 81.4 % of the whole hemisphere, its passes too far apart on the steep flanks. Whether the coverage and scallop are measured along the tool axis or normal to the surface (on the D53 job the axial measure gives 89.7 %, a cusp on a slope θ counting h / cos θ) is **(proposed, open: D54)**.
 - [ ] Drop-cutter vs oracle opening: max |CL-z − opening-z| ≤ 0.005 mm over 10⁴ random points on 5 meshes (flat, ball, bull). Test: `the_drop_cutter_matches_the_oracle_opening_on_ten_thousand_points` (`crates/engine`), against the oracle's `ExactPart::opening`.
 - [ ] Z-level roughing leaves allowance 0.3 ± 0.05 mm on all corpus 3D parts; 0 gouges.
 - [ ] Waterline on hemisphere: loop radii match analytic values ±0.005 mm at 10 Z levels.
