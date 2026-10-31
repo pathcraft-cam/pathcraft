@@ -254,9 +254,11 @@ impl Shell {
             let last = items.len().saturating_sub(1);
             for (i, item) in items.iter().enumerate() {
                 if i == last && item.starts_with("Export locked") {
-                    ui.colored_label(ui.visuals().warn_fg_color, item);
+                    crate::theme::status(ui, crate::theme::Severity::Warning, item);
+                } else if i == last {
+                    crate::theme::status(ui, crate::theme::Severity::Ok, item);
                 } else {
-                    ui.label(item);
+                    ui.label(egui::RichText::new(item).color(crate::theme::color::LABEL));
                 }
                 if i < last {
                     ui.separator();
@@ -275,7 +277,10 @@ impl Shell {
             (None, true) => Err("Type the output file's path first".to_owned()),
             (None, false) => Ok(()),
         };
-        let r = ui.add_enabled(enabled.is_ok(), egui::Button::new("Export G-code"));
+        let r = ui.add_enabled(
+            enabled.is_ok(),
+            crate::ribbon::action_button("Export G-code"),
+        );
         let r = match &enabled {
             Ok(()) => r.on_hover_text(
                 "Runs job.run with output: generates, posts and verifies again, and writes \
@@ -286,28 +291,30 @@ impl Shell {
         if r.clicked() {
             self.export();
         }
+        use crate::theme::Severity;
         match lock {
             Some(why) => {
-                ui.colored_label(ui.visuals().warn_fg_color, format!("Export locked: {why}"));
+                crate::theme::status(ui, Severity::Warning, format!("Export locked: {why}"));
             }
             None => {
-                ui.label(format!(
-                    "Ready: setup {} verified",
-                    self.setup.as_deref().unwrap_or_default()
-                ));
+                let setup = self.setup.as_deref().unwrap_or_default();
+                crate::theme::status(ui, Severity::Ok, format!("Ready: setup {setup} verified"));
             }
         }
         match &self.panel.last_export {
             Some(Ok(s)) => {
-                ui.label(s);
+                crate::theme::status(ui, Severity::Ok, s);
             }
             Some(Err(e)) => {
-                ui.colored_label(ui.visuals().error_fg_color, e);
+                crate::theme::status(ui, Severity::Error, e);
             }
             None => {}
         }
-        ui.separator();
-        ui.weak("Verifying a foreign file: pathcraft-cli verify (gcode.verify)");
+        crate::theme::divider(ui);
+        crate::theme::hint(
+            ui,
+            "Verifying a foreign file: pathcraft-cli verify (gcode.verify)",
+        );
     }
 
     /// Writes the selected setup's verified program to the Export tab's path through

@@ -294,39 +294,48 @@ impl View3d {
     /// Draws the view into `ui`; returns what needs a command.
     pub fn ui(&mut self, ui: &mut Ui) -> Option<ViewAction> {
         let mut action = None;
+        use crate::icons::Icon;
+        use crate::theme::ActionButton;
         ui.horizontal_wrapped(|ui| {
-            ui.heading("3D view");
-            ui.separator();
+            crate::theme::heading(ui, "3D view");
+            crate::theme::divider(ui);
             let ready = matches!(self.state, ViewState::Ready(_));
             if ui
-                .add_enabled(ready, egui::Button::new("Fit"))
+                .add_enabled(ready, ActionButton::icon_only(Icon::Fit, "Fit"))
                 .on_hover_text("Fit the part, stock and toolpath into the view (double-click)")
                 .clicked()
             {
                 self.fit();
             }
             for v in StandardView::ALL {
+                let icon = match v {
+                    StandardView::Top => Icon::ViewTop,
+                    StandardView::Front => Icon::ViewFront,
+                    StandardView::Right => Icon::ViewRight,
+                    StandardView::Iso => Icon::ViewIso,
+                };
                 if ui
-                    .add_enabled(ready, egui::Button::new(v.label()))
+                    .add_enabled(ready, ActionButton::icon_only(icon, v.label()))
+                    .on_hover_text(format!("{} view", v.label()))
                     .clicked()
                 {
                     self.camera.set_view(v);
                     self.fit();
                 }
             }
-            ui.separator();
+            crate::theme::divider(ui);
             ui.add_enabled(ready, egui::Checkbox::new(&mut self.show_part, "Part"));
             ui.add_enabled(ready, egui::Checkbox::new(&mut self.show_stock, "Stock"));
-            ui.separator();
+            crate::theme::divider(ui);
             if ui
-                .button("Reload view")
+                .add(ActionButton::new("Reload view").icon(Icon::Reload))
                 .on_hover_text("Run view.scene for the open job")
                 .clicked()
             {
                 action = Some(ViewAction::Reload);
             }
             let has_path = matches!(&self.state, ViewState::Ready(l) if l.segments > 0);
-            let r = ui.add_enabled(has_path, egui::Button::new("Simulate"));
+            let r = ui.add_enabled(has_path, ActionButton::new("Simulate").icon(Icon::Simulate));
             let r = if has_path {
                 r.on_hover_text("Runs sim.stock: play the program back on the oracle's stock model")
             } else {

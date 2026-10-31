@@ -1,15 +1,23 @@
-//! Renders the PathCraft shell offscreen to a PNG, without a window or a display:
+//! Renders the PathCraft shell offscreen to PNGs, without a window or a display:
 //!
 //! ```sh
 //! cargo run -p pathcraft --example snapshot --features snapshot -- shell.png
+//! cargo run -p pathcraft --example snapshot --features snapshot -- shell.png calculated
+//! cargo run -p pathcraft --example snapshot --features snapshot -- --all out/
 //! ```
 //!
-//! The shell runs in the headless harness (`pathcraft_ui_egui::harness`) and is drawn by
-//! egui's wgpu renderer into a texture. It needs a wgpu adapter: a GPU, or a software one
-//! such as Mesa's lavapipe (Vulkan) or llvmpipe (OpenGL); egui_kittest prefers a CPU adapter
-//! when there is one. Without an adapter the example ends with an error naming the problem.
-//! The running app's own frames are captured by the control channel's `ui.screenshot`
-//! (docs/control-protocol.md).
+//! The first form draws the start screen, the second one named screen; `--all` writes every
+//! screen into a directory as `<screen>.png`. The screens ([`SCREENS`]) are the empty start,
+//! the M1 pocket job (corpus 07) built through the UI with its operation editor, the Setup
+//! tab, the tool library, the job calculated, a calculation that fails verification, and a
+//! form with values that cannot be read. They are scripted through the headless harness
+//! (`pathcraft_ui_egui::harness`), the way the UI tests drive the shell.
+//!
+//! The shell is drawn by egui's wgpu renderer into a texture, the 3D view by its own renderer.
+//! It needs a wgpu adapter: a GPU, or a software one such as Mesa's lavapipe (Vulkan) or
+//! llvmpipe (OpenGL); egui_kittest prefers a CPU adapter when there is one. Without an
+//! adapter the example ends with an error naming the problem. The running app's own frames
+//! are captured by the control channel's `ui.screenshot` (docs/control-protocol.md).
 #![forbid(unsafe_code)]
 #![deny(
     clippy::unwrap_used,
@@ -25,10 +33,73 @@ use egui_kittest::Harness;
 use pathcraft_engine::commands::render::Image;
 use pathcraft_engine::commands::render::encode_png;
 use pathcraft_ui_egui::Shell;
+use pathcraft_ui_egui::harness::MemHost;
 use pathcraft_ui_egui::harness::SIZE;
+use pathcraft_ui_egui::harness::Script;
+use pathcraft_ui_egui::harness::TALL;
 use std::process::ExitCode;
 
-fn render(out: &str) -> Result<(), String> {
+const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
+const BLOCK_STL: &[u8] = include_bytes!("../../../corpus/01-block/part.stl");
+const PART_PATH: &str = "/w/plate.dxf";
+const BLOCK_PATH: &str = "/w/block.stl";
+
+/// The screens, by name.
+const SCREENS: [&str; 7] = [
+    "start",
+    "pocket-editor",
+    "setup",
+    "tool-library",
+    "calculated",
+    "verification-failed",
+    "invalid-input",
+];
+
+/// Works the shell to screen `name`; an error names the step that went wrong.
+fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
+    if !SCREENS.contains(&name) {
+        return Err(format!("no screen {name:?}; the screens: {SCREENS:?}"));
+    }
+    if name == "start" {
+        return Ok(());
+    }
+    pathcraft_ui_egui::harness::build_pocket_job(s, PART_PATH)?;
+    match name {
+        "setup" => s.click("Setup"),
+        "tool-library" => {
+            s.click("Job");
+            s.click("Edit tools");
+            s.click("T1 flat6 · 6 mm flat");
+        }
+        "calculated" => s.click("Calculate all"),
+        "verification-failed" => {
+            // The pocket verified against a 100 × 60 × 20 mm block it cuts into. With two parts
+            // the pocket names its own.
+            s.choose("Geometry part", "plate");
+            s.click("Apply operation");
+            s.click("Geometry");
+            s.type_into("Part file", BLOCK_PATH);
+            s.click("Import part");
+            if s.shell().message().is_some() {
+                return Err(format!("Import part: {:?}", s.shell().message()));
+            }
+            s.click("Setup");
+            s.choose("Verify against part", "block");
+            s.click("Apply setup");
+            s.click("Calculate all");
+        }
+        "invalid-input" => {
+            s.type_into("Cut feed (mm/min)", "fast");
+            s.type_into("Step down (mm)", "inf");
+            s.click("Apply operation");
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// A fresh render state with the 3D view's renderer installed.
+fn render_state() -> Result<egui_wgpu::RenderState, String> {
     // The render state is built here, not by egui_kittest's default renderer, because that one
     // panics when there is no adapter.
     let setup = egui_kittest::wgpu::default_wgpu_setup();
@@ -48,21 +119,37 @@ fn render(out: &str) -> Result<(), String> {
              lavapipe or llvmpipe) is needed"
         )
     })?;
+    pathcraft_ui_egui::view3d::gpu::install(&state)?;
+    Ok(state)
+}
+
+fn render(name: &str, out: &str) -> Result<(), String> {
+    let state = render_state()?;
     let info = state.adapter.get_info();
     eprintln!(
-        "snapshot: rendering with {} ({:?})",
+        "snapshot: rendering {name} with {} ({:?})",
         info.name, info.backend
     );
     let renderer = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state);
+    let mut host = MemHost::default();
+    host.files.insert(PART_PATH.to_owned(), POCKET_DXF.to_vec());
+    host.files.insert(BLOCK_PATH.to_owned(), BLOCK_STL.to_vec());
+    let shell = pathcraft_ui_egui::harness::shell_with(host).with_gpu_view();
+    // Scripted in a tall window, as the UI tests are, so that long editors and their choices
+    // fit; drawn at the harness's usual size.
     let mut h = Harness::builder()
-        .with_size(SIZE)
+        .with_size(TALL)
         .with_theme(eframe::egui::Theme::Dark)
         .renderer(renderer)
         .build_ui_state(
             |ui: &mut eframe::egui::Ui, shell: &mut Shell| shell.ui(ui),
-            pathcraft_ui_egui::harness::shell(),
+            shell,
         );
     pathcraft_ui_egui::apply_style(&h.ctx);
+    h.run();
+    let mut s = Script::new(&mut h);
+    script(&mut s, name)?;
+    h.set_size(eframe::egui::Vec2::from(SIZE));
     h.run();
     let img = h.render()?;
     let rgb: Vec<u8> = img
@@ -82,14 +169,29 @@ fn render(out: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn run(args: &[String]) -> Result<(), String> {
+    match args {
+        [flag, dir] if flag == "--all" => {
+            std::fs::create_dir_all(dir).map_err(|e| format!("{dir}: {e}"))?;
+            for name in SCREENS {
+                let out = std::path::Path::new(dir).join(format!("{name}.png"));
+                render(name, &out.to_string_lossy())?;
+            }
+            Ok(())
+        }
+        [out] => render("start", out),
+        [out, name] => render(name, out),
+        _ => Err(format!(
+            "usage: snapshot <out.png> [screen] | snapshot --all <dir>; the screens: {SCREENS:?}"
+        )),
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [out] = args.as_slice() else {
-        eprintln!("usage: snapshot <out.png>");
-        return ExitCode::from(2);
-    };
-    // wgpu and the drivers below it may panic instead of returning an error.
-    match std::panic::catch_unwind(|| render(out)) {
+    // wgpu and the drivers below it may panic instead of returning an error, and so does the
+    // harness when a scripted widget is missing.
+    match std::panic::catch_unwind(|| run(&args)) {
         Ok(Ok(())) => ExitCode::SUCCESS,
         Ok(Err(e)) => {
             eprintln!("snapshot: {e}");

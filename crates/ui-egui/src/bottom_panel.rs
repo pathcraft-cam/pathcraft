@@ -18,6 +18,9 @@ use crate::CommandRecord;
 use crate::Shell;
 use crate::findings::Finding;
 use crate::findings::Level;
+use crate::icons::Icon;
+use crate::theme;
+use crate::theme::ActionButton;
 use crate::workspace::Selection;
 use egui::Ui;
 
@@ -66,12 +69,8 @@ impl CommandRecord {
 
 impl Shell {
     pub(crate) fn bottom_ui(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            for tab in BottomTab::ALL {
-                ui.selectable_value(&mut self.bottom, tab, tab.label());
-            }
-        });
-        ui.separator();
+        theme::tabs(ui, &mut self.bottom, &BottomTab::ALL, BottomTab::label);
+        ui.add_space(theme::space::XS);
         match self.bottom {
             BottomTab::Verify => {
                 egui::ScrollArea::vertical()
@@ -180,7 +179,7 @@ impl Shell {
 
     fn verify_ui(&mut self, ui: &mut Ui) {
         for n in &self.notices {
-            ui.colored_label(ui.visuals().warn_fg_color, format!("warning: {n}"));
+            theme::status(ui, theme::Severity::Warning, format!("warning: {n}"));
         }
         let Some(setup) = self.setup.clone() else {
             ui.weak("No verification yet: open a job with a setup and Calculate it");
@@ -220,7 +219,11 @@ impl Shell {
             warnings.saturating_sub(r.open_warnings()),
             r.count(Level::Info),
         ));
-        ui.strong(head);
+        let verdict_severity = match (&calc.outcome, r.count(Level::Block)) {
+            (Ok(_), 0) => theme::Severity::Ok,
+            _ => theme::Severity::Error,
+        };
+        theme::status(ui, verdict_severity, head);
         for (code, total) in &r.unlisted {
             ui.weak(format!(
                 "{code}: {total} findings in all; the report lists the worst of them"
@@ -250,8 +253,9 @@ impl Shell {
             let mut rows = |ui: &mut Ui| {
                 for (i, f, acked) in &group {
                     ui.horizontal(|ui| {
+                        let locate_button = ActionButton::new("Locate").icon(Icon::Locate).small();
                         if ui
-                            .add_enabled(f.locatable(), egui::Button::new("Locate").small())
+                            .add_enabled(f.locatable(), locate_button)
                             .on_hover_text(
                                 "Select its operation, centre the 3D view on its point, show \
                                  its G-code line",
@@ -263,7 +267,7 @@ impl Shell {
                         if f.level == Level::Warning {
                             if *acked {
                                 ui.weak("acknowledged");
-                            } else if ui.small_button("Acknowledge").clicked() {
+                            } else if ui.add(ActionButton::new("Acknowledge").small()).clicked() {
                                 ack = Some(*i);
                             }
                         }
@@ -282,7 +286,11 @@ impl Shell {
                     .id_salt("verify_info")
                     .show(ui, rows);
             } else {
-                ui.colored_label(color, heading);
+                let icon = match level {
+                    Level::Block => Icon::Error,
+                    _ => Icon::Warning,
+                };
+                theme::icon_text(ui, icon, color, heading);
                 rows(ui);
             }
         }
@@ -380,8 +388,17 @@ impl Shell {
         let ranges: &[(usize, usize)] = panel.lines.as_ref().map_or(&[], |(_, r)| r);
         let n = ranges.len();
         let width = n.to_string().len();
-        let row = ui.text_style_height(&egui::TextStyle::Monospace).max(1.0)
-            + ui.spacing().button_padding.y * 2.0;
+        // Compact rows: a line is a button no taller than its text.
+        let sp = ui.spacing_mut();
+        sp.item_spacing.y = 1.0;
+        sp.button_padding.y = 2.0;
+        sp.interact_size.y = 16.0;
+        // One point more than a framed row (selected or hovered) takes, rounded up.
+        let row = (ui.text_style_height(&egui::TextStyle::Monospace).max(1.0)
+            + ui.spacing().button_padding.y * 2.0
+            + 1.0)
+            .ceil()
+            .max(ui.spacing().interact_size.y);
         let mut area = egui::ScrollArea::both()
             .id_salt("gcode_scroll")
             .auto_shrink([false, false]);
@@ -391,8 +408,14 @@ impl Shell {
             // A line past the end (playback may run ahead of a file) scrolls to the end; the
             // offset never exceeds the text, so egui's row arithmetic cannot overflow.
             let step = row + ui.spacing().item_spacing.y;
-            let to = l.min(n).saturating_sub(4);
-            area = area.vertical_scroll_offset(to as f32 * step);
+            // The line about the middle of the view, the view never past the last line (egui
+            // clamps an offset beyond the end only once the pointer is over it, which moves
+            // the rows under the pointer).
+            let view = ui.available_height().max(step);
+            let visible = (view / step) as usize;
+            let to = l.min(n).saturating_sub(visible / 2 + 1);
+            let end = (n as f32 * step - view).max(0.0);
+            area = area.vertical_scroll_offset((to as f32 * step).min(end));
             panel.scroll_to_line = false;
         }
         let current = panel.current_line;
@@ -406,7 +429,13 @@ impl Shell {
                 let number = i + 1;
                 let line = egui::RichText::new(format!("{number:>width$}  {body}")).monospace();
                 if ui
-                    .add(egui::Button::selectable(current == Some(number), line).truncate())
+                    .add(
+                        // Every row exactly `row` high, framed or not, so that the rows sit
+                        // where `show_rows` expects them.
+                        egui::Button::selectable(current == Some(number), line)
+                            .truncate()
+                            .min_size(egui::vec2(0.0, row)),
+                    )
                     .clicked()
                 {
                     clicked = Some(number);
@@ -424,8 +453,9 @@ impl Shell {
             if let Some(n) = self.command_count {
                 ui.weak(format!("{n} registry commands available"));
             }
+            let copy_all = ActionButton::new("Copy all").icon(Icon::Copy).small();
             if ui
-                .add_enabled(!self.log.is_empty(), egui::Button::new("Copy all"))
+                .add_enabled(!self.log.is_empty(), copy_all)
                 .on_hover_text("Every command as a CLI call, one per line")
                 .clicked()
             {
@@ -450,14 +480,14 @@ impl Shell {
                     let line = r.cli_line();
                     ui.horizontal(|ui| {
                         if ui
-                            .small_button("Copy")
+                            .add(ActionButton::new("Copy").icon(Icon::Copy).small())
                             .on_hover_text("Copy the CLI call")
                             .clicked()
                         {
                             copy = Some(line.clone());
                         }
                         if ui
-                            .small_button("Copy MCP")
+                            .add(ActionButton::new("Copy MCP").small())
                             .on_hover_text("Copy the MCP tools/call params")
                             .clicked()
                         {
