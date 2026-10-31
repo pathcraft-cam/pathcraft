@@ -544,7 +544,14 @@ fn a_ramp_along_a_chain_that_rises_is_refused() {
     );
     assert!(e.message.contains("rises to z = -1.000"), "{}", e.message);
     // 4 mm down at 30 degrees needs 6.9 mm: the rise at x = 10..20 lies beyond it.
-    assert!(link(&rising, &entry_params(Entry::Ramp { angle: 30.0 }, 90.0), start).is_ok());
+    assert!(
+        link(
+            &rising,
+            &entry_params(Entry::Ramp { angle: 30.0 }, 90.0),
+            start
+        )
+        .is_ok()
+    );
     let mut falling = rising.clone();
     falling.chains[0].points[2].z = -5.0;
     assert!(link(&falling, &p, start).is_ok());

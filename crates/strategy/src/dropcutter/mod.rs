@@ -17,30 +17,39 @@
 //! Press 1982, ch. II).
 //!
 //! **Passes.** Lines at `angle` from +X, spread evenly across the boundary at most `stepover`
-//! apart, the first and last on its extremes; the tool centre stays inside the boundary (the
-//! stock's top outline by default, or regions in the workpiece XY). `zigzag` alternates the
+//! apart, the first and last on its extremes; the tool centre stays inside the boundary: by
+//! default the stock's top outline grown by the cutter's radius (rounded corners), so that the
+//! cutter reaches every point of the stock top whatever the slope there (on a slope it touches
+//! the part uphill of its centre), or regions in the workpiece XY. `zigzag` alternates the
 //! direction and joins each pass to the next along the boundary where that move stays inside it
 //! and on the part; `one_way` cuts every pass in the same direction. Linking adds the rapids
 //! between chains and orders nothing (`reorder` off).
 //!
-//! **Samples and the moves between them.** Each pass is sampled at most `√(8·r·e)` apart
-//! (`r` the corner radius, the sharpest convex curvature of the cutter-location surface; at
-//! most a quarter of the radius and 0.5 mm), with e = [`surface::CHORD_TOL`]. Between two
-//! samples A and B the straight move must stay on or above the cutter-location surface (the
-//! lowest tip height at which the cutter does not enter the part). Two tests decide it:
+//! **Samples and the moves between them.** Each pass is sampled at most `2·√(2·R·e − e²)`
+//! apart, with e = [`surface::CHORD_TOL`]: a part feature the cutter reaches at neither of two
+//! neighbouring samples lies at least `√(R² − (s/2)²) ≥ R − e` from the move between them, so
+//! it enters the cutter's side by at most e. A rounded cutter's samples also lie at most
+//! `√(8·r·e)` apart (`r` its corner radius, the sharpest convex curvature of its
+//! cutter-location surface: the chord of that circle with sag e); never more than 0.5 mm.
+//! Between two samples A and B the straight move must stay on or above the cutter-location
+//! surface (the lowest tip height at which the cutter does not enter the part). Two tests decide
+//! it:
 //!
 //! * the bound: the drop height of the cutter widened by half the move (its profile moved out
 //!   by h, `profile(max(0, ρ − h))`) at the mid-point is at least the tip height anywhere on the
 //!   move, because every part point is at most h nearer to any point of the move than to the
 //!   mid-point and the profile does not decrease. If it lies within e of the lower end the move
 //!   is safe (a flat floor, the stock edge);
-//! * the mid-point: the tip height there lies within e/2 of the move's mid-point. Where the
+//! * the mid-point and the quarter points: the tip height there lies within e/2 of the move,
+//!   above or below it (far below is a valley, or a jump where the cutter's rim reaches a wall
+//!   between the point and an end, which only splitting finds). Where the
 //!   surface is concave along the move (a ball riding over a dome: each part point's
 //!   `z − profile(ρ)` is concave, and so is the surface between the kinks where the touching
 //!   point changes), the deviation `g` of the surface from the chord is concave and zero at the
 //!   ends, so its maximum is at most `2·g(mid)`: within e everywhere. At a kink where the
 //!   touching point changes the surface bends down (a maximum of two functions), which only
-//!   moves it further below the chord.
+//!   moves it further below the chord; the quarter points catch a bulge beside such a kink
+//!   that the mid-point alone misses.
 //!
 //! Otherwise the move is split at its mid-point (at the surface's height there) and both halves
 //! are tested again, down to [`surface::MIN_STEP`]. A move that short which still fails (the
@@ -66,11 +75,15 @@
 //! (`off_part`). Below `heights.bottom` (default: the stock bottom) the tip rides on the bottom
 //! instead, which an info reports (`held_at_bottom`).
 //!
-//! **Entries.** Each chain starts on the surface. Its material top is the stock top (a finishing
-//! operation cannot know what earlier operations left), so linking's rapid descent stops 1 mm
-//! above it and the tool plunges onto the start, a vertical move above a valid tip height.
-//! Chains carry no waste side and no lead room: a lead or a helix needs room the strategy has
-//! not measured on a 3D surface, and linking refuses it.
+//! **Entries and exits.** Each chain starts on the surface. Its material top is the stock top (a
+//! finishing operation cannot know what earlier operations left), so linking's rapid descent
+//! stops 1 mm above it and the tool plunges onto the start, a vertical move above a valid tip
+//! height. Each chain ends with a feed move straight up to the stock top: a rapid retract from
+//! the surface would sweep the cutter's cylinder (as the oracle judges rapids) through the
+//! material its own profile leaves around it and through passes not cut yet. Chains carry no
+//! waste side and no lead room: a lead or a helix needs room the strategy has not measured on a
+//! 3D surface, and linking refuses it, as it refuses a ramp along a chain that rises above its
+//! start within the ramp's reach.
 
 pub mod surface;
 
@@ -110,6 +123,8 @@ const BOUNDARY_TOL: f64 = 0.001;
 /// The outermost passes lie this far (mm) inside the boundary's extremes, so that a pass along
 /// an edge of the boundary meets its other edges.
 const EDGE_NUDGE: f64 = 1e-6;
+/// Chords per quarter circle of the default boundary's corners.
+const CORNER_CHORDS: usize = 16;
 /// A point this close (mm) to the boundary counts as inside it.
 const ON_EDGE: f64 = 1e-6;
 /// The largest sample spacing (mm) along a pass.
@@ -118,7 +133,8 @@ const MAX_SPACING: f64 = 0.5;
 /// Where the tool centre may go.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum Boundary {
-    /// The stock's outline seen along the tool axis.
+    /// The stock's outline seen along the tool axis, grown by the cutter's radius (and the
+    /// radial allowance), with rounded corners.
     #[default]
     Stock,
     /// The union of these regions in the workpiece frame's XY plane.
@@ -257,7 +273,7 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
     };
     let mut surf = Surface::new(&bvh, cutter, a_xy, a_z, bottom, MAX_DROPS).map_err(drop_err)?;
     let spacing = sample_spacing(surf.grown());
-    let rings = boundary_rings(&r.boundary, ctx).map_err(|msg| {
+    let rings = boundary_rings(&r.boundary, ctx, surf.grown().diameter() / 2.0).map_err(|msg| {
         StrategyError::new(
             code::INVALID_VALUE,
             format!("{op}/kind/dropcutter/boundary"),
@@ -342,6 +358,8 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
     }
 
     let mut diagnostics = Vec::new();
+    // Stretches at most two bisection steps long are the edge of the contact at a pass's end.
+    gaps.retain(|(a, b)| (*b - *a).length() > 2.0 * surface::MIN_STEP);
     if !gaps.is_empty() {
         let total: f64 = gaps.iter().map(|(a, b)| (*b - *a).length()).sum();
         let (a, b) = gaps.first().copied().unwrap_or((Vec2::ZERO, Vec2::ZERO));
@@ -385,6 +403,17 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
     let top = stock.max.z;
     let chains = chains
         .into_iter()
+        .map(|mut points| {
+            // Off the surface by a feed move straight up to the stock top: the cutter's own
+            // profile leaves material around it above its tip (and the next passes are still
+            // uncut), which a rapid retract would sweep through.
+            if let Some(&last) = points.last()
+                && last.z < top
+            {
+                points.push(Vec3::new(last.x, last.y, top));
+            }
+            points
+        })
         .enumerate()
         .map(|(group, points)| Chain {
             enters_material: points.first().is_some_and(|p| p.z < top),
@@ -433,16 +462,27 @@ pub const OFF_PART: &str = "off_part";
 pub const HELD_AT_BOTTOM: &str = "held_at_bottom";
 
 /// The boundary as closed rings of points, grouped by region (the stock: one rectangle).
-fn boundary_rings(b: &Boundary, ctx: &Context) -> Result<Vec<Vec<Vec<Vec2>>>, String> {
+fn boundary_rings(b: &Boundary, ctx: &Context, reach: f64) -> Result<Vec<Vec<Vec<Vec2>>>, String> {
     match b {
         Boundary::Stock => {
+            // The outline grown by the reach (rounded corners as chords, inside the arcs): the
+            // cutter touches every point of the stock top from some centre in it, whatever the
+            // slope there, and still touches a part that fills the outline.
             let (lo, hi) = (ctx.stock.min.xy(), ctx.stock.max.xy());
-            Ok(vec![vec![vec![
-                lo,
-                Vec2::new(hi.x, lo.y),
-                hi,
-                Vec2::new(lo.x, hi.y),
-            ]]])
+            let g = (reach - EDGE_NUDGE).max(0.0);
+            let mut ring = Vec::with_capacity(4 * (CORNER_CHORDS + 1));
+            for (k, c) in [lo, Vec2::new(hi.x, lo.y), hi, Vec2::new(lo.x, hi.y)]
+                .into_iter()
+                .enumerate()
+            {
+                for i in 0..=CORNER_CHORDS {
+                    let deg = 180.0 + 90.0 * k as f64 + 90.0 * i as f64 / CORNER_CHORDS as f64;
+                    let (sn, cs) = m::sin_cos_deg(deg);
+                    ring.push(c + Vec2::new(cs, sn) * g);
+                }
+            }
+            ring.dedup();
+            Ok(vec![vec![ring]])
         }
         Boundary::Regions(regions) => {
             if regions.is_empty() {

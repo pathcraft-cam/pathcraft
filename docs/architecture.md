@@ -64,7 +64,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L1 | `pathcraft-ir` | Machine-neutral toolpath IR (§4) | L0 |
 | L1 | `pathcraft-import` | DXF, SVG, 3MF and STEP (§3) to geom/mesh; tessellation. Takes `&[u8]`, never touches the file system | L0 |
 | L2 | `pathcraft-strategy` | `facing`, `profile`, `pocket`, `drill`, `adaptive`, `dropcutter`, `waterline`, `zlevel`, … each in its own module behind a common `Strategy` trait | L0, L1 |
-| L3 | `pathcraft-linking` | Leads, ramps, helices, retract policy, ordering (TSP: nearest neighbour on a bucket grid, then 2-opt up to 3000 groups, open path from the tool's position), entries (a ramp descends along the chain's own path, a helix about the centre of each arc of it, and retraces at depth; a helix through the start, tangent to the first move (an arc's tangent), needs the room the strategy reports and a radius below the tool's; a tool that cannot plunge needs one of them; quarter-arc leads on the waste side of outside and inside profiles, and straight leads along the first and last moves, each within the room the strategy measures for each chain end; the chains' arcs, lead arcs and helix turns are IR arcs), keep-down links | L0–L2 |
+| L3 | `pathcraft-linking` | Leads, ramps, helices, retract policy, ordering (TSP: nearest neighbour on a bucket grid, then 2-opt up to 3000 groups, open path from the tool's position), entries (a ramp descends along the chain's own path, a helix about the centre of each arc of it, and retraces at depth, refused along a chain that rises above its start within the ramp's reach, a 3D pass; a helix through the start, tangent to the first move (an arc's tangent), needs the room the strategy reports and a radius below the tool's; a tool that cannot plunge needs one of them; quarter-arc leads on the waste side of outside and inside profiles, and straight leads along the first and last moves, each within the room the strategy measures for each chain end; the chains' arcs, lead arcs and helix turns are IR arcs), keep-down links | L0–L2 |
 | L4 | `pathcraft-post` | Post processors: IR to joint values (inverse kinematics) to text, driven by dialect data (§6) | L0–L3 |
 | L4 | `pathcraft-gcode` | G-code lexer, parser and modal interpreter producing canonical motions (§7) | **L0 only** |
 | L4½ | `pathcraft-oracle` (in `oracle/`) | Simulator, verifier, analytic checks (§8) | **geom, mesh, tool, kin, gcode only** |
@@ -408,6 +408,49 @@ radius holds them) and leave more material, their corner radius at the foot of w
 scallops, which an info (`rounded_cutter`) states; the oracle judges them from M3.3. Roughing
 deeper than the flute length needs a shank no wider than the cut (else `unsupported`), and the
 stock top within the stickout (the holder). Selections other than `all` are `unsupported`.
+
+**Drop-cutter raster finishing** (`strategy::dropcutter`, M3.7; its operation kind comes with
+M3.10, until then the strategy is planned directly, `dropcutter::plan` with the part's mesh in
+the workpiece frame). **Built.** Parallel passes at `angle` (degrees from +X), spread evenly
+across the boundary at most `stepover` mm apart (above 0, at most the diameter), the outermost
+on its extremes. The boundary is where the tool centre may go: the stock's top outline by
+default, or regions in the workpiece XY (their union, each with its holes, clipped by the
+even-odd crossing rule). `zigzag` alternates the passes and joins each to the next along the
+boundary where that straight move stays inside it and on the part; `one_way` cuts every pass in
+the same direction; linking keeps the order (`reorder` off). Along a pass the tip rides on the
+cutter-location surface of `DropCutter` (§3, "Spatial index and drop-cutter"; +Z only, any other
+axis is `unsupported_axis_mode`; flat, ball and bull-nose). Samples lie at most
+`2·√(2·R·e − e²)` apart, for a rounded cutter also at most `√(8·r·e)` (the chord of its corner
+circle with sag e), with e = `CHORD_TOL` = 0.002 mm, and at most 0.5 mm: a part feature the
+cutter reaches at neither of two neighbouring samples then lies at least R − e from the move
+between them and enters the cutter's side by at most e. Each straight move between samples
+must stay on or above the surface: it is accepted when the drop of the cutter widened by half
+the move (its profile moved out by h, an upper bound of the surface along the move) lies within
+e of its lower end, or when the surface at its mid-point and quarter points lies within e/2 of
+it, above or below (on a concave stretch the deviation is then at most e everywhere; a
+mid-point far below the chord is a jump at a wall, which only splitting finds). Otherwise the
+move is split at its mid-point, down to 0.002 mm, where a move that still fails (the rim
+reaching a wall) becomes a lift over the bound: up, level, down. Points within 1e-6 mm of the
+move through their neighbours are merged. Measured over walls, a needle and a faceted dome for
+the three cutters at two angles, no move dips more than 0.0015 mm below the surface (16 samples
+per move, test `every_move_stays_on_or_above_the_cutter_location_surface`). **Allowance:** the
+cutter is grown by `allowance_xy` in every direction (its Minkowski sum with a ball: a ball
+stays a ball, a bull-nose grows its corner, a flat end mill becomes a bull-nose with that
+corner) and the tip rides `allowance_z` above the grown cutter's lowest point. Equal allowances
+keep exactly that distance from the part in every direction (a true offset; raising the drop
+height alone would leave a·cos θ on a slope of θ and nothing beside a wall); different ones
+keep at least the smaller, exactly `allowance_z` above a floor and `allowance_xy` beside a wall.
+**Contact:** where no part lies within the cutter's radius the pass ends at the last point with
+contact (bisection to 0.002 mm) and starts again at the next; those stretches are one
+`off_part` warning with their count, length and the first of them. Below `heights.bottom`
+(default the stock bottom) the tip rides on it (info `held_at_bottom`); `top` and `step_down`
+are errors, selections other than `all` are `unsupported`. Each chain's `material_top` is the
+stock top (a finishing pass cannot know what earlier operations left), so the rapid descent
+stops 1 mm above it and the tool plunges onto the surface; chains have no waste side and no
+lead or helix room, so linking refuses leads and helices, and a ramp along a chain that rises
+within the ramp's reach. Caps: 10⁵ passes, 2·10⁷ drop-cutter queries (`too_large`). End to end
+through the oracle (`ball_raster_on_a_hemisphere_passes_the_oracle_with_its_scallop_in_the_band`):
+RESULTS_PLACEHOLDER
 
 Rules:
 

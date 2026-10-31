@@ -202,18 +202,20 @@ fn a_flat_cutter_on_a_flat_floor_rides_on_it_in_one_zigzag_chain() {
         max: v3(40.0, 30.0, 12.0),
     };
     let c = ctx(stock, FLAT);
-    let plan = plan(&raster(2.5), &c, &part).unwrap();
+    // The tool centre on the stock outline.
+    let mut r = raster(2.5);
+    r.boundary = rect(v2(0.0, 0.0), v2(40.0, 30.0));
+    let plan = plan(&r, &c, &part).unwrap();
     assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
     assert_eq!(plan.toolpath.chains.len(), 1);
     let chain = &plan.toolpath.chains[0];
-    assert!(
-        chain.points.iter().all(|p| p.z == 10.0),
-        "{:?}",
-        chain.points
-    );
-    // 13 passes (30 / 2.5 + 1), each one straight move, joined by 12 moves along the edge.
-    assert_eq!(chain.points.len(), 26);
-    let ys: Vec<f64> = chain.points.iter().step_by(2).map(|p| p.y).collect();
+    // 13 passes (30 / 2.5 + 1), each one straight move, joined by 12 moves along the edge, and
+    // the lift off the surface to the stock top.
+    assert_eq!(chain.points.len(), 27);
+    let (lift, cut) = chain.points.split_last().unwrap();
+    assert!(cut.iter().all(|p| p.z == 10.0), "{:?}", chain.points);
+    assert_eq!(*lift, v3(cut[25].x, cut[25].y, 12.0));
+    let ys: Vec<f64> = cut.iter().step_by(2).map(|p| p.y).collect();
     for (k, y) in ys.iter().enumerate() {
         let want = (2.5 * k as f64).clamp(EDGE_NUDGE, 30.0 - EDGE_NUDGE);
         assert!((y - want).abs() < 1e-9, "{k}: {y}");
@@ -228,14 +230,29 @@ fn a_flat_cutter_on_a_flat_floor_rides_on_it_in_one_zigzag_chain() {
     assert!(chain.waste.is_none() && chain.entry_room == 0.0);
     assert!(!plan.toolpath.reorder);
 
+    // The default boundary: the outline grown by the radius, so the passes reach 3 mm beyond
+    // the stock, and the cutter still touches the part everywhere.
+    let plan = super::plan(&raster(2.5), &c, &part).unwrap();
+    assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
+    assert_eq!(plan.toolpath.chains.len(), 1);
+    let pts = &plan.toolpath.chains[0].points;
+    let (lo, hi) = pts
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+            (lo.min(p.x), hi.max(p.x))
+        });
+    assert!(lo < -2.99 && hi > 42.99, "{lo} {hi}");
+    assert!(pts.iter().all(|p| p.z == 10.0 || p.z == 12.0));
+
     // One-way: a chain per pass, every one from x = 0 to 40.
-    let mut one = raster(2.5);
+    let mut one = r.clone();
     one.pattern = FacingPattern::OneWay;
     let plan = super::plan(&one, &c, &part).unwrap();
     assert_eq!(plan.toolpath.chains.len(), 13);
     for ch in &plan.toolpath.chains {
-        assert_eq!(ch.points.len(), 2);
+        assert_eq!(ch.points.len(), 3);
         assert!(ch.points[0].x == 0.0 && ch.points[1].x == 40.0);
+        assert_eq!(ch.points[2], v3(40.0, ch.points[1].y, 12.0));
     }
 }
 
@@ -253,7 +270,8 @@ fn a_ball_on_a_dome_rides_on_the_offset_sphere_within_the_chord_tolerance() {
     // The grid's facets lie below the sphere by at most (0.1)² / (8 · 25) ≈ 5e-5 per axis.
     let mut n = 0;
     for ch in &plan.toolpath.chains {
-        for p in &ch.points {
+        // Every point but the lift off the surface at the end.
+        for p in &ch.points[..ch.points.len() - 1] {
             let exact = (28.0f64 * 28.0 - p.x * p.x - p.y * p.y).sqrt() - 3.0;
             assert!(p.z <= exact + 1e-9 && p.z >= exact - 2e-4, "{p}: {exact}");
             n += 1;
@@ -272,7 +290,8 @@ fn a_ball_on_a_dome_rides_on_the_offset_sphere_within_the_chord_tolerance() {
 fn rough_floor() -> Mesh {
     let mut b = Builder::default();
     b.field((-20.0, 20.0), (-20.0, 20.0), 80, &|x, y| {
-        let q = 36.0 - (x - 8.0).powi(2) - (y + 6.0).powi(2);
+        let (dx, dy) = (x - 8.0, y + 6.0);
+        let q = 36.0 - dx * dx - dy * dy;
         if q > 0.0 { q.sqrt() } else { 0.0 }
     });
     b.cuboid(v3(-12.0, -4.0, -1.0), v3(-4.0, 6.0, 9.0));
@@ -340,7 +359,9 @@ fn a_flat_cutter_climbs_a_steep_wall_without_cutting_into_it() {
         max: v3(20.0, 10.0, 16.0),
     };
     let c = ctx(stock, FLAT);
-    let plan = plan(&raster(2.0), &c, &part).unwrap();
+    let mut r = raster(2.0);
+    r.boundary = rect(v2(-18.0, -8.0), v2(18.0, 8.0));
+    let plan = plan(&r, &c, &part).unwrap();
     let surface = cl(&part, FLAT, stock.min.z);
     let (dip, _) = worst_dip(&plan, &surface, 64);
     assert!(dip <= 1e-9, "{dip}");
@@ -388,7 +409,7 @@ fn a_bull_nose_in_a_fillet_follows_its_corner_circle() {
     let corner_centre_x = |x: f64| x + 3.0; // R − r = 3 towards the wall
     let mut checked = 0;
     for ch in &plan.toolpath.chains {
-        for p in &ch.points {
+        for p in &ch.points[..ch.points.len() - 1] {
             let dx = corner_centre_x(p.x) - 6.0;
             let want = if dx <= 0.0 {
                 0.0
@@ -426,11 +447,14 @@ fn the_allowance_is_kept_on_floors_and_walls() {
         let mut c = ctx(stock, FLAT);
         c.heights.allowance_xy = Some(a_xy);
         c.heights.allowance_z = Some(a_z);
-        let plan = plan(&raster(2.0), &c, &part).unwrap();
+        let mut r = raster(2.0);
+        r.boundary = rect(v2(-18.0, -8.0), v2(18.0, 8.0));
+        let plan = plan(&r, &c, &part).unwrap();
         let ch = &plan.toolpath.chains[0];
         let floor: Vec<&Vec3> = ch.points.iter().filter(|p| p.x < 0.0).collect();
         assert!(floor.iter().all(|p| (p.z - a_z).abs() < 1e-12), "{floor:?}");
-        let tops: Vec<&Vec3> = ch.points.iter().filter(|p| p.x > 6.0).collect();
+        let cut = &ch.points[..ch.points.len() - 1];
+        let tops: Vec<&Vec3> = cut.iter().filter(|p| p.x > 6.0).collect();
         assert!(tops.iter().all(|p| (p.z - 15.0 - a_z).abs() < 1e-12));
         // Where the tip leaves the floor height, the side is a_xy from the wall: x = 5 − 3 − a.
         let up = ch

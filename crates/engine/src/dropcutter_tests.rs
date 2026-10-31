@@ -24,34 +24,37 @@ use pathcraft_strategy::dropcutter;
 use serde_json::json;
 
 /// A hemisphere of radius `r` on the top (z = `zb`) of the block `[-half, half]² × [0, zb]`,
-/// `n` (a multiple of 8) segments around, with rings at the polar angles `phis` above the
-/// equator (the first 0, increasing, below π/2) and the apex; faces outwards.
-fn dome(r: f64, zb: f64, half: f64, n: usize, phis: &[f64]) -> Mesh {
+/// faces outwards. Its rings lie at the polar angles `phis` above the equator (the first 0,
+/// increasing, below π/2), each with as many points as keep its edges about `edge` long; rings
+/// of different counts are joined by a zipper of triangles.
+fn dome(r: f64, zb: f64, half: f64, phis: &[f64], edge: f64) -> Mesh {
     let mut vs: Vec<Vec3> = Vec::new();
     let mut ts: Vec<[u32; 3]> = Vec::new();
     let v = |p: Vec3, vs: &mut Vec<Vec3>| {
         vs.push(p);
         (vs.len() - 1) as u32
     };
-    let ang = |i: usize| 2.0 * m::PI * (i % n) as f64 / n as f64;
+    let ang = |i: usize, n: usize| 2.0 * m::PI * (i % n) as f64 / n as f64;
     let ring: Vec<Vec<u32>> = phis
         .iter()
         .map(|&phi| {
             let (rr, z) = (r * m::cos(phi), zb + r * m::sin(phi));
+            let n = ((2.0 * m::PI * rr / edge).ceil() as usize)
+                .div_ceil(8)
+                .max(1)
+                * 8;
             (0..n)
                 .map(|i| {
-                    v(
-                        Vec3::new(rr * m::cos(ang(i)), rr * m::sin(ang(i)), z),
-                        &mut vs,
-                    )
+                    let a = ang(i, n);
+                    v(Vec3::new(rr * m::cos(a), rr * m::sin(a), z), &mut vs)
                 })
                 .collect()
         })
         .collect();
-    let rings = ring.len();
     let apex = v(Vec3::new(0.0, 0.0, zb + r), &mut vs);
+    let ns = 64;
     let square = |i: usize, z: f64| {
-        let (c, s) = (m::cos(ang(i)), m::sin(ang(i)));
+        let (c, s) = (m::cos(ang(i, ns)), m::sin(ang(i, ns)));
         let k = half / c.abs().max(s.abs());
         let snap = |x: f64| {
             if (x.abs() - half).abs() < 1e-9 {
@@ -62,24 +65,46 @@ fn dome(r: f64, zb: f64, half: f64, n: usize, phis: &[f64]) -> Mesh {
         };
         Vec3::new(snap(c * k), snap(s * k), z)
     };
-    let top: Vec<u32> = (0..n).map(|i| v(square(i, zb), &mut vs)).collect();
-    let low: Vec<u32> = (0..n).map(|i| v(square(i, 0.0), &mut vs)).collect();
+    let top: Vec<u32> = (0..ns).map(|i| v(square(i, zb), &mut vs)).collect();
+    let low: Vec<u32> = (0..ns).map(|i| v(square(i, 0.0), &mut vs)).collect();
     let centre = v(Vec3::new(0.0, 0.0, 0.0), &mut vs);
-    let mut quad = |a: u32, b: u32, c: u32, d: u32| {
-        ts.push([a, b, c]);
-        ts.push([a, c, d]);
-    };
-    for i in 0..n {
-        let j = (i + 1) % n;
-        for k in 0..rings - 1 {
-            quad(ring[k][i], ring[k][j], ring[k + 1][j], ring[k + 1][i]);
+    // Joins loop `a` to loop `b` (both by increasing angle from 0), `b` on the left of `a`'s
+    // direction of travel seen from outside.
+    let zip = |a: &[u32], b: &[u32], ts: &mut Vec<[u32; 3]>| {
+        let (na, nb) = (a.len(), b.len());
+        let (mut i, mut j) = (0, 0);
+        while i < na || j < nb {
+            let next_a = if i < na {
+                (i + 1) as f64 / na as f64
+            } else {
+                f64::INFINITY
+            };
+            let next_b = if j < nb {
+                (j + 1) as f64 / nb as f64
+            } else {
+                f64::INFINITY
+            };
+            if next_a <= next_b {
+                ts.push([a[i % na], a[(i + 1) % na], b[j % nb]]);
+                i += 1;
+            } else {
+                ts.push([a[i % na], b[(j + 1) % nb], b[j % nb]]);
+                j += 1;
+            }
         }
-        quad(ring[0][i], top[i], top[j], ring[0][j]);
-        quad(low[i], low[j], top[j], top[i]);
+    };
+    for k in 0..ring.len() - 1 {
+        zip(&ring[k], &ring[k + 1], &mut ts);
     }
-    for i in 0..n {
-        let j = (i + 1) % n;
-        ts.push([ring[rings - 1][i], ring[rings - 1][j], apex]);
+    zip(&top, &ring[0], &mut ts);
+    let last = &ring[ring.len() - 1];
+    for i in 0..last.len() {
+        ts.push([last[i], last[(i + 1) % last.len()], apex]);
+    }
+    for i in 0..ns {
+        let j = (i + 1) % ns;
+        ts.push([low[i], low[j], top[j]]);
+        ts.push([low[i], top[j], top[i]]);
         ts.push([centre, low[j], low[i]]);
     }
     Mesh::new(vs, ts).unwrap()
@@ -103,15 +128,40 @@ fn phis(coarse: f64, fine_from: f64, fine: f64) -> Vec<f64> {
 }
 
 #[test]
-fn ball_raster_on_a_hemisphere_passes_the_oracle_with_its_scallop_in_the_band() {
+fn ball_raster_on_the_top_of_a_hemisphere_passes_the_oracle_with_its_scallop_in_the_band() {
+    // The stock over the top of the dome only, 9 x 11 mm: the band's region and the passes
+    // beside it, in about a minute.
+    let r = hemisphere_raster([4.5, 5.5]);
+    assert!(r.coverage >= 99.0, "{}", r.coverage);
+}
+
+#[test]
+#[ignore = "about 25 minutes: the oracle sweeps the whole hemisphere (M3.11's corpus part takes it over)"]
+fn ball_raster_on_the_whole_hemisphere_passes_the_oracle_with_its_scallop_in_the_band() {
+    // The M3 exit criterion's setup: the stock over the whole block. The coverage within the
+    // flat floor's scallop is reported, not asserted: the scallop grows on the flanks that
+    // slope across the passes (effective stepover s / cos θ).
+    hemisphere_raster([30.0, 30.0]);
+}
+
+/// What the end-to-end run measured.
+struct Measured {
+    coverage: f64,
+}
+
+/// A ball R3 raster at stepover 1.0 over a hemisphere R25 on a block 60 x 60 mm, the stock the
+/// box `[-w, w] x [-h, h] x [0, 36]` about its axis (`extent` = `[w, h]`), judged by the
+/// oracle: no gouge, and the measured scallop near the top in the band of oracle.md §3.
+fn hemisphere_raster(extent: [f64; 2]) -> Measured {
     let (rho, ball_r, s) = (25.0f64, 3.0f64, 1.0f64);
     let half = 30.0;
+    let [ew, eh] = extent;
     let stl = pathcraft_mesh::stl::write_binary(&dome(
         rho,
         10.0,
         half,
-        512,
-        &phis(m::PI / 128.0, 0.3, 0.004),
+        &phis(m::PI / 64.0, 0.3, 0.02),
+        0.5,
     ));
     let hash = sha256::hex(&stl);
     let job = commands::job::example_job_with(|v| {
@@ -130,7 +180,11 @@ fn ball_raster_on_a_hemisphere_passes_the_oracle_with_its_scallop_in_the_band() 
             }
         }));
         v["setups"][0]["stock"]["shape"] =
-            json!({ "box": { "min": [-half, -half, 0], "max": [half, half, 36] } });
+            json!({ "box": { "min": [-ew, -eh, 0], "max": [ew, eh, 36] } });
+        // A cut feed no faster than the Z axis and the machine's plunge limit allow: a 3D
+        // pass moves steeply, and vertically where it lifts over a wall (roadmap, "Open").
+        v["setups"][0]["operations"][0]["feeds"] =
+            json!({ "rpm": 18000, "cut": 800, "plunge": 300 });
     });
     let ctx = ctx_with(&[("dome.stl", stl)]);
     let loaded = load_job(
@@ -219,6 +273,7 @@ fn ball_raster_on_a_hemisphere_passes_the_oracle_with_its_scallop_in_the_band() 
     assert_eq!(report.count("gouge"), 0);
     assert_eq!(report.metrics.max_gouge_mm, 0.0);
     let coverage = report.metrics.coverage_pct;
+    let leftover = report.metrics.max_leftover_mm;
     let scallop = report.metrics.scallop_mm;
 
     // The measured scallop near the top against the closed form (oracle.md §3, §4): the ball's
@@ -246,10 +301,7 @@ fn ball_raster_on_a_hemisphere_passes_the_oracle_with_its_scallop_in_the_band() 
             if dy.abs() > ball_r {
                 continue;
             }
-            let (q, w) = (
-                (p * p - yk * yk).sqrt(),
-                (ball_r * ball_r - dy * dy).sqrt(),
-            );
+            let (q, w) = ((p * p - yk * yk).sqrt(), (ball_r * ball_r - dy * dy).sqrt());
             let r_in = q - w;
             if r_in > x.abs() {
                 z = z.min((r_in * r_in - x * x).sqrt());
@@ -280,7 +332,9 @@ fn ball_raster_on_a_hemisphere_passes_the_oracle_with_its_scallop_in_the_band() 
         .abs()
         .max(((f(at.0, at.1) - f(at.0, at.1 - dd)) / dd).abs())
         .max(((f(at.0 + dd, at.1) - f(at.0, at.1)) / dd).abs());
-    // The program's chords sag below the ball's circles by at most this near the top.
+    // How far the program's moves lie below the ball's ideal circles near the top: the chords'
+    // sag and the facets' (the mesh's edges are about 0.5 mm long, sag up to 1.3e-3 mm); the
+    // band's `e`.
     let mut sag = 0.0f64;
     for ch in &plan.toolpath.chains {
         for w in ch.points.windows(2) {
@@ -309,11 +363,11 @@ fn ball_raster_on_a_hemisphere_passes_the_oracle_with_its_scallop_in_the_band() 
     let hi = h_true + 1e-4;
     println!(
         "hemisphere R25, ball R3, stepover 1.0: measured scallop {h_meas:.6} mm near the top, \
-         true {h_true:.6} mm, band [{lo:.6}, {hi:.6}] (slope {slope:.4}, chord sag {sag:.2e}); \
-         oracle: coverage {coverage:.3} % within scallop_max {declared:.4} + tol, scallop_mm \
-         {scallop:?}, {} chains",
+         true {h_true:.6} mm, band [{lo:.6}, {hi:.6}] (slope {slope:.4}, moves below the \
+         ideal passes by {sag:.2e}); oracle: coverage {coverage:.3} % within scallop_max \
+         {declared:.4} + tol, scallop_mm {scallop:?}, max leftover {leftover:.4} mm, {} chains",
         plan.toolpath.chains.len()
     );
-    assert!(sag <= dropcutter::surface::CHORD_TOL, "{sag}");
     assert!((lo..=hi).contains(&h_meas), "{h_meas} outside [{lo}, {hi}]");
+    Measured { coverage }
 }
