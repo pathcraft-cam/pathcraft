@@ -9,6 +9,9 @@
 //!
 //! Field state is keyed by the JSON pointer the value lands at, so every key is unique within a
 //! form. A variant's choice is kept under its pointer with `#` appended, as is a group's switch.
+//!
+//! Click-to-locate (the Messages tab, M2b.3): [`Form::locate`] finds the field a pointer of the
+//! engine names, marks it with the message and focuses it when the form is next drawn.
 
 use egui::Ui;
 use serde_json::Map;
@@ -140,8 +143,12 @@ pub(crate) struct Form {
     pub values: BTreeMap<String, String>,
     /// Problems by field key, shown beside the field.
     pub errors: BTreeMap<String, String>,
-    /// The same problems with the field labels, in form order.
-    pub problems: Vec<String>,
+    /// The same problems with the field labels, in form order: (field key, problem).
+    pub problems: Vec<(String, String)>,
+    /// The field to focus and scroll to when it is next drawn ([`Form::locate`]).
+    pub focus: Option<String>,
+    /// The field focused last (for tests and `ui.state`).
+    pub focused: Option<String>,
 }
 
 impl Form {
@@ -408,14 +415,66 @@ impl Form {
 
     fn fail(&mut self, label: &str, key: &str, message: &str) {
         self.errors.insert(key.to_owned(), message.to_owned());
-        self.problems.push(format!("{label}: {message}"));
+        self.problems
+            .push((key.to_owned(), format!("{label}: {message}")));
     }
 
-    /// Draws the fields; `salt` keeps widget ids apart between forms.
+    /// The field that shows the value at `pointer` (relative to the value the form edits): the
+    /// field of that pointer, the choice of a variant or group there, the first part of a
+    /// point or matrix there, or the closest field above a deeper pointer.
+    pub fn field_key(&self, pointer: &str) -> Option<String> {
+        if !pointer.starts_with('/') {
+            return None;
+        }
+        if self.values.contains_key(pointer) {
+            return Some(pointer.to_owned());
+        }
+        let choice = format!("{pointer}#");
+        if self.values.contains_key(&choice) {
+            return Some(choice);
+        }
+        let below = format!("{pointer}/");
+        if let Some(k) = self.values.keys().find(|k| k.starts_with(&below)) {
+            return Some(k.clone());
+        }
+        self.values
+            .keys()
+            .filter(|k| {
+                let k = k.strip_suffix('#').unwrap_or(k);
+                !k.is_empty() && pointer.starts_with(&format!("{k}/"))
+            })
+            .max_by_key(|k| k.len())
+            .cloned()
+    }
+
+    /// Marks the field at `pointer` with `note` and focuses it when it is next drawn. Returns
+    /// whether the form has such a field.
+    pub fn locate(&mut self, pointer: &str, note: &str) -> bool {
+        let Some(key) = self.field_key(pointer) else {
+            return false;
+        };
+        self.errors.insert(key.clone(), note.to_owned());
+        self.focus = Some(key);
+        true
+    }
+
+    /// Focuses `response` and scrolls to it when it is the field to focus.
+    fn take_focus(&mut self, key: &str, response: &egui::Response) {
+        if self.focus.as_deref() == Some(key) {
+            response.request_focus();
+            response.scroll_to_me(Some(egui::Align::Center));
+            self.focus = None;
+            self.focused = Some(key.to_owned());
+        }
+    }
+
+    /// Draws the fields; `salt` keeps widget ids apart between forms. A field to focus that is
+    /// not drawn (in a variant not chosen) is not focused later.
     pub fn ui(&mut self, ui: &mut Ui, salt: &str, fields: &[Field]) {
         for field in fields {
             self.field_ui(ui, salt, field, "");
         }
+        self.focus = None;
     }
 
     fn field_ui(&mut self, ui: &mut Ui, salt: &str, field: &Field, base: &str) {
@@ -427,7 +486,9 @@ impl Form {
             }
             Kind::Bool => {
                 let mut b = self.text(&key) == "true";
-                if ui.checkbox(&mut b, field.label.as_str()).changed() {
+                let r = ui.checkbox(&mut b, field.label.as_str());
+                self.take_focus(&key, &r);
+                if r.changed() {
                     self.values.insert(key, b.to_string());
                 }
             }
@@ -439,7 +500,7 @@ impl Form {
                 } else {
                     &current
                 };
-                egui::ComboBox::new(format!("{salt}{key}"), field.label.as_str())
+                let r = egui::ComboBox::new(format!("{salt}{key}"), field.label.as_str())
                     .selected_text(shown)
                     .show_ui(ui, |ui| {
                         for o in options {
@@ -447,6 +508,7 @@ impl Form {
                             ui.selectable_value(&mut chosen, o.clone(), text);
                         }
                     });
+                self.take_focus(&key, &r.response);
                 if chosen != current {
                     self.values.insert(key.clone(), chosen);
                 }
@@ -500,7 +562,7 @@ impl Form {
                 }
                 let mut chosen = current.clone();
                 let shown = if current.is_empty() { "none" } else { &current };
-                egui::ComboBox::new(format!("{salt}{ckey}"), field.label.as_str())
+                let r = egui::ComboBox::new(format!("{salt}{ckey}"), field.label.as_str())
                     .selected_text(shown)
                     .show_ui(ui, |ui| {
                         if *optional {
@@ -510,6 +572,8 @@ impl Form {
                             ui.selectable_value(&mut chosen, v.name.clone(), &v.name);
                         }
                     });
+                self.take_focus(&ckey, &r.response);
+                self.error_ui(ui, &ckey);
                 if chosen != current {
                     self.values.insert(ckey, chosen.clone());
                 }
@@ -526,13 +590,14 @@ impl Form {
                 let ckey = format!("{key}#");
                 let current = self.text(&ckey).to_owned();
                 let mut chosen = current.clone();
-                egui::ComboBox::new(format!("{salt}{ckey}"), field.label.as_str())
+                let r = egui::ComboBox::new(format!("{salt}{ckey}"), field.label.as_str())
                     .selected_text(&current)
                     .show_ui(ui, |ui| {
                         for v in variants {
                             ui.selectable_value(&mut chosen, v.name.clone(), &v.name);
                         }
                     });
+                self.take_focus(&ckey, &r.response);
                 if chosen != current {
                     self.values.insert(ckey.clone(), chosen.clone());
                 }
@@ -548,8 +613,12 @@ impl Form {
             Kind::Group { optional, fields } => {
                 let ckey = format!("{key}#");
                 let mut on = !*optional || self.text(&ckey) == "true";
-                if *optional && ui.checkbox(&mut on, field.label.as_str()).changed() {
-                    self.values.insert(ckey, on.to_string());
+                if *optional {
+                    let r = ui.checkbox(&mut on, field.label.as_str());
+                    self.take_focus(&ckey, &r);
+                    if r.changed() {
+                        self.values.insert(ckey, on.to_string());
+                    }
                 }
                 if on {
                     ui.indent(format!("{salt}{key}/indent"), |ui| {
@@ -571,7 +640,8 @@ impl Form {
                     .hint_text(hint)
                     .desired_width(120.0),
             );
-            r.labelled_by(l.id);
+            let r = r.labelled_by(l.id);
+            self.take_focus(key, &r);
             self.values.insert(key.to_owned(), s);
         });
         self.error_ui(ui, key);
@@ -590,6 +660,7 @@ impl Form {
         r.widget_info(move || {
             egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, label.clone())
         });
+        self.take_focus(key, &r);
         self.values.insert(key.to_owned(), s);
     }
 

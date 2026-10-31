@@ -1,4 +1,4 @@
-//! The bottom panel (architecture §9.1, D42, M2.5), always visible, three tabs:
+//! The bottom panel (architecture §9.1, D42, M2.5), always visible, four tabs:
 //!
 //! * **Verify**: the findings of the selected setup's last calculation, grouped by severity,
 //!   each with where it points; *Locate* selects its operation, centres the 3D view on its point
@@ -9,6 +9,8 @@
 //!   playback uses, M2.6).
 //! * **Commands**: every command the shell ran, as the CLI call and the MCP tool call, each
 //!   copyable.
+//! * **Messages**: the errors, warnings and notes of the actions, each explained, with a count
+//!   badge ([`crate::messages`], M2b.3).
 //!
 //! Everything shown comes from commands the shell ran; nothing here generates or checks a
 //! program.
@@ -69,6 +71,9 @@ impl Shell {
         ui.horizontal(|ui| {
             for tab in BottomTab::ALL {
                 ui.selectable_value(&mut self.bottom, tab, tab.label());
+                if tab == BottomTab::Messages {
+                    self.messages_badge(ui);
+                }
             }
         });
         ui.separator();
@@ -81,6 +86,7 @@ impl Shell {
             }
             BottomTab::Gcode => self.gcode_ui(ui),
             BottomTab::Commands => self.commands_ui(ui),
+            BottomTab::Messages => self.messages_ui(ui),
         }
     }
 
@@ -179,9 +185,6 @@ impl Shell {
     }
 
     fn verify_ui(&mut self, ui: &mut Ui) {
-        for n in &self.notices {
-            ui.colored_label(ui.visuals().warn_fg_color, format!("warning: {n}"));
-        }
         let Some(setup) = self.setup.clone() else {
             ui.weak("No verification yet: open a job with a setup and Calculate it");
             return;
@@ -272,7 +275,14 @@ impl Shell {
                         } else {
                             color
                         };
-                        ui.colored_label(c, f.text());
+                        let r = ui.colored_label(c, f.text());
+                        // The code's plain-language explanation (the Messages tab's table).
+                        if let Some(x) = crate::messages::explanation(&f.code) {
+                            r.on_hover_text(format!(
+                                "{}. {} What to do: {}",
+                                x.title, x.meaning, x.action
+                            ));
+                        }
                     });
                 }
             };

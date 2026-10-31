@@ -14,12 +14,14 @@
 
 use crate::Shell;
 use crate::findings::Level;
+use crate::messages::Scope;
+use crate::messages::code;
 use crate::view3d::ViewState;
 use crate::view3d::scene::Bounds;
 use crate::view3d::scene::Frame;
 use crate::workspace::OpStatus;
-use crate::workspace::error_message;
 use egui::Ui;
+use pathcraft_engine::Severity;
 use serde_json::Value;
 use serde_json::json;
 
@@ -313,8 +315,17 @@ impl Shell {
     /// Writes the selected setup's verified program to the Export tab's path through
     /// `job.run` with `output`; the engine writes only files the oracle passed.
     pub fn export(&mut self) {
+        self.begin(Scope::Export(self.setup.clone().unwrap_or_default()));
         if let Some(why) = self.export_lock() {
-            self.panel.last_export = Some(Err(format!("Export locked: {why}")));
+            let text = format!("Export locked: {why}");
+            self.msgs.push(
+                Severity::Error,
+                code::EXPORT_LOCKED,
+                text.clone(),
+                None,
+                None,
+            );
+            self.panel.last_export = Some(Err(text));
             return;
         }
         let (Some(setup), path) = (self.setup.clone(), self.panel.export_path.trim().to_owned())
@@ -322,7 +333,15 @@ impl Shell {
             return;
         };
         if path.is_empty() {
-            self.panel.last_export = Some(Err("Type the output file's path first".to_owned()));
+            let text = "Type the output file's path first".to_owned();
+            self.msgs.push(
+                Severity::Error,
+                code::NO_OUTPUT_PATH,
+                text.clone(),
+                None,
+                None,
+            );
+            self.panel.last_export = Some(Err(text));
             return;
         }
         let shown: Vec<String> = match self.calculation(&setup) {
@@ -339,6 +358,7 @@ impl Shell {
         let params = json!({ "session": true, "setup": setup, "output": path });
         match self.call("job.run", params) {
             Ok(v) => {
+                self.msgs.diagnostics(&v, "job.run");
                 let files = v["value"]["files"].as_array().cloned().unwrap_or_default();
                 let written: Vec<String> = files
                     .iter()
@@ -359,11 +379,19 @@ impl Shell {
                     Ok(format!("Wrote setup {setup}: {}", names.join(", ")))
                 } else {
                     // Cannot happen while the pipeline is deterministic; never silent if it does.
-                    Err(format!(
+                    let text = format!(
                         "Wrote setup {setup}: {}, but the files differ from the program the \
                          G-code tab shows; Calculate again and compare",
                         names.join(", ")
-                    ))
+                    );
+                    self.msgs.push(
+                        Severity::Error,
+                        code::EXPORT_MISMATCH,
+                        text.clone(),
+                        None,
+                        None,
+                    );
+                    Err(text)
                 });
             }
             Err(e) => {
@@ -371,7 +399,7 @@ impl Shell {
                     "Export failed: {}: {}; nothing was written",
                     e.code, e.message
                 )));
-                self.ws.message = Some(error_message(&e));
+                self.msgs.error(&e, "job.run");
             }
         }
     }

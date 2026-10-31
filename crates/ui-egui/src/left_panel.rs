@@ -179,6 +179,7 @@ impl Shell {
             ui.label(format!("Controller dialect: {dialect}"));
         }
         if chosen != current {
+            self.begin(crate::messages::Scope::Edit("machine".to_owned()));
             self.edit(
                 "job.edit",
                 json!({
