@@ -192,3 +192,60 @@ fn zlevel_roughing_of_a_hemisphere_on_a_block_passes_the_oracle_with_its_allowan
     assert!(least >= allowance - 0.01, "{least}");
     assert!(least <= allowance + 0.05, "{least}");
 }
+
+/// A 3D operation on a drawing: job validation refuses it at the operation's part, and the
+/// verification reference, which derives a part from drawings only (D36), refuses it at its
+/// kind (the catch-all arm of #92), for every 3D kind.
+#[test]
+fn a_3d_operation_on_a_drawing_is_unsupported_by_the_job_and_the_reference() {
+    use pathcraft_geom::Polyline;
+    use pathcraft_geom::Vec2;
+    use pathcraft_geom::Vertex;
+    let square = Polyline::new(
+        [(0.0, 0.0), (50.0, 0.0), (50.0, 30.0), (0.0, 30.0)]
+            .iter()
+            .map(|&(x, y)| Vertex::line(Vec2::new(x, y)))
+            .collect(),
+        true,
+    )
+    .unwrap();
+    let curves = vec![square];
+    for kind in [
+        json!({ "dropcutter": { "stepover": 1 } }),
+        json!({ "waterline": {} }),
+        json!({ "zlevel": {} }),
+    ] {
+        let job = commands::job::example_job_with(|v| {
+            v["parts"][0]["source"] =
+                json!({ "path": "plate.dxf", "sha256": "0".repeat(64), "format": "dxf" });
+            v["setups"][0]["operations"][0]["kind"] = kind.clone();
+        });
+        let machines = crate::tests::ctx_with(&[]).machines;
+        let errs = pathcraft_job::Job::from_json(&job.to_string(), &machines).unwrap_err();
+        assert_eq!(
+            errs.iter()
+                .map(|e| (e.code, e.location.to_string()))
+                .collect::<Vec<_>>(),
+            [(
+                "unsupported",
+                "/setups/0/operations/0/geometry/part".to_owned()
+            )],
+            "{kind}"
+        );
+        // The reference reads the job as it is, unvalidated.
+        let job: pathcraft_job::Job = serde_json::from_value(job).unwrap();
+        let view = |_: &str| {
+            Some(pathcraft_reference::PartView {
+                curves: Some(curves.as_slice()),
+                top: 0.0,
+            })
+        };
+        let e = pathcraft_reference::setup_cuts(&job, 0, &view).unwrap_err();
+        assert_eq!(
+            (e.code, e.pointer.as_str()),
+            ("unsupported", "/setups/0/operations/0/kind"),
+            "{kind}"
+        );
+        assert!(e.message.contains("verify_part"), "{}", e.message);
+    }
+}
