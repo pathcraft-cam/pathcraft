@@ -1,0 +1,401 @@
+//! The cutter-location surface along a pass: drop-cutter samples, the edges of the part's
+//! contact found by bisection, and the adaptive refinement that keeps the straight moves between
+//! samples on or above the cutter-location surface (the module note of `dropcutter` has the
+//! argument).
+
+use pathcraft_geom::UnitVec3;
+use pathcraft_geom::Vec2;
+use pathcraft_geom::Vec3;
+use pathcraft_mesh::Bvh;
+use pathcraft_mesh::DropCutter;
+use pathcraft_mesh::DropError;
+use pathcraft_tool::Cutter;
+
+/// How far (mm) a straight move may dip below the cutter-location surface between two samples:
+/// the chordal tolerance. A move is accepted when its mid-point lies within half of it (on a
+/// concave stretch the deviation is then at most this everywhere), or when the upper bound over
+/// the move lies within it.
+pub const CHORD_TOL: f64 = 0.002;
+/// Moves are not split below this length (mm); a shorter move that still fails is replaced by a
+/// lift over the bound (a vertical move up, a level move, a vertical move down).
+pub const MIN_STEP: f64 = 0.002;
+/// The recursion bound of the refinement (AGENTS.md rule 3); the halving reaches [`MIN_STEP`]
+/// long before it from any sample spacing the strategy uses.
+const MAX_DEPTH: usize = 48;
+/// The smallest widening (mm) of the cutter for an upper bound; a wider cutter bounds a shorter
+/// stretch too.
+const MIN_WIDEN: f64 = 1e-4;
+/// A point within this distance (mm) of the straight line through its neighbours is dropped.
+const COLLINEAR: f64 = 1e-6;
+/// The longest stretch (points) merged into one straight move, which bounds the merge's work.
+const MAX_MERGE: usize = 256;
+
+/// Why sampling stopped.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SurfaceError {
+    Drop(DropError),
+    /// More drop-cutter queries than the budget allows.
+    Budget {
+        limit: usize,
+    },
+}
+
+impl From<DropError> for SurfaceError {
+    fn from(e: DropError) -> Self {
+        SurfaceError::Drop(e)
+    }
+}
+
+/// The surface the tool tip may run on: the drop-cutter height of the cutter grown by the radial
+/// allowance, raised by the axial allowance, and never below the floor.
+pub struct Surface<'a> {
+    bvh: &'a Bvh,
+    /// The cutter grown by the radial allowance.
+    grown: Cutter,
+    drop: DropCutter<'a>,
+    /// Added to the grown cutter's tip height: the axial allowance (see `grow`).
+    lift: f64,
+    floor: f64,
+    /// Queries left.
+    budget: usize,
+    limit: usize,
+    /// Points raised to the floor: the first one and how many.
+    pub floored: Option<(Vec2, usize)>,
+}
+
+/// The cutter grown by `a` in every direction (its Minkowski sum with a ball of radius `a`): a
+/// ball stays a ball, a bull-nose keeps its flat and grows its corner, a flat end mill becomes a
+/// bull-nose with corner `a`. Its lowest point lies `a` below the tip of the cutter it grows.
+pub fn grow(c: Cutter, a: f64) -> Cutter {
+    if a <= 0.0 {
+        return c;
+    }
+    match c {
+        Cutter::Flat { d } => Cutter::Bull {
+            d: d + 2.0 * a,
+            r: a,
+        },
+        Cutter::Ball { d } => Cutter::Ball { d: d + 2.0 * a },
+        Cutter::Bull { d, r } => Cutter::Bull {
+            d: d + 2.0 * a,
+            r: r + a,
+        },
+    }
+}
+
+/// The cutter whose profile is `c`'s moved outwards by `h` > 0 (a flat centre of radius `h`):
+/// `profile_h(ρ) = profile(max(0, ρ − h))`. Its drop height at a point bounds `c`'s anywhere
+/// within `h` of that point from above.
+pub fn widen(c: Cutter, h: f64) -> Cutter {
+    match c {
+        Cutter::Flat { d } => Cutter::Flat { d: d + 2.0 * h },
+        Cutter::Ball { d } => Cutter::Bull {
+            d: d + 2.0 * h,
+            r: d / 2.0,
+        },
+        Cutter::Bull { d, r } => Cutter::Bull { d: d + 2.0 * h, r },
+    }
+}
+
+/// One pass traced over the part: the stretches where the cutter touches it, as tip points with
+/// every straight move between them checked, and the stretches where it does not.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Traced {
+    pub runs: Vec<Vec<Vec3>>,
+    /// Whether the first run starts at the pass's start and the last run ends at its end.
+    pub from_start: bool,
+    pub to_end: bool,
+    /// Stretches without contact, from and to.
+    pub gaps: Vec<(Vec2, Vec2)>,
+}
+
+impl<'a> Surface<'a> {
+    /// `allowance_xy` grows the cutter, `allowance_z` is then the tip's height above the grown
+    /// cutter's lowest point (see the module note of `dropcutter`).
+    pub fn new(
+        bvh: &'a Bvh,
+        cutter: Cutter,
+        allowance_xy: f64,
+        allowance_z: f64,
+        floor: f64,
+        budget: usize,
+    ) -> Result<Surface<'a>, SurfaceError> {
+        let grown = grow(cutter, allowance_xy);
+        let drop = DropCutter::new(bvh, &grown, UnitVec3::Z)?;
+        Ok(Surface {
+            bvh,
+            grown,
+            drop,
+            lift: allowance_z,
+            floor,
+            budget,
+            limit: budget,
+            floored: None,
+        })
+    }
+
+    /// The cutter (grown by the radial allowance) the surface is dropped with.
+    pub fn grown(&self) -> Cutter {
+        self.grown
+    }
+
+    /// How many drop-cutter queries were made.
+    pub fn used(&self) -> usize {
+        self.limit - self.budget
+    }
+
+    fn spend(&mut self) -> Result<(), SurfaceError> {
+        if self.budget == 0 {
+            return Err(SurfaceError::Budget { limit: self.limit });
+        }
+        self.budget -= 1;
+        Ok(())
+    }
+
+    fn height(&mut self, p: Vec2, tip: Option<f64>, count: bool) -> Option<f64> {
+        let z = tip? + self.lift;
+        if z < self.floor {
+            if count {
+                let f = self.floored.get_or_insert((p, 0));
+                f.1 += 1;
+            }
+            return Some(self.floor);
+        }
+        Some(z)
+    }
+
+    /// The tip height at `p`, `None` where the cutter has no part beneath it.
+    pub fn at(&mut self, p: Vec2) -> Result<Option<f64>, SurfaceError> {
+        self.spend()?;
+        let c = self.drop.drop_at(Vec3::new(p.x, p.y, 0.0))?;
+        Ok(self.height(p, c.map(|c| c.tip.z), true))
+    }
+
+    /// An upper bound of the tip height anywhere within `h` of `p` (the widened cutter's drop),
+    /// `None` when no part lies within the cutter's reach of that disc.
+    pub fn upper(&mut self, p: Vec2, h: f64) -> Result<Option<f64>, SurfaceError> {
+        self.spend()?;
+        let wide = widen(self.grown, h.max(MIN_WIDEN));
+        let c = DropCutter::new(self.bvh, &wide, UnitVec3::Z)?.drop_at(Vec3::new(p.x, p.y, 0.0))?;
+        Ok(self.height(p, c.map(|c| c.tip.z), false))
+    }
+
+    /// The pass from `p` to `q`, sampled at most `spacing` apart.
+    pub fn trace(&mut self, p: Vec2, q: Vec2, spacing: f64) -> Result<Traced, SurfaceError> {
+        let len = (q - p).length();
+        let n = (len / spacing).ceil().max(1.0);
+        if !(n.is_finite() && n < self.budget as f64) {
+            return Err(SurfaceError::Budget { limit: self.limit });
+        }
+        let n = n as usize;
+        let at = |i: usize| {
+            if i == n {
+                q
+            } else {
+                p + (q - p) * (i as f64 / n as f64)
+            }
+        };
+        let mut out = Traced::default();
+        let mut run: Vec<Vec3> = Vec::new();
+        let mut gap_from: Option<Vec2> = None;
+        let mut prev: Option<(Vec2, Option<f64>)> = None;
+        for i in 0..=n {
+            let x = at(i);
+            let z = self.at(x)?;
+            match (prev, z) {
+                (None, Some(z)) => {
+                    out.from_start = true;
+                    run.push(Vec3::new(x.x, x.y, z));
+                }
+                (None, None) => gap_from = Some(x),
+                (Some((a, Some(za))), Some(zb)) => {
+                    self.refine(
+                        Vec3::new(a.x, a.y, za),
+                        Vec3::new(x.x, x.y, zb),
+                        0,
+                        &mut run,
+                    )?;
+                }
+                (Some((a, Some(za))), None) => {
+                    // The contact ends between a and x: find its edge, end the run there.
+                    let (last, zl, first_off) = self.edge(a, za, x)?;
+                    self.refine(
+                        Vec3::new(a.x, a.y, za),
+                        Vec3::new(last.x, last.y, zl),
+                        0,
+                        &mut run,
+                    )?;
+                    out.runs.push(std::mem::take(&mut run));
+                    gap_from = Some(first_off);
+                }
+                (Some((a, None)), Some(zb)) => {
+                    // The contact starts between a and x.
+                    let (first, zf, last_off) = self.edge(x, zb, a)?;
+                    if let Some(g) = gap_from.take() {
+                        out.gaps.push((g, last_off));
+                    }
+                    run.push(Vec3::new(first.x, first.y, zf));
+                    self.refine(
+                        Vec3::new(first.x, first.y, zf),
+                        Vec3::new(x.x, x.y, zb),
+                        0,
+                        &mut run,
+                    )?;
+                }
+                (Some((_, None)), None) => {}
+            }
+            prev = Some((x, z));
+        }
+        match prev {
+            Some((_, Some(_))) => {
+                out.to_end = true;
+                out.runs.push(run);
+            }
+            _ => {
+                if let Some(g) = gap_from {
+                    out.gaps.push((g, q));
+                }
+            }
+        }
+        for r in &mut out.runs {
+            *r = merge(r);
+        }
+        Ok(out)
+    }
+
+    /// Bisects between `on` (with contact, height `z`) and `off` (without) down to
+    /// [`MIN_STEP`]: the last point with contact, its height, and the first point without.
+    fn edge(&mut self, on: Vec2, z: f64, off: Vec2) -> Result<(Vec2, f64, Vec2), SurfaceError> {
+        let (mut a, mut za, mut b) = (on, z, off);
+        for _ in 0..MAX_DEPTH {
+            if (b - a).length() <= MIN_STEP {
+                break;
+            }
+            let m = (a + b) * 0.5;
+            match self.at(m)? {
+                Some(zm) => {
+                    a = m;
+                    za = zm;
+                }
+                None => b = m,
+            }
+        }
+        Ok((a, za, b))
+    }
+
+    /// Appends the moves from `a` (already in `out`) to `b`: the straight move when it is
+    /// within the tolerance, else the two halves at the mid-point's height, and at the shortest
+    /// length a lift over the upper bound.
+    fn refine(
+        &mut self,
+        a: Vec3,
+        b: Vec3,
+        depth: usize,
+        out: &mut Vec<Vec3>,
+    ) -> Result<(), SurfaceError> {
+        let (pa, pb) = (a.xy(), b.xy());
+        let len = (pb - pa).length();
+        let mid = (pa + pb) * 0.5;
+        let low = a.z.min(b.z);
+        // The rigorous test: nothing within the move's reach holds the tip above its lowest end
+        // (plus the tolerance).
+        let bound = self.upper(mid, len / 2.0)?;
+        let Some(bound) = bound else {
+            out.push(b);
+            return Ok(());
+        };
+        if bound <= low + CHORD_TOL {
+            out.push(b);
+            return Ok(());
+        }
+        if len <= MIN_STEP || depth >= MAX_DEPTH {
+            // Lift over the bound: up at a, across, down at b. Every point of the level move
+            // has its tip at or above the bound of the stretch, and the vertical moves rise above
+            // a valid tip height.
+            let top = bound.max(a.z).max(b.z);
+            if top > a.z {
+                out.push(Vec3::new(a.x, a.y, top));
+            }
+            if top > b.z {
+                out.push(Vec3::new(b.x, b.y, top));
+            }
+            out.push(b);
+            return Ok(());
+        }
+        // The mid-point, on both sides: above the chord it is the concave case's test, below
+        // it a valley (safe) or a jump of the surface where the cutter's rim reaches a wall
+        // between the mid-point and an end, which only splitting finds.
+        let chord = (a.z + b.z) / 2.0;
+        let zm = match self.at(mid)? {
+            Some(z) if (z - chord).abs() <= CHORD_TOL / 2.0 && self.quarters_hold(a, b)? => {
+                out.push(b);
+                return Ok(());
+            }
+            Some(z) => z,
+            // No part within reach at the mid-point: the chord's height there is safe, and the
+            // halves are checked on their own.
+            None => chord,
+        };
+        let m = Vec3::new(mid.x, mid.y, zm);
+        self.refine(a, m, depth + 1, out)?;
+        self.refine(m, b, depth + 1, out)
+    }
+}
+
+impl Surface<'_> {
+    /// Whether the surface at the quarter points of the move from `a` to `b` lies within half
+    /// the tolerance of it too (where the touching point changes inside the move, the deviation
+    /// is concave only piecewise, and one mid-point does not see a bulge beside it).
+    fn quarters_hold(&mut self, a: Vec3, b: Vec3) -> Result<bool, SurfaceError> {
+        for t in [0.25, 0.75] {
+            let p = a + (b - a) * t;
+            if let Some(z) = self.at(p.xy())?
+                && (z - p.z).abs() > CHORD_TOL / 2.0
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+/// Drops the points that lie within [`COLLINEAR`] of the straight move through their
+/// neighbours (a flat floor, a plane slope): every dropped point stays that close to the move
+/// that replaces it.
+pub fn merge(pts: &[Vec3]) -> Vec<Vec3> {
+    let mut pts = pts.to_vec();
+    pts.dedup();
+    let mut out: Vec<Vec3> = Vec::with_capacity(pts.len());
+    let mut i = 0;
+    while let Some(&a) = pts.get(i) {
+        out.push(a);
+        let mut j = i + 1;
+        // Extend the move from a while every point it skips stays on it.
+        while j + 1 < pts.len() && j + 1 - i <= MAX_MERGE {
+            let Some(&c) = pts.get(j + 1) else { break };
+            let ok = pts
+                .get(i + 1..=j)
+                .is_some_and(|skipped| skipped.iter().all(|&p| off_line(p, a, c) <= COLLINEAR));
+            if !ok {
+                break;
+            }
+            j += 1;
+        }
+        if j >= pts.len() {
+            break;
+        }
+        i = j;
+    }
+    out
+}
+
+/// The distance from `p` to the segment from `a` to `c`.
+fn off_line(p: Vec3, a: Vec3, c: Vec3) -> f64 {
+    let d = c - a;
+    let dd = d.dot(d);
+    if dd <= 0.0 {
+        return (p - a).length();
+    }
+    let t = ((p - a).dot(d) / dd).clamp(0.0, 1.0);
+    (p - (a + d * t)).length()
+}
