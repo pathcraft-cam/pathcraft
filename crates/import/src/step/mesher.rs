@@ -345,22 +345,25 @@ fn sample_edge(
     let closed = e.v.0 == e.v.1;
     match (curve.period(), curve.domain()) {
         (Some(p), _) => {
-            // From a to b in the edge's direction along the curve.
-            if e.same_sense {
-                while b <= a {
-                    b += p;
-                }
-                if closed || b - a > p {
-                    b = a + p;
-                }
+            // From a to b in the edge's direction along the curve: at most one period on, a
+            // whole one for a closed edge.
+            let ahead = (b - a).rem_euclid(p);
+            let ahead = if closed || ahead <= 0.0 || ahead.is_nan() {
+                p
             } else {
-                while b >= a {
-                    b -= p;
-                }
-                if closed || a - b > p {
-                    b = a - p;
-                }
-            }
+                ahead
+            };
+            b = if e.same_sense {
+                a + ahead.min(p)
+            } else {
+                let back = (a - b).rem_euclid(p);
+                let back = if closed || back <= 0.0 || back.is_nan() {
+                    p
+                } else {
+                    back
+                };
+                a - back.min(p)
+            };
         }
         (None, Some((lo, hi))) => {
             if closed {
