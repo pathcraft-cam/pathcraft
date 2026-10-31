@@ -4,6 +4,10 @@
 
 use crate::RibbonTab;
 use crate::Shell;
+use crate::icons::Icon;
+use crate::theme;
+use crate::theme::ActionButton;
+use crate::theme::Tone;
 use crate::workspace::Selection;
 use egui::Ui;
 use serde_json::Value;
@@ -20,10 +24,55 @@ pub const OP_KINDS: [(&str, &str); 7] = [
     ("waterline", "Add waterline"),
 ];
 
+/// The icon of a ribbon or strip button, by its label.
+pub(crate) fn action_icon(label: &str) -> Option<Icon> {
+    Some(match label {
+        "New job" => Icon::NewJob,
+        "Open" => Icon::Open,
+        "Save" => Icon::Save,
+        "Save as" => Icon::SaveAs,
+        "Undo" => Icon::Undo,
+        "Redo" => Icon::Redo,
+        "Add setup" => Icon::AddSetup,
+        "Remove setup" => Icon::RemoveSetup,
+        "Edit tools" => Icon::Tool,
+        "Import part" => Icon::Import,
+        "Add facing" => Icon::Facing,
+        "Add profile" => Icon::Profile,
+        "Add pocket" => Icon::Pocket,
+        "Add drill" => Icon::Drill,
+        // The 3D operations share the generic operation icon until they have their own.
+        "Add Z-level roughing" | "Add raster finishing" | "Add waterline" => Icon::Operation,
+        "Move up" => Icon::MoveUp,
+        "Move down" => Icon::MoveDown,
+        "Remove operation" => Icon::Remove,
+        "Calculate setup" | "Calculate all" => Icon::Calculate,
+        "Export G-code" => Icon::Export,
+        _ => return None,
+    })
+}
+
+/// The primary action of its part of the ribbon: drawn in the accent colour.
+fn tone(label: &str) -> Tone {
+    match label {
+        "Calculate all" | "Calculate setup" | "Export G-code" => Tone::Primary,
+        _ => Tone::Normal,
+    }
+}
+
+/// The button of a ribbon or strip action: its icon, in the accent colour for the primary one.
+pub(crate) fn action_button(label: &str) -> ActionButton<'_> {
+    let b = ActionButton::new(label).tone(tone(label));
+    match action_icon(label) {
+        Some(i) => b.icon(i),
+        None => b,
+    }
+}
+
 /// A button that runs commands; disabled with a reason, the commands as its tooltip (from
 /// [`crate::actions`], the table the UI tests check every action against).
 fn action(ui: &mut Ui, label: &str, enabled: Result<(), &str>) -> bool {
-    let r = ui.add_enabled(enabled.is_ok(), egui::Button::new(label));
+    let r = ui.add_enabled(enabled.is_ok(), action_button(label));
     let r = match enabled {
         Ok(()) => match crate::actions::tooltip(label) {
             Some(t) => r.on_hover_text(t),
@@ -36,27 +85,26 @@ fn action(ui: &mut Ui, label: &str, enabled: Result<(), &str>) -> bool {
 
 /// A text field with a visible label that is also its accessibility label.
 pub(crate) fn labelled_text(ui: &mut Ui, label: &str, text: &mut String, width: f32) {
-    let l = ui.label(label);
-    ui.add(egui::TextEdit::singleline(text).desired_width(width))
-        .labelled_by(l.id);
+    theme::labelled_text_edit(ui, label, text, width);
 }
 
 impl Shell {
     pub(crate) fn ribbon_ui(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            for tab in RibbonTab::ALL {
-                ui.selectable_value(&mut self.ribbon, tab, tab.label());
-            }
-            ui.separator();
+            theme::tabs(ui, &mut self.ribbon, &RibbonTab::ALL, RibbonTab::label);
+            ui.add_space(theme::space::L);
+            theme::divider(ui);
+            ui.add_space(theme::space::S);
             self.strip_ui(ui);
         });
+        ui.add_space(theme::space::XS);
         ui.horizontal_wrapped(|ui| match self.ribbon {
             RibbonTab::Job => self.job_tab(ui),
             RibbonTab::Geometry => self.geometry_tab(ui),
             RibbonTab::Toolpaths => self.toolpaths_tab(ui),
             RibbonTab::Export => self.export_tab(ui),
             RibbonTab::Simulation => {
-                ui.weak(self.ribbon.placeholder());
+                theme::hint(ui, self.ribbon.placeholder());
             }
         });
         self.message_ui(ui);
@@ -82,7 +130,14 @@ impl Shell {
             let setups = self.setups.clone();
             self.calculate(setups);
         }
-        ui.label(self.job_status());
+        let (stale, all) = self.out_of_date();
+        let (icon, color) = match (&self.ws.job, stale) {
+            (None, _) => (Icon::Info, theme::color::HINT),
+            (Some(_), 0) if all > 0 => (Icon::Verified, theme::color::OK),
+            (Some(_), 0) => (Icon::Info, theme::color::LABEL),
+            (Some(_), _) => (Icon::OutOfDate, theme::color::WARNING),
+        };
+        theme::icon_text(ui, icon, color, self.job_status());
     }
 
     fn job_tab(&mut self, ui: &mut Ui) {
@@ -118,7 +173,7 @@ impl Shell {
             });
             self.open_job("job.new", p);
         }
-        ui.separator();
+        theme::divider(ui);
         labelled_text(ui, "Job file", &mut self.ws.file_path, 220.0);
         let path_given = if self.ws.file_path.trim().is_empty() {
             Err("Type the job file's path first")
@@ -147,7 +202,7 @@ impl Shell {
             self.edit("job.save", p);
         }
         ui.checkbox(&mut self.ws.discard, "Discard unsaved edits");
-        ui.separator();
+        theme::divider(ui);
         let undo = match &self.ws.job {
             Some(j) if !j.undo.is_empty() => Ok(()),
             _ => Err("Nothing to undo"),
@@ -162,7 +217,7 @@ impl Shell {
         if action(ui, "Redo", redo) {
             self.edit("job.redo", json!({}));
         }
-        ui.separator();
+        theme::divider(ui);
         if action(ui, "Add setup", has_job) {
             self.ws.new_setup = true;
             self.left = crate::LeftTab::Setup;
@@ -184,7 +239,7 @@ impl Shell {
             );
         }
         if ui
-            .add_enabled(has_job.is_ok(), egui::Button::new("Edit tools"))
+            .add_enabled(has_job.is_ok(), action_button("Edit tools"))
             .clicked()
         {
             self.ws.tools_open = !self.ws.tools_open;
@@ -215,8 +270,11 @@ impl Shell {
         if action(ui, "Import part", ok) {
             self.import_part();
         }
-        ui.separator();
-        ui.weak("Move, rotate, scale, mirror: select a part and edit its transform");
+        theme::divider(ui);
+        theme::hint(
+            ui,
+            "Move, rotate, scale, mirror: select a part and edit its transform",
+        );
     }
 
     /// `part.import` reads the file and reports its hash; `job.edit` adds it to the job.
@@ -299,7 +357,7 @@ impl Shell {
                 self.left = crate::LeftTab::GeometryOps;
             }
         }
-        ui.separator();
+        theme::divider(ui);
         let selected = match (&self.ws.selection, &self.ws.job) {
             (Selection::Op(id), Some(j)) => j.find_op(id).map(|(s, o)| (id.clone(), s, o)),
             _ => None,
@@ -338,6 +396,7 @@ impl Shell {
         {
             self.edit("op.remove", json!({ "id": id }));
         }
+        theme::divider(ui);
         if action(ui, "Calculate setup", setup)
             && let Some(id) = self.setup.clone()
         {
@@ -350,22 +409,26 @@ impl Shell {
         let Some(m) = &self.ws.message else {
             return;
         };
-        let color = if m.error {
-            ui.visuals().error_fg_color
+        let severity = if m.error {
+            theme::Severity::Error
         } else {
-            ui.visuals().warn_fg_color
+            theme::Severity::Warning
         };
+        let color = severity.color();
         let mut dismiss = false;
-        ui.horizontal_wrapped(|ui| {
-            ui.vertical(|ui| {
-                for line in m.lines.iter().take(12) {
-                    ui.colored_label(color, line);
-                }
-                if m.lines.len() > 12 {
-                    ui.weak(format!("… and {} more", m.lines.len() - 12));
-                }
+        ui.add_space(theme::space::XS);
+        theme::notice(ui, severity, |ui| {
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    for line in m.lines.iter().take(12) {
+                        ui.colored_label(color, line);
+                    }
+                    if m.lines.len() > 12 {
+                        theme::hint(ui, format!("… and {} more", m.lines.len() - 12));
+                    }
+                });
+                dismiss = ui.add(ActionButton::new("Dismiss").small()).clicked();
             });
-            dismiss = ui.small_button("Dismiss").clicked();
         });
         if dismiss {
             self.ws.message = None;

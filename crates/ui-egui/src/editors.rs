@@ -1,8 +1,7 @@
 //! The editors (architecture §9.1): operations (facing, profile, pocket, drill, dropcutter,
 //! waterline, zlevel), setup, part and tool library. Each is a [`Form`] over a value of the open
 //! job; applying it sends one command (`op.update`, `op.add` or `job.edit`), so each apply is one
-//! undo step, and the engine
-//! validates the whole job before it accepts anything.
+//! undo step, and the engine validates the whole job before it accepts anything.
 
 use crate::Shell;
 use crate::form::Field;
@@ -11,6 +10,9 @@ use crate::form::Kind;
 use crate::form::Variant;
 use crate::form::json_patch;
 use crate::form::merge_diff;
+use crate::icons::Icon;
+use crate::theme;
+use crate::theme::ActionButton;
 use crate::workspace::Message;
 use crate::workspace::Selection;
 use egui::Ui;
@@ -50,32 +52,74 @@ pub(crate) fn new_kind(kind: &str) -> Value {
     }
 }
 
-/// The fields of an operation of `kind`; `tools` and `parts` are the job's ids.
+/// The icon of an operation kind.
+pub(crate) fn kind_icon(kind: &str) -> Icon {
+    match kind {
+        "facing" => Icon::Facing,
+        "profile" => Icon::Profile,
+        "pocket" => Icon::Pocket,
+        "drill" => Icon::Drill,
+        _ => Icon::Operation,
+    }
+}
+
+/// The title of an operation kind's own group of fields: `pocket` gives "Pocket".
+pub(crate) fn kind_title(kind: &str) -> String {
+    let mut c = kind.chars();
+    match c.next() {
+        _ if kind == "dropcutter" => "Raster finishing".to_owned(),
+        _ if kind == "zlevel" => "Z-level roughing".to_owned(),
+        Some(first) => first
+            .to_uppercase()
+            .chain(c)
+            .collect::<String>()
+            .replace('_', " "),
+        None => "Operation".to_owned(),
+    }
+}
+
+/// The fields of an operation of `kind` in titled groups (operation, geometry, the kind's own
+/// fields, feeds, heights, linking); `tools` and `parts` are the job's ids.
 pub(crate) fn op_fields(kind: &str, tools: &[String], parts: &[String]) -> Vec<Field> {
     let mut part_options = vec![String::new()];
     part_options.extend(parts.iter().cloned());
-    let mut f = vec![
-        Field::new("Operation name", "/name", Kind::Text { required: false }),
-        Field::new("Enabled", "/enabled", Kind::Bool),
-        Field::new("Tool", "/tool", Kind::Choice(tools.to_vec())),
-        Field::new(
-            "Geometry part",
-            "/geometry/part",
-            Kind::Choice(part_options),
+    let head = vec![
+        Field::section(
+            "Operation",
+            vec![
+                Field::new("Operation name", "/name", Kind::Text { required: false }),
+                Field::new("Enabled", "/enabled", Kind::Bool),
+                Field::new("Tool", "/tool", Kind::Choice(tools.to_vec())),
+            ],
         ),
-        Field::new(
-            "Selection",
-            "/geometry/select",
-            Kind::Variant {
-                optional: false,
-                variants: vec![
-                    Variant::unit("all"),
-                    Variant::with("curves", vec![Field::new("Curves", "", Kind::IntList)]),
-                    Variant::with("regions", vec![Field::new("Regions", "", Kind::IntList)]),
-                ],
-            },
+        Field::section(
+            "Geometry selection",
+            vec![
+                Field::new(
+                    "Geometry part",
+                    "/geometry/part",
+                    Kind::Choice(part_options),
+                ),
+                Field::new(
+                    "Selection",
+                    "/geometry/select",
+                    Kind::Variant {
+                        optional: false,
+                        variants: vec![
+                            Variant::unit("all"),
+                            Variant::with("curves", vec![Field::new("Curves", "", Kind::IntList)]),
+                            Variant::with(
+                                "regions",
+                                vec![Field::new("Regions", "", Kind::IntList)],
+                            ),
+                        ],
+                    },
+                ),
+            ],
         ),
     ];
+    // The kind's own fields.
+    let mut f = Vec::new();
     let k = format!("/kind/{kind}");
     let dir = || {
         Field::choice_or_default(
@@ -176,17 +220,31 @@ pub(crate) fn op_fields(kind: &str, tools: &[String], parts: &[String]) -> Vec<F
             },
         )
     };
-    f.extend([
-        Field::req("Spindle (rpm)", "/feeds/rpm"),
-        Field::req("Cut feed (mm/min)", "/feeds/cut"),
-        Field::req("Plunge feed (mm/min)", "/feeds/plunge"),
-        Field::num("Ramp feed (mm/min)", "/feeds/ramp"),
-        Field::num("Lead feed (mm/min)", "/feeds/lead"),
-        Field::num("Top (mm)", "/heights/top"),
-        Field::num("Bottom (mm)", "/heights/bottom"),
-        Field::num("Step down (mm)", "/heights/step_down"),
-        Field::num("Allowance XY (mm)", "/heights/allowance_xy"),
-        Field::num("Allowance Z (mm)", "/heights/allowance_z"),
+    let mut out = head;
+    if !f.is_empty() {
+        out.push(Field::section(&kind_title(kind), f));
+    }
+    out.push(Field::section(
+        "Feeds and speeds",
+        vec![
+            Field::req("Spindle (rpm)", "/feeds/rpm"),
+            Field::req("Cut feed (mm/min)", "/feeds/cut"),
+            Field::req("Plunge feed (mm/min)", "/feeds/plunge"),
+            Field::num("Ramp feed (mm/min)", "/feeds/ramp"),
+            Field::num("Lead feed (mm/min)", "/feeds/lead"),
+        ],
+    ));
+    out.push(Field::section(
+        "Heights",
+        vec![
+            Field::num("Top (mm)", "/heights/top"),
+            Field::num("Bottom (mm)", "/heights/bottom"),
+            Field::num("Step down (mm)", "/heights/step_down"),
+            Field::num("Allowance XY (mm)", "/heights/allowance_xy"),
+            Field::num("Allowance Z (mm)", "/heights/allowance_z"),
+        ],
+    ));
+    let linking = vec![
         Field::new(
             "Entry",
             "/linking/entry",
@@ -212,11 +270,13 @@ pub(crate) fn op_fields(kind: &str, tools: &[String], parts: &[String]) -> Vec<F
             "/linking/retract",
             &["full", "minimum", "keep_down"],
         ),
-    ]);
-    f
+    ];
+    out.push(Field::section("Entry and linking", linking));
+    out
 }
 
-/// The fields of a setup; `with_id` for a new one.
+/// The fields of a setup in titled groups (general, stock and material, coordinates, safe
+/// heights, verification); `with_id` for a new one.
 pub(crate) fn setup_fields(parts: &[String], with_id: bool) -> Vec<Field> {
     let mut f = Vec::new();
     if with_id {
@@ -232,8 +292,20 @@ pub(crate) fn setup_fields(parts: &[String], with_id: bool) -> Vec<Field> {
             },
         )
     };
-    f.extend([
-        Field::new("Setup name", "/name", Kind::Text { required: false }),
+    f.push(Field::new(
+        "Setup name",
+        "/name",
+        Kind::Text { required: false },
+    ));
+    let [
+        workholding,
+        stock,
+        material,
+        register,
+        origin,
+        clearance,
+        verify,
+    ] = [
         Field::new(
             "Workholding",
             "/workholding",
@@ -382,19 +454,42 @@ pub(crate) fn setup_fields(parts: &[String], with_id: bool) -> Vec<Field> {
                 o
             }),
         ),
-    ]);
-    f
+    ];
+    f.push(workholding);
+    vec![
+        Field::section("General", f),
+        Field::section("Stock and material", vec![stock, material]),
+        Field::section("Coordinates", vec![register, origin]),
+        Field::section("Safe heights", vec![clearance]),
+        Field::section("Verification", vec![verify]),
+    ]
 }
 
 pub(crate) fn part_fields() -> Vec<Field> {
     vec![
-        Field::choice_or_default("Units in file", "/units_in_file", &["mm", "inch"]),
-        Field::new("Transform", "/transform", Kind::Rows { rows: 3, cols: 4 }),
+        Field::section(
+            "Units",
+            vec![Field::choice_or_default(
+                "Units in file",
+                "/units_in_file",
+                &["mm", "inch"],
+            )],
+        ),
+        Field::section(
+            "Placement",
+            vec![
+                Field::new("Transform", "/transform", Kind::Rows { rows: 3, cols: 4 }).hint(
+                    "Rows of a 3 × 4 matrix: rotation, scale and mirror; the last column moves \
+                     (mm)",
+                ),
+            ],
+        ),
     ]
 }
 
+/// The fields of a tool in titled groups (identification, cutter shape, lengths, cutting).
 pub(crate) fn tool_fields() -> Vec<Field> {
-    vec![
+    let identity = vec![
         Field::new("Tool id", "/id", Kind::Text { required: true }),
         Field::new(
             "Tool number (T)",
@@ -402,6 +497,8 @@ pub(crate) fn tool_fields() -> Vec<Field> {
             Kind::Int { required: true },
         ),
         Field::new("Tool name", "/tool/name", Kind::Text { required: true }),
+    ];
+    let cutter = vec![
         Field::new(
             "Cutter",
             "/tool/cutter",
@@ -423,13 +520,23 @@ pub(crate) fn tool_fields() -> Vec<Field> {
             },
         ),
         Field::num("Measured diameter (mm)", "/tool/measured_d"),
+    ];
+    let lengths = vec![
         Field::req("Flute length (mm)", "/tool/flute_length"),
         Field::req("Shank diameter (mm)", "/tool/shank_d"),
         Field::req("Stickout (mm)", "/tool/stickout"),
         Field::req("Gauge length (mm)", "/tool/gauge_length"),
+    ];
+    let cutting = vec![
         Field::new("Flutes", "/tool/flutes", Kind::Int { required: true }),
         Field::new("Centre cutting", "/tool/center_cutting", Kind::Bool),
         Field::num("Max ramp angle (deg)", "/tool/max_ramp_angle"),
+    ];
+    vec![
+        Field::section("Identification", identity),
+        Field::section("Cutter shape", cutter),
+        Field::section("Lengths", lengths),
+        Field::section("Cutting", cutting),
     ]
 }
 
@@ -445,6 +552,20 @@ impl Shell {
         fields: &[Field],
         apply: &str,
     ) -> Option<Value> {
+        self.form_ui_with(ui, key, source, fields, apply, None).0
+    }
+
+    /// [`Shell::form_ui`] with a cancel button beside the apply button; the second value says
+    /// whether it was clicked.
+    pub(crate) fn form_ui_with(
+        &mut self,
+        ui: &mut Ui,
+        key: &str,
+        source: &Value,
+        fields: &[Field],
+        apply: &str,
+        cancel: Option<&str>,
+    ) -> (Option<Value>, bool) {
         let form = self
             .ws
             .forms
@@ -454,8 +575,20 @@ impl Shell {
             *form = Form::load(fields, source);
         }
         form.ui(ui, key, fields);
-        if !ui.button(apply).clicked() {
-            return None;
+        ui.add_space(theme::space::XS);
+        let (applied, cancelled) = ui
+            .horizontal(|ui| {
+                let a = ui.add(ActionButton::new(apply).icon(Icon::Verified).primary());
+                let c = cancel.is_some_and(|c| theme::button(ui, c).clicked());
+                (a.clicked(), c)
+            })
+            .inner;
+        ui.add_space(theme::space::M);
+        if cancelled {
+            return (None, true);
+        }
+        if !applied {
+            return (None, false);
         }
         let built = form.build(fields);
         if built.is_none() {
@@ -466,18 +599,24 @@ impl Shell {
             lines.extend(form.problems.iter().cloned());
             self.ws.message = Some(Message { error: true, lines });
         }
-        built
+        (built, false)
     }
 
     /// The inspector: the properties of the selection.
     pub(crate) fn inspector_ui(&mut self, ui: &mut Ui) {
-        ui.heading("Inspector");
+        theme::heading(ui, "Inspector");
+        ui.add_space(theme::space::XS);
         egui::ScrollArea::vertical()
             .id_salt("inspector_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| match self.ws.selection.clone() {
                 Selection::None => {
-                    ui.weak("Nothing selected");
+                    theme::label(ui, "Nothing selected");
+                    theme::hint(
+                        ui,
+                        "Select an operation or a part in the left panel's Geometry & \
+                         operations tab to edit it here.",
+                    );
                 }
                 Selection::Op(id) => self.op_editor(ui, &id),
                 Selection::NewOp(kind) => self.new_op_editor(ui, &kind),
@@ -493,14 +632,19 @@ impl Shell {
         };
         let (tools, parts) = (j.ids("tools"), j.ids("parts"));
         let kind = op_kind(&op);
-        ui.label(format!("Operation {id} · {kind}"));
+        selection_header(ui, kind_icon(&kind), &format!("Operation {id} · {kind}"));
         if let Some(st) = self.op_status(id) {
-            ui.label(format!("Status: {}", st.label()));
+            let (icon, color) = crate::left_panel::status_look(&st);
+            theme::icon_text(ui, icon, color, format!("Status: {}", st.label()));
         }
-        ui.weak(format!(
-            "Tool axis: {}",
-            serde_json::to_string(&op["tool_axis"]).unwrap_or_default()
-        ));
+        theme::hint(
+            ui,
+            format!(
+                "Tool axis: {}",
+                serde_json::to_string(&op["tool_axis"]).unwrap_or_default()
+            ),
+        );
+        ui.add_space(theme::space::XS);
         let fields = op_fields(&kind, &tools, &parts);
         let Some(new) = self.form_ui(ui, &format!("op:{id}"), &op, &fields, "Apply operation")
         else {
@@ -547,20 +691,34 @@ impl Shell {
             "kind": { kind: new_kind(kind) },
             "feeds": feeds,
         });
-        ui.label(format!("New {kind} operation in setup {setup_id}"));
+        selection_header(
+            ui,
+            kind_icon(kind),
+            &format!("New {kind} operation in setup {setup_id}"),
+        );
         if tools.is_empty() {
-            ui.colored_label(
-                ui.visuals().warn_fg_color,
+            theme::status(
+                ui,
+                theme::Severity::Warning,
                 "The job has no tools: add one in the tool library (Job tab)",
             );
         }
+        ui.add_space(theme::space::XS);
         let mut fields = op_fields(kind, &tools, &parts);
-        fields.insert(
-            0,
-            Field::new("Operation id", "/id", Kind::Text { required: false }),
+        let id_field = Field::new("Operation id", "/id", Kind::Text { required: false });
+        match fields.first_mut().map(|f| &mut f.kind) {
+            Some(Kind::Section { fields: first, .. }) => first.insert(0, id_field),
+            _ => fields.insert(0, id_field),
+        }
+        let (built, cancel) = self.form_ui_with(
+            ui,
+            "new-op",
+            &template,
+            &fields,
+            "Add the operation",
+            Some("Cancel new operation"),
         );
-        let built = self.form_ui(ui, "new-op", &template, &fields, "Add the operation");
-        if ui.button("Cancel new operation").clicked() {
+        if cancel {
             self.ws.selection = Selection::None;
             self.ws.forms.remove("new-op");
             return;
@@ -581,15 +739,16 @@ impl Shell {
             return;
         };
         let part = j.job["parts"][i].clone();
-        ui.label(format!("Part {id}"));
-        ui.weak(format!(
-            "{} · {}",
-            part["source"]["format"].as_str().unwrap_or_default(),
-            part["source"]["path"].as_str().unwrap_or_default()
-        ));
-        ui.weak(
-            "Transform: rows of a 3 × 4 matrix (rotation, scale and mirror; last column moves)",
+        selection_header(ui, Icon::Part, &format!("Part {id}"));
+        theme::hint(
+            ui,
+            format!(
+                "{} · {}",
+                part["source"]["format"].as_str().unwrap_or_default(),
+                part["source"]["path"].as_str().unwrap_or_default()
+            ),
         );
+        ui.add_space(theme::space::XS);
         let built = self.form_ui(
             ui,
             &format!("part:{id}"),
@@ -600,7 +759,10 @@ impl Shell {
         if let Some(new) = built {
             self.patch(&format!("/parts/{i}"), &part, &new, &format!("part {id}"));
         }
-        if ui.button("Remove part").clicked() {
+        if ui
+            .add(ActionButton::new("Remove part").icon(Icon::Remove))
+            .clicked()
+        {
             self.edit(
                 "job.edit",
                 json!({
@@ -631,11 +793,11 @@ impl Shell {
         }
         let mut open = true;
         // Over the 3D view, clear of the ribbon and the panels' editors.
-        let at = ctx.content_rect().center() - egui::vec2(160.0, 200.0);
+        let at = ctx.content_rect().center() - egui::vec2(190.0, 220.0);
         egui::Window::new("Tool library")
             .open(&mut open)
             .default_pos(at.max(egui::pos2(0.0, 120.0)))
-            .default_width(320.0)
+            .default_width(380.0)
             .vscroll(true)
             .show(ctx, |ui| self.tools_ui(ui));
         if !open {
@@ -646,25 +808,33 @@ impl Shell {
     fn tools_ui(&mut self, ui: &mut Ui) {
         let Some(j) = &self.ws.job else { return };
         let tools = j.job["tools"].as_array().cloned().unwrap_or_default();
-        for t in &tools {
-            let id = t["id"].as_str().unwrap_or_default().to_owned();
-            let text = format!(
-                "T{} {id} · {}",
-                crate::form::number_text(&t["tool"]["number"]),
-                t["tool"]["name"].as_str().unwrap_or_default()
-            );
+        theme::group_with(ui, Some(Icon::Tool), "Tools of the job", |ui| {
+            if tools.is_empty() {
+                theme::hint(ui, "No tools yet: fill in the new tool below and add it.");
+            }
+            for t in &tools {
+                let id = t["id"].as_str().unwrap_or_default().to_owned();
+                let text = format!(
+                    "T{} {id} · {}",
+                    crate::form::number_text(&t["tool"]["number"]),
+                    t["tool"]["name"].as_str().unwrap_or_default()
+                );
+                if ui
+                    .selectable_label(self.ws.tool_sel.as_deref() == Some(&id), text)
+                    .clicked()
+                {
+                    self.ws.tool_sel = Some(id);
+                }
+            }
             if ui
-                .selectable_label(self.ws.tool_sel.as_deref() == Some(&id), text)
+                .add(ActionButton::new("New tool").icon(Icon::Add))
                 .clicked()
             {
-                self.ws.tool_sel = Some(id);
+                self.ws.tool_sel = None;
+                self.ws.forms.remove("new-tool");
             }
-        }
-        if ui.button("New tool").clicked() {
-            self.ws.tool_sel = None;
-            self.ws.forms.remove("new-tool");
-        }
-        ui.separator();
+        });
+        ui.add_space(theme::space::S);
         let fields = tool_fields();
         match self.ws.tool_sel.clone() {
             Some(id) => {
@@ -672,7 +842,7 @@ impl Shell {
                     return;
                 };
                 let old = tools.get(i).cloned().unwrap_or_default();
-                ui.label(format!("Tool {id}"));
+                selection_header(ui, Icon::Tool, &format!("Tool {id}"));
                 if let Some(new) =
                     self.form_ui(ui, &format!("tool:{id}"), &old, &fields, "Apply tool")
                 {
@@ -687,7 +857,10 @@ impl Shell {
                         self.ws.tool_sel = Some(new_id.to_owned());
                     }
                 }
-                if ui.button("Remove tool").clicked() {
+                if ui
+                    .add(ActionButton::new("Remove tool").icon(Icon::Remove))
+                    .clicked()
+                {
                     self.edit(
                         "job.edit",
                         json!({
@@ -713,7 +886,7 @@ impl Shell {
                         "center_cutting": false,
                     }
                 });
-                ui.label("New tool");
+                selection_header(ui, Icon::Tool, "New tool");
                 if let Some(tool) = self.form_ui(ui, "new-tool", &template, &fields, "Add the tool")
                 {
                     let id = tool["id"].as_str().unwrap_or_default().to_owned();
@@ -734,4 +907,18 @@ impl Shell {
             }
         }
     }
+}
+
+/// The title above an editor: what is selected, with its icon.
+fn selection_header(ui: &mut Ui, icon: Icon, text: &str) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::space::S;
+        theme::icon(
+            ui,
+            icon,
+            theme::size::ICON + 4.0,
+            theme::color::ACCENT_STROKE,
+        );
+        theme::title(ui, text);
+    });
 }
