@@ -65,12 +65,12 @@ Notes:
   attribution conditions for them. `truck-assembly` states no licence in its manifest;
   `deny.toml` clarifies it as Apache-2.0 from that root `LICENSE`.
 * **Transcendental audit (architecture §10): truck calls `std` transcendental functions while
-  it converts the file** (rows below; not fixed or forked, D51). Since M3.13 none of those
-  results reaches the mesh: PathCraft compares truck's topology and vertex coordinates (copied
-  from the file) with its own reading and computes every point of the mesh itself, through
-  `geom::m`.
+  it converts the file** (rows below); it was not fixed or forked, and the owner accepted it
+  for v1 (D51), to be evaluated again later. Since M3.13 none of those results reaches the
+  mesh: PathCraft compares truck's topology and vertex coordinates (copied from the file) with
+  its own reading and computes every point of the mesh itself, through `geom::m`.
 * **Unmaintained**: `cgmath` (RUSTSEC-2026-0196) and `proc-macro-error` (RUSTSEC-2024-0370,
-  build time only) are ignored in `deny.toml` with reasons, for the owner to confirm (D51).
+  build time only) are ignored in `deny.toml` with reasons, accepted for v1 by the owner (D51).
 * **No randomness, clock or network reaches the import**: `rand` (with `chacha20`, `getrandom`)
   is linked only through truck-geotrait's public random-test helpers, `chrono` only through
   truck-stepio's STEP export header; neither is called when reading.

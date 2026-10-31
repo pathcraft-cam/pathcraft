@@ -199,10 +199,9 @@ Exit criteria:
   of detail apply by design (owner decision).
 - [ ] Undo/redo round-trips for all M1 ops (property test: random edit sequences, then undo all, returns the original job byte-for-byte).
 
-## M3 — 3D finishing and roughing (≈ 152 h)
+## M3 — 3D finishing and roughing (≈ 176 h)
 
-Blocked by: D51, D52 (the STEP criterion and M3.12; truck's transcendentals and unmaintained
-dependencies)
+Blocked by: —
 
 Scope: STEP import (pinned `truck-stepio` with the validation wrapper, architecture §3) and 3MF import, ball and bull-nose cutters, drop-cutter
 raster/parallel finishing, waterline, Z-level roughing with allowance, hemisphere and freeform corpus
@@ -227,7 +226,8 @@ before the finishing strategies.
 | M3.9 | `zlevel` roughing: the part sliced at step-down levels, each level pocketed with allowance (the M1 pocket on slices), unreachable material reported (after M3.2) | 16 | |
 | M3.10 | job, engine, CLI, MCP and UI: the `dropcutter`, `waterline` and `zlevel` operation kinds (additive, D27), mesh parts in `job.run`, the UI's editors for them and the action table entry for each | 12 | |
 | M3.11 | corpus: hemisphere (R25), stepped bosses, thin wall and a freeform part, generated in code as STL, with goldens, floors and injected faults; the exit-criterion tests on them (after M3.3, M3.7–M3.9) | 10 | |
-| M3.12 | STEP corpus: the 33 NIST CTC, FTC and STC files (AP203 and AP242) in `p3rd1x/pathcraft-corpus` (D50), fetched at a pinned commit and checked against its `SHA256SUMS` by `xtask`, never committed here; the import test (≥ 30/33, every failure an error) (after M3.5; **(proposed, open: D52)**: truck meshes 9 of the 33 files) | 8 | |
+| M3.12 | STEP corpus: the 33 NIST CTC, FTC and STC files (AP203 and AP242) in `p3rd1x/pathcraft-corpus` (D50), fetched at a pinned commit and checked against its `SHA256SUMS` by `xtask`, never committed here; the import test (≥ 30/33, every failure an error) (after M3.13; with truck's own tessellation 9 of the 33 import) | 8 | |
+| M3.13 | import: PathCraft's own face tessellation on truck's B-rep (D52): truck reads the file and builds the solid; PathCraft samples each face's surface within 0.01 mm, meshes the trimmed face with the vertices of its edges shared with the neighbouring faces so every shell closes, in `geom::m` arithmetic; the validation wrapper unchanged; a limit on the import's work (truck works on `nist_ftc_08_asme1_rc.stp` for more than five minutes: a step budget, or a cancellation flag from the `Host`, since §11 forbids wall-clock time below L6); the corpus results before and after (after M3.5) | 24 | |
 
 Exit criteria:
 - [ ] Hemisphere R25, ball R3, stepover 1.0 mm: measured scallop within the [oracle.md](oracle.md) §3 analytic band; coverage ≥ 99 % within scallop_max + tol.
@@ -310,6 +310,9 @@ Exit criteria:
 
 Items that belong to no work package yet. Remove an item when a package takes it or it lands.
 
+- truck on the STEP path (D51, accepted for v1): its `std` transcendentals and the unmaintained
+  `cgmath` and `proc-macro-error` are to be evaluated again later (the owner's words), at the
+  latest before v1.0 (M5): a maintained fork, an upstream fix, or replacing what PathCraft uses.
 - A `linuxcnc` reader profile with LC-G's own arc tolerance (owner path, `crates/gcode/`): the
   engine reads LinuxCNC output with the RS274NGC profile, which is stricter (0.002 mm). The
   owner deferred it: PathCraft's own output does not need it; it matters only for verifying
@@ -391,10 +394,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Desktop UI (D42): whether automatic recalculation is fast enough for large jobs (it is manual
   until then), and how much simulation and verification productive use needs; the owner decides
   once there is experience with M2.
-- STEP import (M3.5) has no time limit: truck works on `nist_ftc_08_asme1_rc.stp` for more than
-  five minutes (optimised build) before any check can run. A time budget needs a clock or a
-  cancellation flag from the `Host` (§11 forbids wall-clock time below L6); until then the
-  native front end's user cancels it.
 - `cargo fuzz` targets for the gcode parser and the importers in M1, ahead of the 24 h run in
   M5. M0 has seeded random-input tests (every command, STL, the parser).
 - The simple corpus parts are generated in code (`crates/engine/src/corpus_tests.rs`, rewritten
