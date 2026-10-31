@@ -1,0 +1,320 @@
+//! PathCraft's own STEP tessellation (D52) on solids generated in code, one per kind of surface:
+//! planes with holes, cylinders with and without a seam, a cone with its apex, a sphere with its
+//! poles, a torus, rounded (filleted) edges and a B-spline patch. Every mesh must be closed and
+//! outward (the import's validation passes), its vertices on the analytic surfaces and its
+//! triangles within the tolerance of them, the same for the same bytes; hostile variants are
+//! errors, never panics.
+#![cfg(feature = "step")]
+
+use pathcraft_geom::Vec3;
+use pathcraft_import::step::Limits;
+use pathcraft_import::step::StepError;
+use pathcraft_import::step::TOLERANCE_MM;
+use pathcraft_import::step::block_file;
+use pathcraft_import::step::bspline_top_file;
+use pathcraft_import::step::cone_file;
+use pathcraft_import::step::cylinder_file;
+use pathcraft_import::step::read;
+use pathcraft_import::step::sphere_file;
+use pathcraft_import::step::torus_file;
+use pathcraft_mesh::Mesh;
+use pathcraft_mesh::stl::Units;
+
+const MM: Units = Units::Millimetres;
+
+fn import(text: &str) -> Mesh {
+    match read(text.as_bytes(), MM, Limits::default()) {
+        Ok((m, _)) => m,
+        Err(e) => panic!("{e}"),
+    }
+}
+
+fn volume(m: &Mesh) -> f64 {
+    let v = m.vertices();
+    m.triangles()
+        .iter()
+        .map(|t| {
+            let [a, b, c] = t.map(|i| v[i as usize]);
+            a.dot(b.cross(c)) / 6.0
+        })
+        .sum()
+}
+
+fn area(m: &Mesh) -> f64 {
+    let v = m.vertices();
+    m.triangles()
+        .iter()
+        .map(|t| {
+            let [a, b, c] = t.map(|i| v[i as usize]);
+            (b - a).cross(c - a).length() / 2.0
+        })
+        .sum()
+}
+
+/// The vertices lie on the surfaces (`dist` is the distance to the solid's boundary), the
+/// triangles' centroids and edge midpoints within the tolerance, and the volume differs from
+/// the analytic one by at most the tolerance times the area (chords cut convex surfaces and
+/// bridge concave ones).
+fn check(m: &Mesh, dist: impl Fn(Vec3) -> f64, exact_volume: f64) {
+    let v = m.vertices();
+    for p in v {
+        assert!(
+            dist(*p) < 1e-9,
+            "a vertex {p} lies {} off the surface",
+            dist(*p)
+        );
+    }
+    let mut worst: f64 = 0.0;
+    for t in m.triangles() {
+        let [a, b, c] = t.map(|i| v[i as usize]);
+        for q in [
+            (a + b + c) * (1.0 / 3.0),
+            (a + b) * 0.5,
+            (b + c) * 0.5,
+            (c + a) * 0.5,
+        ] {
+            worst = worst.max(dist(q));
+        }
+    }
+    assert!(
+        worst <= TOLERANCE_MM + 1e-9,
+        "a triangle lies {worst} mm off the surface"
+    );
+    let vol = volume(m);
+    let slack = TOLERANCE_MM * area(m) + 1e-9 * exact_volume;
+    assert!(
+        (vol - exact_volume).abs() <= slack,
+        "volume {vol}, exactly {exact_volume}"
+    );
+}
+
+fn radial(p: Vec3) -> f64 {
+    (p.x * p.x + p.y * p.y).sqrt()
+}
+
+#[test]
+fn a_cylinder_closes_with_and_without_a_seam() {
+    let (r, h) = (12.5, 30.0);
+    for seam in [false, true] {
+        let m = import(&cylinder_file(r, h, seam));
+        let dist = |p: Vec3| p.z.abs().min((p.z - h).abs()).min((radial(p) - r).abs());
+        let vol = std::f64::consts::PI * r * r * h;
+        check(&m, dist, vol);
+        // Convex: every chord cuts inside.
+        assert!(volume(&m) < vol);
+    }
+}
+
+#[test]
+fn a_cone_closes_at_its_apex() {
+    let (r, h) = (10.0, 15.0);
+    for degrees in [false, true] {
+        let m = import(&cone_file(r, h, degrees));
+        let len = (r * r + h * h).sqrt();
+        let dist = |p: Vec3| {
+            let side = (radial(p) * h + (p.z - h) * r).abs() / len;
+            p.z.abs().min(side)
+        };
+        check(&m, dist, std::f64::consts::PI * r * r * h / 3.0);
+        // The apex is a vertex of the mesh.
+        assert!(m.vertices().contains(&Vec3::new(0.0, 0.0, h)));
+    }
+}
+
+#[test]
+fn a_sphere_closes_at_its_poles() {
+    let r = 8.0;
+    let m = import(&sphere_file(r));
+    check(
+        &m,
+        |p: Vec3| (p.length() - r).abs(),
+        4.0 / 3.0 * std::f64::consts::PI * r * r * r,
+    );
+    for z in [r, -r] {
+        assert!(
+            m.vertices()
+                .iter()
+                .any(|p| (*p - Vec3::new(0.0, 0.0, z)).length() < 1e-9),
+            "the pole at z = {z} is not a vertex"
+        );
+    }
+}
+
+#[test]
+fn a_torus_takes_the_halves_its_loops_bound() {
+    let (big, small) = (20.0, 4.0);
+    let m = import(&torus_file(big, small));
+    let dist = |p: Vec3| {
+        let d = radial(p) - big;
+        ((d * d + p.z * p.z).sqrt() - small).abs()
+    };
+    let pi = std::f64::consts::PI;
+    check(&m, dist, 2.0 * pi * pi * big * small * small);
+}
+
+#[test]
+fn a_block_with_fillets_and_holes_closes() {
+    let (l, w, h, rf) = (60.0, 40.0, 12.0, 6.0);
+    let holes = [[20.0, 20.0, 5.0], [42.0, 15.0, 3.0]];
+    let m = import(&block_file([l, w, h], rf, &holes));
+    let centres = [[rf, rf], [l - rf, rf], [l - rf, w - rf], [rf, w - rf]];
+    let dist = |p: Vec3| {
+        let mut d = p.z.abs().min((p.z - h).abs());
+        d = d
+            .min(p.x.abs())
+            .min((p.x - l).abs())
+            .min(p.y.abs())
+            .min((p.y - w).abs());
+        for c in centres {
+            let q = Vec3::new(p.x - c[0], p.y - c[1], 0.0);
+            d = d.min((q.length() - rf).abs());
+        }
+        for [hx, hy, hr] in holes {
+            let q = Vec3::new(p.x - hx, p.y - hy, 0.0);
+            d = d.min((q.length() - hr).abs());
+        }
+        d
+    };
+    let pi = std::f64::consts::PI;
+    let base = l * w - (4.0 - pi) * rf * rf - holes.iter().map(|h| pi * h[2] * h[2]).sum::<f64>();
+    check(&m, dist, base * h);
+}
+
+#[test]
+fn a_bspline_patch_is_within_the_tolerance() {
+    let (l, w, h, bump) = (30.0, 20.0, 10.0, 6.0);
+    for rational in [false, true] {
+        let m = import(&bspline_top_file([l, w, h], bump, rational));
+        // The patch is z = h + bump (B1 + B2)(s) (B1 + B2)(t); the vertical distance bounds the
+        // distance to it.
+        let b12 = |s: f64| 3.0 * s * (1.0 - s);
+        let dist = |p: Vec3| {
+            let top = h + bump * b12(p.x / l) * b12(p.y / w);
+            let mut d = (p.z - top).abs();
+            d = d.min(p.z.abs()).min(p.x.abs()).min((p.x - l).abs());
+            d.min(p.y.abs()).min((p.y - w).abs())
+        };
+        check(&m, dist, l * w * (h + bump / 4.0));
+    }
+}
+
+#[test]
+fn the_same_file_gives_the_same_mesh() {
+    for text in [
+        cylinder_file(5.0, 7.0, true),
+        cone_file(4.0, 9.0, true),
+        sphere_file(3.0),
+        torus_file(9.0, 2.0),
+        block_file([20.0, 10.0, 5.0], 2.0, &[[10.0, 5.0, 2.0]]),
+        bspline_top_file([10.0, 10.0, 4.0], 3.0, true),
+    ] {
+        assert_eq!(import(&text), import(&text));
+    }
+}
+
+fn err(text: &str, limits: Limits) -> StepError {
+    match read(text.as_bytes(), MM, limits) {
+        Ok((m, r)) => panic!(
+            "expected an error, got {r} ({} triangles)",
+            m.triangle_count()
+        ),
+        Err(e) => {
+            assert!(e.to_string().contains("STL or 3MF"), "{e}");
+            e
+        }
+    }
+}
+
+#[test]
+fn the_work_limit_stops_an_import() {
+    let e = err(
+        &sphere_file(50.0),
+        Limits {
+            max_work: 100_000,
+            ..Limits::default()
+        },
+    );
+    assert!(
+        matches!(
+            e,
+            StepError::TooLarge {
+                what: "steps of tessellation work",
+                ..
+            }
+        ),
+        "{e:?}"
+    );
+    let (_, report) = read(sphere_file(50.0).as_bytes(), MM, Limits::default()).unwrap();
+    assert!(report.work > 100_000 && report.work < Limits::default().max_work);
+}
+
+#[test]
+fn geometry_that_does_not_fit_is_an_error() {
+    let good = cylinder_file(12.5, 30.0, false);
+    let edit = |keyword: &str, from: &str, to: &str| -> String {
+        let line = good
+            .lines()
+            .find(|l| l.contains(keyword))
+            .unwrap_or_else(|| panic!("no {keyword}"));
+        assert!(line.contains(from), "{line}");
+        good.replace(line, &line.replace(from, to))
+    };
+    let cases = [
+        // The side's radius differs from its circles': the edges lie off the surface.
+        edit("CYLINDRICAL_SURFACE", ",12.5)", ",12.6)"),
+        // A circle's radius differs from its vertex: the vertex lies off its curve.
+        edit("CIRCLE", ",12.5)", ",12.0)"),
+        // A torus whose tube is wider than its ring.
+        torus_file(4.0, 5.0),
+        // A cone in a file without a plane angle unit.
+        cone_file(4.0, 5.0, false).replace(
+            "(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.))",
+            "(NAMED_UNIT(*) SOLID_ANGLE_UNIT() SI_UNIT($,.STERADIAN.))",
+        ),
+        // B-splines: a knot vector that does not fit, a zero weight, degree 0.
+        bspline_top_file([10.0, 10.0, 4.0], 3.0, false).replace("(4,4),(4,4)", "(4,4),(3,4)"),
+        bspline_top_file([10.0, 10.0, 4.0], 3.0, true).replacen(
+            "(1.,1.,1.,1.)",
+            "(1.,0.,1.,1.)",
+            1,
+        ),
+        bspline_top_file([10.0, 10.0, 4.0], 3.0, false).replace("KNOTS('',3,3,", "KNOTS('',0,3,"),
+    ];
+    for (i, c) in cases.iter().enumerate() {
+        let r = read(c.as_bytes(), MM, Limits::default());
+        match &r {
+            Err(e) => assert!(e.to_string().contains("STL or 3MF"), "case {i}: {e}"),
+            Ok((_, rep)) => panic!("case {i} imported: {rep}"),
+        }
+    }
+}
+
+/// Seeded byte mutations of the generated solids never panic (AGENTS.md rule 3).
+#[test]
+fn mutated_solids_never_panic() {
+    let files = [
+        cylinder_file(5.0, 7.0, true),
+        cone_file(4.0, 9.0, false),
+        torus_file(9.0, 2.0),
+        bspline_top_file([10.0, 10.0, 4.0], 3.0, true),
+    ];
+    let mut state: u64 = 0x2545_F491_4F6C_DD1D;
+    let mut rand = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let alphabet = b"#=(),;'.$*0123456789E-+ ";
+    for good in files {
+        let good = good.into_bytes();
+        for _ in 0..60 {
+            let mut bytes = good.clone();
+            for _ in 0..1 + rand() % 3 {
+                let at = (rand() as usize) % bytes.len();
+                bytes[at] = alphabet[(rand() as usize) % alphabet.len()];
+            }
+            let _ = read(&bytes, MM, Limits::default());
+        }
+    }
+}

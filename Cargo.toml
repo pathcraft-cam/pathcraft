@@ -31,5 +31,13 @@ opt-level = 3
 [profile.dev.package.pathcraft-geom]
 opt-level = 3
 
+# The drop-cutter tests compare 30 000 cutter locations with a dense-sampling reference; the
+# drop-cutter reads the cutter profile from the tool crate.
+[profile.dev.package.pathcraft-mesh]
+opt-level = 3
+
+[profile.dev.package.pathcraft-tool]
+opt-level = 3
+
 [profile.dev.package.pathcraft-strategy]
 opt-level = 3
