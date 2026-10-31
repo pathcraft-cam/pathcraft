@@ -197,27 +197,49 @@ fn markers(text: &str) -> Vec<(usize, BTreeSet<u32>)> {
     out
 }
 
-/// The milestone number of a `## Mn ` heading or a `| Mn |` cell.
-fn milestone(s: &str) -> Option<u32> {
-    let digits: String = s
-        .strip_prefix('M')?
+/// A milestone key without the `M`: digits, then at most one lowercase letter for a milestone
+/// inserted between two others (`2b`, after `2`). Returns the key and the rest of `s`.
+fn milestone_key(s: &str) -> Option<(String, &str)> {
+    let digits = s.chars().take_while(char::is_ascii_digit).count();
+    if digits == 0 {
+        return None;
+    }
+    let letter = s
+        .get(digits..)?
         .chars()
-        .take_while(char::is_ascii_digit)
-        .collect();
-    let rest = s.get(1 + digits.len()..)?;
+        .next()
+        .filter(char::is_ascii_lowercase)
+        .map_or(0, |_| 1);
+    let key = s.get(..digits + letter)?;
+    // Not the start of a longer word ("M2bis", "M3x4").
+    let rest = s.get(digits + letter..)?;
+    if rest
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphanumeric())
+    {
+        return None;
+    }
+    Some((key.to_owned(), rest))
+}
+
+/// The milestone of a `## Mn ` heading or a `| Mn |` cell (`2`, `2b`); `None` for a package
+/// ID (`Mn.k`).
+fn milestone(s: &str) -> Option<String> {
+    let (key, rest) = milestone_key(s.strip_prefix('M')?)?;
     if rest.starts_with('.') {
         return None;
     }
-    digits.parse().ok()
+    Some(key)
 }
 
-fn blocked_by_detail(detail: &str) -> BTreeMap<u32, BTreeSet<u32>> {
+fn blocked_by_detail(detail: &str) -> BTreeMap<String, BTreeSet<u32>> {
     let mut out = BTreeMap::new();
     let mut current = None;
     for line in detail.lines() {
         if let Some(h) = line.strip_prefix("## ") {
             current = milestone(h);
-        } else if let (Some(m), Some(rest)) = (current, line.strip_prefix("Blocked by:")) {
+        } else if let (Some(m), Some(rest)) = (current.clone(), line.strip_prefix("Blocked by:")) {
             out.insert(m, question_ids(rest));
         }
     }
@@ -232,7 +254,7 @@ fn cells(line: &str) -> Vec<&str> {
         .collect()
 }
 
-fn blocked_by_summary(summary: &str) -> BTreeMap<u32, BTreeSet<u32>> {
+fn blocked_by_summary(summary: &str) -> BTreeMap<String, BTreeSet<u32>> {
     let mut out = BTreeMap::new();
     for line in summary.lines().filter(|l| l.starts_with("| M")) {
         let c = cells(line);
@@ -257,15 +279,18 @@ fn open_row(summary: &str) -> Option<(usize, BTreeSet<u32>)> {
 }
 
 /// Per milestone: (packages done, packages), from the `| Mn.k |` rows and their Done column.
-fn packages(detail: &str) -> BTreeMap<u32, (usize, usize)> {
-    let mut out: BTreeMap<u32, (usize, usize)> = BTreeMap::new();
+fn packages(detail: &str) -> BTreeMap<String, (usize, usize)> {
+    let mut out: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     for line in detail.lines().filter(|l| l.starts_with("| M")) {
         let c = cells(line);
         let Some(id) = c.first() else { continue };
         let Some((m, k)) = id.strip_prefix('M').and_then(|s| s.split_once('.')) else {
             continue;
         };
-        let (Ok(m), true) = (m.parse::<u32>(), k.chars().all(|ch| ch.is_ascii_digit())) else {
+        let (Some((m, "")), true) = (
+            milestone_key(m),
+            !k.is_empty() && k.chars().all(|ch| ch.is_ascii_digit()),
+        ) else {
             continue;
         };
         let entry = out.entry(m).or_default();
@@ -278,7 +303,7 @@ fn packages(detail: &str) -> BTreeMap<u32, (usize, usize)> {
 }
 
 /// (milestone, done, total) for each package count `ROADMAP.md` states about a milestone.
-fn package_claims(summary: &str) -> Vec<(u32, usize, usize)> {
+fn package_claims(summary: &str) -> Vec<(String, usize, usize)> {
     let mut out = Vec::new();
     let mut rest = summary;
     while let Some(at) = rest.find('M') {
@@ -295,8 +320,7 @@ fn package_claims(summary: &str) -> Vec<(u32, usize, usize)> {
         }
         let Some(m) = milestone(tail) else { continue };
         // The clause about this milestone: up to a separator or the next milestone.
-        let body = tail.get(1..).unwrap_or_default();
-        let body = body.trim_start_matches(|c: char| c.is_ascii_digit());
+        let body = tail.get(1 + m.len()..).unwrap_or_default();
         let end = body.find(['.', ';', '|', '·', 'M']).unwrap_or(body.len());
         if let Some((done, total)) = claim(body.get(..end).unwrap_or_default()) {
             out.push((m, done, total));
@@ -452,8 +476,45 @@ M1 under way: 1 of 2 packages in · M2: 1 of 2 packages
         assert_eq!(claim(" work packages drafted"), None);
         assert_eq!(
             package_claims("M1.18 (2 h) · M0 complete (12 packages): x"),
-            vec![(0, 12, 12)]
+            vec![("0".to_owned(), 12, 12)]
         );
+    }
+
+    #[test]
+    fn inserted_milestone_is_its_own() {
+        let m1b = "## M1b — usability\n\nBlocked by: —\n\n\
+                   | M1b.1 | e | 2 | ✓ #8 |\n| M1b.2 | f | 2 | |\n\n## M2 — UI";
+        let detail = DETAIL.replace("## M2 — UI", m1b);
+        let summary = SUMMARY.replace("· M2:", "· M1b: 1 of 2 packages · M2:");
+        assert_eq!(run(&summary, &detail, &[]), Vec::<String>::new());
+        // M1b's rows count for M1b, not M1, and its claim is checked against them.
+        let summary = SUMMARY.replace("· M2:", "· M1b: 2 of 2 packages · M2:");
+        let errs = run(&summary, &detail, &[]);
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(
+            errs[0].contains("for M1b, docs/roadmap.md has 1 of 2"),
+            "{errs:?}"
+        );
+        // A Blocked by line under M1b is M1b's, not M1's.
+        let detail = detail.replace("usability\n\nBlocked by: —", "usability\n\nBlocked by: D49");
+        let errs = run(SUMMARY, &detail, &[]);
+        assert!(
+            errs.iter().any(|e| e.contains("M1b is blocked by D49")),
+            "{errs:?}"
+        );
+        assert!(
+            !errs.iter().any(|e| e.contains("M1 is blocked")),
+            "{errs:?}"
+        );
+    }
+
+    #[test]
+    fn milestone_keys() {
+        assert_eq!(milestone("M2 — UI"), Some("2".to_owned()));
+        assert_eq!(milestone("M2b — usability"), Some("2b".to_owned()));
+        assert_eq!(milestone("M2b.1"), None);
+        assert_eq!(milestone("M2bis"), None);
+        assert_eq!(milestone("Mx"), None);
     }
 
     #[test]

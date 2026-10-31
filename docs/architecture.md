@@ -1439,9 +1439,12 @@ wizard.
 * **3D view** in the middle: part, stock, toolpath coloured by move class, rapids, simulated
   stock as layers; standard views; the playback bar.
 * **Inspector** on the right: the properties of the selection.
-* **Bottom panel**, always visible, three tabs: **Verify** (findings by severity, click to
+* **Bottom panel**, always visible, four tabs: **Verify** (findings by severity, click to
   locate), **G-code** (the posted text, in step with playback), **Commands** (every action as
-  its command with its parameters, copyable).
+  its command with its parameters, copyable), **Messages** (the errors and warnings of the
+  actions, each with an explanation of its code, its location and what to do; a count badge,
+  a short toast for a new error). The Messages tab comes with M2b.3; until then they show
+  under the ribbon.
 * **Status bar**: units, the part's bounding box, machine, dialect, axes in use, and why
   export is locked when it is.
 * **Look**: dark theme only. Lengths in mm by default; inch is a display setting.
