@@ -24,6 +24,20 @@ numbers are in [ROADMAP.md](ROADMAP.md). Points that still wait for an owner dec
 **(proposed, open: Dn)** in the docs, and each milestone in the roadmap lists the questions that
 block it.
 
+## Build and run
+
+With the pinned Rust toolchain (`rust-toolchain.toml`; rustup picks it up):
+
+```sh
+cargo run --release -p pathcraft -- --machines machines   # desktop app
+cargo run --release -p pathcraft-cli -- --help            # CLI
+```
+
+The desktop app needs a GPU driver (Vulkan, Metal or DX12; Mesa's lavapipe also works). On Linux
+it loads the Wayland or X11 libraries at run time. On NixOS, run `nix-shell` first: `shell.nix`
+provides rustup and puts those libraries on `LD_LIBRARY_PATH`; the GPU driver comes from the
+system (`hardware.graphics.enable = true;`).
+
 ## Documents
 
 | Document | Contents |
