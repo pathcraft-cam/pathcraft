@@ -619,8 +619,7 @@ Each operation decides which cutters it takes and refuses the others with `unsup
 take flat end mills only: they plan a flat floor at the tip's height and a vertical wall at the
 tool's radius, and a rounded tip would leave scallops between facing passes, a fillet at the
 foot of every wall and a rounded hole bottom short of the drill depth, all reported as cut. The
-3D operations (M3.7–M3.9) take all three. Until the oracle simulates ball and bull-nose end
-mills (M3.3), it blocks every program for one (§8).
+3D operations (M3.7–M3.9) take all three. The oracle simulates all three (M3.3, §8).
 
 `measured_d` is PathCraft's answer to controller wear compensation. To hold a dimension as the
 tool wears, the operator measures the cutter, enters the value and re-posts. Strategies, post and
@@ -1069,14 +1068,17 @@ fails and no file is written), `warn` (quality: the file is written, the warning
 `metric` (a number the corpus floors compare). The full design (inputs, pipeline, severities,
 tolerances, analytic tests, reference corpus) is in [oracle.md](oracle.md), which belongs to the owner.
 
-It is implemented for flat cutters and 3-axis motion (M0, M1.15): `verify` and
-`verify_sequence` (a split job on one stock model), strict reading, static checks, the
-closed-mesh check, the heightmap with the closed-form sweep and its order-dependent checks
+It is implemented for flat, ball and bull-nose cutters (M0, M1.15, M3.3) and 3-axis motion:
+`verify` and `verify_sequence` (a split job on one stock model), strict reading, static checks,
+the closed-mesh check, the heightmap with the sweep (closed form for flat cutters,
+golden-section search for ball and bull-nose) and its order-dependent checks
 (rapid contact and clearance, shank, ramp angle, cutting with the spindle off), arcs and helices
 as chords within `cell/20` that the safety checks treat conservatively, exact contact checks
 against `KeepOut` fixtures, the exact part check, the comparison with part + allowance and the
-achievable surface of the program's tools, and the JSON report. Other cutters (M3, M5) and
-rotary motion (M6) are `block` findings (`unsupported`, `unsupported_axis_mode`).
+achievable surface of the program's tools, the measured scallop for ball and bull-nose
+programs, and the JSON report. Cutters it does not simulate (the M5 kinds) are `block` findings
+(`invalid_input`) until their sweep lands, and so is rotary motion (M6,
+`unsupported_axis_mode`).
 
 ---
 
