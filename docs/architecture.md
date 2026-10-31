@@ -57,7 +57,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | Layer | Crate | Contents | May depend on |
 |---|---|---|---|
 | L0 | `pathcraft-geom` | `Vec2/Vec3` (f64, mm), `UnitVec3`, `Pose` (point + tool-axis vector), `Iso3` rigid transforms and rotations, polylines with arcs (bulge), polygons with holes, offsetting and regions from loops (PathCraft's own, see below), the planar arrangement of polygons (faces with holes) and ear-clipping triangulation, robust predicates, `libm` wrapper for deterministic trig | external only |
-| L0 | `pathcraft-mesh` | Indexed triangle mesh, STL read/write (binary and ASCII, from bytes); BVH, Z-slicing and the upper-envelope height field come with the 3D strategies (M3; the oracle has its own BVH) | geom |
+| L0 | `pathcraft-mesh` | Indexed triangle mesh, STL read/write (binary and ASCII, from bytes); the BVH over its triangles and the drop-cutter for flat, ball and bull-nose cutters (M3.6, §3); Z-slicing and the upper-envelope height field come with the 3D strategies (M3; the oracle has its own BVH) | geom, tool (the cutter profile) |
 | L0 | `pathcraft-tool` | Cutter shapes (flat, ball, bull, V-bit, drill, chamfer, engraver), holder stack, tool data types; *data plus profile function* | geom |
 | L0 | `pathcraft-kin` | Kinematic chains: linear and rotary joints, axis directions, pivots, limits. Forward and inverse kinematics, rotary unwrapping (§5.1) | geom |
 | L1 | `pathcraft-job` | Pure serde job model: parts, stock, setups, WCS, machine definition, tool library, operations (§3, §5) | L0 |
@@ -110,6 +110,13 @@ Notes on how this refines the proposed layers:
   poses with its own forward kinematics (`oracle::fk`), using only `kin`'s data types. An IK bug
   therefore shows up as a pose mismatch instead of hiding itself. The deny-list includes `kin`'s
   `fk`, `ik` and `unwrap`.
+* **The drop-cutter lives in `mesh`** (§3, "Spatial index and drop-cutter"), beside the mesh it
+  reads, so that the strategies (M3.7, M3.8) and later the engine's previews share one copy; it
+  reads the cutter's shape through `tool::Cutter::profile`, so `mesh` allow-lists `tool` at L0.
+  It is generator code in a crate the oracle uses for its mesh type and STL reader, so the
+  same common-mode rule applies: the oracle keeps its own BVH and sweep and must not call the
+  drop-cutter or the index. Its deny-list does not name them yet (`drop_at`, `drop_many`,
+  `for_each_in_xy`, `triangles_in_xy`; roadmap, "Open", an oracle-path change).
 
 ### `cargo xtask layers`
 
@@ -587,6 +594,55 @@ best known value and the flat bottom absorbs the difference (scaling `r` would m
 change nobody measured); it must stay above 2r. PathCraft never
 emits G41/G42 (§6), because then the controller would offset the path by a radius from its own
 tool table that the oracle never sees.
+
+### Spatial index and drop-cutter (`pathcraft-mesh`, L0)
+
+**Built (M3.6).** `Bvh::new(&mesh)` copies a mesh's triangles into a bounding volume hierarchy
+built top-down by median split (Ericson, "Real-Time Collision Detection", 2005, ch. 6). The
+build is a pure function of the mesh: triangles are ordered by centroid coordinate and then
+index, and each leaf (at most 4 triangles) lists its own in index order. The depth stays at
+⌈log₂(n / 4)⌉ + 1, and `MAX_DEPTH` (64) is checked anyway. Two caps are errors (`too_large`):
+`BvhLimits::max_triangles` (the STL import's 20 million by default) and coordinates beyond
+±`MAX_COORD` (10⁹ mm, which keeps every square the drop-cutter forms finite).
+`for_each_in_xy` and `triangles_in_xy` answer XY-range queries in leaf order.
+
+`DropCutter::new(&bvh, &cutter, axis)` checks the cutter (a finite diameter above 0, a
+bull-nose corner 0 < r < d/2) and the axis. The cutter drops along its axis; v1 implements
++Z, and every other axis is `unsupported_axis_mode`. Queries and results are 3D points, so an
+indexed axis needs no new interface. `drop_at(p)` gives the lowest tip on the drop line through
+`p` at which the cutter touches the mesh without penetrating it, as a
+`Contact { tip, point, triangle, kind }`, where `kind` is `Vertex(k)`, `Edge(k)` or `Facet`. It
+gives `None` when no triangle lies within the cutter's radius; that is the strategy's case to
+report. `drop_many` answers a slice of points in order, on one thread, since L0 builds for wasm
+(§11). A NaN, infinite or out-of-range point is an error that names its index.
+
+The method is the inverse tool offset (Choi and Jerard, "Sculptured Surface Machining", 1998).
+The tip height is the largest `z − profile(ρ)` over the mesh points within the cutter's disc.
+On a triangle this function is concave, because every supported cutter is convex. So its
+maximum is the facet contact if that lies inside the triangle, and otherwise lies on an edge or
+at a corner:
+
+* facet: a closed form from the normal;
+* corner: the profile;
+* edge, flat and ball: closed forms;
+* edge, bull-nose: golden-section search with an upper bound from concavity. The returned
+  height lies at most `EDGE_SOLVE_TOL` = 10⁻⁷ mm above the exact contact, never below it.
+
+The search walks the BVH by branch and bound: a node is skipped when its top lies below the best
+height so far. The result, with ties broken by lowest triangle index and then by vertex, edge,
+facet, equals a linear scan's bit for bit.
+
+Measured in the tests, on 10⁴ random points over five meshes (flat plane, tilted plane,
+hemisphere, ridge, pocket corner) for each cutter, against a dense-sampling reference that knows
+no contact types:
+
+* the drop-cutter is never below a sample;
+* it lies at most 5·10⁻⁵ mm above the reference for flat and ball cutters, a limit set by the
+  reference's own sampling, and 10⁻⁷ mm above it for a bull-nose, the solve's bound.
+
+Release build, one core: 10⁴ points take 5–60 ms (flat and ball) and 15–140 ms (bull-nose) on
+those meshes. On a 180 000-triangle height field a point takes 7 µs (flat), 13–18 µs (ball) and
+25 µs (bull-nose).
 
 ### Strategy output (`pathcraft-strategy` → `pathcraft-linking`)
 

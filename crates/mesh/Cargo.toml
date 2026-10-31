@@ -8,8 +8,10 @@ publish.workspace = true
 
 [package.metadata.pathcraft]
 layer = 0
-# The other L0 crates build on geom (architecture §2).
-allow = ["pathcraft-geom"]
+# The other L0 crates build on geom (architecture §2); the drop-cutter reads the cutter's
+# profile from the tool crate, the one description of its shape (architecture §3, "Tool").
+allow = ["pathcraft-geom", "pathcraft-tool"]
 
 [dependencies]
 pathcraft-geom = { path = "../geom" }
+pathcraft-tool = { path = "../tool" }
