@@ -207,8 +207,10 @@ fn an_edge_truck_drops_is_an_error() {
         }),
         MM,
     );
-    // truck still meshes all six faces, but with the wrong edges: the shell has holes.
-    assert!(matches!(e, StepError::NotClosed { .. }), "{e:?}");
+    // truck still converts all six faces, but with fewer edges, the later ones renumbered; the
+    // check of truck's B-rep against the file finds it.
+    assert!(matches!(e, StepError::Conversion { .. }), "{e:?}");
+    assert!(e.to_string().contains("differs from the file"), "{e}");
 }
 
 /// truck panics on a rational B-spline without weights (an unchecked index); the panic is

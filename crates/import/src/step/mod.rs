@@ -1,5 +1,5 @@
 //! STEP import (native only, the `step` feature): the B-rep solid of a STEP file, tessellated by
-//! truck and validated by PathCraft before it becomes a part (architecture §3, "STEP import").
+//! PathCraft and validated before it becomes a part (architecture §3, "STEP import").
 //!
 //! Source: ISO 10303-21:2016 (the exchange structure: entity instances, simple and complex
 //! records, strings and comments); ISO 10303-42 (geometric and topological representation:
@@ -8,13 +8,25 @@
 //! surfaces); ISO 10303-41 (`si_unit`, `conversion_based_unit`, `length_measure_with_unit`,
 //! `global_unit_assigned_context`); the bound of a B-spline or NURBS curve or surface by its
 //! control points is the convex-hull property (L. Piegl and W. Tiller, "The NURBS Book",
-//! 2nd ed., 1997, §2.3 and §4.2, positive weights). Parsing and tessellation are truck's
-//! (`truck-stepio`, `truck-meshalgo`, pinned in `Cargo.toml`); everything that judges truck's
-//! result is PathCraft's own and reads the file independently of truck.
+//! 2nd ed., 1997, §2.3 and §4.2, positive weights). truck (`truck-stepio`, pinned in
+//! `Cargo.toml`) parses the file and builds the solid's B-rep; PathCraft checks that B-rep
+//! against its own reading of the file (`brep`), evaluates the curves and surfaces itself
+//! (`geometry`, `bspline`) and tessellates the faces (`mesher`, `face`, `refine`; D52).
+//!
+//! The tessellation: every edge is sampled once, within half of [`TOLERANCE_MM`], and both faces
+//! that use it take exactly those samples, so every shell closes by construction; every face is
+//! mapped into its surface's parameter domain (continuous across seams, poles stretched to
+//! lines, a face that goes round a closed surface cut open into a strip), triangulated there by
+//! a constrained Delaunay triangulation that keeps every boundary sample and segment, and
+//! refined until a bound on the surface's second derivatives puts every triangle within
+//! [`TOLERANCE_MM`] of the surface. Faces may ask for finer samples on their edges; both faces
+//! then get them.
 //!
 //! A wrong mesh is as dangerous as a wrong unit, because the oracle verifies faithfully against
 //! it, and truck has been seen to drop faces and edges while still returning success. So every
 //! import is validated, and any failure is an error that suggests exporting STL or 3MF:
+//! * truck converted every face, edge and vertex of the solid, with the same loops as the file
+//!   (a dropped edge renumbers truck's later edges, so the check is edge for edge);
 //! * every face of the solid (`ADVANCED_FACE`) is meshed, with at least one triangle;
 //! * the mesh of every shell is closed: after merging bit-equal vertices, every edge is used by
 //!   exactly two triangles, once in each direction, and the enclosed volume is positive;
@@ -31,7 +43,8 @@
 //!
 //! Units come from the file: the length unit of the representation that holds the solid. It must
 //! be metric (an SI metre with any prefix) or inch-based (inch or foot), and agree with the
-//! part's `units_in_file`; anything else is an error, never a guess. Only single-part files are
+//! part's `units_in_file`; anything else is an error, never a guess. A conical surface's
+//! semi-angle is in the file's plane angle unit (radian or degree). Only single-part files are
 //! read: one or more `MANIFOLD_SOLID_BREP`s in one representation. Assemblies, solids with voids,
 //! faceted and tessellated models are errors. `ADVANCED_FACE`s outside the solid (surface models
 //! for supplemental geometry or PMI) are not part of the part and are named in a warning.
@@ -39,21 +52,36 @@
 //! Hostile input: the byte size, the number of entity instances and the nesting depth of
 //! parentheses are capped by a linear scan before truck's recursive parser runs; the references
 //! reachable from the solid are checked for cycles and depth before truck follows them; the
-//! number of faces and triangles is capped. truck can still take long on a pathological file;
-//! the caps keep that bounded by the file size.
+//! number of faces, control points, samples and triangles is capped; and PathCraft's
+//! tessellation counts its steps against [`Limits::max_work`] (a deterministic bound on its time;
+//! architecture §11 forbids wall-clock time below L6). truck's parse and conversion stay bounded
+//! by the file caps.
 //!
-//! Determinism: truck evaluates circles, spheres and tori with `std` transcendental functions,
-//! so the last bits of a STEP mesh may differ between platforms (architecture §10; the goldens
-//! use parts generated in code). The import is otherwise deterministic: solids in entity order,
-//! faces in shell order, vertices merged in first-appearance order.
+//! Determinism: every point of the mesh is PathCraft's own arithmetic (transcendentals through
+//! `geom::m`), so the mesh is the same on every platform; solids in entity order, faces in shell
+//! order, vertices merged in first-appearance order.
 
+mod brep;
+mod bspline;
+mod face;
+mod geometry;
+mod mesher;
 mod model;
+mod predicates;
+mod refine;
 mod sample;
 mod scan;
 mod tessellate;
 mod validate;
+mod work;
 
+pub use sample::block_file;
 pub use sample::box_file;
+pub use sample::bspline_top_file;
+pub use sample::cone_file;
+pub use sample::cylinder_file;
+pub use sample::sphere_file;
+pub use sample::torus_file;
 
 use crate::Warning;
 use pathcraft_geom::Aabb3;
@@ -86,6 +114,9 @@ pub struct Limits {
     pub max_faces: usize,
     /// Triangles of the mesh.
     pub max_triangles: usize,
+    /// Steps of PathCraft's tessellation (evaluations, Newton iterations, triangulation and
+    /// refinement steps): a deterministic bound on the import's time.
+    pub max_work: u64,
 }
 
 impl Default for Limits {
@@ -97,6 +128,7 @@ impl Default for Limits {
             max_reference_depth: 64,
             max_faces: 200_000,
             max_triangles: 20_000_000,
+            max_work: 400_000_000,
         }
     }
 }
@@ -149,6 +181,8 @@ pub enum StepError {
     Inverted { shell: u64 },
     /// The mesh misses a B-rep vertex, or reaches beyond the bound of the B-rep (mm).
     BoundingBox { message: String },
+    /// PathCraft cannot tessellate this face (or edge, by its id).
+    Tessellation { face: u64, message: String },
 }
 
 const HINT: &str = "export the part as STL or 3MF instead";
@@ -232,6 +266,9 @@ impl fmt::Display for StepError {
                 f,
                 "the bounding boxes of the STEP geometry and of its mesh disagree: {message}"
             ),
+            StepError::Tessellation { face, message } => {
+                write!(f, "#{face}: cannot be tessellated: {message}")
+            }
         }?;
         write!(f, "; {HINT}")
     }
@@ -254,6 +291,8 @@ pub struct StepReport {
     pub bbox: Aabb3,
     /// The tessellation tolerance in millimetres ([`TOLERANCE_MM`]).
     pub tolerance: f64,
+    /// Steps of tessellation work the import took (of [`Limits::max_work`]).
+    pub work: u64,
     pub warnings: Vec<Warning>,
 }
 
@@ -307,7 +346,8 @@ pub fn read(
     }
 
     let tolerance_file = TOLERANCE_MM / unit.scale;
-    let solids = tessellate::solids(&data, &part, tolerance_file)?;
+    let (solids, work) =
+        tessellate::solids(&index, &data, &part, tolerance_file, unit.scale, &limits)?;
     let mesh = validate::build(&part, &solids, unit.scale, &limits)?;
     validate::bounding_boxes(&index, &part, &mesh, unit.scale)?;
 
@@ -341,6 +381,7 @@ pub fn read(
         vertices: mesh.vertices().len(),
         bbox: mesh.bbox(),
         tolerance: TOLERANCE_MM,
+        work,
         warnings,
     };
     Ok((mesh, report))
