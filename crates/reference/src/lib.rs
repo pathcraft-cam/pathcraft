@@ -218,6 +218,18 @@ pub fn setup_cuts<'p>(
                     });
                 }
             }
+            // Operation kinds the reference does not derive (the 3D operations of M3.10): the
+            // engine derives a part only when every operation is on a drawing, so a job reaches
+            // this arm only when it mixes a drawing with a 3D operation.
+            #[allow(unreachable_patterns)]
+            _ => {
+                return Err(Error::new(
+                    code::UNSUPPORTED,
+                    format!("{at}/kind"),
+                    "a 3D operation (dropcutter, waterline, zlevel) is verified against its own \
+                     part, not a part derived from a drawing: set `verify_part` to that part",
+                ));
+            }
         }
     }
     Ok(cuts)
