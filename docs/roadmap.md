@@ -222,7 +222,7 @@ before the finishing strategies.
 | M3.5 | import: STEP through `truck-stepio` pinned to a git revision, behind the native-only `step` feature, with the validation wrapper of architecture §3 (every declared face meshed, closed mesh, bounding boxes agree, a truck panic caught at the boundary) and the regression test for a file that makes truck drop a face; licences audited (truck is Apache-2.0 only, marked in `ATTRIBUTION.md`) | 18 | ✓ #68 (2 h) |
 | M3.6 | mesh: a spatial index (BVH) for part meshes; drop-cutter core for flat, ball and bull-nose cutters (vertex, edge and facet contact), cutter-location height at any XY; the exit-criterion test against the oracle's opening on 5 meshes (after M3.2) | 16 | ✓ #75 (0.7 h) |
 | M3.7 | `dropcutter` strategy: raster/parallel finishing (stepover, angle, boundary, allowance, the contact-surface rule that keeps the cutter on the part), linked by M1's linking (after M3.6) | 14 | |
-| M3.8 | `waterline` strategy: constant-Z contours of the cutter-location surface at each level (push-cutter or slice-and-offset), closed loops with direction and ordering (after M3.6) | 16 | |
+| M3.8 | `waterline` strategy: constant-Z contours of the cutter-location surface at each level (push-cutter or slice-and-offset), closed loops with direction and ordering (after M3.6) | 16 | ✓ #82 (1.6 h) |
 | M3.9 | `zlevel` roughing: the part sliced at step-down levels, each level pocketed with allowance (the M1 pocket on slices), unreachable material reported (after M3.2) | 16 | ✓ #76 (1.2 h) |
 | M3.10 | job, engine, CLI, MCP and UI: the `dropcutter`, `waterline` and `zlevel` operation kinds (additive, D27), mesh parts in `job.run`, the UI's editors for them and the action table entry for each | 12 | |
 | M3.11 | corpus: hemisphere (R25), stepped bosses, thin wall and a freeform part, generated in code as STL, with goldens, floors and injected faults; the exit-criterion tests on them (after M3.3, M3.7–M3.9) | 10 | |
@@ -403,6 +403,18 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Desktop UI (D42): whether automatic recalculation is fast enough for large jobs (it is manual
   until then), and how much simulation and verification productive use needs; the owner decides
   once there is experience with M2.
+- Waterline (M3.8): free space narrower than the CL-net's spacing (a cavity the tool fits with
+  less play than a quarter of its radius) can get no loop and no diagnostic; the oracle's
+  leftover check sees the material left there. A check against the flat cutter's exact region
+  (the Z-level material, `zlevel::material`) or a finer net where the cutter location dips
+  would find it. Every loop ends with a feed up to the stock top, because the strategy does not
+  know the material an earlier operation left above it; a stock model handed to the strategy
+  (M4's rest machining) would let it stop lower, and give the lead-out a room. On a 33 000
+  triangle hemisphere a level takes about 0.6 s with a ball, most of it in drop-cutter queries
+  of the grown (bull-nose) cutters.
+- Oracle run time for rounded cutters (oracle path): verifying one waterline loop of about 200
+  short moves with a bull-nose takes about 90 s in the test build, a ball about a third of that
+  per loop; the engine's waterline tests are the slowest of the suite.
 - M3 exit criterion "drop-cutter vs oracle opening" (oracle path, for the oracle-only session):
   the oracle has no entry point for the opening at one XY, that is, the lowest tip height of a
   cutter over a mesh that stays out of the part. Its achievable surface is the closing of a grid

@@ -315,7 +315,14 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
         }
         for (k, &q) in rest.iter().enumerate() {
             let shape = shapes.get(k + 1).copied().unwrap_or(Shape::Line);
-            items.push(shaped(kind_of(k + 1), shape, q));
+            // A straight move of the chain up along the axis leaves the material (a waterline
+            // loop's exit): it is fed like a plunge, the feed meant for moves along the axis.
+            let up = matches!(shape, Shape::Line)
+                && path
+                    .get(k)
+                    .is_some_and(|&p| p.x == q.x && p.y == q.y && q.z > p.z);
+            let kind = if up { plunge } else { kind_of(k + 1) };
+            items.push(shaped(kind, shape, q));
         }
         if let Some(seconds) = chain.dwell {
             items.push(Item::Dwell { seconds });
