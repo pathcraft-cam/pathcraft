@@ -1456,7 +1456,7 @@ how much simulation and verification productive use needs, are open (roadmap, "O
 
 **Built: the shell (M2.1).** `apps/pathcraft` opens an eframe window on wgpu and hands each
 frame to `pathcraft_ui_egui::Shell`, which draws the layout above
-in egui's dark theme. The shell reaches the engine only
+in PathCraft's dark theme (M2b.1, below). The shell reaches the engine only
 through a `Dispatch` (`invoke(id, params)`) that the front end supplies, and logs every command
 it runs for the Commands tab as `pathcraft-cli call <id> '<params>'`; on its first frame it runs
 `command.list` and `machine.list` through the same path. The app's `Dispatch` is the registry inside
@@ -1532,7 +1532,52 @@ their accessibility label, click them, run frames and read their rectangles. Tex
 egui's bundled fonts; labels, layout and state are all there. Pixel snapshots need
 egui_kittest's `wgpu` feature and a GPU or software adapter, and are not part of `cargo test`;
 the example `cargo run -p pathcraft --example snapshot --features snapshot -- shell.png` renders the shell offscreen
-that way (it ends with an error when there is no adapter).
+that way (it ends with an error when there is no adapter). Given a screen name, or `--all <dir>`
+for every one, it scripts the shell there first: the empty start, the pocket job of corpus 07
+built through the UI with its operation editor, the Setup tab, the tool library, the job
+calculated, a calculation that fails verification, a form with values that cannot be read.
+
+**Built: the visual style (M2b.1).** `pathcraft_ui_egui::theme` holds the look in one place,
+PathCraft's own design: the palette (a dark slate background, the panels a step lighter, the
+ribbon a step above them; one teal accent; colours for error, warning, info and ok, each
+readable on every surface, which a test measures as WCAG contrast), the spacing, and a text
+hierarchy (a panel's heading, a group's title, ordinary text, a field's label, a small dimmed
+hint). Buttons are filled, lighter than the surface and raised (a shadow under them, a light top
+edge; pressed, they sink); the one main action of a group (Calculate all, Calculate setup,
+Export G-code, an editor's Apply or Add, Play) is in the accent colour. Input fields are darker
+than the surface they sit on, with an inner shadow along their top: sunk, never mistaken for a
+button. Choices in an editor look like fields, not buttons. `theme::apply` sets it on the
+context (`apply_style`); egui's light theme is never used.
+
+The widgets every panel builds with, and the later M2b packages build on: `group` (a framed group
+with its title and an optional icon), `advanced` (a collapsed "Advanced" section, opened while
+a field in it has an error), `ribbon_group` (buttons in a row with the group's name under them),
+`tab` and `tabs` (a tab strip, the selected tab underlined in the accent, an optional count
+`Badge` beside the label), `ActionButton` (an icon before the text, or a large one above it for
+the ribbon, or an icon alone with its label as tooltip and accessibility label), `field_row`
+(the label in a column on the left, the field, the unit after it, the hint or the error under
+it, a dot for a required field, the whole label on hovering one cut short), `text_field`,
+`notice` (a message framed and tinted in its severity's colour with its icon) and `status`
+(coloured text after its severity's icon). Widgets keep their accessibility labels: a button's
+is its text, a field's its whole label with the unit ("Cut feed (mm/min)", shown as "Cut feed"
+and "mm/min"; `split_unit`), so tests and agents find them by the same names.
+
+The icons (`pathcraft_ui_egui::icons`) are drawn in code with egui shapes on a 16 × 16 grid, one
+colour, so they follow the text of the widget that holds them and dim with it: the job and file
+actions, machine, setup, tool, part and import, the four operation kinds, ordering and removing,
+Calculate and Export, the 3D view's fit and standard views, playback, and the severities and
+statuses. They are PathCraft's own designs, simple drawings of what an action works on, not
+copies or redrawings of another program's icons (AGENTS.md rule 8; `ATTRIBUTION.md`, Assets).
+
+Editors group their fields with the form's `Section` (a title, or "Advanced"; it adds no level
+to the value, so grouping never changes what a form reads or writes): an operation in Operation,
+Geometry selection, the kind's own fields, Feeds and speeds, Heights, Entry and linking; a setup
+in General, Stock and material, Coordinates, Safe heights, Verification; a tool in
+Identification, Cutter shape, Lengths, Cutting; a part in Units and Placement. The left panel
+shows the machine in its own group and the parts and the operations (each with its kind's icon
+and its status as an icon and a colour) in theirs; the inspector and the tool library put a
+title with the selection's icon above the editor. The ribbon's buttons and the strip carry
+icons; their grouping into labelled ribbon groups with large buttons is M2b.2.
 
 **Built: the control channel (M2.7).** `pathcraft --control <port>` lets an agent drive and look
 at the running app over a local socket: `command.run` (a registry command through the same
