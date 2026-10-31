@@ -271,7 +271,6 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
             ),
         ));
     }
-    let levels = levels(part, top, bottom, step, a_z, w.flat_levels)?;
 
     // The cutters (module note): base, check, vertex, and the check cutter for arcs.
     let m_ball = a_xy.min(a_z);
@@ -283,6 +282,7 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
     let vertex_c = shape(base_r + 2.0 * margin, corner);
     let arc_c = shape(base_r + margin + refine::ARC_SAG, corner);
     let drop_by = a_z + Z_MARGIN;
+    let levels = levels(part, top, bottom, step, drop_by, w.flat_levels)?;
 
     let bvh =
         Bvh::new(part).map_err(|e| StrategyError::new(e.code(), geo_at.clone(), e.to_string()))?;
@@ -370,11 +370,10 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
     let mut missed: Vec<Missed> = Vec::new();
     let mut at: Option<Vec2> = None;
     let mut budget = MAX_POINTS;
-    for (li, &z) in levels.iter().enumerate() {
+    for (li, &(z, limit)) in levels.iter().enumerate() {
         if z >= stock_top {
             continue;
         }
-        let limit = z - drop_by;
         let found = net.contours(&probe.cut, limit).map_err(place_err(z))?;
         let mut loops: Vec<Vec<Vec2>> = Vec::with_capacity(found.len());
         for ring in found {
@@ -457,10 +456,21 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
 
     diagnostics.extend(report(&missed, radius, spacing, &format!("{op}/geometry")));
     if chains.is_empty() {
+        let finer = match missed.first() {
+            Some(m) => format!(
+                "; the part rises above a level over less than the net spacing ({} mm) near \
+                 ({}, {}) at z = {}",
+                num(spacing),
+                num(m.at.x),
+                num(m.at.y),
+                num(m.z)
+            ),
+            None => String::new(),
+        };
         return err(
             code::NOTHING_TO_CUT,
             "/geometry",
-            "no level has a loop where the tool meets the stock".to_owned(),
+            format!("no level has a loop where the tool meets the stock{finer}"),
         );
     }
     Ok(Plan {
@@ -473,8 +483,13 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
     })
 }
 
-/// The chain of one closed loop at height `z`, with the room for leads when the operation asks
-/// for them.
+/// The chain of one closed loop at height `z`, ending with its exit: a feed straight up to the
+/// material top. The material a loop leaves beside and above it is not known here (what earlier
+/// operations and levels left), and rapids must not touch any (the oracle sweeps a rapid with
+/// the cylinder of the cutter's radius), so the tool leaves the material at feed along the
+/// axis, which keeps it off the part (a cutter location stays free when raised). So the chain
+/// ends on a move along the axis, and only a lead-in gets room (when the operation asks for
+/// leads); a lead-out has none.
 #[allow(clippy::too_many_arguments)]
 fn chain(
     probe: &Probe,
@@ -488,38 +503,33 @@ fn chain(
     smax: Vec2,
     radius: f64,
 ) -> Result<Chain, DropError> {
+    let material_top = ctx.stock.max.z.max(z);
     let mut points: Vec<Vec3> = ring.iter().map(|p| Vec3::new(p.x, p.y, z)).collect();
     if let Some(&first) = points.first() {
         points.push(first);
+        if material_top > z {
+            points.push(Vec3::new(first.x, first.y, material_top));
+        }
     }
     let start = ring.first().copied().unwrap_or(Vec2::ZERO);
     let (mut lead_room, mut line_room) = ([0.0, 0.0], [0.0, 0.0]);
-    if ctx.wants_leads {
-        let n = ring.len();
-        let unit = |v: Vec2| {
-            let l = v.length();
-            (l > 0.0).then(|| v * (1.0 / l))
-        };
-        let first = ring.get(1).and_then(|&b| unit(b - start));
-        let last = n
-            .checked_sub(1)
-            .and_then(|k| ring.get(k))
-            .and_then(|&a| unit(start - a));
-        for (k, dir) in [(0usize, first), (1, last)] {
-            let Some(u) = dir else { continue };
-            let left = u.perp();
-            let nrm = if side == Side::Left { left } else { -left };
-            let away = if k == 0 { -u } else { u };
-            if let (Some(lead), Some(line)) = (lead_room.get_mut(k), line_room.get_mut(k)) {
-                *lead = probe.arc_room(start, u, nrm, k == 1, limit)?;
-                *line = probe.line_room(start, away, limit)?;
-            }
-        }
+    let first = ring.get(1).and_then(|&b| {
+        let v = b - start;
+        let l = v.length();
+        (l > 0.0).then(|| v * (1.0 / l))
+    });
+    if ctx.wants_leads
+        && let Some(u) = first
+    {
+        let left = u.perp();
+        let nrm = if side == Side::Left { left } else { -left };
+        lead_room[0] = probe.arc_room(start, u, nrm, false, limit)?;
+        line_room[0] = probe.line_room(start, -u, limit)?;
     }
     Ok(Chain {
         points,
         bends: vec![],
-        material_top: ctx.stock.max.z.max(z),
+        material_top,
         enters_material: rect_dist(start, smin, smax) < radius,
         dwell: None,
         group,
@@ -530,17 +540,18 @@ fn chain(
     })
 }
 
-/// The levels from just below `top` down to `bottom`: evenly spread, `step` apart at most, and
-/// with `flat` one at every upward horizontal face's height plus `a_z` (and `Z_MARGIN`) in
-/// between; top-down.
+/// The levels from just below `top` down to `bottom`, as (tip height, limit for the check
+/// cutter's tip): evenly spread, `step` apart at most, and with `flat` one at every upward
+/// horizontal face's height `f` plus `drop_by` in between, whose limit is `f` itself (so the
+/// face is free, not blocked by a rounding); top-down.
 fn levels(
     part: &Mesh,
     top: f64,
     bottom: f64,
     step: f64,
-    a_z: f64,
+    drop_by: f64,
     flat: bool,
-) -> Result<Vec<f64>, StrategyError> {
+) -> Result<Vec<(f64, f64)>, StrategyError> {
     let too_many = || {
         StrategyError::new(
             code::TOO_LARGE,
@@ -553,13 +564,14 @@ fn levels(
         return Err(too_many());
     }
     let n = n as usize;
-    let mut out: Vec<f64> = (1..=n)
+    let mut out: Vec<(f64, f64)> = (1..=n)
         .map(|k| {
-            if k == n {
+            let z = if k == n {
                 bottom
             } else {
                 top - (top - bottom) * (k as f64 / n as f64)
-            }
+            };
+            (z, z - drop_by)
         })
         .collect();
     if flat {
@@ -575,17 +587,17 @@ fn levels(
         floors.sort_by(f64::total_cmp);
         floors.dedup();
         for f in floors {
-            let z = f + a_z + Z_MARGIN;
-            if z < bottom || z >= top || out.iter().any(|l| (l - z).abs() <= SAME_LEVEL) {
+            let z = f + drop_by;
+            if z < bottom || z >= top || out.iter().any(|l| (l.0 - z).abs() <= SAME_LEVEL) {
                 continue;
             }
             if out.len() >= MAX_LEVELS {
                 return Err(too_many());
             }
-            out.push(z);
+            out.push((z, f));
         }
     }
-    out.sort_by(|a, b| b.total_cmp(a));
+    out.sort_by(|a, b| b.0.total_cmp(&a.0));
     Ok(out)
 }
 

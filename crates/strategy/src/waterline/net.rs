@@ -59,9 +59,10 @@ pub(crate) fn height(dc: &DropCutter, p: Vec2) -> Result<f64, DropError> {
 }
 
 /// The boundary between `free` (at or below `limit`) and `blocked` (above it) on the segment
-/// between them, from the free side, to within [`BISECT_TOL`], with the contact there: the
-/// Illinois variant of regula falsi on the heights, with a bisection step every third step and
-/// wherever a height is not finite, so the bracket always shrinks.
+/// between them, from the free side, to within [`BISECT_TOL`], with the contact at the blocked
+/// end of the final bracket (the part that blocks there): the Illinois variant of regula falsi on
+/// the heights, with a bisection step every third step and wherever a height is not finite, so
+/// the bracket always shrinks.
 pub(crate) fn bisect(
     dc: &DropCutter,
     free: Vec2,
@@ -69,9 +70,9 @@ pub(crate) fn bisect(
     limit: f64,
 ) -> Result<(Vec2, Option<Contact>), DropError> {
     let (mut a, mut b) = (free, blocked);
-    let mut ca = contact(dc, a)?;
-    let mut fa = ca.map_or(f64::NEG_INFINITY, |c| c.tip.z) - limit;
-    let mut fb = height(dc, b)? - limit;
+    let mut fa = height(dc, a)? - limit;
+    let mut cb = contact(dc, b)?;
+    let mut fb = cb.map_or(f64::NEG_INFINITY, |c| c.tip.z) - limit;
     let mut side = 0i8;
     for k in 0..MAX_BISECT {
         if (b - a).length() <= BISECT_TOL {
@@ -86,20 +87,20 @@ pub(crate) fn bisect(
         let cx = contact(dc, x)?;
         let fx = cx.map_or(f64::NEG_INFINITY, |c| c.tip.z) - limit;
         if fx > 0.0 {
-            (b, fb) = (x, fx);
+            (b, fb, cb) = (x, fx, cx);
             if side < 0 {
                 fa *= 0.5;
             }
             side = -1;
         } else {
-            (a, fa, ca) = (x, fx, cx);
+            (a, fa) = (x, fx);
             if side > 0 {
                 fb *= 0.5;
             }
             side = 1;
         }
     }
-    Ok((a, ca))
+    Ok((a, cb))
 }
 
 /// The cutters a level is traced with.
@@ -130,7 +131,10 @@ impl Cutters<'_> {
         if height(&self.vertex, x)? <= limit {
             return Ok(x);
         }
-        self.search(x, n, limit)
+        match self.search(x, n, limit) {
+            Err(PlaceError::Unresolved { .. }) if n != fallback => self.search(b, fallback, limit),
+            r => r,
+        }
     }
 
     /// `p` if the vertex cutter is free there, else the nearest free point from it along the
