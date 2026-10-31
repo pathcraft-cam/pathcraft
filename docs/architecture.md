@@ -1482,9 +1482,11 @@ that may change the job it reads it again with `job.get`, and shows only that. A
 commands they run (the tooltip of each button names its commands, from the table of actions, M2.8):
 
 * *Ribbon.* **Job**: New job (machine from `machine.list`, name; `job.new`), Open, Save and
-  Save as by path (`job.open`, `job.save`; a typed path, no file dialog yet), "Discard unsaved
+  Save as (`job.open`, `job.save`; through the file dialogs or by a typed path, M2b.5 below),
+  Open recent, "Discard unsaved
   edits" (their `discard`), Undo and Redo (`job.undo`, `job.redo`), Add and Remove setup
-  (`job.edit`), and the tool library. **Geometry**: Import part (`part.import` reads the file
+  (`job.edit`), and the tool library. **Geometry**: Import part (from the dialog or a typed
+  path; `part.import` reads the file
   and reports its sha256, then one `job.edit` adds the part, its id from the file name);
   moving, rotating, scaling and mirroring a part is its transform in the inspector.
   **Toolpaths**: Add facing, profile, pocket or drill, Move up and Move down (`op.move`), Remove
@@ -1741,7 +1743,71 @@ records the commands each step ran; `harness::build_pocket_job` builds the M1 po
   returns every result again (jobs, programs, reports, stocks, errors) and writes the same
   files, so nothing the UI does is UI-only. The one command the shell runs without logging
   it is the control channel's `ui.state` reading the job (`job.get`, which changes nothing;
-  control-protocol.md).
+  control-protocol.md). The start screen's actions run in sessions of their own, one fresh
+  shell each, because each opens a job and the screen shows only while none is open (M2b.5).
+
+**Built: files (M2b.5).** `pathcraft_ui_egui::files` gives the shell native dialogs,
+drag-and-drop, recent files and a start screen. The shell only picks paths with them; opening,
+saving, importing and exporting stay the commands above, logged in the Commands tab, and the
+typed absolute paths stay beside the dialogs. What the desktop provides comes in through two
+traits: a `FileDialog` (open and save; the answer is a path, a cancel, which does nothing, or a
+failure, which is shown) and `Settings` (a small store by name, and whether a file is there).
+Without them the dialog buttons are disabled with the reason and no recent files are kept.
+
+* *Dialogs*: **Open…** (job files, `.json`; `job.open`), **Save as…** (`job.save`; a name
+  without an extension gets `.pcjob.json`, another extension than `.json` is refused),
+  **Import part…** (STL, 3MF, STEP `.step`/`.stp`, DXF and SVG, all together and one filter per
+  format; `part.import`, `job.edit`), **Export G-code…** (`.nc`, `.gcode`, `.ngc`, `.tap`; a
+  bare name gets `.nc`; then *Export G-code*'s `job.run`). A dialog starts in the open job's
+  directory or that of the newest recent file of its kind, and a save dialog suggests the job's
+  name. A file of the wrong kind (a part picked to open, a job picked to import, any other
+  extension) is an error that says what to do, and runs nothing; so is a relative path.
+* *Drag-and-drop*: files dropped onto the window are sorted by extension. A job file opens
+  (`job.open`, with the Job tab's *Discard unsaved edits*; at most one per drop, a second is
+  said); then each part is imported into the open job, or, with none open, into a new job for
+  the machine chosen in the Job tab, named after the file (`job.new`, `part.import`,
+  `job.edit`). Parts dropped with a job that did not open are not imported into whatever job
+  is open. Every file not used is listed with why (unknown type, a second job, a path that is
+  not absolute or not text), and the messages of every command stay, in order. While files are
+  dragged over the window a hint says what a drop does. winit 0.30 delivers drops on X11,
+  Windows and macOS, not from its Wayland backend (roadmap, "Open").
+* *Recent files*: every job opened or saved and every part imported, by any route, newest
+  first, each path once, at most 10, stored after each change as `recent.json`
+  (`{"schema": "pathcraft.recent/1", "files": [{"path", "kind": "job" | "part"}]}`, the app's own
+  file, not a job format). A list that is not one (not JSON, another schema, larger than 64 KiB)
+  starts empty, entries that are not absolute paths of a known kind, repeats and those past 10
+  are left out, each with a notice in the Verify tab, never a panic. A file that is gone is shown
+  as missing and cannot be clicked; a store that cannot be written is a warning beside the
+  action, which is done anyway. The start screen and the Job tab's *Open recent* menu list them;
+  a recent part goes into the open job or a new one, as a drop does.
+* *Start screen*: in the 3D view's place while no job is open: **Start a new job** (`job.new`
+  with the Job tab's machine and name), **Open a job…**, **Import a part…** (a new job named
+  after the part), the recent files with *Clear recent files*, and the examples: every
+  directory of `$PATHCRAFT_EXAMPLES`, else of `./corpus`, that holds a `job.json` (at most 64,
+  their notes as tooltips; the corpus's parts are generated in code, D50); without any it says
+  where it looked.
+* *The app* (`apps/pathcraft`): `dialog.rs` implements `FileDialog` with rfd. On Linux rfd uses
+  only the XDG desktop portal (feature `xdg-portal`, without `wayland`): it asks the portal over
+  D-Bus through libdbus, which it loads at run time like libwayland, and falls back to the
+  `zenity` program; on Windows and macOS it shows the system's dialog. rfd's GTK3 backend was not
+  chosen: GTK is LGPL and links a C library at build time, which the app's Linux build needs
+  nowhere else (§13). rfd reports failures only to the `log` crate and returns the same `None`
+  as for a cancel, so the app installs a logger that keeps rfd's warnings and errors while a
+  dialog is open, and a dialog that ends with errors after its last fallback is a failure the
+  shell shows (rule 2), not a cancel; a panic inside the dialog is caught and shown the same
+  way. The dialog is modal and the UI thread waits for it. `settings.rs` implements `Settings`
+  in `$PATHCRAFT_CONFIG_DIR`, else `pathcraft` in the platform's configuration directory
+  (`$XDG_CONFIG_HOME` or `~/.config`, `~/Library/Application Support`, `%APPDATA%`; a relative
+  value is ignored), read and written through `DesktopHost` (absolute paths, atomic writes) and
+  made on the first write; without a directory the recent files are not kept and a notice
+  says so.
+* *Tests*: the real dialog needs a desktop session and cannot run headless; the harness's
+  `FakeDialog` answers from a queue and records each request, `MemSettings` keeps the store in
+  memory, and `Script::drop_files` drops files as egui-winit does. `file_tests.rs` covers open,
+  save as, export, cancel and failure, the wrong file types, drops of each type with and without
+  a job, the recent list (add, move, trim, corrupt, missing, a failing store) and the start
+  screen; the app's tests cover the store on disk, the configuration directory, the examples,
+  and telling a failed rfd dialog from a cancel by its log.
 
 Four rules make verification visible:
 
@@ -1885,6 +1951,14 @@ with a location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 
   feature, so a slip fails CI. An update check would be a separate, opt-in owner decision.
   The one listener is the desktop app's control channel (§9.1, [control-protocol.md](control-protocol.md)):
   off unless `--control` is given, bound to 127.0.0.1 only, token first, `std::net` only.
+  The file dialog's D-Bus call to the desktop portal (Linux, M2b.5) is a local session-bus
+  message, not a network connection.
+* **System libraries of the desktop app** are loaded at run time, never linked at build time:
+  libwayland (winit, `wayland-dlopen`) and libdbus (rfd's desktop portal backend, M2b.5), so
+  building the app needs no system library, no pkg-config and no C toolchain beyond
+  wayland-backend's one small C file. GTK (rfd's `gtk3` backend: LGPL, linked at build time) is
+  not used; a missing libdbus or portal makes the dialog fall back to `zenity`, and a dialog
+  that cannot be shown at all is an error in the UI, with typed paths still open (§9.1).
 * **Crash reports** are written locally only: error, stack trace, PathCraft version and platform.
   They contain no part data or file contents, and paths are reduced to file names. The user
   decides whether to attach one to an issue. The CLI (and with it the MCP server) and the

@@ -245,20 +245,6 @@ fn is_row(label: &str) -> bool {
     label.contains(" · ") || gcode_line || gcode_file || label.starts_with("Info (")
 }
 
-/// The M2 exit criterion "every UI action maps to a registry id; no command is UI-only":
-///
-/// * every action of the table runs exactly the commands the table names for it (plus the
-///   reads of what changed), and every other step (tabs, fields, editors opened) runs only
-///   reads, or, while a playback is open, the stock for the step it shows (`sim.stock`
-///   without the path); the only other commands are the start-up ones;
-/// * every button the shell showed is in the table, opens an editor, or is listed as running
-///   nothing (`crate::actions`): the table is the complete list;
-/// * every command reaches the engine through the shell's `Dispatch`, and the shell logs each
-///   one (its Commands tab) exactly as the engine saw it: there is no path around the log;
-/// * every id is a registry id (`command.list`);
-/// * replaying the logged commands in a fresh engine gives every result again (the job, the
-///   programs, the reports, the errors) and writes the same files: what the UI did, the CLI
-///   (`pathcraft-cli call`) or MCP does with the same commands.
 /// What one session of the script did: the steps, the buttons shown, the shell's log, what
 /// reached the engine, the files at the end and the job the shell shows.
 struct Session {

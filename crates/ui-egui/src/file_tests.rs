@@ -568,3 +568,33 @@ fn the_start_screen_shows_without_a_job() {
     h.get_by_label("Recent files are not kept here (no settings store).");
     assert!(h.get_by_label("Open recent").accesskit_node().is_disabled());
 }
+
+/// One drop takes at most `MAX_DROPPED` files; the rest are said, as is a file without an
+/// extension.
+#[test]
+fn a_drop_is_bounded() {
+    use crate::files::MAX_DROPPED;
+    let mut f = Fixture::new(None);
+    let names: Vec<String> = (0..MAX_DROPPED + 8)
+        .map(|i| format!("/w/{i}.txt"))
+        .collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let from = f.log_len();
+    f.drop(&refs);
+    assert!(f.ran(from).is_empty());
+    let m = f.h.state().message().unwrap();
+    assert!(m.error);
+    assert_eq!(m.lines.len(), MAX_DROPPED + 1);
+    assert!(
+        m.lines[0].starts_with(&format!("8 of the {} dropped files", MAX_DROPPED + 8)),
+        "{}",
+        m.lines[0]
+    );
+    f.drop(&["/w/README"]);
+    assert!(
+        f.message()
+            .contains("/w/README: a file without an extension"),
+        "{}",
+        f.message()
+    );
+}

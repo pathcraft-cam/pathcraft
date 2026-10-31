@@ -154,6 +154,17 @@ pub fn kind_of(path: &str) -> Option<FileKind> {
 const WHAT_OPENS: &str = "PathCraft opens job files (.json) and imports STL, 3MF, STEP (.step, \
                           .stp), DXF and SVG parts";
 
+/// Why `path` is not opened: its extension names no format PathCraft reads.
+fn not_read(path: &str) -> String {
+    match extension(path).as_str() {
+        "" => format!("{path}: a file without an extension; {WHAT_OPENS}"),
+        ext => format!("{path}: .{ext} is not a file PathCraft reads: {WHAT_OPENS}"),
+    }
+}
+
+/// The most files one drop opens or imports; the rest are listed as left out.
+pub const MAX_DROPPED: usize = 32;
+
 /// The file name of `path`, or the whole path.
 pub(crate) fn file_name(path: &str) -> &str {
     Path::new(path)
@@ -602,12 +613,7 @@ impl Shell {
     pub(crate) fn open_file(&mut self, path: &str, expected: Option<FileKind>) {
         let kind = kind_of(path);
         match (kind, expected) {
-            (None, _) => {
-                self.ws.message = Some(error(vec![format!(
-                    "{path}: .{} is not a file PathCraft reads: {WHAT_OPENS}",
-                    extension(path)
-                )]));
-            }
+            (None, _) => self.ws.message = Some(error(vec![not_read(path)])),
             (Some(FileKind::Part), Some(FileKind::Job)) => {
                 self.ws.message = Some(error(vec![format!(
                     "{path} is a part, not a job file (.json): import it with Import part… or \
@@ -692,7 +698,15 @@ impl Shell {
         let mut problems: Vec<String> = Vec::new();
         let mut job: Option<String> = None;
         let mut parts: Vec<String> = Vec::new();
-        for p in paths {
+        let total = paths.len();
+        if total > MAX_DROPPED {
+            problems.push(format!(
+                "{} of the {total} dropped files were left out: one drop takes at most \
+                 {MAX_DROPPED}",
+                total - MAX_DROPPED
+            ));
+        }
+        for p in paths.into_iter().take(MAX_DROPPED) {
             match p {
                 Err(e) => problems.push(e),
                 Ok(p) => match kind_of(&p) {
@@ -701,10 +715,7 @@ impl Shell {
                         "{p}: only one job opens at a time; it was not opened"
                     )),
                     Some(FileKind::Part) => parts.push(p),
-                    None => problems.push(format!(
-                        "{p}: .{} is not a file PathCraft reads: {WHAT_OPENS}",
-                        extension(&p)
-                    )),
+                    None => problems.push(not_read(&p)),
                 },
             }
         }
@@ -833,7 +844,8 @@ impl Shell {
                 theme::heading(ui, "Start");
                 theme::hint(
                     ui,
-                    "Start a job, open one, or drop job and part files onto the window.",
+                    "Start a job, open one, or drop job and part files onto the window (on X11, \
+                     Windows and macOS; the Wayland backend does not pass drops on yet).",
                 );
                 ui.add_space(theme::space::S);
                 theme::group_with(ui, Some(Icon::NewJob), "New", |ui| {
