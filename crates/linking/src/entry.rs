@@ -2,7 +2,9 @@
 //!
 //! Source: no published algorithm; elementary geometry. A ramp descends at a constant angle
 //! along the chain's own path (back and forth when the path is shorter than the ramp), so it
-//! stays where the chain is allowed to cut, then retraces at depth to the chain's start. A helix
+//! stays where the chain is allowed to cut, then retraces at depth to the chain's start. It
+//! stays on or above the chain only where the chain is no higher than its start, so a chain
+//! that rises within the ramp's reach (a 3D finishing pass) refuses a ramp. A helix
 //! descends on a circle through the start, tangent to the chain's first move, then runs one flat
 //! circle at depth so the floor inside it is cut level; its turns are IR arcs, which the post
 //! writes as G2/G3 (or as chords on the circle where a controller has no verified arcs).
@@ -168,6 +170,26 @@ pub fn ramp(pts: &[Vec3], shapes: &[Shape], top: f64, angle: f64) -> Result<(Pat
         return Err(format!(
             "the ramp needs {need:.1} mm of travel along a chain {total:.3} mm long; use a steeper angle"
         ));
+    }
+    // The ramp and the way back at depth run along the chain's path at or above its start
+    // height, which keeps them on or above the chain only where it is no higher than its start:
+    // a chain that follows a 3D surface may rise within the ramp's reach.
+    let mut reach = 0.0;
+    for i in 0..n {
+        if reach >= need {
+            break;
+        }
+        if let Some(p) = pts.get(i + 1)
+            && p.z > depth + 1e-9
+        {
+            return Err(format!(
+                "the chain rises to z = {:.3} within the ramp's {need:.3} mm from its start at \
+                 z = {depth:.3}, so the ramp would cut below the chain; use a plunge entry or a \
+                 steeper ramp",
+                p.z
+            ));
+        }
+        reach += mv.len(i);
     }
     // Ping-pong along the path: `i` is the vertex the tool is at, `pos` its path coordinate.
     let mut down: Path = Vec::new();

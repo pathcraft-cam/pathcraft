@@ -1,0 +1,607 @@
+//! Drop-cutter raster finishing: parallel passes across a boundary, each pass the tool tip
+//! riding on the cutter-location surface of the part.
+//!
+//! Source: CL-based ("inverse tool offset") tool-path generation for sculptured surfaces as
+//! described in B. K. Choi, R. B. Jerard, "Sculptured Surface Machining: Theory and
+//! Applications", Kluwer 1998: the passes are lines in the plane (direction-parallel, "raster"
+//! machining), the cutter-location height along them comes from the drop-cutter of
+//! `pathcraft_mesh` (M3.6), and the step along a pass is bounded by the chordal deviation, a step
+//! of `√(8·ρ·e)` on a path of curvature radius ρ for a chord error e (the same book's
+//! step-length and path-interval calculation). The passes are clipped to the boundary by the
+//! even-odd crossing rule of scan-line polygon filling (J. D. Foley, A. van Dam, S. K. Feiner,
+//! J. F. Hughes, "Computer Graphics: Principles and Practice", 2nd ed., Addison-Wesley 1990,
+//! §3.6). The chord bound on a concave function and the upper bound by a widened cutter are
+//! elementary (S. Boyd, L. Vandenberghe, "Convex Optimization", 2004, §3.1; the profile is
+//! nondecreasing), the allowance as a grown cutter is the Minkowski-sum identity of
+//! mathematical morphology (J. Serra, "Image Analysis and Mathematical Morphology", Academic
+//! Press 1982, ch. II).
+//!
+//! **Passes.** Lines at `angle` from +X, spread evenly across the boundary at most `stepover`
+//! apart, the first and last on its extremes; the tool centre stays inside the boundary (the
+//! stock's top outline by default, or regions in the workpiece XY). `zigzag` alternates the
+//! direction and joins each pass to the next along the boundary where that move stays inside it
+//! and on the part; `one_way` cuts every pass in the same direction. Linking adds the rapids
+//! between chains and orders nothing (`reorder` off).
+//!
+//! **Samples and the moves between them.** Each pass is sampled at most `√(8·r·e)` apart
+//! (`r` the corner radius, the sharpest convex curvature of the cutter-location surface; at
+//! most a quarter of the radius and 0.5 mm), with e = [`surface::CHORD_TOL`]. Between two
+//! samples A and B the straight move must stay on or above the cutter-location surface (the
+//! lowest tip height at which the cutter does not enter the part). Two tests decide it:
+//!
+//! * the bound: the drop height of the cutter widened by half the move (its profile moved out
+//!   by h, `profile(max(0, ρ − h))`) at the mid-point is at least the tip height anywhere on the
+//!   move, because every part point is at most h nearer to any point of the move than to the
+//!   mid-point and the profile does not decrease. If it lies within e of the lower end the move
+//!   is safe (a flat floor, the stock edge);
+//! * the mid-point: the tip height there lies within e/2 of the move's mid-point. Where the
+//!   surface is concave along the move (a ball riding over a dome: each part point's
+//!   `z − profile(ρ)` is concave, and so is the surface between the kinks where the touching
+//!   point changes), the deviation `g` of the surface from the chord is concave and zero at the
+//!   ends, so its maximum is at most `2·g(mid)`: within e everywhere. At a kink where the
+//!   touching point changes the surface bends down (a maximum of two functions), which only
+//!   moves it further below the chord.
+//!
+//! Otherwise the move is split at its mid-point (at the surface's height there) and both halves
+//! are tested again, down to [`surface::MIN_STEP`]. A move that short which still fails (the
+//! cutter's rim reaching a vertical wall) is replaced by a lift over the bound: up at A, level
+//! across at the bound, down at B. Points within 1e-6 mm of the straight move through their
+//! neighbours are merged into it.
+//!
+//! **Allowance** (`allowance_xy`, `allowance_z`). The cutter is grown by `allowance_xy` in every
+//! direction (its Minkowski sum with a ball of that radius: a ball stays a ball, a bull-nose
+//! keeps its flat and grows its corner, a flat end mill becomes a bull-nose with that corner),
+//! and the tip rides `allowance_z` above the grown cutter's lowest point. The grown cutter
+//! touching the part is the cutter at distance `allowance_xy` from it, so with equal allowances
+//! the tool keeps exactly that distance from the part in every direction (a true offset
+//! surface, which raising the drop height alone does not give: it leaves only `a·cos θ` on a
+//! slope of θ and nothing on a wall). With different ones the tip moves along the axis by their
+//! difference, which changes every distance by at most that much: the tool keeps at least the
+//! smaller allowance everywhere, exactly `allowance_z` above a flat floor and exactly
+//! `allowance_xy` beside a vertical wall.
+//!
+//! **Contact.** Where the cutter has no part within its radius (the boundary reaches beyond the
+//! part) there is no surface to ride on: the pass ends at the last point with contact (found by
+//! bisection) and starts again at the next, and the strategy reports the stretches it leaves
+//! (`off_part`). Below `heights.bottom` (default: the stock bottom) the tip rides on the bottom
+//! instead, which an info reports (`held_at_bottom`).
+//!
+//! **Entries.** Each chain starts on the surface. Its material top is the stock top (a finishing
+//! operation cannot know what earlier operations left), so linking's rapid descent stops 1 mm
+//! above it and the tool plunges onto the start, a vertical move above a valid tip height.
+//! Chains carry no waste side and no lead room: a lead or a helix needs room the strategy has
+//! not measured on a 3D surface, and linking refuses it.
+
+pub mod surface;
+
+#[cfg(test)]
+mod tests;
+
+use crate::Chain;
+use crate::Context;
+use crate::Diagnostic;
+use crate::Plan;
+use crate::Severity;
+use crate::StrategyError;
+use crate::Toolpath;
+use crate::code;
+use crate::fixed_axis;
+use pathcraft_geom::Region;
+use pathcraft_geom::Vec2;
+use pathcraft_geom::Vec3;
+use pathcraft_geom::m;
+use pathcraft_job::FacingPattern;
+use pathcraft_job::Selection;
+use pathcraft_mesh::Bvh;
+use pathcraft_mesh::DropError;
+use pathcraft_mesh::Mesh;
+use surface::Surface;
+use surface::SurfaceError;
+use surface::Traced;
+
+/// Caps on input-sized work (AGENTS.md rule 3).
+pub const MAX_PASSES: usize = 100_000;
+/// The most drop-cutter queries one operation may make.
+pub const MAX_DROPS: usize = 20_000_000;
+/// Points of a region boundary, once its arcs are chords.
+const MAX_BOUNDARY_POINTS: usize = 1_000_000;
+/// Arcs of a region boundary become chords within this (mm).
+const BOUNDARY_TOL: f64 = 0.001;
+/// The outermost passes lie this far (mm) inside the boundary's extremes, so that a pass along
+/// an edge of the boundary meets its other edges.
+const EDGE_NUDGE: f64 = 1e-6;
+/// A point this close (mm) to the boundary counts as inside it.
+const ON_EDGE: f64 = 1e-6;
+/// The largest sample spacing (mm) along a pass.
+const MAX_SPACING: f64 = 0.5;
+
+/// Where the tool centre may go.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum Boundary {
+    /// The stock's outline seen along the tool axis.
+    #[default]
+    Stock,
+    /// The union of these regions in the workpiece frame's XY plane.
+    Regions(Vec<Region>),
+}
+
+/// The parameters of a drop-cutter raster finishing operation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Raster {
+    /// Distance between passes (mm), above 0 and at most the effective diameter.
+    pub stepover: f64,
+    /// Pass direction in degrees from +X, counter-clockwise seen from +Z.
+    pub angle: f64,
+    pub pattern: FacingPattern,
+    pub boundary: Boundary,
+}
+
+/// The off-part pointer for messages.
+fn num(x: f64) -> String {
+    format!("{}", (x * 1000.0).round() / 1000.0)
+}
+
+/// Plans raster finishing of `part` (a mesh in the workpiece frame, like `Context::planar`)
+/// with the tool of `ctx`: the module note has the rules.
+///
+/// Heights: `bottom` (default: the stock bottom; not below it, below the stock top), the lowest
+/// the tip goes; `allowance_xy` and `allowance_z` (default 0). `top` and `step_down` do not
+/// apply to a finishing pass and are errors.
+pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyError> {
+    let op = ctx.op_pointer.as_str();
+    let axis = fixed_axis(&ctx.tool_axis, op)?;
+    let err =
+        |code, field: &str, msg: String| Err(StrategyError::new(code, format!("{op}{field}"), msg));
+    let tool = &ctx.tool;
+    let cutter = tool.effective_cutter();
+    let d = tool.effective_diameter();
+
+    if !(r.stepover.is_finite() && r.stepover > 0.0 && r.stepover <= d) {
+        return err(
+            code::INVALID_VALUE,
+            "/kind/dropcutter/stepover",
+            format!(
+                "{} mm is not above 0 and at most the tool diameter {d} mm (wider passes leave \
+                 strips the cutter never touches)",
+                r.stepover
+            ),
+        );
+    }
+    if !r.angle.is_finite() {
+        return err(
+            code::INVALID_VALUE,
+            "/kind/dropcutter/angle",
+            format!("{} is not a finite angle", r.angle),
+        );
+    }
+    let h = ctx.heights;
+    for (v, field) in [(h.top, "top"), (h.step_down, "step_down")] {
+        if v.is_some() {
+            return err(
+                code::INVALID_VALUE,
+                &format!("/heights/{field}"),
+                format!(
+                    "a finishing pass follows the part in one level; `{field}` does not apply \
+                     to it"
+                ),
+            );
+        }
+    }
+    let allowance = |v: Option<f64>, field: &str| -> Result<f64, StrategyError> {
+        let a = v.unwrap_or(0.0);
+        if a.is_finite() && (0.0..=MAX_ALLOWANCE).contains(&a) {
+            Ok(a)
+        } else {
+            Err(StrategyError::new(
+                code::INVALID_VALUE,
+                format!("{op}/heights/{field}"),
+                format!("{a} is not a finite allowance from 0 to {MAX_ALLOWANCE} mm"),
+            ))
+        }
+    };
+    let a_xy = allowance(h.allowance_xy, "allowance_xy")?;
+    let a_z = allowance(h.allowance_z, "allowance_z")?;
+    let stock = ctx.stock;
+    let bottom = h.bottom.unwrap_or(stock.min.z);
+    if !(bottom.is_finite() && bottom >= stock.min.z) {
+        return err(
+            code::INVALID_VALUE,
+            "/heights/bottom",
+            format!("{bottom} is below the stock bottom {}", stock.min.z),
+        );
+    }
+    if bottom >= stock.max.z {
+        return err(
+            code::INVALID_VALUE,
+            "/heights/bottom",
+            format!(
+                "{bottom} is not below the stock top {}: there is nothing to cut",
+                stock.max.z
+            ),
+        );
+    }
+    let select = match &ctx.select {
+        Selection::All => None,
+        Selection::Faces(_) => Some("faces"),
+        Selection::Edges(_) => Some("edges"),
+        Selection::Curves(_) => Some("curves"),
+        Selection::Regions(_) => Some("regions"),
+    };
+    if let Some(kind) = select {
+        return Err(StrategyError::new(
+            code::UNSUPPORTED,
+            format!("{op}/geometry/select/{kind}"),
+            "drop-cutter finishing follows the whole part (`all`); selecting parts of it is not \
+             implemented yet (a boundary limits where it cuts)",
+        ));
+    }
+
+    let geo_at = format!("{op}/geometry/part");
+    let bvh =
+        Bvh::new(part).map_err(|e| StrategyError::new(e.code(), geo_at.clone(), e.to_string()))?;
+    let drop_err = |e: SurfaceError| match e {
+        SurfaceError::Drop(e @ DropError::BadPoint { .. }) => StrategyError::new(
+            code::INVALID_VALUE,
+            format!("{op}/kind/dropcutter/boundary"),
+            e.to_string(),
+        ),
+        SurfaceError::Drop(e) => StrategyError::new(e.code(), format!("{op}/tool"), e.to_string()),
+        SurfaceError::Budget { limit } => StrategyError::new(
+            code::TOO_LARGE,
+            format!("{op}/kind/dropcutter/stepover"),
+            format!(
+                "the passes need more than {limit} cutter locations; use a larger stepover or a \
+                 smaller boundary"
+            ),
+        ),
+    };
+    let mut surf = Surface::new(&bvh, cutter, a_xy, a_z, bottom, MAX_DROPS).map_err(drop_err)?;
+    let spacing = sample_spacing(surf.grown());
+    let rings = boundary_rings(&r.boundary, ctx).map_err(|msg| {
+        StrategyError::new(
+            code::INVALID_VALUE,
+            format!("{op}/kind/dropcutter/boundary"),
+            msg,
+        )
+    })?;
+    let (sn, cs) = m::sin_cos_deg(r.angle);
+    let u = Vec2::new(cs, sn);
+    let v = Vec2::new(-sn, cs);
+    let passes = passes(&rings, u, v, r.stepover).map_err(|msg| {
+        StrategyError::new(
+            code::TOO_LARGE,
+            format!("{op}/kind/dropcutter/stepover"),
+            msg,
+        )
+    })?;
+
+    let zigzag = r.pattern == FacingPattern::Zigzag;
+    let mut chains: Vec<Vec<Vec3>> = Vec::new();
+    // The chain being built, and whether it may continue with the next pass (it ended at the end
+    // of the last interval of its pass).
+    let mut open: Option<Vec<Vec3>> = None;
+    let mut joinable = false;
+    let mut gaps: Vec<(Vec2, Vec2)> = Vec::new();
+    let mut forward = true;
+    for intervals in passes.iter().filter(|p| !p.is_empty()) {
+        let mut ordered: Vec<(Vec2, Vec2)> = intervals.clone();
+        if !forward {
+            ordered.reverse();
+            for iv in &mut ordered {
+                *iv = (iv.1, iv.0);
+            }
+        }
+        let count = ordered.len();
+        for (k, &(p, q)) in ordered.iter().enumerate() {
+            let t: Traced = surf.trace(p, q, spacing).map_err(drop_err)?;
+            gaps.extend(t.gaps.iter().copied());
+            let n_runs = t.runs.len();
+            for (j, run) in t.runs.into_iter().enumerate() {
+                let first_here = k == 0 && j == 0 && t.from_start;
+                let mut joined = false;
+                if zigzag
+                    && first_here
+                    && joinable
+                    && let Some(chain) = open.as_mut()
+                    && let (Some(&end), Some(&start)) = (chain.last(), run.first())
+                    && inside(&rings, end.xy(), start.xy())
+                {
+                    let c = surf
+                        .trace(end.xy(), start.xy(), spacing)
+                        .map_err(drop_err)?;
+                    if c.from_start
+                        && c.to_end
+                        && c.runs.len() == 1
+                        && let Some(link) = c.runs.into_iter().next()
+                    {
+                        // The link's ends are the chain's end and the run's start.
+                        let inner = link.get(1..link.len().saturating_sub(1)).unwrap_or(&[]);
+                        chain.extend_from_slice(inner);
+                        chain.extend(run.iter().copied());
+                        joined = true;
+                    }
+                }
+                if !joined {
+                    if let Some(done) = open.take() {
+                        chains.push(done);
+                    }
+                    open = Some(run);
+                }
+                joinable = k + 1 == count && j + 1 == n_runs && t.to_end;
+            }
+            if n_runs == 0 {
+                joinable = false;
+            }
+        }
+        if zigzag {
+            forward = !forward;
+        }
+    }
+    if let Some(done) = open.take() {
+        chains.push(done);
+    }
+
+    let mut diagnostics = Vec::new();
+    if !gaps.is_empty() {
+        let total: f64 = gaps.iter().map(|(a, b)| (*b - *a).length()).sum();
+        let (a, b) = gaps.first().copied().unwrap_or((Vec2::ZERO, Vec2::ZERO));
+        diagnostics.push(Diagnostic {
+            severity: Severity::Warning,
+            code: OFF_PART,
+            pointer: format!("{op}/kind/dropcutter/boundary"),
+            message: format!(
+                "the cutter has no part within its radius along {} stretches of the passes ({} mm \
+                 in all), the first from ({}, {}) to ({}, {}): they are not cut",
+                gaps.len(),
+                num(total),
+                num(a.x),
+                num(a.y),
+                num(b.x),
+                num(b.y)
+            ),
+        });
+    }
+    if let Some((p, n)) = surf.floored {
+        diagnostics.push(Diagnostic {
+            severity: Severity::Info,
+            code: HELD_AT_BOTTOM,
+            pointer: format!("{op}/heights/bottom"),
+            message: format!(
+                "the tip rides on the bottom z = {} where the part lies lower ({n} cutter \
+                 locations, the first at ({}, {}))",
+                num(bottom),
+                num(p.x),
+                num(p.y)
+            ),
+        });
+    }
+    if chains.is_empty() {
+        return err(
+            code::NOTHING_TO_CUT,
+            "/kind/dropcutter/boundary",
+            "the cutter touches the part nowhere inside the boundary".to_owned(),
+        );
+    }
+    let top = stock.max.z;
+    let chains = chains
+        .into_iter()
+        .enumerate()
+        .map(|(group, points)| Chain {
+            enters_material: points.first().is_some_and(|p| p.z < top),
+            points,
+            bends: vec![],
+            material_top: top,
+            dwell: None,
+            group,
+            entry_room: 0.0,
+            waste: None,
+            lead_room: [0.0, 0.0],
+            line_room: [0.0, 0.0],
+        })
+        .collect();
+    Ok(Plan {
+        toolpath: Toolpath {
+            axis,
+            chains,
+            reorder: false,
+        },
+        diagnostics,
+    })
+}
+
+/// The sample spacing along a pass for `cutter` (grown by the allowance): at most
+/// `2·√(2·R·e − e²)`, so that a part feature the cutter reaches at neither of two neighbouring
+/// samples lies at least `R − e` from the move between them (it enters the cutter's side by at
+/// most e); for a rounded cutter also at most `√(8·r·e)`, the chord of its corner circle with
+/// sag e; at most [`MAX_SPACING`].
+fn sample_spacing(cutter: pathcraft_tool::Cutter) -> f64 {
+    let e = surface::CHORD_TOL;
+    let big_r = cutter.diameter() / 2.0;
+    let r = cutter.corner_radius();
+    let mut s = 2.0 * (2.0 * big_r * e - e * e).max(0.0).sqrt();
+    if r > 0.0 {
+        s = s.min((8.0 * r * e).sqrt());
+    }
+    s.clamp(surface::MIN_STEP, MAX_SPACING)
+}
+
+/// The largest allowance (mm); more is a typing error, not a finishing pass.
+pub const MAX_ALLOWANCE: f64 = 1000.0;
+/// Diagnostic: stretches of the passes where the cutter has no part beneath it (a warning).
+pub const OFF_PART: &str = "off_part";
+/// Diagnostic: the tip rides on the bottom height where the part lies lower (an info).
+pub const HELD_AT_BOTTOM: &str = "held_at_bottom";
+
+/// The boundary as closed rings of points, grouped by region (the stock: one rectangle).
+fn boundary_rings(b: &Boundary, ctx: &Context) -> Result<Vec<Vec<Vec<Vec2>>>, String> {
+    match b {
+        Boundary::Stock => {
+            let (lo, hi) = (ctx.stock.min.xy(), ctx.stock.max.xy());
+            Ok(vec![vec![vec![
+                lo,
+                Vec2::new(hi.x, lo.y),
+                hi,
+                Vec2::new(lo.x, hi.y),
+            ]]])
+        }
+        Boundary::Regions(regions) => {
+            if regions.is_empty() {
+                return Err("the boundary has no region".to_owned());
+            }
+            let mut budget = MAX_BOUNDARY_POINTS;
+            let mut out = Vec::with_capacity(regions.len());
+            for (i, reg) in regions.iter().enumerate() {
+                let mut rings = Vec::new();
+                for p in std::iter::once(reg.outer()).chain(reg.holes()) {
+                    let pts = p
+                        .linearize(BOUNDARY_TOL, budget)
+                        .map_err(|e| format!("region {i}: {e}"))?;
+                    budget = budget.saturating_sub(pts.len());
+                    rings.push(pts);
+                }
+                out.push(rings);
+            }
+            Ok(out)
+        }
+    }
+}
+
+/// The passes: for each line across the boundary, the intervals of it inside, in the order of
+/// `u`, as (start, end) points.
+fn passes(
+    regions: &[Vec<Vec<Vec2>>],
+    u: Vec2,
+    v: Vec2,
+    stepover: f64,
+) -> Result<Vec<Vec<(Vec2, Vec2)>>, String> {
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for p in regions.iter().flatten().flatten() {
+        lo = lo.min(p.dot(v));
+        hi = hi.max(p.dot(v));
+    }
+    if !(lo.is_finite() && hi.is_finite()) {
+        return Err("the boundary has no finite extent".to_owned());
+    }
+    let width = hi - lo;
+    let levels: Vec<f64> = if width <= 2.0 * EDGE_NUDGE {
+        vec![(lo + hi) / 2.0]
+    } else {
+        let n = (width / stepover - 1e-9).ceil().max(1.0);
+        if !(n.is_finite() && n < MAX_PASSES as f64) {
+            return Err(format!(
+                "the boundary is {} mm across: more than {MAX_PASSES} passes at a stepover of \
+                 {stepover} mm",
+                num(width)
+            ));
+        }
+        let n = n as usize;
+        (0..=n)
+            .map(|k| {
+                let l = lo + width * (k as f64 / n as f64);
+                l.clamp(lo + EDGE_NUDGE, hi - EDGE_NUDGE)
+            })
+            .collect()
+    };
+    Ok(levels
+        .into_iter()
+        .map(|l| {
+            let mut all: Vec<(f64, f64)> = Vec::new();
+            for rings in regions {
+                let mut xs: Vec<f64> = Vec::new();
+                for ring in rings {
+                    let n = ring.len();
+                    for (i, &a) in ring.iter().enumerate() {
+                        let Some(&b) = ring.get((i + 1) % n) else {
+                            continue;
+                        };
+                        let (av, bv) = (a.dot(v), b.dot(v));
+                        if (av > l) != (bv > l) {
+                            let t = (l - av) / (bv - av);
+                            let (au, bu) = (a.dot(u), b.dot(u));
+                            xs.push(au + (bu - au) * t);
+                        }
+                    }
+                }
+                xs.sort_by(f64::total_cmp);
+                for &[a, b] in xs.as_chunks::<2>().0 {
+                    all.push((a, b));
+                }
+            }
+            all.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+            let mut merged: Vec<(f64, f64)> = Vec::new();
+            for (a, b) in all {
+                match merged.last_mut() {
+                    Some(last) if a <= last.1 => last.1 = last.1.max(b),
+                    _ => merged.push((a, b)),
+                }
+            }
+            merged
+                .into_iter()
+                .filter(|(a, b)| b - a > surface::MIN_STEP)
+                .map(|(a, b)| (u * a + v * l, u * b + v * l))
+                .collect()
+        })
+        .collect())
+}
+
+/// Whether the straight move from `a` to `b` stays inside the boundary (on it counts): it
+/// crosses no boundary edge and its mid-point lies inside or on the boundary.
+fn inside(regions: &[Vec<Vec<Vec2>>], a: Vec2, b: Vec2) -> bool {
+    let mid = (a + b) * 0.5;
+    let mut crosses = false;
+    let mut contained = false;
+    for rings in regions {
+        let mut odd = false;
+        for ring in rings {
+            let n = ring.len();
+            for (i, &p) in ring.iter().enumerate() {
+                let Some(&q) = ring.get((i + 1) % n) else {
+                    continue;
+                };
+                if seg_dist(mid, p, q) <= ON_EDGE {
+                    contained = true;
+                }
+                if proper_cross(a, b, p, q) {
+                    crosses = true;
+                }
+                if (p.y > mid.y) != (q.y > mid.y) {
+                    let x = p.x + (q.x - p.x) * (mid.y - p.y) / (q.y - p.y);
+                    if x > mid.x {
+                        odd = !odd;
+                    }
+                }
+            }
+        }
+        contained |= odd;
+    }
+    contained && !crosses
+}
+
+fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
+    let d = b - a;
+    let dd = d.dot(d);
+    let t = if dd > 0.0 {
+        ((p - a).dot(d) / dd).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (p - (a + d * t)).length()
+}
+
+/// Whether the segments cross at a point inside both (not at an end, not along each other).
+fn proper_cross(a: Vec2, b: Vec2, p: Vec2, q: Vec2) -> bool {
+    let side = |o: Vec2, e: Vec2, x: Vec2| {
+        let s = (e - o).cross(x - o);
+        let scale = (e - o).length() * ON_EDGE;
+        if s > scale {
+            1
+        } else if s < -scale {
+            -1
+        } else {
+            0
+        }
+    };
+    let (s1, s2) = (side(a, b, p), side(a, b, q));
+    let (s3, s4) = (side(p, q, a), side(p, q, b));
+    s1 * s2 < 0 && s3 * s4 < 0
+}

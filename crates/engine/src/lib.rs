@@ -373,6 +373,9 @@ mod tests;
 mod corpus_tests;
 
 #[cfg(test)]
+mod dropcutter_tests;
+
+#[cfg(test)]
 mod edit_tests;
 
 #[cfg(test)]

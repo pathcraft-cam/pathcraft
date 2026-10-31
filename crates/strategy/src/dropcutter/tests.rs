@@ -1,0 +1,666 @@
+use super::surface::CHORD_TOL;
+use super::*;
+use pathcraft_geom::Aabb3;
+use pathcraft_geom::Polyline;
+use pathcraft_geom::UnitVec3;
+use pathcraft_geom::Vertex;
+use pathcraft_job::Heights;
+use pathcraft_job::ToolAxis;
+use pathcraft_mesh::DropCutter;
+use pathcraft_tool::Cutter;
+use pathcraft_tool::Tool;
+
+fn v3(x: f64, y: f64, z: f64) -> Vec3 {
+    Vec3::new(x, y, z)
+}
+
+fn v2(x: f64, y: f64) -> Vec2 {
+    Vec2::new(x, y)
+}
+
+fn tool(cutter: Cutter) -> Tool {
+    let d = cutter.diameter();
+    Tool {
+        number: 2,
+        name: "finisher".into(),
+        cutter,
+        measured_d: None,
+        flute_length: 40.0,
+        shank_d: d,
+        stickout: 50.0,
+        gauge_length: 90.0,
+        flutes: 2,
+        center_cutting: true,
+        max_ramp_angle: None,
+        holder: vec![],
+    }
+}
+
+fn ctx(stock: Aabb3, cutter: Cutter) -> Context {
+    Context {
+        op_pointer: "/setups/0/operations/0".into(),
+        setup_pointer: "/setups/0".into(),
+        tool: tool(cutter),
+        tool_axis: ToolAxis::default(),
+        stock,
+        wcs_origin: Vec3::ZERO,
+        part_top: Some(stock.max.z),
+        heights: Heights::default(),
+        safe_z: stock.max.z + 5.0,
+        planar: None,
+        select: Selection::All,
+        wants_leads: false,
+        helix_r: None,
+    }
+}
+
+fn raster(stepover: f64) -> Raster {
+    Raster {
+        stepover,
+        angle: 0.0,
+        pattern: FacingPattern::Zigzag,
+        boundary: Boundary::Stock,
+    }
+}
+
+fn rect(lo: Vec2, hi: Vec2) -> Boundary {
+    let p = Polyline::new(
+        vec![
+            Vertex::line(lo),
+            Vertex::line(v2(hi.x, lo.y)),
+            Vertex::line(hi),
+            Vertex::line(v2(lo.x, hi.y)),
+        ],
+        true,
+    )
+    .unwrap();
+    Boundary::Regions(vec![Region::new(p, vec![]).unwrap()])
+}
+
+const BALL: Cutter = Cutter::Ball { d: 6.0 };
+const FLAT: Cutter = Cutter::Flat { d: 6.0 };
+const BULL: Cutter = Cutter::Bull { d: 10.0, r: 2.0 };
+
+#[derive(Default)]
+struct Builder {
+    vertices: Vec<Vec3>,
+    triangles: Vec<[u32; 3]>,
+}
+
+impl Builder {
+    fn v(&mut self, p: Vec3) -> u32 {
+        self.vertices.push(p);
+        (self.vertices.len() - 1) as u32
+    }
+    fn quad(&mut self, a: u32, b: u32, c: u32, d: u32) {
+        self.triangles.push([a, b, c]);
+        self.triangles.push([a, c, d]);
+    }
+    /// A box `[min, max]` with outward faces.
+    fn cuboid(&mut self, min: Vec3, max: Vec3) {
+        let c: Vec<u32> = (0..8)
+            .map(|i| {
+                self.v(v3(
+                    if i & 1 == 0 { min.x } else { max.x },
+                    if i & 2 == 0 { min.y } else { max.y },
+                    if i & 4 == 0 { min.z } else { max.z },
+                ))
+            })
+            .collect();
+        self.quad(c[0], c[2], c[3], c[1]);
+        self.quad(c[4], c[5], c[7], c[6]);
+        self.quad(c[0], c[1], c[5], c[4]);
+        self.quad(c[2], c[6], c[7], c[3]);
+        self.quad(c[0], c[4], c[6], c[2]);
+        self.quad(c[1], c[3], c[7], c[5]);
+    }
+    /// The height field `f` over `[x0, x1] × [y0, y1]` on an `n × n` grid (an open surface).
+    fn field(&mut self, x: (f64, f64), y: (f64, f64), n: usize, f: &dyn Fn(f64, f64) -> f64) {
+        let mut id = vec![vec![0u32; n + 1]; n + 1];
+        for (i, row) in id.iter_mut().enumerate() {
+            for (j, slot) in row.iter_mut().enumerate() {
+                let px = x.0 + (x.1 - x.0) * i as f64 / n as f64;
+                let py = y.0 + (y.1 - y.0) * j as f64 / n as f64;
+                *slot = self.v(v3(px, py, f(px, py)));
+            }
+        }
+        for i in 0..n {
+            for j in 0..n {
+                self.quad(id[i][j], id[i + 1][j], id[i + 1][j + 1], id[i][j + 1]);
+            }
+        }
+    }
+    /// The curve `xz` (points in the XZ plane) swept along Y from `y0` to `y1` (an open strip).
+    fn sweep(&mut self, xz: &[(f64, f64)], y0: f64, y1: f64) {
+        let a: Vec<u32> = xz.iter().map(|&(x, z)| self.v(v3(x, y0, z))).collect();
+        let b: Vec<u32> = xz.iter().map(|&(x, z)| self.v(v3(x, y1, z))).collect();
+        for k in 0..xz.len() - 1 {
+            self.quad(a[k], a[k + 1], b[k + 1], b[k]);
+        }
+    }
+    fn mesh(self) -> Mesh {
+        Mesh::new(self.vertices, self.triangles).unwrap()
+    }
+}
+
+fn cuboid(min: Vec3, max: Vec3) -> Mesh {
+    let mut b = Builder::default();
+    b.cuboid(min, max);
+    b.mesh()
+}
+
+/// A spherical cap of radius `r` about (0, 0, 0) over `[-w, w]²`, on a fine grid, on the
+/// plane z = `base` where the sphere is lower.
+fn cap(r: f64, w: f64, base: f64, n: usize) -> Mesh {
+    let mut b = Builder::default();
+    b.field((-w, w), (-w, w), n, &|x, y| {
+        let q = r * r - x * x - y * y;
+        if q > base * base { q.sqrt() } else { base }
+    });
+    b.mesh()
+}
+
+/// The drop-cutter height at `p` of `cutter` on `mesh`, never below `floor`.
+fn cl(mesh: &Mesh, cutter: Cutter, floor: f64) -> impl Fn(Vec2) -> Option<f64> {
+    let bvh = Bvh::new(mesh).unwrap();
+    move |p| {
+        let dc = DropCutter::new(&bvh, &cutter, UnitVec3::Z).unwrap();
+        dc.drop_at(v3(p.x, p.y, 0.0))
+            .unwrap()
+            .map(|c| c.tip.z.max(floor))
+    }
+}
+
+/// The deepest any move of the plan dips below the cutter-location surface, sampled at `k`
+/// points per move, and the number of moves.
+fn worst_dip(plan: &Plan, surface: &dyn Fn(Vec2) -> Option<f64>, k: usize) -> (f64, usize) {
+    let mut worst = f64::NEG_INFINITY;
+    let mut moves = 0;
+    for c in &plan.toolpath.chains {
+        for w in c.points.windows(2) {
+            moves += 1;
+            for i in 0..=k {
+                let t = i as f64 / k as f64;
+                let p = w[0] + (w[1] - w[0]) * t;
+                if let Some(z) = surface(p.xy()) {
+                    if z - p.z > worst && z - p.z > 0.002 {
+                        println!("DBG dip {} at {p} on {} -> {}", z - p.z, w[0], w[1]);
+                    }
+                    worst = worst.max(z - p.z);
+                }
+            }
+        }
+    }
+    (worst, moves)
+}
+
+#[test]
+fn a_flat_cutter_on_a_flat_floor_rides_on_it_in_one_zigzag_chain() {
+    let part = cuboid(v3(0.0, 0.0, 0.0), v3(40.0, 30.0, 10.0));
+    let stock = Aabb3 {
+        min: v3(0.0, 0.0, 0.0),
+        max: v3(40.0, 30.0, 12.0),
+    };
+    let c = ctx(stock, FLAT);
+    let plan = plan(&raster(2.5), &c, &part).unwrap();
+    assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
+    assert_eq!(plan.toolpath.chains.len(), 1);
+    let chain = &plan.toolpath.chains[0];
+    assert!(
+        chain.points.iter().all(|p| p.z == 10.0),
+        "{:?}",
+        chain.points
+    );
+    // 13 passes (30 / 2.5 + 1), each one straight move, joined by 12 moves along the edge.
+    assert_eq!(chain.points.len(), 26);
+    let ys: Vec<f64> = chain.points.iter().step_by(2).map(|p| p.y).collect();
+    for (k, y) in ys.iter().enumerate() {
+        let want = (2.5 * k as f64).clamp(EDGE_NUDGE, 30.0 - EDGE_NUDGE);
+        assert!((y - want).abs() < 1e-9, "{k}: {y}");
+    }
+    // Zigzag: the passes alternate.
+    assert_eq!(chain.points[0].x, 0.0);
+    assert_eq!(chain.points[1].x, 40.0);
+    assert_eq!(chain.points[2].x, 40.0);
+    assert_eq!(chain.points[3].x, 0.0);
+    assert_eq!(chain.material_top, 12.0);
+    assert!(chain.enters_material);
+    assert!(chain.waste.is_none() && chain.entry_room == 0.0);
+    assert!(!plan.toolpath.reorder);
+
+    // One-way: a chain per pass, every one from x = 0 to 40.
+    let mut one = raster(2.5);
+    one.pattern = FacingPattern::OneWay;
+    let plan = super::plan(&one, &c, &part).unwrap();
+    assert_eq!(plan.toolpath.chains.len(), 13);
+    for ch in &plan.toolpath.chains {
+        assert_eq!(ch.points.len(), 2);
+        assert!(ch.points[0].x == 0.0 && ch.points[1].x == 40.0);
+    }
+}
+
+#[test]
+fn a_ball_on_a_dome_rides_on_the_offset_sphere_within_the_chord_tolerance() {
+    // The ball's tip on a sphere of radius 25 runs on the sphere of radius 28, 3 lower.
+    let part = cap(25.0, 12.0, 0.0, 240);
+    let stock = Aabb3 {
+        min: v3(-8.0, -8.0, 0.0),
+        max: v3(8.0, 8.0, 26.0),
+    };
+    let c = ctx(stock, BALL);
+    let plan = plan(&raster(1.0), &c, &part).unwrap();
+    let surface = cl(&part, BALL, 0.0);
+    // The grid's facets lie below the sphere by at most (0.1)² / (8 · 25) ≈ 5e-5 per axis.
+    let mut n = 0;
+    for ch in &plan.toolpath.chains {
+        for p in &ch.points {
+            let exact = (28.0f64 * 28.0 - p.x * p.x - p.y * p.y).sqrt() - 3.0;
+            assert!(p.z <= exact + 1e-9 && p.z >= exact - 2e-4, "{p}: {exact}");
+            n += 1;
+        }
+    }
+    assert!(n > 1000, "{n}");
+    let (dip, moves) = worst_dip(&plan, &surface, 16);
+    assert!(dip <= CHORD_TOL, "{dip} over {moves} moves");
+    // A concave surface: the deviation is the chord sag, and the mid-point rule keeps it at
+    // half the tolerance.
+    assert!(dip <= CHORD_TOL / 2.0 + 1e-6, "{dip}");
+    assert!(dip > 0.0, "{dip}");
+}
+
+/// A floor at z = 0 with a box (a steep wall all round), a thin needle and a dome on it.
+fn rough_floor() -> Mesh {
+    let mut b = Builder::default();
+    b.field((-20.0, 20.0), (-20.0, 20.0), 80, &|x, y| {
+        let q = 36.0 - (x - 8.0).powi(2) - (y + 6.0).powi(2);
+        if q > 0.0 { q.sqrt() } else { 0.0 }
+    });
+    b.cuboid(v3(-12.0, -4.0, -1.0), v3(-4.0, 6.0, 9.0));
+    // A needle: a thin square column 0.2 wide and 12 high.
+    b.cuboid(v3(5.0, 7.0, -1.0), v3(5.2, 7.2, 12.0));
+    b.mesh()
+}
+
+#[test]
+fn every_move_stays_on_or_above_the_cutter_location_surface() {
+    // The segment-above-part refinement: on walls, a needle and a dome, at two angles, for
+    // the three cutters, every move sampled at 16 points dips at most the chord tolerance below
+    // the surface, and walls are climbed by lifts, not by chords through them. One thread per
+    // cutter.
+    let part = rough_floor();
+    let stock = Aabb3 {
+        min: v3(-16.0, -16.0, -1.0),
+        max: v3(16.0, 16.0, 13.0),
+    };
+    let part = &part;
+    std::thread::scope(|s| {
+        let runs: Vec<_> = [FLAT, BALL, BULL]
+            .into_iter()
+            .map(|cutter| {
+                s.spawn(move || {
+                    for angle in [0.0, 30.0] {
+                        let c = ctx(stock, cutter);
+                        let mut r = raster(1.5);
+                        r.angle = angle;
+                        let plan = plan(&r, &c, part).unwrap();
+                        let surface = cl(part, cutter, stock.min.z);
+                        let (dip, moves) = worst_dip(&plan, &surface, 16);
+                        println!("{cutter:?} at {angle}°: {moves} moves, worst dip {dip:e}");
+                        assert!(dip <= CHORD_TOL, "{cutter:?} at {angle}°: {dip}");
+                        // The box top is reached, and the needle lifts the cutter above it.
+                        let top = plan
+                            .toolpath
+                            .chains
+                            .iter()
+                            .flat_map(|c| &c.points)
+                            .map(|p| p.z)
+                            .fold(f64::NEG_INFINITY, f64::max);
+                        assert!(top > 9.0, "{cutter:?}: {top}");
+                    }
+                })
+            })
+            .collect();
+        for r in runs {
+            r.join().unwrap();
+        }
+    });
+}
+
+#[test]
+fn a_flat_cutter_climbs_a_steep_wall_without_cutting_into_it() {
+    // A block whose wall the passes cross at right angles: the tip stays on the floor until the
+    // cutter's rim reaches the wall, then rises vertically to its top (a lift, x within the
+    // refinement's shortest move of the rim's contact).
+    let mut b = Builder::default();
+    b.cuboid(v3(-20.0, -10.0, -5.0), v3(20.0, 10.0, 0.0));
+    b.cuboid(v3(5.0, -10.0, -5.0), v3(20.0, 10.0, 15.0));
+    let part = b.mesh();
+    let stock = Aabb3 {
+        min: v3(-20.0, -10.0, -5.0),
+        max: v3(20.0, 10.0, 16.0),
+    };
+    let c = ctx(stock, FLAT);
+    let plan = plan(&raster(2.0), &c, &part).unwrap();
+    let surface = cl(&part, FLAT, stock.min.z);
+    let (dip, _) = worst_dip(&plan, &surface, 64);
+    assert!(dip <= 1e-9, "{dip}");
+    let ch = &plan.toolpath.chains[0];
+    // The first pass runs +X: on the floor up to x = 2 (rim at the wall), up, then on top.
+    let up = ch
+        .points
+        .windows(2)
+        .find(|w| w[1].z > w[0].z)
+        .map(|w| (w[0], w[1]))
+        .unwrap();
+    assert_eq!(up.0.z, 0.0);
+    assert_eq!(up.1.z, 15.0);
+    assert!((up.0.x - 2.0).abs() <= surface::MIN_STEP, "{:?}", up);
+    assert!(up.1.x - up.0.x <= surface::MIN_STEP, "{:?}", up);
+}
+
+#[test]
+fn a_bull_nose_in_a_fillet_follows_its_corner_circle() {
+    // A floor (z = 0) meeting a wall at x = 10 through a fillet of radius 4 about (6, 4): the
+    // bull-nose (R 5, corner 2) runs across it, the passes along X. The cutter touches the
+    // fillet in the plane of the pass, where its corner circle (radius 2, centre 3 towards the
+    // wall from the tool centre x and 2 above the tip) rolls inside the fillet's circle: their
+    // centres stay 4 − 2 = 2 apart, so the tip is 4 − √(2² − dx²) − 2 with dx = x + 3 − 6.
+    let mut xz: Vec<(f64, f64)> = vec![(-20.0, 0.0)];
+    let n = 400;
+    for k in 0..=n {
+        let a = -m::PI / 2.0 + (m::PI / 2.0) * k as f64 / n as f64;
+        xz.push((6.0 + 4.0 * m::cos(a), 4.0 + 4.0 * m::sin(a)));
+    }
+    xz.push((10.0, 20.0));
+    xz.push((30.0, 20.0));
+    let mut b = Builder::default();
+    b.sweep(&xz, -20.0, 20.0);
+    let part = b.mesh();
+    let stock = Aabb3 {
+        min: v3(-20.0, -20.0, -1.0),
+        max: v3(30.0, 20.0, 21.0),
+    };
+    let mut c = ctx(stock, BULL);
+    c.heights.bottom = Some(-1.0);
+    let mut r = raster(1.0);
+    r.boundary = rect(v2(-10.0, -5.0), v2(4.9, 5.0));
+    let plan = plan(&r, &c, &part).unwrap();
+    let corner_centre_x = |x: f64| x + 3.0; // R − r = 3 towards the wall
+    let mut checked = 0;
+    for ch in &plan.toolpath.chains {
+        for p in &ch.points {
+            let dx = corner_centre_x(p.x) - 6.0;
+            let want = if dx <= 0.0 {
+                0.0
+            } else if dx < 2.0 {
+                4.0 - (4.0 - dx * dx).sqrt() - 2.0
+            } else {
+                continue;
+            };
+            // The fillet is 400 chords of a radius-4 arc (sag 3e-5).
+            assert!((p.z - want).abs() <= 1e-4, "x = {}: {} vs {want}", p.x, p.z);
+            if dx > 0.0 {
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 50, "{checked}");
+    let surface = cl(&part, BULL, -1.0);
+    let (dip, _) = worst_dip(&plan, &surface, 32);
+    assert!(dip <= CHORD_TOL, "{dip}");
+}
+
+#[test]
+fn the_allowance_is_kept_on_floors_and_walls() {
+    // The wall block of the steep-wall test with 0.5 mm in both directions: the tip 0.5 above
+    // the floor, and the cutter's side 0.5 from the wall where it rises.
+    let mut b = Builder::default();
+    b.cuboid(v3(-20.0, -10.0, -5.0), v3(20.0, 10.0, 0.0));
+    b.cuboid(v3(5.0, -10.0, -5.0), v3(20.0, 10.0, 15.0));
+    let part = b.mesh();
+    let stock = Aabb3 {
+        min: v3(-20.0, -10.0, -5.0),
+        max: v3(20.0, 10.0, 16.0),
+    };
+    for (a_xy, a_z) in [(0.5, 0.5), (0.5, 0.2), (0.2, 0.5)] {
+        let mut c = ctx(stock, FLAT);
+        c.heights.allowance_xy = Some(a_xy);
+        c.heights.allowance_z = Some(a_z);
+        let plan = plan(&raster(2.0), &c, &part).unwrap();
+        let ch = &plan.toolpath.chains[0];
+        let floor: Vec<&Vec3> = ch.points.iter().filter(|p| p.x < 0.0).collect();
+        assert!(floor.iter().all(|p| (p.z - a_z).abs() < 1e-12), "{floor:?}");
+        let tops: Vec<&Vec3> = ch.points.iter().filter(|p| p.x > 6.0).collect();
+        assert!(tops.iter().all(|p| (p.z - 15.0 - a_z).abs() < 1e-12));
+        // Where the tip leaves the floor height, the side is a_xy from the wall: x = 5 − 3 − a.
+        let up = ch
+            .points
+            .windows(2)
+            .find(|w| w[1].z > w[0].z + 0.01)
+            .unwrap();
+        let rim = 2.0 - a_xy;
+        assert!(up[0].x <= rim + 1e-9, "{a_xy}: {:?}", up);
+        assert!(up[0].x >= rim - 0.25, "{a_xy}: {:?}", up);
+    }
+}
+
+#[test]
+fn the_cutter_off_the_part_lifts_and_is_reported() {
+    // A boundary wider than the part: the passes stop where the cutter has no part within its
+    // radius, start again beyond, and the stretches are reported.
+    let part = cuboid(v3(-10.0, -10.0, -5.0), v3(10.0, 10.0, 0.0));
+    let stock = Aabb3 {
+        min: v3(-10.0, -10.0, -5.0),
+        max: v3(10.0, 10.0, 1.0),
+    };
+    let mut c = ctx(stock, BALL);
+    c.heights.bottom = Some(-2.0);
+    let mut r = raster(2.0);
+    r.boundary = rect(v2(-20.0, -5.0), v2(20.0, 5.0));
+    let plan = plan(&r, &c, &part).unwrap();
+    let w: Vec<_> = plan
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == OFF_PART)
+        .collect();
+    assert_eq!(w.len(), 1, "{:?}", plan.diagnostics);
+    assert_eq!(w[0].severity, Severity::Warning);
+    assert!(
+        w[0].message.contains("along 12 stretches"),
+        "{}",
+        w[0].message
+    );
+    for ch in &plan.toolpath.chains {
+        for p in &ch.points {
+            // The ball reaches 3 beyond the part edge, within the bisection's step.
+            assert!(p.x.abs() <= 13.0 + 1e-9, "{p}");
+            assert!(p.z >= -2.0);
+        }
+    }
+    // Beyond the part's top edge the ball rides down its side to the bottom edge: the last
+    // points lie past x = 10 + 2.99.
+    let far = plan
+        .toolpath
+        .chains
+        .iter()
+        .flat_map(|c| &c.points)
+        .map(|p| p.x.abs())
+        .fold(0.0, f64::max);
+    assert!(far >= 13.0 - surface::MIN_STEP, "{far}");
+    // The tip goes below the part bottom only to the bottom height.
+    assert!(plan.diagnostics.iter().any(|d| d.code == HELD_AT_BOTTOM));
+}
+
+#[test]
+fn a_region_boundary_with_a_hole_keeps_the_centre_inside() {
+    let part = cuboid(v3(-20.0, -20.0, -5.0), v3(20.0, 20.0, 0.0));
+    let stock = Aabb3 {
+        min: v3(-20.0, -20.0, -5.0),
+        max: v3(20.0, 20.0, 1.0),
+    };
+    let sq = |h: f64| {
+        Polyline::new(
+            vec![
+                Vertex::line(v2(-h, -h)),
+                Vertex::line(v2(h, -h)),
+                Vertex::line(v2(h, h)),
+                Vertex::line(v2(-h, h)),
+            ],
+            true,
+        )
+        .unwrap()
+    };
+    let mut r = raster(1.0);
+    r.boundary = Boundary::Regions(vec![Region::new(sq(10.0), vec![sq(4.0)]).unwrap()]);
+    let c = ctx(stock, FLAT);
+    let plan = plan(&r, &c, &part).unwrap();
+    for ch in &plan.toolpath.chains {
+        for w in ch.points.windows(2) {
+            for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let p = (w[0] + (w[1] - w[0]) * t).xy();
+                assert!(
+                    p.x.abs() <= 10.0 + 1e-9 && p.y.abs() <= 10.0 + 1e-9,
+                    "{p:?}"
+                );
+                assert!(p.x.abs() >= 4.0 - 1e-9 || p.y.abs() >= 4.0 - 1e-9, "{p:?}");
+            }
+        }
+    }
+    // Zigzag joins along the outer edge; across the hole the passes split, so there are
+    // separate chains on both sides of it.
+    assert!(
+        plan.toolpath.chains.len() >= 3,
+        "{}",
+        plan.toolpath.chains.len()
+    );
+    assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
+}
+
+#[test]
+fn hostile_parameters_are_errors() {
+    let part = cuboid(v3(0.0, 0.0, 0.0), v3(40.0, 30.0, 10.0));
+    let stock = Aabb3 {
+        min: v3(0.0, 0.0, 0.0),
+        max: v3(40.0, 30.0, 12.0),
+    };
+    let base = ctx(stock, BALL);
+    let check = |r: &Raster, c: &Context, code: &str, at: &str| {
+        let e = plan(r, c, &part).unwrap_err();
+        assert_eq!(e.code, code, "{e:?}");
+        assert_eq!(e.pointer, format!("/setups/0/operations/0{at}"), "{e:?}");
+    };
+    for s in [0.0, -1.0, f64::NAN, f64::INFINITY, 6.01] {
+        check(
+            &raster(s),
+            &base,
+            code::INVALID_VALUE,
+            "/kind/dropcutter/stepover",
+        );
+    }
+    check(
+        &raster(1e-6),
+        &base,
+        code::TOO_LARGE,
+        "/kind/dropcutter/stepover",
+    );
+    for a in [f64::NAN, f64::INFINITY] {
+        let mut r = raster(1.0);
+        r.angle = a;
+        check(&r, &base, code::INVALID_VALUE, "/kind/dropcutter/angle");
+    }
+    for (field, set) in [("allowance_xy", 0usize), ("allowance_z", 1)] {
+        for a in [-0.1, f64::NAN, f64::INFINITY, 1e6] {
+            let mut c = base.clone();
+            if set == 0 {
+                c.heights.allowance_xy = Some(a);
+            } else {
+                c.heights.allowance_z = Some(a);
+            }
+            check(
+                &raster(1.0),
+                &c,
+                code::INVALID_VALUE,
+                &format!("/heights/{field}"),
+            );
+        }
+    }
+    for b in [-0.5, f64::NAN, 12.0, 20.0] {
+        let mut c = base.clone();
+        c.heights.bottom = Some(b);
+        check(&raster(1.0), &c, code::INVALID_VALUE, "/heights/bottom");
+    }
+    let mut c = base.clone();
+    c.heights.top = Some(12.0);
+    check(&raster(1.0), &c, code::INVALID_VALUE, "/heights/top");
+    let mut c = base.clone();
+    c.heights.step_down = Some(1.0);
+    check(&raster(1.0), &c, code::INVALID_VALUE, "/heights/step_down");
+    let mut c = base.clone();
+    c.select = Selection::Faces(vec![0]);
+    check(
+        &raster(1.0),
+        &c,
+        code::UNSUPPORTED,
+        "/geometry/select/faces",
+    );
+    let mut c = base.clone();
+    c.tool_axis = ToolAxis::Fixed([1.0, 0.0, 0.0]);
+    check(
+        &raster(1.0),
+        &c,
+        code::UNSUPPORTED_AXIS_MODE,
+        "/tool_axis/fixed",
+    );
+    // A boundary of no regions, one far beyond the part, one so wide the passes overflow.
+    let mut r = raster(1.0);
+    r.boundary = Boundary::Regions(vec![]);
+    check(&r, &base, code::INVALID_VALUE, "/kind/dropcutter/boundary");
+    let mut r = raster(1.0);
+    r.boundary = rect(v2(100.0, 100.0), v2(120.0, 120.0));
+    check(&r, &base, code::NOTHING_TO_CUT, "/kind/dropcutter/boundary");
+    let mut r = raster(1.0);
+    r.boundary = rect(v2(-1e12, -1e12), v2(1e12, 1e12));
+    check(&r, &base, code::TOO_LARGE, "/kind/dropcutter/stepover");
+    // A part beyond the index's coordinate range.
+    let far = cuboid(v3(0.0, 0.0, 0.0), v3(2e9, 30.0, 10.0));
+    let e = plan(&raster(1.0), &base, &far).unwrap_err();
+    assert_eq!(e.code, code::TOO_LARGE, "{e:?}");
+    assert_eq!(e.pointer, "/setups/0/operations/0/geometry/part");
+}
+
+#[test]
+fn planning_is_deterministic() {
+    let part = rough_floor();
+    let stock = Aabb3 {
+        min: v3(-16.0, -16.0, -1.0),
+        max: v3(16.0, 16.0, 13.0),
+    };
+    for cutter in [FLAT, BALL, BULL] {
+        let c = ctx(stock, cutter);
+        let mut r = raster(2.0);
+        r.angle = 17.0;
+        let a = plan(&r, &c, &part).unwrap();
+        let b = plan(&r, &c, &part).unwrap();
+        assert_eq!(a, b);
+    }
+}
+
+#[test]
+fn the_chains_link_with_plunges_and_refuse_leads() {
+    // Every chain starts on the surface below the stock top and enters material; it has no
+    // waste side, so a lead arc or line is refused by linking (no lead into the part).
+    let part = cap(25.0, 12.0, 0.0, 120);
+    let stock = Aabb3 {
+        min: v3(-8.0, -8.0, 0.0),
+        max: v3(8.0, 8.0, 26.0),
+    };
+    let c = ctx(stock, BALL);
+    let plan = plan(&raster(1.0), &c, &part).unwrap();
+    for ch in &plan.toolpath.chains {
+        assert!(ch.bends_fit());
+        assert_eq!(ch.waste, None);
+        assert_eq!(ch.lead_room, [0.0, 0.0]);
+        assert_eq!(ch.line_room, [0.0, 0.0]);
+        assert_eq!(ch.material_top, 26.0);
+    }
+}

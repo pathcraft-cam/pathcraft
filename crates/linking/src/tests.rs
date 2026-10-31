@@ -526,6 +526,31 @@ fn feed_moves(l: &Linked) -> Vec<(FeedClass, Vec3)> {
 }
 
 #[test]
+fn a_ramp_along_a_chain_that_rises_is_refused() {
+    // A 3D pass rising from -3 to -1 within the ramp's reach: ramping down to -3 along it would
+    // cut 2 mm below it. A rise beyond the ramp's reach, or a fall, is fine.
+    let start = Pose::new(Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z);
+    let mut rising = cut(0.0);
+    rising.chains[0].points = vec![
+        Vec3::new(0.0, 0.0, -3.0),
+        Vec3::new(10.0, 0.0, -3.0),
+        Vec3::new(20.0, 0.0, -1.0),
+    ];
+    let p = entry_params(Entry::Ramp { angle: 10.0 }, 90.0);
+    let e = link(&rising, &p, start).unwrap_err();
+    assert_eq!(
+        (e.code, e.pointer.as_str()),
+        ("invalid_value", "/o/linking/entry/ramp/angle")
+    );
+    assert!(e.message.contains("rises to z = -1.000"), "{}", e.message);
+    // 4 mm down at 30 degrees needs 6.9 mm: the rise at x = 10..20 lies beyond it.
+    assert!(link(&rising, &entry_params(Entry::Ramp { angle: 30.0 }, 90.0), start).is_ok());
+    let mut falling = rising.clone();
+    falling.chains[0].points[2].z = -5.0;
+    assert!(link(&falling, &p, start).is_ok());
+}
+
+#[test]
 fn a_tool_that_cannot_plunge_needs_a_ramp_or_helix() {
     let start = Pose::new(Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z);
     let e = link(&cut(0.0), &entry_params(Entry::Plunge, 0.0), start).unwrap_err();
