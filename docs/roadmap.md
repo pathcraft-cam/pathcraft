@@ -315,10 +315,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
   `cgmath` and `proc-macro-error` are to be evaluated again later (the owner's words), at the
   latest before v1.0 (M5): a maintained fork, an upstream fix, or replacing what PathCraft uses.
 - STEP: truck cannot convert circles whose placement axis is not a unit vector and that have no
-  reference direction (`nist_ftc_08_asme1_rc.stp`: it drops 34 edges, so the import is an error
-  although PathCraft's own reading meshes the file in 0.2 s). An upstream fix in truck, or an
-  owner decision on whether a B-rep that truck converts incompletely stays an error when
-  PathCraft's own reading of the file is complete (the M3 criterion now makes it one).
+  reference direction (`nist_ftc_08_asme1_rc.stp`: it drops 34 edges, although PathCraft's own
+  reading meshes the file in 0.2 s). The owner decided that a B-rep truck converts incompletely
+  stays an error, as the M3 criterion requires, and that the bug is reported to truck upstream;
+  the import improves when truck fixes it.
 - STEP meshes are dense where the triangle bound of M3.13 is loose: its cross term on cones and
   the sampled bounds of B-spline surfaces (`nist_ctc_02`: 1.3 M triangles, 4 s). A bound for
   developable surfaces by their rulings would cut the count without giving up the tolerance.
