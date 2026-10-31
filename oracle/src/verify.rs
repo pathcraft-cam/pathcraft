@@ -303,6 +303,8 @@ fn empty_metrics(cell: f64) -> Metrics {
         tessellation_tol_mm: None,
         ignored_leftover_area_mm2: 0.0,
         achievable_surface: false,
+        achievable_skipped_cells: 0,
+        scallop_mm: None,
         part_closed: false,
         runtime_ms: None,
     }
@@ -1296,17 +1298,7 @@ impl<'a> Run<'a> {
         // A snapshot run has no exact part. The exact check fails only where `cut` below fails
         // too (a tool axis other than +Z), so skipping it never changes which moves cut.
         if let Some(ex) = &self.exact {
-            let shape = match tool.shape {
-                CutterShape::Flat {
-                    radius,
-                    flute_length,
-                    shank_radius,
-                } => CutterShape::Flat {
-                    radius: radius + grow,
-                    flute_length: flute_length + 2.0 * grow,
-                    shank_radius: shank_radius + grow,
-                },
-            };
+            let shape = tool.shape.grown(grow);
             match ex.gouge(&shape, &lowered, self.tol.gouge_mm) {
                 Ok(Some(g)) => out.push(
                     Finding::new(
@@ -1470,6 +1462,8 @@ impl<'a> Run<'a> {
         // Cells above target + slack: (cell, gouged too); judged against the achievable
         // surface below.
         let mut high: Vec<(usize, bool)> = Vec::new();
+        // Measured scallop: the highest stock above its target among the covered cells.
+        let mut scallop = 0.0f64;
         for j in 0..g.ny {
             for i in 0..g.nx {
                 let k = j * g.nx + i;
@@ -1506,27 +1500,33 @@ impl<'a> Run<'a> {
                     }
                     met.max_gouge_mm = met.max_gouge_mm.max(depth);
                 }
-                if h > bottom && h > target(i, j) + slack {
+                let t = target(i, j);
+                if h > bottom && h > t + slack {
                     high.push((k, !ok));
                     continue;
                 }
                 if ok {
                     good += 1;
+                    if h > bottom {
+                        scallop = scallop.max(h - t);
+                    }
                 }
             }
         }
         // The achievable surface (§2 step 4) of the program's tools over the cells that fail
-        // against the target alone, on their bounding window.
-        let radii: Vec<f64> = self
+        // against the target alone: flat cutters on their bounding window, others per cell
+        // (branch and bound, under a work cap). A cell where some tool's surface is unknown gets
+        // none and is judged against the target alone, which never excuses leftover.
+        let shapes: Vec<CutterShape> = self
             .used_tools
             .iter()
             .filter_map(|t| self.tools.get(t))
-            .map(|t| t.shape.radius())
+            .map(|t| t.shape)
             .collect();
-        met.achievable_surface = !radii.is_empty();
+        met.achievable_surface = !shapes.is_empty();
         let mut ach: BTreeMap<usize, f64> = BTreeMap::new();
         if let (false, Some(i0), Some(i1), Some(j0), Some(j1)) = (
-            radii.is_empty(),
+            shapes.is_empty(),
             high.iter().map(|&(k, _)| k % g.nx).min(),
             high.iter().map(|&(k, _)| k % g.nx).max(),
             high.first().map(|&(k, _)| k / g.nx),
@@ -1539,15 +1539,44 @@ impl<'a> Run<'a> {
                 j1: j1 + 1,
             };
             let mut best: Vec<f64> = vec![f64::INFINITY; win.cells()];
-            for &r in &radii {
-                let a = achievable::closing_flat(&target, g.nx, g.ny, g.cell, r, win);
+            for s in shapes
+                .iter()
+                .filter(|s| matches!(s, CutterShape::Flat { .. }))
+            {
+                let a = achievable::closing_flat(&target, g.nx, g.ny, g.cell, s.radius(), win);
                 for (b, v) in best.iter_mut().zip(a) {
                     *b = b.min(v);
                 }
             }
-            for &(k, _) in &high {
+            let cells: Vec<(usize, usize)> =
+                high.iter().map(|&(k, _)| (k % g.nx, k / g.nx)).collect();
+            let mut known = vec![true; cells.len()];
+            let mut work = achievable::PROFILE_WORK_CAP;
+            for s in shapes
+                .iter()
+                .filter(|s| !matches!(s, CutterShape::Flat { .. }))
+            {
+                let a =
+                    achievable::closing_profile(&target, g.nx, g.ny, g.cell, s, &cells, &mut work);
+                for (n, (&(i, j), v)) in cells.iter().zip(a).enumerate() {
+                    let w = (j - win.j0) * win.width() + (i - win.i0);
+                    match (v, best.get_mut(w)) {
+                        (Some(v), Some(b)) => *b = b.min(v),
+                        _ => {
+                            if let Some(kn) = known.get_mut(n) {
+                                *kn = false;
+                            }
+                        }
+                    }
+                }
+            }
+            for (n, &(k, _)) in high.iter().enumerate() {
                 let (i, j) = (k % g.nx, k / g.nx);
                 let w = (j - win.j0) * win.width() + (i - win.i0);
+                if !known.get(n).copied().unwrap_or(false) {
+                    met.achievable_skipped_cells += 1;
+                    continue;
+                }
                 if let Some(&v) = best.get(w) {
                     ach.insert(k, v);
                 }
@@ -1566,6 +1595,7 @@ impl<'a> Run<'a> {
             if h <= t + slack {
                 if !gouged {
                     good += 1;
+                    scallop = scallop.max(h - t);
                 }
                 continue;
             }
@@ -1598,6 +1628,12 @@ impl<'a> Run<'a> {
             }
         }
         met.removed_volume_mm3 = removed * area;
+        if shapes
+            .iter()
+            .any(|s| !matches!(s, CutterShape::Flat { .. }))
+        {
+            met.scallop_mm = Some(scallop);
+        }
         met.coverage_pct = if total > 0 {
             100.0 * good as f64 / total as f64
         } else {

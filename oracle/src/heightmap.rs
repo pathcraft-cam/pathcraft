@@ -141,6 +141,84 @@ pub fn flat_min_z(qx: f64, qy: f64, a: Vec3, b: Vec3, r: f64) -> Option<f64> {
     Some(z(lo).min(z(hi)))
 }
 
+/// Golden-section steps: far more than the 1e-7 mm of tip travel needs on any move the grid
+/// holds (0.618^120 · 10⁶ mm < 1e-18 mm).
+const GOLDEN_STEPS: usize = 120;
+/// Stop once the bracket is this short along the move (mm), oracle.md §3 "Sweep accuracy".
+const T_ACCURACY_MM: f64 = 1e-7;
+
+/// The lowest height the cutter's lower envelope reaches over the cell centre `(qx, qy)` while
+/// its tip moves from `a` to `b`, or `None` if the centre is never under it: `min_t z(t) +
+/// profile(ρ(t))` over the stretch where `ρ(t) = |q − xy(t)| ≤ R` (oracle.md §2 step 3). Flat
+/// cutters take the closed form of [`flat_min_z`]. For the others the function is convex in `t`
+/// (a convex nondecreasing profile of the convex `ρ`, plus the linear `z`), so a golden-section
+/// search on the clipped stretch finds its single minimum, to 1e-7 mm of tip travel; the ends
+/// of the stretch are candidates too.
+pub fn cutter_min_z(shape: &CutterShape, qx: f64, qy: f64, a: Vec3, b: Vec3) -> Option<f64> {
+    let r = shape.radius();
+    if let CutterShape::Flat { .. } = shape {
+        return flat_min_z(qx, qy, a, b, r);
+    }
+    let (lo, hi) = disc_stretch(qx, qy, a, b, r)?;
+    let f = |t: f64| {
+        let (x, y) = (a.x + t * (b.x - a.x), a.y + t * (b.y - a.y));
+        let rho = ((x - qx) * (x - qx) + (y - qy) * (y - qy)).sqrt().min(r);
+        let h = crate::profile::height(shape, rho).unwrap_or(0.0);
+        a.z + t * (b.z - a.z) + h
+    };
+    let mut best = f(lo).min(f(hi));
+    let len = (b - a).length();
+    if !(hi > lo && len > 0.0 && len.is_finite()) {
+        return Some(best);
+    }
+    let phi = (5.0f64.sqrt() - 1.0) / 2.0;
+    let (mut l, mut h) = (lo, hi);
+    let mut x1 = h - phi * (h - l);
+    let mut x2 = l + phi * (h - l);
+    let (mut f1, mut f2) = (f(x1), f(x2));
+    for _ in 0..GOLDEN_STEPS {
+        if (h - l) * len < T_ACCURACY_MM {
+            break;
+        }
+        if f1 <= f2 {
+            h = x2;
+            x2 = x1;
+            f2 = f1;
+            x1 = h - phi * (h - l);
+            f1 = f(x1);
+        } else {
+            l = x1;
+            x1 = x2;
+            f1 = f2;
+            x2 = l + phi * (h - l);
+            f2 = f(x2);
+        }
+    }
+    best = best.min(f1).min(f2).min(f(0.5 * (l + h)));
+    Some(best)
+}
+
+/// The parameter stretch `[lo, hi] ⊆ [0, 1]` of the move `a → b` whose XY lies within `r` of
+/// `(qx, qy)`, if any.
+fn disc_stretch(qx: f64, qy: f64, a: Vec3, b: Vec3, r: f64) -> Option<(f64, f64)> {
+    let (dx, dy) = (a.x - qx, a.y - qy);
+    let (ex, ey) = (b.x - a.x, b.y - a.y);
+    let aa = ex * ex + ey * ey;
+    let c = dx * dx + dy * dy - r * r;
+    if aa == 0.0 {
+        return (c <= 0.0).then_some((0.0, 1.0));
+    }
+    let bb = dx * ex + dy * ey;
+    let disc = bb * bb - aa * c;
+    if disc < 0.0 || !disc.is_finite() {
+        return None;
+    }
+    let s = disc.sqrt();
+    let lo = ((-bb - s) / aa).max(0.0);
+    let hi = ((-bb + s) / aa).min(1.0);
+    (lo <= hi).then_some((lo, hi))
+}
+
 /// Distance in XY from `(x, y)` to the box `[x0, x1] × [y0, y1]`.
 fn box_dist(x: f64, y: f64, x0: f64, x1: f64, y0: f64, y1: f64) -> f64 {
     let dx = (x0 - x).max(x - x1).max(0.0);
@@ -346,7 +424,7 @@ impl Heightmap {
         }
     }
 
-    /// Sweeps a flat cutter along a feed move and records what it removed; `tag` blames the
+    /// Sweeps the cutter along a feed move and records what it removed; `tag` blames the
     /// cells it lowers. Checks of the shank and of the start height see the stock before the
     /// move (oracle.md §2 step 3, "Order"). `grow` (mm) widens and lowers the shank for its
     /// check, so that a chord stands for every point of its arc within that distance.
@@ -359,13 +437,11 @@ impl Heightmap {
     ) -> Result<FeedContact, Unsupported> {
         require_z(seg)?;
         let (a, b) = (seg.from.p, seg.to.p);
-        let (r, fl, rs) = match *cutter {
-            CutterShape::Flat {
-                radius,
-                flute_length,
-                shank_radius,
-            } => (radius, flute_length, shank_radius),
-        };
+        let (r, fl, rs) = (
+            cutter.radius(),
+            cutter.flute_length(),
+            cutter.shank_radius(),
+        );
         let grow = if grow.is_finite() { grow.max(0.0) } else { 0.0 };
         let rs_check = rs + grow;
         let down = Vec3::new(0.0, 0.0, grow);
@@ -398,7 +474,7 @@ impl Heightmap {
                     shank_excess = old - (zs + fl);
                     out.shank = Some([x, y, shank_excess]);
                 }
-                let Some(z) = flat_min_z(x, y, a, b, r) else {
+                let Some(z) = cutter_min_z(cutter, x, y, a, b) else {
                     continue;
                 };
                 let new32 = z as f32;

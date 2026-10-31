@@ -68,13 +68,7 @@ impl ExactPart {
     ) -> Result<Option<ExactGouge>, Unsupported> {
         require_z(seg)?;
         let (a, b) = (seg.from.p, seg.to.p);
-        let (r, l) = match *cutter {
-            CutterShape::Flat {
-                radius,
-                flute_length,
-                ..
-            } => (radius, flute_length),
-        };
+        let (r, l) = (cutter.radius(), cutter.flute_length());
         let mut best: Option<ExactGouge> = None;
         let mut take = |g: ExactGouge| {
             if g.depth > tol && best.is_none_or(|b| g.depth > b.depth) {
@@ -94,7 +88,12 @@ impl ExactPart {
         );
         if min.x <= max.x && min.y <= max.y && min.z <= max.z {
             self.bvh.for_each_overlapping(min, max, |tri| {
-                let (t, d) = max_along(tri, a, b, r, l);
+                let (t, d) = match cutter {
+                    CutterShape::Flat { .. } => {
+                        max_along(a, b, &|c: Vec3| depth_static(tri, c, r, l))
+                    }
+                    _ => max_along(a, b, &|c: Vec3| depth_shape(tri, c, cutter)),
+                };
                 take(ExactGouge {
                     depth: d,
                     at: a + (b - a) * t,
@@ -117,10 +116,11 @@ impl ExactPart {
     }
 }
 
-/// `max_t g(t)` and its argument for one triangle (golden-section on the concave `g`).
-fn max_along(tri: &[Vec3; 3], a: Vec3, b: Vec3, r: f64, l: f64) -> (f64, f64) {
+/// `max_t g(t)` and its argument for one triangle (golden-section on the concave `g`), with
+/// `depth(c)` the triangle's depth into the cutter with its tip at `c`.
+fn max_along(a: Vec3, b: Vec3, depth: &dyn Fn(Vec3) -> f64) -> (f64, f64) {
     let len = (b - a).length();
-    let g = |t: f64| depth_static(tri, a + (b - a) * t, r, l);
+    let g = |t: f64| depth(a + (b - a) * t);
     let (g0, g1) = (g(0.0), g(1.0));
     let (mut best_t, mut best) = if g1 > g0 { (1.0, g1) } else { (0.0, g0) };
     if len <= 0.0 || !len.is_finite() {
@@ -185,6 +185,236 @@ pub fn depth_static(tri: &[Vec3; 3], c: Vec3, r: f64, l: f64) -> f64 {
         }
     }
     lo
+}
+
+/// `max_{y∈T} depth(y)` for any cutter with its tip at `c` (oracle.md §2 step 3b). Every
+/// supported cutter is its core grown by its corner radius `ρ`: the core is the vertical solid
+/// cylinder of radius `R − ρ` from `c_z + ρ` up (a segment for a ball, `ρ = R`; the cylinder of
+/// radius `R` from the tip for a flat end mill, `ρ = 0`), cut off at the flute top `c_z + L`.
+/// A point's depth is `min(ρ − dist(y, core), c_z + L − y_z)`, with `dist` negative inside the
+/// core: concave in `y` (and, as the cutter moves along a line, in `(y, t)`). Bisection on the
+/// depth `d`, as [`depth_static`] does: above `ρ` the feasibility test is the flat one (the core
+/// shrunk by `d − ρ`); up to `ρ` it asks whether the triangle, clipped to `z ≤ c_z + L − d`,
+/// comes within `ρ − d` of the core ([`within`], GJK).
+pub fn depth_shape(tri: &[Vec3; 3], c: Vec3, shape: &CutterShape) -> f64 {
+    let (r, l, rho) = (shape.radius(), shape.flute_length(), shape.corner());
+    let core = Core {
+        x: c.x,
+        y: c.y,
+        a: (r - rho).max(0.0),
+        z0: c.z + rho,
+        z1: (c.z + l).max(c.z + rho),
+    };
+    let top = c.z + l;
+    let value = |y: Vec3| {
+        let rr = ((y.x - c.x) * (y.x - c.x) + (y.y - c.y) * (y.y - c.y)).sqrt();
+        let e = rr - core.a;
+        let v = core.z0 - y.z;
+        let dist = if e <= 0.0 && v <= 0.0 {
+            e.max(v)
+        } else {
+            (e.max(0.0) * e.max(0.0) + v.max(0.0) * v.max(0.0)).sqrt()
+        };
+        (rho - dist).min(top - y.z)
+    };
+    let centroid = (tri[0] + tri[1] + tri[2]) * (1.0 / 3.0);
+    let mut lo = value(centroid)
+        .max(value(tri[0]))
+        .max(value(tri[1]))
+        .max(value(tri[2]));
+    let mut hi = r.min(l / 2.0);
+    if lo >= hi {
+        return hi;
+    }
+    let feasible_at = |d: f64| -> bool {
+        if d > rho {
+            feasible(tri, c, r, l, d)
+        } else {
+            let poly = clip(tri, top - d, false);
+            !poly.is_empty() && within(&poly, &core, rho - d)
+        }
+    };
+    for _ in 0..BISECT_STEPS {
+        if hi - lo <= 1e-10 {
+            break;
+        }
+        let mid = 0.5 * (lo + hi);
+        if feasible_at(mid) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
+
+/// A vertical solid cylinder of radius `a` around `(x, y)` from `z0` to `z1` (a segment when
+/// `a = 0`).
+#[derive(Debug, Clone, Copy)]
+struct Core {
+    x: f64,
+    y: f64,
+    a: f64,
+    z0: f64,
+    z1: f64,
+}
+
+impl Core {
+    fn support(&self, d: Vec3) -> Vec3 {
+        let h = (d.x * d.x + d.y * d.y).sqrt();
+        let (ox, oy) = if h > 0.0 {
+            (self.a * d.x / h, self.a * d.y / h)
+        } else {
+            (0.0, 0.0)
+        };
+        Vec3::new(
+            self.x + ox,
+            self.y + oy,
+            if d.z > 0.0 { self.z1 } else { self.z0 },
+        )
+    }
+}
+
+fn poly_support(p: &[Vec3], d: Vec3) -> Vec3 {
+    let mut best = p.first().copied().unwrap_or(Vec3::ZERO);
+    let mut bv = f64::NEG_INFINITY;
+    for &q in p {
+        let v = q.dot(d);
+        if v > bv {
+            bv = v;
+            best = q;
+        }
+    }
+    best
+}
+
+const GJK_STEPS: usize = 64;
+
+/// Whether the convex polygon `p` comes within `delta` of the core: GJK on the Minkowski
+/// difference `p − core` (Gilbert, Johnson and Keerthi, "A fast procedure for computing the
+/// distance between complex objects in three-dimensional space", IEEE J. Robotics and
+/// Automation 4(2), 1988). It stops as soon as the current point of the difference is within
+/// `delta` of the origin (an upper bound of the distance: true) or its support plane is farther
+/// than `delta` (a lower bound: false). Undecided after its steps, it answers true: a deeper
+/// gouge, on the safe side.
+fn within(p: &[Vec3], core: &Core, delta: f64) -> bool {
+    if delta < 0.0 {
+        return false;
+    }
+    let support = |d: Vec3| poly_support(p, d) - core.support(-d);
+    let mut v = support(Vec3::new(1.0, 0.0, 0.0));
+    let mut simplex: Vec<Vec3> = vec![v];
+    let eps = 1e-12;
+    for _ in 0..GJK_STEPS {
+        let vv = v.dot(v);
+        if vv <= delta * delta {
+            return true;
+        }
+        let w = support(-v);
+        let vw = v.dot(w);
+        // Lower bound of the distance: the support plane's distance from the origin.
+        if vw > 0.0 && vw * vw > delta * delta * vv {
+            return false;
+        }
+        if vv - vw <= eps * vv.max(1e-18) {
+            // No progress: |v| is the distance (within eps).
+            return vv <= delta * delta;
+        }
+        simplex.push(w);
+        let (q, keep) = closest_on_simplex(&simplex);
+        simplex = keep;
+        v = q;
+        if simplex.len() == 4 {
+            return true; // the origin is inside the tetrahedron
+        }
+    }
+    true
+}
+
+/// The point of the convex hull of 1 to 4 points nearest the origin, and the smallest subset
+/// of the points whose hull holds it. Every face, edge and vertex is a candidate (plain and
+/// robust for at most four points); a tetrahedron holding the origin returns it whole.
+fn closest_on_simplex(s: &[Vec3]) -> (Vec3, Vec<Vec3>) {
+    if s.len() == 4
+        && let (Some(&a), Some(&b), Some(&c), Some(&d)) = (s.first(), s.get(1), s.get(2), s.get(3))
+        && contains_origin(a, b, c, d)
+    {
+        return (Vec3::ZERO, s.to_vec());
+    }
+    let n = s.len();
+    let mut best: Option<(f64, Vec3, Vec<Vec3>)> = None;
+    let mut consider = |q: Vec3, sub: Vec<Vec3>| {
+        let d = q.dot(q);
+        if best
+            .as_ref()
+            .is_none_or(|(bd, _, bs)| d < *bd || (d == *bd && sub.len() < bs.len()))
+        {
+            best = Some((d, q, sub));
+        }
+    };
+    for i in 0..n {
+        let Some(&a) = s.get(i) else { continue };
+        consider(a, vec![a]);
+        for j in i + 1..n {
+            let Some(&b) = s.get(j) else { continue };
+            if let Some(q) = closest_on_segment(a, b) {
+                consider(q, vec![a, b]);
+            }
+            for k in j + 1..n {
+                let Some(&c) = s.get(k) else { continue };
+                if let Some(q) = closest_in_triangle(a, b, c) {
+                    consider(q, vec![a, b, c]);
+                }
+            }
+        }
+    }
+    best.map_or(
+        (s.first().copied().unwrap_or(Vec3::ZERO), s.to_vec()),
+        |(_, q, sub)| (q, sub),
+    )
+}
+
+/// The origin's projection onto segment `ab` when it falls strictly inside it.
+fn closest_on_segment(a: Vec3, b: Vec3) -> Option<Vec3> {
+    let e = b - a;
+    let ee = e.dot(e);
+    if ee <= 0.0 {
+        return None;
+    }
+    let t = -a.dot(e) / ee;
+    (t > 0.0 && t < 1.0).then(|| a + e * t)
+}
+
+/// The origin's projection onto the plane of triangle `abc` when it falls strictly inside it.
+fn closest_in_triangle(a: Vec3, b: Vec3, c: Vec3) -> Option<Vec3> {
+    let n = (b - a).cross(c - a);
+    let nn = n.dot(n);
+    if nn <= 0.0 {
+        return None;
+    }
+    let q = n * (a.dot(n) / nn);
+    // Barycentric coordinates of q.
+    let u = (b - q).cross(c - q).dot(n) / nn;
+    let v = (c - q).cross(a - q).dot(n) / nn;
+    let w = 1.0 - u - v;
+    (u > 0.0 && v > 0.0 && w > 0.0).then_some(q)
+}
+
+/// Whether the tetrahedron `abcd` holds the origin (signed volumes all of one sign).
+fn contains_origin(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> bool {
+    let vol = |p: Vec3, q: Vec3, r: Vec3, s: Vec3| (q - p).cross(r - p).dot(s - p);
+    let total = vol(a, b, c, d);
+    if total == 0.0 {
+        return false;
+    }
+    let o = Vec3::ZERO;
+    let parts = [
+        vol(o, b, c, d),
+        vol(a, o, c, d),
+        vol(a, b, o, d),
+        vol(a, b, c, o),
+    ];
+    parts.iter().all(|&x| x * total >= 0.0)
 }
 
 /// Is some point of the triangle at least `d` inside the cutter?
