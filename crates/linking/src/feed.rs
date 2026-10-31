@@ -117,7 +117,7 @@ fn allowed(a: Vec3, b: Vec3, shape: &Shape, limits: &FeedLimits) -> Option<(f64,
             (len, [part(n.x), part(n.y), part(n.z)])
         }
     };
-    if !(len > 0.0) {
+    if len.is_nan() || len <= 0.0 {
         return None;
     }
     // A coordinate that does not change is written unchanged; one that does may be written

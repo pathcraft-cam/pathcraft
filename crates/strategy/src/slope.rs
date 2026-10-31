@@ -82,7 +82,7 @@ impl SlopeRegion {
             .filter(|(_, c)| {
                 let n = (c[1] - c[0]).cross(c[2] - c[0]);
                 let len = n.length();
-                if !(len > 0.0) {
+                if len.is_nan() || len <= 0.0 {
                     return false;
                 }
                 let cos = n.z / len;
