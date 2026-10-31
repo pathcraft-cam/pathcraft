@@ -242,7 +242,7 @@ Exit criteria:
 
 ## M3 — 3D finishing and roughing (≈ 176 h)
 
-Blocked by: —
+Blocked by: D53 (the hemisphere coverage criterion only)
 
 Scope: STEP import (pinned `truck-stepio` with the validation wrapper, architecture §3) and 3MF import, ball and bull-nose cutters, drop-cutter
 raster/parallel finishing, waterline, Z-level roughing with allowance, hemisphere and freeform corpus
@@ -262,7 +262,7 @@ before the finishing strategies.
 | M3.4 | import: 3MF (zip container, the core model's mesh objects and build transforms, units; the browser build reads it too); a zip reader on the existing `miniz_oxide` or an audited permissive crate | 10 | ✓ #66 (1 h) |
 | M3.5 | import: STEP through `truck-stepio` pinned to a git revision, behind the native-only `step` feature, with the validation wrapper of architecture §3 (every declared face meshed, closed mesh, bounding boxes agree, a truck panic caught at the boundary) and the regression test for a file that makes truck drop a face; licences audited (truck is Apache-2.0 only, marked in `ATTRIBUTION.md`) | 18 | ✓ #68 (2 h) |
 | M3.6 | mesh: a spatial index (BVH) for part meshes; drop-cutter core for flat, ball and bull-nose cutters (vertex, edge and facet contact), cutter-location height at any XY; the exit-criterion test against the oracle's opening on 5 meshes (after M3.2) | 16 | ✓ #75 (0.7 h) |
-| M3.7 | `dropcutter` strategy: raster/parallel finishing (stepover, angle, boundary, allowance, the contact-surface rule that keeps the cutter on the part), linked by M1's linking (after M3.6) | 14 | |
+| M3.7 | `dropcutter` strategy: raster/parallel finishing (stepover, angle, boundary, allowance, the contact-surface rule that keeps the cutter on the part), linked by M1's linking (after M3.6) | 14 | ✓ #81 (2.5 h) |
 | M3.8 | `waterline` strategy: constant-Z contours of the cutter-location surface at each level (push-cutter or slice-and-offset), closed loops with direction and ordering (after M3.6) | 16 | ✓ #82 (1.6 h) |
 | M3.9 | `zlevel` roughing: the part sliced at step-down levels, each level pocketed with allowance (the M1 pocket on slices), unreachable material reported (after M3.2) | 16 | ✓ #76 (1.2 h) |
 | M3.10 | job, engine, CLI, MCP and UI: the `dropcutter`, `waterline` and `zlevel` operation kinds (additive, D27), mesh parts in `job.run`, the UI's editors for them and the action table entry for each | 12 | |
@@ -271,7 +271,7 @@ before the finishing strategies.
 | M3.13 | import: PathCraft's own face tessellation on truck's B-rep (D52): truck reads the file and builds the solid; PathCraft samples each face's surface within 0.01 mm, meshes the trimmed face with the vertices of its edges shared with the neighbouring faces so every shell closes, in `geom::m` arithmetic; the validation wrapper unchanged; a limit on the import's work (truck works on `nist_ftc_08_asme1_rc.stp` for more than five minutes: a step budget, or a cancellation flag from the `Host`, since §11 forbids wall-clock time below L6); the corpus results before and after (after M3.5) | 24 | ✓ #74 (2 h) |
 
 Exit criteria:
-- [ ] Hemisphere R25, ball R3, stepover 1.0 mm: measured scallop within the [oracle.md](oracle.md) §3 analytic band; coverage ≥ 99 % within scallop_max + tol.
+- [ ] Hemisphere R25, ball R3, stepover 1.0 mm: measured scallop within the [oracle.md](oracle.md) §3 analytic band; coverage ≥ 99 % within scallop_max + tol. Which operations the coverage is measured for (a raster alone reaches 81.4 % on the whole hemisphere: its steep flanks) is **(proposed, open: D53)**.
 - [ ] Drop-cutter vs oracle opening: max |CL-z − opening-z| ≤ 0.005 mm over 10⁴ random points on 5 meshes (flat, ball, bull). Test: `the_drop_cutter_matches_the_oracle_opening_on_ten_thousand_points` (`crates/engine`), against the oracle's `ExactPart::opening`.
 - [ ] Z-level roughing leaves allowance 0.3 ± 0.05 mm on all corpus 3D parts; 0 gouges.
 - [ ] Waterline on hemisphere: loop radii match analytic values ±0.005 mm at 10 Z levels.
@@ -373,6 +373,21 @@ Items that belong to no work package yet. Remove an item when a package takes it
   editing from the CLI (each `pathcraft-cli` call is a fresh session, so the edit commands are
   useful over MCP and in the desktop app only), wait until a front end needs them.
 - PR template: the clean-room statement from CONTRIBUTING.md as a checkbox.
+- 3D chains and the feed limits (for M3.10): linking feeds every move of a chain at the cut
+  feed, so a drop-cutter pass's steep moves can exceed the Z axis's `max_feed` (the oracle's
+  per-axis check) and its vertical moves down (the lift over a wall) the machine's
+  `max_plunge` (the post's check), both errors, not unsafe output. M3.8 (#82) feeds a chain's
+  moves straight up the axis at the plunge feed; moves down the axis and steep moves still need a
+  rule (the plunge feed along the axis, a feed capped by the axis limits on steep moves). The
+  M3.7 test uses a cut feed below both limits.
+- Drop-cutter finishing: the refinement certifies a move exactly where the widened cutter's
+  bound holds and by the mid-point and quarter points elsewhere (architecture §3). M3.8's
+  `DropCutter::above_along` (#82) certifies level moves exactly; the same per-triangle concavity
+  holds against a sloped move (`CL_T` minus a linear function stays concave), so extending it to
+  a linear limit would certify every move of a pass.
+- Drop-cutter finishing checks neither the shank nor the holder against the part (the oracle's
+  shank check covers the stock; the holder is not modelled): a shank wider than the cutter or a
+  short stickout in a deep pocket is found only by verification.
 - 3MF objects kept in other model parts (the production extension's `path`, as some slicer
   project files store them) are an import error (M3.4); reading them, with the extension's rule
   that only the root model part may point elsewhere, waits until a user needs it.
