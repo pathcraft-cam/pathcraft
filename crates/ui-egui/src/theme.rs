@@ -27,7 +27,6 @@
 //! by the same names as before.
 
 use crate::icons::Icon;
-use egui::Align2;
 use egui::Color32;
 use egui::CornerRadius;
 use egui::FontId;
@@ -1045,19 +1044,6 @@ pub fn divider(ui: &mut Ui) {
         [rect.center_top(), rect.center_bottom()],
         Stroke::new(1.0, color::GROUP_STROKE),
     ));
-}
-
-/// Text painted at a point, for widgets drawing their own content.
-pub fn paint_text(
-    ui: &Ui,
-    pos: egui::Pos2,
-    anchor: Align2,
-    text: &str,
-    size_: f32,
-    c: Color32,
-) -> egui::Rect {
-    ui.painter()
-        .text(pos, anchor, text, FontId::proportional(size_), c)
 }
 
 /// A rich text in a colour, for widgets that take [`WidgetText`].
