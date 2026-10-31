@@ -282,97 +282,27 @@ impl Strategy for Pocket {
                 &format!("{op}/geometry"),
                 &format!("of region {ri} the tool cannot reach, left uncut"),
             ));
-            let mut rings: Vec<Ring> = Vec::new();
-            let mut edges = Vec::new();
-            for z in &zone {
-                for b in std::iter::once(z.outer()).chain(z.holes()) {
-                    let path = ring(b, reverse, &mut budget).map_err(big)?;
-                    edges.extend(path.edges());
-                    rings.push(Ring { depth: 0, path });
-                }
-            }
-            let edges = Edges(edges);
-            let paths = match self.pattern {
-                PocketPattern::Offset => {
-                    let mut k = 1;
-                    loop {
-                        if rings.len() > MAX_RINGS {
-                            return Err(big(format!("more than {MAX_RINGS} rings")));
-                        }
-                        let inner = region
-                            .offset(-(base + over * k as f64), OffsetLimits::default())
-                            .map_err(|e| geo(format!("region {ri}: {e}")))?;
-                        if inner.is_empty() {
-                            break;
-                        }
-                        for z in &inner {
-                            for b in std::iter::once(z.outer()).chain(z.holes()) {
-                                let path = ring(b, reverse, &mut budget).map_err(big)?;
-                                rings.push(Ring { depth: k, path });
-                            }
-                        }
-                        k += 1;
-                    }
-                    offset_paths(&rings, &edges)
-                }
-                PocketPattern::Zigzag => {
-                    let mut paths: Vec<Track> =
-                        zigzag_paths(&zone, &edges, over, self.angle, &mut budget)
-                            .map_err(big)?
-                            .into_iter()
-                            .map(Track::lines)
-                            .collect();
-                    // The finishing pass along the zone's boundary.
-                    paths.extend(rings.iter().map(|r| r.path.whole()));
-                    paths
-                }
-            };
-            let mut paths = paths;
-            // A helix entry needs room at the start; zigzag passes start on the zone's edge.
-            // Such a path gets an entry point in front: the nearest point of the zone with the
-            // room, joined to the start by a move inside the zone.
-            if let Some(r) = ctx.helix_r
-                && r > 0.0
-            {
-                let need = 2.0 * r;
-                let roomy = roomy_points(&zone, &edges, need);
-                for p in &mut paths {
-                    let Some(s) = p.first() else { continue };
-                    if edges.room(s) >= need {
-                        continue;
-                    }
-                    // A closed ring may start anywhere along it: try a few starts.
-                    let tries: Vec<usize> = if p.is_closed() {
-                        let n = p.pts.len() - 1;
-                        let k = n.min(64);
-                        (0..k).map(|i| i * n / k).collect()
-                    } else {
-                        vec![0]
-                    };
-                    let best = tries
-                        .iter()
-                        .filter_map(|&i| {
-                            let start = *p.pts.get(i)?;
-                            let (d, q) = entry_point(&roomy, &edges, start)?;
-                            Some((d, i, q))
-                        })
-                        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-                    if let Some((_, i, q)) = best {
-                        if i > 0 {
-                            *p = p.rotated(i);
-                        }
-                        *p = p.entered_from(q);
-                    }
-                }
-            }
-            // Room for a helix at each path's start: its distance to the zone's edges.
-            let rooms: Vec<f64> = paths
-                .iter()
-                .map(|p| p.first().map_or(0.0, |s| edges.room(s)))
-                .collect();
+            let paths = clear(
+                region,
+                &zone,
+                &Clearing {
+                    base,
+                    over,
+                    pattern: self.pattern,
+                    angle: self.angle,
+                    reverse,
+                    helix_r: ctx.helix_r,
+                },
+                &mut budget,
+            )
+            .map_err(|e| match e {
+                ClearError::Geom(e) => geo(format!("region {ri}: {e}")),
+                ClearError::TooLarge(e) => big(e),
+            })?;
             let mut prev = ctx.stock.max.z.max(top);
             for &z in &levels {
-                for (p, &room) in paths.iter().zip(&rooms) {
+                for (p, room) in &paths {
+                    let room = *room;
                     let (points, bends) = p.lift(z);
                     chains.push(Chain {
                         points,
@@ -406,6 +336,131 @@ impl Strategy for Pocket {
             diagnostics,
         })
     }
+}
+
+/// How [`clear`] clears a region.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Clearing {
+    /// How far (mm) the tool centre stays inside the region: the tool radius, the allowance and
+    /// the wall margin.
+    pub base: f64,
+    /// Distance between passes (mm).
+    pub over: f64,
+    pub pattern: PocketPattern,
+    /// Pass direction of `zigzag`, degrees from +X.
+    pub angle: f64,
+    /// Conventional cutting: the zone's boundaries run against their own direction.
+    pub reverse: bool,
+    /// The radius of a helix entry, if the operation asks for one.
+    pub helix_r: Option<f64>,
+}
+
+/// Why [`clear`] failed.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ClearError {
+    /// Offsetting the region failed.
+    Geom(String),
+    /// A work cap was reached.
+    TooLarge(String),
+}
+
+/// The tool-centre paths that clear `region`, whose zone (the region shrunk by `c.base`) is
+/// `zone`, each with the room a helix entry may use at its start (its distance to the zone's
+/// edges; infinite without edges). `budget` caps the points.
+pub(crate) fn clear(
+    region: &Region,
+    zone: &[Region],
+    c: &Clearing,
+    budget: &mut usize,
+) -> Result<Vec<(Track, f64)>, ClearError> {
+    let mut rings: Vec<Ring> = Vec::new();
+    let mut edges = Vec::new();
+    for z in zone {
+        for b in std::iter::once(z.outer()).chain(z.holes()) {
+            let path = ring(b, c.reverse, budget).map_err(ClearError::TooLarge)?;
+            edges.extend(path.edges());
+            rings.push(Ring { depth: 0, path });
+        }
+    }
+    let edges = Edges(edges);
+    let paths = match c.pattern {
+        PocketPattern::Offset => {
+            let mut k = 1;
+            loop {
+                if rings.len() > MAX_RINGS {
+                    return Err(ClearError::TooLarge(format!("more than {MAX_RINGS} rings")));
+                }
+                let inner = region
+                    .offset(-(c.base + c.over * k as f64), OffsetLimits::default())
+                    .map_err(|e| ClearError::Geom(e.to_string()))?;
+                if inner.is_empty() {
+                    break;
+                }
+                for z in &inner {
+                    for b in std::iter::once(z.outer()).chain(z.holes()) {
+                        let path = ring(b, c.reverse, budget).map_err(ClearError::TooLarge)?;
+                        rings.push(Ring { depth: k, path });
+                    }
+                }
+                k += 1;
+            }
+            offset_paths(&rings, &edges)
+        }
+        PocketPattern::Zigzag => {
+            let mut paths: Vec<Track> = zigzag_paths(zone, &edges, c.over, c.angle, budget)
+                .map_err(ClearError::TooLarge)?
+                .into_iter()
+                .map(Track::lines)
+                .collect();
+            // The finishing pass along the zone's boundary.
+            paths.extend(rings.iter().map(|r| r.path.whole()));
+            paths
+        }
+    };
+    let mut paths = paths;
+    // A helix entry needs room at the start; zigzag passes start on the zone's edge.
+    // Such a path gets an entry point in front: the nearest point of the zone with the
+    // room, joined to the start by a move inside the zone.
+    if let Some(r) = c.helix_r
+        && r > 0.0
+    {
+        let need = 2.0 * r;
+        let roomy = roomy_points(zone, &edges, need);
+        for p in &mut paths {
+            let Some(s) = p.first() else { continue };
+            if edges.room(s) >= need {
+                continue;
+            }
+            // A closed ring may start anywhere along it: try a few starts.
+            let tries: Vec<usize> = if p.is_closed() {
+                let n = p.pts.len() - 1;
+                let k = n.min(64);
+                (0..k).map(|i| i * n / k).collect()
+            } else {
+                vec![0]
+            };
+            let best = tries
+                .iter()
+                .filter_map(|&i| {
+                    let start = *p.pts.get(i)?;
+                    let (d, q) = entry_point(&roomy, &edges, start)?;
+                    Some((d, i, q))
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            if let Some((_, i, q)) = best {
+                if i > 0 {
+                    *p = p.rotated(i);
+                }
+                *p = p.entered_from(q);
+            }
+        }
+    }
+    // Room for a helix at each path's start: its distance to the zone's edges.
+    let rooms: Vec<f64> = paths
+        .iter()
+        .map(|p| p.first().map_or(0.0, |s| edges.room(s)))
+        .collect();
+    Ok(paths.into_iter().zip(rooms).collect())
 }
 
 /// Offset rings into chains: from each deepest uncut ring outwards, every ring linked to the

@@ -372,6 +372,43 @@ profile report every piece of T minus the opening, outside profile every piece o
 minus T, larger than 0.1 mm², as an `unreachable` warning with its area and a point in it; a
 region too narrow for the tool at all is one warning on its own.
 
+**Z-level roughing** (`strategy::zlevel`, M3.9; its operation kind, `job.run` with mesh parts
+and the UI come with M3.10, until then the strategy is planned directly, `zlevel::plan` with
+the part's closed mesh in the workpiece frame). **Built.** The part is cleared level by level
+from the top: levels spread evenly from `heights.top` (default the stock top; a lower one is an
+error) to `bottom` (default the part's lowest point, never below the stock bottom), at most
+`step_down` apart (default a quarter of the diameter, at most the flute length), plus one level
+at every horizontal face's height plus `allowance_z`, so floors keep exactly the allowance; top
+down, in that order (`reorder` off), each level's paths nearest first. At a level with its tip
+at z the tool centre stays `radius + allowance_xy + WALL_MARGIN` (in the plane) from every
+point of the part above `z − allowance_z − WALL_MARGIN`: the region it clears is the stock
+outline minus the projection of the part from there up, not only the section, so the tool never
+reaches under an overhang. Every part point is then that far beside the tool or that far below
+its tip, so the tool keeps at least the smaller allowance from the part everywhere and
+`allowance_z` above every surface within its footprint grown by `allowance_xy`. That
+projection is the union of the triangles clipped to z ≥ h (a closed mesh's surface above h
+projects onto its solid above h, whichever way the triangles face), worked out level by level
+from the previous level's material: the planar arrangement (`geom::arrange`) of the previous
+material, the slab's clipped triangles and the section at h, faces labelled at a point inside
+them. The section is the plane–mesh slice (`zlevel::slice`): one segment per crossed triangle,
+chained through shared edges by vertex index, a vertex on the plane counting as below it, so the
+section at a floor's height is the outline of its walls; a mesh edge that is not shared by
+exactly two triangles is an error at `geometry/part` with its location. The stock outline is
+grown by the tool radius, the allowance and the margin (with rounded corners), so the outermost
+pass runs on the stock edge and the corners of the grown outline are never reported. Each
+level's material is pocketed with the M1 pocket's paths (`pocket::clear`, its `stepover`,
+`pattern`, `angle` and `direction`, stepover at most 0.5 so the innermost ring leaves no island);
+material narrower than the tool is reported as for pockets (opening minus target, pieces inside
+the stock), the pieces near each other on any level as one `unreachable` warning with its
+point and its range of levels. A chain's `material_top` is measured: around its start, the
+lowest any earlier level's cutter reached (its tip plus its profile at the point's distance from
+that level's path, arcs as chords within 0.002 mm), so a rapid descent stops above material a
+level left. Ball and bull-nose end mills plan the flat end mill's paths (the cylinder of the
+radius holds them) and leave more material, their corner radius at the foot of walls and floor
+scallops, which an info (`rounded_cutter`) states; the oracle judges them from M3.3. Roughing
+deeper than the flute length needs a shank no wider than the cut (else `unsupported`), and the
+stock top within the stickout (the holder). Selections other than `all` are `unsupported`.
+
 Rules:
 
 * Unknown fields are an error (`#[serde(deny_unknown_fields)]`), which follows from golden rule 2.

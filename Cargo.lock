@@ -2157,6 +2157,7 @@ version = "0.0.0"
 dependencies = [
  "pathcraft-geom",
  "pathcraft-job",
+ "pathcraft-mesh",
  "pathcraft-tool",
  "serde_json",
 ]

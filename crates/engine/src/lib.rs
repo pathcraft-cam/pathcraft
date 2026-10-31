@@ -380,3 +380,6 @@ mod step_tests;
 
 #[cfg(test)]
 mod threemf_tests;
+
+#[cfg(test)]
+mod zlevel_tests;
