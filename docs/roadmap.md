@@ -46,7 +46,9 @@ Work packages have IDs `Mn.k` (milestone n, package k). The **Done** column hold
 pull request that finished the package, set in that same pull request (AGENTS.md, checklist); an
 empty cell is open work. An exit criterion is ticked, with the tests or gate that prove it, once
 the full CI run on `main` passes it. IDs are stable: a package that is
-dropped keeps its number unused, and new packages get the next free k. Commits and branches
+dropped keeps its number unused, and new packages get the next free k. A milestone inserted
+between two others takes the earlier one's number and a letter (M2b, between M2 and M3), and
+its packages are `M2b.k`. Commits and branches
 carry the ID (see [AGENTS.md](../AGENTS.md)). M1–M5 get their work package tables
 and IDs when the milestone before them is under way. When every open package of a milestone
 waits on the owner, agents may start the next one (D41, AGENTS.md "Picking work").
@@ -198,6 +200,45 @@ Exit criteria:
   `view3d_bench` (CI has no GPU); the software figure is measured at fit-to-part, where the levels
   of detail apply by design (owner decision).
 - [ ] Undo/redo round-trips for all M1 ops (property test: random edit sequences, then undo all, returns the original job byte-for-byte).
+
+## M2b — UI usability (≈ 90 h)
+
+Blocked by: —
+
+Scope: make the desktop app usable for people who run CNC machines, after the owner's first
+hands-on test (2026-10-31) found M2's UI complete in function but hard to use: the workflow is
+not obvious, editors are long lists of unexplained fields with the important ones not
+highlighted, buttons look like input fields, errors appear as unexplained text under the
+ribbon, the layout does not show what belongs together, the ribbon is a plain row of buttons,
+paths are typed (no file dialog, no drag-and-drop), and nothing can be selected in the 3D view.
+M2b inserts between M2 and M3 (owner decision, 2026-10-31): agents take its packages before the
+open M3 packages. Every action stays a registry command (architecture §9.1); the visual design,
+icons and naming stay PathCraft's own (AGENTS.md rule 8): no other program's look, layout or
+icons, only the general pattern of a grouped ribbon.
+
+Order: M2b.1 first (the others use its widgets and styles); M2b.3 and M2b.5 need only the
+current shell and may run beside it.
+
+| ID | Work package | h | Done |
+|---|---|---|---|
+| M2b.1 | Visual style: one theme module for spacing, framed and titled groups, a text hierarchy (headings, labels, hints); buttons clearly distinct from input fields (filled, raised, accent for the primary action; fields inset with their label and unit); an icon set drawn in code or from a permissive set with its `ATTRIBUTION.md` row; the left panel, inspector and dialogs regrouped with it | 14 | |
+| M2b.2 | Ribbon: each tab in labelled groups (for example Job: File, History, Libraries), large icon buttons for the main actions and small ones for the rest, one obvious entry point per tab, tooltips naming the action and its command; the strip (setup selector, Calculate all, job status) restyled to match (after M2b.1) | 10 | |
+| M2b.3 | Messages: a Messages tab in the bottom panel beside Verify, G-code and Commands, replacing the error and warning lines under the ribbon. Each message has its severity, a plain-language explanation of its code (one table of explanations for every engine error code, tested to cover them all), its location (click to locate: a field, a part, a G-code line) and what to do about it; a count badge on the tab and a short toast for a new error; messages stay until the next action that clears them, never silently dropped | 12 | |
+| M2b.4 | Editors: each editor (facing, profile, pocket, drill, part, tool, setup) shows its essential fields first and the rest under a collapsed "Advanced" group; every field has its unit, a one-line hint and a tooltip; defaults from the tool, stock and material where the format allows, never made up; invalid values marked beside the field before anything is sent (after M2b.1) | 16 | |
+| M2b.5 | Files: native open and save dialogs (`rfd` or an equivalent, licence read and recorded, Linux backend chosen so it adds no copyleft or C build dependency outside the app), drag-and-drop of STL, 3MF, STEP, DXF, SVG and job files onto the window, recent files, and a start screen (New, Open, Recent, the corpus examples); typed absolute paths stay possible | 10 | |
+| M2b.6 | 3D selection: hover highlight and click to select a part, a contour of a drawing or a toolpath segment (ray picking against the part's BVH and the preview's segments); the selection shows in the inspector and in the left panel; picked contours become an operation's geometry selection; a picked segment shows its G-code line (after M2b.1) | 18 | |
+| M2b.7 | Workflow guidance, as a prototype the owner decides on: the steps Machine & stock → Geometry → Tools → Operations → Calculate → Verify → Export, each with its status and a hint naming what is missing for the next one, integrated into the existing layout (not a beginner's wizard, architecture §9.1); the owner keeps, changes or drops it after trying it (after M2b.1–M2b.3) | 10 | |
+
+Exit criteria:
+- [ ] The owner's walkthrough, signed off in the pull request that closes M2b: open the DXF of
+  `corpus/07-pocket-rect`, set up machine, stock and a tool, add a pocket, calculate, verify
+  and export, typing nothing but numbers and names; every error met on the way says what is
+  wrong and what to do.
+- [ ] Pixel snapshot tests of the main screens (empty start, a calculated job, a failing job
+  with its messages, each editor) run in CI on a software adapter.
+- [ ] Test: every engine error code has an explanation in the Messages table.
+- [ ] The M2 UI tests still pass: the scripted pocket job is byte-identical to the CLI result,
+  and every UI action maps to a registry id.
 
 ## M3 — 3D finishing and roughing (≈ 176 h)
 
@@ -365,8 +406,8 @@ Items that belong to no work package yet. Remove an item when a package takes it
   decision before M5.
 - Desktop UI: screen-reader support (eframe's `accesskit` feature, which pulls zbus and an async
   runtime on Linux) is off since M2.1; decide before beta. Pixel snapshot tests (egui_kittest's
-  `wgpu` feature with a software adapter) are not in CI yet; the offscreen snapshot example
-  (M2.7) renders the shell with lavapipe, so they can be added once CI has a software adapter. Until then
+  `wgpu` feature with a software adapter) are not in CI yet; M2b's exit criteria take them on.
+  Until then
   `examples/view3d_bench.rs` in `crates/ui-egui` draws the 3D view through egui_wgpu, reads
   the frame back and fails when the toolpath colours are missing; it needs a wgpu adapter
   (Mesa's lavapipe serves), so it is run by hand, not by `cargo xtask ci`.
@@ -388,7 +429,7 @@ Items that belong to no work package yet. Remove an item when a package takes it
   `dispatch` 0.2.0 ships no licence file at all. The owner deferred both to before the first
   macOS release (M5); until then nothing is distributed for macOS.
 - Desktop UI follow-ups of M2.3: inch as a display setting (lengths are shown and typed in mm
-  only); a native file dialog (paths are typed; `rfd` needs its licence audit); an editor for
+  only); an editor for
   fixtures (kept, edited with `job.edit`); move, rotate, scale and mirror helpers that write
   the part transform (today the matrix is typed); a user tool library file outside the job.
 - Desktop UI follow-ups of M2.5: verifying a foreign G-code file from the UI (`gcode.verify`
