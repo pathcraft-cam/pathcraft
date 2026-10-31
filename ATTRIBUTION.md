@@ -85,8 +85,8 @@ Notes:
   `proc-macro2`, `quote`, `rustc-hash`, `rustc_version`, `scopeguard`, `semver`, `serde`,
   `serde_core`, `serde_derive`, `smallvec`, `syn` 2 and 3, `thiserror` and `thiserror-impl` 1 and 2,
   `unicode-ident`, `unicode-segmentation`, `version_check`. Of them, `num-traits` (float traits for
-  cgmath; its `Float` methods forward to `std`) influences the mesh; the others hold no float code
-  on this path.
+  cgmath; its `Float` methods forward to `std`) is used in truck's conversion, whose float
+  results do not reach the mesh; the others hold no float code on this path.
 
 | Crate | Version read | Licence | Licence files read | MIT terms | Used by | Output |
 |---|---|---|---|---|---|---|
@@ -94,7 +94,7 @@ Notes:
 | `approx` | 0.4.0 | Apache-2.0 | `LICENSE` | **Apache-2.0 only** | cgmath | float comparison macros; no transcendentals |
 | `array-macro` | 2.1.8 | MIT OR Apache-2.0 | none in the crate, and its repository (`codeberg.org/xfix/array-macro`) is gone; only the `license` field states MIT OR Apache-2.0 | yes | truck-polymesh | macro only |
 | `branches` | 0.5.1 | MIT | `LICENSE` | yes | rclite | branch hints for rclite; no float code |
-| `cgmath` | 0.18.0 | Apache-2.0 | `LICENSE` | **Apache-2.0 only** | matext4cgmath, truck-base | influences the part mesh; vector and matrix types; its angle functions call std transcendentals (used through truck-geometry). Unmaintained (RUSTSEC-2026-0196, `deny.toml` ignore, D51) |
+| `cgmath` | 0.18.0 | Apache-2.0 | `LICENSE` | **Apache-2.0 only** | matext4cgmath, truck-base | vector and matrix types of truck's B-rep; its angle functions call std transcendentals (used through truck-geometry); does not reach the mesh (M3.13). Unmaintained (RUSTSEC-2026-0196, `deny.toml` ignore, D51) |
 | `chacha20` | 0.10.2 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | rand | rand's generator; never called by the import |
 | `chrono` | 0.4.45 | MIT OR Apache-2.0 | `LICENSE.txt` | yes | truck-stepio | linked through truck-stepio (STEP export headers); never called by the import, no clock in output |
 | `convert_case` | 0.10.0 | MIT | `LICENSE` | yes | derive_more-impl | build time only |
@@ -112,7 +112,7 @@ Notes:
 | `itertools` | 0.10.5 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | ruststep | through ruststep; no float code |
 | `katexit` | 0.1.5 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `termoshtt/katexit@763213e707` (its published commit) | yes | matext4cgmath | build time only (proc-macro, documentation) |
 | `lazy_static` | 1.5.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | Inflector | through Inflector; no float code |
-| `matext4cgmath` | 0.1.0 | Apache-2.0 | `LICENSE` | **Apache-2.0 only** | truck-base | influences the part mesh; matrix extensions for cgmath; no transcendental calls on the import path |
+| `matext4cgmath` | 0.1.0 | Apache-2.0 | `LICENSE` | **Apache-2.0 only** | truck-base | matrix extensions for cgmath; no transcendental calls on the import path; does not reach the mesh (M3.13) |
 | `minimal-lexical` | 0.2.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT`, `LICENSE.md` | yes | nom | correctly rounded float parsing (Clinger/Eisel-Lemire); no transcendentals |
 | `nom` | 7.1.3 | MIT | `LICENSE` | yes | ruststep | parser combinators; correctly rounded float parsing via minimal-lexical |
 | `num-complex` | 0.4.6 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | matext4cgmath | through matext4cgmath (complex eigenvalues), not called on the import path |
