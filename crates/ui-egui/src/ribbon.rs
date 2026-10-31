@@ -10,11 +10,14 @@ use serde_json::Value;
 use serde_json::json;
 
 /// The operation kinds the Toolpaths tab adds, as the job format names them.
-pub const OP_KINDS: [(&str, &str); 4] = [
+pub const OP_KINDS: [(&str, &str); 7] = [
     ("facing", "Add facing"),
     ("profile", "Add profile"),
     ("pocket", "Add pocket"),
     ("drill", "Add drill"),
+    ("zlevel", "Add Z-level roughing"),
+    ("dropcutter", "Add raster finishing"),
+    ("waterline", "Add waterline"),
 ];
 
 /// A button that runs commands; disabled with a reason, the commands as its tooltip (from

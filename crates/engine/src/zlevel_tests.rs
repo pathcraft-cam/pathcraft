@@ -1,25 +1,101 @@
-//! Z-level roughing (M3.9) end to end, before its operation kind exists (M3.10): the strategy
-//! planned on a job's context, linked, posted and judged by the oracle like `job.run` does,
-//! on a hemisphere on a block generated here.
+//! Z-level roughing (M3.9) end to end as a `zlevel` operation (M3.10): the job generated,
+//! posted and judged by the oracle as `job.run` does, on a hemisphere on a block generated here;
+//! and the helpers the other 3D operations' end-to-end tests share.
 
 use crate::commands;
 use crate::load::JobSource;
-use crate::load::PartGeom;
 use crate::load::load_job;
 use crate::pipeline;
 use crate::sha256;
 use crate::tests::ctx_with;
 use pathcraft_geom::Vec3;
 use pathcraft_geom::m;
-use pathcraft_ir::AxisMode;
-use pathcraft_ir::Block;
-use pathcraft_ir::Item;
-use pathcraft_ir::OpRef;
-use pathcraft_ir::SpindleDir;
-use pathcraft_linking::LinkParams;
 use pathcraft_mesh::Mesh;
-use pathcraft_strategy::zlevel;
+use serde_json::Value;
 use serde_json::json;
+
+/// A job on the mesh `stl` (part `block`, file `dome.stl`) with its stock box `[min, max]`, a
+/// second tool `finisher` (T2, `cutter`, long enough to reach the block from the stock top), and
+/// the operations `ops` (each with `tool`, `kind`, `feeds` and whatever else it sets).
+pub(crate) fn mesh_job(
+    stl: &[u8],
+    min: [f64; 3],
+    max: [f64; 3],
+    cutter: Value,
+    ops: Value,
+) -> Value {
+    let hash = sha256::hex(stl);
+    commands::job::example_job_with(|v| {
+        v["meta"]["name"] = json!("dome");
+        v["parts"][0]["source"] = json!({ "path": "dome.stl", "sha256": hash, "format": "stl" });
+        v["tools"][0]["tool"]["flute_length"] = json!(30);
+        v["tools"][0]["tool"]["stickout"] = json!(45);
+        let mut finisher = v["tools"][0].clone();
+        finisher["id"] = json!("finisher");
+        finisher["tool"]["number"] = json!(2);
+        finisher["tool"]["name"] = json!("finisher");
+        finisher["tool"]["cutter"] = cutter.clone();
+        v["tools"].as_array_mut().unwrap().push(finisher);
+        v["setups"][0]["stock"]["shape"] = json!({ "box": { "min": min, "max": max } });
+        v["setups"][0]["operations"] = ops.clone();
+    })
+}
+
+/// Generates, posts and verifies `job` (its part `dome.stl` is `stl`) as `job.run` does.
+pub(crate) fn check(stl: Vec<u8>, job: Value) -> pipeline::Checked {
+    let ctx = ctx_with(&[("dome.stl", stl)]);
+    let loaded = load_job(
+        &ctx,
+        &JobSource {
+            path: None,
+            job: Some(job),
+            session: false,
+        },
+    )
+    .unwrap();
+    pipeline::check_setup(&ctx, &loaded, None).unwrap()
+}
+
+/// Asserts that the oracle passed the program with no gouge.
+pub(crate) fn assert_passes(report: &pathcraft_oracle::Report) {
+    let blocking: Vec<_> = report.blocking().collect();
+    assert!(report.pass, "{blocking:#?}");
+    assert_eq!(report.count("gouge"), 0);
+    assert_eq!(report.metrics.max_gouge_mm, 0.0);
+}
+
+/// The program's cutting runs: each stretch of consecutive cutting moves (feeds of class `cut`)
+/// as the points from where it starts to where each move ends.
+pub(crate) fn cut_runs(program: &pathcraft_ir::Program) -> Vec<Vec<Vec3>> {
+    let mut runs: Vec<Vec<Vec3>> = Vec::new();
+    let mut run: Vec<Vec3> = Vec::new();
+    let mut at: Option<Vec3> = None;
+    for item in program.blocks.iter().flat_map(|b| &b.items) {
+        let pathcraft_ir::Item::Move(mv) = item else {
+            continue;
+        };
+        let cut = matches!(
+            mv.kind,
+            pathcraft_ir::MoveKind::Feed {
+                class: pathcraft_ir::FeedClass::Cut,
+                ..
+            }
+        );
+        if cut {
+            if run.is_empty() {
+                run.extend(at);
+            }
+            run.push(mv.to.p);
+        } else if !run.is_empty() {
+            runs.push(std::mem::take(&mut run));
+        }
+        at = Some(mv.to.p);
+    }
+    if !run.is_empty() {
+        runs.push(run);
+    }
+    runs
+}
 
 /// A hemisphere of radius `r` on the top (z = `zb`) of the block `[-half, half]² × [0, zb]`,
 /// `n` (a multiple of 8) segments around and `rings` rings up to the apex, faces outwards.
@@ -85,95 +161,26 @@ pub(crate) fn dome(r: f64, zb: f64, half: f64, n: usize, rings: usize) -> Mesh {
 fn zlevel_roughing_of_a_hemisphere_on_a_block_passes_the_oracle_with_its_allowance() {
     let allowance = 0.3;
     let stl = pathcraft_mesh::stl::write_binary(&dome(25.0, 10.0, 40.0, 64, 16));
-    let hash = sha256::hex(&stl);
-    let job = commands::job::example_job_with(|v| {
-        v["meta"]["name"] = json!("dome");
-        v["parts"][0]["source"] = json!({ "path": "dome.stl", "sha256": hash, "format": "stl" });
-        v["tools"][0]["tool"]["flute_length"] = json!(30);
-        v["tools"][0]["tool"]["stickout"] = json!(45);
-        v["setups"][0]["stock"]["shape"] =
-            json!({ "box": { "min": [-40, -40, 0], "max": [40, 40, 36] } });
-        // The operation stands in for the zlevel kind of M3.10: its tool, feeds and heights
-        // are the ones the strategy plans with.
-        v["setups"][0]["operations"][0]["heights"] = json!({
-            "step_down": 2.5, "allowance_xy": allowance, "allowance_z": allowance
-        });
-    });
-    let ctx = ctx_with(&[("dome.stl", stl)]);
-    let loaded = load_job(
-        &ctx,
-        &JobSource {
-            path: None,
-            job: Some(job),
-            session: false,
-        },
-    )
-    .unwrap();
-    let mut g = pipeline::generate(&ctx, &loaded, None).unwrap();
-    let c = g.context.clone();
-    let Some(PartGeom::Solid(part)) = g.parts.get("block") else {
-        panic!("no mesh part");
-    };
-    // The part in the workpiece frame, as the engine hands drawings over (`planar`).
-    let wp = Mesh::new(
-        part.vertices().iter().map(|&p| p - c.wcs_origin).collect(),
-        part.triangles().to_vec(),
-    )
-    .unwrap();
-    let plan = zlevel::plan(&zlevel::ZLevel::default(), &c, &wp).unwrap();
-    let op = &loaded.job.setups[0].operations[0];
-    let params = LinkParams {
-        op_pointer: c.op_pointer.clone(),
-        setup_pointer: c.setup_pointer.clone(),
-        safe_z: c.safe_z,
-        feeds: op.feeds,
-        linking: op.linking.clone(),
-        ramp_limit: c.tool.ramp_limit(),
-        tool_radius: c.tool.effective_diameter() / 2.0,
-    };
-    let linked = pathcraft_linking::link(&plan.toolpath, &params, g.start).unwrap();
-    let mut items = vec![
-        Item::ToolChange {
-            tool: op.tool.clone(),
-            number: c.tool.number,
-        },
-        Item::Spindle {
-            rpm: op.feeds.rpm,
-            dir: SpindleDir::Cw,
-        },
-        Item::Dwell { seconds: 3.0 },
-    ];
-    items.extend(linked.items);
-    items.push(Item::Spindle {
-        rpm: 0.0,
-        dir: SpindleDir::Off,
-    });
-    g.program.blocks = vec![Block {
-        source: OpRef {
-            op_id: op.id.clone(),
-            region: None,
-        },
-        axis_mode: AxisMode::Fixed,
-        items,
-    }];
-    pathcraft_ir::validate(&g.program, g.start).unwrap();
-    let machine = pipeline::machine(&ctx, &loaded).unwrap();
-    let (posted, _) = pipeline::post(&loaded, machine, &g).unwrap();
-    let (input, _) =
-        pipeline::verify_input(&loaded, machine, 0, &g.context, &g.parts, g.start).unwrap();
-    let judged = crate::verified::judge(
-        posted.into_iter().map(|f| (f.tool, f.text)).collect(),
-        &input,
+    let job = mesh_job(
+        &stl,
+        [-40.0, -40.0, 0.0],
+        [40.0, 40.0, 36.0],
+        json!({ "kind": "flat", "d": 6 }),
+        json!([{
+            "id": "rough", "tool": "flat6", "kind": { "zlevel": {} },
+            "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 },
+            "heights": { "step_down": 2.5, "allowance_xy": allowance, "allowance_z": allowance }
+        }]),
     );
-    let report = judged.report();
-    let blocking: Vec<_> = report.blocking().collect();
-    assert!(report.pass, "{blocking:#?}");
-    assert_eq!(report.count("gouge"), 0);
-    assert_eq!(report.metrics.max_gouge_mm, 0.0);
+    let checked = check(stl, job);
+    assert_passes(checked.judged.report());
+    // Roughing declares no scallop: the oracle's default for finishing applies.
+    assert_eq!(checked.input.expect.scallop_max, 0.01);
 
     // The leftover the oracle's stock model shows: nowhere less than the allowance (less the
     // gouge tolerance), and the allowance itself where the block top was cut at its own level.
-    let (_, stock) = judged.into_report_and_stock();
+    let input = checked.input;
+    let (_, stock) = checked.judged.into_report_and_stock();
     let stock = stock.unwrap();
     let part_h = pathcraft_oracle::heightmap::part_heights(&input.part, &stock.grid);
     let mut least = f64::INFINITY;

@@ -41,6 +41,7 @@ fn ctx(stock: Aabb3, cutter: Cutter, heights: Heights) -> Context {
         heights,
         safe_z: stock.max.z + 5.0,
         planar: None,
+        solid: None,
         select: Selection::All,
         wants_leads: false,
         helix_r: None,
@@ -694,4 +695,80 @@ fn a_peak_finer_than_the_net_gets_a_loop_or_an_info_never_nothing() {
     }
     // Both cases occur among these placements of the peak against the net.
     assert!(looped > 0 && told_some > 0, "{looped} {told_some}");
+}
+
+#[test]
+fn a_loop_leaving_the_slope_region_becomes_open_pieces_with_the_crossing_moves() {
+    let ring: Vec<Vec2> = (0..8).map(|i| Vec2::new(i as f64, 0.0)).collect();
+    let p = |ix: &[usize]| -> Vec<Vec2> { ix.iter().map(|&i| ring[i]).collect() };
+    let flags = |s: &str| s.chars().map(|c| c == 'x').collect::<Vec<bool>>();
+    assert_eq!(
+        pieces(&ring, &flags("xxxxxxxx")),
+        vec![(ring.clone(), true)]
+    );
+    assert!(pieces(&ring, &flags("........")).is_empty());
+    // One run in the middle: with its neighbours, in the loop's direction.
+    assert_eq!(
+        pieces(&ring, &flags("..xx....")),
+        vec![(p(&[1, 2, 3, 4]), false)]
+    );
+    // A run across the loop's start is one piece, and a single vertex inside keeps both moves.
+    assert_eq!(
+        pieces(&ring, &flags("x....x.x")),
+        vec![(p(&[4, 5, 6]), false), (p(&[6, 7, 0, 1]), false)]
+    );
+}
+
+#[test]
+fn a_slope_limit_keeps_the_levels_whose_loops_reach_steep_facets() {
+    // A hemisphere R25, a ball R3: from 45° on, the steep facets lie at least
+    // 25 · sin 45° ≈ 17.7 mm from the axis, and a loop belongs to the region when its centre
+    // runs within 3 mm of them. The kept loops are the unlimited plan's, unchanged.
+    let part = hemisphere(25.0, 64, 16);
+    let c = ctx(stock(30.0, 26.0), Cutter::Ball { d: 6.0 }, step(2.5));
+    let full = super::plan(&Waterline::default(), &c, &part).unwrap();
+    let steep = Waterline {
+        slope: Some(Slope {
+            min_deg: Some(45.0),
+            max_deg: None,
+        }),
+        ..Waterline::default()
+    };
+    let p = super::plan(&steep, &c, &part).unwrap();
+    assert!(p.toolpath.chains.len() < full.toolpath.chains.len());
+    assert!(!p.toolpath.chains.is_empty());
+    // The same loop, perhaps entered at another vertex (the first kept loop starts where no
+    // loop ended before it).
+    // (Its vertices: every point but the closing one and the exit.)
+    let same = |a: &Chain, b: &Chain| {
+        a.points.len() == b.points.len()
+            && a.points[..a.points.len() - 2]
+                .iter()
+                .all(|q| b.points.contains(q))
+    };
+    for ch in &p.toolpath.chains {
+        assert!(
+            full.toolpath.chains.iter().any(|f| same(ch, f)),
+            "{:?}",
+            ch.points.first()
+        );
+        let r = ch.points[0].xy().length();
+        assert!(r >= 25.0 * m::sin(m::deg_to_rad(45.0)) - 3.0 - 0.7, "{r}");
+    }
+    // The full plan's loops that lie well inside the region are all kept.
+    for ch in &full.toolpath.chains {
+        if ch.points[0].xy().length() > 25.0 * m::sin(m::deg_to_rad(45.0)) - 3.0 + 0.7 {
+            assert!(p.toolpath.chains.iter().any(|q| same(q, ch)));
+        }
+    }
+    // No facet is vertical (the base disc faces down): a range without facets is an error.
+    let none = Waterline {
+        slope: Some(Slope {
+            min_deg: Some(90.0),
+            max_deg: None,
+        }),
+        ..Waterline::default()
+    };
+    let e = super::plan(&none, &c, &part).unwrap_err();
+    assert_eq!(e.code, code::NOTHING_TO_CUT, "{e:?}");
 }

@@ -17,7 +17,9 @@ use pathcraft_job::Side;
 use pathcraft_job::StockShape;
 use pathcraft_job::ToolAxis;
 use pathcraft_job::WcsOrigin;
+use pathcraft_mesh::Mesh;
 use pathcraft_tool::Tool;
+use std::sync::Arc;
 
 /// The default distance of `safe_z` above the highest of stock and fixtures (architecture §3).
 pub const SAFE_Z_MARGIN: f64 = 5.0;
@@ -44,6 +46,10 @@ pub struct Context {
     /// there, in the workpiece frame's XY plane. `None` for a 3D part; set by the caller after
     /// `from_job`, which reads no files.
     pub planar: Option<Vec<Polyline>>,
+    /// The operation's 3D part, a closed mesh in the workpiece frame (moved by minus
+    /// `wcs_origin`). `None` for a drawing or no part; set by the caller after `from_job`, like
+    /// `planar`. Shared, since the operations of a setup machine one mesh.
+    pub solid: Option<Arc<Mesh>>,
     /// The operation's geometry selection (architecture §3).
     pub select: Selection,
     /// Whether the operation asks for lead-ins or lead-outs (strategies then measure the room).
@@ -225,6 +231,7 @@ impl Context {
             heights: o.heights,
             safe_z,
             planar: None,
+            solid: None,
             select: o.geometry.select.clone(),
             wants_leads: o.linking.lead_in.is_some() || o.linking.lead_out.is_some(),
             helix_r: match o.linking.entry {
