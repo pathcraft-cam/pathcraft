@@ -860,7 +860,7 @@ impl Shell {
                         rows(ui);
                     }
                 }
-                // Children whose error was retired stay visible with the earlier ones.
+                // Earlier messages, newest first.
                 let earlier = self.msgs.earlier.clone();
                 if !earlier.is_empty() || self.msgs.trimmed > 0 {
                     egui::CollapsingHeader::new(format!("Earlier ({})", earlier.len()))
