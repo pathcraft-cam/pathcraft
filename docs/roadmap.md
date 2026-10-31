@@ -242,7 +242,7 @@ Exit criteria:
 
 ## M3 — 3D finishing and roughing (≈ 176 h)
 
-Blocked by: D53 (the hemisphere coverage criterion only)
+Blocked by: —
 
 Scope: STEP import (pinned `truck-stepio` with the validation wrapper, architecture §3) and 3MF import, ball and bull-nose cutters, drop-cutter
 raster/parallel finishing, waterline, Z-level roughing with allowance, hemisphere and freeform corpus
@@ -265,13 +265,13 @@ before the finishing strategies.
 | M3.7 | `dropcutter` strategy: raster/parallel finishing (stepover, angle, boundary, allowance, the contact-surface rule that keeps the cutter on the part), linked by M1's linking (after M3.6) | 14 | ✓ #81 (2.5 h) |
 | M3.8 | `waterline` strategy: constant-Z contours of the cutter-location surface at each level (push-cutter or slice-and-offset), closed loops with direction and ordering (after M3.6) | 16 | ✓ #82 (1.6 h) |
 | M3.9 | `zlevel` roughing: the part sliced at step-down levels, each level pocketed with allowance (the M1 pocket on slices), unreachable material reported (after M3.2) | 16 | ✓ #76 (1.2 h) |
-| M3.10 | job, engine, CLI, MCP and UI: the `dropcutter`, `waterline` and `zlevel` operation kinds (additive, D27), mesh parts in `job.run`, the UI's editors for them and the action table entry for each | 12 | |
+| M3.10 | job, engine, CLI, MCP and UI: the `dropcutter`, `waterline` and `zlevel` operation kinds (additive, D27), mesh parts in `job.run`, a slope-region boundary for `dropcutter` and `waterline` (the part's surface shallower or steeper than an angle, D53), the UI's editors for them and the action table entry for each | 12 | |
 | M3.11 | corpus: hemisphere (R25), stepped bosses, thin wall and a freeform part, generated in code as STL, with goldens, floors and injected faults; the exit-criterion tests on them (after M3.3, M3.7–M3.9) | 10 | |
 | M3.12 | STEP corpus: the 33 NIST CTC, FTC and STC files (AP203 and AP242) in `p3rd1x/pathcraft-corpus` (D50), fetched at a pinned commit and checked against its `SHA256SUMS` by `xtask`, never committed here; the import test (≥ 30/33, every failure an error) (after M3.13; 31 of the 33 import with PathCraft's tessellation, 9 with truck's) | 8 | |
 | M3.13 | import: PathCraft's own face tessellation on truck's B-rep (D52): truck reads the file and builds the solid; PathCraft samples each face's surface within 0.01 mm, meshes the trimmed face with the vertices of its edges shared with the neighbouring faces so every shell closes, in `geom::m` arithmetic; the validation wrapper unchanged; a limit on the import's work (truck works on `nist_ftc_08_asme1_rc.stp` for more than five minutes: a step budget, or a cancellation flag from the `Host`, since §11 forbids wall-clock time below L6); the corpus results before and after (after M3.5) | 24 | ✓ #74 (2 h) |
 
 Exit criteria:
-- [ ] Hemisphere R25, ball R3, stepover 1.0 mm: measured scallop within the [oracle.md](oracle.md) §3 analytic band; coverage ≥ 99 % within scallop_max + tol. Which operations the coverage is measured for (a raster alone reaches 81.4 % on the whole hemisphere: its steep flanks) is **(proposed, open: D53)**.
+- [ ] Hemisphere R25, ball R3, stepover 1.0 mm: measured scallop within the [oracle.md](oracle.md) §3 analytic band; coverage ≥ 99 % within scallop_max + tol. It is measured on a steep-and-shallow job (D53): raster finishing (M3.7) where the surface is shallower than 45° and waterline (M3.8) where it is steeper, each bounded by the slope region from the part's normals (M3.10); a raster alone covers 81.4 % of the whole hemisphere, its passes too far apart on the steep flanks.
 - [ ] Drop-cutter vs oracle opening: max |CL-z − opening-z| ≤ 0.005 mm over 10⁴ random points on 5 meshes (flat, ball, bull). Test: `the_drop_cutter_matches_the_oracle_opening_on_ten_thousand_points` (`crates/engine`), against the oracle's `ExactPart::opening`.
 - [ ] Z-level roughing leaves allowance 0.3 ± 0.05 mm on all corpus 3D parts; 0 gouges.
 - [ ] Waterline on hemisphere: loop radii match analytic values ±0.005 mm at 10 Z levels.
