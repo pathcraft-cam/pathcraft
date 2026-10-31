@@ -57,14 +57,14 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | Layer | Crate | Contents | May depend on |
 |---|---|---|---|
 | L0 | `pathcraft-geom` | `Vec2/Vec3` (f64, mm), `UnitVec3`, `Pose` (point + tool-axis vector), `Iso3` rigid transforms and rotations, polylines with arcs (bulge), polygons with holes, offsetting and regions from loops (PathCraft's own, see below), the planar arrangement of polygons (faces with holes) and ear-clipping triangulation, robust predicates, `libm` wrapper for deterministic trig | external only |
-| L0 | `pathcraft-mesh` | Indexed triangle mesh, STL read/write (binary and ASCII, from bytes); the BVH over its triangles and the drop-cutter for flat, ball and bull-nose cutters (M3.6, §3); Z-slicing and the upper-envelope height field come with the 3D strategies (M3; the oracle has its own BVH) | geom, tool (the cutter profile) |
+| L0 | `pathcraft-mesh` | Indexed triangle mesh, STL read/write (binary and ASCII, from bytes); the BVH over its triangles and the drop-cutter for flat, ball and bull-nose cutters (M3.6, §3), and the cutter fed along a segment (M3.8); Z-slicing and the upper-envelope height field come with the 3D strategies (M3; the oracle has its own BVH) | geom, tool (the cutter profile) |
 | L0 | `pathcraft-tool` | Cutter shapes (flat, ball, bull, V-bit, drill, chamfer, engraver), holder stack, tool data types; *data plus profile function* | geom |
 | L0 | `pathcraft-kin` | Kinematic chains: linear and rotary joints, axis directions, pivots, limits. Forward and inverse kinematics, rotary unwrapping (§5.1) | geom |
 | L1 | `pathcraft-job` | Pure serde job model: parts, stock, setups, WCS, machine definition, tool library, operations (§3, §5) | L0 |
 | L1 | `pathcraft-ir` | Machine-neutral toolpath IR (§4) | L0 |
 | L1 | `pathcraft-import` | DXF, SVG, 3MF and STEP (§3) to geom/mesh; tessellation. Takes `&[u8]`, never touches the file system | L0 |
 | L2 | `pathcraft-strategy` | `facing`, `profile`, `pocket`, `drill`, `adaptive`, `dropcutter`, `waterline`, `zlevel`, … each in its own module behind a common `Strategy` trait | L0, L1 |
-| L3 | `pathcraft-linking` | Leads, ramps, helices, retract policy, ordering (TSP: nearest neighbour on a bucket grid, then 2-opt up to 3000 groups, open path from the tool's position), entries (a ramp descends along the chain's own path, a helix about the centre of each arc of it, and retraces at depth; a helix through the start, tangent to the first move (an arc's tangent), needs the room the strategy reports and a radius below the tool's; a tool that cannot plunge needs one of them; quarter-arc leads on the waste side of outside and inside profiles, and straight leads along the first and last moves, each within the room the strategy measures for each chain end; the chains' arcs, lead arcs and helix turns are IR arcs), keep-down links | L0–L2 |
+| L3 | `pathcraft-linking` | Leads, ramps, helices, retract policy, ordering (TSP: nearest neighbour on a bucket grid, then 2-opt up to 3000 groups, open path from the tool's position), entries (a ramp descends along the chain's own path, a helix about the centre of each arc of it, and retraces at depth; a helix through the start, tangent to the first move (an arc's tangent), needs the room the strategy reports and a radius below the tool's; a tool that cannot plunge needs one of them; quarter-arc leads on the waste side of outside and inside profiles, and straight leads along the first and last moves, each within the room the strategy measures for each chain end; the chains' arcs, lead arcs and helix turns are IR arcs), keep-down links; a chain's move up along the axis (a waterline loop's exit) fed at the plunge feed | L0–L2 |
 | L4 | `pathcraft-post` | Post processors: IR to joint values (inverse kinematics) to text, driven by dialect data (§6) | L0–L3 |
 | L4 | `pathcraft-gcode` | G-code lexer, parser and modal interpreter producing canonical motions (§7) | **L0 only** |
 | L4½ | `pathcraft-oracle` (in `oracle/`) | Simulator, verifier, analytic checks (§8) | **geom, mesh, tool, kin, gcode only** |
@@ -409,6 +409,59 @@ scallops, which an info (`rounded_cutter`) states; the oracle judges them from M
 deeper than the flute length needs a shank no wider than the cut (else `unsupported`), and the
 stock top within the stickout (the holder). Selections other than `all` are `unsupported`.
 
+**Waterline finishing** (`strategy::waterline`, M3.8; its operation kind, `job.run` with mesh
+parts and the UI come with M3.10, until then the strategy is planned directly, `waterline::plan`
+with the part's closed mesh in the workpiece frame). **Built.** At each level the tool runs the
+closed loops of the cutter-location surface at that height: the boundary of the tip positions
+where the drop-cutter ("Spatial index and drop-cutter" below) lies above the level. Levels run
+from one step below `heights.top` (default the part's top, at most the stock top) to `bottom`
+(default the part's lowest point, at least the stock bottom), at most `step_down` apart (default
+a quarter of the diameter), top down; with `flat_levels` (default on) every upward horizontal
+face adds a level at its height plus `allowance_z`, so the loops at the foot of the walls rising
+from a floor keep exactly the allowance above it. Levels at or above the stock top are left out.
+The allowance grows the cutter by a ball of the smaller of `allowance_xy` and `allowance_z` and a
+vertical cylinder of the rest, which keeps every supported shape a flat, ball or bull-nose end
+mill (a flat end mill grows into a bull-nose), its tip `allowance_z` lower; the tool then keeps at
+least the smaller allowance from the part, `allowance_xy` beside walls and `allowance_z` above
+floors. Three cutters of that shape fix the margins: the *base* (the grown tool), the *check*
+cutter (the base grown by `WALL_MARGIN` in the plane, its tip `Z_MARGIN` = 0.0005 mm lower,
+which covers every position the posts' rounding to 0.001 mm can move a point to) and the
+*vertex* cutter (the check cutter grown by another `WALL_MARGIN`).
+
+The loops come from a CL-net (S. C. Park, CAD 35(1), 2003): the base cutter's heights on a grid
+of a quarter of the tool radius (at least 0.01 mm; a stock that would need more than 4 M nodes
+gets a coarser grid and an info), computed once for every level. At each level marching squares
+joins the grid edges whose ends lie on either side of the level into loops (a saddle is decided
+by its cell's centre); each crossing is located on its edge (Illinois regula falsi), moved off the
+boundary along its normal there (the horizontal direction from the contact point to the tool
+axis) by twice the margin, and kept where the vertex cutter is free. Every straight move between
+two vertices is then checked with the check cutter (`DropCutter::above_along`), and a move that
+may touch the part is split at a new vertex beside the boundary until none does; any two vertices
+closer than the margin pass, which bounds the splitting. So every move keeps the tool, at any
+rounded position, out of the part grown by the allowance, by construction rather than by
+sampling, and each loop lies 0.001–0.002 mm (in the plane) outside the exact contour, plus what
+the lowered tip moves it on a slope. On the hemisphere R25 (256 × 64 facets, which lie up to
+0.004 mm inside the sphere) the loops of a ball R3 and of a flat end mill R3 at 10 levels lie
+within 0.0019 and 0.0020 mm of the analytic circles (the ball's centre on the sphere of radius
+28; the section's circle grown by 3), over their vertices and the moves between them.
+
+Loops run with the part on the right of the travel (`direction` `climb`, default) or on the left
+(`conventional`), nearest first per level, each entered at its vertex nearest to where the
+previous one ended; a loop whose tool never overlaps the stock is left out. Every chain ends with
+its *exit*, a feed straight up to the stock top (linking feeds a chain's move up along the axis at
+the plunge feed): the material a loop leaves above it (between levels, or what a roughing left)
+is not known to the strategy, and a rapid must touch none, which the oracle checks with the
+cylinder of the cutter's radius. So only a lead-in gets room, arc and line, measured exactly (the
+quarter disc that holds every lead-in arc up to a radius is clear when its boundary is and no
+mesh vertex above the level lies in it); a lead-out and a helix have none. Where the part rises
+above a level over less than the grid spacing (a peak the grid's nodes miss: a ball R3 on a grid
+of 0.75 mm sees whatever rises more than about 0.2 mm), that level has no loop there, and an info
+(`small_feature`) gives the place; the levels below cut it. Free space narrower than the grid
+spacing (a cavity the tool fits with less play) can get no loop either, without a diagnostic yet
+(roadmap, "Open"). A ball R3 plans the hemisphere's 10 levels on its 33 000 triangles in about
+6 s on one core, a flat end mill in 2 s; the drop-cutter queries take most of it. Selections other
+than `all` are `unsupported`; the shank and stickout rules are those of Z-level roughing.
+
 Rules:
 
 * Unknown fields are an error (`#[serde(deny_unknown_fields)]`), which follows from golden rule 2.
@@ -683,6 +736,16 @@ no contact types:
 Release build, one core: 10⁴ points take 5–60 ms (flat and ball) and 15–140 ms (bull-nose) on
 those meshes. On a 180 000-triangle height field a point takes 7 µs (flat), 13–18 µs (ball) and
 25 µs (bull-nose).
+
+**The cutter fed along a segment** (`DropCutter::above_along(a, b, limit)`, M3.8): whether the
+cutter location stays at or below a height everywhere on a horizontal segment, certified rather
+than sampled. Per triangle the cutter location is concave in the tip's position (its hypograph is
+the Minkowski sum of the triangle and the reflected cutter, both convex), so along the segment it
+is a concave function on the stretch where the disc reaches the triangle, an interval in closed
+form; golden-section search with the chord bound of the edge solve settles it. Boxes and
+triangles whose top less the profile at their distance from the segment lies at or below the
+height are skipped. The answer is `None` or a point where the height may be exceeded, the first
+found in the index's order.
 
 ### Strategy output (`pathcraft-strategy` → `pathcraft-linking`)
 

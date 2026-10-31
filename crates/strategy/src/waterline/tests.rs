@@ -1,0 +1,697 @@
+use super::*;
+use crate::dense;
+use pathcraft_geom::Aabb3;
+use pathcraft_geom::UnitVec3;
+use pathcraft_geom::m;
+use pathcraft_job::Heights;
+use pathcraft_job::ToolAxis;
+use pathcraft_tool::Tool;
+
+fn v3(x: f64, y: f64, z: f64) -> Vec3 {
+    Vec3::new(x, y, z)
+}
+
+fn tool(cutter: Cutter) -> Tool {
+    let d = cutter.diameter();
+    Tool {
+        number: 1,
+        name: "finisher".into(),
+        cutter,
+        measured_d: None,
+        flute_length: 40.0,
+        shank_d: d,
+        stickout: 50.0,
+        gauge_length: 90.0,
+        flutes: 2,
+        center_cutting: true,
+        max_ramp_angle: None,
+        holder: vec![],
+    }
+}
+
+fn ctx(stock: Aabb3, cutter: Cutter, heights: Heights) -> Context {
+    Context {
+        op_pointer: "/setups/0/operations/0".into(),
+        setup_pointer: "/setups/0".into(),
+        tool: tool(cutter),
+        tool_axis: ToolAxis::default(),
+        stock,
+        wcs_origin: Vec3::ZERO,
+        part_top: Some(stock.max.z),
+        heights,
+        safe_z: stock.max.z + 5.0,
+        planar: None,
+        select: Selection::All,
+        wants_leads: false,
+        helix_r: None,
+    }
+}
+
+fn stock(half: f64, top: f64) -> Aabb3 {
+    Aabb3 {
+        min: v3(-half, -half, 0.0),
+        max: v3(half, half, top),
+    }
+}
+
+fn step(s: f64) -> Heights {
+    Heights {
+        step_down: Some(s),
+        ..Heights::default()
+    }
+}
+
+/// Builds a mesh from quads and triangles given counter-clockwise seen from outside.
+#[derive(Default)]
+struct Builder {
+    vertices: Vec<Vec3>,
+    triangles: Vec<[u32; 3]>,
+}
+
+impl Builder {
+    fn v(&mut self, p: Vec3) -> u32 {
+        self.vertices.push(p);
+        (self.vertices.len() - 1) as u32
+    }
+    fn tri(&mut self, a: u32, b: u32, c: u32) {
+        self.triangles.push([a, b, c]);
+    }
+    fn quad(&mut self, a: u32, b: u32, c: u32, d: u32) {
+        self.tri(a, b, c);
+        self.tri(a, c, d);
+    }
+    fn mesh(self) -> Mesh {
+        Mesh::new(self.vertices, self.triangles).unwrap()
+    }
+}
+
+/// A hemisphere of radius `r` on z = 0 (closed by its base disc), `n` segments around and
+/// `rings` rings from the equator to the apex, faces outwards.
+fn hemisphere(r: f64, n: usize, rings: usize) -> Mesh {
+    let mut b = Builder::default();
+    let ang = |i: usize| 2.0 * m::PI * (i % n) as f64 / n as f64;
+    let ring: Vec<Vec<u32>> = (0..rings)
+        .map(|k| {
+            let phi = m::PI / 2.0 * k as f64 / rings as f64;
+            let (rr, z) = (r * m::cos(phi), r * m::sin(phi));
+            (0..n)
+                .map(|i| b.v(v3(rr * m::cos(ang(i)), rr * m::sin(ang(i)), z)))
+                .collect()
+        })
+        .collect();
+    let apex = b.v(v3(0.0, 0.0, r));
+    let centre = b.v(v3(0.0, 0.0, 0.0));
+    for i in 0..n {
+        let j = (i + 1) % n;
+        for k in 0..rings - 1 {
+            b.quad(ring[k][i], ring[k][j], ring[k + 1][j], ring[k + 1][i]);
+        }
+        b.tri(ring[rings - 1][i], ring[rings - 1][j], apex);
+        b.tri(centre, ring[0][j], ring[0][i]);
+    }
+    b.mesh()
+}
+
+/// A box with outward faces.
+fn cuboid(b: &mut Builder, min: Vec3, max: Vec3) {
+    let c: Vec<u32> = (0..8)
+        .map(|i| {
+            b.v(v3(
+                if i & 1 == 0 { min.x } else { max.x },
+                if i & 2 == 0 { min.y } else { max.y },
+                if i & 4 == 0 { min.z } else { max.z },
+            ))
+        })
+        .collect();
+    b.quad(c[0], c[2], c[3], c[1]);
+    b.quad(c[4], c[5], c[7], c[6]);
+    b.quad(c[0], c[1], c[5], c[4]);
+    b.quad(c[2], c[6], c[7], c[3]);
+    b.quad(c[0], c[4], c[6], c[2]);
+    b.quad(c[1], c[3], c[7], c[5]);
+}
+
+/// A closed height field over `[-half, half]²` on `n × n` cells, from z = 0 up to `f`.
+fn height_field(half: f64, n: usize, f: impl Fn(f64, f64) -> f64) -> Mesh {
+    let mut b = Builder::default();
+    let at = |i: usize| -half + 2.0 * half * i as f64 / n as f64;
+    let top: Vec<Vec<u32>> = (0..=n)
+        .map(|j| {
+            (0..=n)
+                .map(|i| b.v(v3(at(i), at(j), f(at(i), at(j)))))
+                .collect()
+        })
+        .collect();
+    let low: Vec<Vec<u32>> = (0..=n)
+        .map(|j| (0..=n).map(|i| b.v(v3(at(i), at(j), 0.0))).collect())
+        .collect();
+    for j in 0..n {
+        for i in 0..n {
+            b.quad(top[j][i], top[j][i + 1], top[j + 1][i + 1], top[j + 1][i]);
+            b.quad(low[j][i], low[j + 1][i], low[j + 1][i + 1], low[j][i + 1]);
+        }
+    }
+    for k in 0..n {
+        // −y, +x, +y, −x sides.
+        b.quad(low[0][k], low[0][k + 1], top[0][k + 1], top[0][k]);
+        b.quad(low[k][n], low[k + 1][n], top[k + 1][n], top[k][n]);
+        b.quad(low[n][k + 1], low[n][k], top[n][k], top[n][k + 1]);
+        b.quad(low[k + 1][0], low[k][0], top[k][0], top[k + 1][0]);
+    }
+    b.mesh()
+}
+
+/// The chains of the plan grouped by their height (top-down), as XY rings without the closing
+/// point.
+fn rings_by_level(plan: &Plan) -> Vec<(f64, Vec<Vec<Vec2>>)> {
+    let mut out: Vec<(f64, Vec<Vec<Vec2>>)> = Vec::new();
+    for c in &plan.toolpath.chains {
+        let z = c.points[0].z;
+        // The loop at one height, closed, then the exit straight up to the stock top.
+        let n = c.points.len();
+        let (exit, rest) = c.points.split_last().unwrap();
+        assert_eq!(*exit, v3(c.points[0].x, c.points[0].y, c.material_top));
+        assert!(rest.iter().all(|p| p.z == z), "a loop at one height");
+        assert_eq!(rest.first(), rest.last(), "closed");
+        let ring: Vec<Vec2> = c.points[..n - 2].iter().map(|p| p.xy()).collect();
+        match out.last_mut() {
+            Some((lz, rs)) if *lz == z => rs.push(ring),
+            _ => out.push((z, vec![ring])),
+        }
+    }
+    out
+}
+
+fn area(ring: &[Vec2]) -> f64 {
+    slice::ring_area(ring)
+}
+
+/// Checks every chain of `plan` against the tool `cutter` with `dense` samples: at every
+/// sample (and around it within the posts' rounding) the cutter stays out of the part, and every
+/// vertex lies within `3·WALL_MARGIN` (plus the allowance) of a position where it would not.
+fn assert_safe_and_tight(part: &Mesh, cutter: &Cutter, plan: &Plan, slack: f64) {
+    let bvh = Bvh::new(part).unwrap();
+    let dc = DropCutter::new(&bvh, cutter, UnitVec3::Z).unwrap();
+    let h = |p: Vec2| net::height(&dc, p).unwrap();
+    for c in &plan.toolpath.chains {
+        let z = c.points[0].z;
+        let pts: Vec<Vec2> = c.points.iter().map(|p| p.xy()).collect();
+        for w in pts.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            for k in 0..8 {
+                let p = a + (b - a) * (k as f64 / 8.0);
+                for e in [
+                    Vec2::ZERO,
+                    Vec2::new(0.0007, 0.0),
+                    Vec2::new(-0.0007, 0.0),
+                    Vec2::new(0.0, 0.0007),
+                    Vec2::new(0.0, -0.0007),
+                ] {
+                    let got = h(p + e);
+                    assert!(got <= z - Z_MARGIN + 1e-9, "{p} at z = {z}: {got}");
+                }
+            }
+            // The move as a whole, exactly.
+            assert!(dc.above_along(a, b, z - Z_MARGIN + 1e-9).unwrap().is_none());
+        }
+        for &p in &pts {
+            let r = 3.0 * WALL_MARGIN + slack;
+            let near = (0..32).any(|k| {
+                let a = 2.0 * m::PI * k as f64 / 32.0;
+                h(p + Vec2::new(m::cos(a), m::sin(a)) * r) > z - Z_MARGIN
+            });
+            assert!(
+                near,
+                "{p} at z = {z} is more than {r} mm from the part's contour"
+            );
+        }
+    }
+}
+
+#[test]
+fn hemisphere_loop_radii_match_the_analytic_circles() {
+    // The M3 exit criterion: a hemisphere R25, a ball R3 and a flat end mill of the same
+    // radius, 10 levels; each level's loop against the circle of the cutter's contour (a ball:
+    // its centre on the sphere of radius R + r; a flat end mill: the section's circle grown by
+    // r), over its vertices and its moves between them.
+    let big_r = 25.0;
+    let part = hemisphere(big_r, 256, 64);
+    let st = stock(35.0, 26.0);
+    for cutter in [Cutter::Ball { d: 6.0 }, Cutter::Flat { d: 6.0 }] {
+        let c = ctx(st, cutter, step(2.5));
+        let plan = super::plan(&Waterline::default(), &c, &part).unwrap();
+        let levels = rings_by_level(&plan);
+        assert_eq!(levels.len(), 10, "{cutter:?}");
+        let r = 3.0;
+        let mut worst: f64 = 0.0;
+        for (k, (z, rings)) in levels.iter().enumerate() {
+            assert!((z - (22.5 - 2.5 * k as f64)).abs() < 1e-9, "{z}");
+            assert_eq!(rings.len(), 1, "{cutter:?} at {z}");
+            let analytic = match cutter {
+                Cutter::Ball { .. } => ((big_r + r) * (big_r + r) - (z + r) * (z + r)).sqrt(),
+                _ => (big_r * big_r - z * z).sqrt() + r,
+            };
+            let ring = &rings[0];
+            // Climb: the part on the right, so the loop runs clockwise.
+            assert!(area(ring) < 0.0);
+            let mut chain = plan.toolpath.chains[k].clone();
+            chain.bends.clear();
+            for p in dense(&chain) {
+                let err = p.xy().length() - analytic;
+                worst = worst.max(err.abs());
+                assert!(
+                    err.abs() <= 0.005,
+                    "{cutter:?} z = {z}: {} vs {analytic}",
+                    p.xy().length()
+                );
+            }
+        }
+        eprintln!("{cutter:?}: largest radius error {worst:.5} mm");
+    }
+}
+
+#[test]
+fn a_vertical_wall_is_followed_at_the_radius_and_its_top_edge_by_the_ball() {
+    let mut b = Builder::default();
+    cuboid(&mut b, v3(-10.0, -10.0, 0.0), v3(10.0, 10.0, 10.0));
+    let part = b.mesh();
+    let st = stock(20.0, 10.0);
+    let rect = |p: Vec2| rect_dist(p, Vec2::new(-10.0, -10.0), Vec2::new(10.0, 10.0));
+    for cutter in [
+        Cutter::Flat { d: 6.0 },
+        Cutter::Ball { d: 6.0 },
+        Cutter::Bull { d: 6.0, r: 1.0 },
+    ] {
+        let c = ctx(st, cutter, step(2.0));
+        let plan = super::plan(&Waterline::default(), &c, &part).unwrap();
+        let levels = rings_by_level(&plan);
+        assert_eq!(levels.len(), 5);
+        for (z, rings) in &levels {
+            assert_eq!(rings.len(), 1);
+            // The cutter's reach at the wall: its full radius, or less where the corner meets
+            // the top edge (the check cutter's tip is `Z_MARGIN` lower).
+            let rc = cutter.corner_radius();
+            let above = z - Z_MARGIN + rc - 10.0;
+            let reach = if above > 0.0 {
+                3.0 - rc + (rc * rc - above * above).max(0.0).sqrt()
+            } else {
+                3.0
+            };
+            let mut chain = Chain {
+                points: rings[0].iter().map(|p| v3(p.x, p.y, *z)).collect(),
+                ..plan.toolpath.chains[0].clone()
+            };
+            chain.points.push(chain.points[0]);
+            chain.bends.clear();
+            for p in dense(&chain) {
+                let d = rect(p.xy());
+                assert!(
+                    d >= reach + WALL_MARGIN - 1e-6 && d <= reach + 2.03 * WALL_MARGIN,
+                    "{cutter:?} z = {z}: {d} vs {reach}"
+                );
+            }
+        }
+        assert_safe_and_tight(&part, &cutter, &plan, 0.0);
+    }
+}
+
+#[test]
+fn a_freeform_bump_is_finished_without_entering_it() {
+    let part = height_field(15.0, 40, |x, y| {
+        2.0 + 8.0 / (1.0 + (x * x + 0.5 * y * y) / 25.0) + 0.6 * m::sin(0.5 * x) * m::cos(0.4 * y)
+    });
+    let st = stock(16.0, 11.0);
+    for cutter in [Cutter::Ball { d: 4.0 }, Cutter::Bull { d: 6.0, r: 1.5 }] {
+        let c = ctx(st, cutter, step(1.0));
+        let plan = super::plan(&Waterline::default(), &c, &part).unwrap();
+        assert!(plan.toolpath.chains.len() >= 6);
+        assert_safe_and_tight(&part, &cutter, &plan, 0.0);
+    }
+}
+
+/// A block `[-20, 20]² × [0, 10]` with a pocket (floor 4, walls from |x|, |y| = 9 to 10) and a
+/// boss in it (top 8, walls from 3 to 4), as a height field on 1 mm cells.
+fn pocket_with_island() -> Mesh {
+    height_field(20.0, 40, |x, y| {
+        let r = x.abs().max(y.abs());
+        if r <= 3.0 + 1e-9 {
+            8.0
+        } else if r <= 9.0 + 1e-9 {
+            4.0
+        } else {
+            10.0
+        }
+    })
+}
+
+#[test]
+fn a_pocket_with_an_island_gives_nested_loops_running_the_climb_way() {
+    let part = pocket_with_island();
+    let st = stock(25.0, 10.0);
+    let c = ctx(st, Cutter::Flat { d: 4.0 }, step(2.0));
+    let plan = super::plan(&Waterline::default(), &c, &part).unwrap();
+    let levels = rings_by_level(&plan);
+    let zs: Vec<f64> = levels.iter().map(|l| l.0).collect();
+    // The even levels and the two floors (plus the margin): the boss top and the pocket floor.
+    assert_eq!(zs, vec![8.0005, 8.0, 6.0, 4.0005, 4.0, 2.0, 0.0]);
+    let counts: Vec<usize> = levels.iter().map(|l| l.1.len()).collect();
+    // On the boss top the boss is free; on the pocket floor's own height the floor is not.
+    assert_eq!(counts, vec![2, 3, 3, 3, 1, 1, 1]);
+    for (z, rings) in &levels {
+        if rings.len() != 3 {
+            continue;
+        }
+        let mut by_size: Vec<&Vec<Vec2>> = rings.iter().collect();
+        by_size.sort_by(|a, b| area(b).abs().total_cmp(&area(a).abs()));
+        let (outer, wall, boss) = (by_size[0], by_size[1], by_size[2]);
+        // Climb: the part on the right of the travel. Round the block and the boss that is
+        // clockwise, inside the pocket counter-clockwise.
+        assert!(
+            area(outer) < 0.0 && area(wall) > 0.0 && area(boss) < 0.0,
+            "{z}"
+        );
+        let inside =
+            |ring: &Vec<Vec2>, p: Vec2| slice::inside_even_odd(std::slice::from_ref(ring), p);
+        assert!(inside(outer, wall[0]) && inside(wall, boss[0]) && !inside(boss, wall[0]));
+        // The pocket loop keeps the radius from the wall's slope, which rises above the
+        // check cutter's tip from 9 + (z − 4)/6 out.
+        for p in wall.iter() {
+            let r = p.x.abs().max(p.y.abs());
+            let foot = 9.0 + (z - Z_MARGIN - 4.0) / 6.0;
+            assert!(r <= foot - 2.0 - WALL_MARGIN + 1e-6, "{z}: {p}");
+        }
+    }
+    assert_safe_and_tight(&part, &Cutter::Flat { d: 4.0 }, &plan, 0.0);
+
+    // Conventional: every loop the other way round, the waste on the other side.
+    let conv = Waterline {
+        direction: CutDirection::Conventional,
+        ..Waterline::default()
+    };
+    let p2 = super::plan(&conv, &c, &part).unwrap();
+    assert_eq!(p2.toolpath.chains.len(), plan.toolpath.chains.len());
+    for (a, b) in p2.toolpath.chains.iter().zip(&plan.toolpath.chains) {
+        let ring = |c: &Chain| c.points.iter().map(|p| p.xy()).collect::<Vec<_>>();
+        assert!(area(&ring(a)) * area(&ring(b)) < 0.0);
+        assert_eq!(a.waste, Some(Side::Right));
+        assert_eq!(b.waste, Some(Side::Left));
+    }
+}
+
+#[test]
+fn the_allowance_keeps_the_tool_off_walls_and_floors() {
+    let part = pocket_with_island();
+    let st = stock(25.0, 10.0);
+    let a = 0.5;
+    let heights = Heights {
+        step_down: Some(2.0),
+        allowance_xy: Some(a),
+        allowance_z: Some(a),
+        ..Heights::default()
+    };
+    let c = ctx(st, Cutter::Flat { d: 4.0 }, heights);
+    let plan = super::plan(&Waterline::default(), &c, &part).unwrap();
+    let zs: Vec<f64> = rings_by_level(&plan).iter().map(|l| l.0).collect();
+    // The floors' levels keep the allowance above them.
+    assert!(zs.contains(&(8.0 + a + Z_MARGIN)) && zs.contains(&(4.0 + a + Z_MARGIN)));
+    // The tool grown by the allowance (a ball of 0.5: a bull-nose of radius 2.5, corner 0.5,
+    // its tip 0.5 lower) stays out of the part.
+    let grown = Cutter::Bull { d: 5.0, r: a };
+    let shifted = Plan {
+        toolpath: Toolpath {
+            chains: plan
+                .toolpath
+                .chains
+                .iter()
+                .map(|ch| Chain {
+                    points: ch.points.iter().map(|p| v3(p.x, p.y, p.z - a)).collect(),
+                    ..ch.clone()
+                })
+                .collect(),
+            ..plan.toolpath.clone()
+        },
+        diagnostics: vec![],
+    };
+    assert_safe_and_tight(&part, &grown, &shifted, 0.0);
+    // Round the outside of the block, below its top less the allowance: the radius plus the
+    // allowance from the wall.
+    for ch in &plan.toolpath.chains {
+        let z = ch.points[0].z;
+        if z > 9.0 {
+            continue;
+        }
+        let outer: Vec<Vec2> = ch.points.iter().map(|p| p.xy()).collect();
+        if area(&outer) > -1500.0 {
+            continue;
+        }
+        for p in outer {
+            let d = rect_dist(p, Vec2::new(-20.0, -20.0), Vec2::new(20.0, 20.0));
+            assert!(
+                (2.5 + WALL_MARGIN - 1e-6..=2.5 + 2.03 * WALL_MARGIN).contains(&d),
+                "{z}: {d}"
+            );
+        }
+    }
+}
+
+#[test]
+fn leads_get_the_room_the_part_leaves() {
+    let mut b = Builder::default();
+    cuboid(&mut b, v3(-10.0, -10.0, 0.0), v3(10.0, 10.0, 10.0));
+    let part = b.mesh();
+    let mut c = ctx(stock(25.0, 10.0), Cutter::Ball { d: 6.0 }, step(5.0));
+    c.wants_leads = true;
+    let plan = super::plan(&Waterline::default(), &c, &part).unwrap();
+    let bvh = Bvh::new(&part).unwrap();
+    let dc = DropCutter::new(&bvh, &Cutter::Ball { d: 6.0 }, UnitVec3::Z).unwrap();
+    for ch in &plan.toolpath.chains {
+        let z = ch.points[0].z;
+        // Free space all round the block: the full room.
+        // A lead-in only: the chain ends on its exit along the axis.
+        assert_eq!(ch.lead_room, [refine::LEAD_ROOM_MAX, 0.0]);
+        assert_eq!(ch.line_room, [refine::LEAD_ROOM_MAX, 0.0]);
+        // A quarter-circle lead-in of the full radius on the waste side stays off the part.
+        let (p, q) = (ch.points[0].xy(), ch.points[1].xy());
+        let u = (q - p) * (1.0 / (q - p).length());
+        let n = u.perp(); // waste on the left
+        let r = refine::LEAD_ROOM_MAX;
+        let centre = p + n * r;
+        for k in 0..=64 {
+            let th = m::PI / 2.0 * k as f64 / 64.0;
+            let at = centre + (n * -m::cos(th) + u * -m::sin(th)) * r;
+            assert!(net::height(&dc, at).unwrap() <= z - Z_MARGIN + 1e-9);
+        }
+    }
+    // Inside a narrow pocket the room is what fits.
+    let part = pocket_with_island();
+    let mut c = ctx(stock(25.0, 10.0), Cutter::Flat { d: 4.0 }, step(2.0));
+    c.wants_leads = true;
+    let plan = super::plan(&Waterline::default(), &c, &part).unwrap();
+    let bvh = Bvh::new(&part).unwrap();
+    let dc = DropCutter::new(&bvh, &Cutter::Flat { d: 4.0 }, UnitVec3::Z).unwrap();
+    let mut narrow = 0;
+    for ch in &plan.toolpath.chains {
+        let z = ch.points[0].z;
+        let [arc, line] = [ch.lead_room[0], ch.line_room[0]];
+        if arc < refine::LEAD_ROOM_MAX {
+            narrow += 1;
+        }
+        let (p, q) = (ch.points[0].xy(), ch.points[1].xy());
+        let u = (q - p) * (1.0 / (q - p).length());
+        let n = u.perp();
+        for k in 0..=64 {
+            let th = m::PI / 2.0 * k as f64 / 64.0;
+            for r in [arc, arc / 2.0] {
+                let at = p + n * r + (n * -m::cos(th) + u * -m::sin(th)) * r;
+                assert!(
+                    net::height(&dc, at).unwrap() <= z - Z_MARGIN + 1e-9,
+                    "{z} {r}"
+                );
+            }
+            let at = p - u * (line * k as f64 / 64.0);
+            assert!(
+                net::height(&dc, at).unwrap() <= z - Z_MARGIN + 1e-9,
+                "{z} {line}"
+            );
+        }
+    }
+    assert!(narrow >= 4, "{narrow}");
+}
+
+#[test]
+fn open_degenerate_and_bad_input_are_errors() {
+    let mut b = Builder::default();
+    cuboid(&mut b, v3(-10.0, -10.0, 0.0), v3(10.0, 10.0, 10.0));
+    let good = Mesh::new(b.vertices.clone(), b.triangles.clone()).unwrap();
+    let st = stock(20.0, 10.0);
+    let c = ctx(st, Cutter::Ball { d: 6.0 }, step(2.0));
+    let w = Waterline::default();
+    let code_at = |r: Result<Plan, StrategyError>| {
+        let e = r.unwrap_err();
+        (e.code, e.pointer)
+    };
+    let op = "/setups/0/operations/0";
+
+    // An open mesh: one triangle less.
+    let open = Mesh::new(b.vertices.clone(), b.triangles[1..].to_vec()).unwrap();
+    assert_eq!(
+        code_at(super::plan(&w, &c, &open)),
+        (code::INVALID_VALUE, format!("{op}/geometry/part"))
+    );
+    // Nothing with area.
+    let flat = Mesh::new(vec![v3(0.0, 0.0, 1.0); 3], vec![[0, 1, 2]]).unwrap();
+    assert_eq!(code_at(super::plan(&w, &c, &flat)).0, code::INVALID_VALUE);
+
+    // Another tool axis.
+    let mut tilted = c.clone();
+    tilted.tool_axis = ToolAxis::Fixed([1.0, 0.0, 0.0]);
+    assert_eq!(
+        code_at(super::plan(&w, &tilted, &good)).0,
+        code::UNSUPPORTED_AXIS_MODE
+    );
+    // A selection.
+    let mut sel = c.clone();
+    sel.select = Selection::Faces(vec![0]);
+    assert_eq!(
+        code_at(super::plan(&w, &sel, &good)),
+        (code::UNSUPPORTED, format!("{op}/geometry/select/faces"))
+    );
+    // Bad heights.
+    for (heights, field) in [
+        (step(0.0), "/heights/step_down"),
+        (step(f64::NAN), "/heights/step_down"),
+        (step(41.0), "/heights/step_down"),
+        (
+            Heights {
+                allowance_xy: Some(f64::NAN),
+                ..step(2.0)
+            },
+            "/heights/allowance_xy",
+        ),
+        (
+            Heights {
+                allowance_z: Some(-1.0),
+                ..step(2.0)
+            },
+            "/heights/allowance_z",
+        ),
+        (
+            Heights {
+                bottom: Some(-1.0),
+                ..step(2.0)
+            },
+            "/heights/bottom",
+        ),
+        (
+            Heights {
+                bottom: Some(5.0),
+                top: Some(4.0),
+                ..step(2.0)
+            },
+            "/heights/bottom",
+        ),
+        (
+            Heights {
+                top: Some(f64::INFINITY),
+                ..step(2.0)
+            },
+            "/heights/top",
+        ),
+    ] {
+        let mut bad = c.clone();
+        bad.heights = heights;
+        assert_eq!(
+            code_at(super::plan(&w, &bad, &good)),
+            (code::INVALID_VALUE, format!("{op}{field}")),
+            "{heights:?}"
+        );
+    }
+    // Deeper than the stickout; deeper than the flutes with a wider shank.
+    let mut deep = c.clone();
+    deep.tool.stickout = 8.0;
+    assert_eq!(
+        code_at(super::plan(&w, &deep, &good)).0,
+        code::INVALID_VALUE
+    );
+    let mut shank = c.clone();
+    shank.tool.flute_length = 8.0;
+    shank.tool.shank_d = 8.0;
+    assert_eq!(
+        code_at(super::plan(&w, &shank, &good)),
+        (code::UNSUPPORTED, format!("{op}/tool"))
+    );
+    // A part beside the stock: no loop meets it.
+    let mut far = Builder::default();
+    cuboid(&mut far, v3(100.0, 100.0, 0.0), v3(110.0, 110.0, 5.0));
+    assert_eq!(
+        code_at(super::plan(&w, &c, &far.mesh())),
+        (code::NOTHING_TO_CUT, format!("{op}/geometry"))
+    );
+}
+
+#[test]
+fn the_plan_is_deterministic() {
+    let part = height_field(15.0, 30, |x, y| {
+        2.0 + 6.0 / (1.0 + (x * x + y * y) / 30.0) + 0.5 * m::cos(0.6 * x + 0.3 * y)
+    });
+    let st = stock(16.0, 9.0);
+    for cutter in [
+        Cutter::Flat { d: 6.0 },
+        Cutter::Ball { d: 6.0 },
+        Cutter::Bull { d: 6.0, r: 1.0 },
+    ] {
+        let mut c = ctx(st, cutter, step(1.5));
+        c.wants_leads = true;
+        let a = super::plan(&Waterline::default(), &c, &part).unwrap();
+        let copy = Mesh::new(part.vertices().to_vec(), part.triangles().to_vec()).unwrap();
+        let b = super::plan(&Waterline::default(), &c.clone(), &copy).unwrap();
+        assert_eq!(a, b);
+        assert!(!a.toolpath.chains.is_empty());
+    }
+}
+
+#[test]
+fn a_peak_finer_than_the_net_gets_a_loop_or_an_info_never_nothing() {
+    // A plate with a peak 0.01 mm high on 0.5 mm cells; at a level 0.006 below the peak the ball
+    // is blocked within 0.2 mm of it only, less than the net's spacing.
+    let (mut looped, mut told_some) = (0, 0);
+    for (px, py) in [(0.0, 0.0), (0.5, 0.0), (0.5, 0.5), (-3.0, 2.5), (4.5, -1.0)] {
+        let part = height_field(10.0, 40, |x, y| {
+            if (x - px).abs() < 1e-9 && (y - py).abs() < 1e-9 {
+                10.01
+            } else if x >= 7.0 {
+                // A plateau the level has a loop round, so the plan has something to cut.
+                10.5
+            } else {
+                10.0
+            }
+        });
+        let heights = Heights {
+            top: Some(10.01),
+            bottom: Some(10.004),
+            step_down: Some(0.5),
+            ..Heights::default()
+        };
+        let c = ctx(stock(11.0, 10.6), Cutter::Ball { d: 6.0 }, heights);
+        match super::plan(&Waterline::default(), &c, &part) {
+            Ok(plan) => {
+                let around = plan.toolpath.chains.iter().any(|ch| {
+                    let ring: Vec<Vec2> = ch.points.iter().map(|p| p.xy()).collect();
+                    slice::inside_even_odd(&[ring], Vec2::new(px, py))
+                });
+                let told = plan.diagnostics.iter().any(|d| {
+                    d.code == code::SMALL_FEATURE
+                        && d.severity == Severity::Info
+                        && d.message.contains(&format!("({}, {})", num(px), num(py)))
+                });
+                assert!(around || told, "({px}, {py}): {:?}", plan.diagnostics);
+                looped += usize::from(around);
+                told_some += usize::from(told);
+                assert_safe_and_tight(&part, &Cutter::Ball { d: 6.0 }, &plan, 0.0);
+            }
+            Err(e) => panic!("{e:?}"),
+        }
+    }
+    // Both cases occur among these placements of the peak against the net.
+    assert!(looped > 0 && told_some > 0, "{looped} {told_some}");
+}

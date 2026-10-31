@@ -23,7 +23,7 @@ use serde_json::json;
 
 /// A hemisphere of radius `r` on the top (z = `zb`) of the block `[-half, half]² × [0, zb]`,
 /// `n` (a multiple of 8) segments around and `rings` rings up to the apex, faces outwards.
-fn dome(r: f64, zb: f64, half: f64, n: usize, rings: usize) -> Mesh {
+pub(crate) fn dome(r: f64, zb: f64, half: f64, n: usize, rings: usize) -> Mesh {
     let mut vs: Vec<Vec3> = Vec::new();
     let mut ts: Vec<[u32; 3]> = Vec::new();
     let v = |p: Vec3, vs: &mut Vec<Vec3>| {
