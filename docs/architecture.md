@@ -674,7 +674,11 @@ no contact types:
 
 * the drop-cutter is never below a sample;
 * it lies at most 5·10⁻⁵ mm above the reference for flat and ball cutters, a limit set by the
-  reference's own sampling, and 10⁻⁷ mm above it for a bull-nose, the solve's bound.
+  reference's own sampling, and 10⁻⁷ mm above it for a bull-nose, the solve's bound;
+* against the oracle's own opening (`ExactPart::opening`, computed independently; the oracle
+  may not call the drop-cutter) on the same five meshes and 10⁴ points, it differs by at most
+  10⁻⁷ mm for all three cutters (`the_drop_cutter_matches_the_oracle_opening_on_ten_thousand_points`
+  in `crates/engine`, the M3 exit criterion's test).
 
 Release build, one core: 10⁴ points take 5–60 ms (flat and ball) and 15–140 ms (bull-nose) on
 those meshes. On a 180 000-triangle height field a point takes 7 µs (flat), 13–18 µs (ball) and
