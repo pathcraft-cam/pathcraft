@@ -44,6 +44,10 @@ pub enum Icon {
     Profile,
     Pocket,
     Drill,
+    // The 3D operations (M3.10): Z-level roughing, raster finishing, waterline.
+    ZLevel,
+    Raster,
+    Waterline,
     Operation,
     MoveUp,
     MoveDown,
@@ -59,6 +63,8 @@ pub enum Icon {
     ViewIso,
     Reload,
     Simulate,
+    /// The verification report.
+    Report,
     // Playback.
     Start,
     Back,
@@ -82,7 +88,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 48] = [
+    pub const ALL: [Icon; 52] = [
         Icon::NewJob,
         Icon::Open,
         Icon::Save,
@@ -100,6 +106,9 @@ impl Icon {
         Icon::Profile,
         Icon::Pocket,
         Icon::Drill,
+        Icon::ZLevel,
+        Icon::Raster,
+        Icon::Waterline,
         Icon::Operation,
         Icon::MoveUp,
         Icon::MoveDown,
@@ -114,6 +123,7 @@ impl Icon {
         Icon::ViewIso,
         Icon::Reload,
         Icon::Simulate,
+        Icon::Report,
         Icon::Start,
         Icon::Back,
         Icon::Play,
@@ -266,6 +276,37 @@ impl Icon {
                 g.line((3.0, 11.0), (13.0, 11.0));
                 g.arrow_down(8.0, 1.0, 9.5);
             }
+            Icon::ZLevel => {
+                // Roughing level by level: the stock left as terraces.
+                g.closed(&[
+                    (1.5, 14.0),
+                    (1.5, 11.0),
+                    (4.0, 11.0),
+                    (4.0, 8.0),
+                    (6.5, 8.0),
+                    (6.5, 5.0),
+                    (9.5, 5.0),
+                    (9.5, 8.0),
+                    (12.0, 8.0),
+                    (12.0, 11.0),
+                    (14.5, 11.0),
+                    (14.5, 14.0),
+                ]);
+                g.line((8.0, 1.5), (8.0, 3.5));
+            }
+            Icon::Raster => {
+                // A curved surface and parallel passes across it, seen from the side.
+                g.dome();
+                g.line((4.5, 14.0), (4.5, 8.5));
+                g.line((8.0, 14.0), (8.0, 7.5));
+                g.line((11.5, 14.0), (11.5, 8.5));
+            }
+            Icon::Waterline => {
+                // The same surface with level contours around it.
+                g.dome();
+                g.line((2.2, 11.0), (13.8, 11.0));
+                g.line((4.5, 8.5), (11.5, 8.5));
+            }
             Icon::Operation => {
                 // A generic toolpath: a run of passes ending in an arrow.
                 g.poly(&[
@@ -340,6 +381,13 @@ impl Icon {
                 // The stock with the tool cutting into it.
                 g.closed(&[(1.5, 9.0), (14.5, 9.0), (14.5, 14.5), (1.5, 14.5)]);
                 g.closed(&[(6.0, 1.0), (10.0, 1.0), (10.0, 11.0), (6.0, 11.0)]);
+            }
+            Icon::Report => {
+                // A sheet of findings, ticked.
+                g.closed(&[(2.5, 1.5), (13.5, 1.5), (13.5, 14.5), (2.5, 14.5)]);
+                g.line((5.0, 4.5), (11.0, 4.5));
+                g.line((5.0, 7.5), (11.0, 7.5));
+                g.poly(&[(5.0, 11.0), (7.0, 12.8), (11.0, 9.5)]);
             }
             Icon::Start => {
                 g.line((3.5, 3.0), (3.5, 13.0));
@@ -544,6 +592,12 @@ impl Grid {
             (3.0, 14.5),
         ]);
         self.poly(&[(10.0, 1.5), (10.0, 4.5), (13.0, 4.5)]);
+    }
+
+    /// A curved part surface on its base line, seen from the side (the 3D operations).
+    fn dome(&mut self) {
+        self.line((1.0, 14.0), (15.0, 14.0));
+        self.arc(8.0, 14.0, 6.5, PI, 2.0 * PI);
     }
 
     /// An open tray to save into.

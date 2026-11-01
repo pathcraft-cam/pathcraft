@@ -171,6 +171,11 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Calculate setup");
     s.click("Reload view");
 
+    // The ribbon's Play back (M2b.2) is the 3D view's Simulate.
+    s.click("Simulation");
+    s.click("Play back");
+    s.click("Close playback");
+
     // Playback (M2.6): Simulate, a step back and the stock following it once the position
     // rests; then, as after a slow request, the stock waits for Update stock.
     s.click("Simulate");

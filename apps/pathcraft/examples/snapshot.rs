@@ -9,8 +9,9 @@
 //! The first form draws the start screen, the second one named screen; `--all` writes every
 //! screen into a directory as `<screen>.png`. The screens ([`SCREENS`]) are the empty start,
 //! the M1 pocket job (corpus 07) built through the UI with its operation editor, the Setup
-//! tab, the tool library, the job calculated, a calculation that fails verification, and a
-//! form with values that cannot be read. They are scripted through the headless harness
+//! tab, the tool library, the job calculated, a calculation that fails verification, a form
+//! with values that cannot be read, and the ribbon's Job, Geometry, Simulation and Export tabs
+//! over the calculated job. They are scripted through the headless harness
 //! (`pathcraft_ui_egui::harness`), the way the UI tests drive the shell.
 //!
 //! The shell is drawn by egui's wgpu renderer into a texture, the 3D view by its own renderer.
@@ -46,7 +47,7 @@ const PART_PATH: &str = "/w/plate.dxf";
 const BLOCK_PATH: &str = "/w/block.stl";
 
 /// The screens, by name.
-const SCREENS: [&str; 13] = [
+const SCREENS: [&str; 17] = [
     "start",
     "pocket-editor",
     "setup",
@@ -62,6 +63,11 @@ const SCREENS: [&str; 13] = [
     "part-editor",
     "pocket-advanced",
     "invalid-values",
+    // The ribbon's tabs over the calculated job (M2b.2).
+    "job-tab",
+    "geometry-tab",
+    "simulation-tab",
+    "export-tab",
 ];
 
 /// Works the shell to screen `name`; an error names the step that went wrong.
@@ -81,6 +87,17 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("T1 flat6 · 6 mm flat");
         }
         "calculated" => s.click("Calculate all"),
+        // Each ribbon tab of the calculated job.
+        "job-tab" | "geometry-tab" | "simulation-tab" | "export-tab" => {
+            s.click("Calculate all");
+            let tab = match name {
+                "job-tab" => "Job",
+                "geometry-tab" => "Geometry",
+                "simulation-tab" => "Simulation",
+                _ => "Export",
+            };
+            s.click(tab);
+        }
         "verification-failed" => {
             // The pocket verified against a 100 × 60 × 20 mm block it cuts into. With two parts
             // the pocket names its own.
