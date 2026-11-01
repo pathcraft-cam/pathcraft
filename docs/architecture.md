@@ -1584,7 +1584,8 @@ commands they run (the tooltip of each button names its commands, from the table
   **Toolpaths**: Add facing, profile, pocket or drill, Add Z-level roughing, raster finishing
   (`dropcutter`) or waterline, Move up and Move down (`op.move`), Remove
   operation (`op.remove`), Calculate setup. **Export**: Export G-code (M2.5, below).
-  **Simulation** has no actions of its own: it points to the 3D view's Simulate (playback, M2.6) and the Verify tab. The strip: the setup selector (the left panel and new operations
+  **Simulation**: Play back, the 3D view's Simulate (`sim.stock`, playback, M2.6), and a button
+  that shows the Verify tab. Their grouping is M2b.2's (below). The strip: the setup selector (the left panel and new operations
   follow it), **Calculate all**, and the job status (operations out of date of all enabled
   ones, the last result, unsaved).
 * *Left panel.* **Setup**: the job's machine (a choice from the library, one `job.edit` of
@@ -1632,7 +1633,9 @@ the example `cargo run -p pathcraft --example snapshot --features snapshot -- sh
 that way (it ends with an error when there is no adapter). Given a screen name, or `--all <dir>`
 for every one, it scripts the shell there first: the empty start, the pocket job of corpus 07
 built through the UI with its operation editor, the Setup tab, the tool library, the job
-calculated, a calculation that fails verification, a form with values that cannot be read.
+calculated, a calculation that fails verification, a form with values that cannot be read, the
+ribbon's Job, Geometry, Simulation and Export tabs over the calculated job, and the 3D view's
+selection (a picked contour, a picked toolpath segment with its G-code line).
 
 **Built: the visual style (M2b.1).** `pathcraft_ui_egui::theme` holds the look in one place,
 PathCraft's own design: the palette (a dark slate background, the panels a step lighter, the
@@ -1648,7 +1651,8 @@ context (`apply_style`); egui's light theme is never used.
 
 The widgets every panel builds with, and the later M2b packages build on: `group` (a framed group
 with its title and an optional icon), `advanced` (a collapsed "Advanced" section, opened while
-a field in it has an error), `ribbon_group` (buttons in a row with the group's name under them),
+a field in it has an error), `ribbon_group` and `ribbon_stack` (a ribbon group and a column of
+small buttons in it, M2b.2), `hint_line` and `status_line` (a hint or a status on one line),
 `tab` and `tabs` (a tab strip, the selected tab underlined in the accent, an optional count
 `Badge` beside the label), `ActionButton` (an icon before the text, or a large one above it for
 the ribbon, or an icon alone with its label as tooltip and accessibility label), `field_row`
@@ -1661,9 +1665,10 @@ and "mm/min"; `split_unit`), so tests and agents find them by the same names.
 
 The icons (`pathcraft_ui_egui::icons`) are drawn in code with egui shapes on a 16 × 16 grid, one
 colour, so they follow the text of the widget that holds them and dim with it: the job and file
-actions, machine, setup, tool, part and import, the four operation kinds, ordering and removing,
-Calculate and Export, the 3D view's fit and standard views, playback, and the severities and
-statuses. They are PathCraft's own designs, simple drawings of what an action works on, not
+actions, machine, setup, tool, part and import, the four 2D operation kinds and the three 3D
+ones (Z-level roughing as terraces, raster finishing and waterline as parallel passes and level
+contours over a curved surface), ordering and removing, Calculate and Export, the verification
+report, the 3D view's fit and standard views, playback, and the severities and statuses. They are PathCraft's own designs, simple drawings of what an action works on, not
 copies or redrawings of another program's icons (AGENTS.md rule 8; `ATTRIBUTION.md`, Assets).
 
 Editors group their fields with the form's `Section` (a title, or "Advanced"; it adds no level
@@ -1673,8 +1678,48 @@ in General, Stock and material, Coordinates, Safe heights, Verification; a tool 
 Identification, Cutter shape, Lengths, Cutting; a part in Units and Placement. The left panel
 shows the machine in its own group and the parts and the operations (each with its kind's icon
 and its status as an icon and a colour) in theirs; the inspector and the tool library put a
-title with the selection's icon above the editor. The ribbon's buttons and the strip carry
-icons; their grouping into labelled ribbon groups with large buttons is M2b.2.
+title with the selection's icon above the editor.
+
+**Built: the ribbon (M2b.2).** Each ribbon tab is a row of labelled groups
+(`theme::ribbon_group`), the general pattern of a grouped ribbon in PathCraft's own look: a
+group's main action is a large button (its icon above the text, the group's full height), the
+rest are small buttons stacked beside it (`ribbon_stack`), with the fields they use; the group's
+name is under it, a thin line after it. The groups, left to right:
+
+* **Job**: New (New job, the machine and name for it), File (Open… with the file dialog as its
+  large button; the job file's path with Open beside it, Open recent, Save, Save as, Save as…
+  and "Discard unsaved edits"), History (Undo, Redo), Setups (Add setup, Remove setup),
+  Libraries (the tool library);
+* **Geometry**: Import (Import part… with the file dialog as its large button; the part file's
+  path with Import part beside it, "File in inches"), Parts (Show parts, which
+  shows the left panel's Geometry & operations tab, the number of parts, and where a part is
+  moved, rotated, scaled and mirrored);
+* **Toolpaths**: Add 2D (facing, profile, pocket, drill), Add 3D (Z-level roughing, raster
+  finishing, waterline, once the job format has them, M3.10; the group shows only then), Order
+  (Move up, Move down, Remove operation), Calculate (Calculate setup);
+* **Simulation**: Playback (Play back, the 3D view's Simulate), Verification (Show verify report,
+  which shows the Verify tab, and whether the selected setup is verified);
+* **Export**: Output (Export G-code… with the save dialog as its large button; the output file
+  with Export G-code beside it, whether export is locked and why, what the last export wrote),
+  Verify a file (the CLI command for a program from elsewhere).
+
+The leftmost large button of a tab is its entry point, the action a user starts the tab with:
+New job (in the accent colour while no job is open), Import part… (in the accent once a job is
+open), Add facing, Play back, Export G-code… (in the accent). The dialog buttons are those of
+the files (M2b.5, below), disabled with the reason where no file dialog is; the typed paths
+stay as small buttons beside their fields. Every button's tooltip names the action, says in a
+sentence what it does (`ribbon::what`), says why it is disabled when it is, and names the
+commands it runs from the table of actions, or that it runs none. Show parts and Show verify
+report run none; Play back runs `sim.stock`, as Simulate does. The strip sits at the right end
+of the tab row in a frame of its own: the setup selector, Calculate all and the job status with
+its icon. Every group of a tab is equally high, so the names line up; a group that does not fit
+beside the one before it starts the next row whole (its width is remembered from the frame
+before), so the ribbon works down to the app's least window width of 800 px. The text in the
+ribbon is not wrapped, so a group keeps its width. Tests (`ribbon_tests`): every tab shows its
+groups in order with their names in one line and its entry point leftmost and large, with and
+without a job; every ribbon button says what it does and its commands match the table; the
+tooltip shows them and the reason a button is disabled; Show parts, Show verify report and Play
+back do what they say; at 800 px the groups wrap whole.
 
 **Built: the control channel (M2.7).** `pathcraft --control <port>` lets an agent drive and look
 at the running app over a local socket: `command.run` (a registry command through the same

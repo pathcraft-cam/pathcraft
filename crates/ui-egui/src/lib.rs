@@ -89,19 +89,6 @@ impl RibbonTab {
             RibbonTab::Export => "Export",
         }
     }
-
-    /// What a tab without actions of its own shows: what it is for, and where its work is.
-    fn placeholder(self) -> &'static str {
-        match self {
-            RibbonTab::Job => "File, setups, tool and machine libraries",
-            RibbonTab::Geometry => "Import, move, rotate, scale, mirror",
-            RibbonTab::Toolpaths => "Operations by kind and their order",
-            RibbonTab::Simulation => {
-                "Playback: Simulate in the 3D view; the verify report is in the bottom panel's Verify tab"
-            }
-            RibbonTab::Export => "G-code export",
-        }
-    }
 }
 
 /// The left panel's tabs; one is visible at a time.
@@ -427,6 +414,8 @@ mod bottom_tests;
 mod editor_tests;
 #[cfg(test)]
 mod file_tests;
+#[cfg(test)]
+mod ribbon_tests;
 #[cfg(test)]
 mod selection_tests;
 #[cfg(test)]

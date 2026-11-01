@@ -61,6 +61,8 @@ pub const ACTIONS: &[Action] = &[
     // Ribbon, Export tab.
     act("Export G-code", &["job.run"]),
     act("Export G-code…", &["job.run"]),
+    // Ribbon, Simulation tab: the same as the 3D view's Simulate.
+    act("Play back", &["sim.stock"]),
     // The start screen, while no job is open (M2b.5): an imported part starts a new job.
     act("Start a new job", &["job.new"]),
     act("Open a job…", &["job.open"]),
@@ -162,6 +164,9 @@ pub const LOCAL: &[&str] = &[
     "Clear recent files",
     "Clear messages",
     "Show messages",
+    // The ribbon's buttons that show a panel's tab (M2b.2).
+    "Show parts",
+    "Show verify report",
     // An editor's collapsed section of the fields most jobs leave at their defaults (M2b.1).
     "Advanced",
     "Close window",

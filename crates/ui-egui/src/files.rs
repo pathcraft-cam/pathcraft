@@ -869,13 +869,21 @@ impl Shell {
         }
     }
 
-    /// The Job tab's *Open recent* menu.
+    /// The Job tab's *Open recent* menu, its tooltip that of the other ribbon buttons
+    /// ([`crate::ribbon::hover_ui`]).
     pub(crate) fn recent_menu(&mut self, ui: &mut Ui) {
         let none = self.files.recent.entries().is_empty();
         ui.add_enabled_ui(!none, |ui| {
-            ui.menu_button("Open recent", |ui| self.recent_rows(ui, true))
-                .response
-                .on_disabled_hover_text("No recent files yet");
+            let r = ui
+                .menu_button("Open recent", |ui| self.recent_rows(ui, true))
+                .response;
+            if none {
+                r.on_disabled_hover_ui(|ui| {
+                    crate::ribbon::hover_ui(ui, "Open recent", Some("No recent files yet"));
+                });
+            } else {
+                r.on_hover_ui(|ui| crate::ribbon::hover_ui(ui, "Open recent", None));
+            }
         });
     }
 
