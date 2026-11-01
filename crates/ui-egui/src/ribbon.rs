@@ -573,9 +573,9 @@ impl Shell {
         });
     }
 
-    /// `part.import` reads the file and reports its hash; `job.edit` adds it to the job. False
-    /// when either failed (the error is in the Messages tab). Within the action under way: its
-    /// callers begin it ([`Shell::import_into_job`] an import, a drop its own).
+    /// `part.import` reads the file and reports its hash and format; `job.edit` adds it to the
+    /// job. False when either failed (the error is in the Messages tab). Within the action under
+    /// way: its callers begin it ([`Shell::import_into_job`] an import, a drop its own).
     pub(crate) fn import_part_at(&mut self, path: &str) -> bool {
         let units = if self.ws.import_inch { "inch" } else { "mm" };
         let Some(v) = self.act(
@@ -585,10 +585,9 @@ impl Shell {
             return false;
         };
         let sha = v["value"]["sha256"].as_str().unwrap_or_default().to_owned();
-        let ext = path
-            .rsplit_once('.')
-            .map(|(_, e)| e.to_ascii_lowercase())
-            .unwrap_or_default();
+        // The format as `part.import` read it (`step` for a `.stp` file), never the extension:
+        // the job format names formats, not extensions.
+        let format = v["value"]["format"].as_str().unwrap_or_default().to_owned();
         let stem = path
             .rsplit(['/', '\\'])
             .next()
@@ -623,7 +622,7 @@ impl Shell {
         }
         let part = json!({
             "id": id,
-            "source": { "path": path, "sha256": sha, "format": ext },
+            "source": { "path": path, "sha256": sha, "format": format },
             "units_in_file": units,
         });
         let summary = format!("import part {id}");

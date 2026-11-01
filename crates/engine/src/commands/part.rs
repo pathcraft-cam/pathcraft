@@ -21,6 +21,26 @@ use serde::Serialize;
 
 pub struct Import;
 
+/// The part format `path`'s extension names, in any case (`.stp`, `.STEP` and `.Step` are all
+/// STEP), or `None` for an extension `part.import` does not read. The one place an extension
+/// becomes a format: `part.import` reads by it and reports it, and front ends that list the
+/// part extensions check their list against it.
+pub fn part_format(path: &str) -> Option<PartFormat> {
+    let (_, ext) = path.rsplit_once('.')?;
+    // A dot in a directory name is no extension.
+    if ext.contains(['/', '\\']) {
+        return None;
+    }
+    match ext.to_ascii_lowercase().as_str() {
+        "stl" => Some(PartFormat::Stl),
+        "step" | "stp" => Some(PartFormat::Step),
+        "3mf" => Some(PartFormat::ThreeMf),
+        "dxf" => Some(PartFormat::Dxf),
+        "svg" => Some(PartFormat::Svg),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ImportParams {
@@ -58,6 +78,9 @@ pub struct ImportSummary {
     /// In mm, after unit conversion; a drawing's is flat (z = 0).
     pub bbox: Bbox,
     pub sha256: String,
+    /// The part's format, as a job's part `source.format` names it: `step` for a `.step` and
+    /// a `.stp` file alike. Copy it into the part rather than the file's extension.
+    pub format: PartFormat,
 }
 
 impl Command for Import {
@@ -101,26 +124,14 @@ impl Command for Import {
     }
 
     fn run(ctx: &mut Ctx, p: ImportParams) -> Result<Output<ImportSummary>, CommandError> {
-        let ext = p
-            .path
-            .rsplit_once('.')
-            .map(|(_, e)| e.to_ascii_lowercase())
-            .unwrap_or_default();
-        let format = match ext.as_str() {
-            "stl" => PartFormat::Stl,
-            "step" | "stp" => PartFormat::Step,
-            "3mf" => PartFormat::ThreeMf,
-            "dxf" => PartFormat::Dxf,
-            "svg" => PartFormat::Svg,
-            _ => {
-                return Err(CommandError::new(
-                    code::UNSUPPORTED,
-                    format!(
-                        "{}: the extension names no format this command reads (stl, step, stp, 3mf, dxf, svg)",
-                        p.path
-                    ),
-                ));
-            }
+        let Some(format) = part_format(&p.path) else {
+            return Err(CommandError::new(
+                code::UNSUPPORTED,
+                format!(
+                    "{}: the extension names no format this command reads (stl, step, stp, 3mf, dxf, svg, in any case)",
+                    p.path
+                ),
+            ));
         };
         let bytes = ctx.read(&p.path)?;
         let (part, diagnostics) = match format {
@@ -158,6 +169,7 @@ impl Command for Import {
                 size: [s.x, s.y, s.z],
             },
             sha256: crate::sha256::hex(&bytes),
+            format,
         };
         ctx.session.parts.insert(p.path, part);
         Ok(Output { value, diagnostics })

@@ -37,6 +37,10 @@ skrifa = { version = "0.44.0", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 egui_kittest = "0.36.2"
+# STEP parts in the UI tests (`.stp` imports): the engine's native-only `step` feature, as the
+# desktop app has it, and the importer's sample STEP file.
+pathcraft-engine = { path = "../engine", features = ["step"] }
+pathcraft-import = { path = "../import", features = ["step"] }
 pathcraft-job = { path = "../job" }
 # The benchmark builds an IR program.
 pathcraft-ir = { path = "../ir" }

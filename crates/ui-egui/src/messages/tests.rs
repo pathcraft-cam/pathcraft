@@ -14,6 +14,7 @@ use crate::harness::Script;
 use crate::harness::TALL;
 use crate::harness::harness_sized;
 use crate::harness::shell_with;
+use pathcraft_engine::explain::explain;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
 const PART_PATH: &str = "/w/plate.dxf";
@@ -419,6 +420,40 @@ fn an_error_is_explained_counted_and_announced() {
     assert_eq!(s["messages"]["current"][0]["action"], x.action);
     assert_eq!(s["messages"]["current"][0]["locatable"], false);
     assert_eq!(s["messages"]["current"][0]["scope"], "job file");
+}
+
+/// A `parse` error at a command's params (here a `job.edit` patch whose part names the format
+/// `stp`, as the shell's import once did) is explained as a malformed request, a PathCraft bug
+/// from the app, not as a file to correct at a line and column.
+#[test]
+fn a_parse_error_in_params_is_explained_as_a_request() {
+    let mut h = ui();
+    click(&mut h, "Start a new job");
+    let part = json!({
+        "id": "p",
+        "source": { "path": "/w/p.stp", "sha256": "0".repeat(64), "format": "stp" },
+    });
+    let shell = h.state_mut();
+    shell.begin(Scope::Import);
+    let r = shell.edit(
+        "job.edit",
+        json!({ "patch": [{ "op": "add", "path": "/parts/-", "value": part }] }),
+    );
+    assert!(r.is_none());
+    h.run();
+    click(&mut h, "Show messages");
+    let m = current(&h, "parse");
+    assert!(m.text.contains("unknown variant `stp`"), "{}", m.text);
+    let x = m.explanation().unwrap();
+    assert_eq!(x, &pathcraft_engine::explain::PARSE_IN_PARAMS);
+    assert_ne!(Some(x), explain("parse"));
+    h.get_by_label("Request not readable");
+    h.get_by_label(&format!("{} What to do: {}", x.meaning, x.action));
+    assert!(
+        h.query_by_label_contains("at the line and column given")
+            .is_none(),
+        "the file explanation is shown"
+    );
 }
 
 /// A toast goes by itself after a few seconds of the UI's clock.

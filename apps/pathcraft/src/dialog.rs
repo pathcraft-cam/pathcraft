@@ -94,7 +94,7 @@ impl FileDialog for NativeDialog {
 fn dialog(r: &DialogRequest) -> rfd::FileDialog {
     let mut d = rfd::FileDialog::new().set_title(r.title);
     for f in r.filters {
-        d = d.add_filter(f.name, f.extensions);
+        d = d.add_filter(f.name, &filter_extensions(f.extensions));
     }
     if let Some(dir) = &r.directory {
         d = d.set_directory(dir);
@@ -103,6 +103,28 @@ fn dialog(r: &DialogRequest) -> rfd::FileDialog {
         d = d.set_file_name(name);
     }
     d
+}
+
+/// The extensions a filter passes to rfd. On Linux rfd hands the XDG portal (and zenity) the
+/// glob `*.<ext>`, which GTK matches with case, so a CAD export named `PART.STP` would be hidden
+/// by the STEP filter: there each extension goes in lower and in upper case. A mixed-case name
+/// (`Part.Stp`) still needs the typed path or a drop, which take any case like `part.import`.
+/// Windows and macOS match extensions without case, so there the list stays as it is.
+fn filter_extensions(extensions: &[&str]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for e in extensions {
+        let variants = if cfg!(any(target_os = "windows", target_os = "macos")) {
+            vec![(*e).to_owned()]
+        } else {
+            vec![e.to_ascii_lowercase(), e.to_ascii_uppercase()]
+        };
+        for v in variants {
+            if !out.contains(&v) {
+                out.push(v);
+            }
+        }
+    }
+    out
 }
 
 fn run(request: &DialogRequest, save: bool) -> Picked {
@@ -217,6 +239,29 @@ mod tests {
         assert!(
             matches!(classify(Some(p), &[]), Picked::Failed(e) if e.contains("not valid text"))
         );
+    }
+
+    /// The STEP filter shows `PART.STP` on Linux, where the portal's globs keep case.
+    #[test]
+    fn filters_list_upper_case_extensions_where_globs_keep_case() {
+        let step = pathcraft_ui_egui::files::PART_FILTERS
+            .iter()
+            .find(|f| f.name.starts_with("STEP"))
+            .unwrap();
+        let got = filter_extensions(step.extensions);
+        if cfg!(any(target_os = "windows", target_os = "macos")) {
+            assert_eq!(got, ["step", "stp"]);
+        } else {
+            assert_eq!(got, ["step", "STEP", "stp", "STP"]);
+        }
+        let all = pathcraft_ui_egui::files::PART_FILTERS[0].extensions;
+        let got = filter_extensions(all);
+        for e in all {
+            assert!(got.iter().any(|g| g == e), "{e}");
+        }
+        if !cfg!(any(target_os = "windows", target_os = "macos")) {
+            assert!(got.iter().any(|g| g == "3MF"), "{got:?}");
+        }
     }
 
     #[test]

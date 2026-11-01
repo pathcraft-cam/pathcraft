@@ -7623,6 +7623,10 @@
                 "null"
               ]
             },
+            "format": {
+              "$ref": "#/$defs/PartFormat",
+              "description": "The part's format, as a job's part `source.format` names it: `step` for a `.step` and\na `.stp` file alike. Copy it into the part rather than the file's extension."
+            },
             "path": {
               "type": "string"
             },
@@ -7651,7 +7655,8 @@
           "required": [
             "path",
             "bbox",
-            "sha256"
+            "sha256",
+            "format"
           ],
           "type": "object"
         },
@@ -7791,6 +7796,16 @@
               "type": "object"
             }
           ]
+        },
+        "PartFormat": {
+          "enum": [
+            "stl",
+            "step",
+            "3mf",
+            "dxf",
+            "svg"
+          ],
+          "type": "string"
         },
         "Severity": {
           "enum": [

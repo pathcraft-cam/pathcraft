@@ -658,8 +658,9 @@ Rules:
   of `ricosjp/truck`; the `step` feature of `pathcraft-import` and `pathcraft-engine` is off by
   default, the desktop app and the CLI turn it on, and `cargo xtask layers` keeps it out of the
   wasm build (a crate's `native_features`). A build without it answers a STEP part with
-  `unsupported` and the advice to export STL or 3MF. `part.import` reads `.step` and `.stp`;
-  `job.run` reads `"format": "step"` parts like STL ones (also as `verify_part`), and the oracle's
+  `unsupported` and the advice to export STL or 3MF. `part.import` reads `.step` and `.stp`
+  (extensions in any case, `engine::commands::part::part_format`) and reports the format a part
+  entry names, `step` for both, which the desktop app copies into the job; `job.run` reads `"format": "step"` parts like STL ones (also as `verify_part`), and the oracle's
   report states the tessellation tolerance.
   * Before truck runs, a linear scan splits the file into statements outside strings and
     comments, caps its size (256 MiB), its statements (5 M) and the nesting of parentheses (32),
@@ -1442,13 +1443,15 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   guard (`internal_panic`, `session_reset`); 108 codes. It is in the engine, the lowest crate
   every front end uses, so the CLI and MCP can show the same text as the desktop UI's Messages
   tab. A code keeps one meaning wherever it is raised (`envelope` from the post or the oracle),
-  so one entry fits each. The test `every_code_has_an_explanation` reads the codes from their
+  so one entry fits each; the exception is `parse` at a command's params (an edit or an inline
+  job the job format cannot read), which `explain_at` explains as a malformed request, from the
+  desktop app a PathCraft bug. The test `every_code_has_an_explanation` reads the codes from their
   definitions in the source (every code-shaped `const … &str`, and the literal codes of
   `CommandError::new`, `Diagnostic::new` and the like, test code left out) and fails for a code
   without an entry and for an entry whose code is gone.
 * Part hashes use an in-crate SHA-256 (FIPS 180-4), so hashing adds no dependency.
 * **CLI** (`pathcraft-cli`): each subcommand is one registry id: `list`, `describe <id>`,
-  `validate <job>`, `import <part> [--inch]` (STL, 3MF, DXF or SVG), `generate <job> [--setup <id>]`, and
+  `validate <job>`, `import <part> [--inch]` (STL, STEP, 3MF, DXF or SVG), `generate <job> [--setup <id>]`, and
   `run <job> [--setup <id>] [-o <out.nc>]`, `verify <file.nc>... --job <job> [--setup <id>]
   [--tool <n>]...`, `render <job> -o <out.png> [--setup <id>] [--gcode <file.nc>]...
   [--tool <n>]... [--size <px>]`, `call <id> [<json> | @<file>]` for any id, and
@@ -2045,9 +2048,11 @@ files (`no_file_dialog`, `file_dialog_failed`, `unknown_file_type`, `wrong_file_
 * *Dialogs*: **Open…** (job files, `.json`; `job.open`), **Save as…** (`job.save`; a name
   without an extension gets `.pcjob.json`, another extension than `.json` is refused),
   **Import part…** (STL, 3MF, STEP `.step`/`.stp`, DXF and SVG, all together and one filter per
-  format; `part.import`, `job.edit`), **Export G-code…** (`.nc`, `.gcode`, `.ngc`, `.tap`; a
-  bare name gets `.nc`; then *Export G-code*'s `job.run`). A dialog starts in the open job's
-  directory or that of the newest recent file of its kind, and a save dialog suggests the job's
+  format; `part.import`, then `job.edit` with the format `part.import` reports), **Export
+  G-code…** (`.nc`, `.gcode`, `.ngc`, `.tap`; a bare name gets `.nc`; then *Export G-code*'s
+  `job.run`). Extensions count in any case; on Linux, whose portal matches the filters' globs
+  with case, the app's filters list each extension in lower and upper case. A dialog starts in
+  the open job's directory or that of the newest recent file of its kind, and a save dialog suggests the job's
   name. A file of the wrong kind (a part picked to open, a job picked to import, any other
   extension) is an error that says what to do, and runs nothing; so is a relative path.
 * *Drag-and-drop*: files dropped onto the window are sorted by extension. A job file opens
