@@ -57,7 +57,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | Layer | Crate | Contents | May depend on |
 |---|---|---|---|
 | L0 | `pathcraft-geom` | `Vec2/Vec3` (f64, mm), `UnitVec3`, `Pose` (point + tool-axis vector), `Iso3` rigid transforms and rotations, polylines with arcs (bulge), polygons with holes, offsetting and regions from loops (PathCraft's own, see below), the planar arrangement of polygons (faces with holes) and ear-clipping triangulation, robust predicates, `libm` wrapper for deterministic trig | external only |
-| L0 | `pathcraft-mesh` | Indexed triangle mesh, STL read/write (binary and ASCII, from bytes); the BVH over its triangles and the drop-cutter for flat, ball and bull-nose cutters (M3.6, §3), and the cutter fed along a segment (M3.8); Z-slicing and the upper-envelope height field come with the 3D strategies (M3; the oracle has its own BVH) | geom, tool (the cutter profile) |
+| L0 | `pathcraft-mesh` | Indexed triangle mesh, STL read/write (binary and ASCII, from bytes); the BVH over its triangles and the drop-cutter for flat, ball and bull-nose cutters (M3.6, §3), and the cutter fed along a segment (M3.8); the Z-level strategy slices the part itself (`strategy::zlevel`, M3.9; the oracle has its own BVH) | geom, tool (the cutter profile) |
 | L0 | `pathcraft-tool` | Cutter shapes (flat, ball, bull, V-bit, drill, chamfer, engraver), holder stack, tool data types; *data plus profile function* | geom |
 | L0 | `pathcraft-kin` | Kinematic chains: linear and rotary joints, axis directions, pivots, limits. Forward and inverse kinematics, rotary unwrapping (§5.1) | geom |
 | L1 | `pathcraft-job` | Pure serde job model: parts, stock, setups, WCS, machine definition, tool library, operations (§3, §5) | L0 |
@@ -72,7 +72,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L5 | `pathcraft-engine` | Command registry, session and undo, pipeline (strategy, linking, post, oracle), diagnostics | everything below |
 | L6 | `pathcraft-ui-egui` (`crates/ui-egui`), `pathcraft-mcp` (`crates/mcp`) | Front-end libraries: the egui shell and the MCP server. No CAM logic; they parse input and call commands. The UI crate is swappable | engine; geom for display (UI); the job model for loading machine files (MCP, and the UI crate's test harness) |
 | L7 | `pathcraft` (`apps/pathcraft`), `pathcraft-cli` (`apps/pathcraft-cli`) | Binaries: the desktop app, and the CLI (subcommands for the common commands such as `run`, `verify` and `render`, `call` for any registry id, and `mcp` for the stdio MCP server). They provide the `Host` (§9) and the last-resort panic guard (§13) | L6, engine, job (the machine library), eframe and winit (the desktop app) |
-| — | `xtask` | `ci` (runs every gate below), `layers`, `wasm-check`, `golden`, `verify-corpus`, `floors`, `assets` | anything (dev only) |
+| — | `xtask` | `ci` (runs every gate below), `layers`, `wasm-check`, `golden`, `verify-corpus`, `floors`, `assets`, `docs` | anything (dev only) |
 
 Notes on how this refines the proposed layers:
 
@@ -1316,8 +1316,8 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   **`job.run`** (generate + post + verify), **`gcode.verify`**, **`sim.render_png`**, **`part.import`**,
   **`toolpath.generate`**, `job.new`, `job.open`, `job.save`, `op.add`, `op.update`, `op.remove`,
   `post.export`, `machine.list`, `post.list`. Built so far:
-  `command.list`, `command.describe`, `job.validate`, `part.import` (STL, 3MF, DXF, SVG; the
-  format from the extension), `toolpath.generate` (parts
+  `command.list`, `command.describe`, `job.validate`, `part.import` (STL, 3MF, STEP on native
+  builds, DXF, SVG; the format from the extension), `toolpath.generate` (parts
   imported with their sha256 checked, strategy, linking, `ir::validate`), `job.run`,
   `gcode.verify`, `sim.render_png`, `machine.list` (the machine library the front end loaded:
   id, name, dialect and axes of each machine, for the UI's machine choice), `view.scene` and
