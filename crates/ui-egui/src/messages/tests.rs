@@ -267,7 +267,7 @@ fn forms_find_the_field_of_a_pointer() {
             "Entry",
             "/linking/entry",
             Kind::Variant {
-                optional: false,
+                absent: crate::form::Absent::First,
                 variants: vec![
                     crate::form::Variant::unit("plunge"),
                     crate::form::Variant::with(

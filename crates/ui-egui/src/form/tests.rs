@@ -92,6 +92,139 @@ fn an_error_in_a_collapsed_section_opens_it() {
     h.get_by_label("⚠ not a finite number: inf");
 }
 
+/// The item fields of a one-field list form.
+fn item_fields(f: &[Field]) -> Vec<Field> {
+    match f.first().map(|x| &x.kind) {
+        Some(Kind::List { fields, .. }) => fields.clone(),
+        _ => Vec::new(),
+    }
+}
+
+/// A list's items are added and removed in the form; each keeps what the form does not show of
+/// it, also when an item before it is removed; no items leave the value out.
+#[test]
+fn lists_add_and_remove_items() {
+    let f = vec![Field::new(
+        "Presets",
+        "/presets",
+        Kind::List {
+            item: "preset".into(),
+            fields: vec![Field::req("Rpm (rpm)", "/rpm")],
+        },
+    )];
+    let v = json!({ "presets": [
+        { "rpm": 1.0, "keep": "a" }, { "rpm": 2.0, "keep": "b" }, { "rpm": 3.0, "keep": "c" }
+    ] });
+    let mut form = Form::load(&f, &v);
+    assert_eq!(form.build(&f), Some(v.clone()));
+    form.remove_item("/presets", 1);
+    form.add_item("/presets", &item_fields(&f));
+    form.values.insert("/presets/2/rpm".into(), "4".into());
+    assert_eq!(
+        form.build(&f),
+        Some(json!({ "presets": [
+            { "rpm": 1.0, "keep": "a" }, { "rpm": 3.0, "keep": "c" }, { "rpm": 4.0 }
+        ] }))
+    );
+    // A new item's empty required field is an error at its own key.
+    form.values.insert("/presets/2/rpm".into(), String::new());
+    assert_eq!(form.build(&f), None);
+    assert_eq!(form.errors["/presets/2/rpm"], "required");
+    assert_eq!(
+        form.field_key("/presets/2/rpm").as_deref(),
+        Some("/presets/2/rpm")
+    );
+    for i in (0..3).rev() {
+        form.remove_item("/presets", i);
+    }
+    assert_eq!(form.build(&f), Some(json!({})));
+}
+
+/// Two fields edit different columns of one matrix; left at the identity where the value had
+/// none, it stays absent.
+#[test]
+fn matrix_fields_edit_their_own_columns() {
+    let m = |label: &str, cols: std::ops::Range<usize>| {
+        Field::new(
+            label,
+            "/t",
+            Kind::Matrix {
+                rows: 3,
+                width: 4,
+                cols,
+            },
+        )
+    };
+    let f = vec![m("Move (mm)", 3..4), m("Turn", 0..3)];
+    let mut form = Form::load(&f, &json!({}));
+    assert_eq!(form.values["/t/0/0"], "1");
+    assert_eq!(form.values["/t/2/3"], "0");
+    assert_eq!(form.build(&f), Some(json!({})));
+    form.values.insert("/t/0/3".into(), "10".into());
+    form.values.insert("/t/1/1".into(), "-1".into());
+    assert_eq!(
+        form.build(&f),
+        Some(json!({ "t": [[1.0, 0.0, 0.0, 10.0], [0.0, -1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]] }))
+    );
+    // An error in one column belongs to its field only.
+    form.values.insert("/t/2/0".into(), "x".into());
+    assert_eq!(form.build(&f), None);
+    assert!(!form.has_error(&f[0], ""));
+    assert!(form.has_error(&f[1], ""));
+}
+
+/// A problem the validator reports is marked at the field that shows its pointer: the field
+/// itself, the choice of a variant, the first part of a point, or the closest field above.
+#[test]
+fn validator_problems_are_marked_at_their_fields() {
+    let f = vec![
+        Field::section(
+            "S",
+            vec![
+                Field::req("Cut feed (mm/min)", "/feeds/cut"),
+                Field::new(
+                    "Corner (mm)",
+                    "/corner",
+                    Kind::Nums {
+                        n: 3,
+                        required: true,
+                    },
+                ),
+            ],
+        ),
+        Field::advanced(vec![Field::new(
+            "Hold",
+            "/hold",
+            Kind::Variant {
+                absent: Absent::First,
+                variants: vec![Variant::unit("table"), Variant::unit("rotary")],
+            },
+        )]),
+    ];
+    let v = json!({ "feeds": { "cut": 1 }, "corner": [0, 0, 0] });
+    let mut form = Form::load(&f, &v);
+    assert!(form.mark(&f, "/feeds/cut", "too fast"));
+    assert!(form.mark(&f, "/feeds/cut", "above max_cut"));
+    assert!(form.mark(&f, "/corner", "not above min"));
+    assert!(form.mark(&f, "/hold/rotary", "unsupported_axis_mode: rotary"));
+    assert!(!form.mark(&f, "/elsewhere", "x"));
+    assert_eq!(form.errors["/feeds/cut"], "too fast; above max_cut");
+    assert_eq!(form.errors["/corner/0"], "not above min");
+    assert_eq!(form.errors["/hold#"], "unsupported_axis_mode: rotary");
+    assert_eq!(
+        form.problems,
+        [
+            ("/feeds/cut", "Cut feed (mm/min): too fast"),
+            ("/feeds/cut", "Cut feed (mm/min): above max_cut"),
+            ("/corner/0", "Corner (mm): not above min"),
+            ("/hold#", "Hold: unsupported_axis_mode: rotary")
+        ]
+        .map(|(k, p)| (k.to_owned(), p.to_owned()))
+    );
+    // The Advanced section holding the marked choice opens.
+    assert!(form.has_error(&f[1], ""));
+}
+
 /// Click-to-locate (M2b.3) with sections: a section adds no pointer level, so the engine's
 /// pointer finds a field in one; a field in a collapsed "Advanced" section opens it, and is
 /// focused and marked with the message.

@@ -11,6 +11,7 @@ use crate::actions::ACTIONS;
 use crate::actions::DROPS;
 use crate::actions::FOLLOW;
 use crate::actions::LOCAL;
+use crate::actions::LOCAL_PREFIXES;
 use crate::actions::OPENERS;
 use crate::actions::PLAYBACK;
 use crate::actions::READS;
@@ -114,15 +115,12 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Undo");
 
     // The setup's clearance, changed and undone; a second setup, added and removed.
+    s.click("Advanced setup fields");
     s.type_into("Safe Z (mm)", "30");
     s.click("Apply setup");
     s.click("Undo");
     s.click("Add setup");
-    s.type_into("Setup id", "extra");
-    for axis in ["x", "y", "z"] {
-        s.type_into(&format!("Stock min (mm) {axis}"), "0");
-        s.type_into(&format!("Stock max (mm) {axis}"), "10");
-    }
+    crate::harness::fill_new_setup(s, "extra", [10, 10, 10]);
     s.click("Add the setup");
     s.click("Remove setup");
 
@@ -369,6 +367,7 @@ fn every_ui_action_maps_to_a_registry_id() {
         let known = crate::actions::action(b).is_some()
             || OPENERS.iter().any(|(o, _)| o == b)
             || LOCAL.contains(&b.as_str())
+            || LOCAL_PREFIXES.iter().any(|p| b.starts_with(p))
             || PLAYBACK.contains(&b.as_str())
             || tabs.contains(&b.as_str())
             || is_row(b);

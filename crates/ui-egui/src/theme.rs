@@ -387,6 +387,18 @@ pub fn advanced<R>(
     open: bool,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> Option<R> {
+    advanced_labelled(ui, "Advanced", id_salt, open, add)
+}
+
+/// [`advanced`] whose header has `label` as its accessibility label ("Advanced operation
+/// fields"); it still reads "Advanced".
+pub fn advanced_labelled<R>(
+    ui: &mut Ui,
+    label: &str,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    open: bool,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> Option<R> {
     let header = egui::CollapsingHeader::new(RichText::new("Advanced").color(color::LABEL))
         .id_salt(("advanced", id_salt))
         .default_open(false);
@@ -395,7 +407,12 @@ pub fn advanced<R>(
     } else {
         header
     };
-    header.show(ui, add).body_returned
+    let r = header.show(ui, add);
+    let label = label.to_owned();
+    r.header_response.widget_info(move || {
+        WidgetInfo::labeled(WidgetType::CollapsingHeader, true, label.clone())
+    });
+    r.body_returned
 }
 
 /// A group of the ribbon: its content in a row [`size::RIBBON`] high (large buttons, stacks of
@@ -851,7 +868,7 @@ pub fn icon_button(ui: &mut Ui, icon_: Icon, text: &str) -> Response {
 // Fields.
 
 /// The units a label may end in, in parentheses: `"Cut feed (mm/min)"`.
-pub const UNITS: [&str; 6] = ["mm", "mm/min", "rpm", "deg", "s", "%"];
+pub const UNITS: [&str; 7] = ["mm", "mm/min", "rpm", "deg", "s", "%", "× Ø"];
 
 /// Splits a trailing unit off a label: `"Cut feed (mm/min)"` gives `("Cut feed",
 /// Some("mm/min"))`; a label without one of [`UNITS`] is returned whole.
@@ -1004,8 +1021,15 @@ pub fn field_row<R>(ui: &mut Ui, row: FieldRow<'_>, add: impl FnOnce(&mut Ui, f3
         (None, None) => None,
     };
     if let Some((text, c)) = under {
+        // Under the field where its column leaves room for a line of hint; in a narrow panel
+        // from the label column, so that a one-line hint stays one line (M2b.4).
+        let indent = if ui.available_width() - lw >= 240.0 {
+            lw + ui.spacing().item_spacing.x
+        } else {
+            space::M
+        };
         ui.horizontal(|ui| {
-            ui.add_space(lw + ui.spacing().item_spacing.x);
+            ui.add_space(indent);
             ui.add(egui::Label::new(RichText::new(text).size(size::SMALL).color(c)).wrap());
         });
     }
