@@ -86,6 +86,8 @@ impl Command for Generate {
             operations: g.summaries,
         };
         ctx.session.programs.insert(loaded.label(), g.program);
+        // This program is not posted: no G-code lines belong to it.
+        ctx.session.program_lines.remove(&loaded.label());
         Ok(Output {
             value,
             diagnostics: g.diagnostics,

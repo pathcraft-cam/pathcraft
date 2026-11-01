@@ -1336,3 +1336,91 @@ fn view_scene_without_operations_uses_the_job_frame() {
         );
     }
 }
+
+fn u32s(b64: &Value) -> Vec<u32> {
+    base64::decode(b64.as_str().unwrap())
+        .unwrap()
+        .chunks(4)
+        .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+        .collect()
+}
+
+/// M2b.6: after `job.run`, every toolpath segment of `view.scene` names the G-code line that
+/// wrote it (the 3D view's picked segment shows that line), and a drawing says which chords
+/// belong to which curve (a picked contour is a `geometry.select` curve index).
+#[test]
+fn view_scene_names_each_segments_gcode_line_and_each_curves_chords() {
+    let files = [
+        (
+            "c/job.json",
+            include_bytes!("../../../corpus/07-pocket-rect/job.json").to_vec(),
+        ),
+        (
+            "c/part.dxf",
+            include_bytes!("../../../corpus/07-pocket-rect/part.dxf").to_vec(),
+        ),
+    ];
+    let r = Registry::new();
+    let mut ctx = ctx_with(&files);
+    let params = json!({ "path": "c/job.json" });
+    let run = r.invoke(&mut ctx, "job.run", params.clone()).unwrap();
+    let text = run["value"]["files"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let program: Vec<&str> = text.lines().collect();
+    let v = r.invoke(&mut ctx, "view.scene", params.clone()).unwrap();
+    let s = &v["value"];
+
+    let part = &s["parts"][0];
+    assert_eq!(part["kind"], json!("drawing"));
+    let per_curve: Vec<u64> = part["curve_lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n.as_u64().unwrap())
+        .collect();
+    assert!(!per_curve.is_empty() && per_curve.iter().all(|&n| n > 0));
+    assert_eq!(
+        per_curve.iter().sum::<u64>(),
+        part["lines"].as_u64().unwrap()
+    );
+
+    let t = &s["toolpath"];
+    let n = t["segments"].as_u64().unwrap() as usize;
+    let g = &t["gcode"];
+    assert_eq!(g["files"], json!([{ "first": 0, "file": 0 }]));
+    let lines = u32s(&g["lines_u32"]);
+    assert_eq!(lines.len(), n);
+    // Every segment's line is a motion line of the posted file, in program order.
+    let mut last = 0;
+    for (i, &l) in lines.iter().enumerate() {
+        assert!(l > 0, "segment {i} has no line");
+        let word = program[l as usize - 1].split(' ').next().unwrap();
+        assert!(
+            ["G0", "G1", "G2", "G3"].contains(&word),
+            "{i}: {}",
+            program[l as usize - 1]
+        );
+        assert!(l >= last, "segment {i}: line {l} after {last}");
+        last = l;
+    }
+    // Every feed line of the program is some segment's line; an arc the post wrote as several
+    // G2/G3 lines (the helical entry) is named by its first.
+    let named: std::collections::BTreeSet<u32> = lines.iter().copied().collect();
+    let arc = |l: &str| l.starts_with("G2 ") || l.starts_with("G3 ");
+    for (k, line) in program.iter().enumerate() {
+        let continues_arc = arc(line) && k > 0 && arc(program[k - 1]);
+        if (line.starts_with("G1 ") || arc(line)) && !continues_arc {
+            assert!(named.contains(&(k as u32 + 1)), "line {} {line}", k + 1);
+        }
+    }
+    assert!(program.iter().any(|l| arc(l)), "the pocket has arcs");
+
+    // `toolpath.generate` posts nothing: its program has no lines.
+    r.invoke(&mut ctx, "toolpath.generate", params.clone())
+        .unwrap();
+    let v = r.invoke(&mut ctx, "view.scene", params).unwrap();
+    assert!(v["value"]["toolpath"]["segments"].as_u64().is_some());
+    assert!(v["value"]["toolpath"].get("gcode").is_none());
+}

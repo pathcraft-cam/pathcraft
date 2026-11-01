@@ -135,6 +135,17 @@ pub struct Segments {
     /// One class byte per segment: [`MoveClass::id`], plus [`ARC_FLAG`] for arc chords.
     pub classes: Vec<u8>,
     pub blocks: Vec<Span>,
+    /// The segments of each IR item that has any, in program order.
+    pub items: Vec<ItemSpan>,
+}
+
+/// The segments `first..first + count` came from item `item` of block `block`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ItemSpan {
+    pub block: usize,
+    pub item: usize,
+    pub first: usize,
+    pub count: usize,
 }
 
 impl Segments {
@@ -310,9 +321,11 @@ pub fn segments(
         limit,
     };
     let mut blocks = Vec::with_capacity(program.blocks.len());
+    let mut items = Vec::new();
     for (bi, block) in program.blocks.iter().enumerate() {
         let first = b.classes.len();
         for (ii, item) in block.items.iter().enumerate() {
+            let at = b.classes.len();
             let fail = |message: String| PreviewError {
                 op_id: block.source.op_id.clone(),
                 block: bi,
@@ -349,6 +362,15 @@ pub fn segments(
                 | Item::Comment(_) => Ok(()),
             };
             r.map_err(fail)?;
+            let count = b.classes.len() - at;
+            if count > 0 {
+                items.push(ItemSpan {
+                    block: bi,
+                    item: ii,
+                    first: at,
+                    count,
+                });
+            }
         }
         blocks.push(Span {
             op: block.source.op_id.clone(),
@@ -361,6 +383,7 @@ pub fn segments(
         points: b.points,
         classes: b.classes,
         blocks,
+        items,
     })
 }
 
@@ -429,6 +452,14 @@ mod tests {
                 count: 4
             }]
         );
+        // Each move's segment knows its item; the tool change has none.
+        let span = |item, first| ItemSpan {
+            block: 0,
+            item,
+            first,
+            count: 1,
+        };
+        assert_eq!(s.items, [span(1, 0), span(2, 1), span(3, 2), span(4, 3)]);
         let t = s.totals();
         assert_eq!(t[0], (MoveClass::Rapid, 1, 10.0));
         assert_eq!(t[1], (MoveClass::Cut, 1, 10.0));
@@ -475,6 +506,10 @@ mod tests {
         // Counter-clockwise about +Z from (0, 0) the half circle runs through y < 0; the
         // clockwise full turn from (20, 0) starts towards y < 0 as well.
         let half = s.classes.iter().filter(|&&c| c == 1 | ARC_FLAG).count();
+        // Every chord of an arc belongs to its item.
+        assert_eq!(s.items.len(), 2);
+        assert_eq!((s.items[0].first, s.items[0].count), (0, half));
+        assert_eq!((s.items[1].first, s.items[1].count), (half, s.len() - half));
         assert!(s.points[half / 2].p.y < -9.0);
         assert!(s.points[half + 1].p.y < 0.0);
         assert_eq!(s.points.last().unwrap().p, Vec3::new(20.0, 0.0, -2.0));

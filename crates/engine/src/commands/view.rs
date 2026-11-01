@@ -114,6 +114,11 @@ pub struct PartView {
     pub lines_f32: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lines: Option<usize>,
+    /// The chords of each curve of a drawing, in curve order (the indices of
+    /// `geometry.select.curves`): curve 0 is the first `curve_lines[0]` chords of `lines_f32`,
+    /// and so on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub curve_lines: Option<Vec<usize>>,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -143,6 +148,59 @@ pub struct ToolpathView {
     pub bbox: Box3,
     /// The chord tolerance used, mm.
     pub tolerance: f64,
+    /// The G-code line of each segment, when `job.run` posted this program (absent after
+    /// `toolpath.generate`, which posts nothing).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gcode: Option<GcodeLines>,
+}
+
+/// Where each toolpath segment is in the posted program: the files of `job.run`'s result.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct GcodeLines {
+    /// Base64 of little-endian `u32`, one per segment: the 1-based line that wrote it (an arc
+    /// split into several G2/G3 lines: the first), 0 for none.
+    pub lines_u32: String,
+    /// The file of the segments from `first` on, until the next entry; in segment order.
+    pub files: Vec<FileRun>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct FileRun {
+    pub first: usize,
+    /// An index into the files of `job.run`'s result.
+    pub file: usize,
+}
+
+/// The G-code line of every segment from the post's line map (`lines`, in program order).
+fn gcode_lines(s: &preview::Segments, lines: &[pathcraft_post::ItemLines]) -> GcodeLines {
+    let mut per_segment = vec![0u32; s.len()];
+    let mut files: Vec<FileRun> = Vec::new();
+    for span in &s.items {
+        let Ok(k) = lines.binary_search_by(|l| (l.block, l.item).cmp(&(span.block, span.item)))
+        else {
+            continue;
+        };
+        let Some(l) = lines.get(k) else { continue };
+        let line = u32::try_from(l.first).unwrap_or(0);
+        let end = span.first.saturating_add(span.count).min(per_segment.len());
+        if let Some(slots) = per_segment.get_mut(span.first..end) {
+            slots.fill(line);
+        }
+        if files.last().is_none_or(|r| r.file != l.file) {
+            files.push(FileRun {
+                first: span.first,
+                file: l.file,
+            });
+        }
+    }
+    let mut bytes = Vec::with_capacity(per_segment.len().saturating_mul(4));
+    for l in per_segment {
+        bytes.extend_from_slice(&l.to_le_bytes());
+    }
+    GcodeLines {
+        lines_u32: base64::encode(&bytes),
+        files,
+    }
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -195,23 +253,27 @@ fn part_view(id: &str, part: &PartGeom, origin: Vec3, tol: f64) -> Result<PartVi
                 triangles: Some(mesh.triangle_count()),
                 lines_f32: None,
                 lines: None,
+                curve_lines: None,
             })
         }
         PartGeom::Drawing { curves, z } => {
             let mut values = Vec::new();
             let mut lines = 0usize;
+            let mut curve_lines = Vec::with_capacity(curves.len());
             let mut budget = MAX_DRAWING_POINTS;
             for c in curves {
                 let pts = c.linearize(tol, budget).map_err(|e| e.to_string())?;
                 budget = budget.saturating_sub(pts.len());
                 let closing = if c.is_closed() { pts.first() } else { None };
                 let next = pts.iter().skip(1).chain(closing);
+                let before = lines;
                 for (a, b) in pts.iter().zip(next) {
                     for p in [a, b] {
                         values.extend([p.x - origin.x, p.y - origin.y, z - origin.z]);
                     }
                     lines += 1;
                 }
+                curve_lines.push(lines - before);
             }
             Ok(PartView {
                 id: id.to_owned(),
@@ -222,6 +284,7 @@ fn part_view(id: &str, part: &PartGeom, origin: Vec3, tol: f64) -> Result<PartVi
                 triangles: None,
                 lines_f32: Some(base64::encode(&f32_le(values.into_iter()))),
                 lines: Some(lines),
+                curve_lines: Some(curve_lines),
             })
         }
     }
@@ -365,7 +428,13 @@ impl Command for Scene {
                         min: start.p,
                         max: start.p,
                     });
+                let gcode = ctx
+                    .session
+                    .program_lines
+                    .get(&label)
+                    .map(|lines| gcode_lines(&s, lines));
                 Some(ToolpathView {
+                    gcode,
                     setup: program.setup.clone(),
                     segments: s.len(),
                     points_f32: base64::encode(&s.points_f32_le()),

@@ -111,6 +111,25 @@ pub struct PostedFile {
     pub text: String,
 }
 
+/// The lines one IR item wrote: in file `file` (an index into the posted files), `count` lines
+/// from the 1-based line `first`. Items that write nothing (a move that rounds to no change, a
+/// tool change to the loaded tool) have no entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ItemLines {
+    pub block: usize,
+    pub item: usize,
+    pub file: usize,
+    pub first: usize,
+    pub count: usize,
+}
+
+/// The posted files and, in program order, the lines each IR item wrote ([`post_mapped`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Posted {
+    pub files: Vec<PostedFile>,
+    pub lines: Vec<ItemLines>,
+}
+
 struct Writer<'a> {
     d: &'a Dialect,
     lines: Vec<String>,
@@ -224,6 +243,12 @@ impl Writer<'_> {
 
 /// Posts `input.program`. Returns one file per tool for split-file tool changes.
 pub fn post(input: &PostInput<'_>) -> Result<Vec<PostedFile>, PostError> {
+    post_mapped(input).map(|p| p.files)
+}
+
+/// [`post`], with the lines each IR item wrote (for the 3D view: a picked toolpath segment shows
+/// its G-code line). The files are the bytes `post` returns.
+pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
     let d = input.dialect;
     let m = input.machine;
     pathcraft_ir::validate(input.program, input.start).map_err(|errs| {
@@ -300,6 +325,7 @@ pub fn post(input: &PostInput<'_>) -> Result<Vec<PostedFile>, PostError> {
     };
 
     let mut files = Vec::new();
+    let mut map = Vec::new();
     let mut w: Option<(u32, Writer)> = None;
     let finish =
         |(tool, mut w): (u32, Writer), files: &mut Vec<PostedFile>| -> Result<(), PostError> {
@@ -322,6 +348,9 @@ pub fn post(input: &PostInput<'_>) -> Result<Vec<PostedFile>, PostError> {
                 item: Some(i),
                 ..e
             };
+            // Where this item's lines start: the open file and its length so far. A new file
+            // (a tool change) starts at its first line.
+            let before = w.as_ref().map(|(_, out)| (files.len(), out.lines.len()));
             let result: Result<(), PostError> = (|| {
                 if let Item::ToolChange { tool, number } = item {
                     if w.as_ref().is_some_and(|(t, _)| t == number) {
@@ -437,12 +466,28 @@ pub fn post(input: &PostInput<'_>) -> Result<Vec<PostedFile>, PostError> {
                 }
             })();
             result.map_err(at_item)?;
+            if let Some((_, out)) = w.as_ref() {
+                let start = match before {
+                    Some((file, n)) if file == files.len() => n,
+                    _ => 0,
+                };
+                let count = out.lines.len().saturating_sub(start);
+                if count > 0 {
+                    map.push(ItemLines {
+                        block: b,
+                        item: i,
+                        file: files.len(),
+                        first: start + 1,
+                        count,
+                    });
+                }
+            }
         }
     }
     if let Some(last) = w.take() {
         finish(last, &mut files)?;
     }
-    Ok(files)
+    Ok(Posted { files, lines: map })
 }
 
 /// What writing a move needs besides the writer and the position.

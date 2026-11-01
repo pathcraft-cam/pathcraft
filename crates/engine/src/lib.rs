@@ -200,6 +200,10 @@ pub struct Session {
     pub parts: BTreeMap<String, PartGeom>,
     /// The last generated toolpath program, by job path or `<inline>`.
     pub programs: BTreeMap<String, pathcraft_ir::Program>,
+    /// The G-code lines each item of the program in `programs` wrote, by the same key, when
+    /// `job.run` posted it (`toolpath.generate` posts nothing and removes them): `view.scene`
+    /// hands every toolpath segment its line.
+    pub program_lines: BTreeMap<String, Vec<pathcraft_post::ItemLines>>,
     /// The programs the last `job.run` posted and the oracle judged, by job source (as
     /// `programs`) and setup id, for simulation playback (`sim.stock`).
     pub simulations: BTreeMap<(String, String), sim::Simulation>,
