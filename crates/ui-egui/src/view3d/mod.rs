@@ -369,7 +369,9 @@ impl View3d {
 
     /// A new scene: picked contours and parts stay while the scene still has them (an edit
     /// reloads the view); a picked toolpath segment does not (the program may have changed).
-    fn set_pick_scene(&mut self, p: PickScene) {
+    fn set_pick_scene(&mut self, mut p: PickScene) {
+        // A playback that goes on over the new scene (same setup) stays pickable.
+        p.set_playback(self.playback.as_deref().map(|pb| &pb.data));
         let s = &mut self.selection;
         if s.part.as_ref().is_some_and(|id| !p.has_part(id)) {
             s.part = None;

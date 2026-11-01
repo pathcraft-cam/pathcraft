@@ -308,6 +308,17 @@ fn during_playback_the_path_run_so_far_is_picked_with_its_step_and_line() {
     assert_eq!(at(&mut s, &front, [35.0, 0.0, 2.0], play(3)), None);
     // The preview is not picked while playback replaces it.
     assert_eq!(at(&mut s, &front, [25.0, 0.0, 5.0], play(3)), None);
+    // With the playback path indexed (culling boxes), the same answers.
+    s.set_playback(Some(&data));
+    let p = segment(at(&mut s, &front, [40.0, 0.0, 2.0], play(2)));
+    assert_eq!((p.index, p.step), (1, Some(2)));
+    assert_eq!(at(&mut s, &front, [40.0, 0.0, 2.0], play(1)), None);
+    assert_eq!(at(&mut s, &front, [35.0, 0.0, 2.0], play(3)), None);
+    s.set_playback(None);
+    assert_eq!(
+        segment(at(&mut s, &front, [35.0, 0.0, 5.0], play(3))).index,
+        0
+    );
 }
 
 /// Rule 3: empty scenes, hostile queries and broken parts never panic and pick nothing.

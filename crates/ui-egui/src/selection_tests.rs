@@ -142,30 +142,7 @@ fn a_picked_contour_with_no_operation_selected_selects_its_drawing() {
 
 /// The first cut segment that a click at its middle picks (not a drawing chord beside it).
 fn pickable_cut(h: &mut Harness<'_, Shell>) -> (usize, egui::Pos2) {
-    let t = h
-        .state()
-        .view()
-        .pick_scene()
-        .unwrap()
-        .toolpath
-        .clone()
-        .unwrap();
-    for (i, &c) in t.classes.iter().enumerate() {
-        if MoveClass::from_byte(c) != Some(MoveClass::Cut) {
-            continue;
-        }
-        let (a, b) = (t.points[i].tip, t.points[i + 1].tip);
-        let mid = [0, 1, 2].map(|k| (f64::from(a[k]) + f64::from(b[k])) / 2.0);
-        let Some(pos) = h.state().view().screen_pos(mid) else {
-            continue;
-        };
-        if let Some(Picked::Segment(s)) = h.state_mut().view_mut().pick_at(pos)
-            && s.index == i
-        {
-            return (i, pos);
-        }
-    }
-    panic!("no cut segment can be picked");
+    crate::harness::pickable_segment(h, MoveClass::Cut).expect("a cut segment to pick")
 }
 
 #[test]

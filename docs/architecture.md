@@ -115,8 +115,9 @@ Notes on how this refines the proposed layers:
   reads the cutter's shape through `tool::Cutter::profile`, so `mesh` allow-lists `tool` at L0.
   It is generator code in a crate the oracle uses for its mesh type and STL reader, so the
   same common-mode rule applies: the oracle keeps its own BVH and sweep and must not call the
-  drop-cutter or the index. Its deny-list does not name them yet (`drop_at`, `drop_many`,
-  `for_each_in_xy`, `triangles_in_xy`; roadmap, "Open", an oracle-path change).
+  drop-cutter or the index. Its deny-list names `drop_at`, `drop_many`, `for_each_in_xy` and
+  `triangles_in_xy`, not yet the index's ray query `ray_hit` (M2b.6, picking in the 3D view;
+  roadmap, "Open", an oracle-path change).
 
 ### `cargo xtask layers`
 
@@ -749,7 +750,12 @@ index, and each leaf (at most 4 triangles) lists its own in index order. The dep
 ⌈log₂(n / 4)⌉ + 1, and `MAX_DEPTH` (64) is checked anyway. Two caps are errors (`too_large`):
 `BvhLimits::max_triangles` (the STL import's 20 million by default) and coordinates beyond
 ±`MAX_COORD` (10⁹ mm, which keeps every square the drop-cutter forms finite).
-`for_each_in_xy` and `triangles_in_xy` answer XY-range queries in leaf order.
+`for_each_in_xy` and `triangles_in_xy` answer XY-range queries in leaf order. `ray_hit(origin,
+dir)` (M2b.6, the 3D view's picking) gives the first triangle a ray meets from either side, by
+the slab test on the boxes and Möller–Trumbore on the triangles, with branch and bound: the
+smallest `t`, ties to the lowest triangle index, so it equals a linear scan; zero-area triangles
+are never met, and a ray with a non-finite or zero direction, or beyond `MAX_COORD`, meets
+nothing.
 
 `DropCutter::new(&bvh, &cutter, axis)` checks the cutter (a finite diameter above 0, a
 bull-nose corner 0 < r < d/2) and the axis. The cutter drops along its axis; v1 implements
@@ -1313,7 +1319,14 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   about 33 MB of JSON rather than hundreds; more than `max_segments` (default 4 M, at most
   16 M) is an error, never a shortened preview. A setup without operations has no resolved
   workpiece frame, so its parts come in the job frame without stock (`frame: "job"`). The
-  preview is only for looking: the oracle judges the posted program, never this.
+  preview is only for looking: the oracle judges the posted program, never this. For picking
+  in the 3D view (M2b.6) a drawing lists the chords of each curve (`curve_lines`, in the order
+  of `geometry.select.curves`), and a program that `job.run` posted carries each segment's
+  G-code line (`toolpath.gcode`: `lines_u32`, the 1-based line per segment, 0 for none, and
+  `files`, the `job.run` file of each run of segments). The lines come from the post itself:
+  `post::post_mapped` returns, beside the files (the bytes `post` writes), the lines each IR
+  item wrote, which `job.run` keeps in the session with its program (`toolpath.generate` posts
+  nothing and drops them); an arc the post splits into several G2/G3 lines names its first.
 * `sim.stock` (M2.6) is simulation playback from the oracle's stock model, never from the
   preview (§9.1). `job.run` keeps in the session, for its job source and setup, the files the
   oracle judged with its inputs, its verdict and its final heightmap, whether it passed or not
@@ -1742,6 +1755,48 @@ records the commands each step ran; `harness::build_pocket_job` builds the M1 po
   files, so nothing the UI does is UI-only. The one command the shell runs without logging
   it is the control channel's `ui.state` reading the job (`job.get`, which changes nothing;
   control-protocol.md).
+
+**Built: selection in the 3D view (M2b.6).** Hovering over the view highlights what is under
+the pointer, a part, a contour of a drawing or a toolpath segment, with a label beside the
+pointer (*Contour 0 of plate*, *Segment 194 · Cut · pocket · G-code line 37*); a click selects
+it. Picking is geometry in the view and runs no command; the selection (`ViewSelection`) is
+view state, never sent anywhere:
+
+* *How it picks* (`view3d::pick`). The view is orthographic, so the ray through a pixel runs
+  along the view direction (`Camera::ray`, the inverse of `project`; nothing assumes −Z, rule
+  7). Parts: the nearest hit of that ray through each solid's BVH (`Bvh::ray_hit`, §3), the
+  BVH built from the scene's mesh on the first pick. Drawing chords and toolpath segments:
+  the distance from the pointer on the view plane, within 6 pixels. A line within the radius
+  beats a surface, a surface hides a line behind it, and lines within half a pixel of each
+  other are a tie that goes to the one nearer the eye (then drawings before the toolpath, then
+  the lower index), so the same pointer always picks the same thing. Only what is drawn is
+  picked: solids while *Part* is on, the toolpath classes the legend shows, during playback
+  the path run so far instead of the preview. The lines are kept in runs of 256 with their
+  bounding boxes, and a pick looks only at runs whose box comes near the pointer: with a
+  million segments a pick takes 0.6 ms in a debug build, so hovering recomputes it whenever
+  the pointer, the camera or what is drawn changes. A contour is a curve of the drawing as
+  `geometry.select.curves` counts them, from `view.scene`'s `curve_lines`; a segment knows its
+  operation (the preview's blocks) and, once `job.run` posted the program, its G-code line
+  (`toolpath.gcode`, §9).
+* *Clicks.* A plain click selects what it hit and nothing else; Ctrl- or Shift-click adds a
+  contour of the same drawing or removes it (another drawing starts a new set); a click on
+  empty space clears the selection. The shell shows a click (`crate::selection`): a part
+  selects it in the inspector; a contour selects its drawing, unless an operation is being
+  edited, which stays so the contour can be used for it; a segment selects its operation and
+  makes its line the G-code tab's current line, opening that tab. Each switches the left panel
+  to Geometry & operations, which marks the picked contours under their drawing and the
+  picked segment under its operation. During playback a picked segment moves the playback to
+  its step (paused), and the G-code tab follows it as it follows playback.
+* *Inspector.* Above the editor, *Picked in the 3D view* lists the selection. With contours
+  picked and an operation selected, **Use picked contours** sends one `op.update` with the
+  operation's `geometry.part` (the drawing) and `geometry.select: { "curves": [...] }` (a JSON
+  Merge Patch from `merge_diff`, so a `regions` selection is replaced, not merged; one undo
+  step); it is in the table of actions, and the M2.8 script picks a contour and uses it.
+  Without an operation selected it says to select one; when the operation already cuts those
+  curves nothing is sent. *Clear picks* empties the selection and runs nothing.
+* *Lifetime.* A reloaded scene (after an edit) keeps the picked part and contours while it
+  still has them; a picked segment goes, since the program may have changed, and a segment
+  picked on the playback path goes with the playback.
 
 Four rules make verification visible:
 

@@ -131,12 +131,62 @@ struct Solid {
 }
 
 /// What can be picked in a loaded scene: its solids (with their BVHs, built when first
-/// needed), drawings and toolpath, kept from the decoded scene.
+/// needed), drawings and toolpath, kept from the decoded scene, and the bounds of every
+/// [`CHUNK`] lines of each, so a pick looks only at the runs of lines near the pointer.
 #[derive(Debug, Clone)]
 pub struct PickScene {
     solids: Vec<Solid>,
     pub drawings: Vec<Drawing>,
     pub toolpath: Option<Toolpath>,
+    drawing_boxes: Vec<Vec<Bounds>>,
+    path_boxes: Vec<Bounds>,
+    /// The playback path's, for the path of this many segments ([`PickScene::set_playback`]).
+    playback_boxes: Option<(usize, Vec<Bounds>)>,
+}
+
+/// Lines per culling box.
+pub const CHUNK: usize = 256;
+
+/// The bounds of each run of [`CHUNK`] lines; `line(i)` gives line `i`'s ends.
+fn chunk_boxes(n: usize, line: impl Fn(usize) -> Option<(V3, V3)>) -> Vec<Bounds> {
+    (0..n.div_ceil(CHUNK))
+        .map(|k| {
+            let ends = (k * CHUNK..((k + 1) * CHUNK).min(n))
+                .filter_map(&line)
+                .flat_map(|(a, b)| [a, b]);
+            // A run without lines (cannot happen for k < n / CHUNK) is a point at the origin,
+            // which only costs a look.
+            Bounds::of(ends).unwrap_or(Bounds::point([0.0; 3]))
+        })
+        .collect()
+}
+
+/// The indices of the lines in the runs whose box comes within `tol` of `p` on the view plane:
+/// an orthographic projection of a box is a rectangle about its centre's, as wide as the
+/// box's half extents along the screen axes. Without boxes (or with too few), every line.
+fn near_lines<'a>(
+    boxes: &'a [Bounds],
+    plane: &'a Plane,
+    p: [f64; 2],
+    tol: f64,
+    n: usize,
+) -> Box<dyn Iterator<Item = usize> + 'a> {
+    if boxes.len() != n.div_ceil(CHUNK) {
+        return Box::new(0..n);
+    }
+    Box::new(
+        boxes
+            .iter()
+            .enumerate()
+            .filter(move |(_, b)| {
+                let c = plane.map(b.center());
+                let e = [0, 1, 2].map(|k| (b.max[k] - b.min[k]) / 2.0);
+                let reach = |v: V3| v[0].abs() * e[0] + v[1].abs() * e[1] + v[2].abs() * e[2];
+                (c[0] - p[0]).abs() <= reach(plane.r) + tol
+                    && (c[1] - p[1]).abs() <= reach(plane.u) + tol
+            })
+            .flat_map(move |(k, _)| k * CHUNK..((k + 1) * CHUNK).min(n)),
+    )
 }
 
 /// What a pick looks at: whether solids are drawn, which toolpath classes are hidden, and the
@@ -274,11 +324,45 @@ impl PickScene {
                 }
             })
             .collect();
+        let drawing_boxes = scene
+            .drawings
+            .iter()
+            .map(|d| chunk_boxes(d.lines.len(), |i| d.lines.get(i).map(|[a, b]| (f(a), f(b)))))
+            .collect();
+        let path_boxes = scene.toolpath.as_ref().map_or_else(Vec::new, |t| {
+            chunk_boxes(t.segments(), |i| {
+                Some((f(&t.points.get(i)?.tip), f(&t.points.get(i + 1)?.tip)))
+            })
+        });
         PickScene {
             solids,
             drawings: scene.drawings,
             toolpath: scene.toolpath,
+            drawing_boxes,
+            path_boxes,
+            playback_boxes: None,
         }
+    }
+
+    /// The same scene without its culling boxes: every line is looked at (the tests' reference).
+    #[cfg(test)]
+    pub(crate) fn without_culling(mut self) -> PickScene {
+        self.drawing_boxes.clear();
+        self.path_boxes.clear();
+        self.playback_boxes = None;
+        self
+    }
+
+    /// Indexes the playback path (`None`: no playback), so picks during playback look only
+    /// near the pointer.
+    pub fn set_playback(&mut self, sim: Option<&SimData>) {
+        self.playback_boxes = sim.map(|s| {
+            let n = s.classes.len();
+            let boxes = chunk_boxes(n, |i| {
+                Some((f(&s.points.get(i)?.tip), f(&s.points.get(i + 1)?.tip)))
+            });
+            (n, boxes)
+        });
     }
 
     /// Whether a solid or drawing with this id is in the scene.
@@ -348,26 +432,30 @@ impl PickScene {
             .enumerate()
             .filter(|(_, d)| !d.curves.is_empty())
         {
-            let lines = d
-                .lines
-                .iter()
-                .enumerate()
-                .map(|(i, [a, b])| (i, f(a), f(b)));
+            let boxes = self.drawing_boxes.get(k).map_or(&[][..], Vec::as_slice);
+            let lines = near_lines(boxes, &plane, p, tol, d.lines.len()).filter_map(|i| {
+                let [a, b] = d.lines.get(i)?;
+                Some((i, f(a), f(b)))
+            });
             scan(&plane, p, tol, lines, 0, k, &mut best);
         }
         match filter.playback {
             Some((sim, upto)) => {
                 let rapids = !filter.hidden.contains(&MoveClass::Rapid);
-                let lines = sim
-                    .classes
-                    .iter()
-                    .take(upto)
-                    .enumerate()
-                    .filter(|&(_, &c)| {
-                        let c = c & !ARC_FLAG;
-                        c == seg::FEED || (c == seg::RAPID && rapids)
+                let n = sim.classes.len();
+                let boxes = match &self.playback_boxes {
+                    Some((m, b)) if *m == n => b.as_slice(),
+                    _ => &[],
+                };
+                let lines = near_lines(boxes, &plane, p, tol, n)
+                    .take_while(|&i| i < upto)
+                    .filter(|&i| {
+                        sim.classes.get(i).is_some_and(|&c| {
+                            let c = c & !ARC_FLAG;
+                            c == seg::FEED || (c == seg::RAPID && rapids)
+                        })
                     })
-                    .filter_map(|(i, _)| {
+                    .filter_map(|i| {
                         let a = sim.points.get(i)?;
                         let b = sim.points.get(i + 1)?;
                         Some((i, f(&a.tip), f(&b.tip)))
@@ -376,14 +464,13 @@ impl PickScene {
             }
             None => {
                 if let Some(t) = &self.toolpath {
-                    let lines = t
-                        .classes
-                        .iter()
-                        .enumerate()
-                        .filter(|&(_, &c)| {
-                            MoveClass::from_byte(c).is_some_and(|c| !filter.hidden.contains(&c))
+                    let lines = near_lines(&self.path_boxes, &plane, p, tol, t.segments())
+                        .filter(|&i| {
+                            t.classes.get(i).is_some_and(|&c| {
+                                MoveClass::from_byte(c).is_some_and(|c| !filter.hidden.contains(&c))
+                            })
                         })
-                        .filter_map(|(i, _)| {
+                        .filter_map(|i| {
                             let a = t.points.get(i)?;
                             let b = t.points.get(i + 1)?;
                             Some((i, f(&a.tip), f(&b.tip)))

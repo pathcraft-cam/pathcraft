@@ -337,6 +337,33 @@ pub fn contour_pos(shell: &Shell, part: &str, curve: usize) -> Option<egui::Pos2
     v.screen_pos([0, 1, 2].map(|k| (f64::from(a[k]) + f64::from(b[k])) / 2.0))
 }
 
+/// The first toolpath segment of class `class` that a pick at the middle of it, as drawn last
+/// frame, finds (not a drawing chord or another segment beside it): its index and where it is.
+pub fn pickable_segment(
+    h: &mut Harness<'_, Shell>,
+    class: pathcraft_engine::preview::MoveClass,
+) -> Option<(usize, egui::Pos2)> {
+    let t = h.state().view().pick_scene()?.toolpath.clone()?;
+    for (i, &c) in t.classes.iter().enumerate() {
+        if pathcraft_engine::preview::MoveClass::from_byte(c) != Some(class) {
+            continue;
+        }
+        let (Some(a), Some(b)) = (t.points.get(i), t.points.get(i + 1)) else {
+            continue;
+        };
+        let mid = [0, 1, 2].map(|k| (f64::from(a.tip[k]) + f64::from(b.tip[k])) / 2.0);
+        let Some(pos) = h.state().view().screen_pos(mid) else {
+            continue;
+        };
+        if let Some(crate::view3d::pick::Picked::Segment(s)) = h.state_mut().view_mut().pick_at(pos)
+            && s.index == i
+        {
+            return Some((i, pos));
+        }
+    }
+    None
+}
+
 /// Builds the M1 pocket job (`corpus/07-pocket-rect/job.json`) from nothing through the ribbon,
 /// the tool library and the part, setup and operation editors, with the drawing at
 /// `part_path`: a new job named `07-pocket-rect` for the first machine of the library, the

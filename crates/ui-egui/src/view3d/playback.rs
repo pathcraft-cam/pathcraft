@@ -991,6 +991,9 @@ impl View3d {
         }
         self.hover = None;
         self.hover_key = None;
+        if let Some(pick) = self.pick.as_mut() {
+            pick.set_playback(None);
+        }
     }
 
     /// The scene's origin and stock box.
@@ -1044,6 +1047,9 @@ impl View3d {
                     error: None,
                     show_field: true,
                 }));
+                if let (Some(pick), Some(p)) = (self.pick.as_mut(), self.playback.as_deref()) {
+                    pick.set_playback(Some(&p.data));
+                }
             }
             Err(e) => self.sim_error = Some(format!("the simulation does not load: {e}")),
         }
