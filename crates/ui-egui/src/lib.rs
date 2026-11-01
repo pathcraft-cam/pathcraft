@@ -24,6 +24,7 @@ pub mod actions;
 mod bottom_panel;
 pub mod control;
 mod editors;
+pub mod files;
 pub mod findings;
 pub mod fonts;
 mod form;
@@ -199,6 +200,8 @@ pub struct Shell {
     repaint: bool,
     /// The bottom panel's G-code and Commands tabs and the Export tab (M2.5).
     panel: bottom_panel::Panel,
+    /// File dialogs, the settings store, the recent files and the examples (M2b.5).
+    files: files::Files,
     /// The Messages tab (M2b.3).
     msgs: messages::Messages,
     /// Where the 3D view was drawn last frame, for the toast over it.
@@ -225,6 +228,7 @@ impl Shell {
             followed: None,
             repaint: false,
             panel: bottom_panel::Panel::default(),
+            files: files::Files::default(),
             msgs: messages::Messages::default(),
             central: egui::Rect::NOTHING,
         }
@@ -327,11 +331,18 @@ impl Shell {
             Ok(v) => self.ws.machines = v["value"].as_array().cloned().unwrap_or_default(),
             Err(e) => self.notice(format!("machine.list failed: {}: {}", e.code, e.message)),
         }
+        // The first machine of the library is the one for a new job until another is chosen.
+        if let Some(first) = self.ws.machines.first().and_then(|m| m["id"].as_str()) {
+            self.ws.new_machine = first.to_owned();
+        }
+        self.load_recent();
     }
 
     /// Draws the whole window into `ui` (the root `Ui` of the frame).
     pub fn ui(&mut self, ui: &mut Ui) {
         self.start();
+        // Files dropped onto the window (M2b.5), before anything shows the job.
+        self.drop_files(ui.ctx());
         use theme::color;
         use theme::panel_frame;
         egui::Panel::top("ribbon")
@@ -381,13 +392,19 @@ impl Shell {
                     }
                 }
                 self.central = ui.max_rect();
-                self.view.ui(ui)
+                let action = self.view.ui(ui);
+                // No job: the start screen in the view's place (M2b.5).
+                if self.ws.job.is_none() {
+                    self.start_screen(ui);
+                }
+                action
             })
             .inner;
         self.view_action(action);
         self.view_clicks();
         self.follow_playback();
         self.tools_window(ui.ctx());
+        self.drop_hint(ui.ctx());
         let central = self.central;
         self.toast_ui(ui.ctx(), central);
         if std::mem::take(&mut self.repaint) {
@@ -408,6 +425,8 @@ mod action_tests;
 mod bottom_tests;
 #[cfg(test)]
 mod editor_tests;
+#[cfg(test)]
+mod file_tests;
 #[cfg(test)]
 mod selection_tests;
 #[cfg(test)]

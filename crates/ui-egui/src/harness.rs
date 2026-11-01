@@ -97,6 +97,99 @@ impl Host for SharedHost {
     }
 }
 
+/// A file dialog for tests (M2b.5): it answers from a queue (a path, a cancel, a failure;
+/// cancel when the queue is empty) and records what it was asked. The test keeps a clone to
+/// queue answers after the shell took its box.
+#[derive(Debug, Default, Clone)]
+pub struct FakeDialog {
+    pub answers: Rc<RefCell<std::collections::VecDeque<crate::files::Picked>>>,
+    /// Every request, with `true` for a save dialog.
+    pub asked: Rc<RefCell<Vec<(bool, crate::files::DialogRequest)>>>,
+}
+
+impl FakeDialog {
+    /// Queues the next answer.
+    pub fn answer(&self, picked: crate::files::Picked) {
+        self.answers.borrow_mut().push_back(picked);
+    }
+
+    /// Queues a path as the next answer.
+    pub fn pick(&self, path: &str) {
+        self.answer(crate::files::Picked::Path(path.to_owned()));
+    }
+
+    fn next(&mut self, save: bool, request: &crate::files::DialogRequest) -> crate::files::Picked {
+        self.asked.borrow_mut().push((save, request.clone()));
+        self.answers
+            .borrow_mut()
+            .pop_front()
+            .unwrap_or(crate::files::Picked::Cancelled)
+    }
+}
+
+impl crate::files::FileDialog for FakeDialog {
+    fn open(&mut self, request: &crate::files::DialogRequest) -> crate::files::Picked {
+        self.next(false, request)
+    }
+
+    fn save(&mut self, request: &crate::files::DialogRequest) -> crate::files::Picked {
+        self.next(true, request)
+    }
+}
+
+/// A settings store in memory for tests (M2b.5); a file "exists" when `files` has it, so the
+/// recent files see what the engine's host sees. `fail` makes every store fail.
+#[derive(Debug, Default, Clone)]
+pub struct MemSettings {
+    pub store: Rc<RefCell<BTreeMap<String, Vec<u8>>>>,
+    pub files: SharedHost,
+    pub fail: Rc<RefCell<Option<String>>>,
+}
+
+impl MemSettings {
+    /// Over the files of `host`.
+    pub fn over(host: &SharedHost) -> Self {
+        MemSettings {
+            files: host.clone(),
+            ..Default::default()
+        }
+    }
+}
+
+impl crate::files::Settings for MemSettings {
+    fn load(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
+        Ok(self.store.borrow().get(name).cloned())
+    }
+
+    fn store(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        if let Some(e) = self.fail.borrow().clone() {
+            return Err(e);
+        }
+        self.store
+            .borrow_mut()
+            .insert(name.to_owned(), bytes.to_vec());
+        Ok(())
+    }
+
+    fn exists(&self, path: &str) -> bool {
+        self.files.0.borrow().contains_key(path)
+    }
+}
+
+/// A file dropped onto the window, as egui-winit hands it to egui.
+#[derive(Debug)]
+pub struct Dropped(pub std::path::PathBuf);
+
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        Err("the harness's dropped files have no contents".to_owned())
+    }
+}
+
 /// The repository's machine library (the generic GRBL and LinuxCNC machines), read at compile
 /// time.
 pub fn library() -> BTreeMap<String, pathcraft_job::Machine> {
@@ -313,6 +406,19 @@ impl<'h, 'a> Script<'h, 'a> {
         });
         self.h.run();
         self.h.event(egui::Event::ModifiersChanged(Modifiers::NONE));
+        self.h.run();
+        self.record(label, from);
+    }
+
+    /// Drops files onto the window (a step labelled `label`, a [`crate::actions::DROPS`] name).
+    pub fn drop_files(&mut self, label: &str, paths: &[&str]) {
+        let from = self.h.state().log().len();
+        for p in paths {
+            self.h
+                .input_mut()
+                .dropped_files
+                .push(std::sync::Arc::new(Dropped(std::path::PathBuf::from(p))));
+        }
         self.h.run();
         self.record(label, from);
     }

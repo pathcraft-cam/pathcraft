@@ -147,8 +147,9 @@ Notes:
 ### Desktop UI (L6 and L7 only)
 
 The desktop app and its UI crate (M2.1): egui 0.36.2, eframe 0.36.2 on wgpu 30.0.1, winit
-0.30.13, egui_kittest 0.36.2 for the headless test harness, and skrifa 0.44.0 (egui's font
-parser, used directly to check font files). Every crate below is reached only from
+0.30.13, egui_kittest 0.36.2 for the headless test harness, skrifa 0.44.0 (egui's font
+parser, used directly to check font files), and rfd 0.17.2 for the native file dialogs (M2b.5,
+`apps/pathcraft` only). Every crate below is reached only from
 `crates/ui-egui` and `apps/pathcraft`; `cargo xtask layers` keeps them out of L0–L5 and the
 oracle, so none of them can influence G-code, verification or any command output, and none is
 audited for transcendental calls. Each row was generated from the lock file and the licence
@@ -179,6 +180,18 @@ Notes:
   before the first macOS release.
 * **dispatch 0.2.0 (macOS only)** ships no licence file, and its repository has none; only its
   `license = "MIT"` field states the licence.
+* **The file dialogs (rfd, M2b.5)** are built with only its `xdg-portal` feature (no
+  default features, so neither `wayland` nor `gtk3`): on Linux it adds rfd itself and
+  pollster 0.4.0 (beside eframe's 1.0.1; rfd asks for 0.4) and no C build dependency. It asks
+  the XDG desktop portal over D-Bus through **libdbus**, which it loads at run time with
+  `dlopen` (`libdbus-1.so.3`), like libwayland: a system library of every Linux desktop,
+  under AFL-2.1 OR GPL-2.0-or-later, neither linked nor shipped. When no portal answers it runs
+  the **zenity** program (GPL) if it is installed, as a separate process; nothing of it is
+  linked or shipped either. rfd's GTK3 backend was not chosen: GTK is LGPL and `gtk-sys` links
+  it at build time through pkg-config. rfd's `window_identifier` module carries its own MIT
+  `LICENSE` (Bilal Elmoussaoui, from ashpd), read with rfd's. On Windows and macOS rfd uses
+  the system dialogs through `windows-sys` and the objc2 crates already listed, and dispatch2
+  (macOS).
 * **Build-time C**: `wayland-backend` (Linux) compiles a small C file with `cc` in its build
   script; the app links libwayland at run time (`wayland-dlopen`), so no system library is
   needed to build. L0–L5 stay free of C build dependencies (§11).
@@ -210,7 +223,7 @@ Notes:
 | `bit-vec` | 0.9.1 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `bitflags` | 1.3.2 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `block2` | 0.5.1 | MIT | none in the crate; `LICENSE.txt` at `madsmtm/objc2@4fc083f1c6` (its published commit) | yes | winit; macOS | UI only (L6/L7); does not reach G-code or any command output |
-| `block2` | 0.6.2 | MIT | none in the crate; `LICENSE.md` at `madsmtm/objc2@b4167b582b` (its published commit); it notes that the crates derive from Apple SDK headers (Xcode licence), see the note below the table | yes | eframe; macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `block2` | 0.6.2 | MIT | none in the crate; `LICENSE.md` at `madsmtm/objc2@b4167b582b` (its published commit); it notes that the crates derive from Apple SDK headers (Xcode licence), see the note below the table | yes | eframe; rfd; macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `bumpalo` | 3.20.3 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
 | `bytemuck` | 1.25.2 | Zlib OR Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT`, `LICENSE-ZLIB` | yes | egui; winit; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `bytemuck_derive` | 1.12.1 | Zlib OR Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT`, `LICENSE-ZLIB` | yes | egui; winit; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
@@ -235,6 +248,7 @@ Notes:
 | `crunchy` | 0.2.4 | MIT | `LICENSE` | yes | eframe; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
 | `cursor-icon` | 1.2.0 | MIT OR Apache-2.0 OR Zlib | `LICENSE-APACHE`, `LICENSE-MIT`, `LICENSE-ZLIB` | yes | winit; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `dispatch` | 0.2.0 | MIT | **none**: no licence file in the crate or its repository (`SSheldon/rust-dispatch`); only the `license = "MIT"` field | yes | winit; macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `dispatch2` | 0.3.1 | Zlib OR Apache-2.0 OR MIT | none in the crate; `LICENSE.md` at `madsmtm/objc2@8852b42419` (its published commit); it notes that the crates derive from Apple SDK headers (Xcode licence), see the note below the table | yes | rfd; macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `dlib` | 0.5.3 | MIT | `LICENSE.txt` | yes | winit; Linux | UI only (L6/L7); does not reach G-code or any command output |
 | `document-features` | 0.2.12 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `downcast-rs` | 1.2.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; Linux | UI only (L6/L7); does not reach G-code or any command output |
@@ -291,7 +305,7 @@ Notes:
 | `khronos_api` | 3.1.0 | Apache-2.0 | none in the crate; `LICENSE` at `brendanzab/gl-rs@f150967b1c` (its published commit) | **Apache-2.0 only** | eframe; Windows | build time only |
 | `kittest` | 0.4.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui_kittest (tests and the `harness` feature only); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `kurbo` | 0.13.1 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
-| `libc` | 0.2.190 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; winit; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `libc` | 0.2.190 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; winit; rfd; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `libloading` | 0.8.9 | ISC | `LICENSE` | no MIT option: ISC (allowed; notice condition) | winit; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `libredox` | 0.1.25 | MIT | `LICENSE` | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
 | `linebender_resource_handle` | 0.1.1 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
@@ -299,7 +313,7 @@ Notes:
 | `linux-raw-sys` | 0.4.15 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | `COPYRIGHT`, `LICENSE-APACHE`, `LICENSE-Apache-2.0_WITH_LLVM-exception`, `LICENSE-MIT` | yes | winit; Linux | UI only (L6/L7); does not reach G-code or any command output |
 | `litrs` | 1.0.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `lock_api` | 0.4.14 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
-| `log` | 0.4.34 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; winit; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `log` | 0.4.34 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; winit; rfd; pathcraft (captures rfd's failures); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `memmap2` | 0.9.11 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; Linux | UI only (L6/L7); does not reach G-code or any command output |
 | `moxcms` | 0.8.1 | BSD-3-Clause OR Apache-2.0 | `LICENSE-APACHE.md`, `LICENSE.md` | no MIT option; BSD-3-Clause binds no one beyond a notice, like MIT | eframe; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `naga` | 30.0.1 | MIT OR Apache-2.0 | `LICENSE.APACHE`, `LICENSE.MIT` | yes | eframe; ui-egui (through wgpu: the 3D view's shader validation test); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
@@ -313,14 +327,14 @@ Notes:
 | `num_enum_derive` | 0.7.6 | BSD-3-Clause OR MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-BSD`, `LICENSE-MIT` | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
 | `objc-sys` | 0.3.5 | MIT | none in the crate; `LICENSE.txt` at `madsmtm/objc2@4fc083f1c6` (its published commit) | yes | winit; macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `objc2` | 0.5.3 | MIT | none in the crate; `LICENSE.txt` at `madsmtm/objc2@5237cbf081` (its published commit) | yes | winit; macOS | UI only (L6/L7); does not reach G-code or any command output |
-| `objc2` | 0.6.5 | MIT | none in the crate; `LICENSE.md` at `madsmtm/objc2@d7d2fa23ce` (its published commit); it notes that the crates derive from Apple SDK headers (Xcode licence), see the note below the table | yes | eframe; macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `objc2` | 0.6.5 | MIT | none in the crate; `LICENSE.md` at `madsmtm/objc2@d7d2fa23ce` (its published commit); it notes that the crates derive from Apple SDK headers (Xcode licence), see the note below the table | yes | eframe; rfd; macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `objc2-app-kit` | 0.2.2 | MIT | none in the crate; `LICENSE.txt` at `madsmtm/objc2@e282618be4` (its published commit) | yes | winit; macOS | UI only (L6/L7); does not reach G-code or any command output |
-| `objc2-app-kit` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | none in the crate; `LICENSE.md` at `madsmtm/objc2@7b1abfd750` (its published commit); it notes that the crates derive from Apple SDK headers (Xcode licence), see the note below the table | yes | eframe; macOS | UI only (L6/L7); does not reach G-code or any command output |
-| `objc2-core-foundation` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | none in the crate; `LICENSE.md` at `madsmtm/objc2@7b1abfd750` (its published commit); it notes that the crates derive from Apple SDK headers (Xcode licence), see the note below the table | yes | eframe; macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `objc2-app-kit` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | none in the crate; `LICENSE.md` at `madsmtm/objc2@7b1abfd750` (its published commit); it notes that the crates derive from Apple SDK headers (Xcode licence), see the note below the table | yes | eframe; rfd; macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `objc2-core-foundation` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | none in the crate; `LICENSE.md` at `madsmtm/objc2@7b1abfd750` (its published commit); it notes that the crates derive from Apple SDK headers (Xcode licence), see the note below the table | yes | eframe; rfd; macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `objc2-core-graphics` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | none in the crate; `LICENSE.md` at `madsmtm/objc2@7b1abfd750` (its published commit); it notes that the crates derive from Apple SDK headers (Xcode licence), see the note below the table | yes | eframe; macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `objc2-encode` | 4.1.0 | MIT | none in the crate; `LICENSE.md` at `madsmtm/objc2@8d214f5477` (its published commit); it notes that the crates derive from Apple SDK headers (Xcode licence), see the note below the table | yes | winit; macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `objc2-foundation` | 0.2.2 | MIT | none in the crate; `LICENSE.txt` at `madsmtm/objc2@e282618be4` (its published commit) | yes | winit; macOS | UI only (L6/L7); does not reach G-code or any command output |
-| `objc2-foundation` | 0.3.2 | MIT | none in the crate; `LICENSE.md` at `madsmtm/objc2@7b1abfd750` (its published commit); it notes that the crates derive from Apple SDK headers (Xcode licence), see the note below the table | yes | eframe; macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `objc2-foundation` | 0.3.2 | MIT | none in the crate; `LICENSE.md` at `madsmtm/objc2@7b1abfd750` (its published commit); it notes that the crates derive from Apple SDK headers (Xcode licence), see the note below the table | yes | eframe; rfd; macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `objc2-metal` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | none in the crate; `LICENSE.md` at `madsmtm/objc2@7b1abfd750` (its published commit); it notes that the crates derive from Apple SDK headers (Xcode licence), see the note below the table | yes | eframe; macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `objc2-quartz-core` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | none in the crate; `LICENSE.md` at `madsmtm/objc2@7b1abfd750` (its published commit); it notes that the crates derive from Apple SDK headers (Xcode licence), see the note below the table | yes | eframe; macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `objc2-ui-kit` | 0.2.2 | MIT | none in the crate; `LICENSE.txt` at `madsmtm/objc2@e282618be4` (its published commit) | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
@@ -331,13 +345,14 @@ Notes:
 | `parking_lot` | 0.12.5 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `parking_lot_core` | 0.9.12 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `peniko` | 0.6.1 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
-| `percent-encoding` | 2.3.2 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; Linux | UI only (L6/L7); does not reach G-code or any command output |
+| `percent-encoding` | 2.3.2 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; rfd; Linux | UI only (L6/L7); does not reach G-code or any command output |
 | `pin-project` | 1.1.13 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
 | `pin-project-internal` | 1.1.13 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
 | `pin-project-lite` | 0.2.17 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; winit; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `pkg-config` | 0.3.34 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; Linux | build time only |
 | `plain` | 0.2.3 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
 | `polling` | 3.11.0 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; Linux | UI only (L6/L7); does not reach G-code or any command output |
+| `pollster` | 0.4.0 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | rfd (waits for the portal's answer); Linux | UI only (L6/L7); does not reach G-code or any command output |
 | `pollster` | 1.0.1 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe; pathcraft (feature `snapshot`: the offscreen snapshot example); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `polycool` | 0.4.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `portable-atomic` | 1.15.0 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
@@ -351,12 +366,13 @@ Notes:
 | `r-efi` | 5.3.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | none in the crate; `AUTHORS` (licence section with the MIT and Apache-2.0 texts), README | yes | egui; winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
 | `r-efi` | 6.0.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | none in the crate; `AUTHORS` (licence section with the MIT and Apache-2.0 texts), README | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | build time only |
 | `range-alloc` | 0.1.5 | MIT OR Apache-2.0 | `LICENSE.APACHE`, `LICENSE.MIT` | yes | eframe; Windows | UI only (L6/L7); does not reach G-code or any command output |
-| `raw-window-handle` | 0.6.2 | MIT OR Apache-2.0 OR Zlib | `LICENSE-APACHE.md`, `LICENSE-MIT.md`, `LICENSE-ZLIB.md` | yes | winit; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `raw-window-handle` | 0.6.2 | MIT OR Apache-2.0 OR Zlib | `LICENSE-APACHE.md`, `LICENSE-MIT.md`, `LICENSE-ZLIB.md` | yes | winit; rfd; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `raw-window-metal` | 1.1.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe; macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `read-fonts` | 0.41.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `redox_syscall` | 0.4.1 | MIT | `LICENSE` | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
 | `redox_syscall` | 0.5.18 | MIT | `LICENSE` | yes | egui; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
 | `redox_syscall` | 0.9.4 | MIT | `LICENSE` | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
+| `rfd` | 0.17.2 | MIT | `LICENSE`, and `src/backend/xdg_desktop_portal/window_identifier/LICENSE` (MIT) | yes | pathcraft (the native open and save dialogs, feature `xdg-portal` only, M2b.5); Linux/Windows/macOS | UI only (L7); picks paths, does not reach G-code or any command output |
 | `renderdoc-sys` | 1.1.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe; Linux/Windows | UI only (L6/L7); does not reach G-code or any command output |
 | `rustc-hash` | 1.1.0 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `rustc-hash` | 2.1.3 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
@@ -451,7 +467,7 @@ Notes:
 | `windows-strings` | 0.5.1 | MIT OR Apache-2.0 | `license-apache-2.0`, `license-mit` | yes | eframe; Windows | UI only (L6/L7); does not reach G-code or any command output |
 | `windows-sys` | 0.52.0 | MIT OR Apache-2.0 | `license-apache-2.0`, `license-mit` | yes | winit; Windows | UI only (L6/L7); does not reach G-code or any command output |
 | `windows-sys` | 0.59.0 | MIT OR Apache-2.0 | `license-apache-2.0`, `license-mit` | yes | winit; Windows | UI only (L6/L7); does not reach G-code or any command output |
-| `windows-sys` | 0.61.2 | MIT OR Apache-2.0 | `license-apache-2.0`, `license-mit` | yes | winit; Windows | UI only (L6/L7); does not reach G-code or any command output |
+| `windows-sys` | 0.61.2 | MIT OR Apache-2.0 | `license-apache-2.0`, `license-mit` | yes | winit; rfd; Windows | UI only (L6/L7); does not reach G-code or any command output |
 | `windows-targets` | 0.52.6 | MIT OR Apache-2.0 | `license-apache-2.0`, `license-mit` | yes | winit; Windows | UI only (L6/L7); does not reach G-code or any command output |
 | `windows-threading` | 0.2.1 | MIT OR Apache-2.0 | `license-apache-2.0`, `license-mit` | yes | eframe; Windows | UI only (L6/L7); does not reach G-code or any command output |
 | `windows_aarch64_gnullvm` | 0.52.6 | MIT OR Apache-2.0 | `license-apache-2.0`, `license-mit` | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |

@@ -2,7 +2,8 @@
 //! (architecture §9.1).
 //!
 //! The app supplies what the shell must not own: the desktop `Host` (files by absolute path,
-//! atomic writes), the machine library, the fonts, the window icon (drawn in code), and the
+//! atomic writes), the machine library, the native file dialogs and the settings store with the
+//! recent files (M2b.5), the fonts, the window icon (drawn in code), and the
 //! last-resort panic guard around every command (§13): an escaped panic becomes `internal_panic` with a local crash report, the
 //! session is cleared, and nothing is written.
 #![forbid(unsafe_code)]
@@ -18,9 +19,11 @@
 #![allow(clippy::result_large_err)]
 
 mod control;
+mod dialog;
 mod fonts;
 mod host;
 mod icon;
+mod settings;
 
 use pathcraft_engine::CommandError;
 use pathcraft_engine::Ctx;
@@ -43,6 +46,10 @@ $PATHCRAFT_MACHINES, else ./machines. Fonts from $PATHCRAFT_FONTS_DIR (a directo
 .ttf/.otf files) come before the bundled UI fonts. An internal error is reported as internal_panic and
 writes a crash report (no part data, paths reduced to file names) to $PATHCRAFT_CRASH_DIR, else
 pathcraft-crash in the temporary directory.
+
+The recent files are kept in $PATHCRAFT_CONFIG_DIR, else the user's configuration directory
+(pathcraft under $XDG_CONFIG_HOME or ~/.config, ~/Library/Application Support or %APPDATA%).
+The start screen's examples are the jobs of $PATHCRAFT_EXAMPLES, else of ./corpus.
 
 --control <port> opens the control channel for agents on 127.0.0.1:<port> only (0: any free
 port; docs/control-protocol.md) and prints {\"control\": {\"address\", \"token\"}} as one line on
@@ -179,8 +186,18 @@ fn main() -> ExitCode {
         registry: Registry::new(),
         ctx: Ctx::new(Box::new(host::DesktopHost), machines),
     };
+    // Native dialogs (M2b.5): rfd tells failures only to the `log` crate.
+    dialog::install_capture();
+    let mut ui = Shell::new(Box::new(engine)).with_dialog(Box::new(dialog::NativeDialog));
+    match settings::config_dir_from(&|k| std::env::var(k).ok()) {
+        Ok(dir) => ui = ui.with_settings(Box::new(settings::ConfigStore::new(dir))),
+        Err(e) => notices.push(format!("recent files are not kept: {e}")),
+    }
+    let (examples, examples_note) = settings::examples(std::env::var("PATHCRAFT_EXAMPLES").ok());
     let mut shell = Some(Controlled {
-        shell: Shell::new(Box::new(engine)).with_notices(notices),
+        shell: ui
+            .with_examples(examples, examples_note)
+            .with_notices(notices),
         inbox,
     });
     let options = eframe::NativeOptions {
@@ -189,7 +206,9 @@ fn main() -> ExitCode {
             .with_app_id("pathcraft")
             .with_icon(icon::icon())
             .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([800.0, 500.0]),
+            .with_min_inner_size([800.0, 500.0])
+            // Job and part files dropped onto the window (M2b.5).
+            .with_drag_and_drop(true),
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };

@@ -225,7 +225,7 @@ current shell and may run beside it.
 | M2b.2 | Ribbon: each tab in labelled groups (for example Job: File, History, Libraries), large icon buttons for the main actions and small ones for the rest, one obvious entry point per tab, tooltips naming the action and its command; the strip (setup selector, Calculate all, job status) restyled to match (after M2b.1) | 10 | |
 | M2b.3 | Messages: a Messages tab in the bottom panel beside Verify, G-code and Commands, replacing the error and warning lines under the ribbon. Each message has its severity, a plain-language explanation of its code (one table of explanations for every engine error code, tested to cover them all), its location (click to locate: a field, a part, a G-code line) and what to do about it; a count badge on the tab and a short toast for a new error; messages stay until the next action that clears them, never silently dropped | 12 | ✓ #91 (1.1 h) |
 | M2b.4 | Editors: each editor (facing, profile, pocket, drill, part, tool, setup) shows its essential fields first and the rest under a collapsed "Advanced" group; every field has its unit, a one-line hint and a tooltip; defaults from the tool, stock and material where the format allows, never made up; invalid values marked beside the field before anything is sent (after M2b.1) | 16 | |
-| M2b.5 | Files: native open and save dialogs (`rfd` or an equivalent, licence read and recorded, Linux backend chosen so it adds no copyleft or C build dependency outside the app), drag-and-drop of STL, 3MF, STEP, DXF, SVG and job files onto the window, recent files, and a start screen (New, Open, Recent, the corpus examples); typed absolute paths stay possible | 10 | |
+| M2b.5 | Files: native open and save dialogs (`rfd` or an equivalent, licence read and recorded, Linux backend chosen so it adds no copyleft or C build dependency outside the app), drag-and-drop of STL, 3MF, STEP, DXF, SVG and job files onto the window, recent files, and a start screen (New, Open, Recent, the corpus examples); typed absolute paths stay possible | 10 | ✓ #94 (0.9 h) |
 | M2b.6 | 3D selection: hover highlight and click to select a part, a contour of a drawing or a toolpath segment (ray picking against the part's BVH and the preview's segments); the selection shows in the inspector and in the left panel; picked contours become an operation's geometry selection; a picked segment shows its G-code line (after M2b.1) | 18 | ✓ #99 (1.2 h) |
 | M2b.7 | Workflow guidance, as a prototype the owner decides on: the steps Machine & stock → Geometry → Tools → Operations → Calculate → Verify → Export, each with its status and a hint naming what is missing for the next one, integrated into the existing layout (not a beginner's wizard, architecture §9.1); the owner keeps, changes or drops it after trying it (after M2b.1–M2b.3) | 10 | |
 
@@ -430,6 +430,14 @@ Items that belong to no work package yet. Remove an item when a package takes it
   acceptance; a real GRBL machine for the "parts cut" criterion).
 - Release signing (Apple developer account, Windows code-signing certificate) costs money: owner
   decision before M5.
+- Files (M2b.5): winit 0.30 passes dropped files on from X11, Windows and macOS but not from
+  its Wayland backend, so drag-and-drop does nothing in a native Wayland session (the start
+  screen says so); it comes with a winit that supports it, or the app could offer X11 there.
+  The file dialogs are not tied to the window (no parent handle: the shell does not see the
+  window, and rfd's `wayland` feature would pull wayland-protocols for it) and the UI thread
+  waits while one is open. An example opened from the start screen is the corpus's own file,
+  so *Save* writes into `corpus/`; *Save as…* keeps changes elsewhere (opening examples as
+  untitled copies needs their part paths made absolute, a UI-side change of the job).
 - Desktop UI: screen-reader support (eframe's `accesskit` feature, which pulls zbus and an async
   runtime on Linux) is off since M2.1; decide before beta. Pixel snapshot tests (egui_kittest's
   `wgpu` feature with a software adapter) are not in CI yet; M2b's exit criteria take them on.
