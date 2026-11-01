@@ -218,7 +218,7 @@ fn diagnostic_finding(d: &Value, job: &Value) -> Finding {
         // Kept, with its raw text: nothing the engine reports is dropped.
         return Finding {
             level: Level::Warning,
-            code: "unreadable_diagnostic".to_owned(),
+            code: crate::messages::code::UNREADABLE_DIAGNOSTIC.to_owned(),
             message: d.to_string(),
             oracle: false,
             op: None,

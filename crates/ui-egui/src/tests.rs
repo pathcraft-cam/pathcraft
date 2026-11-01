@@ -135,9 +135,13 @@ fn a_cli_line_quotes_single_quotes() {
 }
 
 #[test]
-fn startup_notices_stay_visible_in_the_verify_tab() {
-    let h = harness(shell().with_notices(vec!["machine library x: bad".into()]));
-    h.get_by_label("warning: machine library x: bad");
+fn startup_notices_stay_visible_in_the_messages_tab() {
+    let mut h = harness(shell().with_notices(vec!["machine library x: bad".into()]));
+    assert_eq!(h.state().notices(), ["machine library x: bad"]);
+    h.get_by_label("Messages").click();
+    h.run();
+    h.get_by_label("start_up: machine library x: bad");
+    assert_eq!(h.state().messages().counts().warnings, 1);
 }
 
 /// A dispatch whose command.list fails: the failure is a notice, not a panic or a silent gap.
@@ -149,9 +153,11 @@ fn a_failing_command_list_is_reported() {
             Err(CommandError::new("internal_panic", format!("{id} broke")))
         }
     }
-    let h = harness(Shell::new(Box::new(Failing)));
+    let mut h = harness(Shell::new(Box::new(Failing)));
     assert_eq!(h.state().command_count(), None);
-    h.get_by_label("warning: command.list failed: internal_panic: command.list broke");
+    h.get_by_label("Messages").click();
+    h.run();
+    h.get_by_label("start_up: command.list failed: internal_panic: command.list broke");
 }
 
 #[test]

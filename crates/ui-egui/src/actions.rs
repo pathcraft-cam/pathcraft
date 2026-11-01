@@ -108,7 +108,8 @@ pub const OPENERS: &[(&str, &str)] = &[
 ];
 
 /// Buttons that run no command: they cancel an editor, move the 3D view, locate or acknowledge
-/// a finding, copy text, or are egui's window controls. Tabs ([`crate::RibbonTab`],
+/// a finding or a message, clear the messages or show them from the toast, copy text, or are
+/// egui's window controls. Tabs ([`crate::RibbonTab`],
 /// [`crate::LeftTab`], [`crate::BottomTab`]) and the rows of lists (tools, parts, operations,
 /// G-code lines and files, which select) run none either.
 pub const LOCAL: &[&str] = &[
@@ -124,7 +125,8 @@ pub const LOCAL: &[&str] = &[
     "Copy",
     "Copy MCP",
     "Copy all",
-    "Dismiss",
+    "Clear messages",
+    "Show messages",
     // The ribbon's buttons that show a panel's tab (M2b.2).
     "Show parts",
     "Show verify report",
@@ -186,6 +188,6 @@ mod tests {
             tooltip("Import part").as_deref(),
             Some("Runs part.import, then job.edit")
         );
-        assert_eq!(tooltip("Dismiss"), None);
+        assert_eq!(tooltip("Clear messages"), None);
     }
 }

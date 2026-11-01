@@ -44,7 +44,11 @@ fn calculated() -> Harness<'static, Shell> {
     s.click("Calculate all");
     h.set_size(egui::Vec2::from(SIZE));
     h.run();
-    assert!(h.state().message().is_none(), "{:?}", h.state().message());
+    assert!(
+        h.state().problem_lines().is_empty(),
+        "{:?}",
+        h.state().problem_lines()
+    );
     h
 }
 
@@ -146,9 +150,6 @@ fn check_help(h: &mut Harness<'_, Shell>, seen: &mut std::collections::BTreeSet<
     for tab in RibbonTab::ALL {
         open_tab(h, tab);
         for (label, _) in buttons(h, true) {
-            if label == "Dismiss" {
-                continue;
-            }
             assert!(what(&label).is_some(), "{label} does not say what it does");
             let opener = actions::OPENERS.iter().any(|(o, _)| *o == label);
             let local = actions::LOCAL.contains(&label.as_str());

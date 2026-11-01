@@ -96,8 +96,9 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Geometry");
             s.type_into("Part file", BLOCK_PATH);
             s.click("Import part");
-            if s.shell().message().is_some() {
-                return Err(format!("Import part: {:?}", s.shell().message()));
+            let problems = s.shell().problem_lines();
+            if !problems.is_empty() {
+                return Err(format!("Import part: {problems:?}"));
             }
             s.click("Setup");
             s.choose("Verify against part", "block");
@@ -108,6 +109,8 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.type_into("Cut feed (mm/min)", "fast");
             s.type_into("Step down (mm)", "inf");
             s.click("Apply operation");
+            // The fields that cannot be read are listed in the Messages tab (M2b.3).
+            s.click("Messages");
         }
         _ => {}
     }

@@ -1,6 +1,6 @@
 //! The ribbon (architecture §9.1, D42): tabs, the strip beside them that stays visible on every
-//! tab (setup selector, Calculate all, job status), each tab's actions in labelled groups, and
-//! the message line.
+//! tab (setup selector, Calculate all, job status) and each tab's actions in labelled groups.
+//! What the actions report goes to the Messages tab ([`crate::messages`]).
 //!
 //! Each tab is a row of groups ([`theme::ribbon_group`]): a group's main action is a large
 //! button with its icon above the text, the rest are small buttons stacked beside it. The
@@ -25,6 +25,7 @@
 use crate::RibbonTab;
 use crate::Shell;
 use crate::icons::Icon;
+use crate::messages::Scope;
 use crate::theme;
 use crate::theme::ActionButton;
 use crate::theme::Tone;
@@ -278,7 +279,6 @@ impl Shell {
                 RibbonTab::Export => self.export_tab(ui),
             }
         });
-        self.message_ui(ui);
     }
 
     /// The strip beside the tabs (§9.1), visible on every tab, at the right end of the tab
@@ -394,9 +394,11 @@ impl Shell {
                         self.open_job("job.open", p);
                     }
                     if ribbon_button(ui, "Save", Size::Small, has_path) {
+                        self.begin(Scope::Job);
                         self.edit("job.save", json!({}));
                     }
                     if ribbon_button(ui, "Save as", Size::Small, has_job.and(path_given)) {
+                        self.begin(Scope::Job);
                         let p = json!({ "path": self.ws.file_path.trim() });
                         self.edit("job.save", p);
                     }
@@ -419,10 +421,12 @@ impl Shell {
                 _ => Err("Nothing to redo"),
             };
             if ribbon_button(ui, "Undo", Size::Large, undo) {
+                self.begin(Scope::History);
                 self.edit("job.undo", json!({}));
             }
             theme::ribbon_stack(ui, |ui| {
                 if ribbon_button(ui, "Redo", Size::Small, redo) {
+                    self.begin(Scope::History);
                     self.edit("job.redo", json!({}));
                 }
             });
@@ -441,6 +445,7 @@ impl Shell {
                     && let Some(i) = self.setup_index()
                 {
                     let id = self.setup.clone().unwrap_or_default();
+                    self.begin(Scope::Edit(format!("setup:{id}")));
                     self.edit(
                         "job.edit",
                         json!({
@@ -458,9 +463,12 @@ impl Shell {
         });
     }
 
-    /// `job.new` or `job.open`; a different job starts with nothing calculated.
+    /// `job.new` or `job.open`; a different job starts with nothing calculated, and the
+    /// messages about the job it replaced go to Earlier.
     fn open_job(&mut self, id: &str, params: Value) {
+        self.begin(Scope::Job);
         if self.act(id, params).is_some() {
+            self.msgs.new_job();
             self.ws.calcs.clear();
             self.ws.last_result = None;
             self.ws.selection = Selection::None;
@@ -526,6 +534,7 @@ impl Shell {
 
     /// `part.import` reads the file and reports its hash; `job.edit` adds it to the job.
     fn import_part(&mut self) {
+        self.begin(Scope::Import);
         let path = self.ws.import_path.trim().to_owned();
         let units = if self.ws.import_inch { "inch" } else { "mm" };
         let Some(v) = self.act(
@@ -641,16 +650,19 @@ impl Shell {
                 if ribbon_button(ui, "Move up", Size::Small, up)
                     && let Some((id, _, o)) = &selected
                 {
+                    self.begin(Scope::Edit(format!("op:{id}")));
                     self.edit("op.move", json!({ "id": id, "index": o.saturating_sub(1) }));
                 }
                 if ribbon_button(ui, "Move down", Size::Small, down)
                     && let Some((id, _, o)) = &selected
                 {
+                    self.begin(Scope::Edit(format!("op:{id}")));
                     self.edit("op.move", json!({ "id": id, "index": o + 1 }));
                 }
                 if ribbon_button(ui, "Remove operation", Size::Small, any)
                     && let Some((id, _, _)) = &selected
                 {
+                    self.begin(Scope::Edit(format!("op:{id}")));
                     self.edit("op.remove", json!({ "id": id }));
                 }
             });
@@ -700,36 +712,5 @@ impl Shell {
                 theme::hint_line(ui, "Every program is verified when it is calculated");
             });
         });
-    }
-
-    /// The last command's error (every problem it reported) or warnings, until the next action.
-    fn message_ui(&mut self, ui: &mut Ui) {
-        let Some(m) = &self.ws.message else {
-            return;
-        };
-        let severity = if m.error {
-            theme::Severity::Error
-        } else {
-            theme::Severity::Warning
-        };
-        let color = severity.color();
-        let mut dismiss = false;
-        ui.add_space(theme::space::XS);
-        theme::notice(ui, severity, |ui| {
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    for line in m.lines.iter().take(12) {
-                        ui.colored_label(color, line);
-                    }
-                    if m.lines.len() > 12 {
-                        theme::hint(ui, format!("… and {} more", m.lines.len() - 12));
-                    }
-                });
-                dismiss = ui.add(ActionButton::new("Dismiss").small()).clicked();
-            });
-        });
-        if dismiss {
-            self.ws.message = None;
-        }
     }
 }

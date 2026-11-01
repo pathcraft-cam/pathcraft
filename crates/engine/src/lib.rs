@@ -19,6 +19,7 @@
 pub mod base64;
 pub mod commands;
 pub mod edit;
+pub mod explain;
 mod load;
 pub use load::PartGeom;
 mod pipeline;
@@ -380,6 +381,9 @@ mod dropcutter_tests;
 
 #[cfg(test)]
 mod edit_tests;
+
+#[cfg(test)]
+mod explain_tests;
 
 #[cfg(test)]
 mod step_tests;

@@ -131,7 +131,7 @@ fn calculate_marks_operations_and_edits_make_them_out_of_date() {
         h.state().op_status("pocket"),
         Some(OpStatus::Verified),
         "{:?}",
-        h.state().message()
+        h.state().problem_lines()
     );
     // The calculation, then the 3D view reloading what it generated.
     let ids: Vec<&str> = h.state().log().iter().map(|r| r.id.as_str()).collect();
@@ -193,15 +193,18 @@ fn a_failed_calculation_is_shown() {
     click(&mut h, "Calculate all");
     let status = h.state().op_status("pocket").unwrap();
     assert!(matches!(status, OpStatus::Failed(_)), "{status:?}");
-    let m = h.state().message().unwrap();
-    assert!(m.error);
-    assert!(m.lines[0].starts_with("setup top: "), "{m:?}");
-    // The message line, the job status and the Verify tab's heading name the setup.
-    assert_eq!(h.get_all_by_label_contains("setup top: ").count(), 3);
+    let m = h.state().messages().current()[0].clone();
+    assert_eq!(m.severity, pathcraft_engine::Severity::Error, "{m:?}");
+    assert_eq!(m.scope, crate::messages::Scope::Calc("top".into()));
+    // The job status and the Verify tab's heading name the setup, and so does the message.
+    assert_eq!(h.get_all_by_label_contains("setup top: ").count(), 2);
     h.get_by_label_contains("Verification of setup top: not verified (");
     h.get_by_label_contains(
         "Job status: 1 of 1 operations out of date · last result: setup top: failed",
     );
+    click(&mut h, "Messages");
+    h.get_by_label("· calculation of setup top");
+    h.get_by_label_contains(&format!("{}: ", m.code));
 }
 
 /// Bad input in an editor field is an error beside the field, and nothing is sent.
@@ -232,7 +235,20 @@ fn bad_field_input_is_shown_and_nothing_is_sent() {
         2,
         "name, gauge length"
     );
-    h.get_by_label("8 field(s) cannot be read; nothing was sent (see the marked fields)");
+    // One message per field in the Messages tab, each pointing at its field.
+    let fields = h.state().messages().current().to_vec();
+    assert_eq!(fields.len(), 8, "{fields:?}");
+    assert!(fields.iter().all(|m| {
+        m.code == crate::messages::code::INVALID_FIELD
+            && m.field
+                .as_ref()
+                .is_some_and(|(editor, _)| editor == "new-tool")
+    }));
+    click(&mut h, "Messages");
+    h.get_by_label(
+        "invalid_field: Cutter diameter (mm): not a number: abc; nothing was sent (see the \
+         marked field)",
+    );
 }
 
 /// The tool library edits every cutter kind: a ball end mill added, made a bull-nose with a
@@ -258,7 +274,11 @@ fn the_tool_library_edits_ball_and_bull_nose_cutters() {
     assert!(h.query_by_label("Corner radius (mm)").is_none());
     type_into(&mut h, "Cutter diameter (mm)", "6");
     click(&mut h, "Add the tool");
-    assert!(h.state().message().is_none(), "{:?}", h.state().message());
+    assert!(
+        h.state().problem_lines().is_empty(),
+        "{:?}",
+        h.state().problem_lines()
+    );
     let cutter =
         |h: &Harness<'_, Shell>| h.state().job().unwrap()["tools"][0]["tool"]["cutter"].clone();
     assert_eq!(cutter(&h), json!({ "kind": "ball", "d": 6.0 }));
@@ -271,18 +291,21 @@ fn the_tool_library_edits_ball_and_bull_nose_cutters() {
     );
     type_into(&mut h, "Corner radius (mm)", "1");
     click(&mut h, "Apply tool");
-    assert!(h.state().message().is_none(), "{:?}", h.state().message());
+    assert!(
+        h.state().problem_lines().is_empty(),
+        "{:?}",
+        h.state().problem_lines()
+    );
     assert_eq!(cutter(&h), json!({ "kind": "bull", "d": 6.0, "r": 1.0 }));
     assert_eq!(*ids(h.state()).last().unwrap(), "job.edit");
 
     // Half the diameter is a ball: the engine refuses it at the field, the job is unchanged.
     type_into(&mut h, "Corner radius (mm)", "3");
     click(&mut h, "Apply tool");
-    let m = h.state().message().unwrap();
-    assert!(m.error, "{m:?}");
+    let m = h.state().problem_lines();
+    assert!(m[0].starts_with("invalid_job: "), "{m:?}");
     assert!(
-        m.lines
-            .iter()
+        m.iter()
             .any(|l| l.contains("ball end mill") && l.contains("/tools/0/tool/cutter/r")),
         "{m:?}"
     );
@@ -305,22 +328,23 @@ fn a_rejected_edit_is_shown_with_its_location() {
     type_into(&mut h, "Stock max (mm) z", "-5");
     click(&mut h, "Apply setup");
     assert_eq!(h.state().job().cloned(), before);
-    let m = h.state().message().unwrap();
-    assert!(m.error && m.lines[0].starts_with("invalid_job: "), "{m:?}");
+    let m = h.state().problem_lines();
+    assert!(m[0].starts_with("invalid_job: "), "{m:?}");
     assert!(
-        m.lines
-            .iter()
-            .any(|l| l.contains("(at job /setups/0/stock")),
+        m.iter().any(|l| l.contains("(at job /setups/0/stock")),
         "{m:?}"
     );
+    click(&mut h, "Messages");
     h.get_by_label_contains("invalid_job: the edit is rejected");
     // The user's input stays in the field to be corrected.
     assert_eq!(
         h.get_by_label("Stock max (mm) z").value().as_deref(),
         Some("-5")
     );
-    click(&mut h, "Dismiss");
-    assert_eq!(h.state().message(), None);
+    click(&mut h, "Clear messages");
+    assert!(h.state().problem_lines().is_empty());
+    // Cleared messages stay listed under Earlier.
+    assert!(!h.state().messages().earlier().is_empty());
 }
 
 /// The Setup tab shows the machine's axes and dialect, and changing it is one `job.edit`.
@@ -387,6 +411,7 @@ fn operations_are_ordered_and_removed_through_the_ribbon() {
 #[test]
 fn file_actions_report_their_errors() {
     let mut h = ui(shell_with(files()));
+    click(&mut h, "Messages");
     type_into(&mut h, "Job file", "/w/missing.pcjob.json");
     click(&mut h, "Open");
     h.get_by_label_contains("io: cannot read /w/missing.pcjob.json");
@@ -404,16 +429,20 @@ fn file_actions_report_their_errors() {
     assert_eq!(h.state().setups.len(), 1);
     type_into(&mut h, "Job file", "/w/out.pcjob.json");
     click(&mut h, "Save as");
-    assert!(h.state().message().is_none(), "{:?}", h.state().message());
+    assert!(
+        h.state().problem_lines().is_empty(),
+        "{:?}",
+        h.state().problem_lines()
+    );
     h.get_by_label("Job status: no operations");
     click(&mut h, "New job");
-    assert_eq!(h.state().setups.len(), 0, "{:?}", h.state().message());
+    assert_eq!(h.state().setups.len(), 0, "{:?}", h.state().problem_lines());
     // A new job is unsaved too, so opening over it needs the discard.
     click(&mut h, "Open");
     h.get_by_label_contains("unsaved_changes:");
     click(&mut h, "Discard unsaved edits");
     click(&mut h, "Open");
-    assert_eq!(h.state().setups, ["s"], "{:?}", h.state().message());
+    assert_eq!(h.state().setups, ["s"], "{:?}", h.state().problem_lines());
 }
 
 /// The strip's setup selector chooses what the left panel shows.
@@ -463,7 +492,7 @@ fn profile_drill_and_rotary_values_go_through_the_engine() {
     type_into(&mut h, "Lead-in radius (mm)", "2");
     click(&mut h, "Add the operation");
     let op = &h.state().job().unwrap()["setups"][0]["operations"][1];
-    assert_eq!(op["id"], "outline", "{:?}", h.state().message());
+    assert_eq!(op["id"], "outline", "{:?}", h.state().problem_lines());
     assert_eq!(
         op["kind"],
         json!({ "profile": { "side": "inside", "direction": "climb",
@@ -489,7 +518,7 @@ fn profile_drill_and_rotary_values_go_through_the_engine() {
     type_into(&mut h, "Curves", "0, 1");
     click(&mut h, "Add the operation");
     let op = &h.state().job().unwrap()["setups"][0]["operations"][2];
-    assert_eq!(op["id"], "holes", "{:?}", h.state().message());
+    assert_eq!(op["id"], "holes", "{:?}", h.state().problem_lines());
     assert_eq!(
         op["kind"],
         json!({ "drill": { "cycle": { "peck": { "depth": 2.0 } }, "diameters": [3.0, 8.0] } })
@@ -503,9 +532,9 @@ fn profile_drill_and_rotary_values_go_through_the_engine() {
     type_into(&mut h, "Rotary joint", "A");
     click(&mut h, "Apply setup");
     assert_eq!(h.state().job().cloned(), before);
-    let m = h.state().message().unwrap();
+    let m = h.state().problem_lines();
     assert!(
-        m.lines.iter().any(|l| l.contains("unsupported_axis_mode")),
+        m.iter().any(|l| l.contains("unsupported_axis_mode")),
         "{m:?}"
     );
 }
