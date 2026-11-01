@@ -361,6 +361,9 @@ impl Form {
                 self.values.insert(format!("{key}#"), n.to_string());
                 for i in 0..n {
                     let item = format!("{key}/{i}");
+                    // Which item of the value it was, so that what the form does not show of
+                    // it stays with it when an item before it is removed.
+                    self.values.insert(format!("{item}#"), i.to_string());
                     for sub in fields {
                         self.load_field(sub, &item, root);
                     }
@@ -378,6 +381,7 @@ impl Form {
     fn add_item(&mut self, key: &str, fields: &[Field]) {
         let n = self.count(key);
         let item = format!("{key}/{n}");
+        self.values.insert(format!("{item}#"), String::new());
         for sub in fields {
             self.load_field(sub, &item, &Value::Null);
         }
@@ -622,8 +626,10 @@ impl Form {
                 let old = out.pointer(&key).and_then(Value::as_array).cloned();
                 let items = (0..n)
                     .map(|i| {
+                        let was = self.text(&format!("{key}/{i}#")).parse::<usize>().ok();
                         old.as_ref()
-                            .and_then(|a| a.get(i))
+                            .zip(was)
+                            .and_then(|(a, j)| a.get(j))
                             .filter(|v| v.is_object())
                             .cloned()
                             .unwrap_or_else(|| Value::Object(Map::new()))
@@ -933,6 +939,10 @@ impl Form {
                     let item_key = format!("{key}/{i}");
                     let title = format!("{} {}", capitalised(item), i + 1);
                     theme::group(ui, &title, |ui| {
+                        // A problem with the item as a whole.
+                        if let Some(e) = self.error_text(&format!("{item_key}#")) {
+                            ui.colored_label(theme::color::ERROR, e);
+                        }
                         for sub in fields {
                             self.field_ui(ui, salt, sub, &item_key);
                         }

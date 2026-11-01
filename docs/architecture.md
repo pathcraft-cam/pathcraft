@@ -1559,7 +1559,7 @@ a field in it has an error), `ribbon_group` (buttons in a row with the group's n
 `Badge` beside the label), `ActionButton` (an icon before the text, or a large one above it for
 the ribbon, or an icon alone with its label as tooltip and accessibility label), `field_row`
 (the label in a column on the left, the field, the unit after it, the hint or the error under
-it, a dot for a required field, the whole label on hovering one cut short), `text_field`,
+it, or from the label column in a panel too narrow for a line of hint, a dot for a required field, the whole label on hovering one cut short), `text_field`,
 `notice` (a message framed and tinted in its severity's colour with its icon) and `status`
 (coloured text after its severity's icon). Widgets keep their accessibility labels: a button's
 is its text, a field's its whole label with the unit ("Cut feed (mm/min)", shown as "Cut feed"
@@ -1591,7 +1591,7 @@ open. A field the format requires is never under Advanced, except inside a choic
   kind's own essentials (facing: stepover; profile: side, tabs; pocket: stepover, pattern;
   drill: cycle), Depth (bottom, step down, and the entry for profile and pocket), Feeds and
   speeds (spindle, cut, plunge). Advanced: the kind's other fields (facing's pattern, pass
-  angle and overrun and its geometry selection, which facing ignores; profile's and pocket's
+  angle and overrun, and its geometry selection, which can only be all; profile's and pocket's
   direction; pocket's pattern angle; drill's hole diameters and R plane), Heights (top, the
   allowances), Feeds (ramp, lead) and Entry and linking (leads, retract). An editor shows only
   the shared fields its strategy reads (§3): a drill has no step down, allowances, entry, leads,
