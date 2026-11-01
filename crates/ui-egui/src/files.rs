@@ -1,0 +1,1003 @@
+//! Files (M2b.5, architecture §9.1): native open and save dialogs, drag-and-drop onto the
+//! window, the recent files and the start screen.
+//!
+//! The shell only picks paths here. Opening, saving, importing and exporting stay the registry
+//! commands they were (`job.open`, `job.save`, `part.import` with `job.edit`, `job.run`), run
+//! through [`Shell::call`] and listed in the Commands tab; typed absolute paths keep working
+//! beside the dialogs.
+//!
+//! What the desktop provides comes in through two traits the front end implements: a
+//! [`FileDialog`] (the app: rfd's native dialogs; the tests: a fake that answers from a list)
+//! and [`Settings`] (the app: a file in the user's configuration directory, written through its
+//! desktop `Host`; the tests: memory). Without them the dialog buttons are disabled with the
+//! reason, and no recent files are kept.
+//!
+//! Each file action starts an action of the Messages tab ([`crate::messages`]): open and save
+//! of [`Scope::Job`], an import of [`Scope::Import`], a drop of [`Scope::Drop`] (one drop is one
+//! action, whatever it opens and imports). Their errors go there, with the shell's codes in
+//! [`crate::messages::code`]; a problem with the stored recent files is a start-up notice.
+
+use crate::Shell;
+use crate::icons::Icon;
+use crate::messages::Scope;
+use crate::messages::code;
+use crate::theme;
+use crate::theme::ActionButton;
+use egui::Ui;
+use pathcraft_engine::Severity;
+use serde_json::Value;
+use serde_json::json;
+use std::path::Path;
+
+/// A file filter of a dialog: its name and the extensions it shows (without the dot).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Filter {
+    pub name: &'static str,
+    pub extensions: &'static [&'static str],
+}
+
+/// The extensions of the part formats `part.import` reads.
+pub const PART_EXTENSIONS: [&str; 6] = ["stl", "3mf", "step", "stp", "dxf", "svg"];
+
+/// Job files.
+pub const JOB_FILTERS: &[Filter] = &[Filter {
+    name: "PathCraft job (.json)",
+    extensions: &["json"],
+}];
+
+/// Parts and drawings: all of them first, then each format.
+pub const PART_FILTERS: &[Filter] = &[
+    Filter {
+        name: "Parts and drawings",
+        extensions: &PART_EXTENSIONS,
+    },
+    Filter {
+        name: "STL mesh (.stl)",
+        extensions: &["stl"],
+    },
+    Filter {
+        name: "3MF package (.3mf)",
+        extensions: &["3mf"],
+    },
+    Filter {
+        name: "STEP model (.step, .stp)",
+        extensions: &["step", "stp"],
+    },
+    Filter {
+        name: "DXF drawing (.dxf)",
+        extensions: &["dxf"],
+    },
+    Filter {
+        name: "SVG drawing (.svg)",
+        extensions: &["svg"],
+    },
+];
+
+/// G-code programs, for the export.
+pub const GCODE_FILTERS: &[Filter] = &[Filter {
+    name: "G-code (.nc, .gcode, .ngc, .tap)",
+    extensions: &["nc", "gcode", "ngc", "tap"],
+}];
+
+/// What a dialog is asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DialogRequest {
+    pub title: &'static str,
+    pub filters: &'static [Filter],
+    /// The directory it starts in, absolute.
+    pub directory: Option<String>,
+    /// A save dialog's suggested file name.
+    pub file_name: Option<String>,
+}
+
+/// A dialog's answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Picked {
+    /// The absolute path chosen.
+    Path(String),
+    /// The user closed the dialog without choosing: nothing happens.
+    Cancelled,
+    /// The dialog could not be shown, or its answer cannot be used (a path that is not valid
+    /// text): shown as an error, the user types the path instead.
+    Failed(String),
+}
+
+/// Native file dialogs. They only pick a path; the command that uses it is the shell's.
+pub trait FileDialog {
+    fn open(&mut self, request: &DialogRequest) -> Picked;
+    fn save(&mut self, request: &DialogRequest) -> Picked;
+}
+
+/// The shell's small store of settings (the recent files), by name, and whether a file is
+/// there (recent files that are gone are shown as missing).
+pub trait Settings {
+    /// The stored bytes, `None` when nothing was stored yet.
+    fn load(&self, name: &str) -> Result<Option<Vec<u8>>, String>;
+    fn store(&mut self, name: &str, bytes: &[u8]) -> Result<(), String>;
+    fn exists(&self, path: &str) -> bool;
+}
+
+/// What a file is, by its extension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileKind {
+    /// A job file (`.json`): it opens the job.
+    Job,
+    /// A part or drawing (`PART_EXTENSIONS`): it is imported into the open job, or into a new
+    /// one.
+    Part,
+}
+
+impl FileKind {
+    fn name(self) -> &'static str {
+        match self {
+            FileKind::Job => "job",
+            FileKind::Part => "part",
+        }
+    }
+}
+
+/// The extension of `path`, lower case, without the dot; empty when it has none.
+fn extension(path: &str) -> String {
+    Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default()
+}
+
+/// The kind of `path` by its extension, `None` for anything else.
+pub fn kind_of(path: &str) -> Option<FileKind> {
+    let ext = extension(path);
+    if ext == "json" {
+        Some(FileKind::Job)
+    } else if PART_EXTENSIONS.contains(&ext.as_str()) {
+        Some(FileKind::Part)
+    } else {
+        None
+    }
+}
+
+/// What PathCraft opens, for an error about a file it does not.
+const WHAT_OPENS: &str = "PathCraft opens job files (.json) and imports STL, 3MF, STEP (.step, \
+                          .stp), DXF and SVG parts";
+
+/// Why `path` is not opened: its extension names no format PathCraft reads.
+fn not_read(path: &str) -> String {
+    match extension(path).as_str() {
+        "" => format!("{path}: a file without an extension; {WHAT_OPENS}"),
+        ext => format!("{path}: .{ext} is not a file PathCraft reads: {WHAT_OPENS}"),
+    }
+}
+
+/// The most files one drop opens or imports; the rest are listed as left out.
+pub const MAX_DROPPED: usize = 32;
+
+/// The file name of `path`, or the whole path.
+pub(crate) fn file_name(path: &str) -> &str {
+    Path::new(path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(path)
+}
+
+/// The directory of `path`, or nothing.
+fn directory(path: &str) -> Option<String> {
+    Path::new(path)
+        .parent()
+        .and_then(|p| p.to_str())
+        .filter(|p| !p.is_empty())
+        .map(str::to_owned)
+}
+
+/// The file name without its extension, as a job's or a part's name.
+fn stem(path: &str) -> &str {
+    Path::new(path)
+        .file_stem()
+        .and_then(|n| n.to_str())
+        .unwrap_or("part")
+}
+
+// ---------------------------------------------------------------------------------------------
+// Recent files.
+
+/// The settings name of the recent files list.
+pub const RECENT_NAME: &str = "recent.json";
+
+/// The schema id of the recent files list (`{"schema", "files": [{"path", "kind"}]}`).
+pub const RECENT_SCHEMA: &str = "pathcraft.recent/1";
+
+/// The most recent files kept; older ones drop off the end.
+pub const MAX_RECENT: usize = 10;
+
+/// The largest recent files list read; a larger file is not one this shell wrote.
+pub const MAX_RECENT_BYTES: usize = 64 * 1024;
+
+/// One recent file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecentEntry {
+    /// Absolute.
+    pub path: String,
+    pub kind: FileKind,
+}
+
+/// The recent files, newest first, at most [`MAX_RECENT`], each path once.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RecentFiles {
+    entries: Vec<RecentEntry>,
+}
+
+impl RecentFiles {
+    pub fn entries(&self) -> &[RecentEntry] {
+        &self.entries
+    }
+
+    /// Puts `path` first (moving it there if it is listed already) and drops the oldest past
+    /// [`MAX_RECENT`].
+    pub fn add(&mut self, path: &str, kind: FileKind) {
+        self.entries.retain(|e| e.path != path);
+        self.entries.insert(
+            0,
+            RecentEntry {
+                path: path.to_owned(),
+                kind,
+            },
+        );
+        self.entries.truncate(MAX_RECENT);
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    /// The newest entry of a kind.
+    pub fn newest(&self, kind: FileKind) -> Option<&RecentEntry> {
+        self.entries.iter().find(|e| e.kind == kind)
+    }
+
+    /// The list as it is stored.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let files: Vec<Value> = self
+            .entries
+            .iter()
+            .map(|e| json!({ "path": e.path, "kind": e.kind.name() }))
+            .collect();
+        let v = json!({ "schema": RECENT_SCHEMA, "files": files });
+        let mut s = serde_json::to_string_pretty(&v).unwrap_or_default();
+        s.push('\n');
+        s.into_bytes()
+    }
+
+    /// Reads a stored list. Whatever is wrong with it is a problem to report, never a panic:
+    /// a file that is not such a list gives an empty list; entries that are not absolute
+    /// paths of a known kind, repeats and those past [`MAX_RECENT`] are left out.
+    pub fn parse(bytes: &[u8]) -> (RecentFiles, Vec<String>) {
+        let mut problems = Vec::new();
+        let mut list = RecentFiles::default();
+        if bytes.len() > MAX_RECENT_BYTES {
+            problems.push(format!(
+                "the recent files list is larger than {MAX_RECENT_BYTES} bytes; it starts empty"
+            ));
+            return (list, problems);
+        }
+        let v: Value = match serde_json::from_slice(bytes) {
+            Ok(v) => v,
+            Err(e) => {
+                problems.push(format!(
+                    "the recent files list is not valid JSON ({e}); it starts empty"
+                ));
+                return (list, problems);
+            }
+        };
+        if v["schema"] != RECENT_SCHEMA {
+            problems.push(format!(
+                "the recent files list is not a {RECENT_SCHEMA} list; it starts empty"
+            ));
+            return (list, problems);
+        }
+        let Some(files) = v["files"].as_array() else {
+            problems.push("the recent files list has no `files` array; it starts empty".into());
+            return (list, problems);
+        };
+        let mut left_out = 0usize;
+        for f in files {
+            let kind = match f["kind"].as_str() {
+                Some("job") => Some(FileKind::Job),
+                Some("part") => Some(FileKind::Part),
+                _ => None,
+            };
+            let path = f["path"].as_str().filter(|p| Path::new(p).is_absolute());
+            match (path, kind) {
+                (Some(path), Some(kind))
+                    if list.entries.len() < MAX_RECENT
+                        && !list.entries.iter().any(|e| e.path == path) =>
+                {
+                    list.entries.push(RecentEntry {
+                        path: path.to_owned(),
+                        kind,
+                    });
+                }
+                _ => left_out = left_out.saturating_add(1),
+            }
+        }
+        if left_out > 0 {
+            problems.push(format!(
+                "{left_out} entries of the recent files list were left out (not an absolute \
+                 path of a job or part, listed twice, or more than {MAX_RECENT})"
+            ));
+        }
+        (list, problems)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Examples.
+
+/// A job of the examples (the repository's `corpus/`, parts generated in code), on the start
+/// screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Example {
+    /// Its directory's name (`07-pocket-rect`).
+    pub name: String,
+    /// The absolute path of its job file.
+    pub job: String,
+    /// What it shows (the job's `meta.notes`), for the tooltip.
+    pub notes: String,
+}
+
+/// The front end's file services and what the shell keeps of them.
+#[derive(Default)]
+pub(crate) struct Files {
+    pub dialog: Option<Box<dyn FileDialog>>,
+    pub settings: Option<Box<dyn Settings>>,
+    pub recent: RecentFiles,
+    pub examples: Vec<Example>,
+    /// Where the examples were looked for and why there are none, for the start screen.
+    pub examples_note: Option<String>,
+}
+
+/// The label prefixes of the start screen's (and the Open recent menu's) rows; the rest of the
+/// label is the file. [`crate::actions::ROWS`] names their commands.
+pub const RECENT_JOB: &str = "Recent job: ";
+pub const RECENT_PART: &str = "Recent part: ";
+pub const EXAMPLE: &str = "Example: ";
+
+/// The label of a recent entry's row.
+pub fn recent_label(e: &RecentEntry) -> String {
+    let prefix = match e.kind {
+        FileKind::Job => RECENT_JOB,
+        FileKind::Part => RECENT_PART,
+    };
+    match directory(&e.path) {
+        Some(dir) => format!("{prefix}{} in {dir}", file_name(&e.path)),
+        None => format!("{prefix}{}", e.path),
+    }
+}
+
+/// The scope of an action on a file of `kind`.
+fn scope_of(kind: FileKind) -> Scope {
+    match kind {
+        FileKind::Job => Scope::Job,
+        FileKind::Part => Scope::Import,
+    }
+}
+
+impl Shell {
+    /// The front end's native file dialogs (M2b.5); without them the dialog buttons are
+    /// disabled and paths are typed.
+    pub fn with_dialog(mut self, dialog: Box<dyn FileDialog>) -> Self {
+        self.files.dialog = Some(dialog);
+        self
+    }
+
+    /// The front end's settings store: the recent files are read from it on the first frame
+    /// and written to it after every change.
+    pub fn with_settings(mut self, settings: Box<dyn Settings>) -> Self {
+        self.files.settings = Some(settings);
+        self
+    }
+
+    /// The examples for the start screen; `note` says why there are none, when there are none.
+    pub fn with_examples(mut self, examples: Vec<Example>, note: Option<String>) -> Self {
+        self.files.examples = examples;
+        self.files.examples_note = note;
+        self
+    }
+
+    pub fn recent(&self) -> &RecentFiles {
+        &self.files.recent
+    }
+
+    /// Reads the recent files (first frame); a problem with them is a start-up notice (the
+    /// Messages tab), and the list starts as much as could be read.
+    pub(crate) fn load_recent(&mut self) {
+        let Some(s) = &self.files.settings else {
+            return;
+        };
+        match s.load(RECENT_NAME) {
+            Ok(None) => {}
+            Ok(Some(bytes)) => {
+                let (list, problems) = RecentFiles::parse(&bytes);
+                self.files.recent = list;
+                for p in problems {
+                    self.notice(p);
+                }
+            }
+            Err(e) => self.notice(format!(
+                "the recent files list cannot be read ({e}); it starts empty"
+            )),
+        }
+    }
+
+    /// Puts `path` first in the recent files and stores the list.
+    fn remember(&mut self, path: &str, kind: FileKind) {
+        if self.files.settings.is_none() {
+            return;
+        }
+        self.files.recent.add(path, kind);
+        self.store_recent();
+    }
+
+    /// Writes the recent files list; a failure is a warning of the action under way, which
+    /// itself is done.
+    fn store_recent(&mut self) {
+        let bytes = self.files.recent.to_bytes();
+        let Some(s) = self.files.settings.as_mut() else {
+            return;
+        };
+        if let Err(e) = s.store(RECENT_NAME, &bytes) {
+            self.msgs.push(
+                Severity::Warning,
+                code::RECENT_NOT_SAVED,
+                format!("the recent files list cannot be saved: {e}"),
+                None,
+                None,
+            );
+        }
+    }
+
+    /// Whether a recent file is still there.
+    fn exists(&self, path: &str) -> bool {
+        self.files.settings.as_ref().is_some_and(|s| s.exists(path))
+    }
+
+    /// Why the dialog buttons are disabled, if they are.
+    pub(crate) fn dialog_ready(&self) -> Result<(), &'static str> {
+        if self.files.dialog.is_some() {
+            Ok(())
+        } else {
+            Err("No file dialog here: type the path")
+        }
+    }
+
+    /// An error of the action under way, with one of the shell's codes.
+    fn file_error(&mut self, code: &str, text: String) {
+        self.msgs.push(Severity::Error, code, text, None, None);
+    }
+
+    /// Asks the dialog for a path; a cancel is `None`, a failure is an error of the action
+    /// under way.
+    fn pick(&mut self, save: bool, request: DialogRequest) -> Option<String> {
+        let Some(d) = self.files.dialog.as_mut() else {
+            self.file_error(
+                code::NO_FILE_DIALOG,
+                "no file dialog is available: type the file's absolute path".into(),
+            );
+            return None;
+        };
+        let picked = if save {
+            d.save(&request)
+        } else {
+            d.open(&request)
+        };
+        match picked {
+            Picked::Path(p) if Path::new(&p).is_absolute() => Some(p),
+            Picked::Path(p) => {
+                self.file_error(
+                    code::FILE_DIALOG_FAILED,
+                    format!(
+                        "{p}: the file dialog returned a relative path; type the absolute path"
+                    ),
+                );
+                None
+            }
+            Picked::Cancelled => None,
+            Picked::Failed(e) => {
+                self.file_error(
+                    code::FILE_DIALOG_FAILED,
+                    format!("the file dialog failed: {e}; type the file's absolute path instead"),
+                );
+                None
+            }
+        }
+    }
+
+    /// The directory a dialog for `kind` starts in: that of the open job, else of the newest
+    /// recent file of the kind.
+    fn start_dir(&self, kind: FileKind) -> Option<String> {
+        let job = self.ws.job.as_ref().and_then(|j| j.path.as_deref());
+        let recent = self.files.recent.newest(kind).map(|e| e.path.as_str());
+        match kind {
+            FileKind::Job => job.or(recent),
+            FileKind::Part => recent.or(job),
+        }
+        .and_then(directory)
+    }
+
+    /// *Open…*: the dialog picks a job file, `job.open` opens it.
+    pub(crate) fn open_dialog(&mut self) {
+        self.begin(Scope::Job);
+        let request = DialogRequest {
+            title: "Open a job",
+            filters: JOB_FILTERS,
+            directory: self.start_dir(FileKind::Job),
+            file_name: None,
+        };
+        if let Some(path) = self.pick(false, request) {
+            self.open_file(&path, FileKind::Job);
+        }
+    }
+
+    /// *Import part…* (and the start screen's *Import a part…*): the dialog picks a part, which
+    /// is imported into the open job, or into a new one.
+    pub(crate) fn import_dialog(&mut self) {
+        self.begin(Scope::Import);
+        let request = DialogRequest {
+            title: "Import a part",
+            filters: PART_FILTERS,
+            directory: self.start_dir(FileKind::Part),
+            file_name: None,
+        };
+        if let Some(path) = self.pick(false, request) {
+            self.open_file(&path, FileKind::Part);
+        }
+    }
+
+    /// *Save as…*: the dialog picks where, `job.save` writes it there. A name without an
+    /// extension gets `.pcjob.json`; another extension than `.json` is refused.
+    pub(crate) fn save_as_dialog(&mut self) {
+        let Some(j) = &self.ws.job else {
+            return;
+        };
+        let name = j.job["meta"]["name"]
+            .as_str()
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or("job");
+        let file_name = match &j.path {
+            Some(p) => file_name(p).to_owned(),
+            None => format!("{name}.pcjob.json"),
+        };
+        self.begin(Scope::Job);
+        let request = DialogRequest {
+            title: "Save the job as",
+            filters: JOB_FILTERS,
+            directory: self.start_dir(FileKind::Job),
+            file_name: Some(file_name),
+        };
+        let Some(mut path) = self.pick(true, request) else {
+            return;
+        };
+        match extension(&path).as_str() {
+            "" => path.push_str(".pcjob.json"),
+            "json" => {}
+            other => {
+                self.file_error(
+                    code::JOB_FILE_EXTENSION,
+                    format!("{path}: a job file ends in .json, not .{other}; nothing was saved"),
+                );
+                return;
+            }
+        }
+        self.save_job_to(&path);
+    }
+
+    /// `job.save` to `path` (Save as, typed or picked); the file becomes a recent one.
+    pub(crate) fn save_job_to(&mut self, path: &str) {
+        self.begin(Scope::Job);
+        if self.edit("job.save", json!({ "path": path })).is_some() {
+            self.remember(path, FileKind::Job);
+        }
+    }
+
+    /// `job.save` to the job's own file.
+    pub(crate) fn save_job(&mut self) {
+        self.begin(Scope::Job);
+        if self.edit("job.save", json!({})).is_some()
+            && let Some(p) = self.ws.job.as_ref().and_then(|j| j.path.clone())
+        {
+            self.remember(&p, FileKind::Job);
+        }
+    }
+
+    /// *Export G-code…*: the dialog picks the output file, then *Export G-code* writes it. A
+    /// name without an extension gets `.nc`.
+    pub(crate) fn export_dialog(&mut self) {
+        let name = self
+            .ws
+            .job
+            .as_ref()
+            .and_then(|j| j.job["meta"]["name"].as_str())
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or("job")
+            .to_owned();
+        let setup = self.setup.clone().unwrap_or_default();
+        self.begin(Scope::Export(setup.clone()));
+        let request = DialogRequest {
+            title: "Export G-code to",
+            filters: GCODE_FILTERS,
+            directory: self.start_dir(FileKind::Job),
+            file_name: Some(format!("{name}-{setup}.nc")),
+        };
+        let Some(mut path) = self.pick(true, request) else {
+            return;
+        };
+        if extension(&path).is_empty() {
+            path.push_str(".nc");
+        }
+        self.panel.export_path = path;
+        self.export();
+    }
+
+    /// Opens a job file or imports a part, as `expected`: from a dialog (what it was asked
+    /// for) or a recent file. A file of the other kind, or of none, is an error and runs
+    /// nothing.
+    pub(crate) fn open_file(&mut self, path: &str, expected: FileKind) {
+        self.begin(scope_of(expected));
+        match (kind_of(path), expected) {
+            (None, _) => self.file_error(code::UNKNOWN_FILE_TYPE, not_read(path)),
+            (Some(FileKind::Part), FileKind::Job) => self.file_error(
+                code::WRONG_FILE_TYPE,
+                format!(
+                    "{path} is a part, not a job file (.json): import it with Import part… or \
+                     drop it on the window"
+                ),
+            ),
+            (Some(FileKind::Job), FileKind::Part) => self.file_error(
+                code::WRONG_FILE_TYPE,
+                format!(
+                    "{path} is a job file, not a part: open it with Open… or drop it on the \
+                     window"
+                ),
+            ),
+            (Some(FileKind::Job), FileKind::Job) => {
+                self.open_job_file_in(path);
+            }
+            (Some(FileKind::Part), FileKind::Part) => self.import_into_job_in(path),
+        }
+    }
+
+    /// `job.open` of a job file (the typed path, an example); it becomes a recent file.
+    pub(crate) fn open_job_file(&mut self, path: &str) {
+        self.begin(Scope::Job);
+        self.open_job_file_in(path);
+    }
+
+    /// [`Shell::open_job_file`] within the action under way; false when it did not open.
+    fn open_job_file_in(&mut self, path: &str) -> bool {
+        let p = json!({ "path": path, "discard": self.ws.discard });
+        let opened = self.open_job_in("job.open", p);
+        if opened {
+            self.remember(path, FileKind::Job);
+        }
+        opened
+    }
+
+    /// Imports a part into the open job; without one, a new job for the machine chosen in the
+    /// Job tab, named after the file, comes first. One import action, the new job included.
+    pub(crate) fn import_into_job(&mut self, path: &str) {
+        self.begin(Scope::Import);
+        self.import_into_job_in(path);
+    }
+
+    /// [`Shell::import_into_job`] within the action under way.
+    fn import_into_job_in(&mut self, path: &str) {
+        if self.ws.job.is_none() {
+            if self.ws.new_machine.is_empty() {
+                self.file_error(
+                    code::NO_MACHINE,
+                    format!(
+                        "{path}: no job is open and the machine library is empty, so no new \
+                         job can be started for it"
+                    ),
+                );
+                return;
+            }
+            let p = json!({
+                "machine": self.ws.new_machine,
+                "name": stem(path),
+                "discard": self.ws.discard,
+            });
+            if !self.open_job_in("job.new", p) {
+                return;
+            }
+        }
+        if self.import_part_at(path) {
+            self.remember(path, FileKind::Part);
+        }
+    }
+
+    /// Files dropped onto the window this frame: a job file opens the job, parts are imported
+    /// into it (or into a new job, as [`Shell::import_into_job`]). At most one job file opens
+    /// at a time; every file that is not used is said, with why.
+    pub(crate) fn drop_files(&mut self, ctx: &egui::Context) {
+        let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+        if dropped.is_empty() {
+            return;
+        }
+        let paths: Vec<Result<String, String>> = dropped
+            .iter()
+            .map(|f| {
+                let p = f.path();
+                match p.to_str() {
+                    Some(s) if p.is_absolute() => Ok(s.to_owned()),
+                    Some(s) => Err(format!(
+                        "{s}: the dropped file came without its absolute path; open it with \
+                         Open… or Import part…"
+                    )),
+                    None => Err(format!(
+                        "{}: the path is not valid text; rename the file or its directory",
+                        p.display()
+                    )),
+                }
+            })
+            .collect();
+        self.open_dropped(paths);
+        self.repaint = true;
+    }
+
+    /// The work of [`Shell::drop_files`] on the dropped paths (or why one has none): one
+    /// action of [`Scope::Drop`], so every message of what it opened and imported stays, in
+    /// order, followed by the files it did not use.
+    pub(crate) fn open_dropped(&mut self, paths: Vec<Result<String, String>>) {
+        self.begin(Scope::Drop);
+        let mut problems: Vec<(&'static str, String)> = Vec::new();
+        let mut job: Option<String> = None;
+        let mut parts: Vec<String> = Vec::new();
+        let total = paths.len();
+        if total > MAX_DROPPED {
+            problems.push((
+                code::DROP_LEFT_OUT,
+                format!(
+                    "{} of the {total} dropped files were left out: one drop takes at most \
+                     {MAX_DROPPED}",
+                    total - MAX_DROPPED
+                ),
+            ));
+        }
+        for p in paths.into_iter().take(MAX_DROPPED) {
+            match p {
+                Err(e) => problems.push((code::DROPPED_PATH_UNUSABLE, e)),
+                Ok(p) => match kind_of(&p) {
+                    Some(FileKind::Job) if job.is_none() => job = Some(p),
+                    Some(FileKind::Job) => problems.push((
+                        code::DROP_LEFT_OUT,
+                        format!("{p}: only one job opens at a time; it was not opened"),
+                    )),
+                    Some(FileKind::Part) => parts.push(p),
+                    None => problems.push((code::UNKNOWN_FILE_TYPE, not_read(&p))),
+                },
+            }
+        }
+        let job_failed = match &job {
+            Some(j) => !self.open_job_file_in(j),
+            None => false,
+        };
+        if job_failed && !parts.is_empty() {
+            // Into whichever job happens to be open instead would surprise.
+            problems.push((
+                code::DROP_LEFT_OUT,
+                format!(
+                    "{}: not imported, because the job dropped with them did not open",
+                    parts.join(", ")
+                ),
+            ));
+            parts.clear();
+        }
+        for p in parts {
+            self.import_into_job_in(&p);
+        }
+        for (code, text) in problems {
+            self.file_error(code, text);
+        }
+    }
+
+    /// While files are dragged over the window: what dropping them does.
+    pub(crate) fn drop_hint(&self, ctx: &egui::Context) {
+        let hovered = ctx.input(|i| i.raw.hovered_files.len());
+        if hovered == 0 {
+            return;
+        }
+        let rect = ctx.content_rect();
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::new("drop_hint"),
+        ));
+        painter.rect_filled(rect, 0.0, egui::Color32::from_black_alpha(170));
+        let text = if self.ws.job.is_some() {
+            "Drop to open a job file (.json) or import STL, 3MF, STEP, DXF or SVG parts into this job"
+        } else {
+            "Drop to open a job file (.json) or start a new job from STL, 3MF, STEP, DXF or SVG parts"
+        };
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            text,
+            egui::FontId::proportional(theme::size::HEADING),
+            theme::color::HEADING,
+        );
+    }
+
+    /// The rows of the recent files: a click opens or imports it; a file that is gone is
+    /// shown as missing and cannot be clicked.
+    fn recent_rows(&mut self, ui: &mut Ui, in_menu: bool) {
+        let entries = self.files.recent.entries().to_vec();
+        let mut chosen = None;
+        for e in &entries {
+            let label = recent_label(e);
+            let there = self.exists(&e.path);
+            let icon = match e.kind {
+                FileKind::Job => Icon::Open,
+                FileKind::Part => Icon::Part,
+            };
+            ui.horizontal(|ui| {
+                let r = ui.add_enabled(there, ActionButton::new(&label).icon(icon).small());
+                let r = if there {
+                    r.on_hover_text(match e.kind {
+                        FileKind::Job => "Runs job.open",
+                        FileKind::Part if self.ws.job.is_some() => {
+                            "Runs part.import, then job.edit (into the open job)"
+                        }
+                        FileKind::Part => {
+                            "Runs job.new, part.import, then job.edit (a new job for it)"
+                        }
+                    })
+                } else {
+                    r.on_disabled_hover_text("The file is not there any more")
+                };
+                if r.clicked() {
+                    chosen = Some(e.clone());
+                }
+                if !there {
+                    theme::status(ui, theme::Severity::Warning, "missing");
+                }
+            });
+        }
+        if let Some(e) = chosen {
+            if in_menu {
+                ui.close();
+            }
+            self.open_file(&e.path, e.kind);
+        }
+    }
+
+    /// The Job tab's *Open recent* menu, its tooltip that of the other ribbon buttons
+    /// ([`crate::ribbon::hover_ui`]).
+    pub(crate) fn recent_menu(&mut self, ui: &mut Ui) {
+        let none = self.files.recent.entries().is_empty();
+        ui.add_enabled_ui(!none, |ui| {
+            let r = ui
+                .menu_button("Open recent", |ui| self.recent_rows(ui, true))
+                .response;
+            if none {
+                r.on_disabled_hover_ui(|ui| {
+                    crate::ribbon::hover_ui(ui, "Open recent", Some("No recent files yet"));
+                });
+            } else {
+                r.on_hover_ui(|ui| crate::ribbon::hover_ui(ui, "Open recent", None));
+            }
+        });
+    }
+
+    /// The start screen, in the 3D view's place while no job is open: New, Open, Import, the
+    /// recent files and the examples.
+    pub(crate) fn start_screen(&mut self, ui: &mut Ui) {
+        egui::ScrollArea::vertical()
+            .id_salt("start_screen")
+            .show(ui, |ui| {
+                ui.set_max_width(560.0f32.min(ui.available_width()));
+                ui.add_space(theme::space::L);
+                theme::heading(ui, "Start");
+                theme::hint(
+                    ui,
+                    "Start a job, open one, or drop job and part files onto the window (on X11, \
+                     Windows and macOS; the Wayland backend does not pass drops on yet).",
+                );
+                ui.add_space(theme::space::S);
+                theme::group_with(ui, Some(Icon::NewJob), "New", |ui| {
+                    let machine = if self.ws.new_machine.is_empty() {
+                        Err("The machine library is empty")
+                    } else {
+                        Ok(())
+                    };
+                    let dialog = self.dialog_ready();
+                    ui.horizontal_wrapped(|ui| {
+                        if start_button(ui, "Start a new job", Icon::NewJob, machine) {
+                            let p = json!({
+                                "machine": self.ws.new_machine,
+                                "name": self.ws.new_name,
+                                "discard": self.ws.discard,
+                            });
+                            self.open_job("job.new", p);
+                        }
+                        if start_button(ui, "Open a job…", Icon::Open, dialog) {
+                            self.open_dialog();
+                        }
+                        if start_button(ui, "Import a part…", Icon::Import, dialog.and(machine)) {
+                            self.import_dialog();
+                        }
+                    });
+                    let m = if self.ws.new_machine.is_empty() {
+                        "no machine".to_owned()
+                    } else {
+                        self.ws.new_machine.clone()
+                    };
+                    theme::hint(
+                        ui,
+                        format!(
+                            "A new job is for the machine chosen in the Job tab ({m}); an \
+                             imported part starts a job named after its file."
+                        ),
+                    );
+                });
+                theme::group_with(ui, Some(Icon::Open), "Recent files", |ui| {
+                    if self.files.settings.is_none() {
+                        theme::hint(ui, "Recent files are not kept here (no settings store).");
+                    } else if self.files.recent.entries().is_empty() {
+                        theme::hint(ui, "Nothing opened yet.");
+                    } else {
+                        self.recent_rows(ui, false);
+                        if ui
+                            .add(ActionButton::new("Clear recent files").small())
+                            .clicked()
+                        {
+                            self.begin(Scope::Job);
+                            self.files.recent.clear();
+                            self.store_recent();
+                        }
+                    }
+                });
+                theme::group_with(ui, Some(Icon::Part), "Examples", |ui| {
+                    if self.files.examples.is_empty() {
+                        let note = self
+                            .files
+                            .examples_note
+                            .clone()
+                            .unwrap_or_else(|| "No examples here.".to_owned());
+                        theme::hint(ui, note);
+                    } else {
+                        theme::hint(
+                            ui,
+                            "The corpus jobs, with parts generated in code. Save as… keeps your \
+                             changes outside the examples.",
+                        );
+                    }
+                    let mut chosen = None;
+                    for ex in &self.files.examples {
+                        let label = format!("{EXAMPLE}{}", ex.name);
+                        let mut r = ui.add(ActionButton::new(&label).icon(Icon::Open).small());
+                        if !ex.notes.is_empty() {
+                            r = r.on_hover_text(format!("{} (runs job.open)", ex.notes));
+                        }
+                        if r.clicked() {
+                            chosen = Some(ex.job.clone());
+                        }
+                    }
+                    if let Some(job) = chosen {
+                        self.open_job_file(&job);
+                    }
+                });
+            });
+    }
+}
+
+/// A start screen button: disabled with its reason, its commands as the tooltip.
+fn start_button(ui: &mut Ui, label: &str, icon: Icon, enabled: Result<(), &str>) -> bool {
+    let r = ui.add_enabled(enabled.is_ok(), ActionButton::new(label).icon(icon).large());
+    let r = match enabled {
+        Ok(()) => match crate::actions::tooltip(label) {
+            Some(t) => r.on_hover_text(t),
+            None => r,
+        },
+        Err(why) => r.on_disabled_hover_text(why),
+    };
+    r.clicked()
+}

@@ -179,14 +179,18 @@ fn every_ribbon_button_says_what_it_does_and_which_commands_it_runs() {
     for label in [
         "Calculate all",
         "New job",
+        "Open…",
         "Open",
+        "Open recent",
         "Save",
         "Save as",
+        "Save as…",
         "Undo",
         "Redo",
         "Add setup",
         "Remove setup",
         "Edit tools",
+        "Import part…",
         "Import part",
         "Show parts",
         "Add facing",
@@ -199,6 +203,7 @@ fn every_ribbon_button_says_what_it_does_and_which_commands_it_runs() {
         "Calculate setup",
         "Play back",
         "Show verify report",
+        "Export G-code…",
         "Export G-code",
     ] {
         assert!(seen.contains(label), "{label}: {seen:?}");

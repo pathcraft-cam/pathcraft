@@ -67,8 +67,26 @@ pub mod code {
     pub const MORE_MESSAGES: &str = "more_messages";
     /// The 3D view of a job without a setup (shown in the view).
     pub const NO_SETUP: &str = "no_setup";
+    /// A file dialog was asked for where there is none (M2b.5).
+    pub const NO_FILE_DIALOG: &str = "no_file_dialog";
+    /// The file dialog failed, or answered with a path that cannot be used.
+    pub const FILE_DIALOG_FAILED: &str = "file_dialog_failed";
+    /// A file whose extension names no format PathCraft reads.
+    pub const UNKNOWN_FILE_TYPE: &str = "unknown_file_type";
+    /// A part where a job file was asked for, or a job file where a part was.
+    pub const WRONG_FILE_TYPE: &str = "wrong_file_type";
+    /// Save as… to a name that does not end in `.json`.
+    pub const JOB_FILE_EXTENSION: &str = "job_file_extension";
+    /// A part without a job, and no machine to start a job for it.
+    pub const NO_MACHINE: &str = "no_machine";
+    /// The recent files list could not be stored.
+    pub const RECENT_NOT_SAVED: &str = "recent_not_saved";
+    /// A dropped file was not used (too many, a second job, parts whose job did not open).
+    pub const DROP_LEFT_OUT: &str = "drop_left_out";
+    /// A dropped file came without a usable path.
+    pub const DROPPED_PATH_UNUSABLE: &str = "dropped_path_unusable";
 
-    pub const ALL: [&str; 9] = [
+    pub const ALL: [&str; 18] = [
         START_UP,
         INVALID_FIELD,
         NOTHING_CHANGED,
@@ -78,6 +96,15 @@ pub mod code {
         UNREADABLE_DIAGNOSTIC,
         MORE_MESSAGES,
         NO_SETUP,
+        NO_FILE_DIALOG,
+        FILE_DIALOG_FAILED,
+        UNKNOWN_FILE_TYPE,
+        WRONG_FILE_TYPE,
+        JOB_FILE_EXTENSION,
+        NO_MACHINE,
+        RECENT_NOT_SAVED,
+        DROP_LEFT_OUT,
+        DROPPED_PATH_UNUSABLE,
     ];
 }
 
@@ -158,6 +185,71 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
         "The 3D view shows one setup's part and stock, and the job has no setup.",
         "Add a setup in the Job tab.",
     ),
+    ui(
+        code::NO_FILE_DIALOG,
+        "No file dialog",
+        "This front end has no native file dialog, so a file cannot be picked from one.",
+        "Type the file's absolute path beside the button instead.",
+    ),
+    ui(
+        code::FILE_DIALOG_FAILED,
+        "File dialog failed",
+        "The system's file dialog could not be shown, or it answered with a path that cannot \
+         be used (not absolute); nothing was opened or saved.",
+        "Type the file's absolute path instead; on Linux, check that a desktop portal is \
+         running.",
+    ),
+    ui(
+        code::UNKNOWN_FILE_TYPE,
+        "File type not read",
+        "The file's extension names no format PathCraft reads: it opens job files (.json) and \
+         imports STL, 3MF, STEP (.step, .stp), DXF and SVG parts.",
+        "Export the file in one of these formats, or give it its right extension.",
+    ),
+    ui(
+        code::WRONG_FILE_TYPE,
+        "Wrong kind of file",
+        "A part was picked where a job file was asked for, or a job file where a part was; \
+         nothing was run.",
+        "Open job files with Open…, import parts with Import part…, or drop either on the \
+         window.",
+    ),
+    ui(
+        code::JOB_FILE_EXTENSION,
+        "Job file name",
+        "A job file ends in .json; a name with another extension was given, so nothing was \
+         saved.",
+        "Save again with a name ending in .json, or without an extension (.pcjob.json is \
+         added).",
+    ),
+    ui(
+        code::NO_MACHINE,
+        "No machine for a new job",
+        "A part without an open job starts a new job, which needs a machine, and the machine \
+         library is empty.",
+        "Fix the machine library (see the start-up messages), or open a job first.",
+    ),
+    ui(
+        code::RECENT_NOT_SAVED,
+        "Recent files not saved",
+        "The action is done, but the list of recent files could not be written to the \
+         settings; it is kept until PathCraft closes.",
+        "Check that PathCraft's settings directory (in the user's configuration directory) can be written.",
+    ),
+    ui(
+        code::DROP_LEFT_OUT,
+        "Dropped file not used",
+        "One drop opens at most one job and a limited number of files, and parts dropped \
+         with a job that did not open are not imported into another; this file was left out.",
+        "Drop it again on its own, or open it with Open… or Import part….",
+    ),
+    ui(
+        code::DROPPED_PATH_UNUSABLE,
+        "Dropped file without a path",
+        "The dropped file came without an absolute path PathCraft can use (it is relative, \
+         or not valid text).",
+        "Open it with Open… or Import part…, or rename the file or its directory.",
+    ),
 ];
 
 /// The explanation of an engine code or of one of the shell's own.
@@ -177,8 +269,10 @@ pub enum Scope {
     /// An editor's apply or a remove, by the editor's key: `op:<id>`, `setup:<id>`,
     /// `part:<id>`, `tool:<id>`, `new-op`, `new-setup`, `new-tool`, `machine`.
     Edit(String),
-    /// Import part.
+    /// Import part (a new job for the part included).
     Import,
+    /// Files dropped onto the window: one drop, whatever it opens and imports.
+    Drop,
     /// The calculation of a setup.
     Calc(String),
     /// The export of a setup.
@@ -193,6 +287,7 @@ impl Scope {
             Scope::Job => "job file".to_owned(),
             Scope::History => "undo and redo".to_owned(),
             Scope::Import => "import".to_owned(),
+            Scope::Drop => "dropped files".to_owned(),
             Scope::Calc(s) => format!("calculation of setup {s}"),
             Scope::Export(s) => format!("export of setup {s}"),
             Scope::Edit(key) => match key.split_once(':') {

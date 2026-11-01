@@ -18,6 +18,13 @@ pathcraft-engine = { path = "../../crates/engine", features = ["step"] }
 pathcraft-job = { path = "../../crates/job" }
 pathcraft-mcp = { path = "../../crates/mcp" }
 pathcraft-ui-egui = { path = "../../crates/ui-egui", features = ["wgpu"] }
+# Native open and save dialogs (M2b.5). On Linux only the XDG desktop portal backend: rfd talks
+# to the portal over D-Bus through libdbus, which it loads at run time (dlopen), so the build
+# needs no system library, no pkg-config and no C compiler; no GTK (LGPL, a C build dependency).
+# No `wayland` feature: it would pull wayland-protocols only to name the parent window to the
+# portal. rfd reports failures only through `log`, which the app captures (`dialog.rs`).
+rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal"] }
+log = "0.4.34"
 serde_json.workspace = true
 # Only to load libwayland at run time (no link-time system library, no pkg-config at build) and
 # to draw Wayland window decorations without a font renderer; eframe pulls winit itself.

@@ -42,11 +42,15 @@ pub const ACTIONS: &[Action] = &[
     act("Open", &["job.open"]),
     act("Save", &["job.save"]),
     act("Save as", &["job.save"]),
+    // The same with the native dialogs (M2b.5): the dialog picks the path, nothing else.
+    act("Open…", &["job.open"]),
+    act("Save as…", &["job.save"]),
     act("Undo", &["job.undo"]),
     act("Redo", &["job.redo"]),
     act("Remove setup", &["job.edit"]),
     // Ribbon, Geometry tab: the file is read and hashed, then added to the job.
     act("Import part", &["part.import", "job.edit"]),
+    act("Import part…", &["part.import", "job.edit"]),
     // Ribbon, Toolpaths tab.
     act("Move up", &["op.move"]),
     act("Move down", &["op.move"]),
@@ -56,8 +60,13 @@ pub const ACTIONS: &[Action] = &[
     calculate("Calculate all"),
     // Ribbon, Export tab.
     act("Export G-code", &["job.run"]),
+    act("Export G-code…", &["job.run"]),
     // Ribbon, Simulation tab: the same as the 3D view's Simulate.
     act("Play back", &["sim.stock"]),
+    // The start screen, while no job is open (M2b.5): an imported part starts a new job.
+    act("Start a new job", &["job.new"]),
+    act("Open a job…", &["job.open"]),
+    act("Import a part…", &["job.new", "part.import", "job.edit"]),
     // Left panel, Setup tab.
     act("Machine", &["job.edit"]),
     act("Add the setup", &["job.edit"]),
@@ -75,6 +84,25 @@ pub const ACTIONS: &[Action] = &[
     act("Reload view", &["view.scene"]),
     act("Simulate", &["sim.stock"]),
     act("Update stock", &["sim.stock"]),
+];
+
+/// The rows of the start screen and the *Open recent* menu (M2b.5), by the prefix of their
+/// label (the rest is the file, [`crate::files::recent_label`]): a recent job opens, a recent
+/// part is imported into the open job or a new one, an example job opens.
+pub const ROWS: &[Action] = &[
+    act(crate::files::RECENT_JOB, &["job.open"]),
+    act(
+        crate::files::RECENT_PART,
+        &["job.new", "part.import", "job.edit"],
+    ),
+    act(crate::files::EXAMPLE, &["job.open"]),
+];
+
+/// Files dropped onto the window (M2b.5), no button: a job file opens; a part is imported into
+/// the open job, or into a new one. The UI tests drop them by these names.
+pub const DROPS: &[Action] = &[
+    act("Drop a job file", &["job.open"]),
+    act("Drop a part file", &["job.new", "part.import", "job.edit"]),
 ];
 
 /// The playback bar's controls (M2.6) other than *Update stock*: they move the step shown or
@@ -128,6 +156,10 @@ pub const LOCAL: &[&str] = &[
     "Copy",
     "Copy MCP",
     "Copy all",
+    // The Job tab's menu of recent files (its rows are `ROWS`), and emptying that list, which
+    // changes only the settings store (M2b.5).
+    "Open recent",
+    "Clear recent files",
     "Clear messages",
     "Show messages",
     // The ribbon's buttons that show a panel's tab (M2b.2).
@@ -147,9 +179,13 @@ pub const READS: [&str; 2] = ["job.get", "view.scene"];
 /// What the shell runs on its first frame: the commands on offer and the machine library.
 pub const START: [&str; 2] = ["command.list", "machine.list"];
 
-/// The action labelled `label`.
+/// The action labelled `label`: a button, a row by its prefix ([`ROWS`]) or a drop.
 pub fn action(label: &str) -> Option<&'static Action> {
-    ACTIONS.iter().find(|a| a.label == label)
+    ACTIONS
+        .iter()
+        .chain(DROPS)
+        .find(|a| a.label == label)
+        .or_else(|| ROWS.iter().find(|a| label.starts_with(a.label)))
 }
 
 /// The tooltip of a button: the commands it runs, or those of the editor it opens.
@@ -179,6 +215,7 @@ mod tests {
         labels.extend(OPENERS.iter().map(|(o, _)| *o));
         labels.extend(LOCAL);
         labels.extend(PLAYBACK);
+        labels.extend(ROWS.iter().chain(DROPS).map(|a| a.label));
         let n = labels.len();
         labels.sort_unstable();
         labels.dedup();
@@ -191,6 +228,11 @@ mod tests {
             tooltip("Import part").as_deref(),
             Some("Runs part.import, then job.edit")
         );
+        assert_eq!(
+            action("Recent part: plate.dxf in /w").map(|a| a.label),
+            Some(crate::files::RECENT_PART)
+        );
+        assert_eq!(tooltip("Open…").as_deref(), Some("Runs job.open"));
         assert_eq!(tooltip("Clear messages"), None);
     }
 }

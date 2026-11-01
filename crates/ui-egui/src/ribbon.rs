@@ -11,16 +11,17 @@
 //!
 //! The groups ([`groups`]; each name is a label of its own):
 //!
-//! * Job: New (New job, the machine and name for it), File (the job file's path, Open, Save,
-//!   Save as), History (Undo, Redo), Setups (Add setup, Remove setup), Libraries (the tool
-//!   library);
-//! * Geometry: Import (Import part, the part file), Parts (where a part is moved, rotated,
-//!   scaled and mirrored);
+//! * Job: New (New job, the machine and name for it), File (Open… with the file dialog; the
+//!   job file's path with Open, Open recent, Save, Save as, Save as…), History (Undo, Redo),
+//!   Setups (Add setup, Remove setup), Libraries (the tool library);
+//! * Geometry: Import (Import part… with the file dialog; the part file's path with Import
+//!   part), Parts (where a part is moved, rotated, scaled and mirrored);
 //! * Toolpaths: Add 2D, and Add 3D once the job format has 3D operations (one button per
 //!   operation kind), Order (Move up, Move down, Remove operation), Calculate (Calculate
 //!   setup);
 //! * Simulation: Playback (Play back), Verification (the report and the setup's state);
-//! * Export: Output (Export G-code, the program's path), Verify a file.
+//! * Export: Output (Export G-code… with the file dialog; the program's path with Export
+//!   G-code), Verify a file.
 
 use crate::RibbonTab;
 use crate::Shell;
@@ -54,10 +55,10 @@ pub const KINDS_3D: [&str; 3] = ["zlevel", "dropcutter", "waterline"];
 pub fn entry_point(tab: RibbonTab) -> &'static str {
     match tab {
         RibbonTab::Job => "New job",
-        RibbonTab::Geometry => "Import part",
+        RibbonTab::Geometry => "Import part…",
         RibbonTab::Toolpaths => "Add facing",
         RibbonTab::Simulation => "Play back",
-        RibbonTab::Export => "Export G-code",
+        RibbonTab::Export => "Export G-code…",
     }
 }
 
@@ -83,15 +84,15 @@ pub fn groups(tab: RibbonTab) -> Vec<&'static str> {
 pub(crate) fn action_icon(label: &str) -> Option<Icon> {
     Some(match label {
         "New job" => Icon::NewJob,
-        "Open" => Icon::Open,
+        "Open" | "Open…" => Icon::Open,
         "Save" => Icon::Save,
-        "Save as" => Icon::SaveAs,
+        "Save as" | "Save as…" => Icon::SaveAs,
         "Undo" => Icon::Undo,
         "Redo" => Icon::Redo,
         "Add setup" => Icon::AddSetup,
         "Remove setup" => Icon::RemoveSetup,
         "Edit tools" => Icon::Tool,
-        "Import part" => Icon::Import,
+        "Import part" | "Import part…" => Icon::Import,
         "Show parts" => Icon::Part,
         "Add facing" => Icon::Facing,
         "Add profile" => Icon::Profile,
@@ -106,7 +107,7 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         "Calculate setup" | "Calculate all" => Icon::Calculate,
         "Play back" => Icon::Simulate,
         "Show verify report" => Icon::Report,
-        "Export G-code" => Icon::Export,
+        "Export G-code" | "Export G-code…" => Icon::Export,
         _ => return None,
     })
 }
@@ -115,14 +116,18 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
 pub fn what(label: &str) -> Option<&'static str> {
     Some(match label {
         "New job" => "Starts an empty job for the machine chosen beside it",
-        "Open" => "Opens the job file at the path typed above",
+        "Open…" => "Opens a job file chosen in the file dialog",
+        "Open" => "Opens the job file at the path typed beside it",
+        "Open recent" => "Opens a job or imports a part from the files used last",
         "Save" => "Saves the job to its file",
         "Save as" => "Saves the job to the path typed above",
+        "Save as…" => "Saves the job to a file chosen in the file dialog",
         "Undo" => "Takes back the last edit of the job",
         "Redo" => "Makes the last edit taken back again",
         "Add setup" => "Opens the editor of a new setup in the left panel",
         "Remove setup" => "Removes the selected setup and its operations",
         "Edit tools" => "Opens or closes the job's tool library",
+        "Import part…" => "Reads a part file chosen in the file dialog and adds it to the job",
         "Import part" => "Reads the part file at the path typed beside it and adds it to the job",
         "Show parts" => {
             "Shows the job's parts in the left panel: select one to move, rotate, scale or \
@@ -157,6 +162,10 @@ pub fn what(label: &str) -> Option<&'static str> {
         "Show verify report" => {
             "Shows the selected setup's findings in the bottom panel's Verify tab"
         }
+        "Export G-code…" => {
+            "Calculates the selected setup again and writes its program to a file chosen in \
+             the file dialog, only if the oracle passes it"
+        }
         "Export G-code" => {
             "Calculates the selected setup again and writes its program to the path typed \
              beside it, only if the oracle passes it"
@@ -168,7 +177,7 @@ pub fn what(label: &str) -> Option<&'static str> {
 /// The primary action of its part of the ribbon: drawn in the accent colour.
 fn tone(label: &str) -> Tone {
     match label {
-        "Calculate all" | "Calculate setup" | "Export G-code" | "Play back" => Tone::Primary,
+        "Calculate all" | "Calculate setup" | "Export G-code…" | "Play back" => Tone::Primary,
         _ => Tone::Normal,
     }
 }
@@ -375,6 +384,11 @@ impl Shell {
             });
         });
         theme::ribbon_group(ui, "File", |ui| {
+            // The native dialogs (M2b.5) beside the typed path, which stays.
+            let dialog = self.dialog_ready();
+            if ribbon_button(ui, "Open…", Size::Large, dialog) {
+                self.open_dialog();
+            }
             let path_given = if self.ws.file_path.trim().is_empty() {
                 Err("Type the job file's path first")
             } else {
@@ -386,30 +400,31 @@ impl Shell {
                 None => Err("Open a job first"),
             };
             theme::ribbon_stack(ui, |ui| {
-                field_line(ui, "Job file", &mut self.ws.file_path, 210.0);
+                ui.horizontal(|ui| {
+                    labelled_text(ui, "Job file", &mut self.ws.file_path, 150.0);
+                    if ribbon_button(ui, "Open", Size::Small, path_given) {
+                        let path = self.ws.file_path.trim().to_owned();
+                        self.open_job_file(&path);
+                    }
+                    self.recent_menu(ui);
+                });
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = theme::space::XS;
-                    if ribbon_button(ui, "Open", Size::Small, path_given) {
-                        let p = json!({
-                            "path": self.ws.file_path.trim(),
-                            "discard": self.ws.discard,
-                        });
-                        self.open_job("job.open", p);
-                    }
                     if ribbon_button(ui, "Save", Size::Small, has_path) {
-                        self.begin(Scope::Job);
-                        self.edit("job.save", json!({}));
+                        self.save_job();
                     }
                     if ribbon_button(ui, "Save as", Size::Small, has_job.and(path_given)) {
-                        self.begin(Scope::Job);
-                        let p = json!({ "path": self.ws.file_path.trim() });
-                        self.edit("job.save", p);
+                        let path = self.ws.file_path.trim().to_owned();
+                        self.save_job_to(&path);
+                    }
+                    if ribbon_button(ui, "Save as…", Size::Small, has_job.and(dialog)) {
+                        self.save_as_dialog();
                     }
                     ui.add_space(theme::space::S);
                     ui.checkbox(&mut self.ws.discard, "Discard unsaved edits")
                         .on_hover_text(
-                            "New job and Open replace a job with unsaved edits only while this \
-                             is ticked",
+                            "New job, Open, Open… and Open recent replace a job with unsaved \
+                             edits only while this is ticked",
                         );
                 });
             });
@@ -467,38 +482,61 @@ impl Shell {
     }
 
     /// `job.new` or `job.open`; a different job starts with nothing calculated, and the
-    /// messages about the job it replaced go to Earlier.
-    fn open_job(&mut self, id: &str, params: Value) {
+    /// messages about the job it replaced go to Earlier. False when the command failed (its
+    /// error is in the Messages tab).
+    pub(crate) fn open_job(&mut self, id: &str, params: Value) -> bool {
         self.begin(Scope::Job);
-        if self.act(id, params).is_some() {
-            self.msgs.new_job();
-            self.ws.calcs.clear();
-            self.ws.last_result = None;
-            self.ws.selection = Selection::None;
-            self.ws.new_setup = false;
-            self.ws.tool_sel = None;
-            self.ws.forms.clear();
-            self.refresh();
+        self.open_job_in(id, params)
+    }
+
+    /// [`Shell::open_job`] within the action under way (an import or a drop that starts a
+    /// job): what that action reported before stays.
+    pub(crate) fn open_job_in(&mut self, id: &str, params: Value) -> bool {
+        if self.act(id, params).is_none() {
+            return false;
         }
+        self.msgs.new_job();
+        self.ws.calcs.clear();
+        self.ws.last_result = None;
+        self.ws.selection = Selection::None;
+        self.ws.new_setup = false;
+        self.ws.tool_sel = None;
+        self.ws.forms.clear();
+        self.refresh();
+        true
     }
 
     fn geometry_tab(&mut self, ui: &mut Ui) {
         theme::ribbon_group(ui, "Import", |ui| {
-            let ok = match (&self.ws.job, self.ws.import_path.trim().is_empty()) {
-                (None, _) => Err("Open a job first"),
-                (_, true) => Err("Type the part file's path first"),
-                _ => Ok(()),
+            let has_job = if self.ws.job.is_some() {
+                Ok(())
+            } else {
+                Err("Open a job first")
             };
+            // With a job open, importing a part is the way in: in the accent colour.
             let tone = if self.ws.job.is_some() {
                 Tone::Primary
             } else {
                 Tone::Normal
             };
-            if ribbon_button_tone(ui, "Import part", Size::Large, tone, ok) {
-                self.import_part();
+            // The native dialog (M2b.5); the typed path beside it stays.
+            let dialog = has_job.and(self.dialog_ready());
+            if ribbon_button_tone(ui, "Import part…", Size::Large, tone, dialog) {
+                self.import_dialog();
             }
+            let ok = match (&self.ws.job, self.ws.import_path.trim().is_empty()) {
+                (None, _) => Err("Open a job first"),
+                (_, true) => Err("Type the part file's path first"),
+                _ => Ok(()),
+            };
             theme::ribbon_stack(ui, |ui| {
-                field_line(ui, "Part file", &mut self.ws.import_path, 220.0);
+                ui.horizontal(|ui| {
+                    labelled_text(ui, "Part file", &mut self.ws.import_path, 220.0);
+                    if ribbon_button(ui, "Import part", Size::Small, ok) {
+                        let path = self.ws.import_path.trim().to_owned();
+                        self.import_into_job(&path);
+                    }
+                });
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut self.ws.import_inch, "File in inches")
                         .on_hover_text("The file's lengths are inches (DXF and SVG often are)");
@@ -535,16 +573,16 @@ impl Shell {
         });
     }
 
-    /// `part.import` reads the file and reports its hash; `job.edit` adds it to the job.
-    fn import_part(&mut self) {
-        self.begin(Scope::Import);
-        let path = self.ws.import_path.trim().to_owned();
+    /// `part.import` reads the file and reports its hash; `job.edit` adds it to the job. False
+    /// when either failed (the error is in the Messages tab). Within the action under way: its
+    /// callers begin it ([`Shell::import_into_job`] an import, a drop its own).
+    pub(crate) fn import_part_at(&mut self, path: &str) -> bool {
         let units = if self.ws.import_inch { "inch" } else { "mm" };
         let Some(v) = self.act(
             "part.import",
             json!({ "path": path, "units_in_file": units }),
         ) else {
-            return;
+            return false;
         };
         let sha = v["value"]["sha256"].as_str().unwrap_or_default().to_owned();
         let ext = path
@@ -589,7 +627,7 @@ impl Shell {
             "units_in_file": units,
         });
         let summary = format!("import part {id}");
-        if self
+        let added = self
             .edit(
                 "job.edit",
                 json!({
@@ -597,10 +635,11 @@ impl Shell {
                     "summary": summary,
                 }),
             )
-            .is_some()
-        {
+            .is_some();
+        if added {
             self.ws.selection = Selection::Part(id);
         }
+        added
     }
 
     fn toolpaths_tab(&mut self, ui: &mut Ui) {

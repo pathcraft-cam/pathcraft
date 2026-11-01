@@ -269,8 +269,9 @@ impl Shell {
         });
     }
 
-    /// The ribbon's Export tab: the output path, Export G-code (locked with its reason), and
-    /// what the last export wrote.
+    /// The ribbon's Export tab: Export G-code… (the save dialog picks the file), the output
+    /// path with Export G-code beside it (both locked with their reason), and what the last
+    /// export wrote.
     pub(crate) fn export_tab(&mut self, ui: &mut Ui) {
         use crate::ribbon::Size;
         use crate::theme::Severity;
@@ -281,12 +282,28 @@ impl Shell {
                 (None, true) => Err("Type the output file's path first".to_owned()),
                 (None, false) => Ok(()),
             };
-            let enabled_ = enabled.as_ref().map(|_| ()).map_err(String::as_str);
-            if crate::ribbon::ribbon_button(ui, "Export G-code", Size::Large, enabled_) {
-                self.export();
+            // The native save dialog picks the output file (M2b.5); the typed path stays.
+            let picked = match &lock {
+                Some(why) => Err(format!("Export locked: {why}")),
+                None => self.dialog_ready().map_err(str::to_owned),
+            };
+            let picked_ = picked.as_ref().map(|_| ()).map_err(String::as_str);
+            if crate::ribbon::ribbon_button(ui, "Export G-code…", Size::Large, picked_) {
+                self.export_dialog();
             }
+            let enabled_ = enabled.as_ref().map(|_| ()).map_err(String::as_str);
             crate::theme::ribbon_stack(ui, |ui| {
-                crate::ribbon::field_line(ui, "Output file", &mut self.panel.export_path, 260.0);
+                ui.horizontal(|ui| {
+                    crate::ribbon::labelled_text(
+                        ui,
+                        "Output file",
+                        &mut self.panel.export_path,
+                        260.0,
+                    );
+                    if crate::ribbon::ribbon_button(ui, "Export G-code", Size::Small, enabled_) {
+                        self.export();
+                    }
+                });
                 match lock {
                     Some(why) => {
                         crate::theme::status_line(

@@ -1,0 +1,637 @@
+//! M2b.5: the file dialogs (through a fake), drag-and-drop, the recent files and the start
+//! screen. The real dialog (rfd, in the app) cannot run headless; these tests drive the shell
+//! through the same `FileDialog` trait the app implements.
+
+use crate::Shell;
+use crate::files::DialogRequest;
+use crate::files::Example;
+use crate::files::FileKind;
+use crate::files::GCODE_FILTERS;
+use crate::files::JOB_FILTERS;
+use crate::files::MAX_RECENT;
+use crate::files::MAX_RECENT_BYTES;
+use crate::files::PART_FILTERS;
+use crate::files::Picked;
+use crate::files::RECENT_NAME;
+use crate::files::RecentFiles;
+use crate::files::kind_of;
+use crate::harness::EngineDispatch;
+use crate::harness::FakeDialog;
+use crate::harness::Harness;
+use crate::harness::MemSettings;
+use crate::harness::NodeT;
+use crate::harness::Queryable;
+use crate::harness::Script;
+use crate::harness::SharedHost;
+use crate::harness::TALL;
+use crate::harness::harness_sized;
+use crate::harness::library;
+use crate::messages::Scope;
+use crate::messages::code;
+use pathcraft_engine::Severity;
+use serde_json::json;
+
+const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
+const POCKET_JOB: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/job.json");
+const BLOCK_STL: &[u8] = include_bytes!("../../../corpus/01-block/part.stl");
+const BRACKET_SVG: &[u8] = include_bytes!("../../../corpus/10-svg-bracket/part.svg");
+
+const JOB: &str = "/w/07/job.json";
+
+struct Fixture {
+    h: Harness<'static, Shell>,
+    dialog: FakeDialog,
+    settings: MemSettings,
+    files: SharedHost,
+}
+
+impl Fixture {
+    /// The shell over the engine with the corpus files, a fake dialog and a settings store
+    /// that holds `recent` (if given) as the stored recent files list.
+    fn new(recent: Option<&[u8]>) -> Fixture {
+        let files = SharedHost::with(&[
+            (JOB, POCKET_JOB),
+            ("/w/07/part.dxf", POCKET_DXF),
+            ("/w/plate.dxf", POCKET_DXF),
+            ("/w/block.stl", BLOCK_STL),
+            ("/w/bracket.svg", BRACKET_SVG),
+        ]);
+        let dialog = FakeDialog::default();
+        let settings = MemSettings::over(&files);
+        if let Some(r) = recent {
+            settings
+                .store
+                .borrow_mut()
+                .insert(RECENT_NAME.into(), r.to_vec());
+        }
+        let engine = EngineDispatch::over(Box::new(files.clone()), library());
+        let example = Example {
+            name: "07-pocket-rect".into(),
+            job: JOB.into(),
+            notes: "A pocket".into(),
+        };
+        let shell = Shell::new(Box::new(engine))
+            .with_dialog(Box::new(dialog.clone()))
+            .with_settings(Box::new(settings.clone()))
+            .with_examples(vec![example], None);
+        Fixture {
+            h: harness_sized(shell, TALL),
+            dialog,
+            settings,
+            files,
+        }
+    }
+
+    fn click(&mut self, label: &str) {
+        Script::new(&mut self.h).click(label);
+    }
+
+    fn drop(&mut self, paths: &[&str]) {
+        Script::new(&mut self.h).drop_files("drop", paths);
+    }
+
+    /// The ids of the commands run since `from`, without the reads.
+    fn ran(&self, from: usize) -> Vec<String> {
+        self.h.state().log()[from..]
+            .iter()
+            .map(|r| r.id.clone())
+            .filter(|id| id != "job.get" && id != "view.scene")
+            .collect()
+    }
+
+    fn log_len(&self) -> usize {
+        self.h.state().log().len()
+    }
+
+    /// The current errors and warnings of the Messages tab, one per line.
+    fn message(&self) -> String {
+        self.h.state().problem_lines().join("\n")
+    }
+
+    fn errors(&self) -> usize {
+        self.h.state().messages().counts().errors
+    }
+
+    fn stored(&self) -> RecentFiles {
+        let bytes = self.settings.store.borrow().get(RECENT_NAME).cloned();
+        let (list, problems) = RecentFiles::parse(&bytes.unwrap_or_default());
+        assert!(problems.is_empty(), "{problems:?}");
+        list
+    }
+
+    fn asked(&self) -> Vec<(bool, DialogRequest)> {
+        self.dialog.asked.borrow().clone()
+    }
+}
+
+fn paths(r: &RecentFiles) -> Vec<&str> {
+    r.entries().iter().map(|e| e.path.as_str()).collect()
+}
+
+/// Open… asks the dialog for a job file and opens what it picks with `job.open`; the file
+/// becomes the first recent file, stored at once.
+#[test]
+fn open_picks_a_job_file_and_runs_job_open() {
+    let mut f = Fixture::new(None);
+    f.dialog.pick(JOB);
+    let from = f.log_len();
+    f.click("Open…");
+    assert_eq!(f.ran(from), ["job.open"]);
+    assert_eq!(
+        f.h.state().log()[from].params,
+        json!({ "path": JOB, "discard": false })
+    );
+    assert!(f.h.state().job().is_some(), "{}", f.message());
+    let asked = f.asked();
+    assert_eq!(asked.len(), 1);
+    let (save, req) = &asked[0];
+    assert!(!save);
+    assert_eq!(req.filters, JOB_FILTERS);
+    assert_eq!(paths(&f.stored()), [JOB]);
+    // The next dialog starts in the open job's directory.
+    f.click("Open…");
+    assert_eq!(f.asked()[1].1.directory.as_deref(), Some("/w/07"));
+}
+
+/// A cancelled dialog runs nothing and says nothing; a dialog that fails says why, runs
+/// nothing, and the typed path still works.
+#[test]
+fn cancel_does_nothing_and_a_failed_dialog_is_an_error() {
+    let mut f = Fixture::new(None);
+    let from = f.log_len();
+    f.dialog.answer(Picked::Cancelled);
+    f.click("Open…");
+    assert!(f.ran(from).is_empty());
+    assert!(f.h.state().messages().current().is_empty());
+    f.dialog.answer(Picked::Failed("no portal".into()));
+    f.click("Open…");
+    assert!(f.ran(from).is_empty());
+    assert!(
+        f.message().contains("the file dialog failed: no portal"),
+        "{}",
+        f.message()
+    );
+    f.h.get_by_label_contains("the file dialog failed: no portal");
+    // A relative path from a dialog is refused before any command.
+    f.dialog.pick("job.json");
+    f.click("Open…");
+    assert!(f.ran(from).is_empty());
+    assert!(f.message().contains("relative path"), "{}", f.message());
+    // Typed absolute paths stay possible.
+    Script::new(&mut f.h).type_into("Job file", JOB);
+    f.click("Open");
+    assert_eq!(f.ran(from), ["job.open"]);
+    assert!(f.h.state().job().is_some());
+}
+
+/// A file of the wrong type picked in a dialog is an error naming what to do, and runs
+/// nothing.
+#[test]
+fn a_wrong_file_type_is_refused() {
+    let mut f = Fixture::new(None);
+    let from = f.log_len();
+    f.dialog.pick("/w/block.stl");
+    f.click("Open…");
+    assert!(f.ran(from).is_empty());
+    assert!(
+        f.message().contains("is a part, not a job file"),
+        "{}",
+        f.message()
+    );
+    f.dialog.pick("/w/model.obj");
+    f.click("Open…");
+    assert!(
+        f.message().contains(".obj is not a file PathCraft reads"),
+        "{}",
+        f.message()
+    );
+    // The start screen's Import a part… with a job file.
+    f.dialog.pick(JOB);
+    f.click("Import a part…");
+    assert!(f.ran(from).is_empty());
+    assert!(
+        f.message().contains("is a job file, not a part"),
+        "{}",
+        f.message()
+    );
+    let (_, req) = f.asked().pop().unwrap();
+    assert_eq!(req.filters, PART_FILTERS);
+    // Save as… to another extension than .json writes nothing.
+    f.click("Start a new job");
+    let from = f.log_len();
+    f.dialog.pick("/w/job.txt");
+    f.click("Save as…");
+    assert!(f.ran(from).is_empty());
+    assert!(
+        f.message().contains("a job file ends in .json"),
+        "{}",
+        f.message()
+    );
+    assert!(!f.files.files().contains_key("/w/job.txt"));
+}
+
+/// Save as… suggests the job's name, adds `.pcjob.json` to a bare name, and saves with
+/// `job.save`; Save then writes the same file.
+#[test]
+fn save_as_picks_where_and_runs_job_save() {
+    let mut f = Fixture::new(None);
+    Script::new(&mut f.h).type_into("Job name", "bracket");
+    f.click("New job");
+    let from = f.log_len();
+    f.dialog.pick("/w/out/bracket");
+    f.click("Save as…");
+    assert_eq!(f.ran(from), ["job.save"]);
+    assert_eq!(
+        f.h.state().log()[from].params,
+        json!({ "path": "/w/out/bracket.pcjob.json" })
+    );
+    assert!(f.files.files().contains_key("/w/out/bracket.pcjob.json"));
+    let (save, req) = f.asked().pop().unwrap();
+    assert!(save);
+    assert_eq!(req.file_name.as_deref(), Some("bracket.pcjob.json"));
+    assert_eq!(paths(&f.stored()), ["/w/out/bracket.pcjob.json"]);
+    let from = f.log_len();
+    f.click("Save");
+    assert_eq!(f.ran(from), ["job.save"]);
+    assert_eq!(f.h.state().log()[from].params, json!({}));
+}
+
+/// Export G-code… picks the output file (`.nc` added to a bare name) and exports through
+/// `job.run` with `output`, like the typed path.
+#[test]
+fn export_picks_the_output_file() {
+    let mut f = Fixture::new(None);
+    f.click("Example: 07-pocket-rect");
+    f.click("Calculate all");
+    f.click("Export");
+    let from = f.log_len();
+    f.dialog.pick("/w/out/pocket");
+    f.click("Export G-code…");
+    assert_eq!(f.ran(from), ["job.run"]);
+    assert_eq!(f.h.state().log()[from].params["output"], "/w/out/pocket.nc");
+    assert!(
+        f.files.files().contains_key("/w/out/pocket.nc"),
+        "{}",
+        f.message()
+    );
+    let (save, req) = f.asked().pop().unwrap();
+    assert!(save);
+    assert_eq!(req.filters, GCODE_FILTERS);
+    assert_eq!(req.file_name.as_deref(), Some("07-pocket-rect-top.nc"));
+}
+
+/// Dropping files: a job file opens the job; a part without a job starts a new one named after
+/// it, with the job tab's machine; each part type is imported into the open job with
+/// `part.import` and `job.edit`; with a job and parts together the job opens first.
+#[test]
+fn dropped_files_open_or_import_by_type() {
+    let mut f = Fixture::new(None);
+    // A part with no job open: a new job for it.
+    let from = f.log_len();
+    f.drop(&["/w/block.stl"]);
+    assert_eq!(f.ran(from), ["job.new", "part.import", "job.edit"]);
+    assert_eq!(f.h.state().log()[from].params["name"], "block");
+    assert_eq!(
+        f.h.state().log()[from].params["machine"],
+        "generic-grbl-300x300"
+    );
+    let job = f.h.state().job().unwrap();
+    assert_eq!(job["parts"][0]["id"], "block");
+    // Each part type, into the open job; the ones not in the host are io errors, said.
+    for (path, ok) in [
+        ("/w/plate.dxf", true),
+        ("/w/bracket.svg", true),
+        ("/w/model.3mf", false),
+        ("/w/model.step", false),
+        ("/w/model.STP", false),
+    ] {
+        let from = f.log_len();
+        f.drop(&[path]);
+        let ran = f.ran(from);
+        assert_eq!(
+            ran.first().map(String::as_str),
+            Some("part.import"),
+            "{path}"
+        );
+        assert_eq!(f.h.state().log()[from].params["path"], path);
+        if ok {
+            assert_eq!(ran, ["part.import", "job.edit"], "{path}: {}", f.message());
+        } else {
+            assert_eq!(ran, ["part.import"], "{path}");
+            assert!(f.message().contains(path), "{path}: {}", f.message());
+        }
+    }
+    let ids: Vec<String> = f.h.state().job().unwrap()["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(ids, ["block", "plate", "bracket"]);
+    // A job file and a part together: the job opens (its unsaved edits discarded), then the
+    // part goes into it, which the engine refuses here (the pocket names no part, and a second
+    // one would make it ambiguous): every message stays, in order. A second job file is
+    // refused, an unknown type is said.
+    f.click("Discard unsaved edits");
+    let from = f.log_len();
+    f.drop(&["/w/block.stl", JOB, "/w/other.json", "/w/notes.txt"]);
+    assert_eq!(f.ran(from), ["job.open", "part.import", "job.edit"]);
+    let job = f.h.state().job().unwrap();
+    assert_eq!(job["meta"]["name"], "07-pocket-rect");
+    assert_eq!(job["parts"].as_array().unwrap().len(), 1);
+    let m = f.message();
+    assert!(m.starts_with("unsaved_changes: "), "{m}");
+    assert!(m.contains("invalid_job: the edit is rejected"), "{m}");
+    assert!(
+        m.contains("/w/other.json: only one job opens at a time"),
+        "{m}"
+    );
+    assert!(m.contains(".txt is not a file PathCraft reads"), "{m}");
+    assert!(f.errors() > 0);
+    // One drop is one action: its messages are of the drop, and the next drop replaces them.
+    assert!(
+        f.h.state()
+            .messages()
+            .current()
+            .iter()
+            .all(|m| m.scope == Scope::Drop),
+        "{m}"
+    );
+    // A job file that does not open: the parts dropped with it are not imported elsewhere.
+    let from = f.log_len();
+    f.drop(&["/w/missing.json", "/w/plate.dxf"]);
+    assert_eq!(f.ran(from), ["job.open"]);
+    assert!(f.message().contains("not imported"), "{}", f.message());
+    // Two parts that fail in one drop: both errors stay, one import does not replace the
+    // other's.
+    f.drop(&["/w/model.3mf", "/w/model.step"]);
+    let m = f.message();
+    assert!(
+        m.contains("/w/model.3mf") && m.contains("/w/model.step"),
+        "{m}"
+    );
+    assert!(!m.contains("not imported"), "{m}");
+    // A path that is not absolute (as a browser hands it) runs nothing.
+    let from = f.log_len();
+    f.drop(&["block.stl"]);
+    assert!(f.ran(from).is_empty());
+    assert!(
+        f.message().contains("without its absolute path"),
+        "{}",
+        f.message()
+    );
+}
+
+/// While files are dragged over the window, a hint says what dropping does.
+#[test]
+fn dragging_files_over_the_window_shows_what_a_drop_does() {
+    let mut f = Fixture::new(None);
+    f.h.input_mut().hovered_files.push(egui::HoveredFile {
+        path: Some("/w/block.stl".into()),
+        mime: String::new(),
+    });
+    f.h.step();
+    // The hint is painted on a layer of its own, above the layout, and runs nothing.
+    assert_eq!(f.ran(0).len(), 2, "{:?}", f.ran(0));
+    let shapes = &f.h.output().shapes;
+    assert!(
+        shapes
+            .iter()
+            .any(|s| s.clip_rect.width() > 0.0 && format!("{:?}", s.shape).contains("Drop to open")),
+        "no hint painted"
+    );
+}
+
+/// The recent files: newest first, each path once, at most `MAX_RECENT`; stored after every
+/// change and read back on the next start.
+#[test]
+fn the_recent_list_adds_moves_and_trims() {
+    let mut r = RecentFiles::default();
+    for i in 0..MAX_RECENT + 3 {
+        r.add(&format!("/w/{i}.json"), FileKind::Job);
+    }
+    assert_eq!(r.entries().len(), MAX_RECENT);
+    assert_eq!(r.entries()[0].path, format!("/w/{}.json", MAX_RECENT + 2));
+    r.add("/w/5.json", FileKind::Job);
+    assert_eq!(r.entries()[0].path, "/w/5.json");
+    assert_eq!(r.entries().len(), MAX_RECENT);
+    assert_eq!(
+        r.entries().iter().filter(|e| e.path == "/w/5.json").count(),
+        1
+    );
+    let (back, problems) = RecentFiles::parse(&r.to_bytes());
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(back, r);
+    assert_eq!(kind_of("/w/A.STL"), Some(FileKind::Part));
+    assert_eq!(kind_of("/w/a.pcjob.json"), Some(FileKind::Job));
+    assert_eq!(kind_of("/w/a"), None);
+
+    // Read on start, shown on the start screen, a click opens; the list is stored again.
+    let mut stored = RecentFiles::default();
+    stored.add("/w/plate.dxf", FileKind::Part);
+    stored.add(JOB, FileKind::Job);
+    let mut f = Fixture::new(Some(&stored.to_bytes()));
+    assert_eq!(f.h.state().recent(), &stored);
+    // A recent part without a job starts one; an imported part is recent too, newest first.
+    let from = f.log_len();
+    f.click("Recent part: plate.dxf in /w");
+    assert_eq!(f.ran(from), ["job.new", "part.import", "job.edit"]);
+    f.dialog.pick("/w/block.stl");
+    f.click("Geometry");
+    f.click("Import part…");
+    assert_eq!(paths(&f.stored()), ["/w/block.stl", "/w/plate.dxf", JOB]);
+    // The Job tab's menu opens a recent job.
+    f.click("Job");
+    f.click("Discard unsaved edits");
+    f.click("Open recent");
+    let from = f.log_len();
+    f.click("Recent job: job.json in /w/07");
+    assert_eq!(f.ran(from), ["job.open"]);
+    assert_eq!(paths(&f.stored()), [JOB, "/w/block.stl", "/w/plate.dxf"]);
+}
+
+/// A corrupt recent files list never panics: what cannot be read is a start-up notice (the
+/// Messages tab) and the list starts with what could be.
+#[test]
+fn a_corrupt_recent_list_is_reported_not_fatal() {
+    for (bytes, expect) in [
+        (b"{not json".to_vec(), "not valid JSON"),
+        (b"[1, 2]".to_vec(), "not a pathcraft.recent/1 list"),
+        (
+            br#"{"schema": "pathcraft.recent/1", "files": 3}"#.to_vec(),
+            "no `files` array",
+        ),
+        (vec![b' '; MAX_RECENT_BYTES + 1], "larger than"),
+        (vec![0xff, 0xfe, 0x00], "not valid JSON"),
+    ] {
+        let mut f = Fixture::new(Some(&bytes));
+        assert!(f.h.state().recent().entries().is_empty());
+        let n = f.h.state().notices();
+        assert!(n.iter().any(|n| n.contains(expect)), "{expect}: {n:?}");
+        // A start-up warning of the Messages tab.
+        assert!(
+            f.h.state()
+                .messages()
+                .current()
+                .iter()
+                .any(|m| m.scope == Scope::Start
+                    && m.code == code::START_UP
+                    && m.text.contains(expect)),
+            "{expect}: {}",
+            f.message()
+        );
+        f.click("Messages");
+        f.h.get_by_label_contains(expect);
+    }
+    // Bad entries are left out, the good ones kept.
+    let mixed = json!({
+        "schema": "pathcraft.recent/1",
+        "files": [
+            { "path": JOB, "kind": "job" },
+            { "path": "relative.json", "kind": "job" },
+            { "path": "/w/x.stl", "kind": "mesh" },
+            { "path": JOB, "kind": "job" },
+            42,
+            { "path": "/w/plate.dxf", "kind": "part" },
+        ]
+    });
+    let f = Fixture::new(Some(mixed.to_string().as_bytes()));
+    assert_eq!(paths(f.h.state().recent()), [JOB, "/w/plate.dxf"]);
+    assert!(
+        f.h.state()
+            .notices()
+            .iter()
+            .any(|n| n.contains("4 entries of the recent files list were left out")),
+        "{:?}",
+        f.h.state().notices()
+    );
+    // More than MAX_RECENT entries: the rest is left out.
+    let many: Vec<_> = (0..MAX_RECENT + 2)
+        .map(|i| json!({ "path": format!("/w/{i}.json"), "kind": "job" }))
+        .collect();
+    let f = Fixture::new(Some(
+        json!({ "schema": "pathcraft.recent/1", "files": many })
+            .to_string()
+            .as_bytes(),
+    ));
+    assert_eq!(f.h.state().recent().entries().len(), MAX_RECENT);
+}
+
+/// A recent file that is gone is shown as missing and cannot be clicked; a store that cannot
+/// be written is a warning, the action itself done.
+#[test]
+fn missing_recent_files_are_shown_and_store_failures_said() {
+    let mut stored = RecentFiles::default();
+    stored.add("/w/gone.json", FileKind::Job);
+    stored.add(JOB, FileKind::Job);
+    let mut f = Fixture::new(Some(&stored.to_bytes()));
+    let gone = f.h.get_by_label("Recent job: gone.json in /w");
+    assert!(gone.accesskit_node().is_disabled());
+    f.h.get_by_label("missing");
+    assert!(
+        !f.h.get_by_label("Recent job: job.json in /w/07")
+            .accesskit_node()
+            .is_disabled()
+    );
+    // Clear recent files empties the list and the store.
+    f.click("Clear recent files");
+    assert!(f.h.state().recent().entries().is_empty());
+    assert!(f.stored().entries().is_empty());
+    f.h.get_by_label("Nothing opened yet.");
+    // The store fails: the job opens, a warning says the list was not saved.
+    *f.settings.fail.borrow_mut() = Some("disk full".into());
+    f.click("Example: 07-pocket-rect");
+    assert!(f.h.state().job().is_some());
+    assert_eq!(f.errors(), 0, "{}", f.message());
+    assert!(
+        f.message()
+            .contains("recent_not_saved: the recent files list cannot be saved: disk full"),
+        "{}",
+        f.message()
+    );
+}
+
+/// The start screen shows while no job is open: New, Open, Import, the recent files and the
+/// examples; it goes once a job is open. Without a dialog its dialog buttons say why they are
+/// off, and without examples it says where to find them.
+#[test]
+fn the_start_screen_shows_without_a_job() {
+    let mut f = Fixture::new(None);
+    for label in [
+        "Start a new job",
+        "Open a job…",
+        "Import a part…",
+        "Recent files",
+        "Nothing opened yet.",
+        "Example: 07-pocket-rect",
+    ] {
+        f.h.get_by_label(label);
+    }
+    let from = f.log_len();
+    f.click("Start a new job");
+    assert_eq!(f.ran(from), ["job.new"]);
+    assert!(f.h.query_by_label("Start a new job").is_none());
+    assert!(f.h.query_by_label("Example: 07-pocket-rect").is_none());
+
+    // A part from the start screen starts a job named after it.
+    let mut f = Fixture::new(None);
+    f.dialog.pick("/w/plate.dxf");
+    let from = f.log_len();
+    f.click("Import a part…");
+    assert_eq!(f.ran(from), ["job.new", "part.import", "job.edit"]);
+    assert_eq!(f.h.state().job().unwrap()["meta"]["name"], "plate");
+
+    // No dialog, no settings, no examples.
+    let shell = Shell::new(Box::new(EngineDispatch::over(
+        Box::new(SharedHost::default()),
+        library(),
+    )))
+    .with_examples(
+        Vec::new(),
+        Some("No examples: set PATHCRAFT_EXAMPLES".into()),
+    );
+    let h = harness_sized(shell, TALL);
+    assert!(h.get_by_label("Open a job…").accesskit_node().is_disabled());
+    assert!(h.get_by_label("Open…").accesskit_node().is_disabled());
+    assert!(
+        !h.get_by_label("Start a new job")
+            .accesskit_node()
+            .is_disabled()
+    );
+    h.get_by_label("No examples: set PATHCRAFT_EXAMPLES");
+    h.get_by_label("Recent files are not kept here (no settings store).");
+    assert!(h.get_by_label("Open recent").accesskit_node().is_disabled());
+}
+
+/// One drop takes at most `MAX_DROPPED` files; the rest are said, as is a file without an
+/// extension.
+#[test]
+fn a_drop_is_bounded() {
+    use crate::files::MAX_DROPPED;
+    let mut f = Fixture::new(None);
+    let names: Vec<String> = (0..MAX_DROPPED + 8)
+        .map(|i| format!("/w/{i}.txt"))
+        .collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let from = f.log_len();
+    f.drop(&refs);
+    assert!(f.ran(from).is_empty());
+    let m = f.h.state().messages().current();
+    assert_eq!(m.len(), MAX_DROPPED + 1);
+    assert!(m.iter().all(|m| m.severity == Severity::Error));
+    assert_eq!(m[0].code, code::DROP_LEFT_OUT);
+    assert!(
+        m[0].text
+            .starts_with(&format!("8 of the {} dropped files", MAX_DROPPED + 8)),
+        "{}",
+        m[0].text
+    );
+    assert!(m[1..].iter().all(|m| m.code == code::UNKNOWN_FILE_TYPE));
+    f.drop(&["/w/README"]);
+    assert!(
+        f.message()
+            .contains("/w/README: a file without an extension"),
+        "{}",
+        f.message()
+    );
+}
