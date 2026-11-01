@@ -385,8 +385,19 @@ fn an_error_is_explained_counted_and_announced() {
     let m = current(&h, "io");
     assert_eq!(m.scope, Scope::Job);
     assert_eq!(h.state().messages().counts().errors, 1);
-    // The badge beside the tab, and the toast over the 3D view.
-    h.get_by_label(" 1 ");
+    // The badge on the tab (drawn by the theme, not a widget of its own), and the toast over
+    // the 3D view.
+    assert_eq!(
+        h.state().messages_badge(),
+        Some(crate::theme::Badge {
+            count: 1,
+            severity: crate::theme::Severity::Error
+        })
+    );
+    assert_eq!(
+        h.state().messages_counts_text(),
+        "1 errors, 0 warnings, 0 notes"
+    );
     h.get_by_label("Error: File not readable or writable");
     // The toast opens the tab, which shows the message, its explanation and what to do.
     click(&mut h, "Show messages");

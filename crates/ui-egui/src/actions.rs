@@ -125,6 +125,8 @@ pub const LOCAL: &[&str] = &[
     "Copy all",
     "Clear messages",
     "Show messages",
+    // An editor's collapsed section of the fields most jobs leave at their defaults (M2b.1).
+    "Advanced",
     "Close window",
     "Hide",
     "Show",

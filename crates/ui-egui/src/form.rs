@@ -10,9 +10,18 @@
 //! Field state is keyed by the JSON pointer the value lands at, so every key is unique within a
 //! form. A variant's choice is kept under its pointer with `#` appended, as is a group's switch.
 //!
+//! Fields are drawn with the theme ([`crate::theme::field_row`]): the label in a column on the
+//! left, the unit after the field, the hint or the error under it. A [`Kind::Section`] groups
+//! fields under a title, or under a collapsed "Advanced" header; it adds no level to the
+//! value, so grouping never changes what a form reads or writes.
+//!
 //! Click-to-locate (the Messages tab, M2b.3): [`Form::locate`] finds the field a pointer of the
-//! engine names, marks it with the message and focuses it when the form is next drawn.
+//! engine names, marks it with the message and focuses it when the form is next drawn. A
+//! section adds no pointer level, so a field in one is found like any other; a collapsed
+//! "Advanced" section holding it opens, as it does for an error.
 
+use crate::theme;
+use crate::theme::FieldRow;
 use egui::Ui;
 use serde_json::Map;
 use serde_json::Value;
@@ -64,6 +73,14 @@ pub(crate) enum Kind {
         optional: bool,
         fields: Vec<Field>,
     },
+    /// Fields shown together: a titled group, or with `advanced` a collapsed "Advanced"
+    /// section (opened while a field in it has an error). The fields' pointers are relative to
+    /// the section's parent; the section itself has no pointer and no value.
+    Section {
+        title: String,
+        advanced: bool,
+        fields: Vec<Field>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -92,11 +109,16 @@ impl Variant {
 
 #[derive(Debug, Clone)]
 pub(crate) struct Field {
-    /// The visible label; also the accessibility label of the widget.
+    /// The accessibility label of the widget; shown without a trailing unit, which goes after
+    /// the field (`"Cut feed (mm/min)"`: "Cut feed", then "mm/min"; [`theme::split_unit`]).
     pub label: String,
     /// Relative JSON pointer (`/heights/bottom`).
     pub ptr: String,
     pub kind: Kind,
+    /// One line under the field: what it means.
+    pub hint: Option<String>,
+    /// More on hovering its label.
+    pub tooltip: Option<String>,
 }
 
 impl Field {
@@ -105,7 +127,51 @@ impl Field {
             label: label.to_owned(),
             ptr: ptr.to_owned(),
             kind,
+            hint: None,
+            tooltip: None,
         }
+    }
+
+    /// Fields under a title ([`Kind::Section`]).
+    pub fn section(title: &str, fields: Vec<Field>) -> Self {
+        Field::new(
+            title,
+            "",
+            Kind::Section {
+                title: title.to_owned(),
+                advanced: false,
+                fields,
+            },
+        )
+    }
+
+    /// Fields under a collapsed "Advanced" header ([`Kind::Section`]).
+    // The editors put their fields under Advanced and give them tooltips from M2b.4 on.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn advanced(fields: Vec<Field>) -> Self {
+        Field::new(
+            "Advanced",
+            "",
+            Kind::Section {
+                title: "Advanced".to_owned(),
+                advanced: true,
+                fields,
+            },
+        )
+    }
+
+    /// With a one-line hint under the field.
+    pub fn hint(mut self, hint: &str) -> Self {
+        self.hint = Some(hint.to_owned());
+        self
+    }
+
+    /// With a tooltip on its label.
+    // The editors put their fields under Advanced and give them tooltips from M2b.4 on.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn tooltip(mut self, tooltip: &str) -> Self {
+        self.tooltip = Some(tooltip.to_owned());
+        self
     }
 
     /// An optional number.
@@ -244,6 +310,11 @@ impl Form {
                     .insert(format!("{key}#"), v.is_some().to_string());
                 for sub in fields {
                     self.load_field(sub, &key, root);
+                }
+            }
+            Kind::Section { fields, .. } => {
+                for sub in fields {
+                    self.load_field(sub, base, root);
                 }
             }
         }
@@ -410,6 +481,11 @@ impl Form {
                     self.build_field(sub, &key, out);
                 }
             }
+            Kind::Section { fields, .. } => {
+                for sub in fields {
+                    self.build_field(sub, base, out);
+                }
+            }
         }
     }
 
@@ -477,16 +553,50 @@ impl Form {
         self.focus = None;
     }
 
+    /// The error of `key` as shown under its field.
+    fn error_text(&self, key: &str) -> Option<String> {
+        self.errors.get(key).map(|e| format!("⚠ {e}"))
+    }
+
+    /// Whether a field under `field` (at `base`) has an error: a collapsed section holding one
+    /// opens.
+    fn has_error(&self, field: &Field, base: &str) -> bool {
+        let key = format!("{base}{}", field.ptr);
+        match &field.kind {
+            Kind::Section { fields, .. } => fields.iter().any(|f| self.has_error(f, base)),
+            _ => {
+                let (sub, choice) = (format!("{key}/"), format!("{key}#"));
+                self.errors
+                    .keys()
+                    .any(|k| *k == key || k.starts_with(&sub) || k.starts_with(&choice))
+            }
+        }
+    }
+
+    fn row<'a>(field: &'a Field, label: &'a str, error: Option<&'a str>) -> FieldRow<'a> {
+        let mut row = FieldRow::new(label).error(error);
+        row.hint = field.hint.as_deref();
+        row.tooltip = field.tooltip.as_deref();
+        row
+    }
+
     fn field_ui(&mut self, ui: &mut Ui, salt: &str, field: &Field, base: &str) {
         let key = format!("{base}{}", field.ptr);
         match &field.kind {
             Kind::Num { required } | Kind::Int { required } | Kind::Text { required } => {
                 let hint = if *required { "required" } else { "default" };
-                self.text_row(ui, &field.label, &key, hint);
+                let error = self.error_text(&key);
+                let row = Self::row(field, &field.label, error.as_deref()).required(*required);
+                let mut s = self.values.get(&key).cloned().unwrap_or_default();
+                let r = theme::field_row(ui, row, |ui, w| {
+                    theme::text_edit(ui, &mut s, &field.label, hint, w)
+                });
+                self.take_focus(&key, &r);
+                self.values.insert(key, s);
             }
             Kind::Bool => {
                 let mut b = self.text(&key) == "true";
-                let r = ui.checkbox(&mut b, field.label.as_str());
+                let r = self.check_row(ui, field, &key, &mut b);
                 self.take_focus(&key, &r);
                 if r.changed() {
                     self.values.insert(key, b.to_string());
@@ -500,84 +610,154 @@ impl Form {
                 } else {
                     &current
                 };
-                let r = egui::ComboBox::new(format!("{salt}{key}"), field.label.as_str())
-                    .selected_text(shown)
-                    .show_ui(ui, |ui| {
-                        for o in options {
-                            let text = if o.is_empty() { "default" } else { o.as_str() };
-                            ui.selectable_value(&mut chosen, o.clone(), text);
-                        }
-                    });
-                self.take_focus(&key, &r.response);
+                let error = self.error_text(&key);
+                let row = Self::row(field, &field.label, error.as_deref());
+                let options: Vec<(String, &str)> = options
+                    .iter()
+                    .map(|o| {
+                        let text = if o.is_empty() { "default" } else { o.as_str() };
+                        (o.clone(), text)
+                    })
+                    .collect();
+                let r = theme::field_row(ui, row, |ui, w| {
+                    let id = format!("{salt}{key}");
+                    combo(ui, &id, &field.label, shown, w, &options, &mut chosen)
+                });
+                self.take_focus(&key, &r);
                 if chosen != current {
                     self.values.insert(key.clone(), chosen);
                 }
-                self.error_ui(ui, &key);
             }
-            Kind::IntList => self.text_row(ui, &field.label, &key, "0, 1, 2"),
+            Kind::IntList => {
+                let error = self.error_text(&key);
+                let row = Self::row(field, &field.label, error.as_deref());
+                let mut s = self.values.get(&key).cloned().unwrap_or_default();
+                let r = theme::field_row(ui, row, |ui, w| {
+                    theme::text_edit(ui, &mut s, &field.label, "0, 1, 2", w)
+                });
+                self.take_focus(&key, &r);
+                self.values.insert(key, s);
+            }
             Kind::Nums { n, required } => {
                 let hint = if *required { "required" } else { "default" };
-                ui.horizontal(|ui| {
-                    ui.label(field.label.as_str());
-                    let names: &[&str] = if *n == 2 {
-                        &["min", "max"]
-                    } else {
-                        &["x", "y", "z", "w"]
-                    };
-                    for (i, axis) in names.iter().take(*n).enumerate() {
-                        let label = format!("{} {axis}", field.label);
+                let names: &[&str] = if *n == 2 {
+                    &["min", "max"]
+                } else {
+                    &["x", "y", "z", "w"]
+                };
+                let error = (0..*n).find_map(|i| self.error_text(&format!("{key}/{i}")));
+                let row = Self::row(field, &field.label, error.as_deref()).required(*required);
+                let mut texts: Vec<String> = (0..*n)
+                    .map(|i| {
                         let k = format!("{key}/{i}");
-                        self.text_edit(ui, &label, &k, hint, 52.0);
+                        self.values.get(&k).cloned().unwrap_or_default()
+                    })
+                    .collect();
+                // The parts side by side, each with its axis before it; in the field column
+                // when they fit there, else on a line of their own under the label.
+                let parts = |ui: &mut Ui, w: f32, texts: &mut Vec<String>| {
+                    let mut responses = Vec::new();
+                    ui.spacing_mut().item_spacing.x = 3.0;
+                    let shown = names.len().min(*n).max(1) as f32;
+                    let each = ((w - 3.0 * (shown - 1.0)) / shown - 14.0).max(24.0);
+                    for (i, axis) in names.iter().take(*n).enumerate() {
+                        if let Some(t) = texts.get_mut(i) {
+                            let small = egui::RichText::new(*axis)
+                                .size(theme::size::SMALL)
+                                .color(theme::color::HINT);
+                            ui.label(small);
+                            let label = format!("{} {axis}", field.label);
+                            responses.push(theme::text_edit(ui, t, &label, hint, each));
+                        }
                     }
-                });
-                for i in 0..*n {
-                    self.error_ui(ui, &format!("{key}/{i}"));
+                    responses
+                };
+                let full = ui.available_width();
+                let column = full - theme::label_width(full) - 60.0;
+                let responses = if column / (*n).max(1) as f32 >= 50.0 {
+                    theme::field_row(ui, row, |ui, w| parts(ui, w, &mut texts))
+                } else {
+                    let unit = row.unit;
+                    let under = FieldRow { unit: None, ..row };
+                    theme::field_row(ui, under, |_, _| {});
+                    ui.horizontal(|ui| {
+                        ui.add_space(theme::space::M);
+                        let w = ui.available_width() - if unit.is_some() { 40.0 } else { 0.0 };
+                        let responses = parts(ui, w, &mut texts);
+                        if let Some(u) = unit {
+                            theme::hint(ui, u);
+                        }
+                        responses
+                    })
+                    .inner
+                };
+                for (i, r) in responses.iter().enumerate() {
+                    self.take_focus(&format!("{key}/{i}"), r);
+                }
+                for (i, t) in texts.into_iter().enumerate() {
+                    self.values.insert(format!("{key}/{i}"), t);
                 }
             }
             Kind::Rows { rows, cols } => {
-                ui.label(field.label.as_str());
+                let (name, _) = theme::split_unit(&field.label);
+                ui.label(egui::RichText::new(name).color(theme::color::LABEL));
+                let gap = ui.spacing().item_spacing.x;
+                let n = (*cols).max(1) as f32;
+                let each = ((ui.available_width() - gap * (n - 1.0)) / n).max(30.0);
                 for r in 0..*rows {
                     ui.horizontal(|ui| {
                         for c in 0..*cols {
                             let label = format!("{} row {} column {}", field.label, r + 1, c + 1);
                             let k = format!("{key}/{r}/{c}");
-                            self.text_edit(ui, &label, &k, "", 48.0);
+                            let mut s = self.values.get(&k).cloned().unwrap_or_default();
+                            let r = theme::text_edit(ui, &mut s, &label, "", each);
+                            self.take_focus(&k, &r);
+                            self.values.insert(k, s);
                         }
                     });
                 }
                 for r in 0..*rows {
                     for c in 0..*cols {
-                        self.error_ui(ui, &format!("{key}/{r}/{c}"));
+                        if let Some(e) = self.error_text(&format!("{key}/{r}/{c}")) {
+                            ui.colored_label(theme::color::ERROR, e);
+                        }
                     }
+                }
+                if let Some(h) = &field.hint {
+                    theme::hint(ui, h);
                 }
             }
             Kind::Variant { optional, variants } => {
                 let ckey = format!("{key}#");
                 let current = self.text(&ckey).to_owned();
                 let known = current.is_empty() || variants.iter().any(|v| v.name == current);
+                let error = self.error_text(&ckey);
+                let row = Self::row(field, &field.label, error.as_deref());
                 if !known {
                     // A value this editor does not offer (from a file): shown, kept as it is.
-                    ui.label(format!("{}: {current} (not editable here)", field.label));
+                    theme::field_row(ui, row, |ui, _| {
+                        ui.label(format!("{current} (not editable here)"));
+                    });
                     return;
                 }
                 let mut chosen = current.clone();
                 let shown = if current.is_empty() { "none" } else { &current };
-                let r = egui::ComboBox::new(format!("{salt}{ckey}"), field.label.as_str())
-                    .selected_text(shown)
-                    .show_ui(ui, |ui| {
-                        if *optional {
-                            ui.selectable_value(&mut chosen, String::new(), "none");
-                        }
-                        for v in variants {
-                            ui.selectable_value(&mut chosen, v.name.clone(), &v.name);
-                        }
-                    });
-                self.take_focus(&ckey, &r.response);
-                self.error_ui(ui, &ckey);
+                let mut options: Vec<(String, &str)> = Vec::new();
+                if *optional {
+                    options.push((String::new(), "none"));
+                }
+                options.extend(variants.iter().map(|v| (v.name.clone(), v.name.as_str())));
+                let r = theme::field_row(ui, row, |ui, w| {
+                    let id = format!("{salt}{ckey}");
+                    combo(ui, &id, &field.label, shown, w, &options, &mut chosen)
+                });
+                self.take_focus(&ckey, &r);
                 if chosen != current {
                     self.values.insert(ckey, chosen.clone());
                 }
-                if let Some(var) = variants.iter().find(|v| v.name == chosen) {
+                if let Some(var) = variants.iter().find(|v| v.name == chosen)
+                    && !var.fields.is_empty()
+                {
                     let vbase = format!("{key}/{}", escape(&var.name));
                     ui.indent(format!("{salt}{key}/indent"), |ui| {
                         for sub in &var.fields {
@@ -590,18 +770,20 @@ impl Form {
                 let ckey = format!("{key}#");
                 let current = self.text(&ckey).to_owned();
                 let mut chosen = current.clone();
-                let r = egui::ComboBox::new(format!("{salt}{ckey}"), field.label.as_str())
-                    .selected_text(&current)
-                    .show_ui(ui, |ui| {
-                        for v in variants {
-                            ui.selectable_value(&mut chosen, v.name.clone(), &v.name);
-                        }
-                    });
-                self.take_focus(&ckey, &r.response);
+                let error = self.error_text(&ckey);
+                let row = Self::row(field, &field.label, error.as_deref());
+                let options: Vec<(String, &str)> = variants
+                    .iter()
+                    .map(|v| (v.name.clone(), v.name.as_str()))
+                    .collect();
+                let r = theme::field_row(ui, row, |ui, w| {
+                    let id = format!("{salt}{ckey}");
+                    combo(ui, &id, &field.label, &current, w, &options, &mut chosen)
+                });
+                self.take_focus(&ckey, &r);
                 if chosen != current {
                     self.values.insert(ckey.clone(), chosen.clone());
                 }
-                self.error_ui(ui, &ckey);
                 if let Some(var) = variants.iter().find(|v| v.name == chosen) {
                     ui.indent(format!("{salt}{key}/indent"), |ui| {
                         for sub in &var.fields {
@@ -614,7 +796,7 @@ impl Form {
                 let ckey = format!("{key}#");
                 let mut on = !*optional || self.text(&ckey) == "true";
                 if *optional {
-                    let r = ui.checkbox(&mut on, field.label.as_str());
+                    let r = self.check_row(ui, field, &ckey, &mut on);
                     self.take_focus(&ckey, &r);
                     if r.changed() {
                         self.values.insert(ckey, on.to_string());
@@ -628,47 +810,69 @@ impl Form {
                     });
                 }
             }
+            Kind::Section {
+                title,
+                advanced,
+                fields,
+            } => {
+                let open = *advanced && self.has_error(field, base);
+                let draw = |ui: &mut Ui| {
+                    for sub in fields {
+                        self.field_ui(ui, salt, sub, base);
+                    }
+                };
+                if *advanced {
+                    theme::advanced(ui, format!("{salt}{key}/{title}"), open, draw);
+                } else {
+                    theme::group(ui, title, draw);
+                }
+            }
         }
     }
 
-    fn text_row(&mut self, ui: &mut Ui, label: &str, key: &str, hint: &str) {
-        ui.horizontal(|ui| {
-            let l = ui.label(label);
-            let mut s = self.values.get(key).cloned().unwrap_or_default();
-            let r = ui.add(
-                egui::TextEdit::singleline(&mut s)
-                    .hint_text(hint)
-                    .desired_width(120.0),
-            );
-            let r = r.labelled_by(l.id);
-            self.take_focus(key, &r);
-            self.values.insert(key.to_owned(), s);
-        });
-        self.error_ui(ui, key);
+    /// A check box in the field column, its label in the label column, the error of `key`
+    /// under it; returns its response.
+    fn check_row(&self, ui: &mut Ui, field: &Field, key: &str, on: &mut bool) -> egui::Response {
+        let error = self.error_text(key);
+        let row = Self::row(field, &field.label, error.as_deref());
+        theme::field_row(ui, row, |ui, _| {
+            let r = ui.add(egui::Checkbox::without_text(on));
+            let (label, value) = (field.label.clone(), *on);
+            r.widget_info(move || {
+                egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, value, label.clone())
+            });
+            r
+        })
     }
+}
 
-    /// A text field without a visible label (the parts of a point or matrix); `label` is its
-    /// accessibility label.
-    fn text_edit(&mut self, ui: &mut Ui, label: &str, key: &str, hint: &str, width: f32) {
-        let mut s = self.values.get(key).cloned().unwrap_or_default();
-        let r = ui.add(
-            egui::TextEdit::singleline(&mut s)
-                .hint_text(hint)
-                .desired_width(width),
-        );
-        let label = label.to_owned();
-        r.widget_info(move || {
-            egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, label.clone())
+/// A choice in a field row, `width` wide, with `label` as its accessibility label; `options`
+/// are (value, text shown).
+fn combo(
+    ui: &mut Ui,
+    id: &str,
+    label: &str,
+    shown: &str,
+    width: f32,
+    options: &[(String, &str)],
+    chosen: &mut String,
+) -> egui::Response {
+    let r = egui::ComboBox::from_id_salt(id)
+        .selected_text(shown)
+        .width(width)
+        .truncate()
+        .show_ui(ui, |ui| {
+            for (value, text) in options {
+                ui.selectable_value(chosen, value.clone(), *text);
+            }
         });
-        self.take_focus(key, &r);
-        self.values.insert(key.to_owned(), s);
-    }
-
-    fn error_ui(&self, ui: &mut Ui, key: &str) {
-        if let Some(e) = self.errors.get(key) {
-            ui.colored_label(ui.visuals().error_fg_color, format!("⚠ {e}"));
-        }
-    }
+    let (label, shown) = (label.to_owned(), shown.to_owned());
+    r.response.widget_info(move || {
+        let mut info = egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, label.clone());
+        info.current_text_value = Some(shown.clone());
+        info
+    });
+    r.response
 }
 
 /// A number as the user typed it: finite, in Rust's float syntax. `inf` and `NaN` parse as
@@ -843,3 +1047,6 @@ fn patch_into(ops: &mut Vec<Value>, path: &str, old: &Value, new: &Value) {
         _ => ops.push(serde_json::json!({ "op": "replace", "path": path, "value": new })),
     }
 }
+
+#[cfg(test)]
+mod tests;

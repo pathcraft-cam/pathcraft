@@ -1,0 +1,657 @@
+//! PathCraft's icon set, drawn in code with egui shapes (AGENTS.md rule 8: original, no vendor
+//! artwork, no icon font, no image files).
+//!
+//! Every icon is a few strokes on a 16 × 16 grid, scaled to the rectangle it is painted in and
+//! drawn in one colour, so it follows the text colour of the widget that holds it (dimmed when
+//! the widget is disabled). The designs are PathCraft's own: simple line drawings of what the
+//! action works on (a stock block, an end mill, a pocket's offset rings), not copies or
+//! redrawings of another program's icons.
+//!
+//! [`Icon::paint`] draws one into any painter; the theme's buttons ([`crate::theme`]) put them
+//! beside or above their text.
+
+use egui::Color32;
+use egui::Painter;
+use egui::Pos2;
+use egui::Rect;
+use egui::Shape;
+use egui::Stroke;
+use egui::Vec2;
+use egui::pos2;
+use pathcraft_geom::m;
+use std::f32::consts::PI;
+
+/// Every icon of the set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Icon {
+    // Job and files.
+    NewJob,
+    Open,
+    Save,
+    SaveAs,
+    Undo,
+    Redo,
+    // What a job holds.
+    Machine,
+    Setup,
+    AddSetup,
+    RemoveSetup,
+    Tool,
+    Part,
+    Import,
+    // Operations.
+    Facing,
+    Profile,
+    Pocket,
+    Drill,
+    Operation,
+    MoveUp,
+    MoveDown,
+    Remove,
+    Add,
+    Calculate,
+    Export,
+    // The 3D view.
+    Fit,
+    ViewTop,
+    ViewFront,
+    ViewRight,
+    ViewIso,
+    Reload,
+    Simulate,
+    // Playback.
+    Start,
+    Back,
+    Play,
+    Pause,
+    Step,
+    End,
+    // Findings, messages and status.
+    Verified,
+    Warning,
+    Error,
+    Info,
+    OutOfDate,
+    Disabled,
+    Locate,
+    Copy,
+    Close,
+    // Disclosure of a collapsible section.
+    ChevronRight,
+    ChevronDown,
+}
+
+impl Icon {
+    pub const ALL: [Icon; 48] = [
+        Icon::NewJob,
+        Icon::Open,
+        Icon::Save,
+        Icon::SaveAs,
+        Icon::Undo,
+        Icon::Redo,
+        Icon::Machine,
+        Icon::Setup,
+        Icon::AddSetup,
+        Icon::RemoveSetup,
+        Icon::Tool,
+        Icon::Part,
+        Icon::Import,
+        Icon::Facing,
+        Icon::Profile,
+        Icon::Pocket,
+        Icon::Drill,
+        Icon::Operation,
+        Icon::MoveUp,
+        Icon::MoveDown,
+        Icon::Remove,
+        Icon::Add,
+        Icon::Calculate,
+        Icon::Export,
+        Icon::Fit,
+        Icon::ViewTop,
+        Icon::ViewFront,
+        Icon::ViewRight,
+        Icon::ViewIso,
+        Icon::Reload,
+        Icon::Simulate,
+        Icon::Start,
+        Icon::Back,
+        Icon::Play,
+        Icon::Pause,
+        Icon::Step,
+        Icon::End,
+        Icon::Verified,
+        Icon::Warning,
+        Icon::Error,
+        Icon::Info,
+        Icon::OutOfDate,
+        Icon::Disabled,
+        Icon::Locate,
+        Icon::Copy,
+        Icon::Close,
+        Icon::ChevronRight,
+        Icon::ChevronDown,
+    ];
+
+    /// The shapes of the icon in `rect` (a square is best; a wider or taller one centres the
+    /// largest square that fits) in `color`. An empty or non-finite rectangle gives no shapes.
+    pub fn shapes(self, rect: Rect, color: Color32) -> Vec<Shape> {
+        let (w, h) = (rect.width(), rect.height());
+        if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
+            return Vec::new();
+        }
+        let side = w.min(h);
+        let mut g = Grid {
+            origin: rect.center() - Vec2::splat(side / 2.0),
+            unit: side / 16.0,
+            stroke: Stroke::new((side / 16.0 * 1.35).max(1.0), color),
+            color,
+            out: Vec::new(),
+        };
+        self.draw(&mut g);
+        g.out
+    }
+
+    /// Paints the icon into `rect` (see [`Icon::shapes`]).
+    pub fn paint(self, painter: &Painter, rect: Rect, color: Color32) {
+        painter.extend(self.shapes(rect, color));
+    }
+
+    fn draw(self, g: &mut Grid) {
+        match self {
+            Icon::NewJob => {
+                g.page();
+                g.plus(8.0, 10.0, 2.5);
+            }
+            Icon::Open => {
+                // A folder, its flap open towards the viewer.
+                g.poly(&[
+                    (1.5, 13.5),
+                    (1.5, 3.0),
+                    (6.0, 3.0),
+                    (7.5, 4.5),
+                    (13.0, 4.5),
+                    (13.0, 7.0),
+                ]);
+                g.closed(&[(1.5, 13.5), (4.0, 7.0), (15.0, 7.0), (12.5, 13.5)]);
+            }
+            Icon::Save => {
+                g.tray();
+                g.arrow_down(8.0, 1.5, 9.5);
+            }
+            Icon::SaveAs => {
+                g.tray();
+                g.arrow_down(6.0, 1.5, 9.5);
+                g.line((10.0, 8.0), (14.5, 3.5));
+                g.line((10.0, 8.0), (9.5, 9.0));
+            }
+            Icon::Undo => g.turn(false),
+            Icon::Redo => g.turn(true),
+            Icon::Machine => {
+                // A gantry: two uprights, the beam, the spindle above the table.
+                g.line((1.5, 14.5), (14.5, 14.5));
+                g.line((3.0, 14.5), (3.0, 3.0));
+                g.line((13.0, 14.5), (13.0, 3.0));
+                g.line((3.0, 3.0), (13.0, 3.0));
+                g.closed(&[(6.5, 3.0), (9.5, 3.0), (9.5, 8.5), (6.5, 8.5)]);
+                g.line((8.0, 8.5), (8.0, 11.0));
+            }
+            Icon::Setup => g.block(0.0),
+            Icon::AddSetup => {
+                g.block(-2.0);
+                g.badge_plus();
+            }
+            Icon::RemoveSetup => {
+                g.block(-2.0);
+                g.badge_minus();
+            }
+            Icon::Tool => {
+                // An end mill: shank, then the fluted body with its helix.
+                g.closed(&[(6.0, 1.0), (10.0, 1.0), (10.0, 6.5), (6.0, 6.5)]);
+                g.closed(&[
+                    (5.5, 6.5),
+                    (10.5, 6.5),
+                    (10.5, 14.0),
+                    (8.0, 15.0),
+                    (5.5, 14.0),
+                ]);
+                g.line((5.5, 9.0), (10.5, 7.5));
+                g.line((5.5, 11.5), (10.5, 10.0));
+                g.line((5.5, 14.0), (10.5, 12.5));
+            }
+            Icon::Part => {
+                // A plate with a step cut out.
+                g.closed(&[
+                    (1.5, 4.0),
+                    (14.5, 4.0),
+                    (14.5, 12.0),
+                    (8.0, 12.0),
+                    (8.0, 8.5),
+                    (1.5, 8.5),
+                ]);
+                g.circle(11.5, 7.5, 1.5);
+            }
+            Icon::Import => {
+                g.poly(&[(1.5, 9.0), (1.5, 14.5), (14.5, 14.5), (14.5, 9.0)]);
+                g.arrow_down(8.0, 1.0, 11.5);
+            }
+            Icon::Facing => {
+                // A flat top surface and the zigzag passes over it.
+                g.poly(&[
+                    (2.0, 3.0),
+                    (14.0, 3.0),
+                    (14.0, 6.0),
+                    (2.0, 6.0),
+                    (2.0, 9.0),
+                    (14.0, 9.0),
+                ]);
+                g.line((1.0, 13.0), (15.0, 13.0));
+                g.line((1.0, 13.0), (1.0, 15.0));
+                g.line((15.0, 13.0), (15.0, 15.0));
+            }
+            Icon::Profile => {
+                // A part outline and the tool's path around it.
+                g.closed(&[(4.5, 5.0), (11.5, 5.0), (11.5, 11.0), (4.5, 11.0)]);
+                g.rounded(1.5, 2.0, 14.5, 14.0, 3.0);
+            }
+            Icon::Pocket => {
+                // Offset rings inside a pocket's wall.
+                g.rounded(1.5, 2.5, 14.5, 13.5, 3.0);
+                g.rounded(4.0, 5.0, 12.0, 11.0, 1.8);
+                g.line((6.5, 8.0), (9.5, 8.0));
+            }
+            Icon::Drill => {
+                // A hole's centre mark and the drill coming down into it.
+                g.circle(8.0, 11.0, 3.5);
+                g.line((3.0, 11.0), (13.0, 11.0));
+                g.arrow_down(8.0, 1.0, 9.5);
+            }
+            Icon::Operation => {
+                // A generic toolpath: a run of passes ending in an arrow.
+                g.poly(&[
+                    (2.0, 4.0),
+                    (13.0, 4.0),
+                    (13.0, 8.0),
+                    (3.0, 8.0),
+                    (3.0, 12.0),
+                    (12.0, 12.0),
+                ]);
+                g.poly(&[(10.0, 10.0), (12.5, 12.0), (10.0, 14.0)]);
+            }
+            Icon::MoveUp => {
+                g.arrow_up(8.0, 2.0, 12.0);
+                g.line((3.0, 14.5), (13.0, 14.5));
+            }
+            Icon::MoveDown => {
+                g.arrow_down(8.0, 4.0, 14.0);
+                g.line((3.0, 1.5), (13.0, 1.5));
+            }
+            Icon::Remove => {
+                // A bin.
+                g.line((2.0, 4.0), (14.0, 4.0));
+                g.poly(&[(6.0, 4.0), (6.5, 1.8), (9.5, 1.8), (10.0, 4.0)]);
+                g.closed(&[(3.5, 4.0), (12.5, 4.0), (11.5, 14.5), (4.5, 14.5)]);
+                g.line((6.5, 7.0), (6.8, 12.0));
+                g.line((9.5, 7.0), (9.2, 12.0));
+            }
+            Icon::Add => g.plus(8.0, 8.0, 6.0),
+            Icon::Calculate => {
+                // Passes generated, then checked: a zigzag ending in a tick.
+                g.poly(&[(1.5, 3.0), (9.5, 3.0), (1.5, 8.0), (9.5, 8.0)]);
+                g.poly(&[(7.5, 12.0), (10.0, 14.5), (14.5, 9.0)]);
+            }
+            Icon::Export => {
+                // A program sheet with the arrow leaving it.
+                g.poly(&[
+                    (9.0, 4.0),
+                    (9.0, 1.5),
+                    (2.0, 1.5),
+                    (2.0, 14.5),
+                    (9.0, 14.5),
+                    (9.0, 12.0),
+                ]);
+                g.line((4.5, 5.0), (6.5, 5.0));
+                g.line((4.5, 11.0), (6.5, 11.0));
+                g.line((5.5, 8.0), (14.5, 8.0));
+                g.poly(&[(11.5, 5.0), (14.5, 8.0), (11.5, 11.0)]);
+            }
+            Icon::Fit => {
+                // Four corners around the part.
+                for (x, y, dx, dy) in [
+                    (1.5, 1.5, 1.0, 1.0),
+                    (14.5, 1.5, -1.0, 1.0),
+                    (1.5, 14.5, 1.0, -1.0),
+                    (14.5, 14.5, -1.0, -1.0),
+                ] {
+                    g.poly(&[(x, y + 4.0 * dy), (x, y), (x + 4.0 * dx, y)]);
+                }
+                g.closed(&[(5.5, 5.5), (10.5, 5.5), (10.5, 10.5), (5.5, 10.5)]);
+            }
+            Icon::ViewTop => g.cube_face(Face::Top),
+            Icon::ViewFront => g.cube_face(Face::Front),
+            Icon::ViewRight => g.cube_face(Face::Right),
+            Icon::ViewIso => g.cube_face(Face::None),
+            Icon::Reload => {
+                g.arc(8.0, 8.0, 5.5, -0.35 * PI, 1.25 * PI);
+                let tip = g.on_circle(8.0, 8.0, 5.5, -0.35 * PI);
+                g.poly(&[(tip.0 - 3.2, tip.1 - 0.6), tip, (tip.0 - 0.2, tip.1 + 3.2)]);
+            }
+            Icon::Simulate => {
+                // The stock with the tool cutting into it.
+                g.closed(&[(1.5, 9.0), (14.5, 9.0), (14.5, 14.5), (1.5, 14.5)]);
+                g.closed(&[(6.0, 1.0), (10.0, 1.0), (10.0, 11.0), (6.0, 11.0)]);
+            }
+            Icon::Start => {
+                g.line((3.5, 3.0), (3.5, 13.0));
+                g.fill(&[(13.0, 3.0), (13.0, 13.0), (5.5, 8.0)]);
+            }
+            Icon::Back => {
+                g.fill(&[(8.0, 3.0), (8.0, 13.0), (1.5, 8.0)]);
+                g.fill(&[(14.5, 3.0), (14.5, 13.0), (8.0, 8.0)]);
+            }
+            Icon::Play => g.fill(&[(4.0, 2.5), (13.5, 8.0), (4.0, 13.5)]),
+            Icon::Pause => {
+                g.fill(&[(3.5, 3.0), (6.5, 3.0), (6.5, 13.0), (3.5, 13.0)]);
+                g.fill(&[(9.5, 3.0), (12.5, 3.0), (12.5, 13.0), (9.5, 13.0)]);
+            }
+            Icon::Step => {
+                g.fill(&[(1.5, 3.0), (8.0, 8.0), (1.5, 13.0)]);
+                g.fill(&[(8.0, 3.0), (14.5, 8.0), (8.0, 13.0)]);
+            }
+            Icon::End => {
+                g.fill(&[(3.0, 3.0), (10.5, 8.0), (3.0, 13.0)]);
+                g.line((12.5, 3.0), (12.5, 13.0));
+            }
+            Icon::Verified => {
+                g.circle(8.0, 8.0, 6.5);
+                g.poly(&[(4.8, 8.2), (7.0, 10.5), (11.3, 5.6)]);
+            }
+            Icon::Warning => {
+                g.closed(&[(8.0, 1.5), (15.0, 14.0), (1.0, 14.0)]);
+                g.line((8.0, 6.0), (8.0, 9.8));
+                g.dot(8.0, 11.9);
+            }
+            Icon::Error => {
+                g.closed(&[
+                    (5.3, 1.5),
+                    (10.7, 1.5),
+                    (14.5, 5.3),
+                    (14.5, 10.7),
+                    (10.7, 14.5),
+                    (5.3, 14.5),
+                    (1.5, 10.7),
+                    (1.5, 5.3),
+                ]);
+                g.line((5.5, 5.5), (10.5, 10.5));
+                g.line((10.5, 5.5), (5.5, 10.5));
+            }
+            Icon::Info => {
+                g.circle(8.0, 8.0, 6.5);
+                g.line((8.0, 7.0), (8.0, 11.5));
+                g.dot(8.0, 4.8);
+            }
+            Icon::OutOfDate => {
+                // A clock: calculated before the last change.
+                g.circle(8.0, 8.0, 6.5);
+                g.poly(&[(8.0, 4.0), (8.0, 8.0), (11.0, 9.5)]);
+            }
+            Icon::Disabled => {
+                g.circle(8.0, 8.0, 6.5);
+                g.line((3.4, 12.6), (12.6, 3.4));
+            }
+            Icon::Locate => {
+                g.circle(8.0, 8.0, 4.5);
+                g.line((8.0, 0.5), (8.0, 4.5));
+                g.line((8.0, 11.5), (8.0, 15.5));
+                g.line((0.5, 8.0), (4.5, 8.0));
+                g.line((11.5, 8.0), (15.5, 8.0));
+                g.dot(8.0, 8.0);
+            }
+            Icon::Copy => {
+                g.closed(&[(5.5, 5.0), (14.0, 5.0), (14.0, 14.5), (5.5, 14.5)]);
+                g.poly(&[
+                    (10.5, 5.0),
+                    (10.5, 1.5),
+                    (2.0, 1.5),
+                    (2.0, 11.0),
+                    (5.5, 11.0),
+                ]);
+            }
+            Icon::Close => {
+                g.line((3.5, 3.5), (12.5, 12.5));
+                g.line((12.5, 3.5), (3.5, 12.5));
+            }
+            Icon::ChevronRight => g.poly(&[(6.0, 3.0), (11.0, 8.0), (6.0, 13.0)]),
+            Icon::ChevronDown => g.poly(&[(3.0, 6.0), (8.0, 11.0), (13.0, 6.0)]),
+        }
+    }
+}
+
+/// Which face of the view cube is filled.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Face {
+    Top,
+    Front,
+    Right,
+    None,
+}
+
+/// Drawing on the 16 × 16 grid of one icon.
+struct Grid {
+    origin: Pos2,
+    unit: f32,
+    stroke: Stroke,
+    color: Color32,
+    out: Vec<Shape>,
+}
+
+type P = (f32, f32);
+
+impl Grid {
+    fn at(&self, (x, y): P) -> Pos2 {
+        pos2(self.origin.x + x * self.unit, self.origin.y + y * self.unit)
+    }
+
+    fn line(&mut self, a: P, b: P) {
+        let s = Shape::line_segment([self.at(a), self.at(b)], self.stroke);
+        self.out.push(s);
+    }
+
+    fn poly(&mut self, pts: &[P]) {
+        let pts: Vec<Pos2> = pts.iter().map(|p| self.at(*p)).collect();
+        self.out.push(Shape::line(pts, self.stroke));
+    }
+
+    fn closed(&mut self, pts: &[P]) {
+        let pts: Vec<Pos2> = pts.iter().map(|p| self.at(*p)).collect();
+        self.out.push(Shape::closed_line(pts, self.stroke));
+    }
+
+    /// A filled convex polygon.
+    fn fill(&mut self, pts: &[P]) {
+        let pts: Vec<Pos2> = pts.iter().map(|p| self.at(*p)).collect();
+        self.out
+            .push(Shape::convex_polygon(pts, self.color, Stroke::NONE));
+    }
+
+    fn circle(&mut self, x: f32, y: f32, r: f32) {
+        let c = self.at((x, y));
+        self.out
+            .push(Shape::circle_stroke(c, r * self.unit, self.stroke));
+    }
+
+    fn dot(&mut self, x: f32, y: f32) {
+        let c = self.at((x, y));
+        let r = (self.stroke.width * 0.7).max(0.8);
+        self.out.push(Shape::circle_filled(c, r, self.color));
+    }
+
+    fn on_circle(&self, x: f32, y: f32, r: f32, a: f32) -> P {
+        let a = f64::from(a);
+        (x + r * m::cos(a) as f32, y + r * m::sin(a) as f32)
+    }
+
+    /// An arc from angle `a0` to `a1` (radians, y down), as a polyline.
+    fn arc(&mut self, x: f32, y: f32, r: f32, a0: f32, a1: f32) {
+        let n = 16;
+        let pts: Vec<P> = (0..=n)
+            .map(|i| {
+                let t = a0 + (a1 - a0) * i as f32 / n as f32;
+                self.on_circle(x, y, r, t)
+            })
+            .collect();
+        self.poly(&pts);
+    }
+
+    fn rounded(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, r: f32) {
+        let mut pts = Vec::new();
+        let corners = [
+            (x1 - r, y0 + r, -0.5 * PI),
+            (x1 - r, y1 - r, 0.0),
+            (x0 + r, y1 - r, 0.5 * PI),
+            (x0 + r, y0 + r, PI),
+        ];
+        for (cx, cy, a) in corners {
+            for i in 0..=4 {
+                pts.push(self.on_circle(cx, cy, r, a + 0.5 * PI * i as f32 / 4.0));
+            }
+        }
+        self.closed(&pts);
+    }
+
+    fn plus(&mut self, x: f32, y: f32, half: f32) {
+        self.line((x - half, y), (x + half, y));
+        self.line((x, y - half), (x, y + half));
+    }
+
+    fn arrow_down(&mut self, x: f32, top: f32, tip: f32) {
+        self.line((x, top), (x, tip));
+        self.poly(&[(x - 3.0, tip - 3.0), (x, tip), (x + 3.0, tip - 3.0)]);
+    }
+
+    fn arrow_up(&mut self, x: f32, tip: f32, bottom: f32) {
+        self.line((x, tip), (x, bottom));
+        self.poly(&[(x - 3.0, tip + 3.0), (x, tip), (x + 3.0, tip + 3.0)]);
+    }
+
+    /// A sheet with a folded corner.
+    fn page(&mut self) {
+        self.closed(&[
+            (3.0, 1.5),
+            (10.0, 1.5),
+            (13.0, 4.5),
+            (13.0, 14.5),
+            (3.0, 14.5),
+        ]);
+        self.poly(&[(10.0, 1.5), (10.0, 4.5), (13.0, 4.5)]);
+    }
+
+    /// An open tray to save into.
+    fn tray(&mut self) {
+        self.poly(&[(1.5, 10.0), (1.5, 14.5), (14.5, 14.5), (14.5, 10.0)]);
+    }
+
+    /// A bent arrow: undo turns back to the left, redo forward to the right.
+    fn turn(&mut self, forward: bool) {
+        let m = |x: f32| if forward { 16.0 - x } else { x };
+        self.arc(m(8.5), 9.5, 4.5, -0.5 * PI, 0.5 * PI);
+        let pts = [(m(8.5), 5.0), (m(2.5), 5.0)];
+        self.poly(&pts);
+        self.poly(&[(m(5.0), 2.5), (m(2.5), 5.0), (m(5.0), 7.5)]);
+        self.line((m(8.5), 14.0), (m(5.0), 14.0));
+    }
+
+    /// A stock block in isometric view, shifted by `dx`.
+    fn block(&mut self, dx: f32) {
+        let p = |x: f32, y: f32| (x + dx, y);
+        self.closed(&[p(8.0, 2.0), p(14.0, 5.0), p(8.0, 8.0), p(2.0, 5.0)]);
+        self.poly(&[
+            p(2.0, 5.0),
+            p(2.0, 11.0),
+            p(8.0, 14.0),
+            p(14.0, 11.0),
+            p(14.0, 5.0),
+        ]);
+        self.line(p(8.0, 8.0), p(8.0, 14.0));
+    }
+
+    /// A small plus beside a shape shifted left.
+    fn badge_plus(&mut self) {
+        self.plus(13.0, 12.5, 2.5);
+    }
+
+    fn badge_minus(&mut self) {
+        self.line((10.5, 12.5), (15.5, 12.5));
+    }
+
+    /// A cube with one face filled: the side the standard view looks at.
+    fn cube_face(&mut self, face: Face) {
+        let top = [(8.0, 1.5), (14.5, 4.5), (8.0, 7.5), (1.5, 4.5)];
+        let front = [(1.5, 4.5), (8.0, 7.5), (8.0, 14.5), (1.5, 11.5)];
+        let right = [(8.0, 7.5), (14.5, 4.5), (14.5, 11.5), (8.0, 14.5)];
+        let filled = match face {
+            Face::Top => Some(top),
+            Face::Front => Some(front),
+            Face::Right => Some(right),
+            Face::None => None,
+        };
+        if let Some(f) = filled {
+            let pts: Vec<Pos2> = f.iter().map(|p| self.at(*p)).collect();
+            let fill = self.color.gamma_multiply(0.55);
+            self.out
+                .push(Shape::convex_polygon(pts, fill, Stroke::NONE));
+        }
+        self.closed(&top);
+        self.closed(&front);
+        self.closed(&right);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn every_icon_draws_inside_its_square() {
+        let rect = Rect::from_min_size(pos2(10.0, 20.0), Vec2::splat(32.0));
+        let mut seen = BTreeSet::new();
+        for icon in Icon::ALL {
+            seen.insert(format!("{icon:?}"));
+            let shapes = icon.shapes(rect, Color32::WHITE);
+            assert!(!shapes.is_empty(), "{icon:?} draws nothing");
+            for s in &shapes {
+                let b = s.visual_bounding_rect();
+                assert!(
+                    b.is_finite() && rect.expand(2.0).contains_rect(b),
+                    "{icon:?}: {b:?} outside {rect:?}"
+                );
+            }
+        }
+        // Every icon is listed once.
+        assert_eq!(seen.len(), Icon::ALL.len());
+    }
+
+    #[test]
+    fn degenerate_rectangles_draw_nothing() {
+        for rect in [
+            Rect::NOTHING,
+            Rect::from_min_size(Pos2::ZERO, Vec2::ZERO),
+            Rect::from_min_size(Pos2::ZERO, Vec2::new(f32::NAN, 4.0)),
+            Rect::from_min_size(Pos2::ZERO, Vec2::new(f32::INFINITY, 4.0)),
+        ] {
+            for icon in Icon::ALL {
+                assert!(icon.shapes(rect, Color32::WHITE).is_empty(), "{icon:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_wide_rectangle_centres_the_icon() {
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(100.0, 20.0));
+        for s in Icon::Verified.shapes(rect, Color32::WHITE) {
+            let b = s.visual_bounding_rect();
+            assert!(b.min.x >= 39.0 && b.max.x <= 61.0, "{b:?}");
+        }
+    }
+}

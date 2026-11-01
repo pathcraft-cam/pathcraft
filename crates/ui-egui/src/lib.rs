@@ -29,11 +29,13 @@ pub mod fonts;
 mod form;
 #[cfg(any(test, feature = "harness"))]
 pub mod harness;
+pub mod icons;
 mod left_panel;
 pub mod messages;
 mod ribbon;
 mod simulation;
 pub mod status_bar;
+pub mod theme;
 pub mod view3d;
 mod workspace;
 
@@ -329,22 +331,32 @@ impl Shell {
     /// Draws the whole window into `ui` (the root `Ui` of the frame).
     pub fn ui(&mut self, ui: &mut Ui) {
         self.start();
-        egui::Panel::top("ribbon").show(ui, |ui| self.ribbon_ui(ui));
-        egui::Panel::bottom("status_bar").show(ui, |ui| self.status_ui(ui));
+        use theme::color;
+        use theme::panel_frame;
+        egui::Panel::top("ribbon")
+            .frame(panel_frame(color::RIBBON))
+            .show(ui, |ui| self.ribbon_ui(ui));
+        egui::Panel::bottom("status_bar")
+            .frame(panel_frame(color::APP))
+            .show(ui, |ui| self.status_ui(ui));
         egui::Panel::bottom("bottom_panel")
+            .frame(panel_frame(color::PANEL))
             .resizable(true)
-            .default_size(180.0)
+            .default_size(200.0)
             .min_size(80.0)
             .show(ui, |ui| self.bottom_ui(ui));
         egui::Panel::left("left_panel")
+            .frame(panel_frame(color::PANEL))
             .resizable(true)
-            .default_size(260.0)
+            .default_size(290.0)
             .show(ui, |ui| self.left_ui(ui));
         egui::Panel::right("inspector")
+            .frame(panel_frame(color::PANEL))
             .resizable(true)
-            .default_size(240.0)
+            .default_size(330.0)
             .show(ui, |ui| self.inspector_ui(ui));
         let action = egui::CentralPanel::default()
+            .frame(panel_frame(color::APP))
             .show(ui, |ui| {
                 // Reload what the view shows after the job, a calculation or the selected
                 // setup changed, before drawing it.
@@ -382,9 +394,10 @@ impl Shell {
     }
 }
 
-/// The look (§9.1): dark theme only.
+/// The look (§9.1): dark theme only, PathCraft's palette, spacing and text sizes
+/// ([`theme`]).
 pub fn apply_style(ctx: &egui::Context) {
-    ctx.set_theme(egui::ThemePreference::Dark);
+    theme::apply(ctx);
 }
 
 #[cfg(test)]

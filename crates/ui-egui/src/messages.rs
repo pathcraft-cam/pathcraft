@@ -25,6 +25,9 @@
 use crate::BottomTab;
 use crate::Selection;
 use crate::Shell;
+use crate::icons::Icon;
+use crate::theme;
+use crate::theme::ActionButton;
 use crate::workspace::location_text;
 use egui::Ui;
 use pathcraft_engine::CommandError;
@@ -776,26 +779,28 @@ impl Shell {
         true
     }
 
-    /// The tab's label with its badge: the current errors and warnings.
-    pub(crate) fn messages_badge(&self, ui: &mut Ui) {
+    /// The tab's badge: the current errors and warnings, in the colour of the worst; none
+    /// while there are neither.
+    pub(crate) fn messages_badge(&self) -> Option<theme::Badge> {
         let c = self.msgs.counts();
-        let n = c.errors + c.warnings;
-        if n == 0 {
-            return;
-        }
-        let color = if c.errors > 0 {
-            ui.visuals().error_fg_color
-        } else {
-            ui.visuals().warn_fg_color
-        };
-        let text = egui::RichText::new(format!(" {n} "))
-            .strong()
-            .color(ui.visuals().extreme_bg_color)
-            .background_color(color);
-        ui.label(text).on_hover_text(format!(
+        let count = c.errors + c.warnings;
+        (count > 0).then_some(theme::Badge {
+            count,
+            severity: if c.errors > 0 {
+                theme::Severity::Error
+            } else {
+                theme::Severity::Warning
+            },
+        })
+    }
+
+    /// The tab's tooltip: the current messages by severity.
+    pub(crate) fn messages_counts_text(&self) -> String {
+        let c = self.msgs.counts();
+        format!(
             "{} errors, {} warnings, {} notes",
             c.errors, c.warnings, c.info
-        ));
+        )
     }
 
     pub(crate) fn messages_ui(&mut self, ui: &mut Ui) {
@@ -807,17 +812,22 @@ impl Shell {
             clear = ui
                 .add_enabled(
                     !self.msgs.current.is_empty(),
-                    egui::Button::new("Clear messages"),
+                    ActionButton::new("Clear messages")
+                        .icon(Icon::Remove)
+                        .small(),
                 )
                 .on_hover_text("Move every message to Earlier")
                 .clicked();
-            ui.label(format!(
-                "{} errors, {} warnings, {} notes · {} earlier",
-                c.errors,
-                c.warnings,
-                c.info,
-                self.msgs.earlier.len()
-            ));
+            theme::hint(
+                ui,
+                format!(
+                    "{} errors, {} warnings, {} notes · {} earlier",
+                    c.errors,
+                    c.warnings,
+                    c.info,
+                    self.msgs.earlier.len()
+                ),
+            );
         });
         let mut locate = None;
         egui::ScrollArea::vertical()
@@ -825,7 +835,10 @@ impl Shell {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 if self.msgs.current.is_empty() {
-                    ui.weak("No messages: the errors and warnings of your actions show here");
+                    theme::hint(
+                        ui,
+                        "No messages: the errors and warnings of your actions show here",
+                    );
                 }
                 let current = self.msgs.current.clone();
                 for (sev, heading) in [
@@ -856,7 +869,12 @@ impl Shell {
                             .id_salt("messages_info")
                             .show(ui, rows);
                     } else {
-                        ui.strong(heading);
+                        theme::icon_text(
+                            ui,
+                            theme_severity(sev).icon(),
+                            theme_severity(sev).color(),
+                            heading,
+                        );
                         rows(ui);
                     }
                 }
@@ -867,10 +885,13 @@ impl Shell {
                         .id_salt("messages_earlier")
                         .show(ui, |ui| {
                             if self.msgs.trimmed > 0 {
-                                ui.weak(format!(
-                                    "{} older messages are no longer kept",
-                                    self.msgs.trimmed
-                                ));
+                                theme::hint(
+                                    ui,
+                                    format!(
+                                        "{} older messages are no longer kept",
+                                        self.msgs.trimmed
+                                    ),
+                                );
                             }
                             for m in earlier.iter().rev() {
                                 self.message_row(ui, m, true, &mut locate);
@@ -886,58 +907,67 @@ impl Shell {
         }
     }
 
+    /// One message as a notice in its severity's colour and icon; an earlier one (`dim`) in
+    /// the hint colour.
     fn message_row(&self, ui: &mut Ui, m: &Message, dim: bool, locate: &mut Option<u64>) {
+        let severity = theme_severity(m.severity);
         let color = if dim {
-            ui.visuals().weak_text_color()
+            theme::color::HINT
         } else {
-            match m.severity {
-                Severity::Error => ui.visuals().error_fg_color,
-                Severity::Warning => ui.visuals().warn_fg_color,
-                Severity::Info => ui.visuals().text_color(),
-            }
+            severity.color()
         };
         let x = m.explanation();
         let target = self.message_target(m.seq);
-        ui.horizontal(|ui| {
-            let hint = match &target {
-                Some(Target::Field { .. }) => "Open its editor and the field it points to",
-                Some(Target::Machine) => "Show the machine in the Setup tab",
-                Some(Target::Gcode { .. }) => "Show its line in the G-code tab",
-                Some(Target::Point(_)) => "Centre the 3D view on its point",
-                Some(Target::Verify(_)) => "Show the findings in the Verify tab",
-                None => "It points at nothing the app can show",
-            };
-            if ui
-                .add_enabled(target.is_some(), egui::Button::new("Locate").small())
-                .on_hover_text(hint)
-                .on_disabled_hover_text(hint)
-                .clicked()
-            {
-                *locate = Some(m.seq);
-            }
-            let sev = match m.severity {
-                Severity::Error => "error",
-                Severity::Warning => "warning",
-                Severity::Info => "note",
-            };
-            ui.colored_label(color, sev);
-            ui.label(egui::RichText::new(x.map_or(m.code.as_str(), |x| x.title)).strong());
-            ui.weak(format!("· {}", m.scope.label()));
-        });
-        ui.indent(("message_body", m.seq), |ui| {
-            ui.colored_label(color, m.line());
+        theme::notice(ui, severity, |ui| {
+            ui.horizontal(|ui| {
+                let hint = match &target {
+                    Some(Target::Field { .. }) => "Open its editor and the field it points to",
+                    Some(Target::Machine) => "Show the machine in the Setup tab",
+                    Some(Target::Gcode { .. }) => "Show its line in the G-code tab",
+                    Some(Target::Point(_)) => "Centre the 3D view on its point",
+                    Some(Target::Verify(_)) => "Show the findings in the Verify tab",
+                    None => "It points at nothing the app can show",
+                };
+                let button = ActionButton::new("Locate").icon(Icon::Locate).small();
+                if ui
+                    .add_enabled(target.is_some(), button)
+                    .on_hover_text(hint)
+                    .on_disabled_hover_text(hint)
+                    .clicked()
+                {
+                    *locate = Some(m.seq);
+                }
+                let sev = match m.severity {
+                    Severity::Error => "error",
+                    Severity::Warning => "warning",
+                    Severity::Info => "note",
+                };
+                ui.colored_label(color, sev);
+                let title = x.map_or(m.code.as_str(), |x| x.title);
+                ui.label(
+                    egui::RichText::new(title)
+                        .strong()
+                        .color(theme::color::HEADING),
+                );
+                theme::hint(ui, format!("· {}", m.scope.label()));
+            });
+            ui.add(egui::Label::new(egui::RichText::new(m.line()).color(color)).wrap());
             match x {
                 Some(x) => {
-                    ui.weak(format!("{} What to do: {}", x.meaning, x.action));
+                    theme::hint(ui, format!("{} What to do: {}", x.meaning, x.action));
                 }
                 None => {
-                    ui.weak(format!(
-                        "PathCraft has no explanation of {} yet; please report it",
-                        m.code
-                    ));
+                    theme::hint(
+                        ui,
+                        format!(
+                            "PathCraft has no explanation of {} yet; please report it",
+                            m.code
+                        ),
+                    );
                 }
             }
         });
+        ui.add_space(theme::space::XS);
     }
 
     /// The toast for a new error, over the 3D view's top right corner, for a few seconds.
@@ -959,18 +989,31 @@ impl Shell {
             .pivot(egui::Align2::RIGHT_TOP)
             .fixed_pos(area.right_top() + egui::vec2(-8.0, 40.0))
             .show(ctx, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_max_width(320.0);
-                    ui.colored_label(ui.visuals().error_fg_color, format!("Error: {}", t.title));
-                    let short: String = t.text.chars().take(120).collect();
-                    let more = if t.text.chars().count() > 120 {
-                        "…"
-                    } else {
-                        ""
-                    };
-                    ui.label(format!("{short}{more}"));
-                    show = ui.button("Show messages").clicked();
-                });
+                // Opaque under the notice's tint: the toast sits over the 3D view.
+                egui::Frame::new()
+                    .fill(theme::color::PANEL)
+                    .corner_radius(egui::CornerRadius::same(theme::RADIUS))
+                    .show(ui, |ui| {
+                        ui.set_max_width(320.0);
+                        theme::notice(ui, theme::Severity::Error, |ui| {
+                            let title = format!("Error: {}", t.title);
+                            ui.label(
+                                egui::RichText::new(title)
+                                    .strong()
+                                    .color(theme::Severity::Error.color()),
+                            );
+                            let short: String = t.text.chars().take(120).collect();
+                            let more = if t.text.chars().count() > 120 {
+                                "…"
+                            } else {
+                                ""
+                            };
+                            ui.add(egui::Label::new(format!("{short}{more}")).wrap());
+                            show = ui
+                                .add(ActionButton::new("Show messages").primary().small())
+                                .clicked();
+                        });
+                    });
             });
         if show {
             self.bottom = BottomTab::Messages;
@@ -1007,6 +1050,15 @@ impl Shell {
             "earlier_trimmed": self.msgs.trimmed,
             "toast": self.msgs.toast.as_ref().map(|t| json!({ "seq": t.seq, "title": t.title, "message": t.text })),
         })
+    }
+}
+
+/// The theme's severity of a message's.
+fn theme_severity(s: Severity) -> theme::Severity {
+    match s {
+        Severity::Error => theme::Severity::Error,
+        Severity::Warning => theme::Severity::Warning,
+        Severity::Info => theme::Severity::Info,
     }
 }
 

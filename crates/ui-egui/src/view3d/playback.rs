@@ -1155,26 +1155,46 @@ impl View3d {
         p.player.advance(dt.min(0.25));
         let mut close = false;
         ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new("Playback").strong());
+            use crate::icons::Icon;
+            use crate::theme::ActionButton;
+            ui.label(crate::theme::colored(
+                "Playback",
+                crate::theme::color::HEADING,
+            ));
             if ui
-                .button("Start")
+                .add(ActionButton::new("Start").icon(Icon::Start))
                 .on_hover_text("To the stock before the first move")
                 .clicked()
             {
                 p.player.to_start();
             }
-            if ui.button("Back").on_hover_text("One step back").clicked() {
+            if ui
+                .add(ActionButton::new("Back").icon(Icon::Back))
+                .on_hover_text("One step back")
+                .clicked()
+            {
                 p.player.step_back();
             }
-            let play = if p.player.playing() { "Pause" } else { "Play" };
-            if ui.button(play).clicked() {
+            let (play, icon) = if p.player.playing() {
+                ("Pause", Icon::Pause)
+            } else {
+                ("Play", Icon::Play)
+            };
+            if ui
+                .add(ActionButton::new(play).icon(icon).primary())
+                .clicked()
+            {
                 p.player.toggle();
             }
-            if ui.button("Step").on_hover_text("One step on").clicked() {
+            if ui
+                .add(ActionButton::new("Step").icon(Icon::Step))
+                .on_hover_text("One step on")
+                .clicked()
+            {
                 p.player.step_forward();
             }
             if ui
-                .button("End")
+                .add(ActionButton::new("End").icon(Icon::End))
                 .on_hover_text("To the oracle's final stock")
                 .clicked()
             {
@@ -1200,7 +1220,10 @@ impl View3d {
                 });
             p.player.set_speed(speed);
             ui.checkbox(&mut p.show_field, "Simulated stock");
-            if ui.button("Close playback").clicked() {
+            if ui
+                .add(ActionButton::new("Close playback").icon(Icon::Close))
+                .clicked()
+            {
                 close = true;
             }
         });
@@ -1238,7 +1261,7 @@ impl View3d {
                     ui.visuals().warn_fg_color,
                     format!("stock: the oracle's after step {} ({note})", p.stock.at),
                 );
-                let r = ui.button("Update stock").on_hover_text(format!(
+                let r = ui.add(crate::theme::ActionButton::new("Update stock").icon(crate::icons::Icon::Reload)).on_hover_text(format!(
                     "Runs sim.stock: the oracle's stocks for step {k} and up to {} steps around or ahead of it, in one pass; the last request took {:.1} s",
                     n - 1,
                     p.policy.cost

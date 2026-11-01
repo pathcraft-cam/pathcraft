@@ -4,24 +4,33 @@
 
 use crate::LeftTab;
 use crate::Shell;
+use crate::editors::kind_icon;
 use crate::editors::op_kind;
 use crate::editors::setup_fields;
+use crate::icons::Icon;
+use crate::theme;
 use crate::workspace::OpStatus;
 use crate::workspace::Selection;
 use egui::Ui;
 use serde_json::Value;
 use serde_json::json;
 
+/// How an operation's status looks in lists and the inspector: its icon and colour.
+pub(crate) fn status_look(status: &OpStatus) -> (Icon, egui::Color32) {
+    match status {
+        OpStatus::Verified => (Icon::Verified, theme::color::OK),
+        OpStatus::Failed(_) => (Icon::Error, theme::color::ERROR),
+        OpStatus::OutOfDate => (Icon::OutOfDate, theme::color::WARNING),
+        OpStatus::Disabled => (Icon::Disabled, theme::color::HINT),
+    }
+}
+
 impl Shell {
     pub(crate) fn left_ui(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            for tab in LeftTab::ALL {
-                ui.selectable_value(&mut self.left, tab, tab.label());
-            }
-        });
-        ui.separator();
+        theme::tabs(ui, &mut self.left, &LeftTab::ALL, LeftTab::label);
+        ui.add_space(theme::space::S);
         if self.ws.job.is_none() {
-            ui.weak("No job open: create or open one in the Job tab");
+            theme::label(ui, "No job open: create or open one in the Job tab");
             return;
         }
         egui::ScrollArea::vertical()
@@ -34,8 +43,9 @@ impl Shell {
     }
 
     fn setup_tab(&mut self, ui: &mut Ui) {
-        self.machine_ui(ui);
-        ui.separator();
+        theme::group_with(ui, Some(Icon::Machine), "Machine and controller", |ui| {
+            self.machine_ui(ui)
+        });
         let Some(j) = &self.ws.job else { return };
         let parts = j.ids("parts");
         if self.ws.new_setup {
@@ -51,10 +61,17 @@ impl Shell {
                 "wcs": { "register": "G54", "origin": { "stock_corner": { "x": "min", "y": "min", "z": "top" } } },
                 "operations": [],
             });
-            ui.strong("New setup");
+            setup_header(ui, "New setup");
             let fields = setup_fields(&parts, true);
-            let built = self.form_ui(ui, "new-setup", &template, &fields, "Add the setup");
-            if ui.button("Cancel new setup").clicked() {
+            let (built, cancel) = self.form_ui_with(
+                ui,
+                "new-setup",
+                &template,
+                &fields,
+                "Add the setup",
+                Some("Cancel new setup"),
+            );
+            if cancel {
                 self.ws.new_setup = false;
                 self.ws.forms.remove("new-setup");
                 return;
@@ -74,16 +91,21 @@ impl Shell {
             return;
         }
         let Some(i) = self.setup_index() else {
-            ui.weak("The job has no setup yet: Add setup (Job tab)");
+            theme::label(ui, "The job has no setup yet: Add setup (Job tab)");
+            theme::hint(
+                ui,
+                "A setup is one clamping of the stock: its workholding, stock, coordinate \
+                 origin and clearance, and the operations cut in it.",
+            );
             return;
         };
         let Some(setup) = j.setups().get(i).cloned() else {
             return;
         };
         let id = setup["id"].as_str().unwrap_or_default().to_owned();
-        ui.strong(format!("Setup {id}"));
+        setup_header(ui, &format!("Setup {id}"));
         if let Some(n) = setup["fixtures"].as_array().map(Vec::len) {
-            ui.weak(format!("Fixtures: {n} (kept; edited with job.edit)"));
+            theme::hint(ui, format!("Fixtures: {n} (kept; edited with job.edit)"));
         }
         let fields = setup_fields(&parts, false);
         if let Some(new) = self.form_ui(ui, &format!("setup:{id}"), &setup, &fields, "Apply setup")
@@ -110,15 +132,26 @@ impl Shell {
             .collect();
         let mut chosen = current.clone();
         if inline {
-            ui.label(format!("Machine: {current} (inline in the job)"));
+            theme::label(ui, format!("Machine: {current} (inline in the job)"));
         } else {
-            egui::ComboBox::from_label("Machine")
-                .selected_text(&current)
-                .show_ui(ui, |ui| {
-                    for id in &ids {
-                        ui.selectable_value(&mut chosen, id.clone(), id);
-                    }
+            theme::field_row(ui, theme::FieldRow::new("Machine"), |ui, w| {
+                let r = egui::ComboBox::from_id_salt("machine_choice")
+                    .selected_text(&current)
+                    .width(w)
+                    .truncate()
+                    .show_ui(ui, |ui| {
+                        for id in &ids {
+                            ui.selectable_value(&mut chosen, id.clone(), id);
+                        }
+                    });
+                let shown = current.clone();
+                r.response.widget_info(move || {
+                    let mut info =
+                        egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, "Machine");
+                    info.current_text_value = Some(shown.clone());
+                    info
                 });
+            });
         }
         // The axes and dialect: from the library, or from the inline machine itself.
         let info = self
@@ -170,13 +203,14 @@ impl Shell {
             }
         };
         if axes.is_empty() {
-            ui.colored_label(
-                ui.visuals().warn_fg_color,
+            theme::status(
+                ui,
+                theme::Severity::Warning,
                 format!("Machine {current} is not in the machine library"),
             );
         } else {
-            ui.label(format!("Axes: {}", axes.join(", ")));
-            ui.label(format!("Controller dialect: {dialect}"));
+            theme::label(ui, format!("Axes: {}", axes.join(", ")));
+            theme::label(ui, format!("Controller dialect: {dialect}"));
         }
         if chosen != current {
             self.begin(crate::messages::Scope::Edit("machine".to_owned()));
@@ -192,55 +226,83 @@ impl Shell {
 
     fn geometry_ops_tab(&mut self, ui: &mut Ui) {
         let Some(j) = &self.ws.job else { return };
-        ui.strong("Parts");
         let parts = j.job["parts"].as_array().cloned().unwrap_or_default();
-        if parts.is_empty() {
-            ui.weak("No parts: Import part (Geometry tab)");
-        }
-        for p in &parts {
-            let id = p["id"].as_str().unwrap_or_default().to_owned();
-            let text = format!(
-                "{id} · {} · {}",
-                p["source"]["format"].as_str().unwrap_or_default(),
-                p["units_in_file"].as_str().unwrap_or("mm")
-            );
-            let selected = self.ws.selection == Selection::Part(id.clone());
-            if ui.selectable_label(selected, text).clicked() {
-                self.ws.selection = Selection::Part(id);
+        let mut select = None;
+        let selection = self.ws.selection.clone();
+        theme::group_with(ui, Some(Icon::Part), "Parts", |ui| {
+            if parts.is_empty() {
+                theme::hint(ui, "No parts: Import part (Geometry tab)");
             }
-        }
-        ui.separator();
+            for p in &parts {
+                let id = p["id"].as_str().unwrap_or_default().to_owned();
+                let text = format!(
+                    "{id} · {} · {}",
+                    p["source"]["format"].as_str().unwrap_or_default(),
+                    p["units_in_file"].as_str().unwrap_or("mm")
+                );
+                let selected = selection == Selection::Part(id.clone());
+                if ui.selectable_label(selected, text).clicked() {
+                    select = Some(Selection::Part(id));
+                }
+            }
+        });
         let Some(s) = self.setup_index() else {
-            ui.weak("No setup: Add setup (Job tab)");
+            theme::label(ui, "No setup: Add setup (Job tab)");
+            if let Some(sel) = select {
+                self.ws.selection = sel;
+            }
             return;
         };
         let setup_id = self.setup.clone().unwrap_or_default();
-        ui.strong(format!("Operations of {setup_id}, in run order"));
-        let ops: Vec<Value> = j.ops(s).to_vec();
-        if ops.is_empty() {
-            ui.weak("No operations: add one in the Toolpaths tab");
-        }
-        for op in &ops {
-            let id = op["id"].as_str().unwrap_or_default().to_owned();
-            let status = self.op_status(&id).unwrap_or(OpStatus::OutOfDate);
-            let text = format!(
-                "{id} · {} · {}",
-                op_kind(op),
-                op["tool"].as_str().unwrap_or_default()
-            );
-            ui.horizontal(|ui| {
-                let selected = self.ws.selection == Selection::Op(id.clone());
-                if ui.selectable_label(selected, text).clicked() {
-                    self.ws.selection = Selection::Op(id.clone());
-                }
-                let color = match status {
-                    OpStatus::Verified => ui.visuals().text_color(),
-                    OpStatus::Disabled => ui.visuals().weak_text_color(),
-                    OpStatus::OutOfDate => ui.visuals().warn_fg_color,
-                    OpStatus::Failed(_) => ui.visuals().error_fg_color,
-                };
-                ui.colored_label(color, status.label());
-            });
+        let ops: Vec<(Value, OpStatus)> = j
+            .ops(s)
+            .iter()
+            .map(|op| {
+                let id = op["id"].as_str().unwrap_or_default();
+                let status = self.op_status(id).unwrap_or(OpStatus::OutOfDate);
+                (op.clone(), status)
+            })
+            .collect();
+        let title = format!("Operations of {setup_id}, in run order");
+        theme::group_with(ui, Some(Icon::Operation), &title, |ui| {
+            if ops.is_empty() {
+                theme::hint(ui, "No operations: add one in the Toolpaths tab");
+            }
+            for (op, status) in &ops {
+                let id = op["id"].as_str().unwrap_or_default().to_owned();
+                let kind = op_kind(op);
+                let text = format!(
+                    "{id} · {kind} · {}",
+                    op["tool"].as_str().unwrap_or_default()
+                );
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = theme::space::XS + 1.0;
+                    theme::icon(ui, kind_icon(&kind), theme::size::ICON, theme::color::LABEL);
+                    let selected = selection == Selection::Op(id.clone());
+                    if ui.selectable_label(selected, text).clicked() {
+                        select = Some(Selection::Op(id.clone()));
+                    }
+                    let (icon, color) = status_look(status);
+                    theme::icon_text(ui, icon, color, status.label());
+                });
+            }
+        });
+        if let Some(sel) = select {
+            self.ws.selection = sel;
         }
     }
+}
+
+/// The title above the setup's editor.
+fn setup_header(ui: &mut Ui, text: &str) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::space::S;
+        theme::icon(
+            ui,
+            Icon::Setup,
+            theme::size::ICON + 4.0,
+            theme::color::ACCENT_STROKE,
+        );
+        theme::title(ui, text);
+    });
 }
