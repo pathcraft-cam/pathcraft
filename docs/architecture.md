@@ -1353,6 +1353,17 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   can follow playback), and the tool loaded from each step on. More than `max_segments` is
   an error. A file the reader rejects has no steps and is a warning at its line. Same inputs,
   same bytes; no G-code is returned.
+* **Explanations** (`engine::explain`, M2b.3): one table gives every code a command can report
+  a title, what it means and what to do, in plain language for people who run CNC machines:
+  the engine's codes, the job model's, the strategies', the post-processor's and the IR's, the
+  oracle's findings, the G-code reader's codes (in a finding's `detail`) and the front ends'
+  guard (`internal_panic`, `session_reset`); 107 codes. It is in the engine, the lowest crate
+  every front end uses, so the CLI and MCP can show the same text as the desktop UI's Messages
+  tab. A code keeps one meaning wherever it is raised (`envelope` from the post or the oracle),
+  so one entry fits each. The test `every_code_has_an_explanation` reads the codes from their
+  definitions in the source (every code-shaped `const … &str`, and the literal codes of
+  `CommandError::new`, `Diagnostic::new` and the like, test code left out) and fails for a code
+  without an entry and for an entry whose code is gone.
 * Part hashes use an in-crate SHA-256 (FIPS 180-4), so hashing adds no dependency.
 * **CLI** (`pathcraft-cli`): each subcommand is one registry id: `list`, `describe <id>`,
   `validate <job>`, `import <part> [--inch]` (STL, 3MF, DXF or SVG), `generate <job> [--setup <id>]`, and
@@ -1443,8 +1454,7 @@ wizard.
   locate), **G-code** (the posted text, in step with playback), **Commands** (every action as
   its command with its parameters, copyable), **Messages** (the errors and warnings of the
   actions, each with an explanation of its code, its location and what to do; a count badge,
-  a short toast for a new error). The Messages tab comes with M2b.3; until then they show
-  under the ribbon.
+  a short toast for a new error).
 * **Status bar**: units, the part's bounding box, machine, dialect, axes in use, and why
   export is locked when it is.
 * **Look**: dark theme only. Lengths in mm by default; inch is a display setting.
@@ -1466,7 +1476,7 @@ after an `internal_panic` as the MCP server does
 by absolute path only, atomically; a relative path is refused, because a desktop app's working
 directory is wherever its launcher started it. The machine library loads as for the CLI
 (`--machines`, `$PATHCRAFT_MACHINES`, `./machines`; `pathcraft_mcp::host::load_machines`), and
-its problems, like every start-up problem, stay in the Verify tab as warnings. The UI's text
+its problems, like every start-up problem, stay in the Messages tab as warnings. The UI's text
 uses egui's bundled fonts (Ubuntu Light, Hack, two emoji fonts; OFL-1.1 and the Ubuntu Font
 Licence are allowed for that crate only, D45), so it always has a font. Fonts in
 `PATHCRAFT_FONTS_DIR` (every `.ttf`/`.otf`/`.ttc`, names with "mono" for monospace, at most 32)
@@ -1512,9 +1522,12 @@ enum, not what the values mean. Applying sends one command (one undo step) with 
 changed; an empty optional field is the format's default. A field that does not read as its
 type (`abc`, `inf`, `NaN`, `1e400` for a length, `-2` for a count) is an error beside it, and
 nothing is sent. What the values mean is the job validator's to judge, before anything is sent
-(M2b.4, below); what only a calculation finds (a helix wider than the tool, an unreachable
-region) comes from Calculate. The typed values stay to be corrected. Lengths are mm; inch
-display is open (roadmap, "Open").
+(M2b.4, below): what it rejects (every problem with its pointer into the job,
+`unsupported_axis_mode` for rotary workholding) is marked beside its field and listed in the
+Messages tab with its location (M2b.3, below), one list of problems shown in two places. What
+only a calculation finds (a helix wider than the tool, an unreachable region) comes from
+Calculate. The typed values stay to be corrected. Lengths are mm; inch display is open
+(roadmap, "Open").
 
 *Calculate* runs `job.run` on the session's job (`session: true`) for a setup: generate, post
 and verify in one command, never one without the others. A setup is the unit, because the oracle
@@ -1638,10 +1651,15 @@ the same machine library, so the editor and the engine never disagree and there 
 set of rules in the UI. Each problem whose pointer lies inside the edited value is marked
 beside the field that shows it (`Form::mark`, by `Form::field_key`: the field of that pointer,
 the choice of a variant there, the first part of a point there, or the closest field above),
-with the validator's message (prefixed with its code when that is not `invalid_value`); one
-outside it (an operation still naming a renamed tool) is listed under the ribbon with its
-pointer. Advanced opens by itself while a field in it has a problem. Nothing is sent while
-there is one; otherwise the edit follows. So *Apply* and *Add* run `job.validate` and then their
+with the validator's message (prefixed with its code when that is not `invalid_value`). The
+same problems go to the Messages tab (M2b.3, below) in the editor's scope: one `invalid_job`
+message for the apply, and under it each problem with its code and its place in the job as the
+edit would leave it (`Location::Job`, as `job.edit` would report it); a marked one is linked to
+its field, so *Locate* focuses the field its mark is beside, and one outside the edited value
+(an operation still naming a renamed tool) is listed there only, *Locate* opening the editor
+that holds it. A collapsed Advanced section opens by itself while a field in it is marked,
+whether by the validator or by *Locate* (`Form::has_error`, one rule for both). Nothing is sent
+while there is a problem; otherwise the edit follows. So *Apply* and *Add* run `job.validate` and then their
 edit command (the action table says so, and the Commands tab shows both); an unchanged form
 sends neither.
 
@@ -1709,8 +1727,7 @@ yet (roadmap, "Open").
 **Built: the bottom panel, the status bar and export (M2.5).** The four rules below are kept
 from what the engine returned for the selected setup's last Calculate; the UI judges nothing:
 
-* *Verify tab* (`bottom_panel`, `findings`): the start-up notices, then the findings of the
-  last calculation grouped as blocking, warnings and info (collapsed), each with its code,
+* *Verify tab* (`bottom_panel`, `findings`): the findings of the last calculation grouped as blocking, warnings and info (collapsed), each with its code,
   message and place, and a heading with the verdict, the coverage and the counts. They come
   from the oracle's report (each finding with its file, line and point in the setup's WCS) and
   from the pipeline's diagnostics (generation warnings such as `unreachable`, which point into
@@ -1790,6 +1807,44 @@ setup, the file (an index into that setup's `job.run` files, with its report nam
 tool) and the 1-based line of the last step run, `None` without playback or before the first
 step; whenever it moves to another line of the selected setup, the shell makes it the G-code
 tab's current line (`Shell::set_gcode_line`, M2.5), so the tab follows playback.
+
+**Built: the Messages tab (M2b.3).** `pathcraft_ui_egui::messages` replaces the message line
+under the ribbon. Every action that runs commands starts a *scope* (what it works on: the job
+file, Undo and Redo, an editor by its key such as `op:pocket` or `new-tool`, the import, a
+setup's calculation or export), and every error, warning and note its commands return goes to
+the tab: a command's error first, with the problems it carries (each problem of `invalid_job`)
+listed under it, then the diagnostics of a result, a diagnostic that does not decode kept with
+its raw text. A failed verification is one message pointing to the Verify tab, whose findings
+are not repeated; the other failures of a calculation come with their diagnostics. The shell's
+own problems have codes of their own (a field that does not read as its type, `invalid_field`,
+one message per field; nothing to apply; export locked or without a path; start-up problems)
+with explanations beside the engine's (`messages::UI_EXPLANATIONS`, tested to cover
+`messages::code::ALL`). Each row shows the severity, the code's title, where it came from, the
+code and message with its place, and the explanation with what to do, as a `theme::notice` in
+its severity's colour; the Verify tab's findings have the same explanation as their tooltip.
+The tab carries a `theme::Badge` with the current errors and warnings (`theme::tab`), and a new
+error shows a toast (`theme::notice` in an `Area`) over the 3D view's top right corner for 6 s
+of the UI's clock (*Show messages* opens the tab, which ends it). **Locate** goes where a message
+points: a pointer into the job (`Location::Job`, or a file pointer into the open job) opens the
+editor of the setup, operation, part or tool it names, selecting it (and its setup), and the
+form focuses and scrolls to the field and marks it with the message (`Form::locate`: the field
+of the pointer, the choice of a variant there, the first number of a point, or the closest field
+above, the lookup the validator's marks use; a section adds no pointer level, and a collapsed
+"Advanced" section holding the field opens, by the rule that opens it for a validator problem,
+M2b.4); an item the current job lacks, in a rejected edit's job, is the new one of the editor
+the message came from; `/machine` is the Setup tab's machine; a file that is a part's source
+selects the part; an operation, a G-code line (the G-code tab, `Shell::set_gcode_line`) and a
+point (`View3d::look_at`) as their names say. **What clears a message** (`messages` module
+docs, tested): the next action moves the notes (`info`) of earlier actions to *Earlier*; the
+next run of the same scope moves that scope's errors and warnings there (a calculation of `top`
+replaces the last calculation of `top`'s, an apply of an editor its last apply's); opening or
+creating a job moves everything of earlier actions but the start-up problems; *Clear messages*
+moves all. Errors and warnings of other scopes stay. *Earlier* (collapsed) keeps the last 500
+and says how many older ones it no longer holds, and one action lists at most 200, with one
+more message counting the rest, so nothing goes without a trace. Commands an agent runs over
+the control channel answer the agent and add no message; `ui.state` has the tab
+(`messages`: counts, current and earlier messages with their explanations and whether they can
+be located, the toast).
 
 **Built: the scripted UI tests (M2.8).** `pathcraft_ui_egui::actions` lists every action that
 runs commands: the label of its button (or of the machine choice) and the registry ids it

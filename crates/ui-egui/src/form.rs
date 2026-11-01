@@ -19,6 +19,12 @@
 //! What a field's value means is checked by the job's validator, never here: the editors run
 //! `job.validate` on the job as the edit would leave it before they send the edit, and
 //! [`Form::mark`] puts each problem beside the field its pointer names (M2b.4).
+//!
+//! Click-to-locate (the Messages tab, M2b.3): [`Form::locate`] finds the field a pointer of the
+//! engine names with the same lookup as [`Form::mark`], marks it with the message and focuses
+//! it when the form is next drawn. A section adds no pointer level, so a field in one is found
+//! like any other; a collapsed "Advanced" section holding a marked field opens, whether the
+//! mark came from the validator or from a located message.
 
 use crate::icons::Icon;
 use crate::theme;
@@ -244,14 +250,18 @@ pub(crate) struct Form {
     pub values: BTreeMap<String, String>,
     /// Problems by field key, shown beside the field.
     pub errors: BTreeMap<String, String>,
-    /// The same problems with the field labels, in form order.
-    pub problems: Vec<String>,
+    /// The same problems with the field labels, in form order: (field key, problem).
+    pub problems: Vec<(String, String)>,
     /// Where a field's value came from, shown under it while the value is unchanged (a feed
     /// from the tool's preset for the stock's material): field key → (value, source).
     pub sources: BTreeMap<String, (String, String)>,
     /// What `sources` were taken for (a new operation's tool), so the editor can take them
     /// again when it changes.
     pub sources_for: Option<String>,
+    /// The field to focus and scroll to when it is next drawn ([`Form::locate`]).
+    pub focus: Option<String>,
+    /// The field focused last (for tests and `ui.state`).
+    pub focused: Option<String>,
 }
 
 impl Form {
@@ -648,14 +658,66 @@ impl Form {
 
     fn fail(&mut self, label: &str, key: &str, message: &str) {
         self.errors.insert(key.to_owned(), message.to_owned());
-        self.problems.push(format!("{label}: {message}"));
+        self.problems
+            .push((key.to_owned(), format!("{label}: {message}")));
     }
 
-    /// Draws the fields; `salt` keeps widget ids apart between forms.
+    /// The field that shows the value at `pointer` (relative to the value the form edits): the
+    /// field of that pointer, the choice of a variant or group there, the first part of a
+    /// point or matrix there, or the closest field above a deeper pointer.
+    pub fn field_key(&self, pointer: &str) -> Option<String> {
+        if !pointer.starts_with('/') {
+            return None;
+        }
+        if self.values.contains_key(pointer) {
+            return Some(pointer.to_owned());
+        }
+        let choice = format!("{pointer}#");
+        if self.values.contains_key(&choice) {
+            return Some(choice);
+        }
+        let below = format!("{pointer}/");
+        if let Some(k) = self.values.keys().find(|k| k.starts_with(&below)) {
+            return Some(k.clone());
+        }
+        self.values
+            .keys()
+            .filter(|k| {
+                let k = k.strip_suffix('#').unwrap_or(k);
+                !k.is_empty() && pointer.starts_with(&format!("{k}/"))
+            })
+            .max_by_key(|k| k.len())
+            .cloned()
+    }
+
+    /// Marks the field at `pointer` with `note` and focuses it when it is next drawn. Returns
+    /// whether the form has such a field.
+    pub fn locate(&mut self, pointer: &str, note: &str) -> bool {
+        let Some(key) = self.field_key(pointer) else {
+            return false;
+        };
+        self.errors.insert(key.clone(), note.to_owned());
+        self.focus = Some(key);
+        true
+    }
+
+    /// Focuses `response` and scrolls to it when it is the field to focus.
+    fn take_focus(&mut self, key: &str, response: &egui::Response) {
+        if self.focus.as_deref() == Some(key) {
+            response.request_focus();
+            response.scroll_to_me(Some(egui::Align::Center));
+            self.focus = None;
+            self.focused = Some(key.to_owned());
+        }
+    }
+
+    /// Draws the fields; `salt` keeps widget ids apart between forms. A field to focus that is
+    /// not drawn (in a variant not chosen) is not focused later.
     pub fn ui(&mut self, ui: &mut Ui, salt: &str, fields: &[Field]) {
         for field in fields {
             self.field_ui(ui, salt, field, "");
         }
+        self.focus = None;
     }
 
     /// The error of `key` as shown under its field.
@@ -726,16 +788,19 @@ impl Form {
                 let row =
                     Self::row(field, &field.label, hint, error.as_deref()).required(*required);
                 let mut s = self.values.get(&key).cloned().unwrap_or_default();
-                theme::field_row(ui, row, |ui, w| {
+                let r = theme::field_row(ui, row, |ui, w| {
                     theme::text_edit(ui, &mut s, &field.label, shown, w)
                 });
+                self.take_focus(&key, &r);
                 self.values.insert(key, s);
             }
             Kind::Bool => {
                 let mut b = self.text(&key) == "true";
                 let error = self.error_text(&key);
                 let row = Self::row(field, &field.label, hint, error.as_deref());
-                if check_row(ui, row, &field.label, &mut b) {
+                let r = check_row(ui, row, &field.label, &mut b);
+                self.take_focus(&key, &r);
+                if r.changed() {
                     self.values.insert(key, b.to_string());
                 }
             }
@@ -758,10 +823,11 @@ impl Form {
                         (o.clone(), text)
                     })
                     .collect();
-                theme::field_row(ui, row, |ui, w| {
+                let r = theme::field_row(ui, row, |ui, w| {
                     let id = format!("{salt}{key}");
-                    combo(ui, &id, &field.label, shown, w, &options, &mut chosen);
+                    combo(ui, &id, &field.label, shown, w, &options, &mut chosen)
                 });
+                self.take_focus(&key, &r);
                 if chosen != current {
                     self.values.insert(key.clone(), chosen);
                 }
@@ -770,9 +836,10 @@ impl Form {
                 let error = self.error_text(&key);
                 let row = Self::row(field, &field.label, hint, error.as_deref());
                 let mut s = self.values.get(&key).cloned().unwrap_or_default();
-                theme::field_row(ui, row, |ui, w| {
+                let r = theme::field_row(ui, row, |ui, w| {
                     theme::text_edit(ui, &mut s, &field.label, "0, 1, 2", w)
                 });
+                self.take_focus(&key, &r);
                 self.values.insert(key, s);
             }
             Kind::Nums { n, required } => {
@@ -803,7 +870,8 @@ impl Form {
                             let label = format!("{} row {} column {}", field.label, r + 1, c + 1);
                             let k = format!("{key}/{r}/{c}");
                             let mut s = self.values.get(&k).cloned().unwrap_or_default();
-                            theme::text_edit(ui, &mut s, &label, "", each);
+                            let r = theme::text_edit(ui, &mut s, &label, "", each);
+                            self.take_focus(&k, &r);
                             self.values.insert(k, s);
                         }
                     });
@@ -845,10 +913,11 @@ impl Form {
                     options.push((String::new(), none));
                 }
                 options.extend(variants.iter().map(|v| (v.name.clone(), v.name.as_str())));
-                theme::field_row(ui, row, |ui, w| {
+                let r = theme::field_row(ui, row, |ui, w| {
                     let id = format!("{salt}{ckey}");
-                    combo(ui, &id, &field.label, shown, w, &options, &mut chosen);
+                    combo(ui, &id, &field.label, shown, w, &options, &mut chosen)
                 });
+                self.take_focus(&ckey, &r);
                 if chosen != current {
                     self.values.insert(ckey, chosen.clone());
                 }
@@ -873,10 +942,11 @@ impl Form {
                     .iter()
                     .map(|v| (v.name.clone(), v.name.as_str()))
                     .collect();
-                theme::field_row(ui, row, |ui, w| {
+                let r = theme::field_row(ui, row, |ui, w| {
                     let id = format!("{salt}{ckey}");
-                    combo(ui, &id, &field.label, &current, w, &options, &mut chosen);
+                    combo(ui, &id, &field.label, &current, w, &options, &mut chosen)
                 });
+                self.take_focus(&ckey, &r);
                 if chosen != current {
                     self.values.insert(ckey.clone(), chosen.clone());
                 }
@@ -894,7 +964,9 @@ impl Form {
                 if *optional {
                     let error = self.error_text(&ckey);
                     let row = Self::row(field, &field.label, hint, error.as_deref());
-                    if check_row(ui, row, &field.label, &mut on) {
+                    let r = check_row(ui, row, &field.label, &mut on);
+                    self.take_focus(&ckey, &r);
+                    if r.changed() {
                         self.values.insert(ckey, on.to_string());
                     }
                 }
@@ -984,6 +1056,7 @@ impl Form {
             .map(|k| self.values.get(k).cloned().unwrap_or_default())
             .collect();
         let parts = |ui: &mut Ui, w: f32, texts: &mut Vec<String>| {
+            let mut responses = Vec::new();
             ui.spacing_mut().item_spacing.x = 3.0;
             let count = names.len().min(n).max(1) as f32;
             let each = ((w - 3.0 * (count - 1.0)) / count - 14.0).max(24.0);
@@ -994,14 +1067,15 @@ impl Form {
                         .color(theme::color::HINT);
                     ui.label(small);
                     let label = format!("{} {axis}", field.label);
-                    theme::text_edit(ui, t, &label, shown, each);
+                    responses.push(theme::text_edit(ui, t, &label, shown, each));
                 }
             }
+            responses
         };
         let full = ui.available_width();
         let column = full - theme::label_width(full) - 60.0;
-        if column / n.max(1) as f32 >= 50.0 {
-            theme::field_row(ui, row, |ui, w| parts(ui, w, &mut texts));
+        let responses = if column / n.max(1) as f32 >= 50.0 {
+            theme::field_row(ui, row, |ui, w| parts(ui, w, &mut texts))
         } else {
             let unit = row.unit;
             let under = FieldRow { unit: None, ..row };
@@ -1009,43 +1083,20 @@ impl Form {
             ui.horizontal(|ui| {
                 ui.add_space(theme::space::M);
                 let w = ui.available_width() - if unit.is_some() { 40.0 } else { 0.0 };
-                parts(ui, w, &mut texts);
+                let responses = parts(ui, w, &mut texts);
                 if let Some(u) = unit {
                     theme::hint(ui, u);
                 }
-            });
+                responses
+            })
+            .inner
+        };
+        for (k, r) in keys.iter().zip(&responses) {
+            self.take_focus(k, r);
         }
         for (k, t) in keys.iter().zip(texts) {
             self.values.insert(k.clone(), t);
         }
-    }
-
-    /// The field that shows the value at `pointer` (relative to the value the form edits): the
-    /// field of that pointer, the choice of a variant or group there, the first part of a
-    /// point or matrix there, or the closest field above a deeper pointer.
-    pub fn field_key(&self, pointer: &str) -> Option<String> {
-        if !pointer.starts_with('/') {
-            return None;
-        }
-        if self.values.contains_key(pointer) {
-            return Some(pointer.to_owned());
-        }
-        let choice = format!("{pointer}#");
-        if self.values.contains_key(&choice) {
-            return Some(choice);
-        }
-        let below = format!("{pointer}/");
-        if let Some(k) = self.values.keys().find(|k| k.starts_with(&below)) {
-            return Some(k.clone());
-        }
-        self.values
-            .keys()
-            .filter(|k| {
-                let k = k.strip_suffix('#').unwrap_or(k);
-                !k.is_empty() && pointer.starts_with(&format!("{k}/"))
-            })
-            .max_by_key(|k| k.len())
-            .cloned()
     }
 
     /// Marks the field that shows the value at `pointer` with `message` (a problem the job's
@@ -1062,8 +1113,8 @@ impl Form {
             Some(e) if e != message => format!("{e}; {message}"),
             _ => message.to_owned(),
         };
-        self.errors.insert(key, text);
-        self.problems.push(format!("{label}: {message}"));
+        self.errors.insert(key.clone(), text);
+        self.problems.push((key, format!("{label}: {message}")));
         true
     }
 }
@@ -1132,16 +1183,15 @@ fn capitalised(s: &str) -> String {
         .unwrap_or_default()
 }
 
-/// A check box in the field column, its label in the label column; returns whether the user
-/// changed it.
-fn check_row(ui: &mut Ui, row: FieldRow<'_>, label: &str, on: &mut bool) -> bool {
+/// A check box in the field column, its label in the label column; returns its response.
+fn check_row(ui: &mut Ui, row: FieldRow<'_>, label: &str, on: &mut bool) -> egui::Response {
     theme::field_row(ui, row, |ui, _| {
         let r = ui.add(egui::Checkbox::without_text(on));
         let (label, value) = (label.to_owned(), *on);
         r.widget_info(move || {
             egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, value, label.clone())
         });
-        r.changed()
+        r
     })
 }
 
@@ -1155,7 +1205,7 @@ fn combo(
     width: f32,
     options: &[(String, &str)],
     chosen: &mut String,
-) {
+) -> egui::Response {
     let r = egui::ComboBox::from_id_salt(id)
         .selected_text(shown)
         .width(width)
@@ -1171,6 +1221,7 @@ fn combo(
         info.current_text_value = Some(shown.clone());
         info
     });
+    r.response
 }
 
 /// A number as the user typed it: finite, in Rust's float syntax. `inf` and `NaN` parse as

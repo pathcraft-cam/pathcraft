@@ -297,8 +297,8 @@ pub fn screenshot_result(image: &ColorImage, pixels_per_point: f32) -> Reply {
     }))
 }
 
-/// The `ui.state` result: what the shell shows (tabs, setups, notices, the Commands log) and
-/// the open job. The job is read with `job.get` through the shell's `Dispatch` without a log
+/// The `ui.state` result: what the shell shows (tabs, setups, notices, the Messages tab, the
+/// Commands log) and the open job. The job is read with `job.get` through the shell's `Dispatch` without a log
 /// entry, because reading it changes nothing and is not a user action.
 pub fn ui_state(shell: &mut Shell) -> Value {
     let log: Vec<Value> = shell
@@ -326,6 +326,7 @@ pub fn ui_state(shell: &mut Shell) -> Value {
         "selected_setup": shell.setup,
         "notices": shell.notices,
         "status_bar": shell.status_items(),
+        "messages": shell.messages_state(),
         "command_count": shell.command_count,
         "log": log,
         "open_job": open_job,

@@ -26,15 +26,18 @@ use crate::form::Kind;
 use crate::form::json_patch;
 use crate::form::merge_diff;
 use crate::icons::Icon;
+use crate::messages::Scope;
+use crate::messages::code;
 use crate::status_bar::mm;
 use crate::theme;
 use crate::theme::ActionButton;
 use crate::view3d::ViewState;
 use crate::view3d::scene::Frame;
-use crate::workspace::Message;
 use crate::workspace::Selection;
 use egui::Ui;
+use pathcraft_engine::Diagnostic;
 use pathcraft_engine::Location;
+use pathcraft_engine::Severity;
 use serde_json::Value;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -205,19 +208,27 @@ pub(crate) fn follow_tool(form: &mut Form, job: &Value, setup: usize, kind: &str
     new
 }
 
+/// [`Shell::form_mut`] over the forms alone, so the rest of the shell stays free to borrow.
+fn form_in<'a>(
+    forms: &'a mut BTreeMap<String, Form>,
+    key: &str,
+    source: &Value,
+    fields: &[Field],
+) -> &'a mut Form {
+    let form = forms
+        .entry(key.to_owned())
+        .or_insert_with(|| Form::load(fields, source));
+    if form.source != *source {
+        *form = Form::load(fields, source);
+    }
+    form
+}
+
 impl Shell {
     /// Form `key` over `source`: the one kept, or a new one loaded from `source` when there is
     /// none or the source changed (an undo, another command).
     pub(crate) fn form_mut(&mut self, key: &str, source: &Value, fields: &[Field]) -> &mut Form {
-        let form = self
-            .ws
-            .forms
-            .entry(key.to_owned())
-            .or_insert_with(|| Form::load(fields, source));
-        if form.source != *source {
-            *form = Form::load(fields, source);
-        }
-        form
+        form_in(&mut self.ws.forms, key, source, fields)
     }
 
     /// Draws form `key` over `source` and an apply button. Returns the edited value when the
@@ -245,7 +256,14 @@ impl Shell {
         apply: &str,
         cancel: Option<&str>,
     ) -> (Option<Value>, bool) {
-        let form = self.form_mut(key, source, fields);
+        // Click-to-locate from the Messages tab: the field this editor focuses and marks. It is
+        // found as the validator's problems are (`Form::locate`, `Form::mark`), and a collapsed
+        // "Advanced" section holding it opens as for them.
+        let focus = self.ws.focus.take_if(|f| f.editor == key);
+        let form = form_in(&mut self.ws.forms, key, source, fields);
+        if let Some(f) = focus {
+            form.locate(&f.pointer, &f.note);
+        }
         form.ui(ui, key, fields);
         ui.add_space(theme::space::XS);
         let (applied, cancelled) = ui
@@ -262,22 +280,26 @@ impl Shell {
         if !applied {
             return (None, false);
         }
+        self.msgs.begin(Scope::Edit(key.to_owned()));
         let built = form.build(fields);
         if built.is_none() {
-            let n = form.errors.len();
-            let mut lines = vec![format!(
-                "{n} field(s) cannot be read; nothing was sent (see the marked fields)"
-            )];
-            lines.extend(form.problems.iter().cloned());
-            self.ws.message = Some(Message { error: true, lines });
+            for (field, problem) in form.problems.clone() {
+                self.msgs.field(
+                    key,
+                    &field,
+                    format!("{problem}; nothing was sent (see the marked field)"),
+                );
+            }
         }
         (built, false)
     }
 
     /// Checks the job as an edit of form `key` would leave it, with `value` at `place`, with
     /// `job.validate`: the validator the engine runs on the edit itself. Each problem is marked
-    /// beside the field it names, and one the form has no field for is listed under the
-    /// ribbon with its pointer; `false` then, and the edit must not be sent.
+    /// beside the field it names and listed in the Messages tab, under one `invalid_job`
+    /// message of the apply, with its place in the job; a marked one is linked to its field
+    /// (so *Locate* goes to the mark), one the form has no field for is located in the job.
+    /// `false` then, and the edit must not be sent.
     pub(crate) fn validated(
         &mut self,
         key: &str,
@@ -331,13 +353,14 @@ impl Shell {
             Err(e) => e,
         };
         let Some(form) = self.ws.forms.get_mut(key) else {
+            // No form to mark (never the case for an editor's apply): the problems are listed
+            // as the command returned them, never dropped.
+            self.msgs.error(&e, "job.validate");
             return false;
         };
-        let mut elsewhere = Vec::new();
-        let mut marked = 0;
         let diagnostics = if e.diagnostics.is_empty() {
-            vec![pathcraft_engine::Diagnostic::new(
-                pathcraft_engine::Severity::Error,
+            vec![Diagnostic::new(
+                Severity::Error,
                 &e.code,
                 e.message.clone(),
                 e.location.clone(),
@@ -345,7 +368,11 @@ impl Shell {
         } else {
             e.diagnostics.clone()
         };
-        for d in &diagnostics {
+        // Each problem with the field that shows it, if the form has one. A pointer into the
+        // inline job (`/job/...`) becomes one into the job, as `job.edit` reports it, so that
+        // the Messages tab locates it in the job's editors.
+        let mut problems = Vec::new();
+        for d in diagnostics {
             let pointer = match &d.location {
                 Some(Location::Param { pointer }) => {
                     pointer.strip_prefix("/job").map(str::to_owned)
@@ -364,26 +391,38 @@ impl Shell {
                     p.strip_prefix(base.as_str()).filter(|r| r.starts_with('/'))
                 }
             });
-            match inside {
-                Some(rel) if form.mark(fields, rel, &message) => marked += 1,
-                _ => elsewhere.push(match pointer {
-                    Some(p) => format!("{message} (at job {p})"),
-                    None => message,
-                }),
+            let field = match inside {
+                Some(rel) if form.mark(fields, rel, &message) => Some(rel.to_owned()),
+                _ => None,
+            };
+            let mut d = d;
+            if let Some(p) = pointer {
+                d.location = Some(Location::Job { pointer: p });
             }
+            problems.push((d, field));
         }
-        let mut lines = vec![format!(
-            "The job's validator (job.validate) found {} problem(s); nothing was sent{}",
-            marked + elsewhere.len(),
-            if marked > 0 {
-                " (see the marked fields)"
-            } else {
-                ""
-            }
-        )];
-        lines.extend(form.problems.iter().cloned());
-        lines.extend(elsewhere);
-        self.ws.message = Some(Message { error: true, lines });
+        let marked = problems.iter().filter(|(_, f)| f.is_some()).count();
+        let summary = Diagnostic::new(
+            Severity::Error,
+            &e.code,
+            format!(
+                "The job's validator (job.validate) found {} problem(s); nothing was sent{}",
+                problems.len(),
+                if marked > 0 {
+                    " (see the marked fields)"
+                } else {
+                    ""
+                }
+            ),
+            None,
+        );
+        // The summary points nowhere itself: each problem under it locates its own place, and
+        // locating the summary would put its text beside a field in place of the problem's.
+        let parent = self.msgs.edit_problem(&summary, "job.validate", None, None);
+        for (d, field) in &problems {
+            let field = field.as_deref().map(|f| (key, f));
+            self.msgs.edit_problem(d, "job.validate", parent, field);
+        }
         false
     }
 
@@ -588,6 +627,7 @@ impl Shell {
             .add(ActionButton::new("Remove part").icon(Icon::Remove))
             .clicked()
         {
+            self.begin(Scope::Edit(format!("part:{id}")));
             self.edit(
                 "job.edit",
                 json!({
@@ -599,10 +639,13 @@ impl Shell {
     }
 
     fn nothing_changed(&mut self) {
-        self.ws.message = Some(Message {
-            error: false,
-            lines: vec!["Nothing changed; no command was sent".to_owned()],
-        });
+        self.msgs.push(
+            Severity::Info,
+            code::NOTHING_CHANGED,
+            "Nothing changed; no command was sent",
+            None,
+            None,
+        );
     }
 
     /// `job.edit` with the patch from `old` to `new` at `place` (form `key`), once the job it
@@ -706,6 +749,7 @@ impl Shell {
                     .add(ActionButton::new("Remove tool").icon(Icon::Remove))
                     .clicked()
                 {
+                    self.begin(Scope::Edit(format!("tool:{id}")));
                     self.edit(
                         "job.edit",
                         json!({

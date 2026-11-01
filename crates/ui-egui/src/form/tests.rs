@@ -33,7 +33,13 @@ fn sections_add_no_level_to_the_value() {
     form.values.insert("/feeds/lead".into(), "x".into());
     assert_eq!(form.build(&f), None);
     assert_eq!(form.errors["/feeds/lead"], "not a number: x");
-    assert_eq!(form.problems, ["Lead feed (mm/min): not a number: x"]);
+    assert_eq!(
+        form.problems,
+        [(
+            "/feeds/lead".to_owned(),
+            "Lead feed (mm/min): not a number: x".to_owned()
+        )]
+    );
 }
 
 struct State {
@@ -208,12 +214,51 @@ fn validator_problems_are_marked_at_their_fields() {
     assert_eq!(
         form.problems,
         [
-            "Cut feed (mm/min): too fast",
-            "Cut feed (mm/min): above max_cut",
-            "Corner (mm): not above min",
-            "Hold: unsupported_axis_mode: rotary"
+            ("/feeds/cut", "Cut feed (mm/min): too fast"),
+            ("/feeds/cut", "Cut feed (mm/min): above max_cut"),
+            ("/corner/0", "Corner (mm): not above min"),
+            ("/hold#", "Hold: unsupported_axis_mode: rotary")
         ]
+        .map(|(k, p)| (k.to_owned(), p.to_owned()))
     );
     // The Advanced section holding the marked choice opens.
     assert!(form.has_error(&f[1], ""));
+}
+
+/// Click-to-locate (M2b.3) with sections: a section adds no pointer level, so the engine's
+/// pointer finds a field in one; a field in a collapsed "Advanced" section opens it, and is
+/// focused and marked with the message.
+#[test]
+fn locating_a_field_in_a_collapsed_advanced_section_opens_it() {
+    let f = fields();
+    let mut h = harness(Form::load(
+        &f,
+        &json!({ "feeds": { "cut": 1000, "lead": 300 } }),
+    ));
+    // Drawn collapsed first, as the user sees it before the message is located.
+    assert!(h.query_by_label("Lead feed (mm/min)").is_none());
+    let form = &h.state().form;
+    assert_eq!(
+        form.field_key("/feeds/lead").as_deref(),
+        Some("/feeds/lead")
+    );
+    // In a titled section, and a pointer below a field goes to that field.
+    assert_eq!(
+        form.field_key("/feeds/cut/x").as_deref(),
+        Some("/feeds/cut")
+    );
+    assert!(!h.state_mut().form.locate("/nowhere", "no such field"));
+    assert!(
+        h.state_mut()
+            .form
+            .locate("/feeds/lead", "must be at most the cut feed")
+    );
+    h.run();
+    assert!(h.get_by_label("Lead feed (mm/min)").is_focused());
+    h.get_by_label("⚠ must be at most the cut feed");
+    let form = &h.state().form;
+    assert_eq!(form.focused.as_deref(), Some("/feeds/lead"));
+    assert_eq!(form.focus, None);
+    // Locating marks the field; it does not change the value.
+    assert_eq!(form.values["/feeds/lead"], "300");
 }

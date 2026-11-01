@@ -223,7 +223,7 @@ current shell and may run beside it.
 |---|---|---|---|
 | M2b.1 | Visual style: one theme module for spacing, framed and titled groups, a text hierarchy (headings, labels, hints); buttons clearly distinct from input fields (filled, raised, accent for the primary action; fields inset with their label and unit); an icon set drawn in code or from a permissive set with its `ATTRIBUTION.md` row; the left panel, inspector and dialogs regrouped with it | 14 | ✓ #89 (1.2 h) |
 | M2b.2 | Ribbon: each tab in labelled groups (for example Job: File, History, Libraries), large icon buttons for the main actions and small ones for the rest, one obvious entry point per tab, tooltips naming the action and its command; the strip (setup selector, Calculate all, job status) restyled to match (after M2b.1) | 10 | |
-| M2b.3 | Messages: a Messages tab in the bottom panel beside Verify, G-code and Commands, replacing the error and warning lines under the ribbon. Each message has its severity, a plain-language explanation of its code (one table of explanations for every engine error code, tested to cover them all), its location (click to locate: a field, a part, a G-code line) and what to do about it; a count badge on the tab and a short toast for a new error; messages stay until the next action that clears them, never silently dropped | 12 | |
+| M2b.3 | Messages: a Messages tab in the bottom panel beside Verify, G-code and Commands, replacing the error and warning lines under the ribbon. Each message has its severity, a plain-language explanation of its code (one table of explanations for every engine error code, tested to cover them all), its location (click to locate: a field, a part, a G-code line) and what to do about it; a count badge on the tab and a short toast for a new error; messages stay until the next action that clears them, never silently dropped | 12 | ✓ #91 (1.1 h) |
 | M2b.4 | Editors: each editor (facing, profile, pocket, drill, part, tool, setup) shows its essential fields first and the rest under a collapsed "Advanced" group; every field has its unit, a one-line hint and a tooltip; defaults from the tool, stock and material where the format allows, never made up; invalid values marked beside the field before anything is sent (after M2b.1) | 16 | ✓ #98 (1.1 h) |
 | M2b.5 | Files: native open and save dialogs (`rfd` or an equivalent, licence read and recorded, Linux backend chosen so it adds no copyleft or C build dependency outside the app), drag-and-drop of STL, 3MF, STEP, DXF, SVG and job files onto the window, recent files, and a start screen (New, Open, Recent, the corpus examples); typed absolute paths stay possible | 10 | |
 | M2b.6 | 3D selection: hover highlight and click to select a part, a contour of a drawing or a toolpath segment (ray picking against the part's BVH and the preview's segments); the selection shows in the inspector and in the left panel; picked contours become an operation's geometry selection; a picked segment shows its G-code line (after M2b.1) | 18 | |
@@ -435,6 +435,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
   (`cargo run --release -p pathcraft-ui-egui --features wgpu --example view3d_bench`). On
   lavapipe (4 CPU cores, 1 M segments) the view draws at 31–33 fps (1280 × 800) and 17–20 fps
   (1920 × 1080) at fit-to-part, and 5–9 fps at full detail.
+- Code explanations outside the desktop UI (M2b.3): `engine::explain` holds them for every
+  front end, but no command returns them yet, so the CLI and MCP print codes without their
+  explanation; adding them (a registry command, or a field of `CommandError`) is a format
+  decision.
 - Control channel (M2.7): it has no method to switch tabs or click widgets yet; agents drive the
   app through registry commands.
 - Simulation playback (M2.6): `sim.stock` takes its stocks from the oracle's

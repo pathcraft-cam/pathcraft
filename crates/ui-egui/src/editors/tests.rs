@@ -348,7 +348,7 @@ fn a_new_operation_takes_its_feeds_from_the_tool_preset() {
         json!([{ "material": "aluminium", "rpm": 18000.0, "cut": 1000.0, "plunge": 300.0,
                  "step_down": 2.0, "step_over": 2.4 }]),
         "{:?}",
-        h.state().message()
+        h.state().problem_lines()
     );
     // A second tool without one.
     click(&mut h, "New tool");
@@ -395,7 +395,7 @@ fn a_new_operation_takes_its_feeds_from_the_tool_preset() {
     type_into(&mut h, "Bottom (mm)", "-2");
     click(&mut h, "Add the operation");
     let op = &h.state().job().unwrap()["setups"][0]["operations"][1];
-    assert_eq!(op["id"], "second", "{:?}", h.state().message());
+    assert_eq!(op["id"], "second", "{:?}", h.state().problem_lines());
     assert_eq!(
         op["feeds"],
         json!({ "rpm": 18000.0, "cut": 900.0, "plunge": 300.0 })
@@ -419,17 +419,13 @@ fn a_new_setup_asks_for_its_material_and_origin() {
     click(&mut h, "Add the setup");
     assert_eq!(edits_sent(&h), sent, "nothing was sent");
     assert_eq!(h.get_all_by_label("⚠ required: choose one").count(), 2);
-    let m = h.state().message().unwrap();
-    assert!(
-        m.lines
-            .iter()
-            .any(|l| l == "Material: required: choose one")
-    );
-    assert!(
-        m.lines
-            .iter()
-            .any(|l| l == "Coordinate origin: required: choose one")
-    );
+    let m = h.state().problem_lines();
+    for field in ["Material", "Coordinate origin"] {
+        let line = format!(
+            "invalid_field: {field}: required: choose one; nothing was sent (see the marked field)"
+        );
+        assert!(m.contains(&line), "{line} not in {m:?}");
+    }
 }
 
 /// Opens each editor of the pocket job and checks its essential fields are shown above its
@@ -759,7 +755,7 @@ fn invalid_values_are_marked_as_the_validator_judges_them() {
     for case in cases() {
         // The forms load again from the job, so one case's text does not stay for the next.
         h.state_mut().ws.forms.clear();
-        h.state_mut().ws.message = None;
+        h.state_mut().clear_messages();
         h.run();
         let job = h.state().job().cloned().unwrap();
         // The validator's verdict on the job as the edit would leave it.
@@ -789,7 +785,7 @@ fn invalid_values_are_marked_as_the_validator_judges_them() {
                 };
                 match p.strip_prefix(case.base).filter(|r| r.starts_with('/')) {
                     Some(rel) => expected.push((rel.to_owned(), m)),
-                    None => elsewhere.push(format!("{m} (at job {p})")),
+                    None => elsewhere.push(format!("{}: {} (at job {p})", e.code, e.message)),
                 }
             }
         }
@@ -836,11 +832,25 @@ fn invalid_values_are_marked_as_the_validator_judges_them() {
                 .or_insert_with(|| m.clone());
         }
         assert_eq!(form.errors, want, "{} = {}", case.label, case.text);
-        if !elsewhere.is_empty() {
-            let lines = &h.state().message().unwrap().lines;
-            for l in &elsewhere {
-                assert!(lines.contains(l), "{}: {l} not in {lines:?}", case.label);
-            }
+        // The Messages tab lists the same problems: each marked one linked to its field, so
+        // that locating it goes to the mark; the others with their place in the job.
+        let listed: Vec<_> = h
+            .state()
+            .messages()
+            .current()
+            .iter()
+            .filter(|m| m.part_of.is_some())
+            .cloned()
+            .collect();
+        let linked: Vec<(String, String)> = listed.iter().filter_map(|m| m.field.clone()).collect();
+        let to_fields: Vec<(String, String)> = expected
+            .iter()
+            .map(|(rel, _)| (case.form.to_owned(), rel.clone()))
+            .collect();
+        assert_eq!(linked, to_fields, "{} = {}", case.label, case.text);
+        let lines = h.state().problem_lines();
+        for l in &elsewhere {
+            assert!(lines.contains(l), "{}: {l} not in {lines:?}", case.label);
         }
         if expected.is_empty() && elsewhere.is_empty() {
             assert_eq!(edits_sent(&h), sent + 1, "{}: the edit is sent", case.label);
@@ -855,4 +865,59 @@ fn invalid_values_are_marked_as_the_validator_judges_them() {
             }
         }
     }
+}
+
+/// A validator problem in an Advanced field goes to the Messages tab linked to its field, and
+/// *Locate* opens the collapsed Advanced section that holds it, by the rule that opens it for
+/// the validator's own mark, focuses the field and marks it with the message (M2b.3 with the
+/// M2b.4 layout).
+#[test]
+fn locating_a_message_opens_the_advanced_section_of_its_field() {
+    let mut h = pocket_job();
+    let before = h.state().job().cloned();
+    click(&mut h, "Advanced operation fields");
+    type_into(&mut h, "Allowance XY (mm)", "-1");
+    click(&mut h, "Apply operation");
+    assert_eq!(h.state().job().cloned(), before, "nothing was sent");
+    let current = h.state().messages().current().to_vec();
+    let summary = current
+        .iter()
+        .find(|m| m.part_of.is_none())
+        .unwrap_or_else(|| panic!("{current:?}"));
+    assert_eq!(summary.code, pathcraft_engine::code::INVALID_JOB);
+    assert!(
+        summary
+            .text
+            .starts_with("The job's validator (job.validate) found 1 problem(s)"),
+        "{summary:?}"
+    );
+    let problem = current
+        .iter()
+        .find(|m| m.part_of == Some(summary.seq))
+        .cloned()
+        .unwrap_or_else(|| panic!("{current:?}"));
+    assert_eq!(
+        problem.field,
+        Some(("op:pocket".into(), "/heights/allowance_xy".into()))
+    );
+    assert_eq!(
+        problem.location,
+        Some(pathcraft_engine::Location::Job {
+            pointer: format!("{OP}/heights/allowance_xy")
+        })
+    );
+
+    // The form loads again from the job (as after an undo), and the user collapses Advanced.
+    h.state_mut().ws.forms.clear();
+    h.run();
+    if shown(&h, "Allowance XY (mm)") {
+        click(&mut h, "Advanced operation fields");
+    }
+    assert!(!shown(&h, "Allowance XY (mm)"));
+    assert!(h.state_mut().locate_message(problem.seq));
+    h.run();
+    assert!(h.get_by_label("Allowance XY (mm)").is_focused());
+    h.get_by_label(&format!("⚠ {}", problem.line()));
+    // The summary points nowhere itself: its problems do.
+    assert!(!h.state_mut().locate_message(summary.seq));
 }
