@@ -64,7 +64,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                      and drill take flat end mills.",
                 ),
             Field::new("Operation name", "/name", Kind::Text { required: false })
-                .hint("A name for the list; it changes nothing that is cut")
+                .hint("Free text, shown in lists; it changes no cut")
                 .tooltip("Free text shown with the operation. The id stays its stable name.")
                 .default_text("none"),
             Field::new("Enabled", "/enabled", Kind::Bool)
@@ -598,7 +598,7 @@ pub(crate) fn setup_fields(parts: &[String], with_id: bool) -> Vec<Field> {
     general.push(
         Field::new("Setup name", "/name", Kind::Text { required: false })
             .default_text("none")
-            .hint("A longer description; it changes nothing that is cut")
+            .hint("Free text, shown in lists; it changes no cut")
             .tooltip("Free text shown with the setup."),
     );
     let stock = Field::new(
@@ -915,7 +915,7 @@ pub(crate) fn tool_fields() -> Vec<Field> {
             "/tool/number",
             Kind::Int { required: true },
         )
-        .hint("The T word: the tool changer's pocket; a count from 1")
+        .hint("The T word that calls it; a number from 1")
         .tooltip("A whole number from 1, unique in the job; the program calls the tool by it."),
         Field::new("Tool name", "/tool/name", Kind::Text { required: true })
             .hint("What the tool is: 6 mm flat end mill")

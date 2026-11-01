@@ -939,8 +939,15 @@ pub fn field_row<R>(ui: &mut Ui, row: FieldRow<'_>, add: impl FnOnce(&mut Ui, f3
         (None, None) => None,
     };
     if let Some((text, c)) = under {
+        // Under the field where its column leaves room for a line of hint; in a narrow panel
+        // from the label column, so that a one-line hint stays one line (M2b.4).
+        let indent = if ui.available_width() - lw >= 240.0 {
+            lw + ui.spacing().item_spacing.x
+        } else {
+            space::M
+        };
         ui.horizontal(|ui| {
-            ui.add_space(lw + ui.spacing().item_spacing.x);
+            ui.add_space(indent);
             ui.add(egui::Label::new(RichText::new(text).size(size::SMALL).color(c)).wrap());
         });
     }

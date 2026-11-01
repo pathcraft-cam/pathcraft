@@ -34,6 +34,7 @@ use pathcraft_engine::commands::render::Image;
 use pathcraft_engine::commands::render::encode_png;
 use pathcraft_ui_egui::Shell;
 use pathcraft_ui_egui::harness::MemHost;
+use pathcraft_ui_egui::harness::Queryable;
 use pathcraft_ui_egui::harness::SIZE;
 use pathcraft_ui_egui::harness::Script;
 use pathcraft_ui_egui::harness::TALL;
@@ -45,7 +46,7 @@ const PART_PATH: &str = "/w/plate.dxf";
 const BLOCK_PATH: &str = "/w/block.stl";
 
 /// The screens, by name.
-const SCREENS: [&str; 7] = [
+const SCREENS: [&str; 13] = [
     "start",
     "pocket-editor",
     "setup",
@@ -53,6 +54,14 @@ const SCREENS: [&str; 7] = [
     "calculated",
     "verification-failed",
     "invalid-input",
+    // Each editor (M2b.4): the new operations of the other kinds, the part, the pocket's
+    // Advanced section, and values the job validator marks before anything is sent.
+    "facing-editor",
+    "profile-editor",
+    "drill-editor",
+    "part-editor",
+    "pocket-advanced",
+    "invalid-values",
 ];
 
 /// Works the shell to screen `name`; an error names the step that went wrong.
@@ -84,6 +93,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
                 return Err(format!("Import part: {:?}", s.shell().message()));
             }
             s.click("Setup");
+            s.click("Advanced setup fields");
             s.choose("Verify against part", "block");
             s.click("Apply setup");
             s.click("Calculate all");
@@ -92,6 +102,24 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.type_into("Cut feed (mm/min)", "fast");
             s.type_into("Step down (mm)", "inf");
             s.click("Apply operation");
+        }
+        "facing-editor" | "profile-editor" | "drill-editor" => {
+            let kind = name.trim_end_matches("-editor");
+            s.click("Toolpaths");
+            s.click(&format!("Add {kind}"));
+        }
+        "part-editor" => {
+            s.click("Geometry & operations");
+            s.click("plate · dxf · mm");
+        }
+        "pocket-advanced" => s.click("Advanced operation fields"),
+        "invalid-values" => {
+            s.type_into("Stepover (× Ø)", "1.5");
+            s.type_into("Cut feed (mm/min)", "9000");
+            s.click("Apply operation");
+            // The marked fields in view.
+            s.h.get_by_label("Stepover (× Ø)").scroll_to_me();
+            s.h.run();
         }
         _ => {}
     }

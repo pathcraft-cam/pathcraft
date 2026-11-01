@@ -1502,18 +1502,19 @@ commands they run (the tooltip of each button names its commands, from the table
   geometry part and selection, the kind's own fields, feeds, heights, entry, leads, retract;
   `op.update` with a JSON Merge Patch of what changed), a new operation (`op.add`; its feeds
   start from the tool's preset for the stock's material, else empty, never made up), or a part
-  (units, the 3 × 4 transform; `job.edit`). The **tool library** window edits the job's tools
-  (`job.edit`; a new tool is a flat end mill until the user picks ball or bull-nose, whose
-  corner radius is then a field of its own, and is not centre cutting until the user says so).
+  (units, its move and the rest of its 3 × 4 transform; `job.edit`). The **tool library** window
+  edits the job's tools and their feed presets (`job.edit`; a new tool is a flat end mill until
+  the user picks ball or bull-nose, whose corner radius is then a field of its own, and is not
+  centre cutting until the user says so).
 
 An editor is a form over a value of the job: it knows which field is a number, a choice or an
 enum, not what the values mean. Applying sends one command (one undo step) with only what
 changed; an empty optional field is the format's default. A field that does not read as its
 type (`abc`, `inf`, `NaN`, `1e400` for a length, `-2` for a count) is an error beside it, and
-nothing is sent. What the engine rejects (`invalid_job` with every problem and its pointer into
-the job, `unsupported_axis_mode` for rotary workholding) is shown under the ribbon with its
-locations, and the typed values stay to be corrected. Lengths are mm; inch display is open
-(roadmap, "Open").
+nothing is sent. What the values mean is the job validator's to judge, before anything is sent
+(M2b.4, below); what only a calculation finds (a helix wider than the tool, an unreachable
+region) comes from Calculate. The typed values stay to be corrected. Lengths are mm; inch
+display is open (roadmap, "Open").
 
 *Calculate* runs `job.run` on the session's job (`session: true`) for a setup: generate, post
 and verify in one command, never one without the others. A setup is the unit, because the oracle
@@ -1535,7 +1536,9 @@ the example `cargo run -p pathcraft --example snapshot --features snapshot -- sh
 that way (it ends with an error when there is no adapter). Given a screen name, or `--all <dir>`
 for every one, it scripts the shell there first: the empty start, the pocket job of corpus 07
 built through the UI with its operation editor, the Setup tab, the tool library, the job
-calculated, a calculation that fails verification, a form with values that cannot be read.
+calculated, a calculation that fails verification, a form with values that cannot be read, the
+editors of a new facing, profile and drill and of the part, the pocket's Advanced section, and
+values the job validator marks.
 
 **Built: the visual style (M2b.1).** `pathcraft_ui_egui::theme` holds the look in one place,
 PathCraft's own design: the palette (a dark slate background, the panels a step lighter, the
@@ -1570,14 +1573,88 @@ statuses. They are PathCraft's own designs, simple drawings of what an action wo
 copies or redrawings of another program's icons (AGENTS.md rule 8; `ATTRIBUTION.md`, Assets).
 
 Editors group their fields with the form's `Section` (a title, or "Advanced"; it adds no level
-to the value, so grouping never changes what a form reads or writes): an operation in Operation,
-Geometry selection, the kind's own fields, Feeds and speeds, Heights, Entry and linking; a setup
-in General, Stock and material, Coordinates, Safe heights, Verification; a tool in
-Identification, Cutter shape, Lengths, Cutting; a part in Units and Placement. The left panel
-shows the machine in its own group and the parts and the operations (each with its kind's icon
-and its status as an icon and a colour) in theirs; the inspector and the tool library put a
-title with the selection's icon above the editor. The ribbon's buttons and the strip carry
-icons; their grouping into labelled ribbon groups with large buttons is M2b.2.
+to the value, so grouping never changes what a form reads or writes; the groups are M2b.4's,
+below). The left panel shows the machine in its own group and the parts and the operations
+(each with its kind's icon and its status as an icon and a colour) in theirs; the inspector and
+the tool library put a title with the selection's icon above the editor. The ribbon's buttons
+and the strip carry icons; their grouping into labelled ribbon groups with large buttons is
+M2b.2.
+
+**Built: the editors (M2b.4).** Each editor (`editors::fields`) shows its essential fields first,
+in titled groups, and the rest under one collapsed "Advanced" section, last, whose header has an
+accessibility label of its own ("Advanced operation fields", "… setup …", "… part …",
+"… tool …") so editors shown side by side stay apart; egui remembers whether the user left it
+open. A field the format requires is never under Advanced, except inside a choice made there
+(a lead-in's radius).
+
+* *Operations*: Operation (tool, name, enabled), Geometry selection (part, selection), the
+  kind's own essentials (facing: stepover; profile: side, tabs; pocket: stepover, pattern;
+  drill: cycle), Depth (bottom, step down, and the entry for profile and pocket), Feeds and
+  speeds (spindle, cut, plunge). Advanced: the kind's other fields (facing's pattern, pass
+  angle and overrun and its geometry selection, which facing ignores; profile's and pocket's
+  direction; pocket's pattern angle; drill's hole diameters and R plane), Heights (top, the
+  allowances), Feeds (ramp, lead) and Entry and linking (leads, retract). An editor shows only
+  the shared fields its strategy reads (§3): a drill has no step down, allowances, entry, leads,
+  ramp or lead feed; facing no wall allowance, leads or lead feed. A value a file holds for one
+  of them stays as it is.
+* *Setup*: General (id for a new one, name), Stock and material, Coordinates (the origin and
+  the WCS register). Advanced: workholding, the safe heights, the part to verify against.
+* *Part*: units, and its move (the last column of the transform, x y z). Advanced: the
+  rotation, scale and mirror (the 3 × 3 linear part). Both are `Matrix` fields over columns
+  of one matrix; one left at the identity where the part had none keeps it absent.
+* *Tool*: identification, cutter shape, lengths, flutes and centre cutting. Advanced: the
+  measured diameter, the max ramp angle and the feed presets (a `List` field: one group per
+  preset, its material and its spindle speed, feeds, step down and stepover, added and removed
+  with *Add preset* and *Remove preset n*, sent with *Apply tool*).
+
+Every field has a one-line hint under it and a tooltip on its label, written from the job
+model's meaning: what the field does, its valid range, and where a typical value comes from
+(the tool maker's data for feeds), never a machining number. A quantity names its unit in its
+label (`theme::UNITS`: mm, mm/min, rpm, deg, s, %, and "× Ø" for a stepover as a fraction of
+the tool diameter); a count names none; the part's linear transform says in its hint that it
+has none. An empty optional field shows the default it stands for: the format's own
+(stepover 0.6 or 0.4, R plane 2, allowances 0), or the rule with the number where its source
+is at hand: "¼ × tool Ø = 1.5" for a step down and "tool radius + 1 = 4" for facing's overrun
+from the operation's tool, "stock top = 0" for the top from the 3D view's scene of the setup
+(engine output), the rule alone without them. A test checks the rules against the strategies'
+constants and every default against the job crate's.
+
+**Defaults, never made up.** A new operation takes its spindle speed, feeds, step down and (for
+facing and pocket, as a fraction of the effective diameter) stepover from its tool's feed
+preset for the stock's material; each such field says where its value came from while it holds
+it ("from flat6's preset for aluminium"). When the user picks another tool, the fields still
+empty or still holding the previous tool's values take the new tool's (or are emptied), and
+what the user typed stays. Without a preset for the material the fields stay empty and
+required, and the editor says so. A new setup asks for its material and its coordinate origin
+(no default in the format: a required choice, "choose one"); its stock starts as a box whose
+corners are typed, and its register as G54, the controllers' power-on work offset. A drawing's
+bottom has no source at all: required.
+
+**Invalid values marked before anything is sent.** Once every field reads as its type, the
+editor builds the job as the edit would leave it (the value at its place; a new operation
+without an id gets one no other operation has, as the engine would) and runs `job.validate` on
+it through the shell's `Dispatch`: the job validator the engine runs on the edit itself, with
+the same machine library, so the editor and the engine never disagree and there is no second
+set of rules in the UI. Each problem whose pointer lies inside the edited value is marked
+beside the field that shows it (`Form::mark`, by `Form::field_key`: the field of that pointer,
+the choice of a variant there, the first part of a point there, or the closest field above),
+with the validator's message (prefixed with its code when that is not `invalid_value`); one
+outside it (an operation still naming a renamed tool) is listed under the ribbon with its
+pointer. Advanced opens by itself while a field in it has a problem. Nothing is sent while
+there is one; otherwise the edit follows. So *Apply* and *Add* run `job.validate` and then their
+edit command (the action table says so, and the Commands tab shows both); an unchanged form
+sends neither.
+
+Tests (`editors::tests`): every field of every editor has a hint, a tooltip and its unit, and
+no required field hides under Advanced; each editor shows its essential fields above its
+collapsed Advanced section, which opens on a validator problem inside it; the shown defaults
+follow the format's rules and drop the number without a source; a new pocket takes its tool's
+preset for the material, follows the tool chosen and keeps typed values, and stays empty
+without a preset; a new setup asks for material and origin; and on a table of 28 values
+(operation, setup, tool and part fields, inside and outside Advanced, machine limits, a
+problem reported at another field, one outside the editor) the fields marked and their messages
+are exactly those of `Job::from_json` with the repository's machine library, nothing is sent
+while there is a problem, and a valid value is sent.
 
 **Built: the control channel (M2.7).** `pathcraft --control <port>` lets an agent drive and look
 at the running app over a local socket: `command.run` (a registry command through the same
