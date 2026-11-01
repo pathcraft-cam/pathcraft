@@ -22,6 +22,7 @@ pub mod planar;
 pub mod pocket;
 pub mod profile;
 pub mod rest;
+pub mod slope;
 mod track;
 pub mod waterline;
 pub mod zlevel;
@@ -222,7 +223,22 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
         OpKind::Profile(p) => p.plan(ctx),
         OpKind::Pocket(p) => p.plan(ctx),
         OpKind::Drill(d) => d.plan(ctx),
+        OpKind::Dropcutter(d) => dropcutter::plan(&dropcutter::Raster::of(d), ctx, solid(ctx)?),
+        OpKind::Waterline(w) => waterline::plan(&waterline::Waterline::of(w), ctx, solid(ctx)?),
+        OpKind::Zlevel(z) => zlevel::plan(&zlevel::ZLevel::of(z), ctx, solid(ctx)?),
     }
+}
+
+/// The operation's 3D part, or an error at its `geometry/part` for a 3D operation without one
+/// (a drawing, or no part).
+fn solid(ctx: &Context) -> Result<&pathcraft_mesh::Mesh, StrategyError> {
+    ctx.solid.as_deref().ok_or_else(|| {
+        StrategyError::new(
+            code::UNSUPPORTED,
+            format!("{}/geometry/part", ctx.op_pointer),
+            "this operation machines a 3D part (STL, STEP or 3MF); the operation has none",
+        )
+    })
 }
 
 /// The cutting diameter (the measured one when set) of an operation that cuts with a flat end

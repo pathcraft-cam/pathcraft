@@ -1,33 +1,22 @@
-//! Drop-cutter raster finishing (M3.7) end to end, before its operation kind exists (M3.10):
-//! the strategy planned on a job's context, linked, posted and judged by the oracle like
-//! `job.run` does, on a hemisphere R25 on a block generated here (the M3 exit criterion's
-//! geometry: ball R3, stepover 1.0 mm).
+//! Drop-cutter raster finishing (M3.7) end to end as a `dropcutter` operation (M3.10): the job
+//! generated, posted and judged by the oracle as `job.run` does, on a hemisphere R25 on a block
+//! generated here (the M3 exit criterion's geometry: ball R3, stepover 1.0 mm), and the feeds of
+//! steep moves held to the machine's limits.
 
-use crate::commands;
-use crate::load::JobSource;
-use crate::load::PartGeom;
-use crate::load::load_job;
-use crate::pipeline;
-use crate::sha256;
-use crate::tests::ctx_with;
+use crate::zlevel_tests::assert_passes;
+use crate::zlevel_tests::check;
+use crate::zlevel_tests::cut_runs;
+use crate::zlevel_tests::mesh_job;
 use pathcraft_geom::Vec3;
 use pathcraft_geom::m;
-use pathcraft_ir::AxisMode;
-use pathcraft_ir::Block;
-use pathcraft_ir::Item;
-use pathcraft_ir::OpRef;
-use pathcraft_ir::SpindleDir;
-use pathcraft_job::FacingPattern;
-use pathcraft_linking::LinkParams;
 use pathcraft_mesh::Mesh;
-use pathcraft_strategy::dropcutter;
 use serde_json::json;
 
 /// A hemisphere of radius `r` on the top (z = `zb`) of the block `[-half, half]² × [0, zb]`,
 /// faces outwards. Its rings lie at the polar angles `phis` above the equator (the first 0,
 /// increasing, below π/2), each with as many points as keep its edges about `edge` long; rings
 /// of different counts are joined by a zipper of triangles.
-fn dome(r: f64, zb: f64, half: f64, phis: &[f64], edge: f64) -> Mesh {
+pub(crate) fn dome(r: f64, zb: f64, half: f64, phis: &[f64], edge: f64) -> Mesh {
     let mut vs: Vec<Vec3> = Vec::new();
     let mut ts: Vec<[u32; 3]> = Vec::new();
     let v = |p: Vec3, vs: &mut Vec<Vec3>| {
@@ -112,7 +101,7 @@ fn dome(r: f64, zb: f64, half: f64, phis: &[f64], edge: f64) -> Mesh {
 
 /// Rings every `coarse` radians from the equator up to `fine_from` below the apex, then every
 /// `fine` radians: a mesh close to the sphere where the ball touches it near the top.
-fn phis(coarse: f64, fine_from: f64, fine: f64) -> Vec<f64> {
+pub(crate) fn phis(coarse: f64, fine_from: f64, fine: f64) -> Vec<f64> {
     let top = m::PI / 2.0;
     let mut out = Vec::new();
     let split = top - fine_from;
@@ -144,6 +133,76 @@ fn ball_raster_on_the_whole_hemisphere_passes_the_oracle_with_its_scallop_in_the
     hemisphere_raster([30.0, 30.0]);
 }
 
+#[test]
+fn steep_raster_moves_are_fed_within_the_machine_limits_through_job_run() {
+    // A ball raster at cut 3000 mm/min over a hemisphere R6 whose flanks reach 90°: the generic
+    // GRBL machine's Z axis runs at most 1000 mm/min and plunges at most 800. Without the limit
+    // the oracle would block the program (`feed_limit`); with it `job.run` writes it and says
+    // which moves run slower.
+    let stl = pathcraft_mesh::stl::write_binary(&crate::zlevel_tests::dome(6.0, 4.0, 10.0, 64, 16));
+    let job = mesh_job(
+        &stl,
+        [-10.0, -10.0, 0.0],
+        [10.0, 10.0, 11.0],
+        json!({ "kind": "ball", "d": 6 }),
+        json!([{
+            "id": "finish", "tool": "finisher",
+            "kind": { "dropcutter": { "stepover": 2.5, "pattern": "one_way" } },
+            "feeds": { "rpm": 18000, "cut": 3000, "plunge": 300 }
+        }]),
+    );
+    let mut ctx = crate::tests::ctx_with(&[("dome.stl", stl)]);
+    let out = crate::Registry::new()
+        .invoke(&mut ctx, "job.run", json!({ "job": job }))
+        .unwrap();
+    assert_eq!(out["value"]["report"]["pass"], json!(true), "{out:#}");
+    let notes: Vec<&serde_json::Value> = out["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["code"] == json!("feed_limited"))
+        .collect();
+    assert_eq!(notes.len(), 1, "{:#}", out["diagnostics"]);
+    let msg = notes[0]["message"].as_str().unwrap();
+    assert!(
+        msg.contains("Z") && msg.contains("max_plunge") && msg.contains("instead of F3000"),
+        "{msg}"
+    );
+    assert_eq!(notes[0]["severity"], json!("info"));
+    // Every written feed is within the Z limit along the move (the oracle checks the same; here
+    // on the posted text, the move from the previous position).
+    let text = out["value"]["files"][0]["text"].as_str().unwrap();
+    let (mut pos, mut f) = ([0.0f64; 3], 0.0f64);
+    let mut steep = 0;
+    for line in text.lines() {
+        let word = |c: char| {
+            line.split_whitespace()
+                .find_map(|w| w.strip_prefix(c).and_then(|v| v.parse::<f64>().ok()))
+        };
+        if let Some(v) = word('F') {
+            f = v;
+        }
+        let next = [
+            word('X').unwrap_or(pos[0]),
+            word('Y').unwrap_or(pos[1]),
+            word('Z').unwrap_or(pos[2]),
+        ];
+        if line.starts_with("G1") {
+            let d = [next[0] - pos[0], next[1] - pos[1], next[2] - pos[2]];
+            let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            if len > 0.0 {
+                let vz = f * d[2].abs() / len;
+                assert!(vz <= 1000.0 + 1e-6, "{line}: Z at {vz}");
+                if vz > 900.0 {
+                    steep += 1;
+                }
+            }
+        }
+        pos = next;
+    }
+    assert!(steep > 0, "no move ran near the Z limit");
+}
+
 /// What the end-to-end run measured.
 struct Measured {
     coverage: f64,
@@ -163,130 +222,51 @@ fn hemisphere_raster(extent: [f64; 2]) -> Measured {
         &phis(m::PI / 64.0, 0.3, 0.02),
         0.5,
     ));
-    let hash = sha256::hex(&stl);
-    let job = commands::job::example_job_with(|v| {
-        v["meta"]["name"] = json!("dome");
-        v["parts"][0]["source"] = json!({ "path": "dome.stl", "sha256": hash, "format": "stl" });
-        v["tools"][0]["tool"]["flute_length"] = json!(30);
-        v["tools"][0]["tool"]["stickout"] = json!(45);
-        // The finishing tool: a 6 mm ball long enough to reach the block top from the stock
-        // top (the strategy runs on fresh stock here, without roughing first).
-        v["tools"].as_array_mut().unwrap().push(json!({
-            "id": "ball6",
-            "tool": {
-                "number": 2, "name": "6 mm ball", "cutter": { "kind": "ball", "d": 6 },
-                "flute_length": 30, "shank_d": 6, "stickout": 45, "gauge_length": 80,
-                "flutes": 2, "center_cutting": true
-            }
-        }));
-        v["setups"][0]["stock"]["shape"] =
-            json!({ "box": { "min": [-ew, -eh, 0], "max": [ew, eh, 36] } });
-        // A cut feed no faster than the Z axis and the machine's plunge limit allow: a 3D
-        // pass moves steeply, and vertically where it lifts over a wall (roadmap, "Open").
-        v["setups"][0]["operations"][0]["feeds"] =
-            json!({ "rpm": 18000, "cut": 800, "plunge": 300 });
-    });
-    let ctx = ctx_with(&[("dome.stl", stl)]);
-    let loaded = load_job(
-        &ctx,
-        &JobSource {
-            path: None,
-            job: Some(job),
-            session: false,
-        },
-    )
-    .unwrap();
-    let mut g = pipeline::generate(&ctx, &loaded, None).unwrap();
-    // The facing operation stands in for the dropcutter kind of M3.10: its feeds and pointer,
-    // the ball as its tool.
-    let mut c = g.context.clone();
-    c.tool = loaded.job.tool("ball6").unwrap().tool.clone();
-    let Some(PartGeom::Solid(part)) = g.parts.get("block") else {
-        panic!("no mesh part");
-    };
-    let wp = Mesh::new(
-        part.vertices().iter().map(|&p| p - c.wcs_origin).collect(),
-        part.triangles().to_vec(),
-    )
-    .unwrap();
-    let raster = dropcutter::Raster {
-        stepover: s,
-        angle: 0.0,
-        pattern: FacingPattern::Zigzag,
-        boundary: dropcutter::Boundary::Stock,
-    };
-    let plan = dropcutter::plan(&raster, &c, &wp).unwrap();
-    assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
-    // The sphere's centre in the workpiece frame.
-    let centre = Vec3::new(0.0, 0.0, 10.0) - c.wcs_origin;
-    let op = &loaded.job.setups[0].operations[0];
-    let params = LinkParams {
-        op_pointer: c.op_pointer.clone(),
-        setup_pointer: c.setup_pointer.clone(),
-        safe_z: c.safe_z,
-        feeds: op.feeds,
-        linking: op.linking.clone(),
-        ramp_limit: c.tool.ramp_limit(),
-        tool_radius: c.tool.effective_diameter() / 2.0,
-    };
-    let linked = pathcraft_linking::link(&plan.toolpath, &params, g.start).unwrap();
-    let mut items = vec![
-        Item::ToolChange {
-            tool: "ball6".into(),
-            number: c.tool.number,
-        },
-        Item::Spindle {
-            rpm: op.feeds.rpm,
-            dir: SpindleDir::Cw,
-        },
-        Item::Dwell { seconds: 3.0 },
-    ];
-    items.extend(linked.items);
-    items.push(Item::Spindle {
-        rpm: 0.0,
-        dir: SpindleDir::Off,
-    });
-    g.program.blocks = vec![Block {
-        source: OpRef {
-            op_id: op.id.clone(),
-            region: None,
-        },
-        axis_mode: AxisMode::Fixed,
-        items,
-    }];
-    pathcraft_ir::validate(&g.program, g.start).unwrap();
-    let machine = pipeline::machine(&ctx, &loaded).unwrap();
-    let (posted, _) = pipeline::post(&loaded, machine, &g).unwrap();
-    let (mut input, _) =
-        pipeline::verify_input(&loaded, machine, 0, &g.context, &g.parts, g.start).unwrap();
-    // The scallop the operation declares (M3.10 decides how): a ball's on a flat floor at this
-    // stepover, R − √(R² − (s/2)²) = 0.042 mm.
-    let declared = ball_r - (ball_r * ball_r - (s / 2.0) * (s / 2.0)).sqrt();
-    input.expect.scallop_max = declared;
-    let judged = crate::verified::judge(
-        posted.into_iter().map(|f| (f.tool, f.text)).collect(),
-        &input,
+    // The finishing tool: a 6 mm ball long enough to reach the block top from the stock top
+    // (the raster runs on fresh stock here, without roughing first). The cut feed is the
+    // machine's Z limit and more: linking slows the steep moves (none on the top patch).
+    let job = mesh_job(
+        &stl,
+        [-ew, -eh, 0.0],
+        [ew, eh, 36.0],
+        json!({ "kind": "ball", "d": 6 }),
+        json!([{
+            "id": "finish", "tool": "finisher",
+            "kind": { "dropcutter": { "stepover": s } },
+            "feeds": { "rpm": 18000, "cut": 2000, "plunge": 300 }
+        }]),
     );
-    let report = judged.report();
-    let blocking: Vec<_> = report.blocking().collect();
-    assert!(report.pass, "{blocking:#?}");
-    assert_eq!(report.count("gouge"), 0);
-    assert_eq!(report.metrics.max_gouge_mm, 0.0);
+    let checked = check(stl, job);
+    let g = &checked.generated;
+    assert!(
+        !g.diagnostics
+            .iter()
+            .any(|d| d.severity == crate::Severity::Warning),
+        "{:?}",
+        g.diagnostics
+    );
+    // The scallop the operation declares: a ball's on a flat floor at this stepover,
+    // R − √(R² − (s/2)²) = 0.042 mm.
+    let declared = ball_r - (ball_r * ball_r - (s / 2.0) * (s / 2.0)).sqrt();
+    assert!((checked.input.expect.scallop_max - declared).abs() < 1e-12);
+    let report = checked.judged.report();
+    assert_passes(report);
     let coverage = report.metrics.coverage_pct;
     let leftover = report.metrics.max_leftover_mm;
     let scallop = report.metrics.scallop_mm;
+    // The sphere's centre in the workpiece frame (the WCS origin is the stock's top corner).
+    let centre = Vec3::new(ew, eh, 10.0 - 36.0);
+    let runs = cut_runs(&g.program);
 
     // The measured scallop near the top against the closed form (oracle.md §3, §4): the ball's
     // centre runs on circles of the sphere of radius 28 in the planes of the passes, and its
     // lower envelope over a column is the inner surface of a torus.
-    let (_, stock) = judged.into_report_and_stock();
+    let (_, stock) = checked.judged.into_report_and_stock();
     let stock = stock.unwrap();
     let p = rho + ball_r;
-    let mut ys: Vec<f64> = plan
-        .toolpath
-        .chains
+    let mut ys: Vec<f64> = runs
         .iter()
-        .flat_map(|ch| &ch.points)
+        .flatten()
         .filter(|q| (q.x - centre.x).abs() < 5.0)
         .map(|q| q.y - centre.y)
         .filter(|y| y.abs() <= 6.0)
@@ -336,8 +316,8 @@ fn hemisphere_raster(extent: [f64; 2]) -> Measured {
     // sag and the facets' (the mesh's edges are about 0.5 mm long, sag up to 1.3e-3 mm); the
     // band's `e`.
     let mut sag = 0.0f64;
-    for ch in &plan.toolpath.chains {
-        for w in ch.points.windows(2) {
+    for run in &runs {
+        for w in run.windows(2) {
             let mid = (w[0] + w[1]) * 0.5 - centre;
             if mid.x.abs() > bx + 3.0 || mid.y.abs() > by + 3.0 {
                 continue;
@@ -366,7 +346,7 @@ fn hemisphere_raster(extent: [f64; 2]) -> Measured {
          true {h_true:.6} mm, band [{lo:.6}, {hi:.6}] (slope {slope:.4}, moves below the \
          ideal passes by {sag:.2e}); oracle: coverage {coverage:.3} % within scallop_max \
          {declared:.4} + tol, scallop_mm {scallop:?}, max leftover {leftover:.4} mm, {} chains",
-        plan.toolpath.chains.len()
+        runs.len()
     );
     assert!((lo..=hi).contains(&h_meas), "{h_meas} outside [{lo}, {hi}]");
     Measured { coverage }
