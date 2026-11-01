@@ -17,6 +17,7 @@
 )]
 
 mod entry;
+pub mod feed;
 pub mod order;
 
 use pathcraft_geom::Pose;
@@ -39,6 +40,10 @@ use pathcraft_strategy::Chain;
 use pathcraft_strategy::StrategyError;
 use pathcraft_strategy::Toolpath;
 use pathcraft_strategy::code;
+
+pub use feed::FeedLimits;
+pub use feed::Limited;
+pub use feed::limit_feeds;
 
 /// A rapid descent stops this far above the remaining material (oracle.md §3, rapid clearance).
 pub const RAPID_STANDOFF: f64 = 1.0;

@@ -1,6 +1,7 @@
-//! The editors (architecture §9.1): operations (facing, profile, pocket, drill), setup, part
-//! and tool library. Each is a [`Form`] over a value of the open job; applying it sends one
-//! command (`op.update`, `op.add` or `job.edit`), so each apply is one undo step.
+//! The editors (architecture §9.1): operations (facing, profile, pocket, drill, zlevel,
+//! dropcutter, waterline), setup, part and tool library. Each is a [`Form`] over a value of the
+//! open job; applying it sends one command (`op.update`, `op.add` or `job.edit`), so each apply
+//! is one undo step.
 //!
 //! Before an edit is sent, the editor checks the job as the edit would leave it with
 //! `job.validate`, the job validator the engine runs on every edit, and marks each problem
@@ -51,6 +52,15 @@ pub(crate) fn op_kind(op: &Value) -> String {
         .unwrap_or_default()
 }
 
+/// The body a new operation of `kind` starts from: the format's defaults where a field shows
+/// them (a switch shows false where its value is absent).
+pub(crate) fn new_kind(kind: &str) -> Value {
+    match kind {
+        "waterline" => json!({ "flat_levels": true }),
+        _ => json!({}),
+    }
+}
+
 /// The icon of an operation kind.
 pub(crate) fn kind_icon(kind: &str) -> Icon {
     match kind {
@@ -66,6 +76,8 @@ pub(crate) fn kind_icon(kind: &str) -> Icon {
 pub(crate) fn kind_title(kind: &str) -> String {
     let mut c = kind.chars();
     match c.next() {
+        _ if kind == "dropcutter" => "Raster finishing".to_owned(),
+        _ if kind == "zlevel" => "Z-level roughing".to_owned(),
         Some(first) => first
             .to_uppercase()
             .chain(c)
@@ -154,17 +166,21 @@ pub(crate) fn preset_defaults(job: &Value, setup: usize, kind: &str, tool: &str)
             values.insert(key.to_owned(), t);
         }
     }
-    if kind != "drill"
+    // A preset's step down and stepover are a clearing cut's: how deep and how wide the tool
+    // engages. A drill has neither and a raster no levels; the finishing operations (raster
+    // and waterline) choose theirs for the scallop they leave (architecture §3), which a preset
+    // does not give, so they take only its speed and feeds.
+    if matches!(kind, "facing" | "profile" | "pocket" | "zlevel")
         && let Some(t) = text(&p["step_down"])
     {
         values.insert("/heights/step_down".to_owned(), t);
     }
-    // The preset's stepover is in mm; facing and pocket take a fraction of the effective
-    // diameter.
+    // The preset's stepover is in mm; facing, pocket and Z-level roughing take a fraction of
+    // the effective diameter.
     let d = entry["tool"]["measured_d"]
         .as_f64()
         .or_else(|| entry["tool"]["cutter"]["d"].as_f64());
-    if matches!(kind, "facing" | "pocket")
+    if matches!(kind, "facing" | "pocket" | "zlevel")
         && let (Some(s), Some(d)) = (p["step_over"].as_f64(), d)
         && d > 0.0
     {
@@ -532,7 +548,7 @@ impl Shell {
         let template = json!({
             "enabled": true,
             "tool": tool,
-            "kind": { kind: {} },
+            "kind": { kind: new_kind(kind) },
             "feeds": {},
         });
         selection_header(

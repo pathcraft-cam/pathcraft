@@ -389,6 +389,33 @@ pub enum OpKind {
     Profile(Profile),
     Pocket(Pocket),
     Drill(Drill),
+    Dropcutter(Dropcutter),
+    Waterline(Waterline),
+    Zlevel(Zlevel),
+}
+
+impl OpKind {
+    /// The kind's tag in files (`facing`, `dropcutter`, …).
+    pub fn name(&self) -> &'static str {
+        match self {
+            OpKind::Facing(_) => "facing",
+            OpKind::Profile(_) => "profile",
+            OpKind::Pocket(_) => "pocket",
+            OpKind::Drill(_) => "drill",
+            OpKind::Dropcutter(_) => "dropcutter",
+            OpKind::Waterline(_) => "waterline",
+            OpKind::Zlevel(_) => "zlevel",
+        }
+    }
+
+    /// Whether the operation machines a 3D part (a closed mesh: STL, STEP or 3MF), rather than
+    /// a drawing's curves or the stock alone.
+    pub fn needs_solid(&self) -> bool {
+        matches!(
+            self,
+            OpKind::Dropcutter(_) | OpKind::Waterline(_) | OpKind::Zlevel(_)
+        )
+    }
 }
 
 /// Flattens the stock top from `heights.top` down to `heights.bottom` over the stock outline.
@@ -552,6 +579,119 @@ pub enum DrillKind {
     Dwell { seconds: f64 },
     /// Pecks of `depth` mm, retracting to the R plane after each (G83 semantics).
     Peck { depth: f64 },
+}
+
+/// Drop-cutter raster finishing of a 3D part (architecture §3): parallel passes across the
+/// stock, the tool tip riding on the part. `heights.bottom` is the lowest the tip goes (default
+/// the stock bottom); `top` and `step_down` do not apply.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Dropcutter {
+    /// Distance between passes in **mm**, above 0 and at most the effective tool diameter.
+    /// Unlike the clearing operations' fraction of the diameter: a finishing stepover is chosen
+    /// for the scallop it leaves, `R − √(R² − (s/2)²)` for a ball, which is a length. Required.
+    pub stepover: f64,
+    /// Pass direction in degrees from +X, counter-clockwise seen from +Z. Default: 0.
+    #[serde(default)]
+    pub angle: f64,
+    /// `zigzag` joins each pass to the next where the move stays on the part; `one_way` cuts
+    /// every pass in the same direction. Default: `zigzag`.
+    #[serde(default)]
+    pub pattern: FacingPattern,
+    /// Cut only where the part's slope lies in this range (D53), for example `{"max_deg": 45}`
+    /// beside a waterline with `{"min_deg": 45}` for the steep rest. Default: everywhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slope: Option<Slope>,
+}
+
+/// Waterline finishing of a 3D part (architecture §3): closed loops of constant height from one
+/// step below `heights.top` (default the part's top) down to `heights.bottom` (default the
+/// part's lowest point), at most `heights.step_down` apart (default a quarter of the diameter).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Waterline {
+    /// `climb`: the part on the right of the travel; `conventional`: on the left. Default:
+    /// `climb`.
+    #[serde(default)]
+    pub direction: CutDirection,
+    /// A level at every horizontal upward face of the part (plus `allowance_z`), besides the
+    /// evenly spaced ones. Default: true.
+    #[serde(default = "yes")]
+    pub flat_levels: bool,
+    /// Cut only where the part's slope lies in this range (D53), for example `{"min_deg": 45}`
+    /// beside a raster with `{"max_deg": 45}` for the shallow rest. Default: everywhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slope: Option<Slope>,
+}
+
+impl Default for Waterline {
+    fn default() -> Self {
+        Waterline {
+            direction: CutDirection::default(),
+            flat_levels: true,
+            slope: None,
+        }
+    }
+}
+
+/// Z-level roughing of a 3D part (architecture §3): the stock cleared level by level from
+/// `heights.top` (default the stock top) down to `heights.bottom` (default the part's lowest
+/// point), at most `heights.step_down` apart, leaving the allowances on the part.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Zlevel {
+    /// Distance between passes as a fraction of the effective tool diameter, as for pockets,
+    /// above 0 and at most 0.5 (so the innermost ring leaves no island). Default: 0.4.
+    #[serde(default = "pocket_stepover")]
+    pub stepover: f64,
+    /// Default: `offset`.
+    #[serde(default)]
+    pub pattern: PocketPattern,
+    /// Pass direction of `zigzag` in degrees from +X, counter-clockwise seen from +Z.
+    /// Default: 0.
+    #[serde(default)]
+    pub angle: f64,
+    /// Default: `climb`.
+    #[serde(default)]
+    pub direction: CutDirection,
+}
+
+impl Default for Zlevel {
+    fn default() -> Self {
+        Zlevel {
+            stepover: POCKET_STEPOVER,
+            pattern: PocketPattern::default(),
+            angle: 0.0,
+            direction: CutDirection::default(),
+        }
+    }
+}
+
+/// The largest Z-level stepover (a fraction of the diameter).
+pub const ZLEVEL_MAX_STEPOVER: f64 = 0.5;
+
+/// A range of the part's slope (D53). A facet's slope is the angle in degrees between its
+/// outward normal and the tool axis: 0 on a floor, 90 on a vertical wall. Faces turned down
+/// (overhangs, the part's underside) are in no range: a tool along the axis cannot reach them.
+/// A cutter position lies in the range when its footprint (the disc of the cutter's radius and
+/// the radial allowance about its axis) covers part of a facet whose slope lies in the range,
+/// so a raster up to 45° and a waterline from 45° overlap along the boundary (architecture §3).
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Slope {
+    /// The least slope (degrees, 0 to 90). Default: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_deg: Option<f64>,
+    /// The greatest slope (degrees, 0 to 90). Default: 90.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_deg: Option<f64>,
+}
+
+impl Slope {
+    /// The range in degrees, an unset end at 0 or 90.
+    pub fn range(&self) -> (f64, f64) {
+        (self.min_deg.unwrap_or(0.0), self.max_deg.unwrap_or(90.0))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]

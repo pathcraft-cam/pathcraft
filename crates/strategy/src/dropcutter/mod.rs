@@ -99,12 +99,14 @@ use crate::StrategyError;
 use crate::Toolpath;
 use crate::code;
 use crate::fixed_axis;
+use crate::slope::SlopeRegion;
 use pathcraft_geom::Region;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::Vec3;
 use pathcraft_geom::m;
 use pathcraft_job::FacingPattern;
 use pathcraft_job::Selection;
+use pathcraft_job::Slope;
 use pathcraft_mesh::Bvh;
 use pathcraft_mesh::DropError;
 use pathcraft_mesh::Mesh;
@@ -150,6 +152,22 @@ pub struct Raster {
     pub angle: f64,
     pub pattern: FacingPattern,
     pub boundary: Boundary,
+    /// Cut only where the cutter's footprint covers a facet with its slope in this range
+    /// (D53, [`crate::slope`]); `None`: everywhere in the boundary.
+    pub slope: Option<Slope>,
+}
+
+impl Raster {
+    /// The parameters of a job's `dropcutter` operation (the boundary is the stock's).
+    pub fn of(d: &pathcraft_job::Dropcutter) -> Raster {
+        Raster {
+            stepover: d.stepover,
+            angle: d.angle,
+            pattern: d.pattern,
+            boundary: Boundary::Stock,
+            slope: d.slope,
+        }
+    }
 }
 
 /// The off-part pointer for messages.
@@ -271,7 +289,17 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
             ),
         ),
     };
+    let region = match &r.slope {
+        Some(s) => Some(SlopeRegion::new(
+            part,
+            s,
+            surface::grow(cutter, a_xy).diameter() / 2.0,
+            &format!("{op}/kind/dropcutter/slope"),
+        )?),
+        None => None,
+    };
     let mut surf = Surface::new(&bvh, cutter, a_xy, a_z, bottom, MAX_DROPS).map_err(drop_err)?;
+    surf.mask = region.as_ref();
     let spacing = sample_spacing(surf.grown());
     let rings = boundary_rings(&r.boundary, ctx, surf.grown().diameter() / 2.0).map_err(|msg| {
         StrategyError::new(
@@ -394,11 +422,24 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
         });
     }
     if chains.is_empty() {
-        return err(
-            code::NOTHING_TO_CUT,
-            "/kind/dropcutter/boundary",
-            "the cutter touches the part nowhere inside the boundary".to_owned(),
-        );
+        return match &r.slope {
+            Some(s) => {
+                let (lo, hi) = s.range();
+                err(
+                    code::NOTHING_TO_CUT,
+                    "/kind/dropcutter/slope",
+                    format!(
+                        "the cutter touches the part nowhere inside the boundary where its \
+                         slope lies from {lo}° to {hi}°"
+                    ),
+                )
+            }
+            None => err(
+                code::NOTHING_TO_CUT,
+                "/kind/dropcutter/boundary",
+                "the cutter touches the part nowhere inside the boundary".to_owned(),
+            ),
+        };
     }
     let top = stock.max.z;
     let chains = chains

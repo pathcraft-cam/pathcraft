@@ -334,7 +334,89 @@ impl Job {
                 e.invalid(at, format!("must be above 0 and at most 1, is {v}"));
             }
         };
+        let finite = |e: &mut Errors, at: String, v: f64| {
+            if !v.is_finite() {
+                e.invalid(at, "must be finite");
+            }
+        };
+        let slope = |e: &mut Errors, at: String, s: &Option<Slope>| {
+            let Some(s) = s else { return };
+            if s.min_deg.is_none() && s.max_deg.is_none() {
+                e.invalid(at.clone(), "give `min_deg`, `max_deg` or both");
+            }
+            for (name, v) in [("min_deg", s.min_deg), ("max_deg", s.max_deg)] {
+                if let Some(v) = v
+                    && !(0.0..=90.0).contains(&v)
+                {
+                    e.invalid(
+                        ptr(&at, name),
+                        format!("must be from 0 to 90 degrees, is {v}"),
+                    );
+                }
+            }
+            if let (Some(lo), Some(hi)) = (s.min_deg, s.max_deg)
+                && lo > hi
+            {
+                e.invalid(ptr(&at, "max_deg"), format!("{hi} is below min_deg {lo}"));
+            }
+        };
+        let needs_solid = op.kind.needs_solid();
         let planar = match &op.kind {
+            OpKind::Dropcutter(d) => {
+                let da = ptr(&kind, "dropcutter");
+                let dia = self.tool(&op.tool).map(|t| t.tool.effective_diameter());
+                if !(d.stepover.is_finite() && d.stepover > 0.0) {
+                    e.invalid(
+                        ptr(&da, "stepover"),
+                        format!("must be above 0 mm, is {}", d.stepover),
+                    );
+                } else if let Some(dia) = dia
+                    && d.stepover > dia
+                {
+                    e.invalid(
+                        ptr(&da, "stepover"),
+                        format!(
+                            "{} mm is more than the tool diameter {dia} mm (the stepover of a \
+                             raster is in mm, not a fraction); wider passes leave strips the \
+                             cutter never touches",
+                            d.stepover
+                        ),
+                    );
+                }
+                finite(e, ptr(&da, "angle"), d.angle);
+                slope(e, ptr(&da, "slope"), &d.slope);
+                let ha = ptr(at, "heights");
+                for (name, v) in [("top", op.heights.top), ("step_down", op.heights.step_down)] {
+                    if v.is_some() {
+                        e.invalid(
+                            ptr(&ha, name),
+                            format!(
+                                "a raster follows the part in one pass; `{name}` does not apply"
+                            ),
+                        );
+                    }
+                }
+                false
+            }
+            OpKind::Waterline(w) => {
+                slope(e, ptr(&ptr(&kind, "waterline"), "slope"), &w.slope);
+                false
+            }
+            OpKind::Zlevel(z) => {
+                let za = ptr(&kind, "zlevel");
+                if !(z.stepover > 0.0 && z.stepover <= ZLEVEL_MAX_STEPOVER) {
+                    e.invalid(
+                        ptr(&za, "stepover"),
+                        format!(
+                            "must be above 0 and at most {ZLEVEL_MAX_STEPOVER} (a fraction of \
+                             the diameter), is {}",
+                            z.stepover
+                        ),
+                    );
+                }
+                finite(e, ptr(&za, "angle"), z.angle);
+                false
+            }
             OpKind::Facing(f) => {
                 let fa = ptr(&kind, "facing");
                 stepover(e, ptr(&fa, "stepover"), f.stepover);
@@ -403,7 +485,7 @@ impl Job {
             }
             None => match self.parts.as_slice() {
                 [only] => Some(only),
-                _ if planar => {
+                _ if planar || needs_solid => {
                     e.invalid(
                         ptr(&geo, "part"),
                         format!("required: the job has {} parts", self.parts.len()),
@@ -441,6 +523,32 @@ impl Job {
                 e.invalid(
                     ptr(&ptr(at, "heights"), "bottom"),
                     "required: a 2D drawing has no depth of its own",
+                );
+            }
+        } else if needs_solid {
+            // Raster, waterline and Z-level machine a closed mesh.
+            if let Some(p) = part
+                && matches!(p.source.format, PartFormat::Dxf | PartFormat::Svg)
+            {
+                e.push(
+                    code::UNSUPPORTED,
+                    ptr(&geo, "part"),
+                    format!(
+                        "part `{}` is a 2D drawing; {} machines a 3D part (STL, STEP or 3MF)",
+                        p.id,
+                        op.kind.name()
+                    ),
+                );
+            }
+            if op.geometry.select != Selection::All {
+                e.push(
+                    code::UNSUPPORTED,
+                    ptr(&geo, "select"),
+                    format!(
+                        "{} machines the whole part; selecting faces or edges of it is not \
+                         implemented yet, only `all` applies",
+                        op.kind.name()
+                    ),
                 );
             }
         } else if op.geometry.select != Selection::All {

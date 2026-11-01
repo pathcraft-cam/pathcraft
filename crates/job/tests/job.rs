@@ -559,3 +559,191 @@ fn truncated_and_mangled_jobs_never_panic() {
         let _ = Job::from_json(&mangled, &library());
     }
 }
+
+/// The base job with its operation's kind set to `kind` (on the STL part; heights none).
+fn solid(kind: Value) -> Value {
+    let mut v = base();
+    v["setups"][0]["operations"][0]["kind"] = kind;
+    v["setups"][0]["operations"][0]["heights"] = json!({});
+    v
+}
+
+fn solid_errors(kind: Value, edit: impl Fn(&mut Value)) -> Vec<(&'static str, String)> {
+    let mut v = solid(kind);
+    edit(&mut v);
+    match parse(&v) {
+        Ok(_) => vec![],
+        Err(es) => es
+            .into_iter()
+            .map(|e| (e.code, e.location.to_string()))
+            .collect(),
+    }
+}
+
+#[test]
+fn the_3d_operations_parse_with_their_defaults_and_round_trip() {
+    let op = |v: &Value| parse(v).unwrap().setups[0].operations[0].kind.clone();
+    assert_eq!(
+        op(&solid(json!({ "dropcutter": { "stepover": 1 } }))),
+        OpKind::Dropcutter(Dropcutter {
+            stepover: 1.0,
+            angle: 0.0,
+            pattern: FacingPattern::Zigzag,
+            slope: None,
+        })
+    );
+    assert_eq!(
+        op(&solid(json!({ "waterline": {} }))),
+        OpKind::Waterline(Waterline {
+            direction: CutDirection::Climb,
+            flat_levels: true,
+            slope: None,
+        })
+    );
+    assert_eq!(
+        op(&solid(json!({ "zlevel": {} }))),
+        OpKind::Zlevel(Zlevel {
+            stepover: 0.4,
+            pattern: PocketPattern::Offset,
+            angle: 0.0,
+            direction: CutDirection::Climb,
+        })
+    );
+    // Every field set, in STEP and 3MF parts too, written back to the same job.
+    for (kind, format) in [
+        (
+            json!({ "dropcutter": { "stepover": 0.8, "angle": 30, "pattern": "one_way",
+                                    "slope": { "max_deg": 45 } } }),
+            "stl",
+        ),
+        (
+            json!({ "waterline": { "direction": "conventional", "flat_levels": false,
+                                   "slope": { "min_deg": 45, "max_deg": 90 } } }),
+            "step",
+        ),
+        (
+            json!({ "zlevel": { "stepover": 0.5, "pattern": "zigzag", "angle": 90,
+                                "direction": "conventional" } }),
+            "3mf",
+        ),
+    ] {
+        let mut v = solid(kind.clone());
+        v["parts"][0]["source"]["format"] = json!(format);
+        let job = parse(&v).unwrap();
+        let text = job.to_json();
+        assert_eq!(parse(&serde_json::from_str(&text).unwrap()).unwrap(), job);
+        // Every value as given, none left at its default.
+        let given: OpKind = serde_json::from_value(kind.clone()).unwrap();
+        assert_eq!(job.setups[0].operations[0].kind, given);
+        let defaults: OpKind = serde_json::from_value(match given.name() {
+            "dropcutter" => json!({ "dropcutter": { "stepover": 0.8 } }),
+            n => json!({ n: {} }),
+        })
+        .unwrap();
+        assert_ne!(given, defaults, "{kind}");
+    }
+    let slope = Slope {
+        min_deg: Some(45.0),
+        max_deg: None,
+    };
+    assert_eq!(slope.range(), (45.0, 90.0));
+    assert_eq!(Slope::default().range(), (0.0, 90.0));
+}
+
+#[test]
+fn the_3d_operations_are_validated_at_their_fields() {
+    let op = "/setups/0/operations/0";
+    let kind = |k: &str| format!("{op}/kind/{k}");
+    // The raster's stepover is in mm, above 0 and at most the tool's diameter (6 mm).
+    for bad in [0.0, -1.0, 6.5] {
+        assert_eq!(
+            solid_errors(json!({ "dropcutter": { "stepover": bad } }), |_| {}),
+            one("invalid_value", &format!("{}/stepover", kind("dropcutter"))),
+            "{bad}"
+        );
+    }
+    assert!(solid_errors(json!({ "dropcutter": { "stepover": 6 } }), |_| {}).is_empty());
+    // A stepover is required: a raster has no default spacing.
+    assert_eq!(
+        solid_errors(json!({ "dropcutter": {} }), |_| {})[0].0,
+        "parse"
+    );
+    // `top` and `step_down` do not apply to a raster.
+    assert_eq!(
+        solid_errors(json!({ "dropcutter": { "stepover": 1 } }), |v| v["setups"]
+            [0]["operations"][0]["heights"] =
+            json!({ "top": 0, "step_down": 1 })),
+        vec![
+            ("invalid_value", format!("{op}/heights/top")),
+            ("invalid_value", format!("{op}/heights/step_down")),
+        ]
+    );
+    // Slopes: from 0 to 90 degrees, the least not above the greatest, at least one given.
+    assert_eq!(
+        solid_errors(
+            json!({ "waterline": { "slope": { "min_deg": -1, "max_deg": 91 } } }),
+            |_| {}
+        ),
+        vec![
+            (
+                "invalid_value",
+                format!("{}/slope/min_deg", kind("waterline"))
+            ),
+            (
+                "invalid_value",
+                format!("{}/slope/max_deg", kind("waterline"))
+            ),
+        ]
+    );
+    assert_eq!(
+        solid_errors(
+            json!({ "dropcutter": { "stepover": 1, "slope": { "min_deg": 50, "max_deg": 40 } } }),
+            |_| {}
+        ),
+        one(
+            "invalid_value",
+            &format!("{}/slope/max_deg", kind("dropcutter"))
+        )
+    );
+    assert_eq!(
+        solid_errors(json!({ "waterline": { "slope": {} } }), |_| {}),
+        one("invalid_value", &format!("{}/slope", kind("waterline")))
+    );
+    // The Z-level stepover is a fraction of the diameter, at most 0.5.
+    for bad in [0.0, 0.6] {
+        assert_eq!(
+            solid_errors(json!({ "zlevel": { "stepover": bad } }), |_| {}),
+            one("invalid_value", &format!("{}/stepover", kind("zlevel"))),
+            "{bad}"
+        );
+    }
+    // A 3D operation machines a 3D part and the whole of it.
+    for k in [
+        json!({ "dropcutter": { "stepover": 1 } }),
+        json!({ "waterline": {} }),
+        json!({ "zlevel": {} }),
+    ] {
+        assert_eq!(
+            solid_errors(k.clone(), |v| v["parts"][0]["source"]["format"] =
+                json!("dxf")),
+            one("unsupported", &format!("{op}/geometry/part")),
+            "{k}"
+        );
+        assert_eq!(
+            solid_errors(k.clone(), |v| v["setups"][0]["operations"][0]["geometry"] =
+                json!({ "select": { "faces": [1] } })),
+            one("unsupported", &format!("{op}/geometry/select")),
+            "{k}"
+        );
+        // With several parts it names one.
+        assert_eq!(
+            solid_errors(k.clone(), |v| {
+                let mut p = v["parts"][0].clone();
+                p["id"] = json!("other");
+                v["parts"].as_array_mut().unwrap().push(p);
+            }),
+            one("invalid_value", &format!("{op}/geometry/part")),
+            "{k}"
+        );
+    }
+}

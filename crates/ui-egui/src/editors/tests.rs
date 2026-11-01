@@ -19,7 +19,15 @@ use pathcraft_job::Job;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
 const PART_PATH: &str = "/w/plate.dxf";
-const KINDS: [&str; 4] = ["facing", "profile", "pocket", "drill"];
+const KINDS: [&str; 7] = [
+    "facing",
+    "profile",
+    "pocket",
+    "drill",
+    "zlevel",
+    "dropcutter",
+    "waterline",
+];
 
 fn files() -> MemHost {
     let mut host = MemHost::default();
@@ -60,9 +68,12 @@ fn edits_sent(h: &Harness<'_, Shell>) -> usize {
         .count()
 }
 
-/// Every editor's fields, by name: the four operation kinds, a new and an existing setup, a
-/// part and a tool.
+/// Every editor's fields, by name: every operation kind, a new and an existing setup, a part
+/// and a tool.
 fn every_editor() -> Vec<(String, Vec<Field>)> {
+    // Every kind the Toolpaths tab adds.
+    let added: Vec<&str> = crate::ribbon::OP_KINDS.iter().map(|(k, _)| *k).collect();
+    assert_eq!(added, KINDS);
     let ctx = OpContext {
         tools: vec!["flat6".into()],
         parts: vec!["plate".into()],
@@ -236,6 +247,64 @@ fn shown_defaults_come_from_the_tool_and_the_stock() {
         placeholder(&facing, "Top (mm)").as_deref(),
         Some("stock top")
     );
+    // The 3D operations (M3.10): Z-level roughing's stepover a fraction as for pockets, with
+    // the strategy's own default; a raster's in mm and required (the format gives none); the
+    // step down's rule as the strategies apply it.
+    assert_eq!(
+        pathcraft_strategy::zlevel::DEFAULT_STEPOVER,
+        pathcraft_job::POCKET_STEPOVER
+    );
+    let zlevel = op_fields("zlevel", &with);
+    assert_eq!(
+        placeholder(&zlevel, "Stepover (× Ø)").as_deref(),
+        Some(&*pathcraft_strategy::zlevel::DEFAULT_STEPOVER.to_string())
+    );
+    assert_eq!(
+        placeholder(&zlevel, "Step down (mm)").as_deref(),
+        Some("¼ × tool Ø = 1.5")
+    );
+    assert_eq!(
+        placeholder(&zlevel, "Top (mm)").as_deref(),
+        Some("stock top = 0")
+    );
+    let waterline = op_fields("waterline", &with);
+    assert_eq!(
+        placeholder(&waterline, "Step down (mm)").as_deref(),
+        Some("¼ × tool Ø = 1.5")
+    );
+    // A waterline starts below the part's top, not the stock's.
+    assert_eq!(
+        placeholder(&waterline, "Top (mm)").as_deref(),
+        Some("part top")
+    );
+    let raster = op_fields("dropcutter", &with);
+    let mut stepover = None;
+    walk(&raster, false, &mut |f, adv| {
+        if f.ptr == "/kind/dropcutter/stepover" {
+            stepover = Some((f.label.clone(), required(f), adv, f.placeholder.clone()));
+        }
+    });
+    assert_eq!(
+        stepover,
+        Some(("Stepover (mm)".to_owned(), true, false, None))
+    );
+    assert_eq!(
+        placeholder(&raster, "Bottom (mm)").as_deref(),
+        Some("stock bottom")
+    );
+    for (kind, fields) in [("waterline", &waterline), ("dropcutter", &raster)] {
+        assert_eq!(
+            placeholder(fields, "Least slope (deg)").as_deref(),
+            Some("0"),
+            "{kind}"
+        );
+        assert_eq!(
+            placeholder(fields, "Greatest slope (deg)").as_deref(),
+            Some("90"),
+            "{kind}"
+        );
+    }
+    assert_eq!(pathcraft_job::Slope::default().range(), (0.0, 90.0));
     // A drawing's bottom has no source at all: required, empty.
     for kind in ["profile", "pocket", "drill"] {
         assert!(is_planar(kind));
@@ -246,6 +315,203 @@ fn shown_defaults_come_from_the_tool_and_the_stock() {
             }
         });
         assert_eq!(bottom, Some((true, false)), "{kind}");
+    }
+}
+
+/// Each operation's editor shows exactly the shared fields its strategy reads (architecture
+/// §3), and each essential one above Advanced: a drill no levels, allowances, entry or leads;
+/// facing no wall allowance or leads; the 3D operations both allowances and no leads but a
+/// waterline's lead-in; a raster no top or step down, which the validator refuses for it.
+#[test]
+fn each_operation_shows_the_shared_fields_its_strategy_reads() {
+    const SHARED: [&str; 14] = [
+        "/geometry/part",
+        "/geometry/select",
+        "/heights/top",
+        "/heights/bottom",
+        "/heights/step_down",
+        "/heights/allowance_xy",
+        "/heights/allowance_z",
+        "/feeds/ramp",
+        "/feeds/lead",
+        "/linking/entry",
+        "/linking/lead_in",
+        "/linking/lead_out",
+        "/linking/retract",
+        "/feeds/rpm",
+    ];
+    // (kind, essential, advanced), each in the order of SHARED.
+    let table: [(&str, &[&str], &[&str]); 7] = [
+        (
+            "facing",
+            &["/heights/bottom", "/heights/step_down", "/feeds/rpm"],
+            &[
+                "/geometry/part",
+                "/geometry/select",
+                "/heights/top",
+                "/heights/allowance_z",
+                "/feeds/ramp",
+                "/linking/entry",
+                "/linking/retract",
+            ],
+        ),
+        (
+            "profile",
+            &[
+                "/geometry/part",
+                "/geometry/select",
+                "/heights/bottom",
+                "/heights/step_down",
+                "/linking/entry",
+                "/feeds/rpm",
+            ],
+            &[
+                "/heights/top",
+                "/heights/allowance_xy",
+                "/heights/allowance_z",
+                "/feeds/ramp",
+                "/feeds/lead",
+                "/linking/lead_in",
+                "/linking/lead_out",
+                "/linking/retract",
+            ],
+        ),
+        (
+            "pocket",
+            &[
+                "/geometry/part",
+                "/geometry/select",
+                "/heights/bottom",
+                "/heights/step_down",
+                "/linking/entry",
+                "/feeds/rpm",
+            ],
+            &[
+                "/heights/top",
+                "/heights/allowance_xy",
+                "/heights/allowance_z",
+                "/feeds/ramp",
+                "/feeds/lead",
+                "/linking/lead_in",
+                "/linking/lead_out",
+                "/linking/retract",
+            ],
+        ),
+        (
+            "drill",
+            &[
+                "/geometry/part",
+                "/geometry/select",
+                "/heights/bottom",
+                "/feeds/rpm",
+            ],
+            &["/heights/top", "/linking/retract"],
+        ),
+        (
+            "zlevel",
+            &[
+                "/geometry/part",
+                "/heights/bottom",
+                "/heights/step_down",
+                "/linking/entry",
+                "/feeds/rpm",
+            ],
+            &[
+                "/geometry/select",
+                "/heights/top",
+                "/heights/allowance_xy",
+                "/heights/allowance_z",
+                "/feeds/ramp",
+                "/linking/retract",
+            ],
+        ),
+        (
+            "dropcutter",
+            &["/geometry/part", "/heights/bottom", "/feeds/rpm"],
+            &[
+                "/geometry/select",
+                "/heights/allowance_xy",
+                "/heights/allowance_z",
+                "/feeds/ramp",
+                "/linking/entry",
+                "/linking/retract",
+            ],
+        ),
+        (
+            "waterline",
+            &[
+                "/geometry/part",
+                "/heights/bottom",
+                "/heights/step_down",
+                "/feeds/rpm",
+            ],
+            &[
+                "/geometry/select",
+                "/heights/top",
+                "/heights/allowance_xy",
+                "/heights/allowance_z",
+                "/feeds/ramp",
+                "/feeds/lead",
+                "/linking/entry",
+                "/linking/lead_in",
+                "/linking/retract",
+            ],
+        ),
+    ];
+    let ctx = OpContext::default();
+    for (kind, essential, advanced) in table {
+        let mut shown: (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
+        walk(&op_fields(kind, &ctx), false, &mut |f, adv| {
+            if let Some(p) = SHARED.iter().find(|p| **p == f.ptr) {
+                if adv {
+                    shown.1.push(*p);
+                } else {
+                    shown.0.push(*p);
+                }
+            }
+        });
+        let order = |v: &mut Vec<&str>| v.sort_by_key(|p| SHARED.iter().position(|s| s == p));
+        order(&mut shown.0);
+        order(&mut shown.1);
+        assert_eq!(shown, (essential.to_vec(), advanced.to_vec()), "{kind}");
+    }
+    // A raster's top and step down are the validator's errors: never offered.
+    let job = |heights: Value| {
+        json!({
+            "schema": "pathcraft.job/1",
+            "meta": { "name": "r" },
+            "machine": { "ref": { "id": "generic-grbl-300x300" } },
+            "tools": [{ "id": "ball6", "tool": {
+                "number": 1, "name": "ball", "cutter": { "kind": "ball", "d": 6 },
+                "flute_length": 20, "shank_d": 6, "stickout": 30, "gauge_length": 70,
+                "flutes": 2, "center_cutting": true } }],
+            "parts": [{ "id": "block", "source": { "path": "/w/part.stl",
+                "sha256": "0".repeat(64), "format": "stl" } }],
+            "setups": [{
+                "id": "top",
+                "stock": { "shape": { "box": { "min": [0, 0, 0], "max": [100, 60, 21] } },
+                           "material": "aluminium" },
+                "wcs": { "register": "G54", "origin": { "stock_corner":
+                    { "x": "min", "y": "min", "z": "top" } } },
+                "operations": [{ "id": "r", "tool": "ball6",
+                    "kind": { "dropcutter": { "stepover": 1 } },
+                    "feeds": { "rpm": 18000, "cut": 1500, "plunge": 300 },
+                    "heights": heights }]
+            }]
+        })
+        .to_string()
+    };
+    let machines = library();
+    assert!(Job::from_json(&job(json!({})), &machines).is_ok());
+    for field in ["top", "step_down"] {
+        let errs = Job::from_json(&job(json!({ field: 1 })), &machines).unwrap_err();
+        assert!(
+            errs.iter().any(|e| e.location
+                == pathcraft_job::Location::Pointer(format!(
+                    "/setups/0/operations/0/heights/{field}"
+                ))),
+            "{field}: {errs:?}"
+        );
     }
 }
 
@@ -288,6 +554,32 @@ fn preset_defaults_come_from_the_tool_for_the_material() {
             .keys()
             .any(|k| k.contains("stepover"))
     );
+    // Z-level roughing clears like a pocket: the preset's step down, and its stepover as a
+    // fraction. The finishing operations choose their stepover and step down for the scallop
+    // they leave, which a preset does not give: only its speed and feeds; a raster has no step
+    // down at all.
+    let zlevel = preset_defaults(&job, 0, "zlevel", "flat6");
+    assert_eq!(
+        zlevel.values.keys().collect::<Vec<_>>(),
+        [
+            "/feeds/cut",
+            "/feeds/plunge",
+            "/feeds/rpm",
+            "/heights/step_down",
+            "/kind/zlevel/stepover"
+        ]
+    );
+    assert_eq!(zlevel.values["/kind/zlevel/stepover"], "0.4");
+    for kind in ["dropcutter", "waterline"] {
+        assert_eq!(
+            preset_defaults(&job, 0, kind, "flat6")
+                .values
+                .keys()
+                .collect::<Vec<_>>(),
+            ["/feeds/cut", "/feeds/plunge", "/feeds/rpm"],
+            "{kind}"
+        );
+    }
     // Another material picks its own preset.
     let mut oak = job.clone();
     oak["setups"][0]["stock"]["material"] = json!({ "wood": { "kind": "oak" } });
@@ -490,19 +782,19 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
     // The new operations of the other kinds.
     click(&mut h, "Toolpaths");
     let base = ["Tool", "Bottom (mm)", "Spindle (rpm)", "Cut feed (mm/min)"];
-    for (kind, essential, hidden) in [
+    for (button, essential, hidden) in [
         (
-            "facing",
+            "Add facing",
             vec!["Stepover (× Ø)", "Step down (mm)"],
             vec!["Pattern", "Overrun (mm)", "Selection", "Top (mm)", "Entry"],
         ),
         (
-            "profile",
+            "Add profile",
             vec!["Side", "Tabs", "Entry", "Step down (mm)", "Selection"],
             vec!["Direction", "Lead-in", "Allowance XY (mm)"],
         ),
         (
-            "drill",
+            "Add drill",
             vec!["Cycle", "Selection"],
             vec![
                 "Hole diameters (mm) min",
@@ -510,21 +802,89 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
                 "Top (mm)",
             ],
         ),
+        // The 3D operations (M3.10).
+        (
+            "Add Z-level roughing",
+            vec![
+                "Geometry part",
+                "Stepover (× Ø)",
+                "Pattern",
+                "Step down (mm)",
+                "Entry",
+            ],
+            vec![
+                "Selection",
+                "Pattern angle (deg)",
+                "Direction",
+                "Top (mm)",
+                "Allowance XY (mm)",
+                "Allowance Z (mm)",
+                "Ramp feed (mm/min)",
+                "Retract",
+            ],
+        ),
+        (
+            "Add raster finishing",
+            vec!["Geometry part", "Stepover (mm)", "Slope limit"],
+            vec![
+                "Selection",
+                "Pattern",
+                "Pass angle (deg)",
+                "Allowance XY (mm)",
+                "Allowance Z (mm)",
+                "Entry",
+                "Retract",
+            ],
+        ),
+        (
+            "Add waterline",
+            vec!["Geometry part", "Slope limit", "Step down (mm)"],
+            vec![
+                "Selection",
+                "Direction",
+                "Flat-area levels",
+                "Top (mm)",
+                "Allowance XY (mm)",
+                "Entry",
+                "Lead-in",
+                "Lead feed (mm/min)",
+            ],
+        ),
     ] {
-        click(&mut h, &format!("Add {kind}"));
+        click(&mut h, button);
         let mut all: Vec<&str> = base.to_vec();
         all.extend(essential);
-        check(&h, kind, op, &all, &hidden);
+        check(&h, button, op, &all, &hidden);
         click(&mut h, "Cancel new operation");
     }
-    // A drill shows no field its strategy does not read.
-    click(&mut h, "Add drill");
-    click(&mut h, op);
-    for l in ["Step down (mm)", "Allowance XY (mm)", "Lead-in", "Entry"] {
-        assert!(!shown(&h, l), "drill: {l}");
+    // A drill and the 3D operations show no field their strategies do not read, Advanced
+    // opened.
+    for (button, unread) in [
+        (
+            "Add drill",
+            &["Step down (mm)", "Allowance XY (mm)", "Lead-in", "Entry"][..],
+        ),
+        (
+            "Add raster finishing",
+            &[
+                "Top (mm)",
+                "Step down (mm)",
+                "Lead-in",
+                "Lead-out",
+                "Lead feed (mm/min)",
+            ][..],
+        ),
+        ("Add Z-level roughing", &["Lead-in", "Lead-out"][..]),
+        ("Add waterline", &["Lead-out"][..]),
+    ] {
+        click(&mut h, button);
+        click(&mut h, op);
+        for l in unread {
+            assert!(!shown(&h, l), "{button}: {l}");
+        }
+        click(&mut h, op);
+        click(&mut h, "Cancel new operation");
     }
-    click(&mut h, op);
-    click(&mut h, "Cancel new operation");
 
     // The setup.
     click(&mut h, "Setup");
@@ -751,8 +1111,16 @@ fn cases() -> Vec<Case> {
 #[test]
 fn invalid_values_are_marked_as_the_validator_judges_them() {
     let mut h = pocket_job();
+    let cases = cases();
+    assert_eq!(cases.len(), 28);
+    judge(&mut h, cases, &[(OP, "pocket · pocket · flat6")]);
+}
+
+/// Runs each case of a verdict table in `h`; `ops` names the list item that opens the editor
+/// of the operation at each base.
+fn judge(h: &mut Harness<'_, Shell>, cases: Vec<Case>, ops: &[(&str, &str)]) {
     let machines = library();
-    for case in cases() {
+    for case in cases {
         // The forms load again from the job, so one case's text does not stay for the next.
         h.state_mut().ws.forms.clear();
         h.state_mut().clear_messages();
@@ -790,23 +1158,24 @@ fn invalid_values_are_marked_as_the_validator_judges_them() {
             }
         }
 
+        let op_item = ops.iter().find(|(b, _)| *b == case.base).map(|(_, i)| *i);
         match case.base {
-            OP => click(&mut h, "Geometry & operations"),
-            "/setups/0" => click(&mut h, "Setup"),
+            _ if op_item.is_some() => click(h, "Geometry & operations"),
+            "/setups/0" => click(h, "Setup"),
             "/parts/0" => {
-                click(&mut h, "Geometry & operations");
-                click(&mut h, "plate · dxf · mm");
+                click(h, "Geometry & operations");
+                click(h, "plate · dxf · mm");
             }
             _ => {
-                click(&mut h, "Job");
-                if !shown(&h, "T1 flat6 · 6 mm flat") {
-                    click(&mut h, "Edit tools");
+                click(h, "Job");
+                if !shown(h, "T1 flat6 · 6 mm flat") {
+                    click(h, "Edit tools");
                 }
-                click(&mut h, "T1 flat6 · 6 mm flat");
+                click(h, "T1 flat6 · 6 mm flat");
             }
         }
-        if case.base == OP {
-            click(&mut h, "pocket · pocket · flat6");
+        if let Some(item) = op_item {
+            click(h, item);
         }
         for adv in [
             "Advanced operation fields",
@@ -814,13 +1183,13 @@ fn invalid_values_are_marked_as_the_validator_judges_them() {
             "Advanced part fields",
             "Advanced tool fields",
         ] {
-            if !shown(&h, case.label) && shown(&h, adv) {
-                click(&mut h, adv);
+            if !shown(h, case.label) && shown(h, adv) {
+                click(h, adv);
             }
         }
-        let sent = edits_sent(&h);
-        type_into(&mut h, case.label, case.text);
-        click(&mut h, case.apply);
+        let sent = edits_sent(h);
+        type_into(h, case.label, case.text);
+        click(h, case.apply);
         let form = h.state().ws.forms.get(case.form).unwrap();
         let mut want: BTreeMap<String, String> = BTreeMap::new();
         for (rel, m) in &expected {
@@ -853,11 +1222,11 @@ fn invalid_values_are_marked_as_the_validator_judges_them() {
             assert!(lines.contains(l), "{}: {l} not in {lines:?}", case.label);
         }
         if expected.is_empty() && elsewhere.is_empty() {
-            assert_eq!(edits_sent(&h), sent + 1, "{}: the edit is sent", case.label);
+            assert_eq!(edits_sent(h), sent + 1, "{}: the edit is sent", case.label);
             let now = h.state().job().unwrap();
             assert_eq!(now.pointer(&at), Some(&case.value), "{}", case.label);
         } else {
-            assert_eq!(edits_sent(&h), sent, "{}: nothing is sent", case.label);
+            assert_eq!(edits_sent(h), sent, "{}: nothing is sent", case.label);
             assert_eq!(h.state().job(), Some(&job));
             // Shown beside the field.
             for m in want.values() {
@@ -865,6 +1234,160 @@ fn invalid_values_are_marked_as_the_validator_judges_them() {
             }
         }
     }
+}
+
+const BLOCK_STL: &[u8] = include_bytes!("../../../../corpus/01-block/part.stl");
+
+/// The shell with a job on the corpus 01 block mesh: a Z-level roughing, a raster up to 45°
+/// and a waterline from 45° (D53), each with a 6 mm ball.
+fn solid_job() -> Harness<'static, Shell> {
+    let mut host = MemHost::default();
+    host.files
+        .insert("/w/part.stl".to_owned(), BLOCK_STL.to_vec());
+    let mut h = harness_sized(shell_with(host), TALL);
+    let op = |id: &str, kind: Value, heights: Value| {
+        json!({ "id": id, "tool": "ball6", "kind": kind,
+                "feeds": { "rpm": 18000, "cut": 1500, "plunge": 300 }, "heights": heights })
+    };
+    let job = json!({
+        "schema": "pathcraft.job/1",
+        "meta": { "name": "block" },
+        "machine": { "ref": { "id": "generic-grbl-300x300" } },
+        "tools": [{
+            "id": "ball6",
+            "tool": {
+                "number": 1, "name": "6 mm ball", "cutter": { "kind": "ball", "d": 6 },
+                "flute_length": 20, "shank_d": 6, "stickout": 30, "gauge_length": 70,
+                "flutes": 2, "center_cutting": true
+            }
+        }],
+        "parts": [{
+            "id": "block",
+            "source": {
+                "path": "/w/part.stl",
+                "sha256": pathcraft_engine::sha256::hex(BLOCK_STL),
+                "format": "stl"
+            }
+        }],
+        "setups": [{
+            "id": "top",
+            "stock": { "shape": { "box": { "min": [0, 0, 0], "max": [100, 60, 21] } },
+                       "material": "aluminium" },
+            "wcs": { "register": "G54",
+                     "origin": { "stock_corner": { "x": "min", "y": "min", "z": "top" } } },
+            "operations": [
+                op("rough", json!({ "zlevel": { "stepover": 0.3 } }),
+                   json!({ "allowance_xy": 0.3, "allowance_z": 0.3 })),
+                op("shallow", json!({ "dropcutter": { "stepover": 1, "slope": { "max_deg": 45 } } }),
+                   json!({})),
+                op("steep", json!({ "waterline": { "slope": { "min_deg": 45 } } }),
+                   json!({ "step_down": 1 })),
+            ]
+        }]
+    });
+    assert!(
+        h.state_mut()
+            .edit("job.open", json!({ "job": job }))
+            .is_some(),
+        "{:?}",
+        h.state().problem_lines()
+    );
+    h.run();
+    h
+}
+
+/// The verdict table of the 3D operations (M3.10): each one's own fields, its slope limit and
+/// the shared fields it reads, judged in its editor exactly as the validator judges them.
+fn solid_cases() -> Vec<Case> {
+    let case = |form, base, label, text, pointer, value| Case {
+        form,
+        base,
+        label,
+        text,
+        pointer,
+        value,
+        apply: "Apply operation",
+    };
+    let rough = |label, text, pointer, value| case("op:rough", ROUGH, label, text, pointer, value);
+    let shallow =
+        |label, text, pointer, value| case("op:shallow", SHALLOW, label, text, pointer, value);
+    let steep = |label, text, pointer, value| case("op:steep", STEEP, label, text, pointer, value);
+    vec![
+        // Z-level roughing: a fraction of the diameter, at most 0.5.
+        rough("Stepover (× Ø)", "0.6", "/kind/zlevel/stepover", json!(0.6)),
+        rough("Stepover (× Ø)", "0.5", "/kind/zlevel/stepover", json!(0.5)),
+        rough(
+            "Allowance XY (mm)",
+            "-1",
+            "/heights/allowance_xy",
+            json!(-1.0),
+        ),
+        rough("Step down (mm)", "2", "/heights/step_down", json!(2.0)),
+        // A raster's stepover is in mm, at most the 6 mm tool's diameter.
+        shallow(
+            "Stepover (mm)",
+            "10",
+            "/kind/dropcutter/stepover",
+            json!(10.0),
+        ),
+        shallow(
+            "Stepover (mm)",
+            "0",
+            "/kind/dropcutter/stepover",
+            json!(0.0),
+        ),
+        shallow(
+            "Stepover (mm)",
+            "1.5",
+            "/kind/dropcutter/stepover",
+            json!(1.5),
+        ),
+        shallow(
+            "Greatest slope (deg)",
+            "95",
+            "/kind/dropcutter/slope/max_deg",
+            json!(95.0),
+        ),
+        shallow(
+            "Allowance Z (mm)",
+            "-0.5",
+            "/heights/allowance_z",
+            json!(-0.5),
+        ),
+        // A waterline's slope range: the greatest below the least.
+        steep(
+            "Greatest slope (deg)",
+            "30",
+            "/kind/waterline/slope/max_deg",
+            json!(30.0),
+        ),
+        steep(
+            "Least slope (deg)",
+            "60",
+            "/kind/waterline/slope/min_deg",
+            json!(60.0),
+        ),
+        steep("Step down (mm)", "-1", "/heights/step_down", json!(-1.0)),
+    ]
+}
+
+const ROUGH: &str = "/setups/0/operations/0";
+const SHALLOW: &str = "/setups/0/operations/1";
+const STEEP: &str = "/setups/0/operations/2";
+
+/// The 3D operations' editors judge their values as the validator does, as the 2D ones do.
+#[test]
+fn invalid_3d_values_are_marked_as_the_validator_judges_them() {
+    let mut h = solid_job();
+    judge(
+        &mut h,
+        solid_cases(),
+        &[
+            (ROUGH, "rough · zlevel · ball6"),
+            (SHALLOW, "shallow · dropcutter · ball6"),
+            (STEEP, "steep · waterline · ball6"),
+        ],
+    );
 }
 
 /// A validator problem in an Advanced field goes to the Messages tab linked to its field, and
