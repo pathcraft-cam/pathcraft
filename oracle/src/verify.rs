@@ -13,7 +13,7 @@ use crate::fk::PoseSegment;
 use crate::heightmap::Heightmap;
 use crate::heightmap::StockModel;
 use crate::heightmap::Unsupported;
-use crate::heightmap::part_heights;
+use crate::heightmap::part_surface;
 use crate::input::Clearance;
 use crate::input::ProgramFile;
 use crate::input::RapidPolicy;
@@ -1413,7 +1413,7 @@ impl<'a> Run<'a> {
         if self.had_arcs {
             met.sweep_error_mm = self.tol.arc_chord_cell_fraction * g.cell;
         }
-        let part_h = part_heights(&self.input.part, &g);
+        let (part_h, part_cos) = part_surface(&self.input.part, &g);
         let e = &self.input.expect;
         let bottom = hm.bottom();
         let slack = e.scallop_max + self.tol.leftover_mm;
@@ -1422,6 +1422,12 @@ impl<'a> Run<'a> {
                 .get(j * g.nx + i)
                 .map_or(f64::NEG_INFINITY, |&p| p as f64)
         };
+        // Leftover is measured normal to the part's surface (D54): the height above the target
+        // times cos θ of the facet under the cell, exact for a layer parallel to a plane. A cusp
+        // of normal height h on a slope θ stands h / cos θ above the target, which no finite
+        // stepover holds on a steep wall. Gouges and the safety checks keep the axial heights.
+        let normal =
+            |k: usize, above: f64| -> f64 { above * part_cos.get(k).map_or(1.0, |&c| c as f64) };
         // Dilation of the part's envelope by allowance_xy, evaluated only where needed.
         let allow_disc = achievable::disc(e.allowance_xy, g.cell);
         let dilated = |i: usize, j: usize| -> f64 {
@@ -1462,7 +1468,8 @@ impl<'a> Run<'a> {
         // Cells above target + slack: (cell, gouged too); judged against the achievable
         // surface below.
         let mut high: Vec<(usize, bool)> = Vec::new();
-        // Measured scallop: the highest stock above its target among the covered cells.
+        // Measured scallop: the highest stock above its target among the covered cells, normal
+        // to the part's surface.
         let mut scallop = 0.0f64;
         for j in 0..g.ny {
             for i in 0..g.nx {
@@ -1501,14 +1508,14 @@ impl<'a> Run<'a> {
                     met.max_gouge_mm = met.max_gouge_mm.max(depth);
                 }
                 let t = target(i, j);
-                if h > bottom && h > t + slack {
+                if h > bottom && normal(k, h - t) > slack {
                     high.push((k, !ok));
                     continue;
                 }
                 if ok {
                     good += 1;
                     if h > bottom {
-                        scallop = scallop.max(h - t);
+                        scallop = scallop.max(normal(k, h - t));
                     }
                 }
             }
@@ -1592,10 +1599,10 @@ impl<'a> Run<'a> {
             };
             let h = h32 as f64;
             let t = ach.get(&k).map_or(target(i, j), |&a| a.max(target(i, j)));
-            if h <= t + slack {
+            if normal(k, h - t) <= slack {
                 if !gouged {
                     good += 1;
-                    scallop = scallop.max(h - t);
+                    scallop = scallop.max(normal(k, h - t));
                 }
                 continue;
             }
