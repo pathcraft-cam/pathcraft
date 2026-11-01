@@ -201,7 +201,7 @@ Exit criteria:
   of detail apply by design (owner decision).
 - [ ] Undo/redo round-trips for all M1 ops (property test: random edit sequences, then undo all, returns the original job byte-for-byte).
 
-## M2b — UI usability (≈ 90 h)
+## M2b — UI usability (≈ 80 h)
 
 Blocked by: —
 
@@ -219,6 +219,11 @@ icons, only the general pattern of a grouped ribbon.
 Order: M2b.1 first (the others use its widgets and styles); M2b.3 and M2b.5 need only the
 current shell and may run beside it.
 
+A workflow-guidance strip (seven step chips under the ribbon with statuses and a hint, the
+former M2b.7) was built as a prototype and rejected by the owner (#100, 2026-11-01). How the
+workflow becomes clear is the subject of the UI/UX review under way; its proposals come to the
+owner as packages.
+
 | ID | Work package | h | Done |
 |---|---|---|---|
 | M2b.1 | Visual style: one theme module for spacing, framed and titled groups, a text hierarchy (headings, labels, hints); buttons clearly distinct from input fields (filled, raised, accent for the primary action; fields inset with their label and unit); an icon set drawn in code or from a permissive set with its `ATTRIBUTION.md` row; the left panel, inspector and dialogs regrouped with it | 14 | ✓ #89 (1.2 h) |
@@ -227,7 +232,6 @@ current shell and may run beside it.
 | M2b.4 | Editors: each editor (facing, profile, pocket, drill, part, tool, setup) shows its essential fields first and the rest under a collapsed "Advanced" group; every field has its unit, a one-line hint and a tooltip; defaults from the tool, stock and material where the format allows, never made up; invalid values marked beside the field before anything is sent (after M2b.1) | 16 | ✓ #98 (1.1 h) |
 | M2b.5 | Files: native open and save dialogs (`rfd` or an equivalent, licence read and recorded, Linux backend chosen so it adds no copyleft or C build dependency outside the app), drag-and-drop of STL, 3MF, STEP, DXF, SVG and job files onto the window, recent files, and a start screen (New, Open, Recent, the corpus examples); typed absolute paths stay possible | 10 | ✓ #94 (0.9 h) |
 | M2b.6 | 3D selection: hover highlight and click to select a part, a contour of a drawing or a toolpath segment (ray picking against the part's BVH and the preview's segments); the selection shows in the inspector and in the left panel; picked contours become an operation's geometry selection; a picked segment shows its G-code line (after M2b.1) | 18 | ✓ #99 (1.2 h) |
-| M2b.7 | Workflow guidance, as a prototype the owner decides on: the steps Machine & stock → Geometry → Tools → Operations → Calculate → Verify → Export, each with its status and a hint naming what is missing for the next one, integrated into the existing layout (not a beginner's wizard, architecture §9.1); the owner keeps, changes or drops it after trying it (after M2b.1–M2b.3) | 10 | |
 
 Exit criteria:
 - [ ] The owner's walkthrough, signed off in the pull request that closes M2b: open the DXF of
