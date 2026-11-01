@@ -1,0 +1,588 @@
+//! Picking in the 3D view (M2b.6): what lies under the pointer, a part, a contour of a drawing
+//! or a toolpath segment. Pure geometry on the scene `view.scene` returned and on the playback
+//! path `sim.stock` returned; no renderer and no CAM logic. What a pick is used for (the
+//! inspector, an operation's geometry selection, the G-code line) is the shell's
+//! (`crate::selection`).
+//!
+//! Source: the view is orthographic, so the ray through a pixel runs along the view direction
+//! ([`super::camera::Camera::ray`], the inverse of its projection; Shirley and Marschner,
+//! *Fundamentals of Computer Graphics*, 3rd ed., §7.1). Parts: the nearest hit of that ray on
+//! their triangles, through the part's bounding volume hierarchy (`pathcraft_mesh::Bvh::ray_hit`:
+//! slab test and Möller–Trumbore). Lines (drawing chords, toolpath segments): the distance from
+//! the pointer to the segment projected onto the view plane, the point–segment distance of
+//! C. Ericson, "Real-Time Collision Detection" (2005), ch. 5.1.2, within a radius in pixels.
+//!
+//! The rules, so a pick is the same on every run (no hash order, no threads):
+//!
+//! * a line within the radius beats a part; among lines the nearest to the pointer on screen
+//!   wins; lines within half a pixel of each other there are a tie, which goes to the one
+//!   nearer to the eye, then to drawings before the toolpath, then to the lower index;
+//! * a line behind a part's surface (by more than the radius) is hidden by it and not picked;
+//! * only what is drawn is picked: solids while *Part* is on, toolpath classes the legend shows,
+//!   during playback the path run so far (instead of the preview).
+
+use super::camera::Camera;
+use super::playback::SimData;
+use super::scene::Bounds;
+use super::scene::Drawing;
+use super::scene::Scene;
+use super::scene::Toolpath;
+use pathcraft_engine::preview::MoveClass;
+use pathcraft_engine::sim::ARC_FLAG;
+use pathcraft_engine::sim::seg;
+use pathcraft_geom::Vec3;
+use pathcraft_mesh::Bvh;
+use pathcraft_mesh::Mesh;
+
+/// The pick radius around the pointer, in points.
+pub const PICK_RADIUS: f64 = 6.0;
+
+/// Most chords an outline of a picked item draws; a longer item is drawn with every k-th one
+/// (it is a highlight, the item itself is unchanged).
+pub const MAX_OUTLINE: usize = 20_000;
+
+type V3 = [f64; 3];
+
+fn dot(a: V3, b: V3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn sub(a: V3, b: V3) -> V3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn f(p: &[f32; 3]) -> V3 {
+    p.map(f64::from)
+}
+
+/// A picked toolpath segment.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SegmentPick {
+    /// The segment's index: in the preview, or in the playback path when `step` is set.
+    pub index: usize,
+    /// Its move class (the preview's; `None` for the playback path).
+    pub class: Option<MoveClass>,
+    /// Rapid (G0) or not, for the playback path.
+    pub rapid: bool,
+    /// The operation it belongs to (the preview's blocks).
+    pub op: Option<String>,
+    /// The file (an index into `job.run`'s files) and 1-based line that wrote it, when known.
+    pub line: Option<(usize, usize)>,
+    /// During playback: the steps run once this segment has run (the position to move to).
+    pub step: Option<usize>,
+    /// Its end points, for the highlight.
+    pub from: V3,
+    pub to: V3,
+}
+
+/// What is under the pointer.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Picked {
+    /// A 3D part (a solid of the scene).
+    Part {
+        id: String,
+    },
+    /// Curve `curve` (a `geometry.select.curves` index) of drawing `part`.
+    Contour {
+        part: String,
+        curve: usize,
+    },
+    Segment(SegmentPick),
+}
+
+impl Picked {
+    /// One line for the hover tooltip and the inspector.
+    pub fn describe(&self) -> String {
+        match self {
+            Picked::Part { id } => format!("Part {id}"),
+            Picked::Contour { part, curve } => format!("Contour {curve} of {part}"),
+            Picked::Segment(s) => {
+                let mut t = format!("Segment {}", s.index);
+                match (s.class, s.step) {
+                    (Some(c), _) => t.push_str(&format!(" · {}", super::class_label(c))),
+                    (None, _) if s.rapid => t.push_str(" · rapid"),
+                    (None, _) => t.push_str(" · feed"),
+                }
+                if let Some(op) = &s.op {
+                    t.push_str(&format!(" · {op}"));
+                }
+                if let Some(k) = s.step {
+                    t.push_str(&format!(" · step {k}"));
+                }
+                match s.line {
+                    Some((0, l)) => t.push_str(&format!(" · G-code line {l}")),
+                    Some((file, l)) => t.push_str(&format!(" · G-code file {} line {l}", file + 1)),
+                    None => t.push_str(" · no G-code line (calculate the setup)"),
+                }
+                t
+            }
+        }
+    }
+}
+
+/// A solid of the scene with its mesh, and its BVH once a pick needed it.
+#[derive(Debug, Clone)]
+struct Solid {
+    id: String,
+    bounds: Option<Bounds>,
+    mesh: Option<Mesh>,
+    /// Built on the first pick; `Err` when the mesh does not index (it is then not picked).
+    bvh: Option<Result<Bvh, String>>,
+}
+
+/// What can be picked in a loaded scene: its solids (with their BVHs, built when first
+/// needed), drawings and toolpath, kept from the decoded scene, and the bounds of every
+/// [`CHUNK`] lines of each, so a pick looks only at the runs of lines near the pointer.
+#[derive(Debug, Clone)]
+pub struct PickScene {
+    solids: Vec<Solid>,
+    pub drawings: Vec<Drawing>,
+    pub toolpath: Option<Toolpath>,
+    drawing_boxes: Vec<Vec<Bounds>>,
+    path_boxes: Vec<Bounds>,
+    /// The playback path's, for the path of this many segments ([`PickScene::set_playback`]).
+    playback_boxes: Option<(usize, Vec<Bounds>)>,
+}
+
+/// Lines per culling box.
+pub const CHUNK: usize = 256;
+
+/// The bounds of each run of [`CHUNK`] lines; `line(i)` gives line `i`'s ends.
+fn chunk_boxes(n: usize, line: impl Fn(usize) -> Option<(V3, V3)>) -> Vec<Bounds> {
+    (0..n.div_ceil(CHUNK))
+        .map(|k| {
+            let ends = (k * CHUNK..((k + 1) * CHUNK).min(n))
+                .filter_map(&line)
+                .flat_map(|(a, b)| [a, b]);
+            // A run without lines (cannot happen for k < n / CHUNK) is a point at the origin,
+            // which only costs a look.
+            Bounds::of(ends).unwrap_or(Bounds::point([0.0; 3]))
+        })
+        .collect()
+}
+
+/// The indices of the lines in the runs whose box comes within `tol` of `p` on the view plane:
+/// an orthographic projection of a box is a rectangle about its centre's, as wide as the
+/// box's half extents along the screen axes. Without boxes (or with too few), every line.
+fn near_lines<'a>(
+    boxes: &'a [Bounds],
+    plane: &'a Plane,
+    p: [f64; 2],
+    tol: f64,
+    n: usize,
+) -> Box<dyn Iterator<Item = usize> + 'a> {
+    if boxes.len() != n.div_ceil(CHUNK) {
+        return Box::new(0..n);
+    }
+    Box::new(
+        boxes
+            .iter()
+            .enumerate()
+            .filter(move |(_, b)| {
+                let c = plane.map(b.center());
+                let e = [0, 1, 2].map(|k| (b.max[k] - b.min[k]) / 2.0);
+                let reach = |v: V3| v[0].abs() * e[0] + v[1].abs() * e[1] + v[2].abs() * e[2];
+                (c[0] - p[0]).abs() <= reach(plane.r) + tol
+                    && (c[1] - p[1]).abs() <= reach(plane.u) + tol
+            })
+            .flat_map(move |(k, _)| k * CHUNK..((k + 1) * CHUNK).min(n)),
+    )
+}
+
+/// What a pick looks at: whether solids are drawn, which toolpath classes are hidden, and the
+/// playback path when one is open (it replaces the preview).
+#[derive(Debug, Clone, Copy)]
+pub struct PickFilter<'a> {
+    pub solids: bool,
+    pub hidden: &'a [MoveClass],
+    /// The playback path and the segments run so far.
+    pub playback: Option<(&'a SimData, usize)>,
+}
+
+/// The best line under the pointer so far.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Near {
+    dist: f64,
+    depth: f64,
+    /// 0 drawing, 1 toolpath.
+    kind: u8,
+    owner: usize,
+    index: usize,
+}
+
+impl Near {
+    /// Nearer on screen; distances within `tie` of each other (rounding, a line crossing
+    /// another under the pointer) count as equal and go to the one nearer to the eye.
+    fn better_than(&self, o: &Near, tie: f64) -> bool {
+        if (self.dist - o.dist).abs() > tie {
+            return self.dist < o.dist;
+        }
+        if self.depth != o.depth {
+            return self.depth > o.depth;
+        }
+        (self.kind, self.owner, self.index) < (o.kind, o.owner, o.index)
+    }
+}
+
+/// The camera's view plane: screen right, up, and towards the eye, about the target.
+struct Plane {
+    r: V3,
+    u: V3,
+    d: V3,
+    target: V3,
+}
+
+impl Plane {
+    fn of(c: &Camera) -> Plane {
+        let (r, u, d) = c.basis();
+        Plane {
+            r,
+            u,
+            d,
+            target: c.target,
+        }
+    }
+
+    /// Screen x, y (mm on the view plane) and depth (larger is nearer the eye).
+    fn map(&self, p: V3) -> [f64; 3] {
+        let q = sub(p, self.target);
+        [dot(self.r, q), dot(self.u, q), dot(self.d, q)]
+    }
+}
+
+/// Distance from `p` to the segment `a`–`b` on the view plane, and the depth there.
+fn line_distance(p: [f64; 2], a: [f64; 3], b: [f64; 3]) -> (f64, f64) {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 > 0.0 {
+        (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let (x, y) = (a[0] + dx * t, a[1] + dy * t);
+    let dist = ((p[0] - x) * (p[0] - x) + (p[1] - y) * (p[1] - y)).sqrt();
+    (dist, a[2] + (b[2] - a[2]) * t)
+}
+
+/// Visits the lines `a`–`b` within `tol` of `p` on the view plane, keeping the best.
+fn scan(
+    plane: &Plane,
+    p: [f64; 2],
+    tol: f64,
+    lines: impl Iterator<Item = (usize, V3, V3)>,
+    kind: u8,
+    owner: usize,
+    best: &mut Option<Near>,
+) {
+    for (index, a, b) in lines {
+        let (a, b) = (plane.map(a), plane.map(b));
+        // Cheap reject on the screen box first.
+        if a[0].min(b[0]) > p[0] + tol
+            || a[0].max(b[0]) < p[0] - tol
+            || a[1].min(b[1]) > p[1] + tol
+            || a[1].max(b[1]) < p[1] - tol
+        {
+            continue;
+        }
+        let (dist, depth) = line_distance(p, a, b);
+        if !(dist <= tol && depth.is_finite()) {
+            continue;
+        }
+        let n = Near {
+            dist,
+            depth,
+            kind,
+            owner,
+            index,
+        };
+        // Half a pixel (the radius is PICK_RADIUS pixels).
+        let tie = 0.5 * tol / PICK_RADIUS;
+        if best.is_none_or(|o| n.better_than(&o, tie)) {
+            *best = Some(n);
+        }
+    }
+}
+
+impl PickScene {
+    /// Keeps what can be picked of a decoded scene.
+    pub fn new(scene: Scene) -> PickScene {
+        let solids = scene
+            .solids
+            .into_iter()
+            .map(|s| {
+                let bounds = Bounds::of(s.vertices.iter().map(f));
+                let vertices = s
+                    .vertices
+                    .iter()
+                    .map(|v| Vec3::new(f64::from(v[0]), f64::from(v[1]), f64::from(v[2])))
+                    .collect();
+                Solid {
+                    id: s.id,
+                    bounds,
+                    mesh: Mesh::new(vertices, s.triangles).ok(),
+                    bvh: None,
+                }
+            })
+            .collect();
+        let drawing_boxes = scene
+            .drawings
+            .iter()
+            .map(|d| chunk_boxes(d.lines.len(), |i| d.lines.get(i).map(|[a, b]| (f(a), f(b)))))
+            .collect();
+        let path_boxes = scene.toolpath.as_ref().map_or_else(Vec::new, |t| {
+            chunk_boxes(t.segments(), |i| {
+                Some((f(&t.points.get(i)?.tip), f(&t.points.get(i + 1)?.tip)))
+            })
+        });
+        PickScene {
+            solids,
+            drawings: scene.drawings,
+            toolpath: scene.toolpath,
+            drawing_boxes,
+            path_boxes,
+            playback_boxes: None,
+        }
+    }
+
+    /// The same scene without its culling boxes: every line is looked at (the tests' reference).
+    #[cfg(test)]
+    pub(crate) fn without_culling(mut self) -> PickScene {
+        self.drawing_boxes.clear();
+        self.path_boxes.clear();
+        self.playback_boxes = None;
+        self
+    }
+
+    /// Indexes the playback path (`None`: no playback), so picks during playback look only
+    /// near the pointer.
+    pub fn set_playback(&mut self, sim: Option<&SimData>) {
+        self.playback_boxes = sim.map(|s| {
+            let n = s.classes.len();
+            let boxes = chunk_boxes(n, |i| {
+                Some((f(&s.points.get(i)?.tip), f(&s.points.get(i + 1)?.tip)))
+            });
+            (n, boxes)
+        });
+    }
+
+    /// Whether a solid or drawing with this id is in the scene.
+    pub fn has_part(&self, id: &str) -> bool {
+        self.solids.iter().any(|s| s.id == id) || self.drawings.iter().any(|d| d.id == id)
+    }
+
+    /// The drawing with this id.
+    pub fn drawing(&self, id: &str) -> Option<&Drawing> {
+        self.drawings.iter().find(|d| d.id == id)
+    }
+
+    /// The nearest solid hit of the ray through `ndc`: (solid index, depth towards the eye).
+    fn solid_hit(&mut self, camera: &Camera, aspect: f64, ndc: [f64; 2]) -> Option<(usize, f64)> {
+        let ray = camera.ray(ndc, aspect);
+        let origin = Vec3::new(ray.origin[0], ray.origin[1], ray.origin[2]);
+        let dir = Vec3::new(ray.dir[0], ray.dir[1], ray.dir[2]);
+        let plane = Plane::of(camera);
+        let mut best: Option<(usize, f64)> = None;
+        for (i, s) in self.solids.iter_mut().enumerate() {
+            let Some(mesh) = &s.mesh else { continue };
+            let bvh = s
+                .bvh
+                .get_or_insert_with(|| Bvh::new(mesh).map_err(|e| e.to_string()));
+            let Ok(bvh) = bvh else { continue };
+            let Some(hit) = bvh.ray_hit(origin, dir) else {
+                continue;
+            };
+            let depth = plane.map([hit.point.x, hit.point.y, hit.point.z])[2];
+            if best.is_none_or(|(_, d)| depth > d) {
+                best = Some((i, depth));
+            }
+        }
+        best
+    }
+
+    /// What lies under normalised device point `ndc` (−1…1, +y up) in a view of `aspect`,
+    /// within `tol` mm on the view plane (the pick radius in pixels times the size of a pixel).
+    /// `None` for empty space, a hostile query (NaN, infinite) or an empty scene.
+    pub fn pick(
+        &mut self,
+        camera: &Camera,
+        aspect: f64,
+        ndc: [f64; 2],
+        tol: f64,
+        filter: PickFilter<'_>,
+    ) -> Option<Picked> {
+        if !(ndc.iter().all(|x| x.is_finite())
+            && aspect.is_finite()
+            && aspect > 0.0
+            && tol.is_finite()
+            && tol >= 0.0)
+        {
+            return None;
+        }
+        let plane = Plane::of(camera);
+        let p = [
+            ndc[0] * camera.half_height * aspect,
+            ndc[1] * camera.half_height,
+        ];
+        let mut best: Option<Near> = None;
+        // A drawing whose scene does not say which chords make which curve has no contours to
+        // pick.
+        for (k, d) in self
+            .drawings
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| !d.curves.is_empty())
+        {
+            let boxes = self.drawing_boxes.get(k).map_or(&[][..], Vec::as_slice);
+            let lines = near_lines(boxes, &plane, p, tol, d.lines.len()).filter_map(|i| {
+                let [a, b] = d.lines.get(i)?;
+                Some((i, f(a), f(b)))
+            });
+            scan(&plane, p, tol, lines, 0, k, &mut best);
+        }
+        match filter.playback {
+            Some((sim, upto)) => {
+                let rapids = !filter.hidden.contains(&MoveClass::Rapid);
+                let n = sim.classes.len();
+                let boxes = match &self.playback_boxes {
+                    Some((m, b)) if *m == n => b.as_slice(),
+                    _ => &[],
+                };
+                let lines = near_lines(boxes, &plane, p, tol, n)
+                    .take_while(|&i| i < upto)
+                    .filter(|&i| {
+                        sim.classes.get(i).is_some_and(|&c| {
+                            let c = c & !ARC_FLAG;
+                            c == seg::FEED || (c == seg::RAPID && rapids)
+                        })
+                    })
+                    .filter_map(|i| {
+                        let a = sim.points.get(i)?;
+                        let b = sim.points.get(i + 1)?;
+                        Some((i, f(&a.tip), f(&b.tip)))
+                    });
+                scan(&plane, p, tol, lines, 1, 0, &mut best);
+            }
+            None => {
+                if let Some(t) = &self.toolpath {
+                    let lines = near_lines(&self.path_boxes, &plane, p, tol, t.segments())
+                        .filter(|&i| {
+                            t.classes.get(i).is_some_and(|&c| {
+                                MoveClass::from_byte(c).is_some_and(|c| !filter.hidden.contains(&c))
+                            })
+                        })
+                        .filter_map(|i| {
+                            let a = t.points.get(i)?;
+                            let b = t.points.get(i + 1)?;
+                            Some((i, f(&a.tip), f(&b.tip)))
+                        });
+                    scan(&plane, p, tol, lines, 1, 0, &mut best);
+                }
+            }
+        }
+        let hit = if filter.solids {
+            self.solid_hit(camera, aspect, ndc)
+        } else {
+            None
+        };
+        // A line hidden behind a surface is not picked.
+        let best = best.filter(|n| hit.is_none_or(|(_, depth)| n.depth >= depth - tol));
+        match (best, hit) {
+            (Some(n), _) if n.kind == 0 => {
+                let d = self.drawings.get(n.owner)?;
+                Some(Picked::Contour {
+                    part: d.id.clone(),
+                    curve: d.curve_of(n.index)?,
+                })
+            }
+            (Some(n), _) => Some(Picked::Segment(match filter.playback {
+                Some((sim, _)) => playback_segment(sim, n.index)?,
+                None => preview_segment(self.toolpath.as_ref()?, n.index)?,
+            })),
+            (None, Some((i, _))) => Some(Picked::Part {
+                id: self.solids.get(i)?.id.clone(),
+            }),
+            (None, None) => None,
+        }
+    }
+
+    /// The chords that outline `p` (3D, workpiece frame): a contour's chords, a segment, a
+    /// part's bounding box; at most [`MAX_OUTLINE`].
+    pub fn outline(&self, p: &Picked) -> Vec<[V3; 2]> {
+        match p {
+            Picked::Part { id } => {
+                let Some(b) = self
+                    .solids
+                    .iter()
+                    .find(|s| s.id == *id)
+                    .and_then(|s| s.bounds)
+                else {
+                    return Vec::new();
+                };
+                box_edges(&b)
+            }
+            Picked::Contour { part, curve } => {
+                let Some(d) = self.drawing(part) else {
+                    return Vec::new();
+                };
+                let Some(range) = d.chords_of(*curve) else {
+                    return Vec::new();
+                };
+                let lines = d.lines.get(range).unwrap_or(&[]);
+                let step = lines.len().div_ceil(MAX_OUTLINE).max(1);
+                lines
+                    .iter()
+                    .step_by(step)
+                    .map(|[a, b]| [f(a), f(b)])
+                    .collect()
+            }
+            Picked::Segment(s) => vec![[s.from, s.to]],
+        }
+    }
+}
+
+/// The twelve edges of a box.
+fn box_edges(b: &Bounds) -> Vec<[V3; 2]> {
+    let corner = |i: usize| [0, 1, 2].map(|k| if i >> k & 1 == 1 { b.max[k] } else { b.min[k] });
+    let mut out = Vec::with_capacity(12);
+    for i in 0..8usize {
+        for k in 0..3 {
+            let j = i | 1 << k;
+            if j != i {
+                out.push([corner(i), corner(j)]);
+            }
+        }
+    }
+    out
+}
+
+fn preview_segment(t: &Toolpath, i: usize) -> Option<SegmentPick> {
+    let class = MoveClass::from_byte(*t.classes.get(i)?);
+    Some(SegmentPick {
+        index: i,
+        class,
+        rapid: class == Some(MoveClass::Rapid),
+        op: t.op_of(i).map(str::to_owned),
+        line: t.line_of(i),
+        step: None,
+        from: f(&t.points.get(i)?.tip),
+        to: f(&t.points.get(i + 1)?.tip),
+    })
+}
+
+/// A segment of the playback path: the step it belongs to (the first whose end is past it)
+/// and that step's file and line.
+fn playback_segment(sim: &SimData, i: usize) -> Option<SegmentPick> {
+    let c = *sim.classes.get(i)? & !ARC_FLAG;
+    let k = sim.step_ends.partition_point(|&e| (e as usize) <= i);
+    let step = k.checked_add(1).filter(|&s| s <= sim.steps())?;
+    Some(SegmentPick {
+        index: i,
+        class: None,
+        rapid: c == seg::RAPID,
+        op: None,
+        line: sim.line_at(step),
+        step: Some(step),
+        from: f(&sim.points.get(i)?.tip),
+        to: f(&sim.points.get(i + 1)?.tip),
+    })
+}

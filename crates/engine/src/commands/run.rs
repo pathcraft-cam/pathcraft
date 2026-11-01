@@ -226,6 +226,7 @@ impl Command for Run {
                 .filter(|d| d.severity != crate::Severity::Error),
         );
         ctx.session.programs.insert(loaded.label(), g.program);
+        ctx.session.program_lines.insert(loaded.label(), c.lines);
         Ok(Output {
             value: RunResult {
                 setup: g.setup_id,

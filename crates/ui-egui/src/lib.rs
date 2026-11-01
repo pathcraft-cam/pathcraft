@@ -34,6 +34,7 @@ pub mod icons;
 mod left_panel;
 pub mod messages;
 mod ribbon;
+pub mod selection;
 mod simulation;
 pub mod status_bar;
 pub mod theme;
@@ -387,6 +388,7 @@ impl Shell {
             })
             .inner;
         self.view_action(action);
+        self.view_clicks();
         self.follow_playback();
         self.tools_window(ui.ctx());
         self.drop_hint(ui.ctx());
@@ -414,5 +416,7 @@ mod editor_tests;
 mod file_tests;
 #[cfg(test)]
 mod ribbon_tests;
+#[cfg(test)]
+mod selection_tests;
 #[cfg(test)]
 mod tests;

@@ -10,8 +10,9 @@
 //! screen into a directory as `<screen>.png`. The screens ([`SCREENS`]) are the empty start,
 //! the M1 pocket job (corpus 07) built through the UI with its operation editor, the Setup
 //! tab, the tool library, the job calculated, a calculation that fails verification, a form
-//! with values that cannot be read, and the ribbon's Job, Geometry, Simulation and Export tabs
-//! over the calculated job. They are scripted through the headless harness
+//! with values that cannot be read, the ribbon's Job, Geometry, Simulation and Export tabs
+//! over the calculated job, and the 3D view's selection (a picked contour, a picked toolpath
+//! segment with its G-code line). They are scripted through the headless harness
 //! (`pathcraft_ui_egui::harness`), the way the UI tests drive the shell.
 //!
 //! The shell is drawn by egui's wgpu renderer into a texture, the 3D view by its own renderer.
@@ -47,7 +48,7 @@ const PART_PATH: &str = "/w/plate.dxf";
 const BLOCK_PATH: &str = "/w/block.stl";
 
 /// The screens, by name.
-const SCREENS: [&str; 17] = [
+const SCREENS: [&str; 19] = [
     "start",
     "pocket-editor",
     "setup",
@@ -68,7 +69,39 @@ const SCREENS: [&str; 17] = [
     "geometry-tab",
     "simulation-tab",
     "export-tab",
+    "picked-contour",
+    "picked-segment",
 ];
+
+/// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
+/// where it is drawn. `picked-contour`: the drawing's contour picked while the pocket is
+/// edited, the pointer over it; `picked-segment`: a cut segment of the calculated job picked,
+/// its line in the G-code tab, the pointer over it.
+fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
+    use eframe::egui::Modifiers;
+    match name {
+        "picked-contour" => {
+            s.click("Geometry & operations");
+            let pos = pathcraft_ui_egui::harness::contour_pos(s.shell(), "plate", 0)
+                .ok_or("the drawing's contour is not on the canvas")?;
+            s.click_at("3D view", pos, Modifiers::NONE);
+            let pos = pathcraft_ui_egui::harness::contour_pos(s.shell(), "plate", 0)
+                .ok_or("the drawing's contour is not on the canvas")?;
+            s.hover_at("3D view", pos);
+        }
+        "picked-segment" => {
+            let cut = pathcraft_engine::preview::MoveClass::Cut;
+            let (_, pos) = pathcraft_ui_egui::harness::pickable_segment(s.h, cut)
+                .ok_or("no cut segment to pick")?;
+            s.click_at("3D view", pos, Modifiers::NONE);
+            let (_, pos) = pathcraft_ui_egui::harness::pickable_segment(s.h, cut)
+                .ok_or("no cut segment to pick")?;
+            s.hover_at("3D view", pos);
+        }
+        _ => {}
+    }
+    Ok(())
+}
 
 /// Works the shell to screen `name`; an error names the step that went wrong.
 fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
@@ -86,7 +119,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Edit tools");
             s.click("T1 flat6 · 6 mm flat");
         }
-        "calculated" => s.click("Calculate all"),
+        "calculated" | "picked-segment" => s.click("Calculate all"),
         // Each ribbon tab of the calculated job.
         "job-tab" | "geometry-tab" | "simulation-tab" | "export-tab" => {
             s.click("Calculate all");
@@ -199,6 +232,8 @@ fn render(name: &str, out: &str) -> Result<(), String> {
     script(&mut s, name)?;
     h.set_size(eframe::egui::Vec2::from(SIZE));
     h.run();
+    let mut s = Script::new(&mut h);
+    pick(&mut s, name)?;
     let img = h.render()?;
     let rgb: Vec<u8> = img
         .as_raw()

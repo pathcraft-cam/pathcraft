@@ -461,12 +461,23 @@ pub(crate) fn machine<'a>(ctx: &'a Ctx, loaded: &'a Loaded) -> Result<&'a Machin
     })
 }
 
-/// The posted files of a setup, with the dialect they were written for.
+/// The posted files of a setup, with the dialect they were written for (the engine's tests;
+/// the commands use [`post_mapped`]).
+#[cfg(test)]
 pub(crate) fn post(
     loaded: &Loaded,
     machine: &Machine,
     g: &Generated,
 ) -> Result<(Vec<pathcraft_post::PostedFile>, pathcraft_post::Dialect), CommandError> {
+    post_mapped(loaded, machine, g).map(|(p, d)| (p.files, d))
+}
+
+/// [`post`] with the lines each IR item wrote.
+pub(crate) fn post_mapped(
+    loaded: &Loaded,
+    machine: &Machine,
+    g: &Generated,
+) -> Result<(pathcraft_post::Posted, pathcraft_post::Dialect), CommandError> {
     let dialect =
         pathcraft_post::dialects::by_id(&machine.controller.dialect).ok_or_else(|| {
             CommandError::new(
@@ -489,7 +500,7 @@ pub(crate) fn post(
         .iter()
         .map(|t| (t.tool.number, t.tool.name.clone()))
         .collect();
-    let files = pathcraft_post::post(&pathcraft_post::PostInput {
+    let posted = pathcraft_post::post_mapped(&pathcraft_post::PostInput {
         program: &g.program,
         start: g.start,
         safe_z: g.context.safe_z,
@@ -506,7 +517,7 @@ pub(crate) fn post(
         }
         err
     })?;
-    Ok((files, dialect))
+    Ok((posted, dialect))
 }
 
 /// The id of an operation's part: its own, or the job's only part (as `Context::from_job`).
@@ -875,6 +886,8 @@ pub(crate) struct Checked {
     pub input: pathcraft_oracle::VerifyInput,
     /// The posted programs and the oracle's verdict on them.
     pub judged: crate::verified::Judged,
+    /// The lines each IR item of the program wrote in the posted files.
+    pub lines: Vec<pathcraft_post::ItemLines>,
 }
 
 /// Generate, post and verify one setup (`job.run`, `sim.render_png`).
@@ -885,7 +898,13 @@ pub(crate) fn check_setup(
 ) -> Result<Checked, CommandError> {
     let mut g = generate(ctx, loaded, setup)?;
     let machine = machine(ctx, loaded)?;
-    let (posted, dialect) = post(loaded, machine, &g)?;
+    let (
+        pathcraft_post::Posted {
+            files: posted,
+            lines,
+        },
+        dialect,
+    ) = post_mapped(loaded, machine, &g)?;
     let (input, note) = verify_input(
         loaded,
         machine,
@@ -904,6 +923,7 @@ pub(crate) fn check_setup(
         dialect: dialect.id.to_owned(),
         input,
         judged,
+        lines,
     })
 }
 

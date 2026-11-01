@@ -375,6 +375,41 @@ impl<'h, 'a> Script<'h, 'a> {
         self.record(label, from);
     }
 
+    /// Moves the pointer to `pos` (points) and lets the frames run, a step labelled `label`:
+    /// hovering, for the 3D view's hover highlight.
+    pub fn hover_at(&mut self, label: &str, pos: egui::Pos2) {
+        let from = self.h.state().log().len();
+        self.h.hover_at(pos);
+        self.h.run();
+        self.record(label, from);
+    }
+
+    /// Clicks the primary button at `pos` (points) with `modifiers` held, a step labelled
+    /// `label`: a click on the 3D view's canvas, which has no accessibility label of its own.
+    pub fn click_at(&mut self, label: &str, pos: egui::Pos2, modifiers: Modifiers) {
+        let from = self.h.state().log().len();
+        self.h.hover_at(pos);
+        self.h.run();
+        self.h.event(egui::Event::ModifiersChanged(modifiers));
+        self.h.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers,
+        });
+        self.h.run();
+        self.h.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers,
+        });
+        self.h.run();
+        self.h.event(egui::Event::ModifiersChanged(Modifiers::NONE));
+        self.h.run();
+        self.record(label, from);
+    }
+
     /// Drops files onto the window (a step labelled `label`, a [`crate::actions::DROPS`] name).
     pub fn drop_files(&mut self, label: &str, paths: &[&str]) {
         let from = self.h.state().log().len();
@@ -396,6 +431,43 @@ impl<'h, 'a> Script<'h, 'a> {
         self.h.run();
         self.record(label, from);
     }
+}
+
+/// Where the middle of the first chord of curve `curve` of drawing `part` is on the 3D view's
+/// canvas, as drawn last frame (to click or hover a contour, M2b.6).
+pub fn contour_pos(shell: &Shell, part: &str, curve: usize) -> Option<egui::Pos2> {
+    let v = shell.view();
+    let d = v.pick_scene()?.drawing(part)?;
+    let first = d.chords_of(curve)?.start;
+    let [a, b] = *d.lines.get(first)?;
+    v.screen_pos([0, 1, 2].map(|k| (f64::from(a[k]) + f64::from(b[k])) / 2.0))
+}
+
+/// The first toolpath segment of class `class` that a pick at the middle of it, as drawn last
+/// frame, finds (not a drawing chord or another segment beside it): its index and where it is.
+pub fn pickable_segment(
+    h: &mut Harness<'_, Shell>,
+    class: pathcraft_engine::preview::MoveClass,
+) -> Option<(usize, egui::Pos2)> {
+    let t = h.state().view().pick_scene()?.toolpath.clone()?;
+    for (i, &c) in t.classes.iter().enumerate() {
+        if pathcraft_engine::preview::MoveClass::from_byte(c) != Some(class) {
+            continue;
+        }
+        let (Some(a), Some(b)) = (t.points.get(i), t.points.get(i + 1)) else {
+            continue;
+        };
+        let mid = [0, 1, 2].map(|k| (f64::from(a.tip[k]) + f64::from(b.tip[k])) / 2.0);
+        let Some(pos) = h.state().view().screen_pos(mid) else {
+            continue;
+        };
+        if let Some(crate::view3d::pick::Picked::Segment(s)) = h.state_mut().view_mut().pick_at(pos)
+            && s.index == i
+        {
+            return Some((i, pos));
+        }
+    }
+    None
 }
 
 /// Fills in the new setup's editor (after *Add setup*): id `id`, a box stock from the origin

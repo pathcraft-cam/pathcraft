@@ -77,6 +77,8 @@ pub const ACTIONS: &[Action] = &[
     act("Apply operation", &["job.validate", "op.update"]),
     act("Apply part", &["job.validate", "job.edit"]),
     act("Remove part", &["job.edit"]),
+    // The 3D view's picked contours as the operation's geometry selection (M2b.6).
+    act(crate::selection::USE_PICKED_CONTOURS, &["op.update"]),
     // Tool library window.
     act("Add the tool", &["job.validate", "job.edit"]),
     act("Apply tool", &["job.validate", "job.edit"]),
@@ -177,6 +179,9 @@ pub const LOCAL: &[&str] = &[
     "Close window",
     "Hide",
     "Show",
+    // Empties the 3D view's selection (M2b.6); picking itself is a click on the canvas, no
+    // button, and runs nothing.
+    crate::selection::CLEAR_PICKS,
 ];
 
 /// Buttons that run no command, by the start of their label: a list item's removal in a form

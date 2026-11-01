@@ -226,7 +226,7 @@ current shell and may run beside it.
 | M2b.3 | Messages: a Messages tab in the bottom panel beside Verify, G-code and Commands, replacing the error and warning lines under the ribbon. Each message has its severity, a plain-language explanation of its code (one table of explanations for every engine error code, tested to cover them all), its location (click to locate: a field, a part, a G-code line) and what to do about it; a count badge on the tab and a short toast for a new error; messages stay until the next action that clears them, never silently dropped | 12 | ✓ #91 (1.1 h) |
 | M2b.4 | Editors: each editor (facing, profile, pocket, drill, part, tool, setup) shows its essential fields first and the rest under a collapsed "Advanced" group; every field has its unit, a one-line hint and a tooltip; defaults from the tool, stock and material where the format allows, never made up; invalid values marked beside the field before anything is sent (after M2b.1) | 16 | ✓ #98 (1.1 h) |
 | M2b.5 | Files: native open and save dialogs (`rfd` or an equivalent, licence read and recorded, Linux backend chosen so it adds no copyleft or C build dependency outside the app), drag-and-drop of STL, 3MF, STEP, DXF, SVG and job files onto the window, recent files, and a start screen (New, Open, Recent, the corpus examples); typed absolute paths stay possible | 10 | ✓ #94 (0.9 h) |
-| M2b.6 | 3D selection: hover highlight and click to select a part, a contour of a drawing or a toolpath segment (ray picking against the part's BVH and the preview's segments); the selection shows in the inspector and in the left panel; picked contours become an operation's geometry selection; a picked segment shows its G-code line (after M2b.1) | 18 | |
+| M2b.6 | 3D selection: hover highlight and click to select a part, a contour of a drawing or a toolpath segment (ray picking against the part's BVH and the preview's segments); the selection shows in the inspector and in the left panel; picked contours become an operation's geometry selection; a picked segment shows its G-code line (after M2b.1) | 18 | ✓ #99 (1.2 h) |
 | M2b.7 | Workflow guidance, as a prototype the owner decides on: the steps Machine & stock → Geometry → Tools → Operations → Calculate → Verify → Export, each with its status and a hint naming what is missing for the next one, integrated into the existing layout (not a beginner's wizard, architecture §9.1); the owner keeps, changes or drops it after trying it (after M2b.1–M2b.3) | 10 | |
 
 Exit criteria:
@@ -400,6 +400,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Drop-cutter finishing checks neither the shank nor the holder against the part (the oracle's
   shank check covers the stock; the holder is not modelled): a shank wider than the cutter or a
   short stickout in a deep pocket is found only by verification.
+- The oracle's `deny_calls` (`oracle/Cargo.toml`, an oracle path) names the BVH's range
+  queries and the drop-cutter but not `Bvh::ray_hit`, the ray query the 3D view picks parts
+  with (M2b.6); the oracle has its own ray test (`oracle/src/solid.rs`) and does not call it.
+  Adding it is the owner's change.
 - 3MF objects kept in other model parts (the production extension's `path`, as some slicer
   project files store them) are an import error (M3.4); reading them, with the extension's rule
   that only the root model part may point elsewhere, waits until a user needs it.

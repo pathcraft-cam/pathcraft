@@ -11,6 +11,8 @@ use serde_json::Value;
 pub const MAX_TRIANGLES: usize = 50_000_000;
 /// Most chords of all drawings together.
 pub const MAX_LINES: usize = 16_000_000;
+/// Most curves of a drawing.
+pub const MAX_CURVES: usize = MAX_LINES;
 
 /// An axis-aligned box in mm.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -78,6 +80,30 @@ pub struct Solid {
 pub struct Drawing {
     pub id: String,
     pub lines: Vec<[[f32; 3]; 2]>,
+    /// The chords of each curve, in curve order (`geometry.select.curves` indices); they add up
+    /// to `lines.len()`. Empty when the scene does not say.
+    pub curves: Vec<usize>,
+}
+
+impl Drawing {
+    /// The curve chord `chord` belongs to, `None` when the scene does not say.
+    pub fn curve_of(&self, chord: usize) -> Option<usize> {
+        let mut end = 0usize;
+        for (c, &n) in self.curves.iter().enumerate() {
+            end = end.saturating_add(n);
+            if chord < end {
+                return Some(c);
+            }
+        }
+        None
+    }
+
+    /// The chords of curve `curve`, as a range of `lines`.
+    pub fn chords_of(&self, curve: usize) -> Option<std::ops::Range<usize>> {
+        let n = *self.curves.get(curve)?;
+        let first: usize = self.curves.get(..curve)?.iter().sum();
+        Some(first..first.saturating_add(n))
+    }
 }
 
 /// A point of the toolpath: the tool tip and the tool axis (golden rule 7: the axis is carried,
@@ -112,11 +138,40 @@ pub struct Toolpath {
     pub classes: Vec<u8>,
     pub totals: Vec<ClassTotal>,
     pub blocks: Vec<BlockSpan>,
+    /// The G-code line of each segment (1-based, 0 for none), when `job.run` posted the program;
+    /// empty otherwise.
+    pub lines: Vec<u32>,
+    /// `(first segment, file)`: the file (an index into `job.run`'s files) of the segments from
+    /// `first` on; in segment order.
+    pub line_files: Vec<(usize, usize)>,
 }
 
 impl Toolpath {
     pub fn segments(&self) -> usize {
         self.classes.len()
+    }
+
+    /// The operation segment `i` belongs to.
+    pub fn op_of(&self, i: usize) -> Option<&str> {
+        self.blocks
+            .iter()
+            .find(|b| i >= b.first && i - b.first < b.count)
+            .map(|b| b.op.as_str())
+    }
+
+    /// The file and 1-based G-code line of segment `i`, when the program was posted.
+    pub fn line_of(&self, i: usize) -> Option<(usize, usize)> {
+        let line = *self.lines.get(i)?;
+        if line == 0 {
+            return None;
+        }
+        let file = self
+            .line_files
+            .iter()
+            .take_while(|(first, _)| *first <= i)
+            .last()
+            .map(|&(_, f)| f)?;
+        Some((file, line as usize))
     }
 }
 
@@ -356,12 +411,81 @@ fn toolpath(v: &Value) -> Result<Toolpath, String> {
             count: cnt,
         });
     }
+    let (lines, line_files) = match v.get("gcode") {
+        Some(g) => gcode_lines(g, n)?,
+        None => (Vec::new(), Vec::new()),
+    };
     Ok(Toolpath {
         points,
         classes,
         totals,
         blocks,
+        lines,
+        line_files,
     })
+}
+
+/// A drawing's `curve_lines` (absent: empty); they must add up to its `lines` chords.
+fn curve_lines(p: &Value, path: &str, lines: usize) -> Result<Vec<usize>, String> {
+    let Some(list) = p.get("curve_lines") else {
+        return Ok(Vec::new());
+    };
+    let at = format!("{path}/curve_lines");
+    let list = list
+        .as_array()
+        .ok_or_else(|| format!("{at} is not a list"))?;
+    if list.len() > MAX_CURVES {
+        return Err(format!("{at}: more than {MAX_CURVES} curves"));
+    }
+    let mut total = 0usize;
+    let mut out = Vec::with_capacity(list.len());
+    for (i, n) in list.iter().enumerate() {
+        let n = n
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or_else(|| format!("{at}/{i} is not a count"))?;
+        total = total.saturating_add(n);
+        out.push(n);
+    }
+    if total != lines {
+        return Err(format!("{at}: {total} chords, but the drawing has {lines}"));
+    }
+    Ok(out)
+}
+
+/// `toolpath.gcode`: one `u32` line per segment, and the file runs in segment order.
+#[allow(clippy::type_complexity)]
+fn gcode_lines(g: &Value, n: usize) -> Result<(Vec<u32>, Vec<(usize, usize)>), String> {
+    let path = "/toolpath/gcode";
+    let at = format!("{path}/lines_u32");
+    let bytes = base64::decode(text(g, path, "lines_u32")?).map_err(|e| format!("{at}: {e}"))?;
+    if bytes.len() != n.saturating_mul(4) {
+        return Err(format!("{at}: {} bytes for {n} segments", bytes.len()));
+    }
+    let lines = bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|w| u32::from_le_bytes(*w))
+        .collect();
+    let mut files = Vec::new();
+    for (i, r) in field(g, path, "files")?
+        .as_array()
+        .ok_or_else(|| format!("{path}/files is not a list"))?
+        .iter()
+        .enumerate()
+    {
+        let p = format!("{path}/files/{i}");
+        let first = count(r, &p, "first")?;
+        let file = count(r, &p, "file")?;
+        if first >= n.max(1) || files.last().is_some_and(|&(f, _)| first <= f) {
+            return Err(format!(
+                "{p}: segment {first} is out of order or past the last"
+            ));
+        }
+        files.push((first, file));
+    }
+    Ok((lines, files))
 }
 
 impl Scene {
@@ -397,7 +521,8 @@ impl Scene {
                     }
                     line_budget = line_budget.saturating_sub(pts.len() / 2);
                     let lines = pts.as_chunks::<2>().0.to_vec();
-                    drawings.push(Drawing { id, lines });
+                    let curves = curve_lines(p, &path, lines.len())?;
+                    drawings.push(Drawing { id, lines, curves });
                 }
                 other => return Err(format!("{path}/kind: unknown part kind `{other}`")),
             }

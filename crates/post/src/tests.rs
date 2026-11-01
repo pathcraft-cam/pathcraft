@@ -674,3 +674,79 @@ fn linuxcnc_sets_exact_path_in_its_preamble() {
             .contains("G61")
     );
 }
+
+/// The line map of `post_mapped` (the 3D view's picked segment shows its G-code line): every
+/// item that wrote lines names exactly those lines, in order, across a tool change into a
+/// second file; an item that wrote nothing has no entry; the files are `post`'s bytes.
+#[test]
+fn the_line_map_names_the_lines_each_item_wrote() {
+    let c = Vec3::new(10.0, 5.0, -1.0);
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, 5.0),
+        feed(300.0, 10.0, 0.0, -1.0),
+        arc_to(800.0, at(10.0, 10.0, -1.0), c, UnitVec3::Z, true, 0),
+        // Rounds to no change: no lines, no entry.
+        feed(300.0, 10.0, 10.000_01, -1.0),
+        Item::ToolChange {
+            tool: "t2".into(),
+            number: 2,
+        },
+        Item::Spindle {
+            rpm: 20000.0,
+            dir: SpindleDir::Cw,
+        },
+        rapid(20.0, 0.0, 5.0),
+        feed(300.0, 20.0, 0.0, -1.0),
+    ]);
+    let p = program(items);
+    let names = BTreeMap::from([(1, "a".to_owned()), (2, "b".to_owned())]);
+    let (m, d) = (machine(), grbl());
+    let input = PostInput {
+        program: &p,
+        start: at(0.0, 0.0, 5.0),
+        safe_z: 5.0,
+        machine: &m,
+        dialect: &d,
+        wcs: WcsRegister::G54,
+        job_name: "map",
+        tool_names: &names,
+    };
+    let posted = post_mapped(&input).unwrap();
+    assert_eq!(posted.files, post(&input).unwrap());
+    assert_eq!(posted.files.len(), 2);
+    let line =
+        |file: usize, n: usize| -> &str { posted.files[file].text.lines().nth(n - 1).unwrap() };
+    let of = |item: usize| posted.lines.iter().find(|l| l.item == item).copied();
+    // The tool change writes the header, the preamble and the move to the clearance surface.
+    let tc = of(0).unwrap();
+    assert_eq!((tc.file, tc.first), (0, 1));
+    assert_eq!(line(0, tc.first + tc.count - 1), "G0 Z5");
+    let r = of(3).unwrap();
+    assert_eq!((r.file, r.count), (0, 1));
+    assert_eq!(line(0, r.first), "G0 X10 Y0");
+    assert!(line(0, of(4).unwrap().first).starts_with("G1 Z-1"));
+    let arc = of(5).unwrap();
+    assert_eq!(arc.count, 2, "half a turn is two quarter arcs");
+    assert!(line(0, arc.first).starts_with("G3 "));
+    assert!(line(0, arc.first + 1).starts_with("G3 "));
+    assert_eq!(of(6), None, "a move that rounds away writes nothing");
+    // The second tool's items are in the second file, from its first line.
+    let tc2 = of(7).unwrap();
+    assert_eq!((tc2.file, tc2.first), (1, 1));
+    assert_eq!(line(1, of(8).unwrap().first), "M3 S20000");
+    assert!(line(1, of(9).unwrap().first).starts_with("G0 X20 Y0"));
+    assert!(line(1, of(10).unwrap().first).starts_with("G1 Z-1"));
+    // In order, never overlapping, inside the files.
+    for w in posted.lines.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        assert!((a.block, a.item) < (b.block, b.item));
+        assert!(
+            a.file < b.file || a.first + a.count <= b.first,
+            "{a:?} {b:?}"
+        );
+    }
+    for l in &posted.lines {
+        assert!(l.first + l.count - 1 <= posted.files[l.file].text.lines().count());
+    }
+}

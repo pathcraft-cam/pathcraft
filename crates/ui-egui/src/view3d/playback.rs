@@ -976,6 +976,24 @@ impl View3d {
     pub fn clear_playback(&mut self) {
         self.playback = None;
         self.sim_error = None;
+        self.drop_playback_pick();
+    }
+
+    /// A segment picked on the playback path belongs to that playback (M2b.6).
+    fn drop_playback_pick(&mut self) {
+        if self
+            .selection
+            .segment
+            .as_ref()
+            .is_some_and(|s| s.step.is_some())
+        {
+            self.selection.segment = None;
+        }
+        self.hover = None;
+        self.hover_key = None;
+        if let Some(pick) = self.pick.as_mut() {
+            pick.set_playback(None);
+        }
     }
 
     /// The scene's origin and stock box.
@@ -991,6 +1009,7 @@ impl View3d {
     pub fn load_playback(&mut self, result: Result<Value, CommandError>) {
         self.playback = None;
         self.sim_error = None;
+        self.drop_playback_pick();
         let origin = self.origin();
         let loaded = result
             .map_err(|e| format!("{}: {}", e.code, e.message))
@@ -1028,6 +1047,9 @@ impl View3d {
                     error: None,
                     show_field: true,
                 }));
+                if let (Some(pick), Some(p)) = (self.pick.as_mut(), self.playback.as_deref()) {
+                    pick.set_playback(Some(&p.data));
+                }
             }
             Err(e) => self.sim_error = Some(format!("the simulation does not load: {e}")),
         }

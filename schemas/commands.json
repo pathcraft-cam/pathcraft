@@ -10003,6 +10003,26 @@
           ],
           "type": "object"
         },
+        "FileRun": {
+          "properties": {
+            "file": {
+              "description": "An index into the files of `job.run`'s result.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "first": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "first",
+            "file"
+          ],
+          "type": "object"
+        },
         "Frame": {
           "description": "Which frame the coordinates are in.",
           "oneOf": [
@@ -10017,6 +10037,27 @@
               "type": "string"
             }
           ]
+        },
+        "GcodeLines": {
+          "description": "Where each toolpath segment is in the posted program: the files of `job.run`'s result.",
+          "properties": {
+            "files": {
+              "description": "The file of the segments from `first` on, until the next entry; in segment order.",
+              "items": {
+                "$ref": "#/$defs/FileRun"
+              },
+              "type": "array"
+            },
+            "lines_u32": {
+              "description": "Base64 of little-endian `u32`, one per segment: the 1-based line that wrote it (an arc\nsplit into several G2/G3 lines: the first), 0 for none.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "lines_u32",
+            "files"
+          ],
+          "type": "object"
         },
         "Location": {
           "description": "Where a diagnostic points.",
@@ -10201,6 +10242,18 @@
             "bbox": {
               "$ref": "#/$defs/Box3"
             },
+            "curve_lines": {
+              "description": "The chords of each curve of a drawing, in curve order (the indices of\n`geometry.select.curves`): curve 0 is the first `curve_lines[0]` chords of `lines_f32`,\nand so on.",
+              "items": {
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "id": {
               "type": "string"
             },
@@ -10370,6 +10423,17 @@
             "classes_u8": {
               "description": "Base64, one byte per segment: the class id (`classes[].id`) in the low four bits, plus\n16 when the segment is a chord of an arc or helix.",
               "type": "string"
+            },
+            "gcode": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/GcodeLines"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The G-code line of each segment, when `job.run` posted this program (absent after\n`toolpath.generate`, which posts nothing)."
             },
             "points_f32": {
               "description": "Base64 of little-endian `f32`, six per point: the tip x, y, z and the tool axis x, y, z.\nOne more point than segments; segment `i` runs from point `i` to point `i + 1`.",

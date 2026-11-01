@@ -54,7 +54,8 @@ fn value() -> Value {
                 "id": "outline", "kind": "drawing",
                 "bbox": { "min": [0.0, 0.0, 10.0], "max": [10.0, 10.0, 10.0] },
                 "lines_f32": f32_b64(&[0.0, 0.0, 10.0, 10.0, 0.0, 10.0, 10.0, 0.0, 10.0, 10.0, 10.0, 10.0]),
-                "lines": 2
+                "lines": 2,
+                "curve_lines": [1, 1]
             }
         ],
         "toolpath": {
@@ -69,7 +70,11 @@ fn value() -> Value {
             ],
             "blocks": [{ "op": "op-1", "first": 0, "count": 4 }],
             "bbox": { "min": [0.0, 0.0, 9.0], "max": [8.0, 5.0, 15.0] },
-            "tolerance": 0.01
+            "tolerance": 0.01,
+            "gcode": {
+                "lines_u32": u32_b64(&[9, 10, 11, 0]),
+                "files": [{ "first": 0, "file": 0 }, { "first": 2, "file": 1 }]
+            }
         }
     })
 }
@@ -88,6 +93,21 @@ fn a_scene_decodes_with_every_part() {
     assert_eq!(t.points[2].axis, [0.0, 0.0, 1.0]);
     assert_eq!(t.totals[1].class, MoveClass::Cut);
     assert_eq!(t.blocks[0].op, "op-1");
+    // M2b.6: which chords make which curve, and each segment's G-code line.
+    let d = &s.drawings[0];
+    assert_eq!(d.curves, [1, 1]);
+    assert_eq!(
+        (d.curve_of(0), d.curve_of(1), d.curve_of(2)),
+        (Some(0), Some(1), None)
+    );
+    assert_eq!(d.chords_of(1), Some(1..2));
+    assert_eq!(d.chords_of(2), None);
+    assert_eq!(t.line_of(0), Some((0, 9)));
+    assert_eq!(t.line_of(2), Some((1, 11)));
+    assert_eq!(t.line_of(3), None, "line 0 is none");
+    assert_eq!(t.line_of(4), None);
+    assert_eq!(t.op_of(3), Some("op-1"));
+    assert_eq!(t.op_of(4), None);
     let b = s.bounds().unwrap();
     assert_eq!(b.min, [-1.0, -1.0, 0.0]);
     assert_eq!(b.max, [11.0, 11.0, 15.0]);
@@ -155,6 +175,47 @@ fn bad_scene_data_is_rejected() {
         (
             "stock",
             Box::new(|v| v["stock"]["min"] = json!([20.0, 0.0, 0.0])),
+        ),
+        // M2b.6: the curves of a drawing and the G-code lines of the segments.
+        (
+            "curve_lines",
+            Box::new(|v| v["parts"][1]["curve_lines"] = json!([1, 5])),
+        ),
+        (
+            "curve_lines/1",
+            Box::new(|v| v["parts"][1]["curve_lines"] = json!([1, -1])),
+        ),
+        (
+            "curve_lines",
+            Box::new(|v| v["parts"][1]["curve_lines"] = json!({ "0": 2 })),
+        ),
+        (
+            "lines_u32",
+            Box::new(|v| {
+                v["toolpath"]["gcode"] = json!({ "lines_u32": u32_b64(&[1, 2, 3]), "files": [] });
+            }),
+        ),
+        (
+            "lines_u32",
+            Box::new(|v| v["toolpath"]["gcode"] = json!({ "lines_u32": "%%", "files": [] })),
+        ),
+        (
+            "files/1",
+            Box::new(|v| {
+                v["toolpath"]["gcode"] = json!({
+                    "lines_u32": u32_b64(&[1, 2, 3, 4]),
+                    "files": [{ "first": 2, "file": 0 }, { "first": 1, "file": 1 }],
+                });
+            }),
+        ),
+        (
+            "files/0",
+            Box::new(|v| {
+                v["toolpath"]["gcode"] = json!({
+                    "lines_u32": u32_b64(&[1, 2, 3, 4]),
+                    "files": [{ "first": 4, "file": 0 }],
+                });
+            }),
         ),
         ("frame", Box::new(|v| v["frame"] = json!("machine"))),
         ("kind", Box::new(|v| v["parts"][0]["kind"] = json!("cloud"))),
@@ -263,6 +324,99 @@ fn a_million_segments_build() {
     assert!(b.bounds.radius() > 100.0);
 }
 
+/// M2b.6: a pick over a million segments finds the one under the pointer (the scan the hover
+/// highlight runs when the pointer moves).
+#[test]
+fn a_pick_over_a_million_segments_finds_the_segment() {
+    let n = 1_000_000usize;
+    let mut s = pick::PickScene::new(synthetic(n));
+    let mut c = Camera::default();
+    c.set_view(StandardView::Top);
+    c.fit(
+        &Bounds {
+            min: [0.0, 0.0, -10.0],
+            max: [300.0, 200.0, 0.0],
+        },
+        1.5,
+    );
+    // Segment 500 500 runs along x on row 500 (y 100), between x 150 and 150.3.
+    let p = [150.15, 100.0, -0.3];
+    let [x, y, _] = c.project(p, 1.5);
+    let filter = pick::PickFilter {
+        solids: true,
+        hidden: &[],
+        playback: None,
+    };
+    let got = s.pick(&c, 1.5, [x, y], 0.05, filter);
+    let Some(pick::Picked::Segment(seg)) = got else {
+        panic!("{got:?}");
+    };
+    assert_eq!(seg.index, 500_500, "{seg:?}");
+}
+
+/// The culling boxes only skip what cannot be within the radius: picks with them equal picks
+/// over every line, from every standard view and an orbit, at random pointer positions.
+#[test]
+fn culling_never_changes_a_pick() {
+    let scene = synthetic(60_000);
+    let tips: Vec<[f64; 3]> = scene
+        .toolpath
+        .as_ref()
+        .unwrap()
+        .points
+        .iter()
+        .map(|p| p.tip.map(f64::from))
+        .collect();
+    let mut fast = pick::PickScene::new(scene.clone());
+    let mut full = pick::PickScene::new(scene).without_culling();
+    let mut seed = 0x0123_4567_89ab_cdefu64;
+    let mut rnd = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let filter = pick::PickFilter {
+        solids: true,
+        hidden: &[MoveClass::Plunge],
+        playback: None,
+    };
+    let mut found = 0;
+    for v in StandardView::ALL {
+        let mut c = Camera::default();
+        c.set_view(v);
+        c.fit(
+            &Bounds {
+                min: [0.0, 0.0, -10.0],
+                max: [300.0, 200.0, 0.0],
+            },
+            1.5,
+        );
+        if v == StandardView::Iso {
+            c.orbit(40.0, 25.0);
+        }
+        for k in 0..80 {
+            // Near the path mostly (a point of it, moved by up to 1 mm), anywhere sometimes.
+            let ndc = if k % 5 == 0 {
+                [rnd() * 2.0 - 1.0, rnd() * 2.0 - 1.0]
+            } else {
+                let q = tips[(rnd() * tips.len() as f64) as usize % tips.len()];
+                let [x, y, _] = c.project([q[0] + rnd() - 0.5, q[1] + rnd() - 0.5, q[2]], 1.5);
+                [x, y]
+            };
+            let tol = rnd() * 0.5;
+            let a = fast.pick(&c, 1.5, ndc, tol, filter);
+            assert_eq!(
+                a,
+                full.pick(&c, 1.5, ndc, tol, filter),
+                "{v:?} {ndc:?} {tol}"
+            );
+            found += usize::from(a.is_some());
+        }
+    }
+    assert!(found > 150, "{found}");
+}
+
 /// A zigzag of `n` segments over a 300 × 200 mm area, in runs of 50 segments per move class.
 pub(crate) fn synthetic(n: usize) -> Scene {
     let mut points = Vec::with_capacity(n + 1);
@@ -293,6 +447,8 @@ pub(crate) fn synthetic(n: usize) -> Scene {
             classes,
             totals: vec![],
             blocks: vec![],
+            lines: vec![],
+            line_files: vec![],
         }),
     }
 }

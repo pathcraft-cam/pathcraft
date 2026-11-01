@@ -28,6 +28,8 @@ egui-wgpu = { version = "0.36.2", optional = true }
 pathcraft-geom = { path = "../geom" }
 pathcraft-engine = { path = "../engine" }
 pathcraft-job = { path = "../job", optional = true }
+# The parts' bounding volume hierarchy, for picking in the 3D view (M2b.6).
+pathcraft-mesh = { path = "../mesh" }
 serde_json.workspace = true
 # The font parser egui uses; the shell checks a font file with it before egui sees it, because
 # egui panics on a font it cannot parse. Keep the version egui's epaint resolves.

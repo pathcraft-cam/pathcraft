@@ -80,6 +80,20 @@ fn add_scaled(a: V3, b: V3, s: f64) -> V3 {
     [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s]
 }
 
+/// A ray in the workpiece frame: the points `origin + t · dir` for `t ≥ 0`; `dir` is a unit
+/// vector.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ray {
+    pub origin: V3,
+    pub dir: V3,
+}
+
+impl Ray {
+    pub fn at(&self, t: f64) -> V3 {
+        add_scaled(self.origin, self.dir, t)
+    }
+}
+
 /// An orthographic orbit camera.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Camera {
@@ -228,6 +242,23 @@ impl Camera {
         cols
     }
 
+    /// The ray through normalised device point `ndc` (−1…1, +y up), the inverse of
+    /// [`Camera::project`]: orthographic, so it runs along the view direction (away from the
+    /// eye, whatever the orientation; nothing assumes −Z), from the near plane. A point on it
+    /// projects to `ndc` at every depth.
+    pub fn ray(&self, ndc: [f64; 2], aspect: f64) -> Ray {
+        let (r, u, d) = self.basis();
+        let on_screen = add_scaled(
+            add_scaled(self.target, r, ndc[0] * self.half_height * aspect),
+            u,
+            ndc[1] * self.half_height,
+        );
+        Ray {
+            origin: add_scaled(on_screen, d, self.depth_radius.max(1e-3)),
+            dir: [-d[0], -d[1], -d[2]],
+        }
+    }
+
     /// Where `p` lands: normalised device x and y (−1…1, +y up) and depth (0 near, 1 far).
     pub fn project(&self, p: V3, aspect: f64) -> [f64; 3] {
         let (r, u, d) = self.basis();
@@ -340,6 +371,48 @@ mod tests {
         let near = c.project(add_scaled(c.target, d, 1.0), 1.5)[2];
         let far = c.project(add_scaled(c.target, d, -1.0), 1.5)[2];
         assert!(near < far);
+    }
+
+    /// M2b.6: the ray through a pixel is the inverse of `project`, in every orientation (rule
+    /// 7: along the view direction, never assumed to be −Z).
+    #[test]
+    fn the_pick_ray_through_a_pixel_round_trips_with_project() {
+        let b = Bounds {
+            min: [-50.0, 0.0, -21.0],
+            max: [150.0, 60.0, 5.0],
+        };
+        for aspect in [0.5, 1.6] {
+            for v in StandardView::ALL {
+                let mut c = Camera::default();
+                c.set_view(v);
+                c.fit(&b, aspect);
+                c.orbit(13.0, -7.0);
+                let d = c.eye_dir();
+                for ndc in [[0.0, 0.0], [0.9, -0.4], [-1.0, 1.0], [0.25, 0.75]] {
+                    let ray = c.ray(ndc, aspect);
+                    // Unit, pointing away from the eye.
+                    assert!(close(dot(ray.dir, ray.dir), 1.0));
+                    assert!(close(dot(ray.dir, d), -1.0));
+                    // Starts on the near plane; every point on it lands on the pixel.
+                    assert!(c.project(ray.origin, aspect)[2].abs() < 1e-9);
+                    for t in [0.0, 1.0, 37.5, 2.0 * c.depth_radius] {
+                        let [x, y, z] = c.project(ray.at(t), aspect);
+                        assert!((x - ndc[0]).abs() < 1e-9 && (y - ndc[1]).abs() < 1e-9);
+                        assert!((z - t / (2.0 * c.depth_radius)).abs() < 1e-9);
+                    }
+                }
+                // A point projected, then cast back: the ray passes through it.
+                for p in [[0.0, 0.0, 0.0], [120.0, 33.0, -4.0], [-50.0, 60.0, 5.0]] {
+                    let [x, y, _] = c.project(p, aspect);
+                    let ray = c.ray([x, y], aspect);
+                    let q = sub(p, ray.origin);
+                    let along = dot(q, ray.dir);
+                    let off = sub(q, [0, 1, 2].map(|k| ray.dir[k] * along));
+                    assert!(dot(off, off).sqrt() < 1e-9, "{v:?} {p:?}");
+                    assert!(along > 0.0);
+                }
+            }
+        }
     }
 
     #[test]
