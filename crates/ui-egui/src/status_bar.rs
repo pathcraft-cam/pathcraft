@@ -270,51 +270,60 @@ impl Shell {
     /// The ribbon's Export tab: the output path, Export G-code (locked with its reason), and
     /// what the last export wrote.
     pub(crate) fn export_tab(&mut self, ui: &mut Ui) {
-        crate::ribbon::labelled_text(ui, "Output file", &mut self.panel.export_path, 260.0);
-        let lock = self.export_lock();
-        let enabled = match (&lock, self.panel.export_path.trim().is_empty()) {
-            (Some(why), _) => Err(format!("Export locked: {why}")),
-            (None, true) => Err("Type the output file's path first".to_owned()),
-            (None, false) => Ok(()),
-        };
-        let r = ui.add_enabled(
-            enabled.is_ok(),
-            crate::ribbon::action_button("Export G-code"),
-        );
-        let r = match &enabled {
-            Ok(()) => r.on_hover_text(
-                "Runs job.run with output: generates, posts and verifies again, and writes \
-                 only what the oracle passes",
-            ),
-            Err(why) => r.on_disabled_hover_text(why),
-        };
-        if r.clicked() {
-            self.export();
-        }
+        use crate::ribbon::Size;
         use crate::theme::Severity;
-        match lock {
-            Some(why) => {
-                crate::theme::status(ui, Severity::Warning, format!("Export locked: {why}"));
+        crate::theme::ribbon_group(ui, "Output", |ui| {
+            let lock = self.export_lock();
+            let enabled = match (&lock, self.panel.export_path.trim().is_empty()) {
+                (Some(why), _) => Err(format!("Export locked: {why}")),
+                (None, true) => Err("Type the output file's path first".to_owned()),
+                (None, false) => Ok(()),
+            };
+            let enabled_ = enabled.as_ref().map(|_| ()).map_err(String::as_str);
+            if crate::ribbon::ribbon_button(ui, "Export G-code", Size::Large, enabled_) {
+                self.export();
             }
-            None => {
-                let setup = self.setup.as_deref().unwrap_or_default();
-                crate::theme::status(ui, Severity::Ok, format!("Ready: setup {setup} verified"));
-            }
-        }
-        match &self.panel.last_export {
-            Some(Ok(s)) => {
-                crate::theme::status(ui, Severity::Ok, s);
-            }
-            Some(Err(e)) => {
-                crate::theme::status(ui, Severity::Error, e);
-            }
-            None => {}
-        }
-        crate::theme::divider(ui);
-        crate::theme::hint(
-            ui,
-            "Verifying a foreign file: pathcraft-cli verify (gcode.verify)",
-        );
+            crate::theme::ribbon_stack(ui, |ui| {
+                crate::ribbon::field_line(ui, "Output file", &mut self.panel.export_path, 260.0);
+                match lock {
+                    Some(why) => {
+                        crate::theme::status_line(
+                            ui,
+                            Severity::Warning,
+                            format!("Export locked: {why}"),
+                        );
+                    }
+                    None => {
+                        let setup = self.setup.as_deref().unwrap_or_default();
+                        crate::theme::status_line(
+                            ui,
+                            Severity::Ok,
+                            format!("Ready: setup {setup} verified"),
+                        );
+                    }
+                }
+                match &self.panel.last_export {
+                    Some(Ok(s)) => {
+                        crate::theme::status_line(ui, Severity::Ok, s);
+                    }
+                    Some(Err(e)) => {
+                        crate::theme::status_line(ui, Severity::Error, e);
+                    }
+                    None => {}
+                }
+            });
+        });
+        crate::theme::ribbon_group(ui, "Verify a file", |ui| {
+            crate::theme::ribbon_stack(ui, |ui| {
+                crate::theme::label(ui, "A program from elsewhere, against a job:");
+                ui.label(
+                    egui::RichText::new("pathcraft-cli verify file.nc --job job.json")
+                        .monospace()
+                        .color(crate::theme::color::LABEL),
+                );
+                crate::theme::hint_line(ui, "The command gcode.verify; not in the app yet");
+            });
+        });
     }
 
     /// Writes the selected setup's verified program to the Export tab's path through

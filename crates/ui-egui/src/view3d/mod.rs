@@ -147,6 +147,11 @@ impl View3d {
         &self.state
     }
 
+    /// The view shows a toolpath: there is a program to play back (Simulate).
+    pub fn has_path(&self) -> bool {
+        matches!(&self.state, ViewState::Ready(l) if l.segments > 0)
+    }
+
     pub fn camera(&self) -> &Camera {
         &self.camera
     }
@@ -334,7 +339,7 @@ impl View3d {
             {
                 action = Some(ViewAction::Reload);
             }
-            let has_path = matches!(&self.state, ViewState::Ready(l) if l.segments > 0);
+            let has_path = self.has_path();
             let r = ui.add_enabled(has_path, ActionButton::new("Simulate").icon(Icon::Simulate));
             let r = if has_path {
                 r.on_hover_text("Runs sim.stock: play the program back on the oracle's stock model")

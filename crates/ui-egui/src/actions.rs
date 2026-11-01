@@ -56,6 +56,8 @@ pub const ACTIONS: &[Action] = &[
     calculate("Calculate all"),
     // Ribbon, Export tab.
     act("Export G-code", &["job.run"]),
+    // Ribbon, Simulation tab: the same as the 3D view's Simulate.
+    act("Play back", &["sim.stock"]),
     // Left panel, Setup tab.
     act("Machine", &["job.edit"]),
     act("Add the setup", &["job.edit"]),
@@ -123,6 +125,9 @@ pub const LOCAL: &[&str] = &[
     "Copy MCP",
     "Copy all",
     "Dismiss",
+    // The ribbon's buttons that show a panel's tab (M2b.2).
+    "Show parts",
+    "Show verify report",
     // An editor's collapsed section of the fields most jobs leave at their defaults (M2b.1).
     "Advanced",
     "Close window",
