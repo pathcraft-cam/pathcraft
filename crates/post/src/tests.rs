@@ -391,6 +391,7 @@ fn facing_end_to_end() {
         heights: Heights::default(),
         safe_z: 5.0,
         planar: None,
+        solid: None,
         select: Default::default(),
         wants_leads: false,
         helix_r: None,

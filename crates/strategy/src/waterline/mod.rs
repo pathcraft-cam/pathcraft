@@ -45,6 +45,7 @@ use crate::WALL_MARGIN;
 use crate::code;
 use crate::facing::DEFAULT_STEP_DOWN;
 use crate::fixed_axis;
+use crate::slope::SlopeRegion;
 use crate::zlevel::slice;
 use net::Cutters;
 use net::Net;
@@ -54,6 +55,7 @@ use pathcraft_geom::Vec2;
 use pathcraft_geom::Vec3;
 use pathcraft_job::CutDirection;
 use pathcraft_job::Selection;
+use pathcraft_job::Slope;
 use pathcraft_mesh::Bvh;
 use pathcraft_mesh::DropCutter;
 use pathcraft_mesh::DropError;
@@ -91,6 +93,10 @@ pub struct Waterline {
     /// A level at every horizontal upward face of the part (plus `allowance_z`), besides the
     /// evenly spaced ones.
     pub flat_levels: bool,
+    /// Cut only where the cutter's footprint covers a facet with its slope in this range
+    /// (D53, [`crate::slope`]): a loop is kept where its vertices lie in the region, as open
+    /// pieces where it leaves it; `None`: every loop whole.
+    pub slope: Option<Slope>,
 }
 
 impl Default for Waterline {
@@ -98,6 +104,18 @@ impl Default for Waterline {
         Waterline {
             direction: CutDirection::default(),
             flat_levels: true,
+            slope: None,
+        }
+    }
+}
+
+impl Waterline {
+    /// The parameters of a job's `waterline` operation.
+    pub fn of(w: &pathcraft_job::Waterline) -> Waterline {
+        Waterline {
+            direction: w.direction,
+            flat_levels: w.flat_levels,
+            slope: w.slope,
         }
     }
 }
@@ -291,6 +309,15 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
             .map_err(|e| StrategyError::new(e.code(), format!("{op}/tool"), e.to_string()))
     };
     let (base, vertex, check, arc) = (new(&base_c)?, new(&vertex_c)?, new(&check_c)?, new(&arc_c)?);
+    let region = match &w.slope {
+        Some(s) => Some(SlopeRegion::new(
+            part,
+            s,
+            base_r,
+            &format!("{op}/kind/waterline/slope"),
+        )?),
+        None => None,
+    };
 
     // The net over the stock, wide enough that every loop around material the tool can reach
     // lies inside it.
@@ -375,7 +402,8 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
             continue;
         }
         let found = net.contours(&probe.cut, limit).map_err(place_err(z))?;
-        let mut loops: Vec<Vec<Vec2>> = Vec::with_capacity(found.len());
+        // Closed loops, and open pieces of loops where they leave the slope region.
+        let mut loops: Vec<(Vec<Vec2>, bool)> = Vec::with_capacity(found.len());
         for ring in found {
             let mut ring = probe.refine(&ring, limit).map_err(place_err(z))?;
             // Loops whose tool never overlaps the stock cut air.
@@ -392,7 +420,13 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
             if reverse {
                 ring.reverse();
             }
-            loops.push(ring);
+            match &region {
+                None => loops.push((ring, true)),
+                Some(region) => {
+                    let inside: Vec<bool> = ring.iter().map(|&p| region.contains(p)).collect();
+                    loops.extend(pieces(&ring, &inside));
+                }
+            }
         }
         // Material the net is too coarse to see: a part corner above the limit (its own cutter
         // location is above it) in a cell whose corners are all free.
@@ -422,9 +456,15 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
         // to there.
         let mut left = loops;
         while !left.is_empty() {
-            let dist = |ring: &Vec<Vec2>| {
+            // A closed loop is entered at its nearest vertex, an open piece at its start.
+            let dist = |(ring, closed): &(Vec<Vec2>, bool)| {
                 at.map_or(0.0, |p| {
-                    ring.iter()
+                    let pts = if *closed {
+                        ring.as_slice()
+                    } else {
+                        ring.get(..1).unwrap_or(&[])
+                    };
+                    pts.iter()
                         .map(|&q| (q - p).length())
                         .fold(f64::INFINITY, f64::min)
                 })
@@ -435,8 +475,8 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
                 .map(|(i, r)| (i, dist(r)))
                 .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
                 .map_or(0, |(i, _)| i);
-            let mut ring = left.remove(pick.min(left.len() - 1));
-            if let Some(p) = at {
+            let (mut ring, closed) = left.remove(pick.min(left.len() - 1));
+            if closed && let Some(p) = at {
                 let k = ring
                     .iter()
                     .enumerate()
@@ -445,11 +485,15 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
                     .map_or(0, |(i, _)| i);
                 ring.rotate_left(k);
             }
-            let Some(&start) = ring.first() else { continue };
-            at = Some(start);
+            let (Some(&start), Some(&end)) = (ring.first(), ring.last()) else {
+                continue;
+            };
+            at = Some(if closed { start } else { end });
             chains.push(
-                chain(&probe, &ring, z, limit, li, side, ctx, smin, smax, radius)
-                    .map_err(drop_err)?,
+                chain(
+                    &probe, &ring, closed, z, limit, li, side, ctx, smin, smax, radius,
+                )
+                .map_err(drop_err)?,
             );
         }
     }
@@ -467,6 +511,17 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
             ),
             None => String::new(),
         };
+        if let Some(s) = &w.slope {
+            let (lo, hi) = s.range();
+            return err(
+                code::NOTHING_TO_CUT,
+                "/kind/waterline/slope",
+                format!(
+                    "no level has a loop where the tool meets the stock and the part's slope \
+                     lies from {lo}° to {hi}°{finer}"
+                ),
+            );
+        }
         return err(
             code::NOTHING_TO_CUT,
             "/geometry",
@@ -483,8 +538,44 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
     })
 }
 
-/// The chain of one closed loop at height `z`, ending with its exit: a feed straight up to the
-/// material top. The material a loop leaves beside and above it is not known here (what earlier
+/// The pieces of the closed loop `ring` to keep where `inside` (one flag per vertex) says which
+/// vertices lie in the slope region: the whole loop when all do, nothing when none does, else
+/// every run of vertices inside, with the vertex before and the one after it (so the moves that
+/// cross the region's edge are cut too), as open pieces in the loop's direction.
+fn pieces(ring: &[Vec2], inside: &[bool]) -> Vec<(Vec<Vec2>, bool)> {
+    let n = ring.len();
+    if inside.iter().all(|&i| i) {
+        return vec![(ring.to_vec(), true)];
+    }
+    // Start at a vertex outside, so that no run wraps around the end.
+    let Some(first_out) = inside.iter().position(|&i| !i) else {
+        return vec![];
+    };
+    let at = |k: usize| (first_out + k) % n;
+    let flag = |k: usize| inside.get(at(k)).copied().unwrap_or(false);
+    let point = |k: usize| ring.get(at(k)).copied();
+    let mut out = Vec::new();
+    let mut k = 0;
+    while k < n {
+        if !flag(k) {
+            k += 1;
+            continue;
+        }
+        let from = k;
+        while k < n && flag(k) {
+            k += 1;
+        }
+        // Vertices from - 1 (outside) to k (outside; vertex 0 again after the last run).
+        let piece: Vec<Vec2> = (from - 1..=k).filter_map(point).collect();
+        if piece.len() >= 2 {
+            out.push((piece, false));
+        }
+    }
+    out
+}
+
+/// The chain of one closed loop at height `z` (or of an open piece of one, `closed` false),
+/// ending with its exit: a feed straight up to the material top. The material a loop leaves beside and above it is not known here (what earlier
 /// operations and levels left), and rapids must not touch any (the oracle sweeps a rapid with
 /// the cylinder of the cutter's radius), so the tool leaves the material at feed along the
 /// axis, which keeps it off the part (a cutter location stays free when raised). So the chain
@@ -494,6 +585,7 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
 fn chain(
     probe: &Probe,
     ring: &[Vec2],
+    closed: bool,
     z: f64,
     limit: f64,
     group: usize,
@@ -506,9 +598,13 @@ fn chain(
     let material_top = ctx.stock.max.z.max(z);
     let mut points: Vec<Vec3> = ring.iter().map(|p| Vec3::new(p.x, p.y, z)).collect();
     if let Some(&first) = points.first() {
-        points.push(first);
-        if material_top > z {
-            points.push(Vec3::new(first.x, first.y, material_top));
+        if closed {
+            points.push(first);
+        }
+        if let Some(&last) = points.last()
+            && material_top > z
+        {
+            points.push(Vec3::new(last.x, last.y, material_top));
         }
     }
     let start = ring.first().copied().unwrap_or(Vec2::ZERO);

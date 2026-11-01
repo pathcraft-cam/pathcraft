@@ -11,6 +11,8 @@ use pathcraft_mesh::DropCutter;
 use pathcraft_mesh::DropError;
 use pathcraft_tool::Cutter;
 
+use crate::slope::SlopeRegion;
+
 /// How far (mm) a straight move may dip below the cutter-location surface between two samples:
 /// the chordal tolerance. A move is accepted when its mid-point lies within half of it (on a
 /// concave stretch the deviation is then at most this everywhere), or when the upper bound over
@@ -61,6 +63,11 @@ pub struct Surface<'a> {
     limit: usize,
     /// Points raised to the floor: the first one and how many.
     pub floored: Option<(Vec2, usize)>,
+    /// Where the passes may cut (a slope region, D53); `None`: everywhere. The refinement of a
+    /// move between two samples never consults it: its upper bounds and mid-points are the
+    /// surface's own, so a stretch outside the mask between two samples inside it stays on the
+    /// surface.
+    pub mask: Option<&'a SlopeRegion>,
 }
 
 /// The cutter grown by `a` in every direction (its Minkowski sum with a ball of radius `a`): a
@@ -131,6 +138,7 @@ impl<'a> Surface<'a> {
             budget,
             limit: budget,
             floored: None,
+            mask: None,
         })
     }
 
@@ -198,16 +206,22 @@ impl<'a> Surface<'a> {
         let mut out = Traced::default();
         let mut run: Vec<Vec3> = Vec::new();
         let mut gap_from: Option<Vec2> = None;
+        // Whether the gap so far has a point where the cutter has no part beneath it (not only
+        // points outside the mask).
+        let mut gap_off = false;
         let mut prev: Option<(Vec2, Option<f64>)> = None;
         for i in 0..=n {
             let x = at(i);
-            let z = self.at(x)?;
+            let (z, off) = self.sample(x)?;
             match (prev, z) {
                 (None, Some(z)) => {
                     out.from_start = true;
                     run.push(Vec3::new(x.x, x.y, z));
                 }
-                (None, None) => gap_from = Some(x),
+                (None, None) => {
+                    gap_from = Some(x);
+                    gap_off = off;
+                }
                 (Some((a, Some(za))), Some(zb)) => {
                     self.refine(
                         Vec3::new(a.x, a.y, za),
@@ -218,7 +232,8 @@ impl<'a> Surface<'a> {
                 }
                 (Some((a, Some(za))), None) => {
                     // The contact ends between a and x: find its edge, end the run there.
-                    let (last, zl, first_off) = self.edge(a, za, x)?;
+                    let (last, zl, first_off, edge_off) = self.edge(a, za, x)?;
+                    gap_off = off || edge_off;
                     self.refine(
                         Vec3::new(a.x, a.y, za),
                         Vec3::new(last.x, last.y, zl),
@@ -230,8 +245,10 @@ impl<'a> Surface<'a> {
                 }
                 (Some((a, None)), Some(zb)) => {
                     // The contact starts between a and x.
-                    let (first, zf, last_off) = self.edge(x, zb, a)?;
-                    if let Some(g) = gap_from.take() {
+                    let (first, zf, last_off, edge_off) = self.edge(x, zb, a)?;
+                    if let Some(g) = gap_from.take()
+                        && (gap_off || edge_off)
+                    {
                         out.gaps.push((g, last_off));
                     }
                     run.push(Vec3::new(first.x, first.y, zf));
@@ -242,7 +259,7 @@ impl<'a> Surface<'a> {
                         &mut run,
                     )?;
                 }
-                (Some((_, None)), None) => {}
+                (Some((_, None)), None) => gap_off |= off,
             }
             prev = Some((x, z));
         }
@@ -252,7 +269,9 @@ impl<'a> Surface<'a> {
                 out.runs.push(run);
             }
             _ => {
-                if let Some(g) = gap_from {
+                if let Some(g) = gap_from
+                    && gap_off
+                {
                     out.gaps.push((g, q));
                 }
             }
@@ -264,23 +283,46 @@ impl<'a> Surface<'a> {
     }
 
     /// Bisects between `on` (with contact, height `z`) and `off` (without) down to
-    /// [`MIN_STEP`]: the last point with contact, its height, and the first point without.
-    fn edge(&mut self, on: Vec2, z: f64, off: Vec2) -> Result<(Vec2, f64, Vec2), SurfaceError> {
+    /// [`MIN_STEP`]: the last point with contact, its height, the first point without, and
+    /// whether a point without had no part beneath the cutter (rather than lying outside the
+    /// mask).
+    fn edge(
+        &mut self,
+        on: Vec2,
+        z: f64,
+        off: Vec2,
+    ) -> Result<(Vec2, f64, Vec2, bool), SurfaceError> {
         let (mut a, mut za, mut b) = (on, z, off);
+        let mut off_part = false;
         for _ in 0..MAX_DEPTH {
             if (b - a).length() <= MIN_STEP {
                 break;
             }
             let m = (a + b) * 0.5;
-            match self.at(m)? {
-                Some(zm) => {
+            match self.sample(m)? {
+                (Some(zm), _) => {
                     a = m;
                     za = zm;
                 }
-                None => b = m,
+                (None, off) => {
+                    b = m;
+                    off_part |= off;
+                }
             }
         }
-        Ok((a, za, b))
+        Ok((a, za, b, off_part))
+    }
+
+    /// The tip height at `p` where a pass may cut: `None` outside the mask (without a query)
+    /// and where the cutter has no part beneath it, which the flag tells apart (true: no part).
+    fn sample(&mut self, p: Vec2) -> Result<(Option<f64>, bool), SurfaceError> {
+        if let Some(mask) = self.mask
+            && !mask.contains(p)
+        {
+            return Ok((None, false));
+        }
+        let z = self.at(p)?;
+        Ok((z, z.is_none()))
     }
 
     /// Appends the moves from `a` (already in `out`) to `b`: the straight move when it is

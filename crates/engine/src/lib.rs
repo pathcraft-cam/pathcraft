@@ -53,6 +53,8 @@ pub mod code {
     pub const INVALID_TOOLPATH: &str = "invalid_toolpath";
     /// Which finished shape the oracle judged a setup against (D30).
     pub const VERIFY_PART: &str = "verify_part";
+    /// Linking lowered the feed of moves to the machine's axis limits or `max_plunge` (an info).
+    pub const FEED_LIMITED: &str = "feed_limited";
     /// A session command needs an open job (`job.new` or `job.open` first).
     pub const NO_OPEN_JOB: &str = "no_open_job";
     /// Opening or creating a job would discard unsaved edits (pass `discard: true`).
@@ -397,6 +399,9 @@ mod threemf_tests;
 
 #[cfg(test)]
 mod waterline_tests;
+
+#[cfg(test)]
+mod steep_shallow_tests;
 
 #[cfg(test)]
 mod zlevel_tests;

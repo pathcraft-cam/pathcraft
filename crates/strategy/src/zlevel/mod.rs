@@ -91,6 +91,18 @@ pub struct ZLevel {
     pub direction: CutDirection,
 }
 
+impl ZLevel {
+    /// The parameters of a job's `zlevel` operation.
+    pub fn of(z: &pathcraft_job::Zlevel) -> ZLevel {
+        ZLevel {
+            stepover: z.stepover,
+            pattern: z.pattern,
+            angle: z.angle,
+            direction: z.direction,
+        }
+    }
+}
+
 impl Default for ZLevel {
     fn default() -> Self {
         ZLevel {

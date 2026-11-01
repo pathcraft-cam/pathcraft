@@ -426,6 +426,43 @@
         }
       ]
     },
+    "Dropcutter": {
+      "description": "Drop-cutter raster finishing of a 3D part (architecture §3): parallel passes across the\nstock, the tool tip riding on the part. `heights.bottom` is the lowest the tip goes (default\nthe stock bottom); `top` and `step_down` do not apply.",
+      "type": "object",
+      "properties": {
+        "angle": {
+          "description": "Pass direction in degrees from +X, counter-clockwise seen from +Z. Default: 0.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "pattern": {
+          "description": "`zigzag` joins each pass to the next where the move stays on the part; `one_way` cuts\nevery pass in the same direction. Default: `zigzag`.",
+          "$ref": "#/$defs/FacingPattern",
+          "default": "zigzag"
+        },
+        "slope": {
+          "description": "Cut only where the part's slope lies in this range (D53), for example `{\"max_deg\": 45}`\nbeside a waterline with `{\"min_deg\": 45}` for the steep rest. Default: everywhere.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Slope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stepover": {
+          "description": "Distance between passes in **mm**, above 0 and at most the effective tool diameter.\nUnlike the clearing operations' fraction of the diameter: a finishing stepover is chosen\nfor the scallop it leaves, `R − √(R² − (s/2)²)` for a ball, which is a length. Required.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "stepover"
+      ]
+    },
     "Entry": {
       "oneOf": [
         {
@@ -1208,6 +1245,42 @@
           "required": [
             "drill"
           ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "dropcutter": {
+              "$ref": "#/$defs/Dropcutter"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "dropcutter"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "waterline": {
+              "$ref": "#/$defs/Waterline"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "waterline"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "zlevel": {
+              "$ref": "#/$defs/Zlevel"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "zlevel"
+          ]
         }
       ]
     },
@@ -1614,6 +1687,29 @@
         "min",
         "max"
       ]
+    },
+    "Slope": {
+      "description": "A range of the part's slope (D53). A facet's slope is the angle in degrees between its\noutward normal and the tool axis: 0 on a floor, 90 on a vertical wall. Faces turned down\n(overhangs, the part's underside) are in no range: a tool along the axis cannot reach them.\nA cutter position lies in the range when its footprint (the disc of the cutter's radius and\nthe radial allowance about its axis) covers part of a facet whose slope lies in the range,\nso a raster up to 45° and a waterline from 45° overlap along the boundary (architecture §3).",
+      "type": "object",
+      "properties": {
+        "max_deg": {
+          "description": "The greatest slope (degrees, 0 to 90). Default: 90.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "min_deg": {
+          "description": "The least slope (degrees, 0 to 90). Default: 0.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false
     },
     "Spindle": {
       "type": "object",
@@ -2099,6 +2195,34 @@
         "inch"
       ]
     },
+    "Waterline": {
+      "description": "Waterline finishing of a 3D part (architecture §3): closed loops of constant height from one\nstep below `heights.top` (default the part's top) down to `heights.bottom` (default the\npart's lowest point), at most `heights.step_down` apart (default a quarter of the diameter).",
+      "type": "object",
+      "properties": {
+        "direction": {
+          "description": "`climb`: the part on the right of the travel; `conventional`: on the left. Default:\n`climb`.",
+          "$ref": "#/$defs/CutDirection",
+          "default": "climb"
+        },
+        "flat_levels": {
+          "description": "A level at every horizontal upward face of the part (plus `allowance_z`), besides the\nevenly spaced ones. Default: true.",
+          "type": "boolean",
+          "default": true
+        },
+        "slope": {
+          "description": "Cut only where the part's slope lies in this range (D53), for example `{\"min_deg\": 45}`\nbeside a raster with `{\"max_deg\": 45}` for the shallow rest. Default: everywhere.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Slope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "Wcs": {
       "description": "The workpiece frame (all rotary joints at 0).",
       "type": "object",
@@ -2274,6 +2398,35 @@
           ]
         }
       ]
+    },
+    "Zlevel": {
+      "description": "Z-level roughing of a 3D part (architecture §3): the stock cleared level by level from\n`heights.top` (default the stock top) down to `heights.bottom` (default the part's lowest\npoint), at most `heights.step_down` apart, leaving the allowances on the part.",
+      "type": "object",
+      "properties": {
+        "angle": {
+          "description": "Pass direction of `zigzag` in degrees from +X, counter-clockwise seen from +Z.\nDefault: 0.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "direction": {
+          "description": "Default: `climb`.",
+          "$ref": "#/$defs/CutDirection",
+          "default": "climb"
+        },
+        "pattern": {
+          "description": "Default: `offset`.",
+          "$ref": "#/$defs/PocketPattern",
+          "default": "offset"
+        },
+        "stepover": {
+          "description": "Distance between passes as a fraction of the effective tool diameter, as for pockets,\nabove 0 and at most 0.5 (so the innermost ring leaves no island). Default: 0.4.",
+          "type": "number",
+          "format": "double",
+          "default": 0.4
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

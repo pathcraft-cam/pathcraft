@@ -143,6 +143,10 @@ pub(crate) fn generate(
         .resolve_machine(&ctx.machines)
         .map_or(0.0, |m| m.spindle.spinup_s);
 
+    let feed_limits = job.resolve_machine(&ctx.machines).map(feed_limits);
+    // The 3D parts in the workpiece frame, moved once for every operation that machines them.
+    let mut solids: BTreeMap<String, std::sync::Arc<Mesh>> = BTreeMap::new();
+
     let start = start_pose(&first);
     let mut at = start;
     let mut blocks = Vec::new();
@@ -162,7 +166,7 @@ pub(crate) fn generate(
         }
         let fail = |e: StrategyError| strategy_error(loaded, e);
         let mut c = Context::from_job(job, setup_index, j, &bbox).map_err(fail)?;
-        if let Some(p) = op_part(job, op).and_then(|id| parts.get(id)) {
+        if let Some((id, p)) = op_part(job, op).and_then(|id| parts.get(id).map(|p| (id, p))) {
             c.planar = planar_in_workpiece(p, c.wcs_origin).map_err(|e| {
                 CommandError::new(
                     code::INVALID_JOB,
@@ -170,6 +174,21 @@ pub(crate) fn generate(
                 )
                 .at(loaded.locate(&format!("{}/geometry/part", c.op_pointer)))
             })?;
+            if let PartGeom::Solid(m) = p
+                && op.kind.needs_solid()
+            {
+                let solid = match solids.get(id) {
+                    Some(s) => std::sync::Arc::clone(s),
+                    None => {
+                        let s = std::sync::Arc::new(solid_in_workpiece(m, c.wcs_origin).map_err(
+                            |e| e.at(loaded.locate(&format!("{}/geometry/part", c.op_pointer))),
+                        )?);
+                        solids.insert(id.to_owned(), std::sync::Arc::clone(&s));
+                        s
+                    }
+                };
+                c.solid = Some(solid);
+            }
         }
         let plan = pathcraft_strategy::plan(&op.kind, &c).map_err(fail)?;
         for d in &plan.diagnostics {
@@ -193,7 +212,13 @@ pub(crate) fn generate(
             ramp_limit: c.tool.ramp_limit(),
             tool_radius: c.tool.effective_diameter() / 2.0,
         };
-        let linked = pathcraft_linking::link(&plan.toolpath, &params, at).map_err(fail)?;
+        let mut linked = pathcraft_linking::link(&plan.toolpath, &params, at).map_err(fail)?;
+        if let Some(limits) = &feed_limits {
+            let lowered = pathcraft_linking::limit_feeds(&mut linked.items, at.p, limits);
+            if let Some(d) = feed_limited_note(loaded, &c.op_pointer, &op.id, &lowered) {
+                diagnostics.push(d);
+            }
+        }
         let mut items = Vec::new();
         if current_tool.as_deref() != Some(op.tool.as_str()) {
             items.push(Item::ToolChange {
@@ -266,6 +291,105 @@ pub(crate) fn generate(
         summaries,
         diagnostics,
     })
+}
+
+/// The machine's feed limits in the workpiece frame: its linear axes (v1 has no rotated
+/// workpiece frame, so their directions are the machine's) and `max_plunge`.
+fn feed_limits(m: &Machine) -> pathcraft_linking::FeedLimits {
+    pathcraft_linking::FeedLimits {
+        axes: m
+            .axes
+            .iter()
+            .filter_map(|a| match a {
+                Axis::Linear {
+                    name,
+                    dir,
+                    max_feed,
+                    ..
+                } => Some((name.clone(), Vec3::new(dir[0], dir[1], dir[2]), *max_feed)),
+                Axis::Rotary { .. } => None,
+            })
+            .collect(),
+        max_plunge: m.feeds.max_plunge,
+    }
+}
+
+/// The info that linking lowered feeds to the machine's limits (golden rule 2: nothing is
+/// changed without a diagnostic), `None` when it lowered none.
+fn feed_limited_note(
+    loaded: &Loaded,
+    op_pointer: &str,
+    op_id: &str,
+    l: &pathcraft_linking::Limited,
+) -> Option<Diagnostic> {
+    let (slowest, asked) = l.slowest?;
+    let r = |x: f64| (x * 10.0).round() / 10.0;
+    Some(Diagnostic::new(
+        Severity::Info,
+        code::FEED_LIMITED,
+        format!(
+            "operation {op_id}: {} moves run slower than their programmed feed to stay within \
+             the machine's limits ({}), the slowest at F{} instead of F{}",
+            l.moves,
+            l.by.join(", "),
+            r(slowest),
+            r(asked)
+        ),
+        Some(loaded.locate(&format!("{op_pointer}/feeds"))),
+    ))
+}
+
+/// A 3D part (in the job frame) moved into the workpiece frame: minus the WCS origin (v1 has no
+/// rotated workpiece frame).
+pub(crate) fn solid_in_workpiece(m: &Mesh, origin: Vec3) -> Result<Mesh, CommandError> {
+    Mesh::new(
+        m.vertices().iter().map(|&v| v - origin).collect(),
+        m.triangles().to_vec(),
+    )
+    .map_err(|e| CommandError::new(code::IMPORT_FAILED, format!("part in the WCS: {e}")))
+}
+
+/// The scallop an operation declares (oracle.md §3, `scallop_max`): the cusp its passes leave
+/// where they are closest, in closed form. A raster's on a flat floor at its stepover s (a
+/// ball R: `R − √(R² − (s/2)²)`; a bull-nose: its corner's, where the flats do not overlap; a
+/// flat end mill: none), a waterline's on a vertical wall at its step-down (a ball's; the
+/// straight side of a flat or bull-nose end mill leaves none). Slopes leave more (the effective
+/// stepover `s / cos θ`), which the coverage metric shows. Other operations declare none.
+pub(crate) fn declared_scallop(op: &pathcraft_job::Operation, tool: &pathcraft_tool::Tool) -> f64 {
+    let cutter = tool.effective_cutter();
+    let big_r = cutter.diameter() / 2.0;
+    let cusp = |r: f64, s: f64| {
+        let half = s / 2.0;
+        if half <= 0.0 {
+            0.0
+        } else if half >= r {
+            r
+        } else {
+            r - (r * r - half * half).sqrt()
+        }
+    };
+    match &op.kind {
+        pathcraft_job::OpKind::Dropcutter(d) => match cutter {
+            pathcraft_tool::Cutter::Ball { .. } => cusp(big_r, d.stepover),
+            pathcraft_tool::Cutter::Bull { r, .. } => {
+                // The flats of neighbouring passes overlap up to 2 (R − r); beyond, the corners
+                // meet as two circles of radius r.
+                cusp(r, d.stepover - 2.0 * (big_r - r))
+            }
+            pathcraft_tool::Cutter::Flat { .. } => 0.0,
+        },
+        pathcraft_job::OpKind::Waterline(_) => match cutter {
+            pathcraft_tool::Cutter::Ball { .. } => {
+                let step = op
+                    .heights
+                    .step_down
+                    .unwrap_or(pathcraft_strategy::facing::DEFAULT_STEP_DOWN * cutter.diameter());
+                cusp(big_r, step)
+            }
+            pathcraft_tool::Cutter::Bull { .. } | pathcraft_tool::Cutter::Flat { .. } => 0.0,
+        },
+        _ => 0.0,
+    }
 }
 
 /// The length of a move from `from`: straight, or along its arc or helix (a start and end that
@@ -442,16 +566,7 @@ fn verification_part(
         |message: String| Diagnostic::new(Severity::Info, code::VERIFY_PART, message, Some(at("")));
     let solid = |id: &str| -> Result<Mesh, CommandError> {
         match parts.get(id) {
-            Some(PartGeom::Solid(m)) => {
-                let o = context.wcs_origin;
-                Mesh::new(
-                    m.vertices().iter().map(|&v| v - o).collect(),
-                    m.triangles().to_vec(),
-                )
-                .map_err(|e| {
-                    CommandError::new(code::IMPORT_FAILED, format!("part in the WCS: {e}"))
-                })
-            }
+            Some(PartGeom::Solid(m)) => solid_in_workpiece(m, context.wcs_origin),
             Some(PartGeom::Drawing { .. }) => Err(CommandError::new(
                 code::UNSUPPORTED,
                 format!(
@@ -690,7 +805,13 @@ pub(crate) fn verify_input(
         expect: pathcraft_oracle::Expectations {
             allowance_xy: allowance(|h| h.allowance_xy),
             allowance_z: allowance(|h| h.allowance_z),
-            scallop_max: tolerances.scallop_max_default_mm,
+            // The default for finishing, or the largest scallop an enabled operation declares.
+            scallop_max: s
+                .operations
+                .iter()
+                .filter(|o| o.enabled)
+                .filter_map(|o| job.tool(&o.tool).map(|t| declared_scallop(o, &t.tool)))
+                .fold(tolerances.scallop_max_default_mm, f64::max),
             clearance: pathcraft_oracle::Clearance::Plane { z: context.safe_z },
             rapid_policy: pathcraft_oracle::RapidPolicy::Retract,
             ignore_regions: tab_regions(loaded, setup, context, parts)?,

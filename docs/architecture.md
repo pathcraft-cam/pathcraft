@@ -227,7 +227,8 @@ Job
           ├─ tool: ToolId
           ├─ tool_axis: Fixed(UnitVec3) | Indexed { joints: {JointId: deg} } | Wrapped { joint }
           │             | Simultaneous { policy }  # default Fixed(+Z); see §12
-          ├─ kind: tagged enum { Facing{..} | Profile{..} | Pocket{..} | Drill{..} | ... }
+          ├─ kind: tagged enum { Facing{..} | Profile{..} | Pocket{..} | Drill{..}
+          │                      | Dropcutter{..} | Waterline{..} | Zlevel{..} | ... }
           ├─ geometry: GeometrySel { part, faces|edges|curves|regions|all }
           ├─ feeds: { rpm, cut, plunge, ramp, lead } (mm/min)
           ├─ heights: { top, bottom, step_down, allowance_xy, allowance_z } (overrides; measured
@@ -373,9 +374,79 @@ profile report every piece of T minus the opening, outside profile every piece o
 minus T, larger than 0.1 mm², as an `unreachable` warning with its area and a point in it; a
 region too narrow for the tool at all is one warning on its own.
 
-**Z-level roughing** (`strategy::zlevel`, M3.9; its operation kind, `job.run` with mesh parts
-and the UI come with M3.10, until then the strategy is planned directly, `zlevel::plan` with
-the part's closed mesh in the workpiece frame). **Built.** The part is cleared level by level
+**The 3D operations** (M3.10, `job/1` extended under D27): `zlevel`, `waterline` and
+`dropcutter` machine a 3D part (STL, STEP or 3MF; a drawing is `unsupported` at
+`geometry/part`, and with several parts `geometry.part` names it), the whole of it
+(`geometry.select` `all`). `job.run` imports the part, moves its mesh into the workpiece frame
+(minus the WCS origin; a rotated workpiece frame is not implemented), once per part for every
+operation of the setup (`Context::solid`, shared), and plans the strategy on it; the oracle
+judges the setup against the same mesh (D30: an operations' one 3D part is the verification
+part). The CLI and MCP reach them as every other kind: an operation in the job (`op.add`,
+`op.update`, `job.edit`) and `job.run`; they have no command of their own. Their fields and
+defaults are the strategies' parameters:
+
+* `zlevel`: `stepover` (a fraction of the effective diameter as for pockets, above 0 and at
+  most 0.5, default 0.4), `pattern` (`offset` default, or `zigzag`), `angle` (default 0),
+  `direction` (`climb` default). Heights as below.
+* `waterline`: `direction` (`climb` default), `flat_levels` (default true), `slope` (below).
+* `dropcutter`: `stepover` (**in mm**, required, above 0 and at most the effective diameter),
+  `angle` (default 0), `pattern` (`zigzag` default, or `one_way`), `slope` (below). The
+  boundary is the stock's; `heights.top` and `step_down` are errors.
+
+**Stepover units.** A stepover is a fraction of the effective diameter where it sets how much
+of the tool a clearing pass engages (facing, pocket, zlevel), and a length in mm where it sets
+the scallop a finishing pass leaves (dropcutter: `R − √(R² − (s/2)²)` for a ball, a length, and
+the M3 criterion's "stepover 1.0 mm"). The schema's descriptions and the UI's labels ("Stepover
+(fraction of diameter)", "Stepover (mm)") say which; a raster stepover above the tool's diameter
+is an error that says it is in mm.
+
+**Slope regions** (D53, `strategy::slope`). `slope: { min_deg, max_deg }` (each optional, 0 to
+90, defaults 0 and 90, at least one given) limits a raster or a waterline to where the part has
+that slope, so that a raster finishes the shallow part and a waterline the steep rest (the
+usual split, and the M3 hemisphere criterion's job: raster up to 45°, waterline from 45°). A
+facet's slope is the angle between its outward normal and the tool axis; facets turned down
+are in no range (a cutter dropped along +Z touches only the upper envelope, which upward and
+vertical facets make up). A cutter position belongs to the region when its *footprint*, the
+disc of the cutter's radius (grown by the radial allowance) about its axis, covers a point of a
+facet in the range (a BVH of those facets, the distance in the plane to each triangle). This
+is conservative: the cutter touches the part only inside its footprint, so every position whose
+contact lies on a facet in the range is kept, and an operation keeps every cut it would make on
+those facets. Two operations whose ranges meet (`max_deg` 45 and `min_deg` 45) therefore
+overlap: a position whose footprint covers facets of both kinds is in both, so along the
+dividing slope both cut a band up to a cutter diameter wide, and at the foot of a steep wall
+rising from a floor the raster also rides up the wall as long as its footprint holds the floor.
+The raster samples its passes only where the region holds (the edges found by bisection to
+0.002 mm, as at the edge of the part's contact; no `off_part` warning for them), while the
+refinement of each move between two samples consults the surface alone, so a move stays on the
+surface wherever it runs. A waterline keeps each loop whole where all its vertices lie in the
+region, drops it where none does, and otherwise keeps every run of vertices inside with the
+vertex before and after it, as open chains in the loop's direction, each with its exit up the
+axis. A range no facet lies in is `nothing_to_cut` at `slope`.
+
+**What a 3D operation declares.** The oracle's `scallop_max` (oracle.md §3: "from the
+operation") is, for the setup, the largest an enabled operation declares, at least the default
+0.01 mm: a raster's cusp on a flat floor at its stepover (a ball: `R − √(R² − (s/2)²)`; a
+bull-nose: its corner circles' where the flats no longer overlap; a flat end mill: none), a
+waterline's on a vertical wall at its step-down (a ball's; the straight side of a flat or
+bull-nose end mill leaves none). Z-level roughing declares none. Slopes leave more (the effective
+stepover `s / cos θ`), which is what the coverage metric measures.
+
+**Feeds of 3D chains.** Linking feeds a chain at the cut feed, and a 3D pass moves steeply: up a
+wall a raster asks the Z axis for more than its `max_feed`, down the axis (a lift over a wall)
+for more than `max_plunge`, which the oracle and the post refuse. The machine would only run
+slower (a controller scales a move's feed down until every axis is within its rate), so after
+linking `linking::limit_feeds` lowers each feed move that would exceed a linear axis's
+`max_feed` (its share of the move times the feed), or as a descent along the axis
+`max_plunge`, to the most the limits allow, less 0.13 mm/min for the posts' feed rounding. The
+shares are bounded over every rounding of the move's ends the posts make (up to 0.0013 mm per
+coordinate: inch at 4 decimals), and a move along one coordinate keeps its share of exactly 1,
+so a feed at the limit is not lowered. Every lowered operation gets the info `feed_limited`
+with the count, the limits that set it and the slowest feed. A lower feed is never less safe,
+and nothing else changes: the oracle and the post still check every written feed. The other
+choice, an error whenever a move would exceed a limit, would force every 3D job's cut feed down
+to the Z axis's limit on all its moves, level ones included.
+
+**Z-level roughing** (`strategy::zlevel`, M3.9; the `zlevel` operation kind). **Built.** The part is cleared level by level
 from the top: levels spread evenly from `heights.top` (default the stock top; a lower one is an
 error) to `bottom` (default the part's lowest point, never below the stock bottom), at most
 `step_down` apart (default a quarter of the diameter, at most the flute length), plus one level
@@ -410,9 +481,8 @@ scallops, which an info (`rounded_cutter`) states; the oracle judges them from M
 deeper than the flute length needs a shank no wider than the cut (else `unsupported`), and the
 stock top within the stickout (the holder). Selections other than `all` are `unsupported`.
 
-**Waterline finishing** (`strategy::waterline`, M3.8; its operation kind, `job.run` with mesh
-parts and the UI come with M3.10, until then the strategy is planned directly, `waterline::plan`
-with the part's closed mesh in the workpiece frame). **Built.** At each level the tool runs the
+**Waterline finishing** (`strategy::waterline`, M3.8; the `waterline` operation kind).
+**Built.** At each level the tool runs the
 closed loops of the cutter-location surface at that height: the boundary of the tip positions
 where the drop-cutter ("Spatial index and drop-cutter" below) lies above the level. Levels run
 from one step below `heights.top` (default the part's top, at most the stock top) to `bottom`
@@ -463,9 +533,8 @@ spacing (a cavity the tool fits with less play) can get no loop either, without 
 6 s on one core, a flat end mill in 2 s; the drop-cutter queries take most of it. Selections other
 than `all` are `unsupported`; the shank and stickout rules are those of Z-level roughing.
 
-**Drop-cutter raster finishing** (`strategy::dropcutter`, M3.7; its operation kind comes with
-M3.10, until then the strategy is planned directly, `dropcutter::plan` with the part's mesh in
-the workpiece frame). **Built.** Parallel passes at `angle` (degrees from +X), spread evenly
+**Drop-cutter raster finishing** (`strategy::dropcutter`, M3.7; the `dropcutter` operation
+kind). **Built.** Parallel passes at `angle` (degrees from +X), spread evenly
 across the boundary at most `stepover` mm apart (above 0, at most the diameter), the outermost
 on its extremes. The boundary is where the tool centre may go: by default the stock's top
 outline grown by the cutter's radius (and the radial allowance; rounded corners), so the cutter
@@ -1370,7 +1439,7 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   a title, what it means and what to do, in plain language for people who run CNC machines:
   the engine's codes, the job model's, the strategies', the post-processor's and the IR's, the
   oracle's findings, the G-code reader's codes (in a finding's `detail`) and the front ends'
-  guard (`internal_panic`, `session_reset`); 107 codes. It is in the engine, the lowest crate
+  guard (`internal_panic`, `session_reset`); 108 codes. It is in the engine, the lowest crate
   every front end uses, so the CLI and MCP can show the same text as the desktop UI's Messages
   tab. A code keeps one meaning wherever it is raised (`envelope` from the post or the oracle),
   so one entry fits each. The test `every_code_has_an_explanation` reads the codes from their
@@ -1510,7 +1579,8 @@ commands they run (the tooltip of each button names its commands, from the table
   (`job.edit`), and the tool library. **Geometry**: Import part (`part.import` reads the file
   and reports its sha256, then one `job.edit` adds the part, its id from the file name);
   moving, rotating, scaling and mirroring a part is its transform in the inspector.
-  **Toolpaths**: Add facing, profile, pocket or drill, Move up and Move down (`op.move`), Remove
+  **Toolpaths**: Add facing, profile, pocket or drill, Add Z-level roughing, raster finishing
+  (`dropcutter`) or waterline, Move up and Move down (`op.move`), Remove
   operation (`op.remove`), Calculate setup. **Export**: Export G-code (M2.5, below).
   **Simulation** has no actions of its own: it points to the 3D view's Simulate (playback, M2.6) and the Verify tab. The strip: the setup selector (the left panel and new operations
   follow it), **Calculate all**, and the job status (operations out of date of all enabled
@@ -1521,8 +1591,10 @@ commands they run (the tooltip of each button names its commands, from the table
   clearance, the part to verify against. Fixtures are kept and counted, not edited yet.
   **Geometry & operations**: the parts, and the operations of the selected setup in run order,
   each with its status (verified, failed with the error code, out of date, disabled).
-* *Inspector*: the editor of the selection: an operation (facing, profile, pocket, drill: tool,
-  geometry part and selection, the kind's own fields, feeds, heights, entry, leads, retract;
+* *Inspector*: the editor of the selection: an operation (facing, profile, pocket, drill,
+  zlevel, dropcutter, waterline: tool, geometry part and selection, the kind's own fields, with
+  the stepover's unit in its label and the slope limit of a raster or waterline as an optional
+  group, feeds, heights, entry, leads, retract;
   `op.update` with a JSON Merge Patch of what changed), a new operation (`op.add`; its feeds
   start from the tool's preset for the stock's material, else empty, never made up), or a part
   (units, the 3 × 4 transform; `job.edit`). The **tool library** window edits the job's tools

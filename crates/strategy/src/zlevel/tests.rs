@@ -43,6 +43,7 @@ fn ctx(stock: Aabb3, heights: Heights) -> Context {
         heights,
         safe_z: stock.max.z + 5.0,
         planar: None,
+        solid: None,
         select: Selection::All,
         wants_leads: false,
         helix_r: None,

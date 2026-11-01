@@ -73,6 +73,7 @@ fn ctx() -> Context {
             circle(30.0, 10.0, 6.0),
             circle(50.0, 20.0, 10.0),
         ]),
+        solid: None,
         select: Selection::All,
         wants_leads: false,
         helix_r: None,
