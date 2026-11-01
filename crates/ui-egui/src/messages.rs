@@ -35,7 +35,7 @@ use pathcraft_engine::Diagnostic;
 use pathcraft_engine::Location;
 use pathcraft_engine::Severity;
 use pathcraft_engine::explain::Explanation;
-use pathcraft_engine::explain::explain;
+use pathcraft_engine::explain::explain_at;
 use serde_json::Value;
 use serde_json::json;
 
@@ -254,7 +254,13 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
 
 /// The explanation of an engine code or of one of the shell's own.
 pub fn explanation(code: &str) -> Option<&'static Explanation> {
-    explain(code).or_else(|| UI_EXPLANATIONS.iter().find(|x| x.code == code))
+    explanation_at(code, None)
+}
+
+/// [`explanation`] of a code reported at `location`, which can change it
+/// ([`pathcraft_engine::explain::explain_at`]: `parse` in a command's params).
+pub fn explanation_at(code: &str, location: Option<&Location>) -> Option<&'static Explanation> {
+    explain_at(code, location).or_else(|| UI_EXPLANATIONS.iter().find(|x| x.code == code))
 }
 
 /// What an action works on; a new run of the same scope replaces its errors and warnings.
@@ -331,7 +337,7 @@ impl Message {
     }
 
     pub fn explanation(&self) -> Option<&'static Explanation> {
-        explanation(&self.code)
+        explanation_at(&self.code, self.location.as_ref())
     }
 }
 
@@ -499,7 +505,9 @@ impl Messages {
         m.seq = self.next;
         self.next = self.next.saturating_add(1);
         if m.severity == Severity::Error && m.part_of.is_none() {
-            let title = explanation(&m.code).map_or_else(|| m.code.clone(), |x| x.title.to_owned());
+            let title = m
+                .explanation()
+                .map_or_else(|| m.code.clone(), |x| x.title.to_owned());
             self.toast = Some(Toast {
                 seq: m.seq,
                 title,

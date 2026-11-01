@@ -10,6 +10,7 @@ use crate::files::GCODE_FILTERS;
 use crate::files::JOB_FILTERS;
 use crate::files::MAX_RECENT;
 use crate::files::MAX_RECENT_BYTES;
+use crate::files::PART_EXTENSIONS;
 use crate::files::PART_FILTERS;
 use crate::files::Picked;
 use crate::files::RECENT_NAME;
@@ -29,6 +30,7 @@ use crate::harness::library;
 use crate::messages::Scope;
 use crate::messages::code;
 use pathcraft_engine::Severity;
+use pathcraft_engine::commands::part::part_format;
 use serde_json::json;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
@@ -49,13 +51,20 @@ impl Fixture {
     /// The shell over the engine with the corpus files, a fake dialog and a settings store
     /// that holds `recent` (if given) as the stored recent files list.
     fn new(recent: Option<&[u8]>) -> Fixture {
-        let files = SharedHost::with(&[
+        Fixture::with(recent, &[])
+    }
+
+    /// [`Fixture::new`] with `extra` files beside the corpus ones.
+    fn with(recent: Option<&[u8]>, extra: &[(&str, &[u8])]) -> Fixture {
+        let mut all: Vec<(&str, &[u8])> = vec![
             (JOB, POCKET_JOB),
             ("/w/07/part.dxf", POCKET_DXF),
             ("/w/plate.dxf", POCKET_DXF),
             ("/w/block.stl", BLOCK_STL),
             ("/w/bracket.svg", BRACKET_SVG),
-        ]);
+        ];
+        all.extend_from_slice(extra);
+        let files = SharedHost::with(&all);
         let dialog = FakeDialog::default();
         let settings = MemSettings::over(&files);
         if let Some(r) = recent {
@@ -278,6 +287,77 @@ fn export_picks_the_output_file() {
     assert!(save);
     assert_eq!(req.filters, GCODE_FILTERS);
     assert_eq!(req.file_name.as_deref(), Some("07-pocket-rect-top.nc"));
+}
+
+/// A STEP part with the `.stp` extension, in any case, is imported through every way in (the
+/// start screen's Import a part…, Import part…, the typed path, a drop) as a part whose format is
+/// `step`. The shell used to copy the extension into the part entry (`"format": "stp"`), which
+/// `job.edit` refused as a `parse` error at its patch, so no `.stp` part could be imported.
+#[test]
+fn stp_parts_are_imported_as_step_in_any_case() {
+    let step = pathcraft_import::step::box_file([40.0, 30.0, 10.0], false).into_bytes();
+    let mut f = Fixture::with(
+        None,
+        &[
+            ("/w/a.stp", &step),
+            ("/w/B.STP", &step),
+            ("/w/c.Stp", &step),
+            ("/w/d.STP", &step),
+        ],
+    );
+    // No job open: the start screen's Import a part… starts one.
+    f.dialog.pick("/w/a.stp");
+    let from = f.log_len();
+    f.click("Import a part…");
+    assert_eq!(
+        f.ran(from),
+        ["job.new", "part.import", "job.edit"],
+        "{}",
+        f.message()
+    );
+    // Into the open job: the dialog, the typed path and a drop.
+    f.click("Geometry");
+    f.dialog.pick("/w/B.STP");
+    let from = f.log_len();
+    f.click("Import part…");
+    assert_eq!(f.ran(from), ["part.import", "job.edit"], "{}", f.message());
+    Script::new(&mut f.h).type_into("Part file", "/w/c.Stp");
+    let from = f.log_len();
+    f.click("Import part");
+    assert_eq!(f.ran(from), ["part.import", "job.edit"], "{}", f.message());
+    let from = f.log_len();
+    f.drop(&["/w/d.STP"]);
+    assert_eq!(f.ran(from), ["part.import", "job.edit"], "{}", f.message());
+    assert_eq!(f.errors(), 0, "{}", f.message());
+    let parts: Vec<(String, String, String)> = f.h.state().job().unwrap()["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            let s = |k: &str| p["source"][k].as_str().unwrap().to_owned();
+            (p["id"].as_str().unwrap().to_owned(), s("path"), s("format"))
+        })
+        .collect();
+    let want: Vec<(String, String, String)> = [
+        ("a", "/w/a.stp"),
+        ("B", "/w/B.STP"),
+        ("c", "/w/c.Stp"),
+        ("d", "/w/d.STP"),
+    ]
+    .iter()
+    .map(|(id, path)| ((*id).into(), (*path).into(), "step".into()))
+    .collect();
+    assert_eq!(parts, want);
+    // Every extension the shell offers is one the engine names a format for.
+    for ext in PART_EXTENSIONS {
+        for path in [
+            format!("/w/p.{ext}"),
+            format!("/w/p.{}", ext.to_uppercase()),
+        ] {
+            assert_eq!(kind_of(&path), Some(FileKind::Part), "{path}");
+            assert!(part_format(&path).is_some(), "{path}");
+        }
+    }
 }
 
 /// Dropping files: a job file opens the job; a part without a job starts a new one named after

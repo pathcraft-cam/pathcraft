@@ -35,7 +35,8 @@ commands (each is one registry command):
   list                                  command.list
   describe <id>                         command.describe
   validate <job.json>                   job.validate
-  import <part> [--inch]                part.import: an STL, 3MF, DXF or SVG file
+  import <part> [--inch]                part.import: an STL, STEP (.step, .stp), 3MF, DXF or
+                                        SVG file
   generate <job.json> [--setup <id>]    toolpath.generate
   run <job.json> [--setup <id>] [-o <out.nc>]
                                         job.run: generate, post, verify; writes only a passing
@@ -156,7 +157,7 @@ fn parse(
         ),
         "import" => (
             "part.import".to_owned(),
-            json!({ "path": one("an STL file")?, "units_in_file": if inch { "inch" } else { "mm" } }),
+            json!({ "path": one("a part file")?, "units_in_file": if inch { "inch" } else { "mm" } }),
         ),
         "generate" => {
             let mut p = json!({ "path": one("a job file")? });

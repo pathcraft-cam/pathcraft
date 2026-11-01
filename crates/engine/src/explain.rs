@@ -12,10 +12,13 @@
 //! longer exists.
 //!
 //! A code keeps one meaning wherever it is raised (`envelope` from the post or the oracle,
-//! `unsupported` from the job model, a strategy or the oracle), so one explanation fits each.
+//! `unsupported` from the job model, a strategy or the oracle), so one explanation fits each,
+//! with one exception that depends on where it points: `parse` in a command's params is a
+//! malformed request, not a file to correct ([`explain_at`]).
 //! The message that comes with a code says the particulars; the explanation says what the code
 //! means and what to do about it.
 
+use crate::Location;
 use serde::Serialize;
 
 /// What a code means, for people who run CNC machines.
@@ -49,6 +52,27 @@ pub fn explain(code: &str) -> Option<&'static Explanation> {
     EXPLANATIONS.iter().find(|x| x.code == code)
 }
 
+/// The explanation of `code` as reported at `location`. The same as [`explain`] but for `parse`
+/// in a command's params ([`Location::Param`]): a value the caller sent (a `job.edit` patch, an
+/// inline `job`) that the job format cannot read, which is not a file to correct.
+pub fn explain_at(code: &str, location: Option<&Location>) -> Option<&'static Explanation> {
+    match location {
+        Some(Location::Param { .. }) if code == PARSE_IN_PARAMS.code => Some(&PARSE_IN_PARAMS),
+        _ => explain(code),
+    }
+}
+
+/// `parse` in a command's params, for [`explain_at`].
+pub const PARSE_IN_PARAMS: Explanation = e(
+    "parse",
+    "Request not readable",
+    "A value the command was given (an edit to the job, or a job passed inline) is not valid \
+     for the job format: an unknown field, a value not in its list or of the wrong type, at the \
+     parameter named. The request was refused and nothing was changed.",
+    "From the desktop app this is a PathCraft bug: report it with the command (Copy in the \
+     Commands tab). From an agent or a script, correct the parameter at the location.",
+);
+
 /// Every code with its explanation, grouped by where it is raised.
 pub const EXPLANATIONS: &[Explanation] = &[
     // --- Commands and the session (`engine::code`) -------------------------------------------
@@ -78,8 +102,8 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "import_failed",
         "The part file could not be read",
-        "The file is not a valid STL, 3MF, DXF or SVG file, or uses something the importer does \
-         not support; the message says what and where.",
+        "The file is not a valid STL, STEP, 3MF, DXF or SVG file, or uses something the \
+         importer does not support; the message says what and where.",
         "Check the file in the program that made it and export it again (a DXF as lines, arcs \
          and polylines), then import it again.",
     ),
