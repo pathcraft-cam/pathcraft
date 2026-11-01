@@ -784,3 +784,6 @@ fn selection_header(ui: &mut Ui, icon: Icon, text: &str) {
         theme::title(ui, text);
     });
 }
+
+#[cfg(test)]
+mod tests;

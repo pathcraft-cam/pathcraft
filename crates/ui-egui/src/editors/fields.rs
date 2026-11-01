@@ -812,11 +812,11 @@ pub(crate) fn setup_fields(parts: &[String], with_id: bool) -> Vec<Field> {
     vec![
         Field::section("General", general),
         Field::section("Stock and material", vec![stock, material]),
-        Field::section("Coordinates", vec![origin]),
+        Field::section("Coordinates", vec![origin, register]),
         Field::advanced_for(
             "Advanced setup fields",
             vec![
-                Field::section("Coordinates", vec![register, workholding]),
+                Field::section("Mounting", vec![workholding]),
                 Field::section("Safe heights", vec![clearance]),
                 Field::section("Verification", vec![verify]),
             ],
