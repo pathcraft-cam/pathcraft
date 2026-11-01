@@ -139,6 +139,16 @@ pub const EXPLANATIONS: &[Explanation] = &[
          part' in the Setup tab.",
     ),
     e(
+        "feed_limited",
+        "Feed lowered to the machine's limits",
+        "Some moves of the operation run slower than its programmed feed, because at that feed \
+         an axis would exceed the machine's axis feed limit, or a move down the tool axis would \
+         exceed the machine's plunge limit. Steep moves of 3D operations are the usual \
+         case. The program is still verified; it only takes longer.",
+        "Nothing is required. For a program that runs as written, program feeds within the \
+         limits, or raise the machine's axis or plunge limits if the machine allows it.",
+    ),
+    e(
         "no_open_job",
         "No job is open",
         "The command works on the open job, and no job is open.",

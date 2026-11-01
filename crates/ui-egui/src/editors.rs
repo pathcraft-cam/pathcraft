@@ -1,7 +1,7 @@
-//! The editors (architecture §9.1): operations (facing, profile, pocket, drill), setup, part
-//! and tool library. Each is a [`Form`] over a value of the open job; applying it sends one
-//! command (`op.update`, `op.add` or `job.edit`), so each apply is one undo step, and the engine
-//! validates the whole job before it accepts anything.
+//! The editors (architecture §9.1): operations (facing, profile, pocket, drill, dropcutter,
+//! waterline, zlevel), setup, part and tool library. Each is a [`Form`] over a value of the open
+//! job; applying it sends one command (`op.update`, `op.add` or `job.edit`), so each apply is one
+//! undo step, and the engine validates the whole job before it accepts anything.
 
 use crate::Shell;
 use crate::form::Field;
@@ -30,6 +30,30 @@ pub(crate) fn op_kind(op: &Value) -> String {
         .unwrap_or_default()
 }
 
+/// The slope limit of a raster or waterline (D53): the range of the part's slope it finishes.
+fn slope_field(kind_ptr: &str) -> Field {
+    Field::new(
+        "Slope limit",
+        &format!("{kind_ptr}/slope"),
+        Kind::Group {
+            optional: true,
+            fields: vec![
+                Field::num("Least slope (deg)", "/min_deg"),
+                Field::num("Greatest slope (deg)", "/max_deg"),
+            ],
+        },
+    )
+}
+
+/// The body a new operation of `kind` starts from: the format's defaults where a field shows
+/// them (a switch shows false where its value is absent).
+pub(crate) fn new_kind(kind: &str) -> Value {
+    match kind {
+        "waterline" => json!({ "flat_levels": true }),
+        _ => json!({}),
+    }
+}
+
 /// The icon of an operation kind.
 pub(crate) fn kind_icon(kind: &str) -> Icon {
     match kind {
@@ -45,6 +69,8 @@ pub(crate) fn kind_icon(kind: &str) -> Icon {
 pub(crate) fn kind_title(kind: &str) -> String {
     let mut c = kind.chars();
     match c.next() {
+        _ if kind == "dropcutter" => "Raster finishing".to_owned(),
+        _ if kind == "zlevel" => "Z-level roughing".to_owned(),
         Some(first) => first
             .to_uppercase()
             .chain(c)
@@ -155,6 +181,25 @@ pub(crate) fn op_fields(kind: &str, tools: &[String], parts: &[String]) -> Vec<F
                 },
             ),
             Field::num("R plane above top (mm)", &format!("{k}/clearance")),
+        ]),
+        // The 3D operations (M3.10). A raster's stepover is in mm, the clearing operations'
+        // a fraction of the diameter (architecture §3).
+        "dropcutter" => f.extend([
+            Field::req("Stepover (mm)", &format!("{k}/stepover")),
+            Field::choice_or_default("Pattern", &format!("{k}/pattern"), &["zigzag", "one_way"]),
+            Field::num("Pass angle (deg)", &format!("{k}/angle")),
+            slope_field(&k),
+        ]),
+        "waterline" => f.extend([
+            dir(),
+            Field::new("Flat-area levels", &format!("{k}/flat_levels"), Kind::Bool),
+            slope_field(&k),
+        ]),
+        "zlevel" => f.extend([
+            Field::num("Stepover (fraction of diameter)", &format!("{k}/stepover")),
+            Field::choice_or_default("Pattern", &format!("{k}/pattern"), &["offset", "zigzag"]),
+            Field::num("Pattern angle (deg)", &format!("{k}/angle")),
+            dir(),
         ]),
         _ => {}
     }
@@ -646,7 +691,7 @@ impl Shell {
         let template = json!({
             "enabled": true,
             "tool": tool.map_or(Value::Null, |t| t["id"].clone()),
-            "kind": { kind: {} },
+            "kind": { kind: new_kind(kind) },
             "feeds": feeds,
         });
         selection_header(

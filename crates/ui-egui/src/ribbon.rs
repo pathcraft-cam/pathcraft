@@ -16,11 +16,14 @@ use serde_json::Value;
 use serde_json::json;
 
 /// The operation kinds the Toolpaths tab adds, as the job format names them.
-pub const OP_KINDS: [(&str, &str); 4] = [
+pub const OP_KINDS: [(&str, &str); 7] = [
     ("facing", "Add facing"),
     ("profile", "Add profile"),
     ("pocket", "Add pocket"),
     ("drill", "Add drill"),
+    ("zlevel", "Add Z-level roughing"),
+    ("dropcutter", "Add raster finishing"),
+    ("waterline", "Add waterline"),
 ];
 
 /// The icon of a ribbon or strip button, by its label.
@@ -40,6 +43,8 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         "Add profile" => Icon::Profile,
         "Add pocket" => Icon::Pocket,
         "Add drill" => Icon::Drill,
+        // The 3D operations share the generic operation icon until they have their own.
+        "Add Z-level roughing" | "Add raster finishing" | "Add waterline" => Icon::Operation,
         "Move up" => Icon::MoveUp,
         "Move down" => Icon::MoveDown,
         "Remove operation" => Icon::Remove,
