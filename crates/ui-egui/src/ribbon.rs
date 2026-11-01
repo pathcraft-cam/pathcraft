@@ -1,10 +1,12 @@
 //! The ribbon (architecture §9.1, D42): tabs, the strip beside them that stays visible on every
-//! tab (setup selector, Calculate all, job status), each tab's actions, and the message line.
-//! Every button runs a registry command; its tooltip names the command.
+//! tab (setup selector, Calculate all, job status) and each tab's actions. Every button runs a
+//! registry command; its tooltip names the command. What the actions report goes to the
+//! Messages tab ([`crate::messages`]).
 
 use crate::RibbonTab;
 use crate::Shell;
 use crate::icons::Icon;
+use crate::messages::Scope;
 use crate::theme;
 use crate::theme::ActionButton;
 use crate::theme::Tone;
@@ -102,7 +104,6 @@ impl Shell {
                 theme::hint(ui, self.ribbon.placeholder());
             }
         });
-        self.message_ui(ui);
     }
 
     /// The strip beside the tabs (§9.1): visible on every tab.
@@ -217,9 +218,11 @@ impl Shell {
             _ => Err("Nothing to redo"),
         };
         if action(ui, "Undo", undo) {
+            self.begin(Scope::History);
             self.edit("job.undo", json!({}));
         }
         if action(ui, "Redo", redo) {
+            self.begin(Scope::History);
             self.edit("job.redo", json!({}));
         }
         theme::divider(ui);
@@ -235,6 +238,7 @@ impl Shell {
             && let Some(i) = self.setup_index()
         {
             let id = self.setup.clone().unwrap_or_default();
+            self.begin(Scope::Edit(format!("setup:{id}")));
             self.edit(
                 "job.edit",
                 json!({
@@ -251,12 +255,21 @@ impl Shell {
         }
     }
 
-    /// `job.new` or `job.open`; a different job starts with nothing calculated. False when
-    /// the command failed (its error is the message).
+    /// `job.new` or `job.open`; a different job starts with nothing calculated, and the
+    /// messages about the job it replaced go to Earlier. False when the command failed (its
+    /// error is in the Messages tab).
     pub(crate) fn open_job(&mut self, id: &str, params: Value) -> bool {
+        self.begin(Scope::Job);
+        self.open_job_in(id, params)
+    }
+
+    /// [`Shell::open_job`] within the action under way (an import or a drop that starts a
+    /// job): what that action reported before stays.
+    pub(crate) fn open_job_in(&mut self, id: &str, params: Value) -> bool {
         if self.act(id, params).is_none() {
             return false;
         }
+        self.msgs.new_job();
         self.ws.calcs.clear();
         self.ws.last_result = None;
         self.ws.selection = Selection::None;
@@ -297,7 +310,8 @@ impl Shell {
     }
 
     /// `part.import` reads the file and reports its hash; `job.edit` adds it to the job. False
-    /// when either failed (the error is the message).
+    /// when either failed (the error is in the Messages tab). Within the action under way: its
+    /// callers begin it ([`Shell::import_into_job`] an import, a drop its own).
     pub(crate) fn import_part_at(&mut self, path: &str) -> bool {
         let units = if self.ws.import_inch { "inch" } else { "mm" };
         let Some(v) = self.act(
@@ -404,16 +418,19 @@ impl Shell {
         if action(ui, "Move up", up)
             && let Some((id, _, o)) = &selected
         {
+            self.begin(Scope::Edit(format!("op:{id}")));
             self.edit("op.move", json!({ "id": id, "index": o.saturating_sub(1) }));
         }
         if action(ui, "Move down", down)
             && let Some((id, _, o)) = &selected
         {
+            self.begin(Scope::Edit(format!("op:{id}")));
             self.edit("op.move", json!({ "id": id, "index": o + 1 }));
         }
         if action(ui, "Remove operation", any)
             && let Some((id, _, _)) = &selected
         {
+            self.begin(Scope::Edit(format!("op:{id}")));
             self.edit("op.remove", json!({ "id": id }));
         }
         theme::divider(ui);
@@ -421,37 +438,6 @@ impl Shell {
             && let Some(id) = self.setup.clone()
         {
             self.calculate(vec![id]);
-        }
-    }
-
-    /// The last command's error (every problem it reported) or warnings, until the next action.
-    fn message_ui(&mut self, ui: &mut Ui) {
-        let Some(m) = &self.ws.message else {
-            return;
-        };
-        let severity = if m.error {
-            theme::Severity::Error
-        } else {
-            theme::Severity::Warning
-        };
-        let color = severity.color();
-        let mut dismiss = false;
-        ui.add_space(theme::space::XS);
-        theme::notice(ui, severity, |ui| {
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    for line in m.lines.iter().take(12) {
-                        ui.colored_label(color, line);
-                    }
-                    if m.lines.len() > 12 {
-                        theme::hint(ui, format!("… and {} more", m.lines.len() - 12));
-                    }
-                });
-                dismiss = ui.add(ActionButton::new("Dismiss").small()).clicked();
-            });
-        });
-        if dismiss {
-            self.ws.message = None;
         }
     }
 }

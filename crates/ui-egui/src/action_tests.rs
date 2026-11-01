@@ -158,6 +158,9 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Toolpaths");
     s.click("Calculate setup");
     s.click("Calculate all");
+    // The failure is in the Messages tab (and its toast); clearing it runs nothing.
+    s.click("Messages");
+    s.click("Clear messages");
     s.click("Job");
     s.click("Undo");
     s.click("Geometry & operations");
@@ -235,14 +238,17 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
 }
 
 /// A button whose label is built from data: a row of a list (tools, parts, operations: they
-/// select), a G-code line or file tab, or a collapsible group of findings.
+/// select), a G-code line or file tab, or a collapsible group of findings or messages.
 fn is_row(label: &str) -> bool {
     let gcode_line = label
         .trim_start()
         .split_once("  ")
         .is_some_and(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
     let gcode_file = label.starts_with('T') && label.ends_with(" lines)");
-    label.contains(" · ") || gcode_line || gcode_file || label.starts_with("Info (")
+    let group = ["Info (", "Notes (", "Earlier ("]
+        .iter()
+        .any(|g| label.starts_with(g));
+    label.contains(" · ") || gcode_line || gcode_file || group
 }
 
 /// What one session of the script did: the steps, the buttons shown, the shell's log, what

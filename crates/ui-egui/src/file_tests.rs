@@ -26,6 +26,9 @@ use crate::harness::SharedHost;
 use crate::harness::TALL;
 use crate::harness::harness_sized;
 use crate::harness::library;
+use crate::messages::Scope;
+use crate::messages::code;
+use pathcraft_engine::Severity;
 use serde_json::json;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
@@ -100,12 +103,13 @@ impl Fixture {
         self.h.state().log().len()
     }
 
+    /// The current errors and warnings of the Messages tab, one per line.
     fn message(&self) -> String {
-        self.h
-            .state()
-            .message()
-            .map(|m| m.lines.join("\n"))
-            .unwrap_or_default()
+        self.h.state().problem_lines().join("\n")
+    }
+
+    fn errors(&self) -> usize {
+        self.h.state().messages().counts().errors
     }
 
     fn stored(&self) -> RecentFiles {
@@ -158,7 +162,7 @@ fn cancel_does_nothing_and_a_failed_dialog_is_an_error() {
     f.dialog.answer(Picked::Cancelled);
     f.click("Open…");
     assert!(f.ran(from).is_empty());
-    assert!(f.h.state().message().is_none());
+    assert!(f.h.state().messages().current().is_empty());
     f.dialog.answer(Picked::Failed("no portal".into()));
     f.click("Open…");
     assert!(f.ran(from).is_empty());
@@ -336,19 +340,37 @@ fn dropped_files_open_or_import_by_type() {
     assert_eq!(job["meta"]["name"], "07-pocket-rect");
     assert_eq!(job["parts"].as_array().unwrap().len(), 1);
     let m = f.message();
-    assert!(m.starts_with("warning: unsaved_changes"), "{m}");
+    assert!(m.starts_with("unsaved_changes: "), "{m}");
     assert!(m.contains("invalid_job: the edit is rejected"), "{m}");
     assert!(
         m.contains("/w/other.json: only one job opens at a time"),
         "{m}"
     );
     assert!(m.contains(".txt is not a file PathCraft reads"), "{m}");
-    assert!(f.h.state().message().unwrap().error);
+    assert!(f.errors() > 0);
+    // One drop is one action: its messages are of the drop, and the next drop replaces them.
+    assert!(
+        f.h.state()
+            .messages()
+            .current()
+            .iter()
+            .all(|m| m.scope == Scope::Drop),
+        "{m}"
+    );
     // A job file that does not open: the parts dropped with it are not imported elsewhere.
     let from = f.log_len();
     f.drop(&["/w/missing.json", "/w/plate.dxf"]);
     assert_eq!(f.ran(from), ["job.open"]);
     assert!(f.message().contains("not imported"), "{}", f.message());
+    // Two parts that fail in one drop: both errors stay, one import does not replace the
+    // other's.
+    f.drop(&["/w/model.3mf", "/w/model.step"]);
+    let m = f.message();
+    assert!(
+        m.contains("/w/model.3mf") && m.contains("/w/model.step"),
+        "{m}"
+    );
+    assert!(!m.contains("not imported"), "{m}");
     // A path that is not absolute (as a browser hands it) runs nothing.
     let from = f.log_len();
     f.drop(&["block.stl"]);
@@ -428,8 +450,8 @@ fn the_recent_list_adds_moves_and_trims() {
     assert_eq!(paths(&f.stored()), [JOB, "/w/block.stl", "/w/plate.dxf"]);
 }
 
-/// A corrupt recent files list never panics: what cannot be read is a notice in the Verify
-/// tab and the list starts with what could be.
+/// A corrupt recent files list never panics: what cannot be read is a start-up notice (the
+/// Messages tab) and the list starts with what could be.
 #[test]
 fn a_corrupt_recent_list_is_reported_not_fatal() {
     for (bytes, expect) in [
@@ -442,10 +464,23 @@ fn a_corrupt_recent_list_is_reported_not_fatal() {
         (vec![b' '; MAX_RECENT_BYTES + 1], "larger than"),
         (vec![0xff, 0xfe, 0x00], "not valid JSON"),
     ] {
-        let f = Fixture::new(Some(&bytes));
+        let mut f = Fixture::new(Some(&bytes));
         assert!(f.h.state().recent().entries().is_empty());
         let n = f.h.state().notices();
         assert!(n.iter().any(|n| n.contains(expect)), "{expect}: {n:?}");
+        // A start-up warning of the Messages tab.
+        assert!(
+            f.h.state()
+                .messages()
+                .current()
+                .iter()
+                .any(|m| m.scope == Scope::Start
+                    && m.code == code::START_UP
+                    && m.text.contains(expect)),
+            "{expect}: {}",
+            f.message()
+        );
+        f.click("Messages");
         f.h.get_by_label_contains(expect);
     }
     // Bad entries are left out, the good ones kept.
@@ -507,13 +542,12 @@ fn missing_recent_files_are_shown_and_store_failures_said() {
     *f.settings.fail.borrow_mut() = Some("disk full".into());
     f.click("Example: 07-pocket-rect");
     assert!(f.h.state().job().is_some());
-    let m = f.h.state().message().unwrap();
-    assert!(!m.error);
+    assert_eq!(f.errors(), 0, "{}", f.message());
     assert!(
-        m.lines
-            .iter()
-            .any(|l| l.contains("cannot be saved: disk full")),
-        "{m:?}"
+        f.message()
+            .contains("recent_not_saved: the recent files list cannot be saved: disk full"),
+        "{}",
+        f.message()
     );
 }
 
@@ -582,14 +616,17 @@ fn a_drop_is_bounded() {
     let from = f.log_len();
     f.drop(&refs);
     assert!(f.ran(from).is_empty());
-    let m = f.h.state().message().unwrap();
-    assert!(m.error);
-    assert_eq!(m.lines.len(), MAX_DROPPED + 1);
+    let m = f.h.state().messages().current();
+    assert_eq!(m.len(), MAX_DROPPED + 1);
+    assert!(m.iter().all(|m| m.severity == Severity::Error));
+    assert_eq!(m[0].code, code::DROP_LEFT_OUT);
     assert!(
-        m.lines[0].starts_with(&format!("8 of the {} dropped files", MAX_DROPPED + 8)),
+        m[0].text
+            .starts_with(&format!("8 of the {} dropped files", MAX_DROPPED + 8)),
         "{}",
-        m.lines[0]
+        m[0].text
     );
+    assert!(m[1..].iter().all(|m| m.code == code::UNKNOWN_FILE_TYPE));
     f.drop(&["/w/README"]);
     assert!(
         f.message()

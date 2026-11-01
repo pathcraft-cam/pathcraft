@@ -15,9 +15,7 @@
 
 use crate::Shell;
 use pathcraft_engine::CommandError;
-use pathcraft_engine::Diagnostic;
 use pathcraft_engine::Location;
-use pathcraft_engine::Severity;
 use pathcraft_engine::commands::run::VERIFICATION_FAILED;
 use serde_json::Value;
 use serde_json::json;
@@ -137,12 +135,14 @@ pub enum Selection {
     NewOp(String),
 }
 
-/// A message under the ribbon: the last command's error with every problem it reported, or
-/// its warnings.
+/// A field an editor focuses when it is next drawn (click-to-locate from the Messages tab):
+/// the editor's key, the field's pointer in the value it edits, and the message, shown beside
+/// the field.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Message {
-    pub error: bool,
-    pub lines: Vec<String>,
+pub(crate) struct Focus {
+    pub editor: String,
+    pub pointer: String,
+    pub note: String,
 }
 
 /// The shell's editing state.
@@ -155,7 +155,7 @@ pub(crate) struct Workspace {
     pub last_result: Option<String>,
     pub selection: Selection,
     pub forms: BTreeMap<String, Form>,
-    pub message: Option<Message>,
+    pub focus: Option<Focus>,
     /// The Setup tab shows a new setup instead of the selected one.
     pub new_setup: bool,
     // Ribbon inputs.
@@ -190,27 +190,6 @@ pub(crate) fn location_text(l: &Location) -> String {
         Location::GcodeLine { line } => format!("G-code line {line}"),
         Location::Job { pointer } => format!("job {pointer}"),
     }
-}
-
-fn diagnostic_line(d: &Diagnostic) -> String {
-    let sev = match d.severity {
-        Severity::Error => "error",
-        Severity::Warning => "warning",
-        Severity::Info => "info",
-    };
-    match &d.location {
-        Some(l) => format!("{sev}: {}: {} (at {})", d.code, d.message, location_text(l)),
-        None => format!("{sev}: {}: {}", d.code, d.message),
-    }
-}
-
-pub(crate) fn error_message(e: &CommandError) -> Message {
-    let mut lines = vec![match &e.location {
-        Some(l) => format!("{}: {} (at {})", e.code, e.message, location_text(l)),
-        None => format!("{}: {}", e.code, e.message),
-    }];
-    lines.extend(e.diagnostics.iter().map(diagnostic_line));
-    Message { error: true, lines }
 }
 
 /// Is everything `op` (setup `s`, run-order index `o`) depends on the same in both jobs?
@@ -263,28 +242,16 @@ fn same_inputs(snapshot: &Value, current: &Value, setup_id: &str, op_id: &str) -
 }
 
 impl Shell {
-    /// Runs a command; an error becomes the message under the ribbon, warnings too.
+    /// Runs a command of the action under way ([`Shell::begin`]); its error, warnings and
+    /// notes go to the Messages tab.
     pub(crate) fn act(&mut self, id: &str, params: Value) -> Option<Value> {
         match self.call(id, params) {
             Ok(v) => {
-                let warnings: Vec<String> = v["diagnostics"]
-                    .as_array()
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(|d| serde_json::from_value::<Diagnostic>(d.clone()).ok())
-                            .filter(|d| d.severity != Severity::Info)
-                            .map(|d| diagnostic_line(&d))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                self.ws.message = (!warnings.is_empty()).then_some(Message {
-                    error: false,
-                    lines: warnings,
-                });
+                self.msgs.diagnostics(&v, id);
                 Some(v)
             }
             Err(e) => {
-                self.ws.message = Some(error_message(&e));
+                self.msgs.error(&e, id);
                 None
             }
         }
@@ -325,7 +292,7 @@ impl Shell {
             }
             Err(e) => {
                 if e.code != pathcraft_engine::code::NO_OPEN_JOB {
-                    self.ws.message = Some(error_message(&e));
+                    self.msgs.error(&e, "job.get");
                 }
                 None
             }
@@ -366,8 +333,8 @@ impl Shell {
     /// Calculates setups (`job.run` on the session's job: generate, post and verify, never one
     /// without the others) and records each outcome.
     pub(crate) fn calculate(&mut self, setups: Vec<String>) {
-        let mut errors = Vec::new();
         for id in setups {
+            self.begin(crate::messages::Scope::Calc(id.clone()));
             let Some(snapshot) = self.ws.job.as_ref().map(|j| j.job.clone()) else {
                 return;
             };
@@ -383,11 +350,13 @@ impl Shell {
                 }
                 Err(e) => {
                     self.ws.last_result = Some(format!("setup {id}: failed ({})", e.code));
-                    let mut m = error_message(&e);
-                    if let Some(first) = m.lines.first_mut() {
-                        *first = format!("setup {id}: {first}");
+                    if e.code == VERIFICATION_FAILED {
+                        // The findings are the Verify tab's; the message points there.
+                        let summary = CommandError::new(&e.code, e.message.clone());
+                        self.msgs.error(&summary, "job.run");
+                    } else {
+                        self.msgs.error(&e, "job.run");
                     }
-                    errors.extend(m.lines);
                     diagnostics = e
                         .diagnostics
                         .iter()
@@ -426,10 +395,6 @@ impl Shell {
         self.view_stale = true;
         // The playback showed the program before this calculation.
         self.view.clear_playback();
-        self.ws.message = (!errors.is_empty()).then_some(Message {
-            error: true,
-            lines: errors,
-        });
     }
 
     /// The status of operation `id` of the open job; `None` when there is no such operation.
@@ -503,11 +468,6 @@ impl Shell {
     /// The open job as `job.get` last returned it.
     pub fn job(&self) -> Option<&Value> {
         self.ws.job.as_ref().map(|j| &j.job)
-    }
-
-    /// The message under the ribbon.
-    pub fn message(&self) -> Option<&Message> {
-        self.ws.message.as_ref()
     }
 
     pub fn selection(&self) -> &Selection {

@@ -134,7 +134,8 @@ pub const OPENERS: &[(&str, &str)] = &[
 ];
 
 /// Buttons that run no command: they cancel an editor, move the 3D view, locate or acknowledge
-/// a finding, copy text, or are egui's window controls. Tabs ([`crate::RibbonTab`],
+/// a finding or a message, clear the messages or show them from the toast, copy text, or are
+/// egui's window controls. Tabs ([`crate::RibbonTab`],
 /// [`crate::LeftTab`], [`crate::BottomTab`]) and the rows of lists (tools, parts, operations,
 /// G-code lines and files, which select) run none either.
 pub const LOCAL: &[&str] = &[
@@ -150,11 +151,12 @@ pub const LOCAL: &[&str] = &[
     "Copy",
     "Copy MCP",
     "Copy all",
-    "Dismiss",
     // The Job tab's menu of recent files (its rows are `ROWS`), and emptying that list, which
     // changes only the settings store (M2b.5).
     "Open recent",
     "Clear recent files",
+    "Clear messages",
+    "Show messages",
     // An editor's collapsed section of the fields most jobs leave at their defaults (M2b.1).
     "Advanced",
     "Close window",
@@ -218,11 +220,11 @@ mod tests {
             tooltip("Import part").as_deref(),
             Some("Runs part.import, then job.edit")
         );
-        assert_eq!(tooltip("Dismiss"), None);
         assert_eq!(
             action("Recent part: plate.dxf in /w").map(|a| a.label),
             Some(crate::files::RECENT_PART)
         );
         assert_eq!(tooltip("Open…").as_deref(), Some("Runs job.open"));
+        assert_eq!(tooltip("Clear messages"), None);
     }
 }

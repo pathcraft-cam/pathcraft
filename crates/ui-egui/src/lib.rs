@@ -32,6 +32,7 @@ mod form;
 pub mod harness;
 pub mod icons;
 mod left_panel;
+pub mod messages;
 mod ribbon;
 mod simulation;
 pub mod status_bar;
@@ -39,7 +40,7 @@ pub mod theme;
 pub mod view3d;
 mod workspace;
 
-pub use workspace::Message;
+pub use messages::Message;
 pub use workspace::OpStatus;
 pub use workspace::Selection;
 // Where simulation playback is, for the G-code tab (`Shell::current_line`, M2.6).
@@ -126,16 +127,23 @@ pub enum BottomTab {
     Verify,
     Gcode,
     Commands,
+    Messages,
 }
 
 impl BottomTab {
-    pub const ALL: [BottomTab; 3] = [BottomTab::Verify, BottomTab::Gcode, BottomTab::Commands];
+    pub const ALL: [BottomTab; 4] = [
+        BottomTab::Verify,
+        BottomTab::Gcode,
+        BottomTab::Commands,
+        BottomTab::Messages,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             BottomTab::Verify => "Verify",
             BottomTab::Gcode => "G-code",
             BottomTab::Commands => "Commands",
+            BottomTab::Messages => "Messages",
         }
     }
 }
@@ -171,7 +179,7 @@ pub struct Shell {
     setups: Vec<String>,
     setup: Option<String>,
     log: Vec<CommandRecord>,
-    /// Problems found while starting (machine library, fonts); shown in the Verify tab, never
+    /// Problems found while starting (machine library, fonts); shown in the Messages tab, never
     /// dropped.
     notices: Vec<String>,
     /// Registry commands available, from `command.list` on the first frame.
@@ -193,6 +201,10 @@ pub struct Shell {
     panel: bottom_panel::Panel,
     /// File dialogs, the settings store, the recent files and the examples (M2b.5).
     files: files::Files,
+    /// The Messages tab (M2b.3).
+    msgs: messages::Messages,
+    /// Where the 3D view was drawn last frame, for the toast over it.
+    central: egui::Rect,
 }
 
 impl Shell {
@@ -216,6 +228,8 @@ impl Shell {
             repaint: false,
             panel: bottom_panel::Panel::default(),
             files: files::Files::default(),
+            msgs: messages::Messages::default(),
+            central: egui::Rect::NOTHING,
         }
     }
 
@@ -249,9 +263,11 @@ impl Shell {
         self.repaint = true;
     }
 
-    /// Adds problems found while starting; they stay visible in the Verify tab.
+    /// Adds problems found while starting; they stay visible in the Messages tab.
     pub fn with_notices(mut self, notices: Vec<String>) -> Self {
-        self.notices.extend(notices);
+        for n in notices {
+            self.notice(n);
+        }
         self
     }
 
@@ -304,20 +320,15 @@ impl Shell {
             Ok(v) => {
                 self.command_count = v["value"].as_array().map(Vec::len);
                 if self.command_count.is_none() {
-                    self.notices
-                        .push("command.list returned no command list".to_owned());
+                    self.notice("command.list returned no command list".to_owned());
                 }
             }
-            Err(e) => self
-                .notices
-                .push(format!("command.list failed: {}: {}", e.code, e.message)),
+            Err(e) => self.notice(format!("command.list failed: {}: {}", e.code, e.message)),
         }
         // The machine library, for new jobs and the Setup tab.
         match self.call("machine.list", json!({})) {
             Ok(v) => self.ws.machines = v["value"].as_array().cloned().unwrap_or_default(),
-            Err(e) => self
-                .notices
-                .push(format!("machine.list failed: {}: {}", e.code, e.message)),
+            Err(e) => self.notice(format!("machine.list failed: {}: {}", e.code, e.message)),
         }
         // The first machine of the library is the one for a new job until another is chosen.
         if let Some(first) = self.ws.machines.first().and_then(|m| m["id"].as_str()) {
@@ -369,13 +380,17 @@ impl Shell {
                         let e = if self.ws.job.is_none() {
                             CommandError::new(pathcraft_engine::code::NO_OPEN_JOB, "no job is open")
                         } else {
-                            CommandError::new("no_setup", "add a setup to see its part and stock")
+                            CommandError::new(
+                                messages::code::NO_SETUP,
+                                "add a setup to see its part and stock",
+                            )
                         };
                         self.view.load(Err(e));
                         self.view_stale = false;
                         self.view_setup = None;
                     }
                 }
+                self.central = ui.max_rect();
                 let action = self.view.ui(ui);
                 // No job: the start screen in the view's place (M2b.5).
                 if self.ws.job.is_none() {
@@ -388,6 +403,8 @@ impl Shell {
         self.follow_playback();
         self.tools_window(ui.ctx());
         self.drop_hint(ui.ctx());
+        let central = self.central;
+        self.toast_ui(ui.ctx(), central);
         if std::mem::take(&mut self.repaint) {
             ui.ctx().request_repaint();
         }

@@ -11,13 +11,20 @@
 //! and [`Settings`] (the app: a file in the user's configuration directory, written through its
 //! desktop `Host`; the tests: memory). Without them the dialog buttons are disabled with the
 //! reason, and no recent files are kept.
+//!
+//! Each file action starts an action of the Messages tab ([`crate::messages`]): open and save
+//! of [`Scope::Job`], an import of [`Scope::Import`], a drop of [`Scope::Drop`] (one drop is one
+//! action, whatever it opens and imports). Their errors go there, with the shell's codes in
+//! [`crate::messages::code`]; a problem with the stored recent files is a start-up notice.
 
-use crate::Message;
 use crate::Shell;
 use crate::icons::Icon;
+use crate::messages::Scope;
+use crate::messages::code;
 use crate::theme;
 use crate::theme::ActionButton;
 use egui::Ui;
+use pathcraft_engine::Severity;
 use serde_json::Value;
 use serde_json::json;
 use std::path::Path;
@@ -366,8 +373,12 @@ pub fn recent_label(e: &RecentEntry) -> String {
     }
 }
 
-fn error(lines: Vec<String>) -> Message {
-    Message { error: true, lines }
+/// The scope of an action on a file of `kind`.
+fn scope_of(kind: FileKind) -> Scope {
+    match kind {
+        FileKind::Job => Scope::Job,
+        FileKind::Part => Scope::Import,
+    }
 }
 
 impl Shell {
@@ -396,8 +407,8 @@ impl Shell {
         &self.files.recent
     }
 
-    /// Reads the recent files (first frame); a problem with them is a notice in the Verify
-    /// tab, and the list starts as much as could be read.
+    /// Reads the recent files (first frame); a problem with them is a start-up notice (the
+    /// Messages tab), and the list starts as much as could be read.
     pub(crate) fn load_recent(&mut self) {
         let Some(s) = &self.files.settings else {
             return;
@@ -407,9 +418,11 @@ impl Shell {
             Ok(Some(bytes)) => {
                 let (list, problems) = RecentFiles::parse(&bytes);
                 self.files.recent = list;
-                self.notices.extend(problems);
+                for p in problems {
+                    self.notice(p);
+                }
             }
-            Err(e) => self.notices.push(format!(
+            Err(e) => self.notice(format!(
                 "the recent files list cannot be read ({e}); it starts empty"
             )),
         }
@@ -424,22 +437,21 @@ impl Shell {
         self.store_recent();
     }
 
+    /// Writes the recent files list; a failure is a warning of the action under way, which
+    /// itself is done.
     fn store_recent(&mut self) {
         let bytes = self.files.recent.to_bytes();
         let Some(s) = self.files.settings.as_mut() else {
             return;
         };
         if let Err(e) = s.store(RECENT_NAME, &bytes) {
-            let line = format!("warning: the recent files list cannot be saved: {e}");
-            match &mut self.ws.message {
-                Some(m) => m.lines.push(line),
-                None => {
-                    self.ws.message = Some(Message {
-                        error: false,
-                        lines: vec![line],
-                    })
-                }
-            }
+            self.msgs.push(
+                Severity::Warning,
+                code::RECENT_NOT_SAVED,
+                format!("the recent files list cannot be saved: {e}"),
+                None,
+                None,
+            );
         }
     }
 
@@ -457,12 +469,19 @@ impl Shell {
         }
     }
 
-    /// Asks the dialog for a path; a cancel is `None`, a failure becomes the message.
+    /// An error of the action under way, with one of the shell's codes.
+    fn file_error(&mut self, code: &str, text: String) {
+        self.msgs.push(Severity::Error, code, text, None, None);
+    }
+
+    /// Asks the dialog for a path; a cancel is `None`, a failure is an error of the action
+    /// under way.
     fn pick(&mut self, save: bool, request: DialogRequest) -> Option<String> {
         let Some(d) = self.files.dialog.as_mut() else {
-            self.ws.message = Some(error(vec![
+            self.file_error(
+                code::NO_FILE_DIALOG,
                 "no file dialog is available: type the file's absolute path".into(),
-            ]));
+            );
             return None;
         };
         let picked = if save {
@@ -473,16 +492,20 @@ impl Shell {
         match picked {
             Picked::Path(p) if Path::new(&p).is_absolute() => Some(p),
             Picked::Path(p) => {
-                self.ws.message = Some(error(vec![format!(
-                    "{p}: the file dialog returned a relative path; type the absolute path"
-                )]));
+                self.file_error(
+                    code::FILE_DIALOG_FAILED,
+                    format!(
+                        "{p}: the file dialog returned a relative path; type the absolute path"
+                    ),
+                );
                 None
             }
             Picked::Cancelled => None,
             Picked::Failed(e) => {
-                self.ws.message = Some(error(vec![format!(
-                    "the file dialog failed: {e}; type the file's absolute path instead"
-                )]));
+                self.file_error(
+                    code::FILE_DIALOG_FAILED,
+                    format!("the file dialog failed: {e}; type the file's absolute path instead"),
+                );
                 None
             }
         }
@@ -502,6 +525,7 @@ impl Shell {
 
     /// *Open…*: the dialog picks a job file, `job.open` opens it.
     pub(crate) fn open_dialog(&mut self) {
+        self.begin(Scope::Job);
         let request = DialogRequest {
             title: "Open a job",
             filters: JOB_FILTERS,
@@ -509,13 +533,14 @@ impl Shell {
             file_name: None,
         };
         if let Some(path) = self.pick(false, request) {
-            self.open_file(&path, Some(FileKind::Job));
+            self.open_file(&path, FileKind::Job);
         }
     }
 
     /// *Import part…* (and the start screen's *Import a part…*): the dialog picks a part, which
     /// is imported into the open job, or into a new one.
     pub(crate) fn import_dialog(&mut self) {
+        self.begin(Scope::Import);
         let request = DialogRequest {
             title: "Import a part",
             filters: PART_FILTERS,
@@ -523,7 +548,7 @@ impl Shell {
             file_name: None,
         };
         if let Some(path) = self.pick(false, request) {
-            self.open_file(&path, Some(FileKind::Part));
+            self.open_file(&path, FileKind::Part);
         }
     }
 
@@ -541,6 +566,7 @@ impl Shell {
             Some(p) => file_name(p).to_owned(),
             None => format!("{name}.pcjob.json"),
         };
+        self.begin(Scope::Job);
         let request = DialogRequest {
             title: "Save the job as",
             filters: JOB_FILTERS,
@@ -554,9 +580,10 @@ impl Shell {
             "" => path.push_str(".pcjob.json"),
             "json" => {}
             other => {
-                self.ws.message = Some(error(vec![format!(
-                    "{path}: a job file ends in .json, not .{other}; nothing was saved"
-                )]));
+                self.file_error(
+                    code::JOB_FILE_EXTENSION,
+                    format!("{path}: a job file ends in .json, not .{other}; nothing was saved"),
+                );
                 return;
             }
         }
@@ -565,6 +592,7 @@ impl Shell {
 
     /// `job.save` to `path` (Save as, typed or picked); the file becomes a recent one.
     pub(crate) fn save_job_to(&mut self, path: &str) {
+        self.begin(Scope::Job);
         if self.edit("job.save", json!({ "path": path })).is_some() {
             self.remember(path, FileKind::Job);
         }
@@ -572,6 +600,7 @@ impl Shell {
 
     /// `job.save` to the job's own file.
     pub(crate) fn save_job(&mut self) {
+        self.begin(Scope::Job);
         if self.edit("job.save", json!({})).is_some()
             && let Some(p) = self.ws.job.as_ref().and_then(|j| j.path.clone())
         {
@@ -591,6 +620,7 @@ impl Shell {
             .unwrap_or("job")
             .to_owned();
         let setup = self.setup.clone().unwrap_or_default();
+        self.begin(Scope::Export(setup.clone()));
         let request = DialogRequest {
             title: "Export G-code to",
             filters: GCODE_FILTERS,
@@ -607,47 +637,68 @@ impl Shell {
         self.export();
     }
 
-    /// Opens a job file or imports a part, whichever `path` is by its extension: from a dialog
-    /// (`expected` is what it was asked for), a recent file, an example or a drop. A file of
-    /// another kind than expected, or of none, is an error and runs nothing.
-    pub(crate) fn open_file(&mut self, path: &str, expected: Option<FileKind>) {
-        let kind = kind_of(path);
-        match (kind, expected) {
-            (None, _) => self.ws.message = Some(error(vec![not_read(path)])),
-            (Some(FileKind::Part), Some(FileKind::Job)) => {
-                self.ws.message = Some(error(vec![format!(
+    /// Opens a job file or imports a part, as `expected`: from a dialog (what it was asked
+    /// for) or a recent file. A file of the other kind, or of none, is an error and runs
+    /// nothing.
+    pub(crate) fn open_file(&mut self, path: &str, expected: FileKind) {
+        self.begin(scope_of(expected));
+        match (kind_of(path), expected) {
+            (None, _) => self.file_error(code::UNKNOWN_FILE_TYPE, not_read(path)),
+            (Some(FileKind::Part), FileKind::Job) => self.file_error(
+                code::WRONG_FILE_TYPE,
+                format!(
                     "{path} is a part, not a job file (.json): import it with Import part… or \
                      drop it on the window"
-                )]));
-            }
-            (Some(FileKind::Job), Some(FileKind::Part)) => {
-                self.ws.message = Some(error(vec![format!(
+                ),
+            ),
+            (Some(FileKind::Job), FileKind::Part) => self.file_error(
+                code::WRONG_FILE_TYPE,
+                format!(
                     "{path} is a job file, not a part: open it with Open… or drop it on the \
                      window"
-                )]));
+                ),
+            ),
+            (Some(FileKind::Job), FileKind::Job) => {
+                self.open_job_file_in(path);
             }
-            (Some(FileKind::Job), _) => self.open_job_file(path),
-            (Some(FileKind::Part), _) => self.import_into_job(path),
+            (Some(FileKind::Part), FileKind::Part) => self.import_into_job_in(path),
         }
     }
 
-    /// `job.open` of a job file; it becomes a recent file.
+    /// `job.open` of a job file (the typed path, an example); it becomes a recent file.
     pub(crate) fn open_job_file(&mut self, path: &str) {
+        self.begin(Scope::Job);
+        self.open_job_file_in(path);
+    }
+
+    /// [`Shell::open_job_file`] within the action under way; false when it did not open.
+    fn open_job_file_in(&mut self, path: &str) -> bool {
         let p = json!({ "path": path, "discard": self.ws.discard });
-        if self.open_job("job.open", p) {
+        let opened = self.open_job_in("job.open", p);
+        if opened {
             self.remember(path, FileKind::Job);
         }
+        opened
     }
 
     /// Imports a part into the open job; without one, a new job for the machine chosen in the
-    /// Job tab, named after the file, comes first.
+    /// Job tab, named after the file, comes first. One import action, the new job included.
     pub(crate) fn import_into_job(&mut self, path: &str) {
+        self.begin(Scope::Import);
+        self.import_into_job_in(path);
+    }
+
+    /// [`Shell::import_into_job`] within the action under way.
+    fn import_into_job_in(&mut self, path: &str) {
         if self.ws.job.is_none() {
             if self.ws.new_machine.is_empty() {
-                self.ws.message = Some(error(vec![format!(
-                    "{path}: no job is open and the machine library is empty, so no new job \
-                     can be started for it"
-                )]));
+                self.file_error(
+                    code::NO_MACHINE,
+                    format!(
+                        "{path}: no job is open and the machine library is empty, so no new \
+                         job can be started for it"
+                    ),
+                );
                 return;
             }
             let p = json!({
@@ -655,7 +706,7 @@ impl Shell {
                 "name": stem(path),
                 "discard": self.ws.discard,
             });
-            if !self.open_job("job.new", p) {
+            if !self.open_job_in("job.new", p) {
                 return;
             }
         }
@@ -693,65 +744,60 @@ impl Shell {
         self.repaint = true;
     }
 
-    /// The work of [`Shell::drop_files`] on the dropped paths (or why one has none).
+    /// The work of [`Shell::drop_files`] on the dropped paths (or why one has none): one
+    /// action of [`Scope::Drop`], so every message of what it opened and imported stays, in
+    /// order, followed by the files it did not use.
     pub(crate) fn open_dropped(&mut self, paths: Vec<Result<String, String>>) {
-        let mut problems: Vec<String> = Vec::new();
+        self.begin(Scope::Drop);
+        let mut problems: Vec<(&'static str, String)> = Vec::new();
         let mut job: Option<String> = None;
         let mut parts: Vec<String> = Vec::new();
         let total = paths.len();
         if total > MAX_DROPPED {
-            problems.push(format!(
-                "{} of the {total} dropped files were left out: one drop takes at most \
-                 {MAX_DROPPED}",
-                total - MAX_DROPPED
+            problems.push((
+                code::DROP_LEFT_OUT,
+                format!(
+                    "{} of the {total} dropped files were left out: one drop takes at most \
+                     {MAX_DROPPED}",
+                    total - MAX_DROPPED
+                ),
             ));
         }
         for p in paths.into_iter().take(MAX_DROPPED) {
             match p {
-                Err(e) => problems.push(e),
+                Err(e) => problems.push((code::DROPPED_PATH_UNUSABLE, e)),
                 Ok(p) => match kind_of(&p) {
                     Some(FileKind::Job) if job.is_none() => job = Some(p),
-                    Some(FileKind::Job) => problems.push(format!(
-                        "{p}: only one job opens at a time; it was not opened"
+                    Some(FileKind::Job) => problems.push((
+                        code::DROP_LEFT_OUT,
+                        format!("{p}: only one job opens at a time; it was not opened"),
                     )),
                     Some(FileKind::Part) => parts.push(p),
-                    None => problems.push(not_read(&p)),
+                    None => problems.push((code::UNKNOWN_FILE_TYPE, not_read(&p))),
                 },
             }
         }
-        // Every action's own message (an error, or warnings) is kept, in order.
-        let mut lines: Vec<String> = Vec::new();
-        let mut failed = false;
-        let mut collect = |shell: &mut Shell| {
-            if let Some(m) = shell.ws.message.take() {
-                failed |= m.error;
-                lines.extend(m.lines);
-            }
+        let job_failed = match &job {
+            Some(j) => !self.open_job_file_in(j),
+            None => false,
         };
-        let mut job_failed = false;
-        if let Some(j) = &job {
-            self.open_job_file(j);
-            job_failed = self.ws.job.as_ref().and_then(|o| o.path.as_deref()) != Some(j.as_str());
-            collect(self);
-        }
         if job_failed && !parts.is_empty() {
             // Into whichever job happens to be open instead would surprise.
-            problems.push(format!(
-                "{}: not imported, because the job dropped with them did not open",
-                parts.join(", ")
+            problems.push((
+                code::DROP_LEFT_OUT,
+                format!(
+                    "{}: not imported, because the job dropped with them did not open",
+                    parts.join(", ")
+                ),
             ));
             parts.clear();
         }
         for p in parts {
-            self.import_into_job(&p);
-            collect(self);
+            self.import_into_job_in(&p);
         }
-        let failed = failed || !problems.is_empty();
-        lines.extend(problems);
-        self.ws.message = (!lines.is_empty()).then_some(Message {
-            error: failed,
-            lines,
-        });
+        for (code, text) in problems {
+            self.file_error(code, text);
+        }
     }
 
     /// While files are dragged over the window: what dropping them does.
@@ -819,7 +865,7 @@ impl Shell {
             if in_menu {
                 ui.close();
             }
-            self.open_file(&e.path, Some(e.kind));
+            self.open_file(&e.path, e.kind);
         }
     }
 
@@ -895,6 +941,7 @@ impl Shell {
                             .add(ActionButton::new("Clear recent files").small())
                             .clicked()
                         {
+                            self.begin(Scope::Job);
                             self.files.recent.clear();
                             self.store_recent();
                         }

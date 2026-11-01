@@ -140,7 +140,7 @@ fn recent_files_persist_in_the_config_directory() {
     dialog.pick(&job);
     h.get_by_label("Open a job…").click();
     h.run();
-    assert!(h.state().job().is_some(), "{:?}", h.state().message());
+    assert!(h.state().job().is_some(), "{:?}", h.state().problem_lines());
     let stored = std::fs::read_to_string(config.join("recent.json")).unwrap();
     assert!(stored.contains(&job), "{stored}");
     drop(h);
