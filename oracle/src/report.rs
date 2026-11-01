@@ -172,7 +172,9 @@ pub struct Metrics {
     pub achievable_skipped_cells: u64,
     /// Measured scallop (mm): the highest final stock above its target (part + allowance, or
     /// the achievable surface) among the cells counted as covered, i.e. within `scallop_max +
-    /// tol.leftover` of it. Reported when the program uses a ball or bull-nose cutter.
+    /// tol.leftover` of it, both measured normal to the part's surface (D54: the height above
+    /// the target times cos θ of the facet under the cell). Reported when the program uses a
+    /// ball or bull-nose cutter.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scallop_mm: Option<f64>,
     pub part_closed: bool,

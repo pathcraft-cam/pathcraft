@@ -589,12 +589,28 @@ const EDGE_EPS: f64 = 1e-9;
 /// covering the centre, `-∞` where none does. Vertical triangles cover no centre on their own;
 /// their neighbours' shared edges do (edges count as covered).
 pub fn part_heights(mesh: &Mesh, g: &Grid) -> Vec<f32> {
+    part_surface(mesh, g).0
+}
+
+/// [`part_heights`] and, per cell, `cos θ` of the facet that gives the height (`|n_z|` of its
+/// unit normal; 1 where no triangle covers the centre): the slope the normal leftover measure
+/// divides out (oracle.md §2 step 4, D54). On a tie (a centre on a shared edge, both facets at
+/// the same height) the larger `cos θ` is kept, the measure closer to the axial one.
+pub fn part_surface(mesh: &Mesh, g: &Grid) -> (Vec<f32>, Vec<f32>) {
     let mut out = vec![f32::NEG_INFINITY; g.cells()];
+    let mut cos = vec![1.0f32; g.cells()];
     for [p, q, r] in mesh.iter_triangles() {
         let det = (q.x - p.x) * (r.y - p.y) - (r.x - p.x) * (q.y - p.y);
         if det == 0.0 || !det.is_finite() {
             continue;
         }
+        let n = (q - p).cross(r - p);
+        let len = n.length();
+        let c = if len > 0.0 && len.is_finite() {
+            (n.z.abs() / len) as f32
+        } else {
+            1.0
+        };
         let (i_lo, i_hi) = g.i_range(p.x.min(q.x).min(r.x), p.x.max(q.x).max(r.x));
         let (j_lo, j_hi) = g.j_range(p.y.min(q.y).min(r.y), p.y.max(q.y).max(r.y));
         for j in j_lo..j_hi {
@@ -611,13 +627,17 @@ pub fn part_heights(mesh: &Mesh, g: &Grid) -> Vec<f32> {
                     continue;
                 }
                 let z = (u * p.z + v * q.z + w * r.z) as f32;
-                if let Some(c) = out.get_mut(j * g.nx + i)
-                    && z > *c
-                {
-                    *c = z;
+                let k = j * g.nx + i;
+                if let (Some(h), Some(cc)) = (out.get_mut(k), cos.get_mut(k)) {
+                    if z > *h {
+                        *h = z;
+                        *cc = c;
+                    } else if z == *h {
+                        *cc = cc.max(c);
+                    }
                 }
             }
         }
     }
-    out
+    (out, cos)
 }

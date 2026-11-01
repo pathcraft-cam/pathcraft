@@ -1,6 +1,6 @@
 # Oracle (`oracle/`, crate `pathcraft-oracle`) **[ORACLE]**
 
-> **Last reviewed:** 2026-10-28 (M2 close)
+> **Last reviewed:** 2026-11-01 (M3.14)
 
 This file belongs to the owner. Nothing in it changes without the owner's approval (AGENTS.md
 rule 1 and "Owner questions"); it is a separate file so that `CODEOWNERS` can protect it. The
@@ -23,8 +23,8 @@ leftover inside a tab-sized band, never a `block` finding.
 
 The oracle uses `pathcraft-mesh` for the mesh type and STL reading only. Since M3 that crate also
 holds generator code, its BVH queries and drop-cutter (`for_each_in_xy`, `triangles_in_xy`,
-`drop_at`, `drop_many`), which the oracle may never call: they are on its `deny_calls`, which
-`cargo xtask layers` enforces, and the oracle has its own BVH (#78).
+`ray_hit`, `drop_at`, `drop_many`), which the oracle may never call: they are on its
+`deny_calls`, which `cargo xtask layers` enforces, and the oracle has its own BVH (#78).
 
 **Enforcement.** `.github/CODEOWNERS` names the owner for `oracle/`, this file,
 `crates/gcode/` and `crates/reference/`, and branch protection on `main` requires the owner's review for them. While the
@@ -56,6 +56,11 @@ verify(gcode_text, VerifyInput {
 
 The oracle has no `Job` type. The engine (or the CLI `verify` command) converts job data into these
 plain inputs. Because the oracle cannot see `Job`, it cannot share its bugs.
+
+**Tools** are read as data, without `pathcraft-tool`'s helpers: a flat, ball or bull-nose end
+mill becomes the oracle's own cutter shape, its measured diameter (`measured_d`) replacing the
+nominal one; a bull-nose keeps its corner radius as written, and the oracle checks it
+(`0 < r < d/2`, finite) itself, else `invalid_input`. Other cutter kinds are `unsupported`.
 
 **The part** is exactly the mesh the job used, so strategies and oracle never judge different
 geometry. How closely that mesh follows a CAD model (STEP or 3MF tessellation) is the importer's
@@ -260,8 +265,20 @@ pub trait HeightField: StockModel {
      the grid read as a full-depth gouge wherever a cell centre fell into it (#13). The report
      gives location, depth, and the line of the move that caused it (the move that produced the
      cell's final height, step 3).
-   * **Unexpected leftover**: `stock_h[q] > max(part_h[q] + allowance_z, ach[q]) + scallop_max + tol.leftover`
-     and `q` not excused by a declared ignore region.
+   * **Unexpected leftover**: `(stock_h[q] − max(target[q], ach[q]))·cos θ[q] > scallop_max + tol.leftover`
+     and `q` not excused by a declared ignore region, with `cos θ[q]` the slope of the part
+     facet that gives `part_h[q]` (1 where no part covers `q`; on a shared edge the larger).
+     Leftover is measured **normal to the part's surface** (D54): a cusp of normal height `h`
+     on a slope θ stands `h / cos θ` above the target, so along Z no finite stepover would hold
+     a fixed limit on a steep wall, although the part is cut correctly. The product is exact
+     for a layer parallel to a plane and follows the scallop height of the literature (Choi
+     and Jerard). Coverage and `scallop_mm` use the same measure; gouges and every safety check
+     keep the heights along Z. The excess a finding reports (its value, `max_leftover_mm`)
+     stays the height along Z above its target (proposed to the owner in M3.14's pull
+     request). On a slope the achievable surface, widened by `h` per cell (above), stands
+     `h·tan θ` above a plane target, so it excuses up to `h·sin θ` normal to the surface beyond
+     the limit (0.031 mm at 60°, at most `h` = 0.035 mm); this held along Z before D54 too
+     (test `a_layer_just_past_the_limit_normal_to_the_surface_is_still_leftover`).
    * **Ignore regions** (`IgnoreRegion { shape, top }`): leftover the job declares intended,
      such as a profile's holding tab. The shape is a `Polygon` in the XY plane (even-odd) or a
      `Tab { span, radius }`: the points within `radius` of the tool-centre path `span` that lie
@@ -278,7 +295,7 @@ pub trait HeightField: StockModel {
      the placement rule of architecture §3, and the engine passes them as `Tab` regions with
      the tab's top.
 5. **Report** (JSON, deterministic): pass/fail, counts and the worst instances of every check,
-   coverage `%` (cells within tolerance of target or excused by an ignore region), removed volume, max gouge, max leftover,
+   coverage `%` (cells within tolerance of target, normal to the part's surface, or excused by an ignore region), removed volume, max gouge, max leftover,
    simulator resolution and sampling error bounds, runtime (informational, excluded from golden
    comparisons).
 
@@ -289,7 +306,7 @@ pub trait HeightField: StockModel {
    |---|---|---|
    | **block** | The program fails. `job.run` returns the error `verification_failed` with every finding as a diagnostic, and writes no file (architecture §13). | `parse_error` and `unsupported_construct` (step 1), `unsupported_axis_mode`, `unsupported` (a construct or input this build cannot judge yet: other cutters, keep-down rapids, an arc of too many chords, a machine-frame fixture without `wcs_origin`), `invalid_input` (malformed oracle input: non-finite limits, bad tool data, a grid too large even when coarsened), `preamble`, `feed_limit`, `rpm_limit`, `feed_missing` (feed move without F), `unknown_tool`, `envelope`, `rapid_contact`, `rapid_clearance`, `shank_contact`, `fixture_contact`, `spindle_off_cut`, `ramp_angle`, `gouge` (either finder), `part_not_closed` |
    | **warn** | The file is written. The warning stays visible until the job changes and can be acknowledged, not hidden (architecture §9.1). | `unexpected_leftover` (each region with location, area and max height), `envelope_span_only` (no `wcs_origin`), `grid_coarsened` (by the cell cap, §3), `gcode_warning` (a parser warning not listed in step 1, with its code) |
-   | **metric** | A number in the report; the corpus compares it with its floors (§5). | coverage, removed volume, max leftover, measured scallop (`scallop_mm`: the highest stock above its target among the cells counted as covered; reported for programs with a ball or bull-nose cutter), `ignored_leftover` (leftover in a declared `ignore_region`, with its area), resolution and error bounds, the blind-spot statement, runtime |
+   | **metric** | A number in the report; the corpus compares it with its floors (§5). | coverage, removed volume, max leftover, measured scallop (`scallop_mm`: the highest stock above its target among the cells counted as covered, normal to the part's surface; reported for programs with a ball or bull-nose cutter), `ignored_leftover` (leftover in a declared `ignore_region`, with its area), resolution and error bounds, the blind-spot statement, runtime |
 
    Leftover is not a safety finding on its own: material that one file leaves and the next one
    hits is a `rapid_contact`, `shank_contact` or `gouge`, because a split job is verified as one
@@ -308,7 +325,7 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 | Sweep accuracy | exact per cell (golden section to 1e-7 mm) | No sampling error term. |
 | Arc chordal error in sim | ≤ cell / 20 (0.0025 mm) from arc to chord, along every axis; the exact part, fixture and shank checks grow and lower the cutter by it | The chord lies inside the arc, so growing the cutter keeps those checks on the safe side. |
 | `tol.gouge` | **0.01 mm** | Gouges are the worst failure. At the corpus cell size this is the strictest value that still clears f32 noise and post rounding (0.001 mm). It holds everywhere, walls included, because the exact part check (§2, step 3b) does not depend on the grid. |
-| `tol.leftover` | **0.02 mm** above target (`target = part + allowance`, or the achievable surface) | Looser than gouge. Leftover material is a quality issue, not a safety one. |
+| `tol.leftover` | **0.02 mm** above target (`target = part + allowance`, or the achievable surface), measured normal to the part's surface (D54, §2 step 4) | Looser than gouge. Leftover material is a quality issue, not a safety one. |
 | `scallop_max` | from the operation (declared), default 0.01 mm for finishing | Scallops are expected. Their declared height is checked against the analytic formula. |
 | `tol.rapid_contact` | **0** removed cells (any contact is an error) | Rapids must never touch stock. |
 | Fixture contact | **0 mm**: any overlap of the tool column with a `KeepOut` box below its top, decided exactly (no grid, no noise allowance) | A clamp hit is a crash. Tool data and fixtures are exact numbers, so no f32 noise arises. |
@@ -320,7 +337,7 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 | Envelope | exact (0 mm margin), tool tip position | Holder or stick-out envelope comes later with holder geometry. |
 | Post arc rounding | radius mismatch ≤ **0.001 mm** after rounding; IJK only, never R-format; ≤ 180° per block | Beats the strictest *documented* controller limit (NIST RS274NGC / Mach3: 0.002 mm). GRBL's limit is not documented. See [gcode.md](gcode.md) §1. |
 | Analytic: volume | `|V_sim − V_true| ≤ √2·P·cell·d` (P = boundary length, d = depth) and ≤ 1 % | Derived from boundary-cell count. Typical observed error is far smaller. |
-| Analytic: scallop | `h_true − m·cell/2 − e − 1e-4 ≤ h_meas ≤ h_true + 1e-4` (`m` = slope of the stock above the surface at the cusp; `e` = how far the program's chords sag below its curved passes, 0 for straight passes; the `e` term is proposed to the owner in M3.3's pull request, #65) | A cusp between samples is under-measured by at most slope × half cell. Chords lie inside a convex pass, so they cut lower and under-measure the cusp by at most their sag. Hemisphere R25, ball R3, stepover 1.0: `h_true` = 0.0376 mm at the top (test `ball_raster_on_the_hemisphere_matches_the_closed_form_cell_by_cell`). |
+| Analytic: scallop | `h_true − m·cell/2 − e − 1e-4 ≤ h_meas ≤ h_true + 1e-4` (`m` = slope of the stock above the surface at the cusp; `e` = how far the program's chords sag below its curved passes, 0 for straight passes; the `e` term is proposed to the owner in M3.3's pull request, #65) | A cusp between samples is under-measured by at most slope × half cell. Chords lie inside a convex pass, so they cut lower and under-measure the cusp by at most their sag. Hemisphere R25, ball R3, stepover 1.0: `h_true` = 0.0376 mm at the top (test `ball_raster_on_the_hemisphere_matches_the_closed_form_cell_by_cell`). Measured normal to the surface (D54) the band is the same, scaled by `cos θ`; a raster at 0°, 30°, 60° and 75° with the passes 1.0 mm apart along the surface measures the same normal cusp, 0.0420 mm, within it (test `a_ball_raster_leaves_the_same_normal_cusp_on_every_slope_and_covers_it`). |
 | Analytic: hole position | centroid of removed cells within **0.25 × cell** of nominal | Digitised-disk centroid error is a small fraction of a cell. |
 
 Rationale for "slow and simple": with a 6 mm tool at 0.05 mm, a 1 mm move touches ~3 k cells
@@ -367,7 +384,9 @@ report counts them (`achievable_skipped_cells`).
   the closed-form volume (area minus corner fillets of radius R, times depth).
 * **Ball-end scallop** on a flat floor: `h = R − √(R² − (s/2)²)`. Stepover is chosen as a multiple
   of the cell so cusps land on sample points.
-* **Scallop on a slope** θ: effective stepover `s/cos θ` for raster passes perpendicular to the slope.
+* **Scallop on a slope** θ: effective stepover `s/cos θ` for raster passes perpendicular to the slope;
+  through `verify`, the same normal cusp on every slope from 0° to 75° at full coverage when the
+  stepover keeps the spacing along the surface fixed (D54).
 * **Hemisphere** R25, ball R3, raster stepover 1.0: the ball's centre runs on circles of the sphere
   of radius 28, so its lower envelope over a column is the inner surface of a torus,
   `z = √((Q − w)² − x²)` (`Q` the circle's radius, `w = √(R² − (y − y_k)²)`): every cell is
@@ -393,8 +412,9 @@ report counts them (`achievable_skipped_cells`).
 
 ## 5. Reference corpus (`corpus/`)
 
-Each part directory holds `job.json`, the part (`part.stl`, `part.dxf` or `part.svg`;
-`part.step` from M3), `expect.json` and `README.md` (what it tests). `expect.json` names the job
+Each part directory holds `job.json`, the part (`part.stl`, `part.dxf` or `part.svg`; STEP
+files are not committed here: the NIST STEP corpus lives in `p3rd1x/pathcraft-corpus`, fetched
+at a pinned commit by `xtask`, D50), `expect.json` and `README.md` (what it tests). `expect.json` names the job
 and the applicable operations, and holds the part's **floors**: `min_coverage_pct`,
 `max_gouge_mm`, `max_leftover_mm` (the largest height of unexpected leftover above its target,
 not an area) and `max_warnings` (the report's `warn` findings). Planned, not built yet: a
