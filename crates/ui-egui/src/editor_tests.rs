@@ -673,3 +673,146 @@ fn the_3d_view_follows_edits_and_calculate() {
     );
     assert!(h.state().log().iter().all(|r| r.error.is_none()));
 }
+
+const BLOCK_STL: &[u8] = include_bytes!("../../../corpus/01-block/part.stl");
+
+/// The 3D operations (M3.10): their editors add a Z-level roughing, a raster up to 45° and a
+/// waterline from 45° (D53) to a job on a mesh part, each one `op.add`; the raster's editor
+/// changes its stepover (mm) with one `op.update`, and a stepover wider than the tool is the
+/// engine's error at the field, shown, the job unchanged.
+#[test]
+fn the_3d_operation_editors_add_and_change_zlevel_raster_and_waterline() {
+    let mut host = MemHost::default();
+    host.files
+        .insert("/w/part.stl".to_owned(), BLOCK_STL.to_vec());
+    let mut h = ui(shell_with(host));
+    let job = json!({
+        "schema": "pathcraft.job/1",
+        "meta": { "name": "block" },
+        "machine": { "ref": { "id": "generic-grbl-300x300" } },
+        "tools": [{
+            "id": "ball6",
+            "tool": {
+                "number": 1, "name": "6 mm ball", "cutter": { "kind": "ball", "d": 6 },
+                "flute_length": 20, "shank_d": 6, "stickout": 30, "gauge_length": 70,
+                "flutes": 2, "center_cutting": true
+            }
+        }],
+        "parts": [{
+            "id": "block",
+            "source": {
+                "path": "/w/part.stl",
+                "sha256": pathcraft_engine::sha256::hex(BLOCK_STL),
+                "format": "stl"
+            }
+        }],
+        "setups": [{
+            "id": "top",
+            "stock": { "shape": { "box": { "min": [0, 0, 0], "max": [100, 60, 21] } }, "material": "aluminium" },
+            "wcs": { "register": "G54", "origin": { "stock_corner": { "x": "min", "y": "min", "z": "top" } } },
+            "operations": []
+        }]
+    });
+    assert!(
+        h.state_mut()
+            .edit("job.open", json!({ "job": job }))
+            .is_some(),
+        "{:?}",
+        h.state().problem_lines()
+    );
+    h.run();
+    let feeds = [
+        ("Spindle (rpm)", "18000"),
+        ("Cut feed (mm/min)", "1500"),
+        ("Plunge feed (mm/min)", "300"),
+    ];
+
+    click(&mut h, "Toolpaths");
+    click(&mut h, "Add Z-level roughing");
+    type_into(&mut h, "Operation id", "rough");
+    for (label, text) in feeds {
+        type_into(&mut h, label, text);
+    }
+    type_into(&mut h, "Stepover (fraction of diameter)", "0.3");
+    type_into(&mut h, "Allowance XY (mm)", "0.3");
+    click(&mut h, "Add the operation");
+
+    click(&mut h, "Add raster finishing");
+    type_into(&mut h, "Operation id", "shallow");
+    for (label, text) in feeds {
+        type_into(&mut h, label, text);
+    }
+    type_into(&mut h, "Stepover (mm)", "1");
+    choose(&mut h, "Pattern", "one_way");
+    click(&mut h, "Slope limit");
+    type_into(&mut h, "Greatest slope (deg)", "45");
+    click(&mut h, "Add the operation");
+
+    click(&mut h, "Add waterline");
+    type_into(&mut h, "Operation id", "steep");
+    for (label, text) in feeds {
+        type_into(&mut h, label, text);
+    }
+    choose(&mut h, "Direction", "conventional");
+    type_into(&mut h, "Step down (mm)", "1");
+    click(&mut h, "Slope limit");
+    type_into(&mut h, "Least slope (deg)", "45");
+    click(&mut h, "Add the operation");
+
+    let ops = h.state().job().unwrap()["setups"][0]["operations"].clone();
+    assert_eq!(
+        ops.as_array().map(Vec::len),
+        Some(3),
+        "{:?}",
+        h.state().problem_lines()
+    );
+    assert_eq!(
+        ops[0]["kind"],
+        json!({ "zlevel": { "stepover": 0.3, "pattern": "offset", "angle": 0.0,
+                            "direction": "climb" } })
+    );
+    assert_eq!(ops[0]["heights"]["allowance_xy"], json!(0.3));
+    assert_eq!(
+        ops[1]["kind"],
+        json!({ "dropcutter": { "stepover": 1.0, "angle": 0.0, "pattern": "one_way",
+                                "slope": { "max_deg": 45.0 } } })
+    );
+    assert_eq!(
+        ops[2]["kind"],
+        json!({ "waterline": { "direction": "conventional", "flat_levels": true,
+                               "slope": { "min_deg": 45.0 } } })
+    );
+    assert_eq!(ops[2]["heights"]["step_down"], json!(1.0));
+    assert_eq!(
+        ids(h.state()),
+        [
+            "command.list",
+            "machine.list",
+            "job.open",
+            "op.add",
+            "op.add",
+            "op.add"
+        ]
+    );
+
+    // The raster's editor: one op.update.
+    h.state_mut().ws.selection = Selection::Op("shallow".into());
+    h.run();
+    type_into(&mut h, "Stepover (mm)", "1.5");
+    click(&mut h, "Apply operation");
+    let op = &h.state().job().unwrap()["setups"][0]["operations"][1];
+    assert_eq!(op["kind"]["dropcutter"]["stepover"], json!(1.5));
+    assert_eq!(ids(h.state()).last(), Some(&"op.update"));
+
+    // Wider than the 6 mm ball: refused at the field, the job unchanged.
+    let before = h.state().job().cloned();
+    type_into(&mut h, "Stepover (mm)", "10");
+    click(&mut h, "Apply operation");
+    assert_eq!(h.state().job().cloned(), before);
+    let m = h.state().problem_lines();
+    assert!(
+        m.iter()
+            .any(|l| l.contains("/setups/0/operations/1/kind/dropcutter/stepover")),
+        "{m:?}"
+    );
+}

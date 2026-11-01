@@ -48,6 +48,7 @@ fn ctx(stock: Aabb3, cutter: Cutter) -> Context {
         heights: Heights::default(),
         safe_z: stock.max.z + 5.0,
         planar: None,
+        solid: None,
         select: Selection::All,
         wants_leads: false,
         helix_r: None,
@@ -60,6 +61,7 @@ fn raster(stepover: f64) -> Raster {
         angle: 0.0,
         pattern: FacingPattern::Zigzag,
         boundary: Boundary::Stock,
+        slope: None,
     }
 }
 
@@ -687,4 +689,68 @@ fn the_chains_link_with_plunges_and_refuse_leads() {
         assert_eq!(ch.line_room, [0.0, 0.0]);
         assert_eq!(ch.material_top, 26.0);
     }
+}
+
+#[test]
+fn a_slope_limit_keeps_the_passes_where_the_footprint_covers_shallow_facets() {
+    // A dome R25 over 16 × 16 mm: slopes up to about 27°. Up to 10° the facets lie within
+    // 25 · sin 10° ≈ 4.34 mm of the axis, so the ball R3 keeps every position within about
+    // 7.34 mm of it, and there exactly the positions of the unlimited raster.
+    let part = cap(25.0, 12.0, 0.0, 120);
+    let stock = Aabb3 {
+        min: v3(-8.0, -8.0, 0.0),
+        max: v3(8.0, 8.0, 26.0),
+    };
+    let c = ctx(stock, BALL);
+    let full = plan(&raster(1.0), &c, &part).unwrap();
+    let mut limited = raster(1.0);
+    limited.slope = Some(Slope {
+        min_deg: None,
+        max_deg: Some(10.0),
+    });
+    let p = plan(&limited, &c, &part).unwrap();
+    assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+    let reach = 25.0 * m::sin(m::deg_to_rad(10.0)) + 3.0;
+    let pts: Vec<Vec3> = p
+        .toolpath
+        .chains
+        .iter()
+        .flat_map(|ch| ch.points.iter().copied())
+        .collect();
+    let mut furthest: f64 = 0.0;
+    for q in &pts {
+        let r = q.xy().length();
+        // The facets are a grid's, so their slope steps: allow a facet's width.
+        assert!(r <= reach + 0.2, "{q} is {r} from the axis, beyond {reach}");
+        furthest = furthest.max(r);
+    }
+    assert!(furthest > reach - 0.5, "{furthest} vs {reach}");
+    // Inside, the limited raster is the full one.
+    for ch in &full.toolpath.chains {
+        for q in &ch.points[..ch.points.len() - 1] {
+            if q.xy().length() < reach - 0.5 {
+                let near = pts
+                    .iter()
+                    .map(|r| (*r - *q).length())
+                    .fold(f64::INFINITY, f64::min);
+                assert!(near <= 1e-9, "{q}: {near}");
+            }
+        }
+    }
+    // Every move still stays on the surface.
+    let (dip, _) = worst_dip(&p, &cl(&part, BALL, 0.0), 8);
+    assert!(dip <= CHORD_TOL, "{dip}");
+    // A range no facet lies in is an error at the field.
+    limited.slope = Some(Slope {
+        min_deg: Some(60.0),
+        max_deg: None,
+    });
+    let e = plan(&limited, &c, &part).unwrap_err();
+    assert_eq!(
+        (e.code, e.pointer.as_str()),
+        (
+            code::NOTHING_TO_CUT,
+            "/setups/0/operations/0/kind/dropcutter/slope"
+        )
+    );
 }

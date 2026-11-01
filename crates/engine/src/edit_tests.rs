@@ -131,15 +131,7 @@ fn ops(ctx: &Ctx) -> Vec<(String, &'static str)> {
     job.setups
         .iter()
         .flat_map(|s| s.operations.iter())
-        .map(|o| {
-            let k = match o.kind {
-                pathcraft_job::OpKind::Facing(_) => "facing",
-                pathcraft_job::OpKind::Profile(_) => "profile",
-                pathcraft_job::OpKind::Pocket(_) => "pocket",
-                pathcraft_job::OpKind::Drill(_) => "drill",
-            };
-            (o.id.clone(), k)
-        })
+        .map(|o| (o.id.clone(), o.kind.name()))
         .collect()
 }
 
