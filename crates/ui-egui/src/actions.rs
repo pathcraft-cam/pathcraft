@@ -56,18 +56,19 @@ pub const ACTIONS: &[Action] = &[
     calculate("Calculate all"),
     // Ribbon, Export tab.
     act("Export G-code", &["job.run"]),
-    // Left panel, Setup tab.
+    // Left panel, Setup tab. An editor checks the job its edit would leave with the job
+    // validator before it sends the edit (M2b.4); a problem stops it there.
     act("Machine", &["job.edit"]),
-    act("Add the setup", &["job.edit"]),
-    act("Apply setup", &["job.edit"]),
+    act("Add the setup", &["job.validate", "job.edit"]),
+    act("Apply setup", &["job.validate", "job.edit"]),
     // Inspector.
-    act("Add the operation", &["op.add"]),
-    act("Apply operation", &["op.update"]),
-    act("Apply part", &["job.edit"]),
+    act("Add the operation", &["job.validate", "op.add"]),
+    act("Apply operation", &["job.validate", "op.update"]),
+    act("Apply part", &["job.validate", "job.edit"]),
     act("Remove part", &["job.edit"]),
     // Tool library window.
-    act("Add the tool", &["job.edit"]),
-    act("Apply tool", &["job.edit"]),
+    act("Add the tool", &["job.validate", "job.edit"]),
+    act("Apply tool", &["job.validate", "job.edit"]),
     act("Remove tool", &["job.edit"]),
     // 3D view, and its playback bar (M2.6).
     act("Reload view", &["view.scene"]),
@@ -123,12 +124,22 @@ pub const LOCAL: &[&str] = &[
     "Copy MCP",
     "Copy all",
     "Dismiss",
-    // An editor's collapsed section of the fields most jobs leave at their defaults (M2b.1).
-    "Advanced",
+    // An editor's collapsed section of the fields most jobs leave at their defaults (M2b.1),
+    // one per editor (M2b.4).
+    "Advanced operation fields",
+    "Advanced setup fields",
+    "Advanced part fields",
+    "Advanced tool fields",
+    // A tool's list of feed presets (M2b.4): an item added to the form; *Apply tool* sends it.
+    "Add preset",
     "Close window",
     "Hide",
     "Show",
 ];
+
+/// Buttons that run no command, by the start of their label: a list item's removal in a form
+/// (`Remove preset 2`), which *Apply tool* sends.
+pub const LOCAL_PREFIXES: &[&str] = &["Remove preset "];
 
 /// What the shell reads back after an action changed what it shows: the job (`job.get`) and
 /// the 3D view (`view.scene`). They change nothing.
@@ -176,7 +187,10 @@ mod tests {
         for (opener, apply) in OPENERS {
             assert!(action(apply).is_some(), "{opener} opens {apply}");
         }
-        assert_eq!(tooltip("Add pocket").as_deref(), Some("Runs op.add"));
+        assert_eq!(
+            tooltip("Add pocket").as_deref(),
+            Some("Runs job.validate, then op.add")
+        );
         assert_eq!(
             tooltip("Import part").as_deref(),
             Some("Runs part.import, then job.edit")

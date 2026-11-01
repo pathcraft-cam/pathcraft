@@ -11,10 +11,16 @@
 //! form. A variant's choice is kept under its pointer with `#` appended, as is a group's switch.
 //!
 //! Fields are drawn with the theme ([`crate::theme::field_row`]): the label in a column on the
-//! left, the unit after the field, the hint or the error under it. A [`Kind::Section`] groups
-//! fields under a title, or under a collapsed "Advanced" header; it adds no level to the
-//! value, so grouping never changes what a form reads or writes.
+//! left, the unit after the field, the hint or the error under it, and the field's tooltip on
+//! hovering its label. An empty optional field shows the default it stands for. A
+//! [`Kind::Section`] groups fields under a title, or under a collapsed "Advanced" header; it
+//! adds no level to the value, so grouping never changes what a form reads or writes.
+//!
+//! What a field's value means is checked by the job's validator, never here: the editors run
+//! `job.validate` on the job as the edit would leave it before they send the edit, and
+//! [`Form::mark`] puts each problem beside the field its pointer names (M2b.4).
 
+use crate::icons::Icon;
 use crate::theme;
 use crate::theme::FieldRow;
 use egui::Ui;
@@ -46,15 +52,17 @@ pub(crate) enum Kind {
         n: usize,
         required: bool,
     },
-    /// A rows × cols matrix, identity where the value is absent.
-    Rows {
+    /// Columns `cols` of a `rows` × `width` matrix, identity where the value is absent. Two
+    /// fields may edit different columns of one matrix (a part's move and its rotation).
+    Matrix {
         rows: usize,
-        cols: usize,
+        width: usize,
+        cols: std::ops::Range<usize>,
     },
-    /// An externally tagged enum: `"name"` for a unit variant, `{"name": body}` otherwise. With
-    /// `optional`, the choice `none` leaves the value out.
+    /// An externally tagged enum: `"name"` for a unit variant, `{"name": body}` otherwise.
+    /// `absent` says what an absent value is.
     Variant {
-        optional: bool,
+        absent: Absent,
         variants: Vec<Variant>,
     },
     /// An internally tagged enum: an object whose `tag` member names the variant, the variant's
@@ -76,6 +84,24 @@ pub(crate) enum Kind {
         advanced: bool,
         fields: Vec<Field>,
     },
+    /// An array of objects, each with `fields` (pointers relative to the item), added and
+    /// removed with buttons; `item` names one ("preset"). No items leave the value out.
+    List {
+        item: String,
+        fields: Vec<Field>,
+    },
+}
+
+/// What a [`Kind::Variant`] whose value is absent shows and writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Absent {
+    /// The choice `none`, which leaves the value out (an optional value).
+    Omit,
+    /// The first variant: the format's default.
+    First,
+    /// Nothing chosen: the format has no default, so the user must choose (an error until
+    /// then).
+    Ask,
 }
 
 #[derive(Debug, Clone)]
@@ -114,6 +140,9 @@ pub(crate) struct Field {
     pub hint: Option<String>,
     /// More on hovering its label.
     pub tooltip: Option<String>,
+    /// What an empty optional field stands for, shown in it: the format's default
+    /// (`"0.4"`, `"stock top"`). Without it the field shows "default".
+    pub placeholder: Option<String>,
 }
 
 impl Field {
@@ -124,6 +153,7 @@ impl Field {
             kind,
             hint: None,
             tooltip: None,
+            placeholder: None,
         }
     }
 
@@ -141,11 +171,17 @@ impl Field {
     }
 
     /// Fields under a collapsed "Advanced" header ([`Kind::Section`]).
-    // The editors put their fields under Advanced and give them tooltips from M2b.4 on.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn advanced(fields: Vec<Field>) -> Self {
+        Field::advanced_for("Advanced", fields)
+    }
+
+    /// Fields under a collapsed "Advanced" header whose accessibility label is `label`
+    /// ("Advanced operation fields"), so that the headers of editors shown side by side have
+    /// names of their own.
+    pub fn advanced_for(label: &str, fields: Vec<Field>) -> Self {
         Field::new(
-            "Advanced",
+            label,
             "",
             Kind::Section {
                 title: "Advanced".to_owned(),
@@ -162,10 +198,14 @@ impl Field {
     }
 
     /// With a tooltip on its label.
-    // The editors put their fields under Advanced and give them tooltips from M2b.4 on.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn tooltip(mut self, tooltip: &str) -> Self {
         self.tooltip = Some(tooltip.to_owned());
+        self
+    }
+
+    /// With what an empty optional field stands for, shown in it.
+    pub fn default_text(mut self, text: &str) -> Self {
+        self.placeholder = Some(text.to_owned());
         self
     }
 
@@ -206,6 +246,12 @@ pub(crate) struct Form {
     pub errors: BTreeMap<String, String>,
     /// The same problems with the field labels, in form order.
     pub problems: Vec<String>,
+    /// Where a field's value came from, shown under it while the value is unchanged (a feed
+    /// from the tool's preset for the stock's material): field key → (value, source).
+    pub sources: BTreeMap<String, (String, String)>,
+    /// What `sources` were taken for (a new operation's tool), so the editor can take them
+    /// again when it changes.
+    pub sources_for: Option<String>,
 }
 
 impl Form {
@@ -252,9 +298,9 @@ impl Form {
                     self.values.insert(format!("{key}/{i}"), s);
                 }
             }
-            Kind::Rows { rows, cols } => {
+            Kind::Matrix { rows, cols, .. } => {
                 for r in 0..*rows {
-                    for c in 0..*cols {
+                    for c in cols.clone() {
                         let s = match v {
                             Some(m) => m
                                 .get(r)
@@ -267,12 +313,14 @@ impl Form {
                     }
                 }
             }
-            Kind::Variant { optional, variants } => {
-                let chosen = match v {
-                    Some(Value::String(s)) => s.clone(),
-                    Some(Value::Object(m)) => m.keys().next().cloned().unwrap_or_default(),
-                    _ if *optional => String::new(),
-                    _ => variants.first().map(|v| v.name.clone()).unwrap_or_default(),
+            Kind::Variant { absent, variants } => {
+                let chosen = match (v, absent) {
+                    (Some(Value::String(s)), _) => s.clone(),
+                    (Some(Value::Object(m)), _) => m.keys().next().cloned().unwrap_or_default(),
+                    (_, Absent::First) => {
+                        variants.first().map(|v| v.name.clone()).unwrap_or_default()
+                    }
+                    (_, Absent::Omit | Absent::Ask) => String::new(),
                 };
                 self.values.insert(format!("{key}#"), chosen);
                 for var in variants {
@@ -308,7 +356,66 @@ impl Form {
                     self.load_field(sub, base, root);
                 }
             }
+            Kind::List { fields, .. } => {
+                let n = v.and_then(Value::as_array).map_or(0, Vec::len);
+                self.values.insert(format!("{key}#"), n.to_string());
+                for i in 0..n {
+                    let item = format!("{key}/{i}");
+                    for sub in fields {
+                        self.load_field(sub, &item, root);
+                    }
+                }
+            }
         }
+    }
+
+    /// The number of items of list `key`.
+    fn count(&self, key: &str) -> usize {
+        self.text(&format!("{key}#")).parse().unwrap_or(0)
+    }
+
+    /// Appends an item with empty fields to list `key`.
+    fn add_item(&mut self, key: &str, fields: &[Field]) {
+        let n = self.count(key);
+        let item = format!("{key}/{n}");
+        for sub in fields {
+            self.load_field(sub, &item, &Value::Null);
+        }
+        self.values
+            .insert(format!("{key}#"), n.saturating_add(1).to_string());
+    }
+
+    /// Removes item `i` of list `key`; the items after it move up.
+    fn remove_item(&mut self, key: &str, i: usize) {
+        let n = self.count(key);
+        if i >= n {
+            return;
+        }
+        let shift = |m: &mut BTreeMap<String, String>| {
+            let mut moved = BTreeMap::new();
+            for (k, v) in std::mem::take(m) {
+                let rest = k
+                    .strip_prefix(key)
+                    .and_then(|r| r.strip_prefix('/'))
+                    .and_then(|r| {
+                        let (idx, tail) = r.split_at(r.find(['/', '#']).unwrap_or(r.len()));
+                        idx.parse::<usize>().ok().map(|j| (j, tail.to_owned()))
+                    });
+                match rest {
+                    Some((j, _)) if j == i => {}
+                    Some((j, tail)) if j > i => {
+                        moved.insert(format!("{key}/{}{tail}", j - 1), v);
+                    }
+                    _ => {
+                        moved.insert(k, v);
+                    }
+                }
+            }
+            *m = moved;
+        };
+        shift(&mut self.values);
+        shift(&mut self.errors);
+        self.values.insert(format!("{key}#"), (n - 1).to_string());
     }
 
     /// The edited value: the source with every field written in. `None` when a field does not
@@ -404,24 +511,53 @@ impl Form {
                     set(out, &key, Value::Array(nums));
                 }
             }
-            Kind::Rows { rows, cols } => {
-                let mut m = Vec::new();
-                for r in 0..*rows {
-                    let mut row = Vec::new();
-                    for c in 0..*cols {
+            Kind::Matrix { rows, width, cols } => {
+                // The matrix as the fields before this one left it, the identity where absent.
+                let mut m: Vec<Vec<Value>> = (0..*rows)
+                    .map(|r| {
+                        (0..*width)
+                            .map(|c| {
+                                out.pointer(&format!("{key}/{r}/{c}"))
+                                    .cloned()
+                                    .unwrap_or_else(|| Value::from(u8::from(r == c)))
+                            })
+                            .collect()
+                    })
+                    .collect();
+                let mut ok = true;
+                for (r, row) in m.iter_mut().enumerate() {
+                    for c in cols.clone() {
                         let k = format!("{key}/{r}/{c}");
-                        match parse_num(self.text(&k)) {
-                            Ok(v) => row.push(v),
-                            Err(e) => self.fail(&field.label, &k, &e),
+                        match (parse_num(self.text(&k)), row.get_mut(c)) {
+                            (Ok(v), Some(slot)) => *slot = v,
+                            (Ok(_), None) => {}
+                            (Err(e), _) => {
+                                ok = false;
+                                self.fail(&field.label, &k, &e);
+                            }
                         }
                     }
-                    m.push(Value::Array(row));
                 }
-                set(out, &key, Value::Array(m));
+                let identity = m.iter().enumerate().all(|(r, row)| {
+                    row.iter()
+                        .enumerate()
+                        .all(|(c, v)| v.as_f64() == Some(if r == c { 1.0 } else { 0.0 }))
+                });
+                if ok && identity && self.source.pointer(&key).is_none() {
+                    // The format's default stays absent, as it was.
+                    remove(out, &key);
+                } else if ok {
+                    let rows = m.into_iter().map(Value::Array).collect();
+                    set(out, &key, Value::Array(rows));
+                }
             }
-            Kind::Variant { variants, .. } => {
+            Kind::Variant { variants, absent } => {
                 let chosen = self.text(&format!("{key}#")).to_owned();
                 let Some(var) = variants.iter().find(|v| v.name == chosen) else {
+                    if *absent == Absent::Ask {
+                        let k = format!("{key}#");
+                        return self.fail(&field.label, &k, "required: choose one");
+                    }
                     return remove(out, &key);
                 };
                 if var.fields.is_empty() {
@@ -477,6 +613,30 @@ impl Form {
                     self.build_field(sub, base, out);
                 }
             }
+            Kind::List { fields, .. } => {
+                let n = self.count(&key);
+                if n == 0 {
+                    return remove(out, &key);
+                }
+                // Each item keeps what the form does not show of it; a new one starts empty.
+                let old = out.pointer(&key).and_then(Value::as_array).cloned();
+                let items = (0..n)
+                    .map(|i| {
+                        old.as_ref()
+                            .and_then(|a| a.get(i))
+                            .filter(|v| v.is_object())
+                            .cloned()
+                            .unwrap_or_else(|| Value::Object(Map::new()))
+                    })
+                    .collect();
+                set(out, &key, Value::Array(items));
+                for i in 0..n {
+                    let item = format!("{key}/{i}");
+                    for sub in fields {
+                        self.build_field(sub, &item, out);
+                    }
+                }
+            }
         }
     }
 
@@ -497,12 +657,33 @@ impl Form {
         self.errors.get(key).map(|e| format!("⚠ {e}"))
     }
 
+    /// The line under field `key`: its hint, and where its value came from while it is the
+    /// value that came from there.
+    fn hint_text(&self, field: &Field, key: &str) -> Option<String> {
+        let source = self
+            .sources
+            .get(key)
+            .filter(|(v, _)| self.text(key) == v.trim())
+            .map(|(_, s)| s.as_str());
+        match (field.hint.as_deref(), source) {
+            (Some(h), Some(s)) => Some(format!("{h} · {s}")),
+            (Some(h), None) => Some(h.to_owned()),
+            (None, Some(s)) => Some(s.to_owned()),
+            (None, None) => None,
+        }
+    }
+
     /// Whether a field under `field` (at `base`) has an error: a collapsed section holding one
     /// opens.
     fn has_error(&self, field: &Field, base: &str) -> bool {
         let key = format!("{base}{}", field.ptr);
         match &field.kind {
             Kind::Section { fields, .. } => fields.iter().any(|f| self.has_error(f, base)),
+            // Only its own columns: another field may edit the others.
+            Kind::Matrix { rows, cols, .. } => (0..*rows).any(|r| {
+                cols.clone()
+                    .any(|c| self.errors.contains_key(&format!("{key}/{r}/{c}")))
+            }),
             _ => {
                 let (sub, choice) = (format!("{key}/"), format!("{key}#"));
                 self.errors
@@ -512,46 +693,62 @@ impl Form {
         }
     }
 
-    fn row<'a>(field: &'a Field, label: &'a str, error: Option<&'a str>) -> FieldRow<'a> {
+    fn row<'a>(
+        field: &'a Field,
+        label: &'a str,
+        hint: Option<&'a str>,
+        error: Option<&'a str>,
+    ) -> FieldRow<'a> {
         let mut row = FieldRow::new(label).error(error);
-        row.hint = field.hint.as_deref();
+        row.hint = hint;
         row.tooltip = field.tooltip.as_deref();
         row
     }
 
     fn field_ui(&mut self, ui: &mut Ui, salt: &str, field: &Field, base: &str) {
         let key = format!("{base}{}", field.ptr);
+        let hint = self.hint_text(field, &key);
+        let hint = hint.as_deref();
         match &field.kind {
             Kind::Num { required } | Kind::Int { required } | Kind::Text { required } => {
-                let hint = if *required { "required" } else { "default" };
+                let shown = match (required, &field.placeholder) {
+                    (true, _) => "required",
+                    (false, Some(p)) => p.as_str(),
+                    (false, None) => "default",
+                };
                 let error = self.error_text(&key);
-                let row = Self::row(field, &field.label, error.as_deref()).required(*required);
+                let row =
+                    Self::row(field, &field.label, hint, error.as_deref()).required(*required);
                 let mut s = self.values.get(&key).cloned().unwrap_or_default();
                 theme::field_row(ui, row, |ui, w| {
-                    theme::text_edit(ui, &mut s, &field.label, hint, w)
+                    theme::text_edit(ui, &mut s, &field.label, shown, w)
                 });
                 self.values.insert(key, s);
             }
             Kind::Bool => {
                 let mut b = self.text(&key) == "true";
-                if self.check_row(ui, field, &mut b) {
+                let error = self.error_text(&key);
+                let row = Self::row(field, &field.label, hint, error.as_deref());
+                if check_row(ui, row, &field.label, &mut b) {
                     self.values.insert(key, b.to_string());
                 }
             }
             Kind::Choice(options) => {
                 let current = self.text(&key).to_owned();
                 let mut chosen = current.clone();
-                let shown = if current.is_empty() {
-                    "default"
-                } else {
-                    &current
+                let default = field.placeholder.as_deref().unwrap_or("default");
+                let required = !options.iter().any(String::is_empty);
+                let shown = match (current.is_empty(), required) {
+                    (false, _) => current.as_str(),
+                    (true, true) => "choose one",
+                    (true, false) => default,
                 };
                 let error = self.error_text(&key);
-                let row = Self::row(field, &field.label, error.as_deref());
+                let row = Self::row(field, &field.label, hint, error.as_deref()).required(required);
                 let options: Vec<(String, &str)> = options
                     .iter()
                     .map(|o| {
-                        let text = if o.is_empty() { "default" } else { o.as_str() };
+                        let text = if o.is_empty() { default } else { o.as_str() };
                         (o.clone(), text)
                     })
                     .collect();
@@ -565,7 +762,7 @@ impl Form {
             }
             Kind::IntList => {
                 let error = self.error_text(&key);
-                let row = Self::row(field, &field.label, error.as_deref());
+                let row = Self::row(field, &field.label, hint, error.as_deref());
                 let mut s = self.values.get(&key).cloned().unwrap_or_default();
                 theme::field_row(ui, row, |ui, w| {
                     theme::text_edit(ui, &mut s, &field.label, "0, 1, 2", w)
@@ -573,67 +770,30 @@ impl Form {
                 self.values.insert(key, s);
             }
             Kind::Nums { n, required } => {
-                let hint = if *required { "required" } else { "default" };
                 let names: &[&str] = if *n == 2 {
                     &["min", "max"]
                 } else {
                     &["x", "y", "z", "w"]
                 };
-                let error = (0..*n).find_map(|i| self.error_text(&format!("{key}/{i}")));
-                let row = Self::row(field, &field.label, error.as_deref()).required(*required);
-                let mut texts: Vec<String> = (0..*n)
-                    .map(|i| {
-                        let k = format!("{key}/{i}");
-                        self.values.get(&k).cloned().unwrap_or_default()
-                    })
-                    .collect();
-                // The parts side by side, each with its axis before it; in the field column
-                // when they fit there, else on a line of their own under the label.
-                let parts = |ui: &mut Ui, w: f32, texts: &mut Vec<String>| {
-                    ui.spacing_mut().item_spacing.x = 3.0;
-                    let shown = names.len().min(*n).max(1) as f32;
-                    let each = ((w - 3.0 * (shown - 1.0)) / shown - 14.0).max(24.0);
-                    for (i, axis) in names.iter().take(*n).enumerate() {
-                        if let Some(t) = texts.get_mut(i) {
-                            let small = egui::RichText::new(*axis)
-                                .size(theme::size::SMALL)
-                                .color(theme::color::HINT);
-                            ui.label(small);
-                            let label = format!("{} {axis}", field.label);
-                            theme::text_edit(ui, t, &label, hint, each);
-                        }
-                    }
-                };
-                let full = ui.available_width();
-                let column = full - theme::label_width(full) - 60.0;
-                if column / (*n).max(1) as f32 >= 50.0 {
-                    theme::field_row(ui, row, |ui, w| parts(ui, w, &mut texts));
-                } else {
-                    let unit = row.unit;
-                    let under = FieldRow { unit: None, ..row };
-                    theme::field_row(ui, under, |_, _| {});
-                    ui.horizontal(|ui| {
-                        ui.add_space(theme::space::M);
-                        let w = ui.available_width() - if unit.is_some() { 40.0 } else { 0.0 };
-                        parts(ui, w, &mut texts);
-                        if let Some(u) = unit {
-                            theme::hint(ui, u);
-                        }
-                    });
-                }
-                for (i, t) in texts.into_iter().enumerate() {
-                    self.values.insert(format!("{key}/{i}"), t);
-                }
+                let keys: Vec<String> = (0..*n).map(|i| format!("{key}/{i}")).collect();
+                self.parts_ui(ui, field, hint, *required, names, &keys);
             }
-            Kind::Rows { rows, cols } => {
+            Kind::Matrix { rows, cols, .. } if cols.len() == 1 => {
+                // One column (a part's move): its rows side by side, as a point.
+                let c = cols.start;
+                let keys: Vec<String> = (0..*rows).map(|r| format!("{key}/{r}/{c}")).collect();
+                self.parts_ui(ui, field, hint, true, &["x", "y", "z", "w"], &keys);
+            }
+            Kind::Matrix { rows, cols, .. } => {
                 let (name, _) = theme::split_unit(&field.label);
-                ui.label(egui::RichText::new(name).color(theme::color::LABEL));
+                ui.label(egui::RichText::new(name).color(theme::color::LABEL))
+                    .on_hover_text(field.tooltip.as_deref().unwrap_or(name));
                 let gap = ui.spacing().item_spacing.x;
-                let n = (*cols).max(1) as f32;
+                let n = cols.len().max(1) as f32;
                 let each = ((ui.available_width() - gap * (n - 1.0)) / n).max(30.0);
                 for r in 0..*rows {
                     ui.horizontal(|ui| {
-                        for c in 0..*cols {
+                        for c in cols.clone() {
                             let label = format!("{} row {} column {}", field.label, r + 1, c + 1);
                             let k = format!("{key}/{r}/{c}");
                             let mut s = self.values.get(&k).cloned().unwrap_or_default();
@@ -643,21 +803,23 @@ impl Form {
                     });
                 }
                 for r in 0..*rows {
-                    for c in 0..*cols {
+                    for c in cols.clone() {
                         if let Some(e) = self.error_text(&format!("{key}/{r}/{c}")) {
                             ui.colored_label(theme::color::ERROR, e);
                         }
                     }
                 }
-                if let Some(h) = &field.hint {
+                if let Some(h) = hint {
                     theme::hint(ui, h);
                 }
             }
-            Kind::Variant { optional, variants } => {
+            Kind::Variant { absent, variants } => {
                 let ckey = format!("{key}#");
                 let current = self.text(&ckey).to_owned();
                 let known = current.is_empty() || variants.iter().any(|v| v.name == current);
-                let row = Self::row(field, &field.label, None);
+                let error = self.error_text(&ckey);
+                let required = *absent == Absent::Ask;
+                let row = Self::row(field, &field.label, hint, error.as_deref()).required(required);
                 if !known {
                     // A value this editor does not offer (from a file): shown, kept as it is.
                     theme::field_row(ui, row, |ui, _| {
@@ -666,10 +828,15 @@ impl Form {
                     return;
                 }
                 let mut chosen = current.clone();
-                let shown = if current.is_empty() { "none" } else { &current };
+                let none = field.placeholder.as_deref().unwrap_or("none");
+                let shown = match (current.is_empty(), absent) {
+                    (false, _) => current.as_str(),
+                    (true, Absent::Ask) => "choose one",
+                    (true, _) => none,
+                };
                 let mut options: Vec<(String, &str)> = Vec::new();
-                if *optional {
-                    options.push((String::new(), "none"));
+                if *absent == Absent::Omit {
+                    options.push((String::new(), none));
                 }
                 options.extend(variants.iter().map(|v| (v.name.clone(), v.name.as_str())));
                 theme::field_row(ui, row, |ui, w| {
@@ -695,7 +862,7 @@ impl Form {
                 let current = self.text(&ckey).to_owned();
                 let mut chosen = current.clone();
                 let error = self.error_text(&ckey);
-                let row = Self::row(field, &field.label, error.as_deref());
+                let row = Self::row(field, &field.label, hint, error.as_deref());
                 let options: Vec<(String, &str)> = variants
                     .iter()
                     .map(|v| (v.name.clone(), v.name.as_str()))
@@ -718,8 +885,12 @@ impl Form {
             Kind::Group { optional, fields } => {
                 let ckey = format!("{key}#");
                 let mut on = !*optional || self.text(&ckey) == "true";
-                if *optional && self.check_row(ui, field, &mut on) {
-                    self.values.insert(ckey, on.to_string());
+                if *optional {
+                    let error = self.error_text(&ckey);
+                    let row = Self::row(field, &field.label, hint, error.as_deref());
+                    if check_row(ui, row, &field.label, &mut on) {
+                        self.values.insert(ckey, on.to_string());
+                    }
                 }
                 if on {
                     ui.indent(format!("{salt}{key}/indent"), |ui| {
@@ -741,27 +912,227 @@ impl Form {
                     }
                 };
                 if *advanced {
-                    theme::advanced(ui, format!("{salt}{key}/{title}"), open, draw);
+                    let id = format!("{salt}{key}/{title}");
+                    theme::advanced_labelled(ui, &field.label, id, open, draw);
                 } else {
                     theme::group(ui, title, draw);
+                }
+            }
+            Kind::List { item, fields } => {
+                let (name, _) = theme::split_unit(&field.label);
+                ui.label(egui::RichText::new(name).color(theme::color::LABEL))
+                    .on_hover_text(field.tooltip.as_deref().unwrap_or(name));
+                if let Some(h) = hint {
+                    theme::hint(ui, h);
+                }
+                if let Some(e) = self.error_text(&key) {
+                    ui.colored_label(theme::color::ERROR, e);
+                }
+                let mut remove = None;
+                for i in 0..self.count(&key) {
+                    let item_key = format!("{key}/{i}");
+                    let title = format!("{} {}", capitalised(item), i + 1);
+                    theme::group(ui, &title, |ui| {
+                        for sub in fields {
+                            self.field_ui(ui, salt, sub, &item_key);
+                        }
+                        if theme::icon_button(ui, Icon::Remove, &format!("Remove {item} {}", i + 1))
+                            .clicked()
+                        {
+                            remove = Some(i);
+                        }
+                    });
+                }
+                if let Some(i) = remove {
+                    self.remove_item(&key, i);
+                }
+                if theme::icon_button(ui, Icon::Add, &format!("Add {item}")).clicked() {
+                    self.add_item(&key, fields);
                 }
             }
         }
     }
 
-    /// A check box in the field column, its label in the label column; returns whether the
-    /// user changed it.
-    fn check_row(&self, ui: &mut Ui, field: &Field, on: &mut bool) -> bool {
-        let row = Self::row(field, &field.label, None);
-        theme::field_row(ui, row, |ui, _| {
-            let r = ui.add(egui::Checkbox::without_text(on));
-            let (label, value) = (field.label.clone(), *on);
-            r.widget_info(move || {
-                egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, value, label.clone())
+    /// The parts of a point, a range or a matrix column side by side, each with its name
+    /// before it; in the field column when they fit there, else on a line of their own under
+    /// the label. `keys` are the parts' value keys, in order.
+    fn parts_ui(
+        &mut self,
+        ui: &mut Ui,
+        field: &Field,
+        hint: Option<&str>,
+        required: bool,
+        names: &[&str],
+        keys: &[String],
+    ) {
+        let n = keys.len();
+        let shown = if required { "required" } else { "default" };
+        let error = keys.iter().find_map(|k| self.error_text(k));
+        let row = Self::row(field, &field.label, hint, error.as_deref()).required(required);
+        let mut texts: Vec<String> = keys
+            .iter()
+            .map(|k| self.values.get(k).cloned().unwrap_or_default())
+            .collect();
+        let parts = |ui: &mut Ui, w: f32, texts: &mut Vec<String>| {
+            ui.spacing_mut().item_spacing.x = 3.0;
+            let count = names.len().min(n).max(1) as f32;
+            let each = ((w - 3.0 * (count - 1.0)) / count - 14.0).max(24.0);
+            for (i, axis) in names.iter().take(n).enumerate() {
+                if let Some(t) = texts.get_mut(i) {
+                    let small = egui::RichText::new(*axis)
+                        .size(theme::size::SMALL)
+                        .color(theme::color::HINT);
+                    ui.label(small);
+                    let label = format!("{} {axis}", field.label);
+                    theme::text_edit(ui, t, &label, shown, each);
+                }
+            }
+        };
+        let full = ui.available_width();
+        let column = full - theme::label_width(full) - 60.0;
+        if column / n.max(1) as f32 >= 50.0 {
+            theme::field_row(ui, row, |ui, w| parts(ui, w, &mut texts));
+        } else {
+            let unit = row.unit;
+            let under = FieldRow { unit: None, ..row };
+            theme::field_row(ui, under, |_, _| {});
+            ui.horizontal(|ui| {
+                ui.add_space(theme::space::M);
+                let w = ui.available_width() - if unit.is_some() { 40.0 } else { 0.0 };
+                parts(ui, w, &mut texts);
+                if let Some(u) = unit {
+                    theme::hint(ui, u);
+                }
             });
-            r.changed()
-        })
+        }
+        for (k, t) in keys.iter().zip(texts) {
+            self.values.insert(k.clone(), t);
+        }
     }
+
+    /// The field that shows the value at `pointer` (relative to the value the form edits): the
+    /// field of that pointer, the choice of a variant or group there, the first part of a
+    /// point or matrix there, or the closest field above a deeper pointer.
+    pub fn field_key(&self, pointer: &str) -> Option<String> {
+        if !pointer.starts_with('/') {
+            return None;
+        }
+        if self.values.contains_key(pointer) {
+            return Some(pointer.to_owned());
+        }
+        let choice = format!("{pointer}#");
+        if self.values.contains_key(&choice) {
+            return Some(choice);
+        }
+        let below = format!("{pointer}/");
+        if let Some(k) = self.values.keys().find(|k| k.starts_with(&below)) {
+            return Some(k.clone());
+        }
+        self.values
+            .keys()
+            .filter(|k| {
+                let k = k.strip_suffix('#').unwrap_or(k);
+                !k.is_empty() && pointer.starts_with(&format!("{k}/"))
+            })
+            .max_by_key(|k| k.len())
+            .cloned()
+    }
+
+    /// Marks the field that shows the value at `pointer` with `message` (a problem the job's
+    /// validator found there); `label` names it in [`Form::problems`]. Returns `false` when no
+    /// field of the form shows that value: the caller shows the problem elsewhere, never
+    /// drops it.
+    pub fn mark(&mut self, fields: &[Field], pointer: &str, message: &str) -> bool {
+        let Some(key) = self.field_key(pointer) else {
+            return false;
+        };
+        let label = label_of(fields, "", &key).unwrap_or_else(|| pointer.to_owned());
+        // Several problems at one field are all shown.
+        let text = match self.errors.get(&key) {
+            Some(e) if e != message => format!("{e}; {message}"),
+            _ => message.to_owned(),
+        };
+        self.errors.insert(key, text);
+        self.problems.push(format!("{label}: {message}"));
+        true
+    }
+}
+
+/// The label of the field whose value key is `key` (fields at `base`).
+fn label_of(fields: &[Field], base: &str, key: &str) -> Option<String> {
+    for f in fields {
+        let k = format!("{base}{}", f.ptr);
+        let own = key == k
+            || key == format!("{k}#")
+            || (key.starts_with(&format!("{k}/"))
+                && matches!(f.kind, Kind::Nums { .. } | Kind::Matrix { .. }));
+        let inner = match &f.kind {
+            Kind::Section { fields, .. } => label_of(fields, base, key),
+            Kind::Group { fields, .. } => label_of(fields, &k, key),
+            Kind::Tagged { variants, .. } => {
+                variants.iter().find_map(|v| label_of(&v.fields, &k, key))
+            }
+            Kind::Variant { variants, .. } => variants
+                .iter()
+                .find_map(|v| label_of(&v.fields, &format!("{k}/{}", escape(&v.name)), key)),
+            Kind::List { fields, .. } => key
+                .strip_prefix(&format!("{k}/"))
+                .and_then(|r| r.split(['/', '#']).next())
+                .and_then(|i| label_of(fields, &format!("{k}/{i}"), key)),
+            _ => None,
+        };
+        if let Some(l) = inner {
+            return Some(l);
+        }
+        if own && !matches!(f.kind, Kind::Section { .. }) {
+            return Some(f.label.clone());
+        }
+    }
+    None
+}
+
+/// Every field of `fields`, depth first, with whether it lies under an "Advanced" section:
+/// sections, variants' bodies, groups and list items included.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn walk(fields: &[Field], advanced: bool, f: &mut dyn FnMut(&Field, bool)) {
+    for field in fields {
+        f(field, advanced);
+        match &field.kind {
+            Kind::Section {
+                fields,
+                advanced: a,
+                ..
+            } => walk(fields, advanced || *a, f),
+            Kind::Group { fields, .. } | Kind::List { fields, .. } => walk(fields, advanced, f),
+            Kind::Variant { variants, .. } | Kind::Tagged { variants, .. } => {
+                for v in variants {
+                    walk(&v.fields, advanced, f);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `preset` gives "Preset".
+fn capitalised(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|first| first.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
+}
+
+/// A check box in the field column, its label in the label column; returns whether the user
+/// changed it.
+fn check_row(ui: &mut Ui, row: FieldRow<'_>, label: &str, on: &mut bool) -> bool {
+    theme::field_row(ui, row, |ui, _| {
+        let r = ui.add(egui::Checkbox::without_text(on));
+        let (label, value) = (label.to_owned(), *on);
+        r.widget_info(move || {
+            egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, value, label.clone())
+        });
+        r.changed()
+    })
 }
 
 /// A choice in a field row, `width` wide, with `label` as its accessibility label; `options`

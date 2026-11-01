@@ -5,6 +5,7 @@ use crate::Dispatch;
 use crate::OpStatus;
 use crate::Selection;
 use crate::Shell;
+use crate::form::Absent;
 use crate::form::Field;
 use crate::form::Form;
 use crate::form::Kind;
@@ -96,11 +97,16 @@ fn the_editors_build_the_same_job_as_the_commands() {
             "command.list",
             "machine.list",
             "job.new",
+            // Each editor checks the job its edit would leave before it sends the edit.
+            "job.validate",
             "job.edit",
             "part.import",
             "job.edit",
+            "job.validate",
             "job.edit",
+            "job.validate",
             "job.edit",
+            "job.validate",
             "op.add"
         ]
     );
@@ -167,6 +173,7 @@ fn calculate_marks_operations_and_edits_make_them_out_of_date() {
     assert_eq!(h.state().op_status("pocket"), Some(OpStatus::OutOfDate));
     click(&mut h, "Undo");
     click(&mut h, "Setup");
+    click(&mut h, "Advanced setup fields");
     type_into(&mut h, "Safe Z (mm)", "30");
     click(&mut h, "Apply setup");
     assert_eq!(h.state().op_status("pocket"), Some(OpStatus::OutOfDate));
@@ -275,7 +282,8 @@ fn the_tool_library_edits_ball_and_bull_nose_cutters() {
     assert_eq!(cutter(&h), json!({ "kind": "bull", "d": 6.0, "r": 1.0 }));
     assert_eq!(*ids(h.state()).last().unwrap(), "job.edit");
 
-    // Half the diameter is a ball: the engine refuses it at the field, the job is unchanged.
+    // Half the diameter is a ball: the validator marks the field, nothing is sent and the job
+    // is unchanged.
     type_into(&mut h, "Corner radius (mm)", "3");
     click(&mut h, "Apply tool");
     let m = h.state().message().unwrap();
@@ -283,9 +291,11 @@ fn the_tool_library_edits_ball_and_bull_nose_cutters() {
     assert!(
         m.lines
             .iter()
-            .any(|l| l.contains("ball end mill") && l.contains("/tools/0/tool/cutter/r")),
+            .any(|l| l.starts_with("Corner radius (mm): ") && l.contains("ball end mill")),
         "{m:?}"
     );
+    h.get_by_label_contains("⚠ 3 is not below half the diameter, 3");
+    assert_eq!(*ids(h.state()).last().unwrap(), "job.validate");
     assert_eq!(cutter(&h), json!({ "kind": "bull", "d": 6.0, "r": 1.0 }));
 
     // Back to flat: the corner radius goes with the kind.
@@ -294,26 +304,35 @@ fn the_tool_library_edits_ball_and_bull_nose_cutters() {
     assert_eq!(cutter(&h), json!({ "kind": "flat", "d": 6.0 }));
 }
 
-/// What the engine rejects is shown with every problem and where it is; the job is unchanged.
+/// What the job's validator rejects is marked beside its field before anything is sent, a
+/// problem outside the editor is listed with where it is, and the job is unchanged.
 #[test]
 fn a_rejected_edit_is_shown_with_its_location() {
     let mut h = ui(shell_with(files()));
     build_pocket_job(&mut h);
     let before = h.state().job().cloned();
-    // A tool the job does not have would be refused; a stock with max below min is.
+    let sent = |h: &Harness<'_, Shell>| -> usize {
+        let edits = ["job.edit", "op.update", "op.add"];
+        h.state()
+            .log()
+            .iter()
+            .filter(|r| edits.contains(&r.id.as_str()))
+            .count()
+    };
+    let edits = sent(&h);
+    // A stock with max below min.
     click(&mut h, "Setup");
     type_into(&mut h, "Stock max (mm) z", "-5");
     click(&mut h, "Apply setup");
     assert_eq!(h.state().job().cloned(), before);
+    assert_eq!(sent(&h), edits, "nothing was sent");
     let m = h.state().message().unwrap();
-    assert!(m.error && m.lines[0].starts_with("invalid_job: "), "{m:?}");
+    assert!(m.error, "{m:?}");
     assert!(
-        m.lines
-            .iter()
-            .any(|l| l.contains("(at job /setups/0/stock")),
+        m.lines[0].starts_with("The job's validator (job.validate) found 1 problem(s)"),
         "{m:?}"
     );
-    h.get_by_label_contains("invalid_job: the edit is rejected");
+    h.get_by_label("⚠ [80.0, 60.0, -5.0] is not above min [0.0, 0.0, 0.0] on every axis");
     // The user's input stays in the field to be corrected.
     assert_eq!(
         h.get_by_label("Stock max (mm) z").value().as_deref(),
@@ -321,6 +340,23 @@ fn a_rejected_edit_is_shown_with_its_location() {
     );
     click(&mut h, "Dismiss");
     assert_eq!(h.state().message(), None);
+    type_into(&mut h, "Stock max (mm) z", "15");
+
+    // A tool renamed while an operation still uses it: the problem lies outside the tool's
+    // editor, so it is listed with its place in the job.
+    click(&mut h, "Job");
+    click(&mut h, "Edit tools");
+    click(&mut h, "T1 flat6 · 6 mm flat");
+    type_into(&mut h, "Tool id", "flat7");
+    click(&mut h, "Apply tool");
+    assert_eq!(h.state().job().cloned(), before);
+    assert_eq!(sent(&h), edits, "nothing was sent");
+    let m = h.state().message().unwrap();
+    assert!(
+        m.lines.iter().any(|l| l
+            == "unknown_reference: no tool `flat6` (at job /setups/0/operations/0/tool)"),
+        "{m:?}"
+    );
 }
 
 /// The Setup tab shows the machine's axes and dialect, and changing it is one `job.edit`.
@@ -392,11 +428,7 @@ fn file_actions_report_their_errors() {
     h.get_by_label_contains("io: cannot read /w/missing.pcjob.json");
     click(&mut h, "New job");
     click(&mut h, "Add setup");
-    type_into(&mut h, "Setup id", "s");
-    for axis in ["x", "y", "z"] {
-        type_into(&mut h, &format!("Stock min (mm) {axis}"), "0");
-        type_into(&mut h, &format!("Stock max (mm) {axis}"), "10");
-    }
+    crate::harness::fill_new_setup(&mut Script::new(&mut h), "s", [10, 10, 10]);
     click(&mut h, "Add the setup");
     // Another new job over unsaved edits needs the explicit discard.
     click(&mut h, "New job");
@@ -423,11 +455,7 @@ fn the_setup_selector_picks_the_setup_shown() {
     click(&mut h, "New job");
     for id in ["first", "second"] {
         click(&mut h, "Add setup");
-        type_into(&mut h, "Setup id", id);
-        for axis in ["x", "y", "z"] {
-            type_into(&mut h, &format!("Stock min (mm) {axis}"), "0");
-            type_into(&mut h, &format!("Stock max (mm) {axis}"), "10");
-        }
+        crate::harness::fill_new_setup(&mut Script::new(&mut h), id, [10, 10, 10]);
         click(&mut h, "Add the setup");
     }
     h.get_by_label("Setup second");
@@ -459,6 +487,8 @@ fn profile_drill_and_rotary_values_go_through_the_engine() {
     type_into(&mut h, "Tabs per curve", "4");
     type_into(&mut h, "Tab width (mm)", "5");
     type_into(&mut h, "Tab height (mm)", "1.5");
+    click(&mut h, "Advanced operation fields");
+    choose(&mut h, "Direction", "climb");
     choose(&mut h, "Lead-in", "arc");
     type_into(&mut h, "Lead-in radius (mm)", "2");
     click(&mut h, "Add the operation");
@@ -478,11 +508,12 @@ fn profile_drill_and_rotary_values_go_through_the_engine() {
         ("Cut feed (mm/min)", "300"),
         ("Plunge feed (mm/min)", "200"),
         ("Bottom (mm)", "-15"),
-        ("Hole diameters (mm) min", "3"),
-        ("Hole diameters (mm) max", "8"),
     ] {
         type_into(&mut h, label, text);
     }
+    // The new operation's Advanced section stays open, as the user left it.
+    type_into(&mut h, "Hole diameters (mm) min", "3");
+    type_into(&mut h, "Hole diameters (mm) max", "8");
     choose(&mut h, "Cycle", "peck");
     type_into(&mut h, "Peck depth (mm)", "2");
     choose(&mut h, "Selection", "curves");
@@ -499,6 +530,7 @@ fn profile_drill_and_rotary_values_go_through_the_engine() {
     // Rotary workholding is in the format (golden rule 7) but not machinable in v1.
     let before = h.state().job().cloned();
     click(&mut h, "Setup");
+    click(&mut h, "Advanced setup fields");
     choose(&mut h, "Workholding", "rotary");
     type_into(&mut h, "Rotary joint", "A");
     click(&mut h, "Apply setup");
@@ -518,7 +550,7 @@ fn entry_field() -> Vec<Field> {
             "Entry",
             "/entry",
             Kind::Variant {
-                optional: false,
+                absent: Absent::First,
                 variants: vec![
                     Variant::unit("plunge"),
                     Variant::with(
@@ -533,7 +565,7 @@ fn entry_field() -> Vec<Field> {
             "Lead",
             "/lead",
             Kind::Variant {
-                optional: true,
+                absent: Absent::Omit,
                 variants: vec![Variant::with("arc", vec![Field::req("lr", "/r")])],
             },
         ),
@@ -573,7 +605,15 @@ fn hostile_numbers_are_errors_not_panics() {
         Field::req("n", "/n"),
         Field::new("i", "/i", Kind::Int { required: false }),
         Field::new("l", "/l", Kind::IntList),
-        Field::new("m", "/m", Kind::Rows { rows: 3, cols: 4 }),
+        Field::new(
+            "m",
+            "/m",
+            Kind::Matrix {
+                rows: 3,
+                width: 4,
+                cols: 0..4,
+            },
+        ),
         Field::new(
             "p",
             "/p",
