@@ -470,6 +470,22 @@ pub fn pickable_segment(
     None
 }
 
+/// Fills in the new setup's editor (after *Add setup*): id `id`, a box stock from the origin
+/// to `max` (mm), aluminium, and the coordinate origin on the stock's top front left corner.
+/// None of these has a default in the format, so each is given.
+pub fn fill_new_setup(s: &mut Script<'_, '_>, id: &str, max: [u32; 3]) {
+    s.type_into("Setup id", id);
+    for (axis, max) in ["x", "y", "z"].into_iter().zip(max) {
+        s.type_into(&format!("Stock min (mm) {axis}"), "0");
+        s.type_into(&format!("Stock max (mm) {axis}"), &max.to_string());
+    }
+    s.choose("Material", "aluminium");
+    s.choose("Coordinate origin", "stock_corner");
+    s.choose("Corner X", "min");
+    s.choose("Corner Y", "min");
+    s.choose("Corner Z", "top");
+}
+
 /// Builds the M1 pocket job (`corpus/07-pocket-rect/job.json`) from nothing through the ribbon,
 /// the tool library and the part, setup and operation editors, with the drawing at
 /// `part_path`: a new job named `07-pocket-rect` for the first machine of the library, the
@@ -520,9 +536,9 @@ pub fn build_pocket_job(s: &mut Script<'_, '_>, part_path: &str) -> Result<(), S
         return Err(format!("Import part: no part selected: {}", message(s)));
     }
     for (label, text) in [
-        ("Transform row 1 column 4", "10"),
-        ("Transform row 2 column 4", "10"),
-        ("Transform row 3 column 4", "15"),
+        ("Move (mm) x", "10"),
+        ("Move (mm) y", "10"),
+        ("Move (mm) z", "15"),
     ] {
         s.type_into(label, text);
     }
@@ -531,11 +547,7 @@ pub fn build_pocket_job(s: &mut Script<'_, '_>, part_path: &str) -> Result<(), S
     // Job tab: a setup, edited in the Setup tab.
     s.click("Job");
     s.click("Add setup");
-    s.type_into("Setup id", "top");
-    for (axis, min, max) in [("x", "0", "80"), ("y", "0", "60"), ("z", "0", "15")] {
-        s.type_into(&format!("Stock min (mm) {axis}"), min);
-        s.type_into(&format!("Stock max (mm) {axis}"), max);
-    }
+    fill_new_setup(s, "top", [80, 60, 15]);
     s.click("Add the setup");
     if s.shell().selected_setup() != Some("top") {
         return Err(format!(

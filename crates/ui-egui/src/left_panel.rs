@@ -4,6 +4,7 @@
 
 use crate::LeftTab;
 use crate::Shell;
+use crate::editors::Place;
 use crate::editors::kind_icon;
 use crate::editors::op_kind;
 use crate::editors::setup_fields;
@@ -54,11 +55,12 @@ impl Shell {
             while taken.contains(&format!("setup-{n}")) {
                 n = n.saturating_add(1);
             }
-            // A new setup: the stock's size must be typed in; nothing is assumed.
+            // A new setup: the stock's size, its material and the coordinate origin must be
+            // given; nothing is assumed. G54 is the controllers' power-on work offset.
             let template = json!({
                 "id": format!("setup-{n}"),
-                "stock": { "shape": { "box": {} }, "material": "aluminium" },
-                "wcs": { "register": "G54", "origin": { "stock_corner": { "x": "min", "y": "min", "z": "top" } } },
+                "stock": { "shape": { "box": {} } },
+                "wcs": { "register": "G54" },
                 "operations": [],
             });
             setup_header(ui, "New setup");
@@ -77,6 +79,10 @@ impl Shell {
                 return;
             }
             if let Some(setup) = built {
+                let place = Place::Append("/setups".to_owned());
+                if !self.validated("new-setup", &fields, &place, &setup) {
+                    return;
+                }
                 let id = setup["id"].as_str().unwrap_or_default().to_owned();
                 let p = json!({
                     "patch": [{ "op": "add", "path": "/setups/-", "value": setup }],
@@ -108,14 +114,11 @@ impl Shell {
             theme::hint(ui, format!("Fixtures: {n} (kept; edited with job.edit)"));
         }
         let fields = setup_fields(&parts, false);
-        if let Some(new) = self.form_ui(ui, &format!("setup:{id}"), &setup, &fields, "Apply setup")
-        {
-            self.patch(
-                &format!("/setups/{i}"),
-                &setup,
-                &new,
-                &format!("setup {id}"),
-            );
+        let key = format!("setup:{id}");
+        if let Some(new) = self.form_ui(ui, &key, &setup, &fields, "Apply setup") {
+            let place = Place::At(format!("/setups/{i}"));
+            let summary = format!("setup {id}");
+            self.patch_checked(&key, &fields, &place, &setup, &new, &summary);
         }
     }
 

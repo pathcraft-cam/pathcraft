@@ -1,0 +1,1203 @@
+//! The fields of every editor (M2b.4): the essential ones first, in titled groups, and the rest
+//! under a collapsed "Advanced" section. Every field carries its unit (a quantity's, in its
+//! label), a one-line hint and a tooltip, written from the job model's meaning (architecture
+//! §3); an empty optional field shows the default the format gives it. A test enumerates every
+//! field of every editor and fails on a missing one.
+//!
+//! Fields the format requires are never under Advanced, so a collapsed section never hides
+//! something that must be filled in. Defaults shown here are the format's own (its
+//! documented defaults, from the tool, the stock or another field); no machining number is
+//! made up.
+
+use crate::form::Absent;
+use crate::form::Field;
+use crate::form::Kind;
+use crate::form::Variant;
+use crate::status_bar::mm;
+
+/// What an operation's fields show besides the operation: the job's tools and parts, the
+/// operation's tool and the stock it starts from, for the defaults its empty fields stand for.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct OpContext {
+    pub tools: Vec<String>,
+    pub parts: Vec<String>,
+    /// The effective diameter of the operation's tool (its measured diameter, else its
+    /// nominal one), mm.
+    pub tool_d: Option<f64>,
+    /// The stock top in the setup's workpiece frame, from the 3D view's scene of the setup.
+    pub stock_top: Option<f64>,
+}
+
+/// The format's default step down: a quarter of the effective diameter (architecture §3).
+pub(crate) const STEP_DOWN_OF_D: f64 = 0.25;
+/// The format's default facing overrun beyond the tool radius, mm (architecture §3).
+pub(crate) const OVERRUN_PAST_RADIUS: f64 = 1.0;
+
+/// A number as a short text: `1.5`, `4`.
+fn short(x: f64) -> String {
+    mm(x)
+}
+
+fn choices(label: &str, ptr: &str, options: &[&str], default: &str) -> Field {
+    Field::choice_or_default(label, ptr, options).default_text(&format!("default ({default})"))
+}
+
+/// The operation kinds whose geometry is a 2D drawing, whose depth `heights.bottom` must give.
+pub(crate) fn is_planar(kind: &str) -> bool {
+    matches!(kind, "profile" | "pocket" | "drill")
+}
+
+/// The slope limit of a raster or waterline (D53): the range of the part's slope it finishes,
+/// optional (absent, everywhere). `split` names the usual split it serves.
+fn slope_field(kind_ptr: &str, split: &str) -> Field {
+    let deg = |label: &str, ptr: &str, end: &str, default: &str| {
+        Field::num(label, ptr)
+            .default_text(default)
+            .hint(&format!(
+                "The {end} slope finished, from 0 (a floor) to 90 (a wall)"
+            ))
+            .tooltip(&format!(
+                "Degrees between a face's outward normal and the tool axis, 0 to 90. Empty: \
+                 {default}. At least one of the two ends is given."
+            ))
+    };
+    Field::new(
+        "Slope limit",
+        &format!("{kind_ptr}/slope"),
+        Kind::Group {
+            optional: true,
+            fields: vec![
+                deg("Least slope (deg)", "/min_deg", "least", "0"),
+                deg("Greatest slope (deg)", "/max_deg", "greatest", "90"),
+            ],
+        },
+    )
+    .hint("Finish only where the part's slope lies in a range")
+    .tooltip(&format!(
+        "Off (the default): everywhere. On: only where the cutter's footprint covers a face \
+         whose slope lies in the range, for example a {split}; two operations whose ranges \
+         meet overlap along the dividing slope. Faces turned down are in no range."
+    ))
+}
+
+/// The fields of an operation of `kind`.
+pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
+    let k = format!("/kind/{kind}");
+    let mut part_options = vec![String::new()];
+    part_options.extend(c.parts.iter().cloned());
+
+    let operation = Field::section(
+        "Operation",
+        vec![
+            Field::new("Tool", "/tool", Kind::Choice(c.tools.to_vec()))
+                .hint("The cutter, from the job's tool library")
+                .tooltip(
+                    "The tool this operation cuts with; its diameter, flutes and feed presets \
+                     come from the tool library (Job tab, Edit tools). Facing, profile, pocket \
+                     and drill take flat end mills; Z-level roughing, raster finishing and \
+                     waterline also ball and bull-nose end mills.",
+                ),
+            Field::new("Operation name", "/name", Kind::Text { required: false })
+                .hint("Free text, shown in lists; it changes no cut")
+                .tooltip("Free text shown with the operation. The id stays its stable name.")
+                .default_text("none"),
+            Field::new("Enabled", "/enabled", Kind::Bool)
+                .hint("Only enabled operations are calculated and exported")
+                .tooltip(
+                    "Switch an operation off to keep it in the job without cutting it. A \
+                     disabled operation leaves its stock to the next one uncut.",
+                ),
+        ],
+    );
+
+    let selection =
+        Field::new(
+            "Selection",
+            "/geometry/select",
+            Kind::Variant {
+                absent: Absent::First,
+                variants: vec![
+                    Variant::unit("all"),
+                    Variant::with(
+                        "curves",
+                        vec![Field::new("Curves", "", Kind::IntList)
+                        .hint("Curve numbers, from 0: 0, 2, 5")
+                        .tooltip(
+                            "Every curve of the drawing, closed and open, numbered from 0 in \
+                             the order it starts in the file.",
+                        )],
+                    ),
+                    Variant::with(
+                        "regions",
+                        vec![Field::new("Regions", "", Kind::IntList)
+                        .hint("Region numbers, from 0: 0, 1")
+                        .tooltip(
+                            "The regions the closed curves nest into (even-odd: a curve inside \
+                             another is a hole), numbered from 0 in the order of their outer \
+                             curves in the file.",
+                        )],
+                    ),
+                ],
+            },
+        )
+        .hint("What of the part this operation works on")
+        .tooltip(
+            "all: every curve or region of the part. curves: curves by number (open ones too). \
+         regions: closed areas by number, each with its holes. Facing, Z-level roughing, \
+         raster finishing and waterline work on the whole part: all only.",
+        );
+    let part = Field::new(
+        "Geometry part",
+        "/geometry/part",
+        Kind::Choice(part_options),
+    )
+    .default_text("default (the only part)")
+    .hint("The part whose geometry is cut")
+    .tooltip(
+        "Needed when the job has more than one part. Profile, pocket and drill read the \
+             curves of a 2D drawing (DXF or SVG); Z-level roughing, raster finishing and \
+             waterline machine a 3D part (STL, STEP or 3MF).",
+    );
+
+    // The kind's own fields: (essential, advanced).
+    let dir = || {
+        choices(
+            "Direction",
+            &format!("{k}/direction"),
+            &["climb", "conventional"],
+            "climb",
+        )
+        .hint("Which side of the tool the material is on")
+        .tooltip(
+            "climb: the material stays on the right of the tool's travel (the usual choice on \
+             a rigid machine; a cleaner wall). conventional: on the left (for machines with \
+             backlash).",
+        )
+    };
+    let stepover = |default: &str, most: &str| {
+        Field::num("Stepover (× Ø)", &format!("{k}/stepover"))
+            .default_text(default)
+            .hint("Distance between passes, as a fraction of the tool diameter")
+            .tooltip(&format!(
+                "Above 0 and at most {most}: 0.4 puts the passes 40 % of the tool diameter \
+                 apart. Smaller values cut less per pass and leave a finer floor; a feed preset \
+                 of the tool fills it in for its material."
+            ))
+    };
+    let angle = |label: &str| {
+        Field::num(label, &format!("{k}/angle"))
+            .default_text("0")
+            .hint("Direction of the passes, from +X")
+            .tooltip("Degrees, counter-clockwise seen from above; 90 runs the passes along Y.")
+    };
+    let (own, own_advanced): (Vec<Field>, Vec<Field>) = match kind {
+        "facing" => (
+            vec![stepover("0.6", "1")],
+            vec![
+                choices(
+                    "Pattern",
+                    &format!("{k}/pattern"),
+                    &["zigzag", "one_way"],
+                    "zigzag",
+                )
+                .hint("How the passes join")
+                .tooltip(
+                    "zigzag: alternating directions, staying down between passes. one_way: \
+                     every pass in the same direction, retracting between them.",
+                ),
+                angle("Pass angle (deg)"),
+                Field::num("Overrun (mm)", &format!("{k}/overrun"))
+                    .default_text(&match c.tool_d {
+                        Some(d) => {
+                            format!("tool radius + 1 = {}", short(d / 2.0 + OVERRUN_PAST_RADIUS))
+                        }
+                        None => "tool radius + 1".to_owned(),
+                    })
+                    .hint("How far each pass runs past the stock edge")
+                    .tooltip(
+                        "With at least the tool radius the tool enters and leaves the stock \
+                         from the side. Shorter, it plunges into material and needs a \
+                         centre-cutting tool.",
+                    ),
+            ],
+        ),
+        "profile" => (
+            vec![
+                choices(
+                    "Side",
+                    &format!("{k}/side"),
+                    &["outside", "inside", "on"],
+                    "outside",
+                )
+                .hint("Where the tool runs: outside or inside the regions, or on the curves")
+                .tooltip(
+                    "outside: the regions are the part that remains (outer boundaries cut \
+                     outside, holes inside). inside: the regions are cut out. on: the tool \
+                     centre follows the curves, also open ones.",
+                ),
+                Field::new(
+                    "Tabs",
+                    &format!("{k}/tabs"),
+                    Kind::Group {
+                        optional: true,
+                        fields: vec![
+                            Field::new("Tabs per curve", "/count", Kind::Int { required: true })
+                                .hint("Bridges per closed curve, spaced evenly; at least 1")
+                                .tooltip(
+                                    "A count. The tabs are spread evenly along each closed \
+                                     tool path, so the part stays attached until they are cut \
+                                     by hand.",
+                                ),
+                            Field::req("Tab width (mm)", "/width")
+                                .hint("Length of each tab along the curve")
+                                .tooltip("Measured at the tool centre; above 0."),
+                            Field::req("Tab height (mm)", "/height")
+                                .hint("How high a tab stands above the bottom")
+                                .tooltip(
+                                    "Above 0. The levels below the tab top skip the tabs; \
+                                     above it the profile cuts all round.",
+                                ),
+                        ],
+                    },
+                )
+                .hint("Bridges that keep a cut-out part attached")
+                .tooltip(
+                    "Tick to leave tabs standing on the last levels of every closed curve, \
+                     so the part does not come loose while it is cut free.",
+                ),
+            ],
+            vec![dir()],
+        ),
+        "pocket" => (
+            vec![
+                stepover("0.4", "1"),
+                choices(
+                    "Pattern",
+                    &format!("{k}/pattern"),
+                    &["offset", "zigzag"],
+                    "offset",
+                )
+                .hint("Rings along the walls, or parallel passes")
+                .tooltip(
+                    "offset: rings offset inwards from the boundary (and outwards from \
+                     islands). zigzag: parallel passes at the pattern angle, then one pass \
+                     along the boundary.",
+                ),
+            ],
+            vec![angle("Pattern angle (deg)"), dir()],
+        ),
+        "drill" => (
+            vec![
+                Field::new(
+                    "Cycle",
+                    &format!("{k}/cycle"),
+                    Kind::Variant {
+                        absent: Absent::First,
+                        variants: vec![
+                            Variant::unit("simple"),
+                            Variant::with(
+                                "dwell",
+                                vec![
+                                    Field::req("Dwell (s)", "/seconds")
+                                        .hint("Pause at the bottom of each hole")
+                                        .tooltip("Seconds, above 0 (G82 semantics)."),
+                                ],
+                            ),
+                            Variant::with(
+                                "peck",
+                                vec![
+                                    Field::req("Peck depth (mm)", "/depth")
+                                        .hint("Depth drilled before each retract")
+                                        .tooltip(
+                                            "Above 0. The drill retracts after each peck to clear \
+                                         chips (G83 semantics).",
+                                        ),
+                                ],
+                            ),
+                        ],
+                    },
+                )
+                .hint("How each hole is drilled")
+                .tooltip(
+                    "simple: straight down and out (G81). dwell: with a pause at the bottom \
+                     (G82). peck: in steps, retracting after each (G83). Written as plain \
+                     moves.",
+                ),
+            ],
+            vec![
+                Field::new(
+                    "Hole diameters (mm)",
+                    &format!("{k}/diameters"),
+                    Kind::Nums {
+                        n: 2,
+                        required: false,
+                    },
+                )
+                .hint("Only circles with a diameter in [min, max] are drilled")
+                .tooltip(
+                    "Leave both empty to drill every full circle of the selection. Circles \
+                     outside the range are reported, never skipped silently.",
+                ),
+                Field::num("R plane above top (mm)", &format!("{k}/clearance"))
+                    .default_text("2")
+                    .hint("Where each hole starts at feed, above the top")
+                    .tooltip("The R plane of the cycle, measured from the top height; above 0."),
+            ],
+        ),
+        // The 3D operations (M3.10). Z-level roughing clears like a pocket, its stepover a
+        // fraction of the diameter; a raster's stepover is in mm, chosen for the scallop it
+        // leaves (architecture §3).
+        "zlevel" => (
+            vec![
+                stepover("0.4", "0.5 (so the innermost ring leaves no island)"),
+                choices(
+                    "Pattern",
+                    &format!("{k}/pattern"),
+                    &["offset", "zigzag"],
+                    "offset",
+                )
+                .hint("Rings along the part, or parallel passes, on each level")
+                .tooltip(
+                    "offset: rings offset inwards from the stock boundary and outwards from the \
+                     part's section at each level. zigzag: parallel passes at the pattern angle, \
+                     then one pass along the boundary.",
+                ),
+            ],
+            vec![angle("Pattern angle (deg)"), dir()],
+        ),
+        "dropcutter" => (
+            vec![
+                Field::req("Stepover (mm)", &format!("{k}/stepover"))
+                    .hint("Distance between passes, in mm (not a fraction of the diameter)")
+                    .tooltip(
+                        "Above 0 and at most the tool diameter. A finishing stepover sets the \
+                         scallop it leaves, R − √(R² − (s/2)²) for a ball of radius R, so it is \
+                         a length; the format gives it no default.",
+                    ),
+                slope_field(&k, "raster up to 45°, beside a waterline from 45°"),
+            ],
+            vec![
+                choices(
+                    "Pattern",
+                    &format!("{k}/pattern"),
+                    &["zigzag", "one_way"],
+                    "zigzag",
+                )
+                .hint("How the passes join")
+                .tooltip(
+                    "zigzag: each pass joins the next where the move stays on the part. \
+                     one_way: every pass in the same direction.",
+                ),
+                angle("Pass angle (deg)"),
+            ],
+        ),
+        "waterline" => (
+            vec![slope_field(
+                &k,
+                "waterline from 45°, beside a raster up to 45°",
+            )],
+            vec![
+                dir(),
+                Field::new("Flat-area levels", &format!("{k}/flat_levels"), Kind::Bool)
+                    .hint("Also a level at every flat upward face of the part")
+                    .tooltip(
+                        "On (the default): besides the evenly spaced levels, one at the height of \
+                         each horizontal upward face plus the Z allowance, so every floor keeps \
+                         exactly the allowance.",
+                    ),
+            ],
+        ),
+        _ => (Vec::new(), Vec::new()),
+    };
+
+    let planar = is_planar(kind);
+    let bottom = match kind {
+        _ if planar => Field::req("Bottom (mm)", "/heights/bottom")
+            .hint("Depth of the cut, in the setup's coordinates")
+            .tooltip(
+                "Required: a drawing has no depth of its own. Measured along the tool axis in \
+                 the workpiece frame; with the origin on the stock top, a cut 4 mm deep is -4.",
+            ),
+        "zlevel" | "waterline" => Field::num("Bottom (mm)", "/heights/bottom")
+            .default_text("part bottom")
+            .hint("Height of the lowest level")
+            .tooltip(
+                "Default: the part's lowest point, never below the stock bottom. Below the \
+                 stock bottom, or not below the top, is an error.",
+            ),
+        "dropcutter" => Field::num("Bottom (mm)", "/heights/bottom")
+            .default_text("stock bottom")
+            .hint("The lowest the tool tip goes")
+            .tooltip(
+                "Default: the stock bottom. Where the part lies lower the tip rides on this \
+                 height instead, which Calculate reports. Below the stock bottom, or not \
+                 below the stock top, is an error.",
+            ),
+        _ => Field::num("Bottom (mm)", "/heights/bottom")
+            .default_text("part top + allowance Z")
+            .hint("Height the facing stops at")
+            .tooltip(
+                "Default: the part's top plus the Z allowance. Below the part top or the stock \
+                 bottom is an error.",
+            ),
+    };
+    let step_down = Field::num("Step down (mm)", "/heights/step_down")
+        .default_text(&match c.tool_d {
+            Some(d) => format!("¼ × tool Ø = {}", short(d * STEP_DOWN_OF_D)),
+            None => "¼ × tool Ø".to_owned(),
+        })
+        .hint("Depth of each level")
+        .tooltip(if kind == "waterline" {
+            "The levels are spread evenly from the top to the bottom, at most this far apart, \
+             and at most the tool's flute length. On a steep wall it sets the scallop a ball \
+             leaves between levels."
+        } else {
+            "The levels are spread evenly from the top to the bottom, at most this far apart, \
+             and at most the tool's flute length. A feed preset of the tool fills it in for its \
+             material."
+        });
+    let entry = Field::new(
+        "Entry",
+        "/linking/entry",
+        Kind::Variant {
+            absent: Absent::First,
+            variants: vec![
+                Variant::unit("plunge"),
+                Variant::with(
+                    "ramp",
+                    vec![
+                        Field::req("Ramp angle (deg)", "/angle")
+                            .hint("Slope of the ramp down to each level")
+                            .tooltip(
+                                "Above 0, at most 90 and at most the tool's max ramp angle. The \
+                             ramp runs along the path itself.",
+                            ),
+                    ],
+                ),
+                Variant::with(
+                    "helix",
+                    vec![
+                        Field::req("Helix radius (mm)", "/r")
+                            .hint("Radius of the spiral down to each level")
+                            .tooltip(
+                                "Above 0 and below the tool radius, so the helix leaves no core \
+                                 standing in its middle.",
+                            ),
+                        Field::req("Helix angle (deg)", "/angle")
+                            .hint("Slope of the spiral")
+                            .tooltip("Above 0, at most 90 and at most the tool's max ramp angle."),
+                    ],
+                ),
+            ],
+        },
+    )
+    .hint("How the tool goes down into material")
+    .tooltip(
+        "plunge: straight down (needs a centre-cutting tool). ramp: down along the path. \
+         helix: down a spiral. A tool that does not cut at its centre needs a ramp or a helix.",
+    );
+    let feeds = vec![
+        Field::req("Spindle (rpm)", "/feeds/rpm")
+            .hint("Spindle speed")
+            .tooltip(
+                "Revolutions per minute, within the machine's spindle range. Take it from the \
+                 tool maker's data for the stock material; a feed preset of the tool fills it \
+                 in.",
+            ),
+        Field::req("Cut feed (mm/min)", "/feeds/cut")
+            .hint("Feed while cutting")
+            .tooltip(
+                "At most the machine's max_cut feed. Take it from the tool maker's data (chip \
+                 load × flutes × rpm); a feed preset of the tool fills it in.",
+            ),
+        Field::req("Plunge feed (mm/min)", "/feeds/plunge")
+            .hint("Feed going down into material")
+            .tooltip(
+                "At most the machine's max_plunge feed; usually well below the cut feed. A feed \
+                 preset of the tool fills it in.",
+            ),
+    ];
+
+    let mut out = vec![operation];
+    // Which of the shared fields the kind's strategy reads (architecture §3): a drill reads only
+    // its top and bottom and retracts fully; facing cuts the whole stock top, from outside it,
+    // so it has no wall allowance and no leads. The 3D operations machine the whole of their
+    // part (selection `all` only), leave both allowances on it, and have no waste side to lead
+    // into except a waterline's lead-in; a raster follows the part in one pass, so it has no
+    // top and no step down (the validator refuses them).
+    let solid = matches!(kind, "zlevel" | "waterline" | "dropcutter");
+    let walls = matches!(kind, "profile" | "pocket");
+    let levels = !matches!(kind, "drill" | "dropcutter");
+    let (lead_in, lead_out) = (walls || kind == "waterline", walls);
+    // The entry is essential where the tool goes down into material along the cut, a pocket's,
+    // a profile's or a roughing level's: a tool that cannot plunge needs a ramp or a helix.
+    let entry_first = walls || kind == "zlevel";
+    // The geometry: a facing's can only be all, so all of it is advanced; a 3D operation's part
+    // matters (a job may hold a drawing and a mesh), its selection can only be all.
+    let mut geometry_advanced = Vec::new();
+    match kind {
+        "facing" => geometry_advanced.extend([part, selection]),
+        _ if solid => {
+            out.push(Field::section("Geometry selection", vec![part]));
+            geometry_advanced.push(selection);
+        }
+        _ => out.push(Field::section("Geometry selection", vec![part, selection])),
+    }
+    if !own.is_empty() {
+        out.push(Field::section(&super::kind_title(kind), own));
+    }
+    let mut depth = vec![bottom];
+    if levels {
+        depth.push(step_down);
+    }
+    if entry_first {
+        depth.push(entry.clone());
+    }
+    out.push(Field::section("Depth", depth));
+    out.push(Field::section("Feeds and speeds", feeds));
+
+    // Advanced: everything with a good default.
+    let mut advanced = Vec::new();
+    if !geometry_advanced.is_empty() {
+        advanced.push(Field::section("Geometry selection", geometry_advanced));
+    }
+    if !own_advanced.is_empty() {
+        let title = format!("{} options", super::kind_title(kind));
+        advanced.push(Field::section(&title, own_advanced));
+    }
+    let mut heights = Vec::new();
+    match kind {
+        // A raster has no top: it follows the part in one pass.
+        "dropcutter" => {}
+        // A waterline's first level is one step below the part's top.
+        "waterline" => heights.push(
+            Field::num("Top (mm)", "/heights/top")
+                .default_text("part top")
+                .hint("Height the levels start one step below")
+                .tooltip(
+                    "Default: the part's top, at most the stock top. In the workpiece frame \
+                     along the tool axis; the bottom must lie below it.",
+                ),
+        ),
+        _ => heights.push(
+            Field::num("Top (mm)", "/heights/top")
+                .default_text(&match c.stock_top {
+                    Some(z) => format!("stock top = {}", short(z)),
+                    None => "stock top".to_owned(),
+                })
+                .hint("Height the first level starts from")
+                .tooltip(
+                    "Default: the stock top. In the workpiece frame along the tool axis; must \
+                     not be below the bottom.",
+                ),
+        ),
+    }
+    if walls {
+        heights.push(
+            Field::num("Allowance XY (mm)", "/heights/allowance_xy")
+                .default_text("0")
+                .hint("Material left on the walls")
+                .tooltip(
+                    "Not negative. Leave some for a finishing pass; 0 cuts to the drawn size.",
+                ),
+        );
+    } else if solid {
+        heights.push(
+            Field::num("Allowance XY (mm)", "/heights/allowance_xy")
+                .default_text("0")
+                .hint("Material left on the part, across the tool axis")
+                .tooltip(
+                    "Not negative. The cutter is kept this much farther from the part sideways \
+                     (exactly this much beside a vertical wall); leave some after roughing for \
+                     the finishing pass, 0 cuts to the part.",
+                ),
+        );
+    }
+    if solid {
+        heights.push(
+            Field::num("Allowance Z (mm)", "/heights/allowance_z")
+                .default_text("0")
+                .hint("Material left on the part, along the tool axis")
+                .tooltip(
+                    "Not negative. The tool tip stays this much above the part (exactly this \
+                     much above a flat floor); 0 cuts to the part.",
+                ),
+        );
+    } else if levels {
+        heights.push(
+            Field::num("Allowance Z (mm)", "/heights/allowance_z")
+                .default_text("0")
+                .hint("Material left on the floor")
+                .tooltip("Not negative. The bottom is raised by it; 0 cuts to the bottom height."),
+        );
+    }
+    advanced.push(Field::section("Heights", heights));
+    let ramp = Field::num("Ramp feed (mm/min)", "/feeds/ramp")
+        .default_text("the plunge feed")
+        .hint("Feed along a ramp or helix entry")
+        .tooltip("Above 0 and at most the machine's max_cut feed.");
+    let lead_feed = Field::num("Lead feed (mm/min)", "/feeds/lead")
+        .default_text("the cut feed")
+        .hint("Feed along lead-ins and lead-outs")
+        .tooltip("Above 0 and at most the machine's max_cut feed.");
+    match kind {
+        "drill" => {}
+        _ if lead_in || lead_out => advanced.push(Field::section("Feeds", vec![ramp, lead_feed])),
+        _ => advanced.push(Field::section("Feeds", vec![ramp])),
+    }
+    let lead = |label: &str, ptr: &str, what: &str| {
+        Field::new(
+            label,
+            ptr,
+            Kind::Variant {
+                absent: Absent::Omit,
+                variants: vec![
+                    Variant::with(
+                        "arc",
+                        vec![
+                            Field::req(&format!("{label} radius (mm)"), "/r")
+                                .hint("Radius of the tangent arc")
+                                .tooltip("Above 0; it must fit in the room beside the path."),
+                        ],
+                    ),
+                    Variant::with(
+                        "line",
+                        vec![
+                            Field::req(&format!("{label} length (mm)"), "/length")
+                                .hint("Length of the tangent line")
+                                .tooltip("Above 0; it must fit in the room beside the path."),
+                        ],
+                    ),
+                ],
+            },
+        )
+        .hint(&format!("A tangent move {what} each cut"))
+        .tooltip(
+            "none: the cut starts and ends on the path. arc or line: a tangent move on the \
+             waste side, which avoids a mark where the tool enters or leaves the wall.",
+        )
+    };
+    let mut linking = Vec::new();
+    if !entry_first && kind != "drill" {
+        linking.push(entry);
+    }
+    if lead_in {
+        linking.push(lead("Lead-in", "/linking/lead_in", "into"));
+    }
+    if lead_out {
+        linking.push(lead("Lead-out", "/linking/lead_out", "out of"));
+    }
+    linking.push(
+        choices(
+            "Retract",
+            "/linking/retract",
+            &["full", "minimum", "keep_down"],
+            "full",
+        )
+        .hint("How the tool moves between cuts")
+        .tooltip(
+            "full: up to safe Z before every move across (the strict rapid policy). minimum \
+             and keep_down are part of the format but not implemented yet: Calculate reports \
+             them.",
+        ),
+    );
+    advanced.push(Field::section("Entry and linking", linking));
+    out.push(Field::advanced_for("Advanced operation fields", advanced));
+    out
+}
+
+/// The material of a stock or a feed preset (no default in the format: it is chosen).
+fn material(label: &str, ptr: &str) -> Field {
+    let kind = |what: &str| {
+        Field::new(
+            &format!("{what} kind"),
+            "/kind",
+            Kind::Text { required: true },
+        )
+        .hint("Its name, as the tool presets name it")
+        .tooltip("Free text; a feed preset applies when its material is the same.")
+    };
+    Field::new(
+        label,
+        ptr,
+        Kind::Variant {
+            absent: Absent::Ask,
+            variants: vec![
+                Variant::unit("aluminium"),
+                Variant::with("plastic", vec![kind("Plastic")]),
+                Variant::with("wood", vec![kind("Wood")]),
+                Variant::unit("pcb"),
+                Variant::with(
+                    "other",
+                    vec![
+                        Field::new("Material name", "", Kind::Text { required: true })
+                            .hint("Its name, as the tool presets name it")
+                            .tooltip(
+                                "Free text; a feed preset applies when its material is the same.",
+                            ),
+                    ],
+                ),
+            ],
+        },
+    )
+}
+
+/// The fields of a setup; `with_id` for a new one.
+pub(crate) fn setup_fields(parts: &[String], with_id: bool) -> Vec<Field> {
+    let point = |label: &str, ptr: &str| {
+        Field::new(
+            label,
+            ptr,
+            Kind::Nums {
+                n: 3,
+                required: true,
+            },
+        )
+    };
+    let mut general = Vec::new();
+    if with_id {
+        general.push(
+            Field::new("Setup id", "/id", Kind::Text { required: true })
+                .hint("A short name, unique in the job: top, flip")
+                .tooltip(
+                    "1 to 64 of A-Z, a-z, 0-9, '-', '_' and '.'. Commands and the setup \
+                     selector name the setup by it.",
+                ),
+        );
+    }
+    general.push(
+        Field::new("Setup name", "/name", Kind::Text { required: false })
+            .default_text("none")
+            .hint("Free text, shown in lists; it changes no cut")
+            .tooltip("Free text shown with the setup."),
+    );
+    let stock = Field::new(
+        "Stock",
+        "/stock/shape",
+        Kind::Variant {
+            absent: Absent::Ask,
+            variants: vec![
+                Variant::with(
+                    "box",
+                    vec![
+                        point("Stock min (mm)", "/min")
+                            .hint("The lowest corner of the stock, in the job frame")
+                            .tooltip(
+                                "x, y and z of the corner with the smallest coordinates, in the \
+                                 frame the parts are placed in.",
+                            ),
+                        point("Stock max (mm)", "/max")
+                            .hint("The highest corner, above min on every axis")
+                            .tooltip(
+                                "x, y and z of the opposite corner; each must be above min. \
+                                 The status bar shows the part's box to compare.",
+                            ),
+                    ],
+                ),
+                Variant::with(
+                    "from_part",
+                    vec![
+                        Field::new("Stock part", "/part", Kind::Choice(parts.to_vec()))
+                            .hint("The part whose bounding box the stock is")
+                            .tooltip("The stock is this part's bounding box grown by the offset."),
+                        Field::req("Stock offset (mm)", "/offset")
+                            .hint("Added on every side of the part's box")
+                            .tooltip("Not negative; 0 is the part's bounding box itself."),
+                    ],
+                ),
+                Variant::with(
+                    "cylinder",
+                    vec![
+                        point("Cylinder axis (mm)", "/axis")
+                            .hint("Direction of the round stock's axis")
+                            .tooltip("Round stock needs rotary work (roadmap M6)."),
+                        point("Cylinder centre (mm)", "/center")
+                            .hint("A point on the axis")
+                            .tooltip("Round stock needs rotary work (roadmap M6)."),
+                        Field::req("Cylinder radius (mm)", "/radius")
+                            .hint("Radius of the round stock")
+                            .tooltip("Round stock needs rotary work (roadmap M6)."),
+                        Field::req("Cylinder length (mm)", "/length")
+                            .hint("Length along the axis")
+                            .tooltip("Round stock needs rotary work (roadmap M6)."),
+                    ],
+                ),
+            ],
+        },
+    )
+    .hint("The raw material before the first operation")
+    .tooltip(
+        "box: a block between two corners. from_part: a part's bounding box grown by an \
+         offset. cylinder: round stock, for rotary work (not machinable in this build).",
+    );
+    let material = material("Material", "/stock/material")
+        .hint("What the stock is; it picks the tools' feed presets")
+        .tooltip(
+            "No default: choose it. A new operation takes its feeds from its tool's preset for \
+             this material, if the tool has one.",
+        );
+    let origin = Field::new(
+        "Coordinate origin",
+        "/wcs/origin",
+        Kind::Variant {
+            absent: Absent::Ask,
+            variants: vec![
+                Variant::with(
+                    "stock_corner",
+                    vec![
+                        Field::choice("Corner X", "/x", &["min", "max"])
+                            .hint("The stock's left (min) or right (max) side")
+                            .tooltip("The origin's X: the stock's smallest or largest x."),
+                        Field::choice("Corner Y", "/y", &["min", "max"])
+                            .hint("The stock's front (min) or back (max) side")
+                            .tooltip("The origin's Y: the stock's smallest or largest y."),
+                        Field::choice("Corner Z", "/z", &["top", "bottom"])
+                            .hint("The stock's top or bottom face")
+                            .tooltip(
+                                "With top, heights below the stock top are negative: a cut \
+                                 4 mm deep has its bottom at -4.",
+                            ),
+                    ],
+                ),
+                Variant::unit("stock_top_center"),
+                Variant::with(
+                    "part_point",
+                    vec![
+                        Field::new("Origin part", "/part", Kind::Choice(parts.to_vec()))
+                            .hint("The part the point belongs to")
+                            .tooltip("The part whose point is the origin."),
+                        point("Point on the part (mm)", "/point")
+                            .hint("The point, in the job frame")
+                            .tooltip(
+                                "x, y and z of the origin in the frame the parts are placed in.",
+                            ),
+                    ],
+                ),
+                Variant::with(
+                    "explicit",
+                    vec![
+                        point("Origin (mm)", "")
+                            .hint("The origin, in the job frame")
+                            .tooltip(
+                                "x, y and z of the origin in the frame the parts are placed in.",
+                            ),
+                    ],
+                ),
+            ],
+        },
+    )
+    .hint("Where the program's zero is: where you touch off on the machine")
+    .tooltip(
+        "No default: choose it. stock_corner: a corner of the stock. stock_top_center: the \
+         middle of the stock's top. part_point: a point of a part. explicit: any point. The \
+         operations' heights are measured from it.",
+    );
+    let register = Field::choice(
+        "WCS register",
+        "/wcs/register",
+        &["G54", "G55", "G56", "G57", "G58", "G59"],
+    )
+    .hint("The controller's work offset that holds this origin")
+    .tooltip(
+        "The program selects it; set the same offset on the machine when you touch off. G54 is \
+         the controller's power-on default.",
+    );
+    let workholding = Field::new(
+        "Workholding",
+        "/workholding",
+        Kind::Variant {
+            absent: Absent::First,
+            variants: vec![
+                Variant::unit("table"),
+                Variant::with(
+                    "rotary",
+                    vec![
+                        Field::new("Rotary joint", "/joint", Kind::Text { required: true })
+                            .hint("The machine's rotary axis that turns the part")
+                            .tooltip("A joint of the machine definition, such as A."),
+                    ],
+                ),
+            ],
+        },
+    )
+    .hint("What holds the part")
+    .tooltip(
+        "table: clamped on the table (default). rotary: turned by a rotary axis, which this \
+         build cannot machine yet (roadmap M6).",
+    );
+    let clearance = Field::new(
+        "Clearance",
+        "/clearance",
+        Kind::Variant {
+            absent: Absent::First,
+            variants: vec![
+                Variant::with(
+                    "plane",
+                    vec![
+                        Field::num("Safe Z (mm)", "/safe_z")
+                            .default_text("stock and fixture tops + 5")
+                            .hint("Height of every move across the work")
+                            .tooltip(
+                                "Rapids move sideways only at or above it. Default: the highest \
+                                 of the stock top and the fixture tops plus 5 mm.",
+                            ),
+                        Field::num("Clearance Z (mm)", "/clearance_z")
+                            .default_text("safe Z")
+                            .hint("Height of the setup's clearance surface")
+                            .tooltip("Default: safe Z."),
+                    ],
+                ),
+                Variant::with(
+                    "cylinder",
+                    vec![
+                        Field::req("Clearance radius (mm)", "/clearance_r")
+                            .hint("Clearance about the rotary axis")
+                            .tooltip("For rotary work (roadmap M6)."),
+                        Field::req("Safe radius (mm)", "/safe_r")
+                            .hint("Safe distance from the rotary axis")
+                            .tooltip("For rotary work (roadmap M6)."),
+                    ],
+                ),
+            ],
+        },
+    )
+    .hint("Heights the tool travels at between cuts")
+    .tooltip(
+        "plane: horizontal heights (default, derived from the stock and fixtures). cylinder: \
+         about a rotary axis, for rotary work (roadmap M6).",
+    );
+    let mut verify_options = vec![String::new()];
+    verify_options.extend(parts.iter().cloned());
+    let verify = Field::new(
+        "Verify against part",
+        "/verify_part",
+        Kind::Choice(verify_options),
+    )
+    .default_text("default (from the operations)")
+    .hint("A 3D part of the finished shape that verification compares with")
+    .tooltip(
+        "An STL, STEP or 3MF part. Default: the operations' part, or for 2D drawings a part \
+             derived from the drawing and the operations.",
+    );
+    vec![
+        Field::section("General", general),
+        Field::section("Stock and material", vec![stock, material]),
+        Field::section("Coordinates", vec![origin, register]),
+        Field::advanced_for(
+            "Advanced setup fields",
+            vec![
+                Field::section("Mounting", vec![workholding]),
+                Field::section("Safe heights", vec![clearance]),
+                Field::section("Verification", vec![verify]),
+            ],
+        ),
+    ]
+}
+
+/// The fields of a part.
+pub(crate) fn part_fields() -> Vec<Field> {
+    let matrix = |label: &str, cols: std::ops::Range<usize>| {
+        Field::new(
+            label,
+            "/transform",
+            Kind::Matrix {
+                rows: 3,
+                width: 4,
+                cols,
+            },
+        )
+    };
+    vec![
+        Field::section(
+            "Units",
+            vec![
+                choices("Units in file", "/units_in_file", &["mm", "inch"], "mm")
+                    .hint("The unit of the file's coordinates")
+                    .tooltip(
+                        "STL has no unit of its own: an inch file read as mm comes out 25.4 \
+                         times too small. DXF and SVG must agree with what the file says.",
+                    ),
+            ],
+        ),
+        Field::section(
+            "Placement",
+            vec![
+                matrix("Move (mm)", 3..4)
+                    .hint("Where the part's origin goes in the job frame")
+                    .tooltip(
+                        "x, y and z added to every point of the part (the last column of its \
+                         transform); the stock is given in the same frame.",
+                    ),
+            ],
+        ),
+        Field::advanced_for(
+            "Advanced part fields",
+            vec![
+                matrix("Rotate, scale, mirror", 0..3)
+                    .hint("The linear part of the transform, rows of 3; identity keeps the part as drawn (no unit)")
+                    .tooltip(
+                        "Row-major 3 × 3 matrix applied before the move. Its determinant must \
+                         not be 0; a negative one mirrors the part. A drawing may only turn \
+                         about Z, mirror in its plane and scale evenly.",
+                    ),
+            ],
+        ),
+    ]
+}
+
+/// The fields of a feed preset of a tool, for one material.
+fn preset_fields() -> Vec<Field> {
+    vec![
+        material("Preset material", "/material")
+            .hint("The stock material these feeds are for")
+            .tooltip("A new operation on stock of this material takes these feeds."),
+        Field::req("Preset spindle (rpm)", "/rpm")
+            .hint("Spindle speed for this material")
+            .tooltip("From the tool maker's data; above 0."),
+        Field::req("Preset cut feed (mm/min)", "/cut")
+            .hint("Feed while cutting")
+            .tooltip("From the tool maker's data; above 0."),
+        Field::req("Preset plunge feed (mm/min)", "/plunge")
+            .hint("Feed going down into material")
+            .tooltip("From the tool maker's data; above 0."),
+        Field::req("Preset step down (mm)", "/step_down")
+            .hint("Depth of each level")
+            .tooltip("Fills in a new operation's step down; above 0."),
+        Field::req("Preset stepover (mm)", "/step_over")
+            .hint("Distance between passes")
+            .tooltip(
+                "Fills in a new facing or pocket's stepover, as a fraction of the tool \
+                 diameter; above 0.",
+            ),
+    ]
+}
+
+/// The fields of a tool library entry.
+pub(crate) fn tool_fields() -> Vec<Field> {
+    let identity = vec![
+        Field::new("Tool id", "/id", Kind::Text { required: true })
+            .hint("A short name, unique in the job: flat6")
+            .tooltip(
+                "1 to 64 of A-Z, a-z, 0-9, '-', '_' and '.'. Operations name their tool by it.",
+            ),
+        Field::new(
+            "Tool number (T)",
+            "/tool/number",
+            Kind::Int { required: true },
+        )
+        .hint("The T word that calls it; a number from 1")
+        .tooltip("A whole number from 1, unique in the job; the program calls the tool by it."),
+        Field::new("Tool name", "/tool/name", Kind::Text { required: true })
+            .hint("What the tool is: 6 mm flat end mill")
+            .tooltip("Free text, shown in lists and written as a comment in the program."),
+    ];
+    let d = || {
+        Field::req("Cutter diameter (mm)", "/d")
+            .hint("Nominal cutting diameter")
+            .tooltip("Above 0; the diameter the tool maker states.")
+    };
+    let cutter = vec![
+        Field::new(
+            "Cutter",
+            "/tool/cutter",
+            Kind::Tagged {
+                tag: "kind".to_owned(),
+                // The diameter is one field of every kind (a pointer, not a label, keys it), so
+                // it stays when the user picks another kind.
+                variants: vec![
+                    Variant::with("flat", vec![d()]),
+                    Variant::with("ball", vec![d()]),
+                    Variant::with(
+                        "bull",
+                        vec![
+                            d(),
+                            Field::req("Corner radius (mm)", "/r")
+                                .hint("Radius of the rounded corner")
+                                .tooltip(
+                                    "Strictly between 0 and half the diameter; 0 is a flat end \
+                                     mill, half the diameter a ball.",
+                                ),
+                        ],
+                    ),
+                ],
+            },
+        )
+        .hint("The shape of the cutting end")
+        .tooltip(
+            "flat: a flat end mill (facing, profile, pocket and drill take these). ball: a ball \
+             end mill. bull: a flat end with rounded corners. Ball and bull-nose cut the 3D \
+             operations.",
+        ),
+    ];
+    let lengths = vec![
+        Field::req("Flute length (mm)", "/tool/flute_length")
+            .hint("Length of the cutting edges")
+            .tooltip("Above 0. No level cuts deeper than this in one step."),
+        Field::req("Shank diameter (mm)", "/tool/shank_d")
+            .hint("Diameter of the shank above the flutes")
+            .tooltip("Above 0. Checked against the walls when cutting deeper than the flutes."),
+        Field::req("Stickout (mm)", "/tool/stickout")
+            .hint("How far the tool stands out of the holder")
+            .tooltip("At least the flute length."),
+        Field::req("Gauge length (mm)", "/tool/gauge_length")
+            .hint("Spindle nose to tool tip")
+            .tooltip("At least the stickout; measure it on the machine. Rotary heads need it."),
+    ];
+    let cutting = vec![
+        Field::new("Flutes", "/tool/flutes", Kind::Int { required: true })
+            .hint("Number of cutting edges; a count")
+            .tooltip("A whole number from 1; with the rpm it turns a chip load into a feed."),
+        Field::new("Centre cutting", "/tool/center_cutting", Kind::Bool)
+            .hint("Can it plunge straight down into material?")
+            .tooltip(
+                "Tick only if the tool maker says it cuts at its centre. Otherwise operations \
+                 need a ramp or helix entry.",
+            ),
+    ];
+    let advanced = vec![
+        Field::section(
+            "Wear and entry",
+            vec![
+                Field::num("Measured diameter (mm)", "/tool/measured_d")
+                    .default_text("the cutter diameter")
+                    .hint("The diameter as measured, for a worn tool")
+                    .tooltip(
+                        "When set, strategies, post and verification all use it instead of the \
+                         nominal diameter, so a dimension holds as the tool wears.",
+                    ),
+                Field::num("Max ramp angle (deg)", "/tool/max_ramp_angle")
+                    .default_text("90 if centre cutting, else 0")
+                    .hint("The steepest ramp or helix entry the tool takes")
+                    .tooltip(
+                        "0 to 90, from the tool maker's data. Verification checks every entry \
+                         against it.",
+                    ),
+            ],
+        ),
+        Field::section(
+            "Feeds per material",
+            vec![
+                Field::new(
+                    "Feed presets",
+                    "/presets",
+                    Kind::List {
+                        item: "preset".to_owned(),
+                        fields: preset_fields(),
+                    },
+                )
+                .hint("Feeds and steps for each material, from the tool maker's data")
+                .tooltip(
+                    "A new operation with this tool on stock of a preset's material starts \
+                     with that preset's spindle speed, feeds, step down and stepover.",
+                ),
+            ],
+        ),
+    ];
+    vec![
+        Field::section("Identification", identity),
+        Field::section("Cutter shape", cutter),
+        Field::section("Lengths", lengths),
+        Field::section("Cutting", cutting),
+        Field::advanced_for("Advanced tool fields", advanced),
+    ]
+}

@@ -521,6 +521,33 @@ impl Messages {
         }
     }
 
+    /// A problem an editor found in its edit before sending it (the job's validator, M2b.4),
+    /// listed under error `part_of` when given; `field` is the editor's key and the pointer of
+    /// the field that shows it (empty for the editor itself) when the editor has one. Returns
+    /// its `seq`, as [`Messages::push`].
+    pub fn edit_problem(
+        &mut self,
+        d: &Diagnostic,
+        command: &str,
+        part_of: Option<u64>,
+        field: Option<(&str, &str)>,
+    ) -> Option<u64> {
+        let seq = self.push_in(
+            d.severity,
+            &d.code,
+            d.message.clone(),
+            d.location.clone(),
+            Some(command),
+            part_of,
+        )?;
+        if let Some((editor, pointer)) = field
+            && let Some(m) = self.current.iter_mut().find(|m| m.seq == seq)
+        {
+            m.field = Some((editor.to_owned(), pointer.to_owned()));
+        }
+        Some(seq)
+    }
+
     /// A command's error, with every problem it carries listed under it.
     pub fn error(&mut self, e: &CommandError, command: &str) {
         let parent = self.push(

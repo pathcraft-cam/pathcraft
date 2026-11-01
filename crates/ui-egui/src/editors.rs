@@ -1,25 +1,47 @@
-//! The editors (architecture §9.1): operations (facing, profile, pocket, drill, dropcutter,
-//! waterline, zlevel), setup, part and tool library. Each is a [`Form`] over a value of the open
-//! job; applying it sends one command (`op.update`, `op.add` or `job.edit`), so each apply is one
-//! undo step, and the engine validates the whole job before it accepts anything.
+//! The editors (architecture §9.1): operations (facing, profile, pocket, drill, zlevel,
+//! dropcutter, waterline), setup, part and tool library. Each is a [`Form`] over a value of the
+//! open job; applying it sends one command (`op.update`, `op.add` or `job.edit`), so each apply
+//! is one undo step.
+//!
+//! Before an edit is sent, the editor checks the job as the edit would leave it with
+//! `job.validate`, the job validator the engine runs on every edit, and marks each problem
+//! beside its field; nothing is sent while there is one (M2b.4). So the editor and the engine
+//! never disagree about a value: there is one set of rules, the validator's.
+
+mod fields;
+
+pub(crate) use fields::OpContext;
+#[cfg(test)]
+pub(crate) use fields::is_planar;
+pub(crate) use fields::op_fields;
+pub(crate) use fields::part_fields;
+pub(crate) use fields::setup_fields;
+pub(crate) use fields::tool_fields;
+#[cfg(test)]
+pub(crate) use fields::{OVERRUN_PAST_RADIUS, STEP_DOWN_OF_D};
 
 use crate::Shell;
 use crate::form::Field;
 use crate::form::Form;
 use crate::form::Kind;
-use crate::form::Variant;
 use crate::form::json_patch;
 use crate::form::merge_diff;
 use crate::icons::Icon;
 use crate::messages::Scope;
 use crate::messages::code;
+use crate::status_bar::mm;
 use crate::theme;
 use crate::theme::ActionButton;
+use crate::view3d::ViewState;
+use crate::view3d::scene::Frame;
 use crate::workspace::Selection;
 use egui::Ui;
+use pathcraft_engine::Diagnostic;
+use pathcraft_engine::Location;
 use pathcraft_engine::Severity;
 use serde_json::Value;
 use serde_json::json;
+use std::collections::BTreeMap;
 
 /// The operation kind: the tag of `kind`.
 pub(crate) fn op_kind(op: &Value) -> String {
@@ -28,21 +50,6 @@ pub(crate) fn op_kind(op: &Value) -> String {
         .and_then(|m| m.keys().next().cloned())
         .or_else(|| op["kind"].as_str().map(str::to_owned))
         .unwrap_or_default()
-}
-
-/// The slope limit of a raster or waterline (D53): the range of the part's slope it finishes.
-fn slope_field(kind_ptr: &str) -> Field {
-    Field::new(
-        "Slope limit",
-        &format!("{kind_ptr}/slope"),
-        Kind::Group {
-            optional: true,
-            fields: vec![
-                Field::num("Least slope (deg)", "/min_deg"),
-                Field::num("Greatest slope (deg)", "/max_deg"),
-            ],
-        },
-    )
 }
 
 /// The body a new operation of `kind` starts from: the format's defaults where a field shows
@@ -80,472 +87,169 @@ pub(crate) fn kind_title(kind: &str) -> String {
     }
 }
 
-/// The fields of an operation of `kind` in titled groups (operation, geometry, the kind's own
-/// fields, feeds, heights, linking); `tools` and `parts` are the job's ids.
-pub(crate) fn op_fields(kind: &str, tools: &[String], parts: &[String]) -> Vec<Field> {
-    let mut part_options = vec![String::new()];
-    part_options.extend(parts.iter().cloned());
-    let head = vec![
-        Field::section(
-            "Operation",
-            vec![
-                Field::new("Operation name", "/name", Kind::Text { required: false }),
-                Field::new("Enabled", "/enabled", Kind::Bool),
-                Field::new("Tool", "/tool", Kind::Choice(tools.to_vec())),
-            ],
-        ),
-        Field::section(
-            "Geometry selection",
-            vec![
-                Field::new(
-                    "Geometry part",
-                    "/geometry/part",
-                    Kind::Choice(part_options),
-                ),
-                Field::new(
-                    "Selection",
-                    "/geometry/select",
-                    Kind::Variant {
-                        optional: false,
-                        variants: vec![
-                            Variant::unit("all"),
-                            Variant::with("curves", vec![Field::new("Curves", "", Kind::IntList)]),
-                            Variant::with(
-                                "regions",
-                                vec![Field::new("Regions", "", Kind::IntList)],
-                            ),
-                        ],
-                    },
-                ),
-            ],
-        ),
-    ];
-    // The kind's own fields.
-    let mut f = Vec::new();
-    let k = format!("/kind/{kind}");
-    let dir = || {
-        Field::choice_or_default(
-            "Direction",
-            &format!("{k}/direction"),
-            &["climb", "conventional"],
-        )
-    };
-    match kind {
-        "facing" => f.extend([
-            Field::num("Stepover (fraction of diameter)", &format!("{k}/stepover")),
-            Field::choice_or_default("Pattern", &format!("{k}/pattern"), &["zigzag", "one_way"]),
-            Field::num("Pass angle (deg)", &format!("{k}/angle")),
-            Field::num("Overrun (mm)", &format!("{k}/overrun")),
-        ]),
-        "profile" => f.extend([
-            Field::choice_or_default("Side", &format!("{k}/side"), &["outside", "inside", "on"]),
-            dir(),
-            Field::new(
-                "Tabs",
-                &format!("{k}/tabs"),
-                Kind::Group {
-                    optional: true,
-                    fields: vec![
-                        Field::new("Tabs per curve", "/count", Kind::Int { required: true }),
-                        Field::req("Tab width (mm)", "/width"),
-                        Field::req("Tab height (mm)", "/height"),
-                    ],
-                },
-            ),
-        ]),
-        "pocket" => f.extend([
-            Field::num("Stepover (fraction of diameter)", &format!("{k}/stepover")),
-            Field::choice_or_default("Pattern", &format!("{k}/pattern"), &["offset", "zigzag"]),
-            Field::num("Pattern angle (deg)", &format!("{k}/angle")),
-            dir(),
-        ]),
-        "drill" => f.extend([
-            Field::new(
-                "Cycle",
-                &format!("{k}/cycle"),
-                Kind::Variant {
-                    optional: false,
-                    variants: vec![
-                        Variant::unit("simple"),
-                        Variant::with("dwell", vec![Field::req("Dwell (s)", "/seconds")]),
-                        Variant::with("peck", vec![Field::req("Peck depth (mm)", "/depth")]),
-                    ],
-                },
-            ),
-            Field::new(
-                "Hole diameters (mm)",
-                &format!("{k}/diameters"),
-                Kind::Nums {
-                    n: 2,
-                    required: false,
-                },
-            ),
-            Field::num("R plane above top (mm)", &format!("{k}/clearance")),
-        ]),
-        // The 3D operations (M3.10). A raster's stepover is in mm, the clearing operations'
-        // a fraction of the diameter (architecture §3).
-        "dropcutter" => f.extend([
-            Field::req("Stepover (mm)", &format!("{k}/stepover")),
-            Field::choice_or_default("Pattern", &format!("{k}/pattern"), &["zigzag", "one_way"]),
-            Field::num("Pass angle (deg)", &format!("{k}/angle")),
-            slope_field(&k),
-        ]),
-        "waterline" => f.extend([
-            dir(),
-            Field::new("Flat-area levels", &format!("{k}/flat_levels"), Kind::Bool),
-            slope_field(&k),
-        ]),
-        "zlevel" => f.extend([
-            Field::num("Stepover (fraction of diameter)", &format!("{k}/stepover")),
-            Field::choice_or_default("Pattern", &format!("{k}/pattern"), &["offset", "zigzag"]),
-            Field::num("Pattern angle (deg)", &format!("{k}/angle")),
-            dir(),
-        ]),
-        _ => {}
-    }
-    let lead = |label: &str, ptr: &str| {
-        Field::new(
-            label,
-            ptr,
-            Kind::Variant {
-                optional: true,
-                variants: vec![
-                    Variant::with(
-                        "arc",
-                        vec![Field::req(&format!("{label} radius (mm)"), "/r")],
-                    ),
-                    Variant::with(
-                        "line",
-                        vec![Field::req(&format!("{label} length (mm)"), "/length")],
-                    ),
-                ],
-            },
-        )
-    };
-    let mut out = head;
-    if !f.is_empty() {
-        out.push(Field::section(&kind_title(kind), f));
-    }
-    out.push(Field::section(
-        "Feeds and speeds",
-        vec![
-            Field::req("Spindle (rpm)", "/feeds/rpm"),
-            Field::req("Cut feed (mm/min)", "/feeds/cut"),
-            Field::req("Plunge feed (mm/min)", "/feeds/plunge"),
-            Field::num("Ramp feed (mm/min)", "/feeds/ramp"),
-            Field::num("Lead feed (mm/min)", "/feeds/lead"),
-        ],
-    ));
-    out.push(Field::section(
-        "Heights",
-        vec![
-            Field::num("Top (mm)", "/heights/top"),
-            Field::num("Bottom (mm)", "/heights/bottom"),
-            Field::num("Step down (mm)", "/heights/step_down"),
-            Field::num("Allowance XY (mm)", "/heights/allowance_xy"),
-            Field::num("Allowance Z (mm)", "/heights/allowance_z"),
-        ],
-    ));
-    let linking = vec![
-        Field::new(
-            "Entry",
-            "/linking/entry",
-            Kind::Variant {
-                optional: false,
-                variants: vec![
-                    Variant::unit("plunge"),
-                    Variant::with("ramp", vec![Field::req("Ramp angle (deg)", "/angle")]),
-                    Variant::with(
-                        "helix",
-                        vec![
-                            Field::req("Helix radius (mm)", "/r"),
-                            Field::req("Helix angle (deg)", "/angle"),
-                        ],
-                    ),
-                ],
-            },
-        ),
-        lead("Lead-in", "/linking/lead_in"),
-        lead("Lead-out", "/linking/lead_out"),
-        Field::choice_or_default(
-            "Retract",
-            "/linking/retract",
-            &["full", "minimum", "keep_down"],
-        ),
-    ];
-    out.push(Field::section("Entry and linking", linking));
-    out
+/// Where an edit puts the value an editor edits, for checking the job as the edit would leave
+/// it.
+#[derive(Debug, Clone)]
+pub(crate) enum Place {
+    /// Replaces the value at this pointer.
+    At(String),
+    /// Appended to the array at this pointer (a new tool or setup).
+    Append(String),
+    /// A new operation appended to setup `n`; the engine gives it the first free `op-<n>` id
+    /// when it has none.
+    NewOp(usize),
 }
 
-/// The fields of a setup in titled groups (general, stock and material, coordinates, safe
-/// heights, verification); `with_id` for a new one.
-pub(crate) fn setup_fields(parts: &[String], with_id: bool) -> Vec<Field> {
-    let mut f = Vec::new();
-    if with_id {
-        f.push(Field::new("Setup id", "/id", Kind::Text { required: true }));
+/// How a material reads in a sentence: `aluminium`, `wood (oak)`.
+pub(crate) fn material_text(m: &Value) -> String {
+    match m {
+        Value::String(s) => s.clone(),
+        Value::Object(o) => o
+            .iter()
+            .next()
+            .map(|(k, v)| match v {
+                Value::Object(b) => match b.get("kind").and_then(Value::as_str) {
+                    Some(kind) => format!("{k} ({kind})"),
+                    None => k.clone(),
+                },
+                Value::String(s) => format!("{k} ({s})"),
+                _ => k.clone(),
+            })
+            .unwrap_or_default(),
+        _ => String::new(),
     }
-    let point = |label: &str, ptr: &str| {
-        Field::new(
-            label,
-            ptr,
-            Kind::Nums {
-                n: 3,
-                required: true,
-            },
-        )
+}
+
+/// What a new operation's empty fields are filled with from its tool's feed preset for the
+/// stock's material (architecture §3: a tool library entry's `presets`): field key → value
+/// text, and where they came from. Nothing when the tool has no preset for the material; no
+/// value is ever made up.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Defaults {
+    pub values: BTreeMap<String, String>,
+    /// "from flat6's preset for aluminium".
+    pub source: String,
+    /// Why there are none, for a note over the editor.
+    pub missing: Option<String>,
+}
+
+/// The defaults for a new operation of `kind` with tool `tool` in setup `setup` of `job`.
+pub(crate) fn preset_defaults(job: &Value, setup: usize, kind: &str, tool: &str) -> Defaults {
+    let material = &job["setups"][setup]["stock"]["material"];
+    let Some(entry) = job["tools"]
+        .as_array()
+        .and_then(|t| t.iter().find(|t| t["id"] == tool))
+    else {
+        return Defaults::default();
     };
-    f.push(Field::new(
-        "Setup name",
-        "/name",
-        Kind::Text { required: false },
-    ));
-    let [
-        workholding,
-        stock,
-        material,
-        register,
-        origin,
-        clearance,
-        verify,
-    ] = [
-        Field::new(
-            "Workholding",
-            "/workholding",
-            Kind::Variant {
-                optional: false,
-                variants: vec![
-                    Variant::unit("table"),
-                    Variant::with(
-                        "rotary",
-                        vec![Field::new(
-                            "Rotary joint",
-                            "/joint",
-                            Kind::Text { required: true },
-                        )],
-                    ),
-                ],
-            },
-        ),
-        Field::new(
-            "Stock",
-            "/stock/shape",
-            Kind::Variant {
-                optional: false,
-                variants: vec![
-                    Variant::with(
-                        "box",
-                        vec![
-                            point("Stock min (mm)", "/min"),
-                            point("Stock max (mm)", "/max"),
-                        ],
-                    ),
-                    Variant::with(
-                        "from_part",
-                        vec![
-                            Field::new("Stock part", "/part", Kind::Choice(parts.to_vec())),
-                            Field::req("Stock offset (mm)", "/offset"),
-                        ],
-                    ),
-                    Variant::with(
-                        "cylinder",
-                        vec![
-                            point("Cylinder axis", "/axis"),
-                            point("Cylinder centre (mm)", "/center"),
-                            Field::req("Cylinder radius (mm)", "/radius"),
-                            Field::req("Cylinder length (mm)", "/length"),
-                        ],
-                    ),
-                ],
-            },
-        ),
-        Field::new(
-            "Material",
-            "/stock/material",
-            Kind::Variant {
-                optional: false,
-                variants: vec![
-                    Variant::unit("aluminium"),
-                    Variant::with(
-                        "plastic",
-                        vec![Field::new(
-                            "Plastic kind",
-                            "/kind",
-                            Kind::Text { required: true },
-                        )],
-                    ),
-                    Variant::with(
-                        "wood",
-                        vec![Field::new(
-                            "Wood kind",
-                            "/kind",
-                            Kind::Text { required: true },
-                        )],
-                    ),
-                    Variant::unit("pcb"),
-                    Variant::with(
-                        "other",
-                        vec![Field::new(
-                            "Material name",
-                            "",
-                            Kind::Text { required: true },
-                        )],
-                    ),
-                ],
-            },
-        ),
-        Field::choice(
-            "WCS register",
-            "/wcs/register",
-            &["G54", "G55", "G56", "G57", "G58", "G59"],
-        ),
-        Field::new(
-            "Coordinate origin",
-            "/wcs/origin",
-            Kind::Variant {
-                optional: false,
-                variants: vec![
-                    Variant::with(
-                        "stock_corner",
-                        vec![
-                            Field::choice("Corner X", "/x", &["min", "max"]),
-                            Field::choice("Corner Y", "/y", &["min", "max"]),
-                            Field::choice("Corner Z", "/z", &["top", "bottom"]),
-                        ],
-                    ),
-                    Variant::unit("stock_top_center"),
-                    Variant::with(
-                        "part_point",
-                        vec![
-                            Field::new("Origin part", "/part", Kind::Choice(parts.to_vec())),
-                            point("Point on the part (mm)", "/point"),
-                        ],
-                    ),
-                    Variant::with("explicit", vec![point("Origin (mm)", "")]),
-                ],
-            },
-        ),
-        Field::new(
-            "Clearance",
-            "/clearance",
-            Kind::Variant {
-                optional: false,
-                variants: vec![
-                    Variant::with(
-                        "plane",
-                        vec![
-                            Field::num("Clearance Z (mm)", "/clearance_z"),
-                            Field::num("Safe Z (mm)", "/safe_z"),
-                        ],
-                    ),
-                    Variant::with(
-                        "cylinder",
-                        vec![
-                            Field::req("Clearance radius (mm)", "/clearance_r"),
-                            Field::req("Safe radius (mm)", "/safe_r"),
-                        ],
-                    ),
-                ],
-            },
-        ),
-        Field::new(
-            "Verify against part",
-            "/verify_part",
-            Kind::Choice({
-                let mut o = vec![String::new()];
-                o.extend(parts.iter().cloned());
-                o
-            }),
-        ),
-    ];
-    f.push(workholding);
-    vec![
-        Field::section("General", f),
-        Field::section("Stock and material", vec![stock, material]),
-        Field::section("Coordinates", vec![register, origin]),
-        Field::section("Safe heights", vec![clearance]),
-        Field::section("Verification", vec![verify]),
-    ]
+    let what = material_text(material);
+    let Some(p) = entry["presets"]
+        .as_array()
+        .and_then(|p| p.iter().find(|p| p["material"] == *material))
+    else {
+        return Defaults {
+            missing: Some(format!(
+                "Tool {tool} has no feed preset for {what}: type the feeds, or add a preset \
+                 to the tool (tool library, Advanced) to have them filled in"
+            )),
+            ..Defaults::default()
+        };
+    };
+    let mut values = BTreeMap::new();
+    let text = |v: &Value| v.as_f64().map(mm);
+    for (key, field) in [
+        ("/feeds/rpm", "rpm"),
+        ("/feeds/cut", "cut"),
+        ("/feeds/plunge", "plunge"),
+    ] {
+        if let Some(t) = text(&p[field]) {
+            values.insert(key.to_owned(), t);
+        }
+    }
+    // A preset's step down and stepover are a clearing cut's: how deep and how wide the tool
+    // engages. A drill has neither and a raster no levels; the finishing operations (raster
+    // and waterline) choose theirs for the scallop they leave (architecture §3), which a preset
+    // does not give, so they take only its speed and feeds.
+    if matches!(kind, "facing" | "profile" | "pocket" | "zlevel")
+        && let Some(t) = text(&p["step_down"])
+    {
+        values.insert("/heights/step_down".to_owned(), t);
+    }
+    // The preset's stepover is in mm; facing, pocket and Z-level roughing take a fraction of
+    // the effective diameter.
+    let d = entry["tool"]["measured_d"]
+        .as_f64()
+        .or_else(|| entry["tool"]["cutter"]["d"].as_f64());
+    if matches!(kind, "facing" | "pocket" | "zlevel")
+        && let (Some(s), Some(d)) = (p["step_over"].as_f64(), d)
+        && d > 0.0
+    {
+        values.insert(format!("/kind/{kind}/stepover"), mm(s / d));
+    }
+    Defaults {
+        values,
+        source: format!("from {tool}'s preset for {what}"),
+        missing: None,
+    }
 }
 
-pub(crate) fn part_fields() -> Vec<Field> {
-    vec![
-        Field::section(
-            "Units",
-            vec![Field::choice_or_default(
-                "Units in file",
-                "/units_in_file",
-                &["mm", "inch"],
-            )],
-        ),
-        Field::section(
-            "Placement",
-            vec![
-                Field::new("Transform", "/transform", Kind::Rows { rows: 3, cols: 4 }).hint(
-                    "Rows of a 3 × 4 matrix: rotation, scale and mirror; the last column moves \
-                     (mm)",
-                ),
-            ],
-        ),
-    ]
+/// Fills a new operation's form from the preset of the tool chosen in it, again whenever the
+/// user picks another tool: a field still empty or still holding the previous tool's value
+/// takes the new one (or is emptied when the new tool has none); a value the user typed stays.
+pub(crate) fn follow_tool(form: &mut Form, job: &Value, setup: usize, kind: &str) -> Defaults {
+    let tool = form.values.get("/tool").cloned().unwrap_or_default();
+    let new = preset_defaults(job, setup, kind, &tool);
+    if form.sources_for.as_deref() == Some(tool.as_str()) {
+        return new;
+    }
+    let mut keys: Vec<String> = form.sources.keys().cloned().collect();
+    keys.extend(new.values.keys().cloned());
+    for key in keys {
+        let current = form.values.get(&key).map(|s| s.trim().to_owned());
+        let previous = form.sources.get(&key).map(|(v, _)| v.clone());
+        let untouched = current
+            .as_deref()
+            .is_none_or(|c| c.is_empty() || Some(c) == previous.as_deref());
+        if untouched {
+            let value = new.values.get(&key).cloned().unwrap_or_default();
+            form.values.insert(key, value);
+        }
+    }
+    form.sources = new
+        .values
+        .iter()
+        .map(|(k, v)| (k.clone(), (v.clone(), new.source.clone())))
+        .collect();
+    form.sources_for = Some(tool);
+    new
 }
 
-/// The fields of a tool in titled groups (identification, cutter shape, lengths, cutting).
-pub(crate) fn tool_fields() -> Vec<Field> {
-    let identity = vec![
-        Field::new("Tool id", "/id", Kind::Text { required: true }),
-        Field::new(
-            "Tool number (T)",
-            "/tool/number",
-            Kind::Int { required: true },
-        ),
-        Field::new("Tool name", "/tool/name", Kind::Text { required: true }),
-    ];
-    let cutter = vec![
-        Field::new(
-            "Cutter",
-            "/tool/cutter",
-            Kind::Tagged {
-                tag: "kind".to_owned(),
-                // The diameter is one field of every kind (a pointer, not a label, keys it), so
-                // it stays when the user picks another kind.
-                variants: vec![
-                    Variant::with("flat", vec![Field::req("Cutter diameter (mm)", "/d")]),
-                    Variant::with("ball", vec![Field::req("Cutter diameter (mm)", "/d")]),
-                    Variant::with(
-                        "bull",
-                        vec![
-                            Field::req("Cutter diameter (mm)", "/d"),
-                            Field::req("Corner radius (mm)", "/r"),
-                        ],
-                    ),
-                ],
-            },
-        ),
-        Field::num("Measured diameter (mm)", "/tool/measured_d"),
-    ];
-    let lengths = vec![
-        Field::req("Flute length (mm)", "/tool/flute_length"),
-        Field::req("Shank diameter (mm)", "/tool/shank_d"),
-        Field::req("Stickout (mm)", "/tool/stickout"),
-        Field::req("Gauge length (mm)", "/tool/gauge_length"),
-    ];
-    let cutting = vec![
-        Field::new("Flutes", "/tool/flutes", Kind::Int { required: true }),
-        Field::new("Centre cutting", "/tool/center_cutting", Kind::Bool),
-        Field::num("Max ramp angle (deg)", "/tool/max_ramp_angle"),
-    ];
-    vec![
-        Field::section("Identification", identity),
-        Field::section("Cutter shape", cutter),
-        Field::section("Lengths", lengths),
-        Field::section("Cutting", cutting),
-    ]
+/// [`Shell::form_mut`] over the forms alone, so the rest of the shell stays free to borrow.
+fn form_in<'a>(
+    forms: &'a mut BTreeMap<String, Form>,
+    key: &str,
+    source: &Value,
+    fields: &[Field],
+) -> &'a mut Form {
+    let form = forms
+        .entry(key.to_owned())
+        .or_insert_with(|| Form::load(fields, source));
+    if form.source != *source {
+        *form = Form::load(fields, source);
+    }
+    form
 }
 
 impl Shell {
-    /// Draws form `key` over `source`, reloading it when the source changed (an undo, another
-    /// command), and an apply button. Returns the edited value when the user applied it and
-    /// every field read as its type; otherwise the problems are shown beside the fields.
+    /// Form `key` over `source`: the one kept, or a new one loaded from `source` when there is
+    /// none or the source changed (an undo, another command).
+    pub(crate) fn form_mut(&mut self, key: &str, source: &Value, fields: &[Field]) -> &mut Form {
+        form_in(&mut self.ws.forms, key, source, fields)
+    }
+
+    /// Draws form `key` over `source` and an apply button. Returns the edited value when the
+    /// user applied it and every field read as its type; otherwise the problems are shown
+    /// beside the fields.
     pub(crate) fn form_ui(
         &mut self,
         ui: &mut Ui,
@@ -568,16 +272,12 @@ impl Shell {
         apply: &str,
         cancel: Option<&str>,
     ) -> (Option<Value>, bool) {
-        let form = self
-            .ws
-            .forms
-            .entry(key.to_owned())
-            .or_insert_with(|| Form::load(fields, source));
-        if form.source != *source {
-            *form = Form::load(fields, source);
-        }
-        // Click-to-locate from the Messages tab: the field this editor focuses and marks.
-        if let Some(f) = self.ws.focus.take_if(|f| f.editor == key) {
+        // Click-to-locate from the Messages tab: the field this editor focuses and marks. It is
+        // found as the validator's problems are (`Form::locate`, `Form::mark`), and a collapsed
+        // "Advanced" section holding it opens as for them.
+        let focus = self.ws.focus.take_if(|f| f.editor == key);
+        let form = form_in(&mut self.ws.forms, key, source, fields);
+        if let Some(f) = focus {
             form.locate(&f.pointer, &f.note);
         }
         form.ui(ui, key, fields);
@@ -610,6 +310,138 @@ impl Shell {
         (built, false)
     }
 
+    /// Checks the job as an edit of form `key` would leave it, with `value` at `place`, with
+    /// `job.validate`: the validator the engine runs on the edit itself. Each problem is marked
+    /// beside the field it names and listed in the Messages tab, under one `invalid_job`
+    /// message of the apply, with its place in the job; a marked one is linked to its field
+    /// (so *Locate* goes to the mark), one the form has no field for is located in the job.
+    /// `false` then, and the edit must not be sent.
+    pub(crate) fn validated(
+        &mut self,
+        key: &str,
+        fields: &[Field],
+        place: &Place,
+        value: &Value,
+    ) -> bool {
+        let Some(mut job) = self.ws.job.as_ref().map(|j| j.job.clone()) else {
+            return false;
+        };
+        let base = match place {
+            Place::At(ptr) => {
+                if let Some(slot) = job.pointer_mut(ptr) {
+                    *slot = value.clone();
+                }
+                ptr.clone()
+            }
+            Place::Append(ptr) => match job.pointer_mut(ptr).and_then(Value::as_array_mut) {
+                Some(a) => {
+                    a.push(value.clone());
+                    format!("{ptr}/{}", a.len() - 1)
+                }
+                None => ptr.clone(),
+            },
+            Place::NewOp(s) => {
+                let mut op = value.clone();
+                if op.get("id").is_none()
+                    && let Some(m) = op.as_object_mut()
+                {
+                    // Any id the job does not use checks the same as the one the engine picks.
+                    let used = self.ws.job.as_ref().map(|j| all_op_ids(&j.job));
+                    let used = used.unwrap_or_default();
+                    let id = (1..=used.len().saturating_add(1))
+                        .map(|n| format!("op-{n}"))
+                        .find(|id| !used.contains(id))
+                        .unwrap_or_default();
+                    m.insert("id".into(), Value::String(id));
+                }
+                let ptr = format!("/setups/{s}/operations");
+                match job.pointer_mut(&ptr).and_then(Value::as_array_mut) {
+                    Some(a) => {
+                        a.push(op);
+                        format!("{ptr}/{}", a.len() - 1)
+                    }
+                    None => ptr,
+                }
+            }
+        };
+        let e = match self.call("job.validate", json!({ "job": job })) {
+            Ok(_) => return true,
+            Err(e) => e,
+        };
+        let Some(form) = self.ws.forms.get_mut(key) else {
+            // No form to mark (never the case for an editor's apply): the problems are listed
+            // as the command returned them, never dropped.
+            self.msgs.error(&e, "job.validate");
+            return false;
+        };
+        let diagnostics = if e.diagnostics.is_empty() {
+            vec![Diagnostic::new(
+                Severity::Error,
+                &e.code,
+                e.message.clone(),
+                e.location.clone(),
+            )]
+        } else {
+            e.diagnostics.clone()
+        };
+        // Each problem with the field that shows it, if the form has one. A pointer into the
+        // inline job (`/job/...`) becomes one into the job, as `job.edit` reports it, so that
+        // the Messages tab locates it in the job's editors.
+        let mut problems = Vec::new();
+        for d in diagnostics {
+            let pointer = match &d.location {
+                Some(Location::Param { pointer }) => {
+                    pointer.strip_prefix("/job").map(str::to_owned)
+                }
+                _ => None,
+            };
+            let message = if d.code == pathcraft_engine::code::INVALID_VALUE {
+                d.message.clone()
+            } else {
+                format!("{}: {}", d.code, d.message)
+            };
+            let inside = pointer.as_deref().and_then(|p| {
+                if p == base {
+                    Some("")
+                } else {
+                    p.strip_prefix(base.as_str()).filter(|r| r.starts_with('/'))
+                }
+            });
+            let field = match inside {
+                Some(rel) if form.mark(fields, rel, &message) => Some(rel.to_owned()),
+                _ => None,
+            };
+            let mut d = d;
+            if let Some(p) = pointer {
+                d.location = Some(Location::Job { pointer: p });
+            }
+            problems.push((d, field));
+        }
+        let marked = problems.iter().filter(|(_, f)| f.is_some()).count();
+        let summary = Diagnostic::new(
+            Severity::Error,
+            &e.code,
+            format!(
+                "The job's validator (job.validate) found {} problem(s); nothing was sent{}",
+                problems.len(),
+                if marked > 0 {
+                    " (see the marked fields)"
+                } else {
+                    ""
+                }
+            ),
+            None,
+        );
+        // The summary points nowhere itself: each problem under it locates its own place, and
+        // locating the summary would put its text beside a field in place of the problem's.
+        let parent = self.msgs.edit_problem(&summary, "job.validate", None, None);
+        for (d, field) in &problems {
+            let field = field.as_deref().map(|f| (key, f));
+            self.msgs.edit_problem(d, "job.validate", parent, field);
+        }
+        false
+    }
+
     /// The inspector: the properties of the selection.
     pub(crate) fn inspector_ui(&mut self, ui: &mut Ui) {
         theme::heading(ui, "Inspector");
@@ -638,13 +470,43 @@ impl Shell {
             });
     }
 
+    /// What an operation of setup `s` with tool `tool` shows besides itself.
+    fn op_context(&self, s: usize, tool: &str) -> OpContext {
+        let Some(j) = &self.ws.job else {
+            return OpContext::default();
+        };
+        let entry = j.job["tools"]
+            .as_array()
+            .and_then(|t| t.iter().find(|t| t["id"] == tool));
+        let tool_d = entry.and_then(|t| {
+            t["tool"]["measured_d"]
+                .as_f64()
+                .or_else(|| t["tool"]["cutter"]["d"].as_f64())
+        });
+        // The stock top in the workpiece frame, from the 3D view's scene of this setup.
+        let setup_id = j.setups().get(s).and_then(|x| x["id"].as_str());
+        let stock_top = match self.view.state() {
+            ViewState::Ready(l)
+                if Some(l.setup.as_str()) == setup_id && l.frame == Frame::Workpiece =>
+            {
+                l.stock.map(|b| b.max[2])
+            }
+            _ => None,
+        };
+        OpContext {
+            tools: j.ids("tools"),
+            parts: j.ids("parts"),
+            tool_d,
+            stock_top,
+        }
+    }
+
     fn op_editor(&mut self, ui: &mut Ui, id: &str) {
         let Some(j) = &self.ws.job else { return };
         let Some((s, o)) = j.find_op(id) else { return };
         let Some(op) = j.ops(s).get(o).cloned() else {
             return;
         };
-        let (tools, parts) = (j.ids("tools"), j.ids("parts"));
         let kind = op_kind(&op);
         selection_header(ui, kind_icon(&kind), &format!("Operation {id} · {kind}"));
         if let Some(st) = self.op_status(id) {
@@ -659,21 +521,26 @@ impl Shell {
             ),
         );
         ui.add_space(theme::space::XS);
-        let fields = op_fields(&kind, &tools, &parts);
-        let Some(new) = self.form_ui(ui, &format!("op:{id}"), &op, &fields, "Apply operation")
-        else {
+        let ctx = self.op_context(s, op["tool"].as_str().unwrap_or_default());
+        let fields = op_fields(&kind, &ctx);
+        let key = format!("op:{id}");
+        let Some(new) = self.form_ui(ui, &key, &op, &fields, "Apply operation") else {
             return;
         };
         match merge_diff(&op, &new) {
             Some(changes) => {
-                self.edit("op.update", json!({ "id": id, "changes": changes }));
+                let place = Place::At(format!("/setups/{s}/operations/{o}"));
+                if self.validated(&key, &fields, &place, &new) {
+                    self.edit("op.update", json!({ "id": id, "changes": changes }));
+                }
             }
             None => self.nothing_changed(),
         }
     }
 
     /// A new operation: its form starts from the kind's defaults, the job's first tool and that
-    /// tool's preset for the stock's material, if it has one; feeds are never made up.
+    /// tool's preset for the stock's material, if it has one ([`follow_tool`]); feeds are
+    /// never made up.
     fn new_op_editor(&mut self, ui: &mut Ui, kind: &str) {
         let Some(j) = &self.ws.job else { return };
         let Some(s) = self.setup_index() else {
@@ -681,44 +548,54 @@ impl Shell {
             return;
         };
         let setup_id = self.setup.clone().unwrap_or_default();
-        let (tools, parts) = (j.ids("tools"), j.ids("parts"));
-        let tool = j.job["tools"].get(0);
-        let material = &j
-            .setups()
-            .get(s)
-            .map_or(Value::Null, |x| x["stock"]["material"].clone());
-        let feeds = tool
-            .and_then(|t| t["presets"].as_array())
-            .and_then(|p| p.iter().find(|p| p["material"] == *material))
-            .map_or(
-                json!({}),
-                |p| json!({ "rpm": p["rpm"], "cut": p["cut"], "plunge": p["plunge"] }),
-            );
+        let job = j.job.clone();
+        let no_tools = j.ids("tools").is_empty();
+        let tool = job["tools"].get(0).map_or(Value::Null, |t| t["id"].clone());
         let template = json!({
             "enabled": true,
-            "tool": tool.map_or(Value::Null, |t| t["id"].clone()),
+            "tool": tool,
             "kind": { kind: new_kind(kind) },
-            "feeds": feeds,
+            "feeds": {},
         });
         selection_header(
             ui,
             kind_icon(kind),
             &format!("New {kind} operation in setup {setup_id}"),
         );
-        if tools.is_empty() {
+        if no_tools {
             theme::status(
                 ui,
                 theme::Severity::Warning,
                 "The job has no tools: add one in the tool library (Job tab)",
             );
         }
-        ui.add_space(theme::space::XS);
-        let mut fields = op_fields(kind, &tools, &parts);
-        let id_field = Field::new("Operation id", "/id", Kind::Text { required: false });
+        // The operation's tool, as chosen in the form so far.
+        let chosen = self
+            .ws
+            .forms
+            .get("new-op")
+            .filter(|f| f.source == template)
+            .and_then(|f| f.values.get("/tool").cloned())
+            .unwrap_or_else(|| tool.as_str().unwrap_or_default().to_owned());
+        let ctx = self.op_context(s, &chosen);
+        let mut fields = op_fields(kind, &ctx);
+        let id_field = Field::new("Operation id", "/id", Kind::Text { required: false })
+            .default_text("next free op-<n>")
+            .hint("A short name, unique in the job: pocket, outline")
+            .tooltip(
+                "1 to 64 of A-Z, a-z, 0-9, '-', '_' and '.'. Left empty, the engine gives the \
+                 first free op-1, op-2, …",
+            );
         match fields.first_mut().map(|f| &mut f.kind) {
             Some(Kind::Section { fields: first, .. }) => first.insert(0, id_field),
             _ => fields.insert(0, id_field),
         }
+        let form = self.form_mut("new-op", &template, &fields);
+        let defaults = follow_tool(form, &job, s, kind);
+        if let Some(why) = &defaults.missing {
+            theme::status(ui, theme::Severity::Info, why);
+        }
+        ui.add_space(theme::space::XS);
         let (built, cancel) = self.form_ui_with(
             ui,
             "new-op",
@@ -733,6 +610,9 @@ impl Shell {
             return;
         }
         let Some(op) = built else { return };
+        if !self.validated("new-op", &fields, &Place::NewOp(s), &op) {
+            return;
+        }
         if let Some(v) = self.edit("op.add", json!({ "setup": setup_id, "op": op })) {
             self.ws.forms.remove("new-op");
             self.ws.selection = match v["value"]["op_id"].as_str() {
@@ -758,15 +638,12 @@ impl Shell {
             ),
         );
         ui.add_space(theme::space::XS);
-        let built = self.form_ui(
-            ui,
-            &format!("part:{id}"),
-            &part,
-            &part_fields(),
-            "Apply part",
-        );
+        let fields = part_fields();
+        let key = format!("part:{id}");
+        let built = self.form_ui(ui, &key, &part, &fields, "Apply part");
         if let Some(new) = built {
-            self.patch(&format!("/parts/{i}"), &part, &new, &format!("part {id}"));
+            let place = Place::At(format!("/parts/{i}"));
+            self.patch_checked(&key, &fields, &place, &part, &new, &format!("part {id}"));
         }
         if ui
             .add(ActionButton::new("Remove part").icon(Icon::Remove))
@@ -793,14 +670,30 @@ impl Shell {
         );
     }
 
-    /// `job.edit` with the patch from `old` to `new` at `base`; nothing changed sends nothing.
-    pub(crate) fn patch(&mut self, base: &str, old: &Value, new: &Value, summary: &str) {
-        let ops = json_patch(base, old, new);
+    /// `job.edit` with the patch from `old` to `new` at `place` (form `key`), once the job it
+    /// would leave passes the validator; nothing changed sends nothing.
+    pub(crate) fn patch_checked(
+        &mut self,
+        key: &str,
+        fields: &[Field],
+        place: &Place,
+        old: &Value,
+        new: &Value,
+        summary: &str,
+    ) {
+        let base = match place {
+            Place::At(p) => p.clone(),
+            Place::Append(p) => p.clone(),
+            Place::NewOp(s) => format!("/setups/{s}/operations"),
+        };
+        let ops = json_patch(&base, old, new);
         if ops.is_empty() {
             self.nothing_changed();
             return;
         }
-        self.edit("job.edit", json!({ "patch": ops, "summary": summary }));
+        if self.validated(key, fields, place, new) {
+            self.edit("job.edit", json!({ "patch": ops, "summary": summary }));
+        }
     }
 
     /// The tool library window: the job's tools (architecture §3), edited with `job.edit`.
@@ -860,10 +753,10 @@ impl Shell {
                 };
                 let old = tools.get(i).cloned().unwrap_or_default();
                 selection_header(ui, Icon::Tool, &format!("Tool {id}"));
-                if let Some(new) =
-                    self.form_ui(ui, &format!("tool:{id}"), &old, &fields, "Apply tool")
-                {
-                    self.patch(&format!("/tools/{i}"), &old, &new, &format!("tool {id}"));
+                let key = format!("tool:{id}");
+                if let Some(new) = self.form_ui(ui, &key, &old, &fields, "Apply tool") {
+                    let place = Place::At(format!("/tools/{i}"));
+                    self.patch_checked(&key, &fields, &place, &old, &new, &format!("tool {id}"));
                     if let Some(new_id) = new["id"].as_str()
                         && self
                             .ws
@@ -891,7 +784,8 @@ impl Shell {
             None => {
                 // A new tool, a flat end mill until the user picks another cutter kind; every
                 // dimension must be typed in, and it is not taken for centre cutting until the
-                // user says so (a plunge needs a centre-cutting tool).
+                // user says so (a plunge needs a centre-cutting tool). Its T number is the
+                // next one the job does not use.
                 let number = tools
                     .iter()
                     .filter_map(|t| t["tool"]["number"].as_u64())
@@ -907,6 +801,10 @@ impl Shell {
                 selection_header(ui, Icon::Tool, "New tool");
                 if let Some(tool) = self.form_ui(ui, "new-tool", &template, &fields, "Add the tool")
                 {
+                    let place = Place::Append("/tools".to_owned());
+                    if !self.validated("new-tool", &fields, &place, &tool) {
+                        return;
+                    }
                     let id = tool["id"].as_str().unwrap_or_default().to_owned();
                     if self
                         .edit(
@@ -927,6 +825,18 @@ impl Shell {
     }
 }
 
+/// Every operation id of the job.
+fn all_op_ids(job: &Value) -> std::collections::BTreeSet<String> {
+    job["setups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s["operations"].as_array())
+        .flatten()
+        .filter_map(|o| o["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
 /// The title above an editor: what is selected, with its icon.
 fn selection_header(ui: &mut Ui, icon: Icon, text: &str) {
     ui.horizontal(|ui| {
@@ -940,3 +850,6 @@ fn selection_header(ui: &mut Ui, icon: Icon, text: &str) {
         theme::title(ui, text);
     });
 }
+
+#[cfg(test)]
+mod tests;

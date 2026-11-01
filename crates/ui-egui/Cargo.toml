@@ -40,6 +40,8 @@ egui_kittest = "0.36.2"
 pathcraft-job = { path = "../job" }
 # The benchmark builds an IR program.
 pathcraft-ir = { path = "../ir" }
+# The format's default rules the editors show (step down, overrun), checked against the strategies.
+pathcraft-strategy = { path = "../strategy" }
 
 # Frame times of the 3D view with 1 M segments (M2.4); needs a wgpu adapter for the GPU part.
 [[example]]
