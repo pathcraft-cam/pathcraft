@@ -149,7 +149,7 @@ fn block_files() -> Files {
 /// Opens `job` in the shell's session the way the Job tab does, then reads it back.
 fn open(h: &mut Harness<'_, Shell>, job: Value) {
     let opened = h.state_mut().edit("job.open", json!({ "job": job }));
-    assert!(opened.is_some(), "{:?}", h.state().message());
+    assert!(opened.is_some(), "{:?}", h.state().problem_lines());
     h.run();
 }
 
@@ -365,7 +365,7 @@ fn units_bounding_box_machine_and_dialect_are_shown() {
         "job.edit",
         json!({ "patch": [{ "op": "replace", "path": "/machine", "value": { "inline": machine } }] }),
     );
-    assert!(changed.is_some(), "{:?}", h.state().message());
+    assert!(changed.is_some(), "{:?}", h.state().problem_lines());
     h.run();
     h.get_by_label("Machine: my-mill (My mill)");
     h.get_by_label("Dialect: linuxcnc");

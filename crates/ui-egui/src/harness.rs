@@ -299,7 +299,7 @@ impl<'h, 'a> Script<'h, 'a> {
 /// and the pocket 4 mm deep in steps of 2 mm with a helical entry. An error names the step
 /// that went wrong.
 pub fn build_pocket_job(s: &mut Script<'_, '_>, part_path: &str) -> Result<(), String> {
-    let message = |s: &Script<'_, '_>| format!("{:?}", s.shell().message());
+    let message = |s: &Script<'_, '_>| format!("{:?}", s.shell().problem_lines());
     // Job tab: a new job for the first machine of the library.
     s.type_into("Job name", "07-pocket-rect");
     s.click("New job");
@@ -323,7 +323,7 @@ pub fn build_pocket_job(s: &mut Script<'_, '_>, part_path: &str) -> Result<(), S
     }
     s.click("Centre cutting");
     s.click("Add the tool");
-    if s.shell().message().is_some() {
+    if !s.shell().problem_lines().is_empty() {
         return Err(format!("Add the tool: {}", message(s)));
     }
     s.click("Edit tools");
