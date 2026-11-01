@@ -121,6 +121,10 @@ pub mod size {
     /// Icons beside text, and above it in large buttons.
     pub const ICON: f32 = 14.0;
     pub const ICON_LARGE: f32 = 24.0;
+    /// The height of a ribbon group's buttons: a large button, or three small ones stacked.
+    pub const RIBBON: f32 = 58.0;
+    /// The least width of a large ribbon button, so that their icons line up in a row.
+    pub const RIBBON_BUTTON: f32 = 58.0;
 }
 
 /// The look of the whole UI: called once on the context (`crate::apply_style`).
@@ -307,6 +311,21 @@ pub fn status(ui: &mut Ui, severity: Severity, text: impl Into<String>) -> Respo
     icon_text(ui, severity.icon(), severity.color(), text)
 }
 
+/// A hint on one line, never wrapped: in the ribbon, whose groups keep their width.
+pub fn hint_line(ui: &mut Ui, text: impl Into<String>) -> Response {
+    ui.add(egui::Label::new(RichText::new(text).size(size::SMALL).color(color::HINT)).extend())
+}
+
+/// [`status`] on one line, never wrapped (in the ribbon).
+pub fn status_line(ui: &mut Ui, severity: Severity, text: impl Into<String>) -> Response {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = space::XS + 1.0;
+        icon(ui, severity.icon(), size::ICON, severity.color());
+        ui.add(egui::Label::new(RichText::new(text).color(severity.color())).extend())
+    })
+    .inner
+}
+
 /// Text with an icon before it, both in `color`. The label is `text` alone.
 pub fn icon_text(ui: &mut Ui, icon_: Icon, color: Color32, text: impl Into<String>) -> Response {
     ui.horizontal(|ui| {
@@ -379,15 +398,39 @@ pub fn advanced<R>(
     header.show(ui, add).body_returned
 }
 
-/// A group of the ribbon: its buttons in a row, its name centred underneath, a separator after
-/// it.
+/// A group of the ribbon: its content in a row [`size::RIBBON`] high (large buttons, stacks of
+/// small ones from [`ribbon_stack`], fields), its name centred underneath, a thin line after it.
+/// Every group of a tab has the same height, so their names line up. The name is a label of
+/// its own (tests find a group by it).
+///
+/// In a wrapping row (the ribbon's), a group that does not fit beside the one before it starts
+/// the next row whole: its width is remembered from the frame before, and the frame in which
+/// it first runs over is drawn again.
 pub fn ribbon_group<R>(
     ui: &mut Ui,
     name: &str,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> InnerResponse<R> {
+    let id = ui.id().with(("ribbon_group", name));
+    let at_row_start = ui.cursor().left() <= ui.max_rect().left() + 0.5;
+    let right_edge = ui.max_rect().right();
+    let last: Option<f32> = ui.data(|d| d.get_temp(id));
+    if !at_row_start && last.is_some_and(|w| w > ui.available_size_before_wrap().x) {
+        ui.end_row();
+    }
     let r = ui.vertical(|ui| {
-        let inner = ui.horizontal(add).inner;
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let inner = ui
+            .allocate_ui_with_layout(
+                vec2(ui.available_width(), size::RIBBON),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_min_height(size::RIBBON);
+                    ui.spacing_mut().item_spacing.x = space::S;
+                    add(ui)
+                },
+            )
+            .inner;
         let width = ui.min_rect().width();
         ui.allocate_ui_with_layout(
             vec2(width, 14.0),
@@ -398,8 +441,33 @@ pub fn ribbon_group<R>(
         );
         inner
     });
-    ui.separator();
+    // The line between groups, the full height of the group and its name, in the middle of the
+    // space after it (it takes no room of its own, so it never wraps away from its group).
+    let rect = r.response.rect;
+    let x = rect.right() + ui.spacing().item_spacing.x / 2.0;
+    ui.painter().add(Shape::line_segment(
+        [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+        Stroke::new(1.0, color::GROUP_STROKE),
+    ));
+    let width = rect.width();
+    if last != Some(width) {
+        ui.data_mut(|d| d.insert_temp(id, width));
+        if last.is_none() && !at_row_start && rect.right() > right_edge + 0.5 {
+            ui.ctx()
+                .request_discard("a ribbon group moves to the next row");
+        }
+    }
     r
+}
+
+/// A column of a ribbon group: small buttons (or fields) stacked, up to three in its height.
+/// Its text is not wrapped, so the group keeps its width ([`hint_line`], [`status_line`]).
+pub fn ribbon_stack<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        add(ui)
+    })
 }
 
 /// A number on a tab or beside a title: how many messages of a severity there are.
@@ -542,6 +610,7 @@ pub struct ActionButton<'a> {
     tone: Tone,
     show_text: bool,
     small: bool,
+    min_height: f32,
 }
 
 impl<'a> ActionButton<'a> {
@@ -553,6 +622,7 @@ impl<'a> ActionButton<'a> {
             tone: Tone::Normal,
             show_text: true,
             small: false,
+            min_height: 0.0,
         }
     }
 
@@ -589,9 +659,16 @@ impl<'a> ActionButton<'a> {
         self
     }
 
-    /// Less padding, for buttons in lists (Locate, Copy).
+    /// Less padding, for buttons in lists (Locate, Copy) and the ribbon's small buttons.
     pub fn small(mut self) -> Self {
         self.small = true;
+        self
+    }
+
+    /// At least `h` high (a large ribbon button fills its group's height); the content stays
+    /// centred.
+    pub fn min_height(mut self, h: f32) -> Self {
+        self.min_height = h;
         self
     }
 }
@@ -642,9 +719,12 @@ impl Widget for ActionButton<'_> {
             ui.spacing().interact_size.y
         };
         let mut size = content + pad * 2.0;
-        size.y = size.y.max(min_h);
+        size.y = size.y.max(min_h).max(self.min_height);
         if !self.show_text {
             size.x = size.x.max(size.y);
+        }
+        if self.size == IconSize::Large && self.icon.is_some() && self.show_text {
+            size.x = size.x.max(size::RIBBON_BUTTON);
         }
         let (rect, response) = ui.allocate_exact_size(size, Sense::click());
         if ui.is_rect_visible(rect) {
@@ -715,14 +795,16 @@ impl Widget for ActionButton<'_> {
             let fg = text_color;
             match (self.icon, self.size, galley) {
                 (Some(i), IconSize::Large, Some(g)) => {
+                    // The icon above the text, the two centred in a button taller than both.
+                    let top = inner.center().y - content.y / 2.0;
                     let ir = egui::Rect::from_center_size(
-                        egui::pos2(inner.center().x, inner.top() + icon_side / 2.0),
+                        egui::pos2(inner.center().x, top + icon_side / 2.0),
                         Vec2::splat(icon_side),
                     );
                     i.paint(painter, ir, fg);
                     let pos = egui::pos2(
                         inner.center().x - g.size().x / 2.0,
-                        inner.bottom() - g.size().y,
+                        top + content.y - g.size().y,
                     );
                     painter.galley(pos, g, fg);
                 }
