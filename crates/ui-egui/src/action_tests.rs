@@ -65,6 +65,14 @@ fn input_files() -> SharedHost {
 fn every_action(s: &mut Script<'_, '_>) {
     crate::harness::build_pocket_job(s, PART_PATH).unwrap();
 
+    // 3D selection (M2b.6): the drawing's contour picked in the view (a click on the canvas,
+    // which runs nothing) becomes the pocket's geometry selection; Clear picks runs nothing.
+    let pos = crate::harness::contour_pos(s.shell(), "plate", 0).unwrap();
+    s.hover_at("hover in the 3D view", pos);
+    s.click_at("click in the 3D view", pos, egui::Modifiers::NONE);
+    s.click(crate::selection::USE_PICKED_CONTOURS);
+    s.click(crate::selection::CLEAR_PICKS);
+
     // The tool library: the tool renamed, a second tool added and removed.
     s.click("Job");
     s.click("Edit tools");

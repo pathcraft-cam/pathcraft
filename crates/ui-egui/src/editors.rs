@@ -564,18 +564,24 @@ impl Shell {
         egui::ScrollArea::vertical()
             .id_salt("inspector_scroll")
             .auto_shrink([false, false])
-            .show(ui, |ui| match self.ws.selection.clone() {
-                Selection::None => {
-                    theme::label(ui, "Nothing selected");
-                    theme::hint(
-                        ui,
-                        "Select an operation or a part in the left panel's Geometry & \
-                         operations tab to edit it here.",
-                    );
+            .show(ui, |ui| {
+                // The 3D view's picks (M2b.6) first, so Use picked contours sits above the
+                // operation it applies to.
+                self.picks_ui(ui);
+                match self.ws.selection.clone() {
+                    Selection::None => {
+                        theme::label(ui, "Nothing selected");
+                        theme::hint(
+                            ui,
+                            "Select an operation or a part in the left panel's Geometry & \
+                             operations tab, or click a part, a contour or a toolpath segment \
+                             in the 3D view, to see it here.",
+                        );
+                    }
+                    Selection::Op(id) => self.op_editor(ui, &id),
+                    Selection::NewOp(kind) => self.new_op_editor(ui, &kind),
+                    Selection::Part(id) => self.part_editor(ui, &id),
                 }
-                Selection::Op(id) => self.op_editor(ui, &id),
-                Selection::NewOp(kind) => self.new_op_editor(ui, &kind),
-                Selection::Part(id) => self.part_editor(ui, &id),
             });
     }
 

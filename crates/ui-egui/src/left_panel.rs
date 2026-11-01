@@ -241,7 +241,10 @@ impl Shell {
                 );
                 let selected = selection == Selection::Part(id.clone());
                 if ui.selectable_label(selected, text).clicked() {
-                    select = Some(Selection::Part(id));
+                    select = Some(Selection::Part(id.clone()));
+                }
+                if let Some(note) = self.picked_note_for_part(&id) {
+                    picked_note(ui, note);
                 }
             }
         });
@@ -284,12 +287,23 @@ impl Shell {
                     let (icon, color) = status_look(status);
                     theme::icon_text(ui, icon, color, status.label());
                 });
+                if let Some(note) = self.picked_note_for_op(&id) {
+                    picked_note(ui, note);
+                }
             }
         });
         if let Some(sel) = select {
             self.ws.selection = sel;
         }
     }
+}
+
+/// What the 3D view picked of a row's item (M2b.6), under the row in the accent colour.
+fn picked_note(ui: &mut Ui, note: String) {
+    ui.horizontal(|ui| {
+        ui.add_space(theme::space::L);
+        theme::icon_text(ui, Icon::ViewIso, theme::color::ACCENT_HIGHLIGHT, note);
+    });
 }
 
 /// The title above the setup's editor.

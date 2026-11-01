@@ -54,7 +54,8 @@ fn value() -> Value {
                 "id": "outline", "kind": "drawing",
                 "bbox": { "min": [0.0, 0.0, 10.0], "max": [10.0, 10.0, 10.0] },
                 "lines_f32": f32_b64(&[0.0, 0.0, 10.0, 10.0, 0.0, 10.0, 10.0, 0.0, 10.0, 10.0, 10.0, 10.0]),
-                "lines": 2
+                "lines": 2,
+                "curve_lines": [1, 1]
             }
         ],
         "toolpath": {
@@ -69,7 +70,11 @@ fn value() -> Value {
             ],
             "blocks": [{ "op": "op-1", "first": 0, "count": 4 }],
             "bbox": { "min": [0.0, 0.0, 9.0], "max": [8.0, 5.0, 15.0] },
-            "tolerance": 0.01
+            "tolerance": 0.01,
+            "gcode": {
+                "lines_u32": u32_b64(&[9, 10, 11, 0]),
+                "files": [{ "first": 0, "file": 0 }, { "first": 2, "file": 1 }]
+            }
         }
     })
 }
@@ -88,6 +93,21 @@ fn a_scene_decodes_with_every_part() {
     assert_eq!(t.points[2].axis, [0.0, 0.0, 1.0]);
     assert_eq!(t.totals[1].class, MoveClass::Cut);
     assert_eq!(t.blocks[0].op, "op-1");
+    // M2b.6: which chords make which curve, and each segment's G-code line.
+    let d = &s.drawings[0];
+    assert_eq!(d.curves, [1, 1]);
+    assert_eq!(
+        (d.curve_of(0), d.curve_of(1), d.curve_of(2)),
+        (Some(0), Some(1), None)
+    );
+    assert_eq!(d.chords_of(1), Some(1..2));
+    assert_eq!(d.chords_of(2), None);
+    assert_eq!(t.line_of(0), Some((0, 9)));
+    assert_eq!(t.line_of(2), Some((1, 11)));
+    assert_eq!(t.line_of(3), None, "line 0 is none");
+    assert_eq!(t.line_of(4), None);
+    assert_eq!(t.op_of(3), Some("op-1"));
+    assert_eq!(t.op_of(4), None);
     let b = s.bounds().unwrap();
     assert_eq!(b.min, [-1.0, -1.0, 0.0]);
     assert_eq!(b.max, [11.0, 11.0, 15.0]);
@@ -155,6 +175,47 @@ fn bad_scene_data_is_rejected() {
         (
             "stock",
             Box::new(|v| v["stock"]["min"] = json!([20.0, 0.0, 0.0])),
+        ),
+        // M2b.6: the curves of a drawing and the G-code lines of the segments.
+        (
+            "curve_lines",
+            Box::new(|v| v["parts"][1]["curve_lines"] = json!([1, 5])),
+        ),
+        (
+            "curve_lines/1",
+            Box::new(|v| v["parts"][1]["curve_lines"] = json!([1, -1])),
+        ),
+        (
+            "curve_lines",
+            Box::new(|v| v["parts"][1]["curve_lines"] = json!({ "0": 2 })),
+        ),
+        (
+            "lines_u32",
+            Box::new(|v| {
+                v["toolpath"]["gcode"] = json!({ "lines_u32": u32_b64(&[1, 2, 3]), "files": [] });
+            }),
+        ),
+        (
+            "lines_u32",
+            Box::new(|v| v["toolpath"]["gcode"] = json!({ "lines_u32": "%%", "files": [] })),
+        ),
+        (
+            "files/1",
+            Box::new(|v| {
+                v["toolpath"]["gcode"] = json!({
+                    "lines_u32": u32_b64(&[1, 2, 3, 4]),
+                    "files": [{ "first": 2, "file": 0 }, { "first": 1, "file": 1 }],
+                });
+            }),
+        ),
+        (
+            "files/0",
+            Box::new(|v| {
+                v["toolpath"]["gcode"] = json!({
+                    "lines_u32": u32_b64(&[1, 2, 3, 4]),
+                    "files": [{ "first": 4, "file": 0 }],
+                });
+            }),
         ),
         ("frame", Box::new(|v| v["frame"] = json!("machine"))),
         ("kind", Box::new(|v| v["parts"][0]["kind"] = json!("cloud"))),
@@ -293,6 +354,8 @@ pub(crate) fn synthetic(n: usize) -> Scene {
             classes,
             totals: vec![],
             blocks: vec![],
+            lines: vec![],
+            line_files: vec![],
         }),
     }
 }

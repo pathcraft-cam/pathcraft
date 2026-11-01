@@ -282,6 +282,41 @@ impl<'h, 'a> Script<'h, 'a> {
         self.record(label, from);
     }
 
+    /// Moves the pointer to `pos` (points) and lets the frames run, a step labelled `label`:
+    /// hovering, for the 3D view's hover highlight.
+    pub fn hover_at(&mut self, label: &str, pos: egui::Pos2) {
+        let from = self.h.state().log().len();
+        self.h.hover_at(pos);
+        self.h.run();
+        self.record(label, from);
+    }
+
+    /// Clicks the primary button at `pos` (points) with `modifiers` held, a step labelled
+    /// `label`: a click on the 3D view's canvas, which has no accessibility label of its own.
+    pub fn click_at(&mut self, label: &str, pos: egui::Pos2, modifiers: Modifiers) {
+        let from = self.h.state().log().len();
+        self.h.hover_at(pos);
+        self.h.run();
+        self.h.event(egui::Event::ModifiersChanged(modifiers));
+        self.h.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers,
+        });
+        self.h.run();
+        self.h.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers,
+        });
+        self.h.run();
+        self.h.event(egui::Event::ModifiersChanged(Modifiers::NONE));
+        self.h.run();
+        self.record(label, from);
+    }
+
     /// Opens the combo box labelled `label` and picks `option`.
     pub fn choose(&mut self, label: &str, option: &str) {
         let from = self.h.state().log().len();
@@ -290,6 +325,16 @@ impl<'h, 'a> Script<'h, 'a> {
         self.h.run();
         self.record(label, from);
     }
+}
+
+/// Where the middle of the first chord of curve `curve` of drawing `part` is on the 3D view's
+/// canvas, as drawn last frame (to click or hover a contour, M2b.6).
+pub fn contour_pos(shell: &Shell, part: &str, curve: usize) -> Option<egui::Pos2> {
+    let v = shell.view();
+    let d = v.pick_scene()?.drawing(part)?;
+    let first = d.chords_of(curve)?.start;
+    let [a, b] = *d.lines.get(first)?;
+    v.screen_pos([0, 1, 2].map(|k| (f64::from(a[k]) + f64::from(b[k])) / 2.0))
 }
 
 /// Builds the M1 pocket job (`corpus/07-pocket-rect/job.json`) from nothing through the ribbon,

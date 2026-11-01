@@ -7,13 +7,21 @@
 //! checks the command's result, [`buffers`] builds the vertex data and colours, [`camera`] holds
 //! the camera math, and `gpu` (feature `wgpu`) draws through an egui_wgpu paint callback.
 //! [`playback`] (M2.6) plays the program back on the oracle's stock model from `sim.stock`.
+//! [`pick`] (M2b.6) finds the part, contour or toolpath segment under the pointer; hovering
+//! highlights it and clicking selects it ([`ViewSelection`], pure view state the shell shows).
 
 pub mod buffers;
 pub mod camera;
 #[cfg(feature = "wgpu")]
 pub mod gpu;
+pub mod pick;
 pub mod playback;
 pub mod scene;
+
+use pick::PickFilter;
+use pick::PickScene;
+use pick::Picked;
+use pick::SegmentPick;
 
 use buffers::SceneBuffers;
 use camera::Camera;
@@ -74,6 +82,91 @@ pub struct Loaded {
     pub generation: u64,
 }
 
+/// What is selected in the 3D view: pure view state, never sent anywhere; the shell shows it in
+/// the inspector and the left panel, and turns picked contours into an operation's geometry
+/// selection on request (`crate::selection`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ViewSelection {
+    /// A picked part (a solid).
+    pub part: Option<String>,
+    /// Picked contours of one drawing: its id and the curve indices, ascending.
+    pub contours: Option<(String, Vec<usize>)>,
+    /// A picked toolpath segment.
+    pub segment: Option<SegmentPick>,
+}
+
+impl ViewSelection {
+    pub fn is_empty(&self) -> bool {
+        self.part.is_none() && self.contours.is_none() && self.segment.is_none()
+    }
+
+    /// Applies a click: a plain click selects what it hit and nothing else (empty space clears
+    /// the selection); with `toggle` (Ctrl or Shift held) a contour is added or removed and
+    /// the rest stays (a contour of another drawing starts a new set).
+    pub fn click(&mut self, picked: Option<&Picked>, toggle: bool) {
+        match picked {
+            None => {
+                if !toggle {
+                    *self = ViewSelection::default();
+                }
+            }
+            Some(Picked::Part { id }) => {
+                if !toggle {
+                    *self = ViewSelection::default();
+                }
+                self.part = Some(id.clone());
+            }
+            Some(Picked::Contour { part, curve }) => {
+                let keep = toggle && self.contours.as_ref().is_some_and(|(p, _)| p == part);
+                if !toggle {
+                    *self = ViewSelection::default();
+                }
+                if keep {
+                    if let Some((_, curves)) = &mut self.contours {
+                        match curves.binary_search(curve) {
+                            Ok(i) => {
+                                curves.remove(i);
+                            }
+                            Err(i) => curves.insert(i, *curve),
+                        }
+                        if curves.is_empty() {
+                            self.contours = None;
+                        }
+                    }
+                } else {
+                    self.contours = Some((part.clone(), vec![*curve]));
+                }
+            }
+            Some(Picked::Segment(s)) => {
+                if !toggle {
+                    *self = ViewSelection::default();
+                }
+                self.segment = Some(s.clone());
+            }
+        }
+    }
+}
+
+/// A click in the view, for the shell to show (`View3d::take_click`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ViewClick {
+    /// What was under the pointer; `None` for empty space.
+    pub picked: Option<Picked>,
+    pub toggle: bool,
+}
+
+/// What the hover pick was computed for: it is computed again only when one of these changes.
+#[derive(Debug, Clone, PartialEq)]
+struct HoverKey {
+    pos: egui::Pos2,
+    rect: egui::Rect,
+    camera: Camera,
+    generation: u64,
+    hidden: Vec<MoveClass>,
+    show_part: bool,
+    upto: Option<usize>,
+}
+
 /// What the view shows.
 #[derive(Debug, Clone)]
 pub enum ViewState {
@@ -108,6 +201,16 @@ pub struct View3d {
     sim_error: Option<String>,
     /// egui's clock at the last frame, s.
     now: f64,
+    /// What can be picked in the loaded scene (M2b.6).
+    pick: Option<PickScene>,
+    /// What is selected, what the pointer is over, and what that was computed for.
+    selection: ViewSelection,
+    hover: Option<Picked>,
+    hover_key: Option<HoverKey>,
+    /// The last click, until the shell takes it.
+    clicked: Option<ViewClick>,
+    /// The canvas last frame, in points.
+    rect: Option<egui::Rect>,
 }
 
 impl Default for View3d {
@@ -134,6 +237,12 @@ impl View3d {
             playback: None,
             sim_error: None,
             now: 0.0,
+            pick: None,
+            selection: ViewSelection::default(),
+            hover: None,
+            hover_key: None,
+            clicked: None,
+            rect: None,
         }
     }
 
@@ -175,16 +284,20 @@ impl View3d {
     pub fn load(&mut self, result: Result<Value, CommandError>) {
         self.notes.clear();
         self.marker = None;
+        self.hover = None;
+        self.hover_key = None;
         let v = match result {
             Ok(v) => v,
             Err(e) if e.code == code::NO_OPEN_JOB => {
                 self.state = ViewState::NoJob;
                 self.clear_playback();
+                self.drop_picks();
                 return;
             }
             Err(e) => {
                 self.state = ViewState::Failed(format!("{}: {}", e.code, e.message));
                 self.clear_playback();
+                self.drop_picks();
                 return;
             }
         };
@@ -212,6 +325,7 @@ impl View3d {
             Err(e) => {
                 self.state = ViewState::Failed(format!("the scene does not load: {e}"));
                 self.clear_playback();
+                self.drop_picks();
                 return;
             }
         };
@@ -243,7 +357,118 @@ impl View3d {
             buffers: Arc::new(buffers),
             generation: self.generation,
         }));
+        self.set_pick_scene(PickScene::new(scene));
         self.follow_origin();
+    }
+
+    /// No scene: nothing to pick, nothing selected.
+    fn drop_picks(&mut self) {
+        self.pick = None;
+        self.selection = ViewSelection::default();
+    }
+
+    /// A new scene: picked contours and parts stay while the scene still has them (an edit
+    /// reloads the view); a picked toolpath segment does not (the program may have changed).
+    fn set_pick_scene(&mut self, p: PickScene) {
+        let s = &mut self.selection;
+        if s.part.as_ref().is_some_and(|id| !p.has_part(id)) {
+            s.part = None;
+        }
+        if let Some((part, curves)) = &mut s.contours {
+            let n = p.drawing(part).map_or(0, |d| d.curves.len());
+            curves.retain(|&c| c < n);
+            if curves.is_empty() {
+                s.contours = None;
+            }
+        }
+        s.segment = None;
+        self.pick = Some(p);
+    }
+
+    /// What is selected in the view.
+    pub fn selection(&self) -> &ViewSelection {
+        &self.selection
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.selection = ViewSelection::default();
+    }
+
+    /// What the pointer was over last frame.
+    pub fn hovered(&self) -> Option<&Picked> {
+        self.hover.as_ref()
+    }
+
+    /// The last click in the view, once (the shell shows it in the inspector).
+    pub fn take_click(&mut self) -> Option<ViewClick> {
+        self.clicked.take()
+    }
+
+    /// What can be picked in the loaded scene.
+    pub fn pick_scene(&self) -> Option<&PickScene> {
+        self.pick.as_ref()
+    }
+
+    /// The pick radius in mm on the view plane for a canvas `height` points high.
+    fn pick_tolerance(&self, height: f32) -> f64 {
+        pick::PICK_RADIUS * 2.0 * self.camera.half_height / f64::from(height.max(1.0))
+    }
+
+    /// What lies under normalised device point `ndc` within `tol` mm: what is drawn of the
+    /// scene (solids while *Part* is on, the toolpath classes shown, during playback the path
+    /// run so far).
+    pub fn pick(&mut self, ndc: [f64; 2], tol: f64) -> Option<Picked> {
+        let filter = PickFilter {
+            solids: self.show_part,
+            hidden: &self.hidden,
+            playback: self
+                .playback
+                .as_deref()
+                .map(|p| (&p.data, p.data.segments_at(p.player.position()))),
+        };
+        self.pick
+            .as_mut()?
+            .pick(&self.camera, self.aspect, ndc, tol, filter)
+    }
+
+    /// What lies under `pos` (points) on the canvas as drawn last frame, within the pick
+    /// radius: what hovering there shows and clicking there selects.
+    pub fn pick_at(&mut self, pos: egui::Pos2) -> Option<Picked> {
+        let rect = self.rect?;
+        let tol = self.pick_tolerance(rect.height());
+        self.pick(Self::ndc_of(rect, pos), tol)
+    }
+
+    /// The canvas last frame, in points; `None` while there is none.
+    pub fn canvas(&self) -> Option<egui::Rect> {
+        self.rect
+    }
+
+    /// Selects what a click hit (see [`ViewSelection::click`]) and keeps the click for the
+    /// shell. A playback segment moves the playback to its step.
+    pub fn click(&mut self, picked: Option<Picked>, toggle: bool) {
+        self.selection.click(picked.as_ref(), toggle);
+        if let Some(Picked::Segment(s)) = &picked
+            && let (Some(step), Some(p)) = (s.step, self.playback.as_deref_mut())
+        {
+            p.player.pause();
+            p.player.seek(step);
+        }
+        self.clicked = Some(ViewClick { picked, toggle });
+    }
+
+    /// Normalised device coordinates of a point in `rect` (points).
+    fn ndc_of(rect: egui::Rect, at: egui::Pos2) -> [f64; 2] {
+        [
+            f64::from((at.x - rect.center().x) / (rect.width() / 2.0).max(1.0)),
+            f64::from((rect.center().y - at.y) / (rect.height() / 2.0).max(1.0)),
+        ]
+    }
+
+    /// Where `p` (workpiece frame, mm) lands on the canvas as drawn last frame, in points;
+    /// `None` before the first frame or for a point that does not project.
+    pub fn screen_pos(&self, p: [f64; 3]) -> Option<egui::Pos2> {
+        self.to_canvas(self.rect?, p)
     }
 
     /// Fits the camera to the scene.
@@ -351,10 +576,12 @@ impl View3d {
         let loaded = match &self.state {
             ViewState::NoJob => {
                 ui.weak("No job open");
+                self.rect = None;
                 return action;
             }
             ViewState::Failed(e) => {
                 ui.colored_label(ui.visuals().error_fg_color, e.clone());
+                self.rect = None;
                 return action;
             }
             ViewState::Ready(l) => l.clone(),
@@ -404,9 +631,12 @@ impl View3d {
         if aspect.is_finite() && aspect > 0.0 {
             self.aspect = aspect;
         }
+        self.rect = Some(rect);
         self.handle_input(ui, &response, rect);
+        self.handle_picks(ui, &response, rect);
         if !self.gpu {
             self.paint_marker(ui, rect);
+            self.paint_picks(ui, rect);
             return;
         }
         #[cfg(feature = "wgpu")]
@@ -453,8 +683,109 @@ impl View3d {
         }
         // Over the scene, so after its paint callback.
         self.paint_marker(ui, rect);
+        self.paint_picks(ui, rect);
         #[cfg(not(feature = "wgpu"))]
         let _ = l;
+    }
+
+    /// Hover and click picking (M2b.6). The hover pick is computed again only when the
+    /// pointer, the camera, the scene or what is drawn changed; a drag (orbit, pan) picks
+    /// nothing.
+    fn handle_picks(&mut self, ui: &Ui, response: &egui::Response, rect: egui::Rect) {
+        let dragging = response.dragged() || ui.input(|i| i.pointer.any_down());
+        let pos = response
+            .hover_pos()
+            .filter(|_| response.hovered() && !dragging);
+        match pos {
+            None => {
+                self.hover = None;
+                self.hover_key = None;
+            }
+            Some(pos) => {
+                let key = HoverKey {
+                    pos,
+                    rect,
+                    camera: self.camera,
+                    generation: self.generation,
+                    hidden: self.hidden.clone(),
+                    show_part: self.show_part,
+                    upto: self
+                        .playback
+                        .as_deref()
+                        .map(|p| p.data.segments_at(p.player.position())),
+                };
+                if self.hover_key.as_ref() != Some(&key) {
+                    let tol = self.pick_tolerance(rect.height());
+                    self.hover = self.pick(Self::ndc_of(rect, pos), tol);
+                    self.hover_key = Some(key);
+                }
+            }
+        }
+        if response.clicked()
+            && let Some(at) = response.interact_pointer_pos()
+        {
+            let toggle = ui.input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.shift);
+            let tol = self.pick_tolerance(rect.height());
+            let picked = self.pick(Self::ndc_of(rect, at), tol);
+            self.click(picked, toggle);
+        }
+    }
+
+    /// The selection and the hovered item over the scene: their outlines (a contour's chords,
+    /// a segment, a part's box) and a label at the pointer.
+    fn paint_picks(&self, ui: &Ui, rect: egui::Rect) {
+        let Some(scene) = &self.pick else { return };
+        let painter = ui.painter().with_clip_rect(rect);
+        let mut selected: Vec<Picked> = Vec::new();
+        if let Some(id) = &self.selection.part {
+            selected.push(Picked::Part { id: id.clone() });
+        }
+        if let Some((part, curves)) = &self.selection.contours {
+            selected.extend(curves.iter().map(|&curve| Picked::Contour {
+                part: part.clone(),
+                curve,
+            }));
+        }
+        if let Some(s) = &self.selection.segment {
+            selected.push(Picked::Segment(s.clone()));
+        }
+        let draw = |p: &Picked, stroke: egui::Stroke| {
+            for [a, b] in scene.outline(p) {
+                if let (Some(a), Some(b)) = (self.to_canvas(rect, a), self.to_canvas(rect, b)) {
+                    painter.line_segment([a, b], stroke);
+                }
+            }
+        };
+        let sel = egui::Stroke::new(3.0, crate::theme::color::ACCENT_HIGHLIGHT);
+        for p in &selected {
+            draw(p, sel);
+        }
+        let Some(h) = &self.hover else { return };
+        draw(h, egui::Stroke::new(2.0, crate::theme::color::WARNING));
+        if let Some(at) = ui.input(|i| i.pointer.hover_pos()) {
+            let text = h.describe();
+            let font = egui::FontId::proportional(crate::theme::size::SMALL + 1.0);
+            let galley = painter.layout_no_wrap(text, font, crate::theme::color::HEADING);
+            let pos = at + egui::vec2(14.0, 10.0);
+            let frame = egui::Rect::from_min_size(pos, galley.size()).expand(4.0);
+            painter.rect_filled(frame, 3.0, crate::theme::color::RIBBON);
+            painter.galley(pos, galley, crate::theme::color::HEADING);
+        }
+    }
+
+    /// Where `p` lands in `rect`.
+    fn to_canvas(&self, rect: egui::Rect, p: [f64; 3]) -> Option<egui::Pos2> {
+        let [x, y, _] = self.camera.project(p, self.aspect);
+        if !(x.is_finite() && y.is_finite()) || x.abs() > 1e6 || y.abs() > 1e6 {
+            return None;
+        }
+        Some(
+            rect.center()
+                + egui::vec2(
+                    (x as f32) * rect.width() / 2.0,
+                    -(y as f32) * rect.height() / 2.0,
+                ),
+        )
     }
 
     /// A ring around the marked point, where it lands in `rect`.
@@ -521,3 +852,6 @@ mod tests;
 
 #[cfg(test)]
 mod playback_tests;
+
+#[cfg(test)]
+mod pick_tests;

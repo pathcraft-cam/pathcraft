@@ -5,7 +5,11 @@
 //! Source: C. Ericson, "Real-Time Collision Detection" (2005), ch. 6.2, top-down construction:
 //! each node splits its triangles at the median of their centroids along the axis of the largest
 //! centroid spread, down to leaves of at most [`LEAF_SIZE`] triangles; ch. 6.3, traversal with an
-//! explicit stack; ch. 4.2, axis-aligned bounding boxes.
+//! explicit stack; ch. 4.2, axis-aligned bounding boxes. Ray queries ([`Bvh::ray_hit`], the 3D
+//! view's picking): the slab test of a ray against a box (T. L. Kay and J. T. Kajiya, "Ray
+//! tracing complex scenes", SIGGRAPH 1986; Ericson ch. 5.3.3) and the ray–triangle test of
+//! T. Möller and B. Trumbore, "Fast, minimum storage ray-triangle intersection", Journal of
+//! Graphics Tools 2(1), 1997.
 //!
 //! The build is a pure function of the mesh: the median split orders triangles by (centroid
 //! coordinate, triangle index), a total order, so equal centroids cannot make two builds differ,
@@ -112,6 +116,69 @@ fn tri_box(t: &[Vec3; 3]) -> Aabb3 {
         min: t[0].min(t[1]).min(t[2]),
         max: t[0].max(t[1]).max(t[2]),
     }
+}
+
+/// Where a ray first meets a mesh ([`Bvh::ray_hit`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RayHit {
+    /// The distance along the ray in lengths of its direction: the point is `origin + dir · t`.
+    pub t: f64,
+    /// The triangle's index in the mesh.
+    pub triangle: usize,
+    pub point: Vec3,
+}
+
+/// The ray parameter where `origin + t · dir` (`t ≥ 0`) enters the box (0 when it starts
+/// inside), `None` when it misses. The interval is widened by a relative 10⁻⁹, so a ray that
+/// grazes a face is not lost to rounding while the triangle test decides.
+fn slab(b: &Aabb3, origin: Vec3, dir: Vec3) -> Option<f64> {
+    let (mut lo, mut hi) = (0.0f64, f64::INFINITY);
+    for k in 0..3 {
+        let (o, d) = (axis(origin, k), axis(dir, k));
+        let (min, max) = (axis(b.min, k), axis(b.max, k));
+        let pad = 1e-9 * (1.0 + min.abs().max(max.abs()));
+        if d == 0.0 {
+            if o < min - pad || o > max + pad {
+                return None;
+            }
+            continue;
+        }
+        let (t1, t2) = ((min - pad - o) / d, (max + pad - o) / d);
+        let (t1, t2) = if t1 <= t2 { (t1, t2) } else { (t2, t1) };
+        lo = lo.max(t1);
+        hi = hi.min(t2);
+        if lo > hi {
+            return None;
+        }
+    }
+    Some(lo)
+}
+
+/// Möller–Trumbore: the `t ≥ 0` where the ray meets the closed triangle, from either side;
+/// `None` when it misses, runs parallel to the plane, or the triangle has no area.
+fn ray_triangle(origin: Vec3, dir: Vec3, t: &[Vec3; 3]) -> Option<f64> {
+    let e1 = t[1] - t[0];
+    let e2 = t[2] - t[0];
+    let p = dir.cross(e2);
+    let det = e1.dot(p);
+    // Zero for a ray in the plane and for a triangle without area, up to rounding.
+    let scale = dir.length() * e1.length() * e2.length();
+    if det.is_nan() || det.abs() <= 1e-12 * scale {
+        return None;
+    }
+    let inv = 1.0 / det;
+    let s = origin - t[0];
+    let u = s.dot(p) * inv;
+    if !(0.0..=1.0).contains(&u) {
+        return None;
+    }
+    let q = s.cross(e1);
+    let v = dir.dot(q) * inv;
+    if v < 0.0 || u + v > 1.0 || v.is_nan() {
+        return None;
+    }
+    let along = e2.dot(q) * inv;
+    (along >= 0.0 && along.is_finite()).then_some(along)
 }
 
 fn union(a: Aabb3, b: Aabb3) -> Aabb3 {
@@ -277,6 +344,57 @@ impl Bvh {
         let mut out = Vec::new();
         self.for_each_in_xy(min, max, |i, _| out.push(i));
         out
+    }
+
+    /// The first triangle the ray `origin + t · dir` (`t ≥ 0`) meets, from either side: the
+    /// smallest `t`, ties broken by the lowest triangle index, so the answer is a linear scan's
+    /// over every triangle in index order. Edges and corners belong to their triangles;
+    /// zero-area triangles are never met. A ray with a coordinate of its origin beyond
+    /// [`MAX_COORD`], a non-finite or zero direction, or one longer than [`MAX_COORD`] meets
+    /// nothing.
+    pub fn ray_hit(&self, origin: Vec3, dir: Vec3) -> Option<RayHit> {
+        let within = |v: Vec3, max: f64| [v.x, v.y, v.z].iter().all(|c| c.abs() <= max);
+        if !within(origin, MAX_COORD) || !within(dir, MAX_COORD) || dir.length() == 0.0 {
+            return None;
+        }
+        let mut best: Option<RayHit> = None;
+        let mut stack = vec![0usize];
+        while let Some(i) = stack.pop() {
+            let Some(n) = self.nodes.get(i) else {
+                continue;
+            };
+            let Some(enter) = slab(&n.bbox, origin, dir) else {
+                continue;
+            };
+            if best.is_some_and(|b| enter > b.t) {
+                continue;
+            }
+            if n.count == 0 {
+                stack.push(n.first + 1);
+                stack.push(n.first);
+                continue;
+            }
+            for s in n.first..n.first.saturating_add(n.count) {
+                let (Some(tri), Some(&id)) = (self.tris.get(s), self.ids.get(s)) else {
+                    continue;
+                };
+                let Some(t) = ray_triangle(origin, dir, tri) else {
+                    continue;
+                };
+                let better = match best {
+                    None => true,
+                    Some(b) => t < b.t || (t == b.t && id < b.triangle),
+                };
+                if better {
+                    best = Some(RayHit {
+                        t,
+                        triangle: id,
+                        point: origin + dir * t,
+                    });
+                }
+            }
+        }
+        best
     }
 
     /// Depth-first walk: descends into a node when `enter` accepts its box and calls `leaf` with
@@ -453,5 +571,113 @@ mod tests {
         let mut q = bvh.triangles_in_xy(Vec2::new(-1.0, -1.0), Vec2::new(0.5, 1.0));
         q.sort_unstable();
         assert_eq!(q, vec![0, 1]);
+    }
+
+    /// A linear scan in index order, the reference for `ray_hit`.
+    fn linear_ray(mesh: &Mesh, origin: Vec3, dir: Vec3) -> Option<(usize, f64)> {
+        let mut best: Option<(usize, f64)> = None;
+        for (i, t) in mesh.iter_triangles().enumerate() {
+            if let Some(d) = ray_triangle(origin, dir, &t)
+                && best.is_none_or(|(_, b)| d < b)
+            {
+                best = Some((i, d));
+            }
+        }
+        best
+    }
+
+    #[test]
+    fn ray_hits_match_a_linear_scan_and_take_the_nearest() {
+        let mesh = grid(30);
+        let bvh = Bvh::new(&mesh).unwrap();
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut rnd = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let mut hits = 0;
+        for _ in 0..2000 {
+            let origin = v(rnd() * 40.0 - 5.0, rnd() * 40.0 - 5.0, rnd() * 20.0 - 5.0);
+            let dir = v(rnd() * 2.0 - 1.0, rnd() * 2.0 - 1.0, rnd() * 2.0 - 1.0);
+            let got = bvh.ray_hit(origin, dir).map(|h| (h.triangle, h.t));
+            assert_eq!(got, linear_ray(&mesh, origin, dir), "{origin:?} {dir:?}");
+            if let Some(h) = bvh.ray_hit(origin, dir) {
+                hits += 1;
+                assert!((h.point - (origin + dir * h.t)).length() < 1e-12);
+            }
+        }
+        assert!(hits > 300, "{hits}");
+        // Straight down onto the grid from above: the triangle under the point, at its height.
+        let h = bvh.ray_hit(v(3.25, 7.75, 10.0), v(0.0, 0.0, -2.0)).unwrap();
+        let t = mesh.triangle(h.triangle).unwrap();
+        assert!(
+            t.iter()
+                .all(|p| (3.0..=4.0).contains(&p.x) && (7.0..=8.0).contains(&p.y))
+        );
+        assert!(
+            h.point.z >= 0.0 && h.point.z <= 0.4 && (h.t - (10.0 - h.point.z) / 2.0).abs() < 1e-12
+        );
+        // Nearest of two stacked sheets, from either side.
+        let sheet = |z: f64| [v(0.0, 0.0, z), v(10.0, 0.0, z), v(0.0, 10.0, z)];
+        let [a, b, c] = sheet(1.0);
+        let [d, e, f] = sheet(5.0);
+        let two = Mesh::new(vec![a, b, c, d, e, f], vec![[3, 4, 5], [0, 1, 2]]).unwrap();
+        let bvh2 = Bvh::new(&two).unwrap();
+        let up = bvh2.ray_hit(v(1.0, 1.0, -3.0), v(0.0, 0.0, 1.0)).unwrap();
+        assert_eq!((up.triangle, up.t), (1, 4.0));
+        let down = bvh2.ray_hit(v(1.0, 1.0, 9.0), v(0.0, 0.0, -1.0)).unwrap();
+        assert_eq!((down.triangle, down.t), (0, 4.0));
+        // Starting between them, only what lies ahead counts.
+        let mid = bvh2.ray_hit(v(1.0, 1.0, 3.0), v(0.0, 0.0, 1.0)).unwrap();
+        assert_eq!((mid.triangle, mid.t), (0, 2.0));
+    }
+
+    #[test]
+    fn rays_that_miss_graze_or_are_hostile_find_the_right_thing() {
+        let mesh = Mesh::new(
+            vec![
+                v(0.0, 0.0, 0.0),
+                v(1.0, 0.0, 0.0),
+                v(0.0, 1.0, 0.0),
+                v(1.0, 1.0, 0.0),
+            ],
+            vec![[0, 1, 2], [1, 3, 2]],
+        )
+        .unwrap();
+        let bvh = Bvh::new(&mesh).unwrap();
+        let down = v(0.0, 0.0, -1.0);
+        // Beside the mesh, pointing away from it, parallel to its plane: nothing.
+        assert_eq!(bvh.ray_hit(v(2.0, 0.5, 1.0), down), None);
+        assert_eq!(bvh.ray_hit(v(0.5, 0.5, 1.0), -down), None);
+        assert_eq!(bvh.ray_hit(v(-1.0, 0.5, 0.0), v(1.0, 0.0, 0.0)), None);
+        // On the shared edge both triangles are met at the same t: the lower index wins.
+        let edge = bvh.ray_hit(v(0.5, 0.5, 1.0), down).unwrap();
+        assert_eq!((edge.triangle, edge.t), (0, 1.0));
+        // A corner belongs to its triangle.
+        assert_eq!(bvh.ray_hit(v(1.0, 1.0, 1.0), down).unwrap().triangle, 1);
+        // A ray that starts on the surface meets it at t = 0.
+        assert_eq!(bvh.ray_hit(v(0.2, 0.2, 0.0), down).unwrap().t, 0.0);
+        // Hostile rays meet nothing, never panic.
+        for (o, d) in [
+            (v(f64::NAN, 0.0, 1.0), down),
+            (v(0.5, 0.5, 1.0), v(0.0, 0.0, 0.0)),
+            (v(0.5, 0.5, 1.0), v(f64::INFINITY, 0.0, -1.0)),
+            (v(0.5, 0.5, 1.0), v(0.0, f64::NAN, -1.0)),
+            (v(0.5, 0.5, 2e9), down),
+            (v(0.5, 0.5, 1.0), v(0.0, 0.0, -2e9)),
+        ] {
+            assert_eq!(bvh.ray_hit(o, d), None, "{o:?} {d:?}");
+        }
+        // Zero-area triangles are never met.
+        let flat = Mesh::new(
+            vec![v(0.0, 0.0, 0.0), v(1.0, 0.0, 0.0), v(2.0, 0.0, 0.0)],
+            vec![[0, 1, 2], [0, 0, 0]],
+        )
+        .unwrap();
+        let b = Bvh::new(&flat).unwrap();
+        assert_eq!(b.ray_hit(v(0.5, 0.0, 1.0), down), None);
+        assert_eq!(b.ray_hit(v(0.5, -1.0, 0.0), v(0.0, 1.0, 0.0)), None);
     }
 }

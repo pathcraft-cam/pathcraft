@@ -32,6 +32,7 @@ pub mod harness;
 pub mod icons;
 mod left_panel;
 mod ribbon;
+pub mod selection;
 mod simulation;
 pub mod status_bar;
 pub mod theme;
@@ -369,6 +370,7 @@ impl Shell {
             })
             .inner;
         self.view_action(action);
+        self.view_clicks();
         self.follow_playback();
         self.tools_window(ui.ctx());
         if std::mem::take(&mut self.repaint) {
@@ -389,5 +391,7 @@ mod action_tests;
 mod bottom_tests;
 #[cfg(test)]
 mod editor_tests;
+#[cfg(test)]
+mod selection_tests;
 #[cfg(test)]
 mod tests;

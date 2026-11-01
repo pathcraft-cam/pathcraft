@@ -2183,6 +2183,7 @@ dependencies = [
  "pathcraft-geom",
  "pathcraft-ir",
  "pathcraft-job",
+ "pathcraft-mesh",
  "serde_json",
  "skrifa",
 ]

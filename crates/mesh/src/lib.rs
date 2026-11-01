@@ -16,6 +16,7 @@ mod mesh;
 pub mod stl;
 
 pub use bvh::Bvh;
+pub use bvh::RayHit;
 pub use dropcutter::Above;
 pub use dropcutter::Contact;
 pub use dropcutter::ContactKind;
