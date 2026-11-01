@@ -105,10 +105,12 @@ fn a_picked_contour_becomes_the_operations_geometry_selection() {
     let n = s.shell().log().len();
     s.click(USE_PICKED_CONTOURS);
     assert_eq!(s.shell().log().len(), n);
-    assert!(s.shell().message().unwrap().lines[0].contains("already cuts curves 0"));
+    let note = s.shell().messages().current().last().cloned().unwrap();
+    assert_eq!(note.code, crate::messages::code::NOTHING_CHANGED);
+    assert!(note.text.contains("already cuts curves 0"), "{}", note.text);
 
     // Ctrl-click removes it again; Clear picks and a click on empty space empty the selection.
-    // (The message under the ribbon moved the canvas: find the contour again.)
+    // (Find the contour again: the layout may have moved the canvas.)
     let pos = contour_pos(s.h, "plate", 0);
     s.click_at("3D view", pos, Modifiers::COMMAND);
     assert!(s.shell().view().selection().is_empty());

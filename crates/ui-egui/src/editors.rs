@@ -11,11 +11,13 @@ use crate::form::Variant;
 use crate::form::json_patch;
 use crate::form::merge_diff;
 use crate::icons::Icon;
+use crate::messages::Scope;
+use crate::messages::code;
 use crate::theme;
 use crate::theme::ActionButton;
-use crate::workspace::Message;
 use crate::workspace::Selection;
 use egui::Ui;
+use pathcraft_engine::Severity;
 use serde_json::Value;
 use serde_json::json;
 
@@ -529,6 +531,10 @@ impl Shell {
         if form.source != *source {
             *form = Form::load(fields, source);
         }
+        // Click-to-locate from the Messages tab: the field this editor focuses and marks.
+        if let Some(f) = self.ws.focus.take_if(|f| f.editor == key) {
+            form.locate(&f.pointer, &f.note);
+        }
         form.ui(ui, key, fields);
         ui.add_space(theme::space::XS);
         let (applied, cancelled) = ui
@@ -545,14 +551,16 @@ impl Shell {
         if !applied {
             return (None, false);
         }
+        self.msgs.begin(Scope::Edit(key.to_owned()));
         let built = form.build(fields);
         if built.is_none() {
-            let n = form.errors.len();
-            let mut lines = vec![format!(
-                "{n} field(s) cannot be read; nothing was sent (see the marked fields)"
-            )];
-            lines.extend(form.problems.iter().cloned());
-            self.ws.message = Some(Message { error: true, lines });
+            for (field, problem) in form.problems.clone() {
+                self.msgs.field(
+                    key,
+                    &field,
+                    format!("{problem}; nothing was sent (see the marked field)"),
+                );
+            }
         }
         (built, false)
     }
@@ -615,12 +623,7 @@ impl Shell {
             Some(changes) => {
                 self.edit("op.update", json!({ "id": id, "changes": changes }));
             }
-            None => {
-                self.ws.message = Some(Message {
-                    error: false,
-                    lines: vec!["Nothing changed; no command was sent".to_owned()],
-                });
-            }
+            None => self.nothing_changed(),
         }
     }
 
@@ -724,6 +727,7 @@ impl Shell {
             .add(ActionButton::new("Remove part").icon(Icon::Remove))
             .clicked()
         {
+            self.begin(Scope::Edit(format!("part:{id}")));
             self.edit(
                 "job.edit",
                 json!({
@@ -734,14 +738,21 @@ impl Shell {
         }
     }
 
+    fn nothing_changed(&mut self) {
+        self.msgs.push(
+            Severity::Info,
+            code::NOTHING_CHANGED,
+            "Nothing changed; no command was sent",
+            None,
+            None,
+        );
+    }
+
     /// `job.edit` with the patch from `old` to `new` at `base`; nothing changed sends nothing.
     pub(crate) fn patch(&mut self, base: &str, old: &Value, new: &Value, summary: &str) {
         let ops = json_patch(base, old, new);
         if ops.is_empty() {
-            self.ws.message = Some(Message {
-                error: false,
-                lines: vec!["Nothing changed; no command was sent".to_owned()],
-            });
+            self.nothing_changed();
             return;
         }
         self.edit("job.edit", json!({ "patch": ops, "summary": summary }));
@@ -822,6 +833,7 @@ impl Shell {
                     .add(ActionButton::new("Remove tool").icon(Icon::Remove))
                     .clicked()
                 {
+                    self.begin(Scope::Edit(format!("tool:{id}")));
                     self.edit(
                         "job.edit",
                         json!({

@@ -82,8 +82,14 @@ When a request could not be read far enough to find its `id`, the response's `id
   in the Commands tab as `pathcraft-cli call <id> '<params>'`. The registry decides what the
   params mean; file paths are absolute (the desktop `Host`).
 * **`ui.state`** returns `ribbon_tab`, `left_tab`, `bottom_tab` (their labels), `setups` and
-  `selected_setup`, `notices` (start-up warnings in the Verify tab), `status_bar` (the status
-  bar's items as shown: units, part and stock boxes, machine, dialect, axes, export state),
+  `selected_setup`, `notices` (start-up warnings, also in the Messages tab), `status_bar` (the
+  status bar's items as shown: units, part and stock boxes, machine, dialect, axes, export
+  state), `messages` (the Messages tab: `counts` of the current `errors`, `warnings` and
+  `info`; `current` and `earlier`, each message with `seq`, `severity`, `code`, `message`,
+  `location`, `place`, `field` (`null` or the `editor` and `pointer` of an editor field),
+  `scope` (what it came from), `command`, `part_of` (the `seq` of the error it is listed
+  under), the code's `title`, `meaning` and `action`, and `locatable`; `earlier_trimmed`, how
+  many earlier ones are no longer kept; `toast`, `null` or the new error it announces),
   `command_count`, `log` (every command the UI ran, oldest first: `id`, `params`, `error`
   (`null` or `{ code, message }`), `cli`), `open_job` (the `job.get` value, or `null` when no job is open) and
   `open_job_error` (`null`, or why `job.get` failed otherwise). Reading the job is not logged,

@@ -10,15 +10,17 @@
 
 use crate::BottomTab;
 use crate::LeftTab;
-use crate::Message;
 use crate::Selection;
 use crate::Shell;
 use crate::form::merge_diff;
 use crate::icons::Icon;
+use crate::messages::Scope;
+use crate::messages::code;
 use crate::theme;
 use crate::theme::ActionButton;
 use crate::view3d::pick::Picked;
 use egui::Ui;
+use pathcraft_engine::Severity;
 use serde_json::Value;
 use serde_json::json;
 
@@ -108,18 +110,22 @@ impl Shell {
         }) else {
             return;
         };
+        self.begin(Scope::Edit(format!("op:{id}")));
         match contour_changes(&op, &part, &curves) {
             Some(changes) => {
                 self.edit("op.update", json!({ "id": id, "changes": changes }));
             }
             None => {
-                self.ws.message = Some(Message {
-                    error: false,
-                    lines: vec![format!(
+                self.msgs.push(
+                    Severity::Info,
+                    code::NOTHING_CHANGED,
+                    format!(
                         "Operation {id} already cuts curves {} of {part}; no command was sent",
                         curve_list(&curves)
-                    )],
-                });
+                    ),
+                    None,
+                    None,
+                );
             }
         }
     }
