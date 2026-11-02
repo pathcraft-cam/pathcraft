@@ -261,7 +261,8 @@ impl Shell {
     pub fn status_items(&self) -> Vec<String> {
         let mut out = vec!["Units: mm".to_owned()];
         let loaded = match self.view.state() {
-            ViewState::Ready(l) if self.setup.as_deref() == Some(l.setup.as_str()) => Some(l),
+            // A job without a setup: its parts in the job frame (`setup` empty, M2b.10).
+            ViewState::Ready(l) if self.setup.as_deref().unwrap_or_default() == l.setup => Some(l),
             _ => None,
         };
         let frame = match loaded.map(|l| l.frame) {

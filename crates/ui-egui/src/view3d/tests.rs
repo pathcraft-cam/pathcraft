@@ -465,7 +465,8 @@ fn the_view_follows_the_command_result() {
         "value": value(),
         "diagnostics": [
             { "severity": "info", "code": "bounding_box", "message": "10 x 10 x 10 mm" },
-            { "severity": "info", "code": "no_toolpath", "message": "no toolpath yet" }
+            { "severity": "info", "code": "no_toolpath", "message": "no toolpath yet" },
+            { "severity": "warning", "code": "units", "message": "inches assumed" }
         ]
     })));
     let ViewState::Ready(l) = v.state() else {
@@ -475,7 +476,8 @@ fn the_view_follows_the_command_result() {
         (l.segments, l.solids, l.drawings, l.has_stock),
         (4, 1, 1, true)
     );
-    assert_eq!(v.notes(), ["info: no toolpath yet"]);
+    // That there is no toolpath is the empty state's to say (M2b.10); the rest is listed.
+    assert_eq!(v.notes(), ["warning: inches assumed"]);
     // The camera was fitted: every stock corner is in view.
     let c = *v.camera();
     for p in [[-1.0, -1.0, 0.0], [11.0, 11.0, 15.0]] {

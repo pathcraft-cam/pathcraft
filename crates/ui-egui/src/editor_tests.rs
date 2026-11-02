@@ -743,17 +743,23 @@ fn json_patch_changes_only_what_differs() {
     assert!(json_patch("", &old, &old).is_empty());
 }
 
-/// The 3D view follows the job: it asks for nothing until the job has a setup, reloads after
-/// an edit, and shows the toolpath once Calculate has generated it.
+/// The 3D view follows the job: a job without a setup shows its parts (none yet, an empty
+/// canvas, M2b.10), it reloads after an edit, and shows the toolpath once Calculate has
+/// generated it.
 #[test]
 fn the_3d_view_follows_edits_and_calculate() {
     use crate::view3d::ViewState;
     let mut h = ui(shell_with(files()));
     type_into(&mut h, "Job name", "view");
     click(&mut h, "New job");
-    // A job without a setup: `view.scene` (one setup) is not asked, so nothing fails.
-    assert!(!h.state().log().iter().any(|r| r.id == "view.scene"));
-    assert!(matches!(h.state().view().state(), ViewState::Failed(_)));
+    // A job without a setup: `view.scene` returns its parts in the job frame, here none.
+    assert!(
+        h.state()
+            .log()
+            .iter()
+            .any(|r| r.id == "view.scene" && r.error.is_none())
+    );
+    assert!(matches!(h.state().view().state(), ViewState::Empty));
 
     let mut h = ui(shell_with(files()));
     build_pocket_job(&mut h);
