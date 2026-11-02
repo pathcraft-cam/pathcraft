@@ -31,8 +31,9 @@ says so in its description, and no exit criterion is ticked until the full CI ha
 again. To save minutes further, draft pull requests run no CI (it starts when the pull request
 is marked ready for review), a new push cancels the run of the commit it replaces (on a pull
 request, and on `main`, where the newest run covers the commits before it), and a pull
-request that changes only Markdown files (outside `corpus/`) runs just the `assets` and `docs`
-gates.
+request or push to `main` that changes only Markdown files runs just the `assets` and `docs`
+gates (a corpus part's `README.md` counts only when edited, not added, deleted or renamed: a
+test checks that every part has one).
 
 Estimates are **agent-hours** (one capable coding agent working with tool access, including test
 writing and review fixes). Measured so far, they run high by a factor of about 5 to 8: M0

@@ -8,8 +8,8 @@
 # FULL_CI is set to "true"; reinstating the full CI is open in docs/roadmap.md.
 # To save minutes, pull requests run CI only once they are ready for review (not as drafts), a new
 # push cancels the run it replaces (on a pull request, and on main, where the newest run covers
-# the commits before it), and a pull request that changes only Markdown runs just the `assets`
-# and `docs` gates.
+# the commits before it), and a pull request or push to main that changes only Markdown runs
+# just the `assets` and `docs` gates.
 name: ci
 
 on:
@@ -60,22 +60,30 @@ jobs:
         with:
           # `xtask docs` reads the `Dn:` commits of the whole history.
           fetch-depth: 0
-      # A pull request whose every changed file is Markdown needs only the gates that read
-      # Markdown. Corpus READMEs are excluded: a test checks that they exist.
+      # A pull request or a push to main whose every changed file is Markdown needs only the
+      # gates that read Markdown. A corpus part's README counts as Markdown when it is edited,
+      # not when it is added, deleted or renamed: a test checks that every part has one.
+      # Nightly and manual runs always run everything.
       - name: markdown-only change?
         id: changes
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         shell: bash
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          changed=$(git diff --name-only "$BASE...$HEAD")
           markdown_only=true
-          [ -n "$changed" ] || markdown_only=false
-          while IFS= read -r f; do
+          # A push without a usable previous commit (a new branch, a force-push) runs everything.
+          if changed=$(git diff --name-status --no-renames "$BASE...$HEAD" 2>/dev/null); then
+            [ -n "$changed" ] || markdown_only=false
+          else
+            markdown_only=false
+            changed=""
+          fi
+          while IFS=$'\t' read -r status f; do
+            [ -n "$f" ] || continue
             case "$f" in
-              corpus/*) markdown_only=false ;;
+              corpus/*/README.md) [ "$status" = M ] || markdown_only=false ;;
               *.md) ;;
               *) markdown_only=false ;;
             esac
@@ -95,7 +103,7 @@ jobs:
         if: github.event_name == 'pull_request' && steps.changes.outputs.markdown_only != 'true'
         run: cargo xtask ci --no-deny --quick
       - name: full check (main, nightly, manual)
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && steps.changes.outputs.markdown_only != 'true'
         run: cargo xtask ci --no-deny
       - if: steps.changes.outputs.markdown_only == 'true'
         run: cargo xtask assets && cargo xtask docs
