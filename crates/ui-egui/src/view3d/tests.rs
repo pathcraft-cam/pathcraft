@@ -282,6 +282,7 @@ fn an_empty_scene_is_an_error_not_a_panic() {
     let s = Scene {
         setup: "s".into(),
         frame: Frame::Job,
+        wcs_origin: None,
         stock: None,
         solids: vec![],
         drawings: vec![],
@@ -436,6 +437,7 @@ pub(crate) fn synthetic(n: usize) -> Scene {
     Scene {
         setup: "top".into(),
         frame: Frame::Workpiece,
+        wcs_origin: None,
         stock: Some(Bounds {
             min: [0.0, 0.0, -10.0],
             max: [300.0, 200.0, 0.0],

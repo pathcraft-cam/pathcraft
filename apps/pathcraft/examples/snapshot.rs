@@ -16,11 +16,14 @@
 //! with values that cannot be read, the ribbon's Job, Geometry, Simulation and Export tabs
 //! over the calculated job, and the 3D view's selection (a picked contour, a picked toolpath
 //! segment with its G-code line), a large STEP part with a setup and no operations (review C28)
-//! and the Export tab after an export (M2b.8), the origin's corner picker on the setup and
-//! on a new setup (M2b.15), the unsaved edits prompt and an undo's note (M2b.14), and the job
-//! tree's machine and program nodes (M2b.17), and the calculated job with its bottom panel and
-//! with every panel collapsed (M2b.9). They
-//! are scripted through the headless harness
+//! and the Export tab after an export (M2b.8), a pass with warnings (M2b.12), the origin's
+//! corner picker on the setup and on a new setup (M2b.15), the unsaved edits prompt and an
+//! undo's note (M2b.14), placement: the part's presets before and after one, a part outside
+//! its stock and a stock larger than the machine's travel (M2b.16), *Locate* into the
+//! playback of a program that failed verification and a toolpath an edit made stale
+//! (M2b.13), the job tree's machine and program nodes (M2b.17), and the calculated job with its
+//! bottom panel and with every panel collapsed (M2b.9). They are scripted through the headless
+//! harness
 //! (`pathcraft_ui_egui::harness`), the way the UI tests drive the shell. `--size WxH` draws them
 //! in a window of that size (1280x800 when it is not given), to look at the layout's guard
 //! rails at 800x600 and 1920x1080.
@@ -62,7 +65,7 @@ const BROKEN_PATH: &str = "/w/broken.stl";
 const BROKEN_STL: &[u8] = b"this is not an STL file\n";
 
 /// The screens, by name.
-const SCREENS: [&str; 37] = [
+const SCREENS: [&str; 44] = [
     "start",
     // The 3D view's empty states and what exists before a program (M2b.10): a new job, its
     // part without a setup, the setup's stock and origin without an operation.
@@ -103,6 +106,9 @@ const SCREENS: [&str; 37] = [
     "params-error",
     "verification-failed-messages",
     "missing-fields",
+    // Readable verification (M2b.12): a pass with warnings, a leftover among them, in the
+    // warning colour (the clean pass is `calculated`, the failure `verification-failed`).
+    "verified-with-warnings",
     // Choices in words and the origin corner picker (M2b.15): the setup's origin, and a new
     // setup before its origin is chosen.
     "setup-origin",
@@ -112,6 +118,18 @@ const SCREENS: [&str; 37] = [
     // step and the keys).
     "unsaved-prompt",
     "undone",
+    // Placement (M2b.16): the drawing where its file puts it (on the stock's bottom corner)
+    // with the part's presets, the same after "Centre on the stock top", a part sticking out of
+    // its stock, and the C28 stock larger than the machine's travel, with their notices.
+    "placement",
+    "placed",
+    "part-outside",
+    "stock-over-travel",
+    // Failed verification in the view (M2b.13): Locate on the failing program's first finding
+    // (playback paused at its step, the tool there; `verification-failed` shows the program
+    // dimmed with its findings marked), and a calculated toolpath an edit made stale.
+    "failed-locate",
+    "out-of-date",
     // The job tree (M2b.17): the machine's node, and the calculated setup's program node with
     // the library unfolded.
     "machine",
@@ -147,6 +165,11 @@ fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             let (_, pos) = pathcraft_ui_egui::harness::pickable_segment(s.h, cut)
                 .ok_or("no cut segment to pick")?;
             s.hover_at("3D view", pos);
+        }
+        // Locate on the first finding, on the canvas at its drawing size.
+        "failed-locate" => {
+            s.click("Verify");
+            s.click_first("Locate");
         }
         // The origin's corner picker in view.
         "setup-origin" | "new-setup" => {
@@ -186,6 +209,12 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         "step-setup" => {
             return pathcraft_ui_egui::harness::build_part_setup(s, STEP_PATH);
         }
+        "stock-over-travel" => {
+            pathcraft_ui_egui::harness::build_part_setup(s, STEP_PATH)?;
+            s.click("Messages");
+            return Ok(());
+        }
+        "placement" | "placed" | "part-outside" => PocketStage::Setup,
         _ => PocketStage::Operation,
     };
     pathcraft_ui_egui::harness::build_pocket_job_to(s, PART_PATH, stage)?;
@@ -231,9 +260,14 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             };
             s.click(tab);
         }
-        "verification-failed" | "verification-failed-messages" => {
+        "verification-failed"
+        | "verification-failed-messages"
+        | "verified-with-warnings"
+        | "failed-locate" => {
             // The pocket verified against a 100 × 60 × 20 mm block it cuts into. With two parts
-            // the pocket names its own.
+            // the pocket names its own. With warnings: the block 10 mm lower, its top 5 mm
+            // below the stock's, so the pocket stays above it and leaves the stock above the
+            // part's top.
             s.choose("Geometry part", "plate");
             s.click("Apply operation");
             s.click("Geometry");
@@ -243,6 +277,11 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             if !problems.is_empty() {
                 return Err(format!("Import part: {problems:?}"));
             }
+            if name == "verified-with-warnings" {
+                s.click("Part block");
+                s.type_into("Move (mm) z", "-10");
+                s.click("Apply part");
+            }
             s.click("Setup top");
             s.click("Advanced setup fields");
             s.choose("Verify against part", "block");
@@ -251,6 +290,11 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             if name == "verification-failed-messages" {
                 s.click("Messages");
             }
+        }
+        "out-of-date" => {
+            s.click("Calculate all");
+            s.type_into("Cut feed (mm/min)", "1100");
+            s.click("Apply operation");
         }
         "missing-fields" => {
             s.click("Toolpaths");
@@ -272,6 +316,20 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         }
         "part-editor" => s.click("Part plate"),
         "pocket-advanced" => s.click("Advanced operation fields"),
+        "placement" | "placed" | "part-outside" => {
+            s.click("Part plate");
+            let x = if name == "part-outside" { "50" } else { "0" };
+            let z = if name == "part-outside" { "15" } else { "0" };
+            for (label, text) in [("Move (mm) x", x), ("Move (mm) y", "0"), ("Move (mm) z", z)] {
+                s.type_into(label, text);
+            }
+            s.click("Apply part");
+            match name {
+                "placed" => s.click(pathcraft_ui_egui::placement::CENTRE_ON_TOP),
+                "part-outside" => s.click("Messages"),
+                _ => {}
+            }
+        }
         "unsaved-prompt" => {
             s.click("Job");
             s.click("New job");

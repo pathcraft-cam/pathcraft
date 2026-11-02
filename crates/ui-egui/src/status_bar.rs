@@ -13,7 +13,6 @@
 //! and G-code tabs show, which the export checks by its sha256.
 
 use crate::Shell;
-use crate::findings::Level;
 use crate::messages::Scope;
 use crate::messages::code;
 use crate::view3d::ViewState;
@@ -186,14 +185,33 @@ impl Shell {
                 "the job changed since setup {setup} was calculated"
             ));
         }
-        let blocks = calc.report.count(Level::Block);
-        match &calc.outcome {
-            Err((code, _)) if code == pathcraft_engine::commands::run::VERIFICATION_FAILED => Some(
-                format!("verification of setup {setup} failed with {blocks} blocking findings"),
-            ),
-            Err((code, _)) => Some(format!("the calculation of setup {setup} failed ({code})")),
-            Ok(_) if blocks > 0 => Some(format!("setup {setup} has {blocks} blocking findings")),
-            Ok(_) => None,
+        // In the Verify tab's words (D57): a program that passed, with warnings or without,
+        // can be exported; one that failed or was not verified cannot.
+        let verdict = calc.verdict();
+        if verdict.passed() {
+            None
+        } else {
+            Some(format!("setup {setup} {}", verdict.words()))
+        }
+    }
+
+    /// The export state's colour: the warning colour while export is locked, otherwise the
+    /// verdict's (a pass with warnings in the warning colour, D57).
+    pub fn export_severity(&self) -> crate::theme::Severity {
+        let verdict = self.setup.as_deref().and_then(|s| self.verdict(s));
+        match (self.export_lock(), verdict) {
+            (None, Some(v)) => v.severity(),
+            _ => crate::theme::Severity::Warning,
+        }
+    }
+
+    /// The export state: why export is locked, or the verdict of what it would write.
+    fn export_text(&self) -> String {
+        let setup = self.setup.as_deref().unwrap_or_default();
+        match (self.export_lock(), self.verdict(setup)) {
+            (Some(why), _) => format!("Export locked: {why}"),
+            (None, Some(v)) => format!("Export: setup {setup} {}", v.words()),
+            (None, None) => format!("Export: setup {setup}"),
         }
     }
 
@@ -280,13 +298,7 @@ impl Shell {
             "Axes: {}",
             or_none(&m.as_ref().map(|m| m.axes.join(" ")).unwrap_or_default())
         ));
-        out.push(match self.export_lock() {
-            Some(why) => format!("Export locked: {why}"),
-            None => format!(
-                "Export: setup {} verified",
-                self.setup.as_deref().unwrap_or_default()
-            ),
-        });
+        out.push(self.export_text());
         out
     }
 
@@ -296,6 +308,7 @@ impl Shell {
     pub(crate) fn status_ui(&mut self, ui: &mut Ui) {
         use crate::theme;
         let items = self.status_items();
+        let export_severity = self.export_severity();
         let gap = theme::space::L;
         let widths = slots(ui.available_width(), gap);
         let compact = theme::narrow(ui.ctx());
@@ -309,11 +322,7 @@ impl Shell {
                     |ui| {
                         ui.set_width(width);
                         if item == EXPORT {
-                            let severity = if text.starts_with("Export locked") {
-                                theme::Severity::Warning
-                            } else {
-                                theme::Severity::Ok
-                            };
+                            let severity = export_severity;
                             theme::status_fit(ui, severity.icon(), severity.color(), text, width);
                         } else {
                             // Below 1100 px the values alone ("grbl-1.1" for "Dialect:
@@ -400,10 +409,11 @@ impl Shell {
                     }
                     None => {
                         let setup = self.setup.as_deref().unwrap_or_default();
+                        let words = self.verdict(setup).map(|v| v.words()).unwrap_or_default();
                         crate::theme::status_line(
                             ui,
-                            Severity::Ok,
-                            format!("Ready: setup {setup} verified"),
+                            self.export_severity(),
+                            format!("Ready: setup {setup} {words}"),
                         );
                     }
                 }
