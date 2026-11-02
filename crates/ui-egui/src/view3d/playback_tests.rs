@@ -37,7 +37,7 @@ fn heights() -> Vec<f32> {
 
 /// A `sim.stock` value: three steps (a rapid, a plunge, an arc of two chords) on lines 8 to
 /// 10 of one file, and its stock after `at` steps.
-fn sim_value(at: usize) -> Value {
+pub(super) fn sim_value(at: usize) -> Value {
     let mut pts = Vec::new();
     for p in [
         [0.0, 0.0, 5.0],
@@ -76,7 +76,7 @@ fn sim_value(at: usize) -> Value {
 }
 
 /// A minimal `view.scene` value: the stock box, no parts, no toolpath.
-fn scene_value(setup: &str) -> Value {
+pub(super) fn scene_value(setup: &str) -> Value {
     json!({
         "value": {
             "setup": setup, "frame": "workpiece", "wcs_origin": [0.0, 0.0, 0.0],

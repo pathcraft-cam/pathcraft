@@ -31,7 +31,7 @@ const STAR_DXF: &[u8] = include_bytes!("../../../corpus/14-star-pocket/part.dxf"
 
 /// Files in memory that the test can still read after the shell took its dispatch.
 #[derive(Clone, Default)]
-struct Files(Rc<RefCell<BTreeMap<String, Vec<u8>>>>);
+pub(crate) struct Files(Rc<RefCell<BTreeMap<String, Vec<u8>>>>);
 
 impl Files {
     fn with(files: &[(&str, &[u8])]) -> Files {
@@ -46,7 +46,7 @@ impl Files {
         self.0.borrow().get(path).cloned()
     }
 
-    fn written(&self) -> Vec<String> {
+    pub(crate) fn written(&self) -> Vec<String> {
         self.0
             .borrow()
             .keys()
@@ -81,7 +81,7 @@ fn dispatch(files: &Files) -> EngineDispatch {
     }
 }
 
-fn ui(files: &Files) -> Harness<'static, Shell> {
+pub(crate) fn ui(files: &Files) -> Harness<'static, Shell> {
     let shell = Shell::new(Box::new(dispatch(files)));
     let mut h = Harness::builder()
         .with_size([1400.0, 1000.0])
@@ -92,7 +92,7 @@ fn ui(files: &Files) -> Harness<'static, Shell> {
     h
 }
 
-fn click(h: &mut Harness<'_, Shell>, label: &str) {
+pub(crate) fn click(h: &mut Harness<'_, Shell>, label: &str) {
     h.get_by_label(label).scroll_to_me();
     h.run();
     h.get_by_label(label).click();
@@ -110,7 +110,7 @@ fn type_into(h: &mut Harness<'_, Shell>, label: &str, text: &str) {
 
 /// The corpus block (100 × 60 × 20 mm) faced 1 mm down, with the stock `stock_x` long in X
 /// and optionally a clamp in the facing passes' way.
-fn block_job(stock_x: f64, clamp: bool) -> Value {
+pub(crate) fn block_job(stock_x: f64, clamp: bool) -> Value {
     let mut setup = json!({
         "id": "top",
         "stock": { "shape": { "box": { "min": [0, 0, 0], "max": [stock_x, 60, 21] } }, "material": "aluminium" },
@@ -143,12 +143,12 @@ fn block_job(stock_x: f64, clamp: bool) -> Value {
     })
 }
 
-fn block_files() -> Files {
+pub(crate) fn block_files() -> Files {
     Files::with(&[("/w/part.stl", BLOCK_STL)])
 }
 
 /// Opens `job` in the shell's session the way the Job tab does, then reads it back.
-fn open(h: &mut Harness<'_, Shell>, job: Value) {
+pub(crate) fn open(h: &mut Harness<'_, Shell>, job: Value) {
     let opened = h.state_mut().edit("job.open", json!({ "job": job }));
     assert!(opened.is_some(), "{:?}", h.state().problem_lines());
     h.run();

@@ -209,7 +209,7 @@ fn a_failed_calculation_is_shown() {
     // does the message.
     h.get_by_label_contains("Verification of setup top: not verified (");
     h.get_by_label_contains(
-        "Job status: 1 of 1 operations out of date · last result: setup top not verified (",
+        "Job status: 1 of 1 operations failed · last result: setup top not verified (",
     );
     click(&mut h, "Messages");
     h.get_by_label("· calculation of setup top");

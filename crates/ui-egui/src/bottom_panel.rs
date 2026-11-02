@@ -3,8 +3,8 @@
 //! * **Verify**: the verdict on the selected setup's last calculation in words and colour,
 //!   and its findings grouped by severity, operation and kind, each kind with what it means for
 //!   the part, each finding with where it points, its numbers at 0.01 ([`crate::findings`],
-//!   M2b.12); *Locate* selects its operation, centres the 3D view on its point and puts its
-//!   G-code line in the G-code tab. Warnings stay listed until the job changes; *Acknowledge*
+//!   M2b.12); *Locate* selects its operation, centres the 3D view on its point, opens playback
+//!   paused at its step (M2b.13) and puts its G-code line in the G-code tab. Warnings stay listed until the job changes; *Acknowledge*
 //!   marks them, it never hides them.
 //! * **G-code**: the posted programs of the selected setup's last calculation (one per tool
 //!   file), read-only, with the current line highlighted ([`Shell::set_gcode_line`], the hook
@@ -132,8 +132,9 @@ impl Shell {
     }
 
     /// Click-to-locate: finding `index` of the selected setup. Selects its operation, centres
-    /// the 3D view on its point and makes its line the G-code tab's current line (switching to
-    /// that tab when the line is all there is). Returns whether anything was located.
+    /// the 3D view on its point, opens playback paused at its step for an oracle finding
+    /// (M2b.13) and makes its line the G-code tab's current line (switching to that tab when
+    /// the line is all there is). Returns whether anything was located.
     pub fn locate(&mut self, index: usize) -> bool {
         let Some(setup) = self.setup.clone() else {
             return false;
@@ -160,6 +161,8 @@ impl Shell {
             }
             found |= self.view.look_at(p);
         }
+        // Playback paused at the finding's step, with the tool shown (M2b.13).
+        found |= self.play_to_finding(&f);
         if let Some(g) = f.gcode
             && g.file < self.program_files(&setup).len()
         {

@@ -367,6 +367,30 @@ impl SimData {
         Some((f, l))
     }
 
+    /// The step count at which playback shows line `line` (1-based) of file `file` run: just
+    /// after the first step on that line, or, for a line without a move (a finding on a
+    /// setting), after the last step before it; 0 when no step comes before it (M2b.13).
+    pub fn step_of_line(&self, file: usize, line: usize) -> usize {
+        let at = |i: usize| -> Option<(usize, usize)> {
+            Some((
+                *self.step_files.get(i)? as usize,
+                *self.step_lines.get(i)? as usize,
+            ))
+        };
+        let mut before = 0;
+        for i in 0..self.steps() {
+            let Some(here) = at(i) else { break };
+            if here == (file, line) {
+                return i + 1;
+            }
+            if here > (file, line) {
+                break;
+            }
+            before = i + 1;
+        }
+        before
+    }
+
     /// The tool loaded at step `k` (the one the next move cuts with).
     pub fn tool_at(&self, k: usize) -> Option<SimTool> {
         let step = k.saturating_sub(1);
@@ -997,7 +1021,7 @@ impl View3d {
     }
 
     /// The scene's origin and stock box.
-    fn origin(&self) -> Option<([f64; 3], Option<Bounds>)> {
+    pub(super) fn origin(&self) -> Option<([f64; 3], Option<Bounds>)> {
         match &self.state {
             ViewState::Ready(l) => Some((l.buffers.origin, l.stock)),
             _ => None,
@@ -1010,49 +1034,56 @@ impl View3d {
         self.playback = None;
         self.sim_error = None;
         self.drop_playback_pick();
-        let origin = self.origin();
         let loaded = result
             .map_err(|e| format!("{}: {}", e.code, e.message))
             .and_then(|v| {
                 let value = v.get("value").ok_or("the result has no value")?;
                 let data = SimData::from_value(value)?;
                 let stock = StockField::from_value(value)?;
-                if stock.at > data.steps() {
-                    return Err(format!("stock at step {} of {}", stock.at, data.steps()));
-                }
-                let (origin, stock_box) = origin.ok_or("the view has no scene")?;
-                let buffers = Playback::build(&data, &stock, origin, stock_box)?;
-                Ok((data, stock, origin, stock_box, buffers))
-            });
-        match loaded {
-            Ok((data, stock, origin, stock_box, buffers)) => {
-                self.generation = self.generation.wrapping_add(1);
-                let player = Player::new(data.steps(), stock.at);
-                let mut cache = StockCache::default();
-                cache.insert(stock.clone(), player.position());
-                self.playback = Some(Box::new(Playback {
-                    cache,
-                    data,
-                    player,
-                    policy: StockPolicy {
-                        changed: self.now,
-                        requested: self.now,
-                        ..StockPolicy::default()
-                    },
-                    stock,
-                    buffers: Arc::new(buffers),
-                    origin,
-                    stock_box,
-                    generation: self.generation,
-                    error: None,
-                    show_field: true,
-                }));
-                if let (Some(pick), Some(p)) = (self.pick.as_mut(), self.playback.as_deref()) {
-                    pick.set_playback(Some(&p.data));
-                }
-            }
-            Err(e) => self.sim_error = Some(format!("the simulation does not load: {e}")),
+                Ok((data, stock))
+            })
+            .and_then(|(data, stock)| self.open_playback(data, stock));
+        if let Err(e) = loaded {
+            self.sim_error = Some(format!("the simulation does not load: {e}"));
         }
+    }
+
+    /// Opens playback of `data` with `stock` shown, paused at the step the stock is for (a
+    /// `sim.stock` result with its path, decoded).
+    pub(super) fn open_playback(&mut self, data: SimData, stock: StockField) -> Result<(), String> {
+        self.playback = None;
+        self.sim_error = None;
+        self.drop_playback_pick();
+        if stock.at > data.steps() {
+            return Err(format!("stock at step {} of {}", stock.at, data.steps()));
+        }
+        let (origin, stock_box) = self.origin().ok_or("the view has no scene")?;
+        let buffers = Playback::build(&data, &stock, origin, stock_box)?;
+        self.generation = self.generation.wrapping_add(1);
+        let player = Player::new(data.steps(), stock.at);
+        let mut cache = StockCache::default();
+        cache.insert(stock.clone(), player.position());
+        self.playback = Some(Box::new(Playback {
+            cache,
+            data,
+            player,
+            policy: StockPolicy {
+                changed: self.now,
+                requested: self.now,
+                ..StockPolicy::default()
+            },
+            stock,
+            buffers: Arc::new(buffers),
+            origin,
+            stock_box,
+            generation: self.generation,
+            error: None,
+            show_field: true,
+        }));
+        if let (Some(pick), Some(p)) = (self.pick.as_mut(), self.playback.as_deref()) {
+            pick.set_playback(Some(&p.data));
+        }
+        Ok(())
     }
 
     /// Takes a stock-only `sim.stock` result for the steps `asked` (`at`, then `at_many`):
@@ -1322,7 +1353,18 @@ impl View3d {
     /// What the GPU draws of the playback this frame.
     #[cfg(feature = "wgpu")]
     pub(super) fn playback_frame(&self) -> Option<super::gpu::PlaybackFrame> {
-        let p = self.playback.as_deref()?;
+        let Some(p) = self.playback.as_deref() else {
+            // A failing program outside its playback (M2b.13): its whole path, no stock, no
+            // tool; the palette dims it.
+            let f = self.failed.as_ref()?;
+            return Some(super::gpu::PlaybackFrame {
+                generation: f.generation,
+                buffers: Arc::clone(&f.buffers),
+                path_segments: u32::try_from(f.program.data.classes.len()).unwrap_or(u32::MAX),
+                show_field: false,
+                tool: Vec::new(),
+            });
+        };
         let k = p.player.position();
         let tool = match (p.data.pose_at(k), p.data.tool_at(k)) {
             (Some(pose), Some(t)) => tool_lines(pose, t, p.origin),

@@ -365,6 +365,7 @@ impl Shell {
                 (s.icon(), s.color())
             }
             (Some(_), 0) => (Icon::Info, theme::color::LABEL),
+            (Some(_), _) if self.failed_ops() > 0 => (Icon::Error, theme::color::ERROR),
             (Some(_), _) => (Icon::OutOfDate, theme::color::WARNING),
         };
         let status = self.job_status();

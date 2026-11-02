@@ -981,6 +981,14 @@ impl Shell {
                 true
             }
             Target::Point(p) => {
+                // A finding of the setup's calculation at that point: located as the Verify
+                // tab's *Locate* does, into playback (M2b.13).
+                let finding = self
+                    .verify_report()
+                    .and_then(|r| r.findings.iter().position(|f| f.point == Some(p)));
+                if let Some(i) = finding {
+                    return self.locate(i);
+                }
                 if self.ws.job.is_some()
                     && self.setup.is_some()
                     && (self.view_stale || self.view_setup != self.setup)

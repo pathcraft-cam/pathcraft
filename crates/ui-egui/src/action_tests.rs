@@ -177,6 +177,30 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Toolpaths");
     s.click("Calculate setup");
     s.click("Calculate all");
+    // Locate on a finding opens playback of the failing program at its step (M2b.13), with
+    // the oracle's stocks there; the same from a message at a finding's point.
+    s.click("Verify");
+    s.click_first("Locate");
+    s.click("Close playback");
+    let point = s
+        .shell()
+        .verify_report()
+        .and_then(|r| r.findings.iter().find_map(|f| f.point));
+    let setup = s.shell().selected_setup().map(str::to_owned);
+    if let (Some(at), Some(setup)) = (point, setup) {
+        let shell = s.h.state_mut();
+        shell.begin(crate::messages::Scope::Calc(setup));
+        shell.msgs.push(
+            pathcraft_engine::Severity::Error,
+            "gouge",
+            "the cutter reaches into the part",
+            Some(pathcraft_engine::Location::Point { at }),
+            Some("job.run"),
+        );
+    }
+    s.click("Messages");
+    s.click(crate::messages::SHOW_PLACE);
+    s.click("Close playback");
     // The failure is in the Messages tab (and its toast); clearing it runs nothing.
     s.click("Messages");
     s.click("Clear messages");
@@ -526,7 +550,7 @@ fn check_session<'a>(
         for r in records {
             let id = r.id.as_str();
             let named =
-                action.is_some_and(|a| a.commands.contains(&id) || a.on_failure == Some(id));
+                action.is_some_and(|a| a.commands.contains(&id) || a.on_failure.contains(&id));
             let follow = id == FOLLOW && r.params["include_path"] == json!(false);
             if follow && action.is_none() {
                 follows += 1;

@@ -98,6 +98,9 @@ pub(crate) struct Calc {
     /// What the Verify tab shows of it (M2.5): the oracle's findings and the pipeline's
     /// diagnostics, with the acknowledged warnings.
     pub report: crate::findings::VerifyReport,
+    /// A program the oracle failed, as `sim.stock` read it for the 3D view (M2b.13), or why
+    /// it could not be read; `None` when the oracle did not fail one.
+    pub failed: Option<Result<std::sync::Arc<crate::view3d::failed::FailedProgram>, String>>,
 }
 
 impl Calc {
@@ -356,6 +359,7 @@ impl Shell {
             let mut ops = None;
             let mut diagnostics: Vec<Value>;
             let mut error = None;
+            let mut failed = None;
             let outcome = match self.call("job.run", json!({ "session": true, "setup": id })) {
                 Ok(v) => {
                     report = Some(v["value"]["report"].clone());
@@ -386,6 +390,19 @@ impl Shell {
                             ops = Some(r["value"]["ops"].clone());
                             diagnostics = r["diagnostics"].as_array().cloned().unwrap_or_default();
                         }
+                        // The failing program for the 3D view (M2b.13): job.run kept it for
+                        // playback, sim.stock reads it, the path as the oracle read it and its
+                        // final stock, as Simulate would.
+                        let p = json!({
+                            "session": true,
+                            "setup": id,
+                            "max_cells": crate::view3d::playback::VIEW_MAX_CELLS,
+                        });
+                        let r = self.call("sim.stock", p);
+                        failed = Some(
+                            crate::view3d::failed::FailedProgram::from_result(&r)
+                                .map(std::sync::Arc::new),
+                        );
                     } else {
                         error = Some(json!({
                             "code": e.code,
@@ -407,6 +424,7 @@ impl Shell {
                 snapshot,
                 outcome,
                 report,
+                failed,
             };
             // The Verify tab's words for the same state (D57).
             self.ws.last_result = Some(format!("setup {id} {}", calc.verdict().words()));
@@ -494,18 +512,37 @@ impl Shell {
         (stale, all)
     }
 
-    /// The job status of the strip (§9.1).
+    /// Enabled operations whose last calculation failed, nothing changed since (M2b.13: the
+    /// strip names them failed, not out of date).
+    pub fn failed_ops(&self) -> usize {
+        let Some(j) = &self.ws.job else {
+            return 0;
+        };
+        (0..j.setups().len())
+            .flat_map(|s| j.ops(s))
+            .filter_map(|op| op["id"].as_str())
+            .filter(|id| matches!(self.op_status(id), Some(OpStatus::Failed(_))))
+            .count()
+    }
+
+    /// The job status of the strip (§9.1): operations that failed and operations out of date
+    /// are counted apart.
     pub fn job_status(&self) -> String {
         let Some(j) = &self.ws.job else {
             return "Job status: no job open".to_owned();
         };
         let (stale, all) = self.out_of_date();
+        let failed = self.failed_ops().min(stale);
         let mut s = if all == 0 {
             "Job status: no operations".to_owned()
         } else if stale == 0 {
             format!("Job status: all {all} operations up to date")
         } else {
-            format!("Job status: {stale} of {all} operations out of date")
+            match (failed, stale - failed) {
+                (0, n) => format!("Job status: {n} of {all} operations out of date"),
+                (f, 0) => format!("Job status: {f} of {all} operations failed"),
+                (f, n) => format!("Job status: {f} of {all} operations failed, {n} out of date"),
+            }
         };
         if let Some(r) = &self.ws.last_result {
             s.push_str(&format!(" · last result: {r}"));
