@@ -259,7 +259,7 @@ fn delete_view_and_playback_keys_run_their_buttons() {
     // A part: the inspector's Remove part.
     let part = removes(
         &mut f,
-        &["Geometry & operations", "plate · dxf · mm"],
+        &["Geometry & operations", "plate · DXF drawing · mm"],
         "Remove part",
     );
     assert_eq!(part[0].1["summary"], "remove part plate");
@@ -268,7 +268,7 @@ fn delete_view_and_playback_keys_run_their_buttons() {
         &mut f,
         &[
             "Geometry & operations",
-            "pocket · pocket · flat6",
+            "pocket · Pocket · flat6",
             "Toolpaths",
         ],
         "Remove operation",
