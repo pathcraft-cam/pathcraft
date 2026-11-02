@@ -340,7 +340,7 @@ impl Shell {
         }
         // The size it was open at, kept for when it opens again.
         if collapsed && let Some(s) = self.drawn_size(pane) {
-            self.panes.layout.get_mut(pane).size = Some(s);
+            self.panes.layout.get_mut(pane).size = Some(s.round());
         }
         self.panes.layout.get_mut(pane).collapsed = collapsed;
         self.store_layout();
@@ -429,7 +429,7 @@ impl Shell {
         let (down, released) = ctx.input(|i| (i.pointer.any_down(), i.pointer.any_released()));
         let now = Pane::ALL.map(|p| self.drawn_size(p));
         for (n, l) in now.iter().zip(self.panes.last) {
-            if down && n.is_some() && l.is_some() && (*n != l) {
+            if down && n.is_some() && l.is_some() && *n != l {
                 self.panes.dragged = true;
             }
         }

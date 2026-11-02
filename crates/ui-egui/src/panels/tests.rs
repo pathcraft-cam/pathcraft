@@ -244,7 +244,7 @@ fn the_layout_round_trips_through_the_settings_store() {
     let layout = stored(&settings).unwrap_or_default();
     assert!(layout.tree.collapsed && layout.bottom.collapsed);
     assert!(!layout.inspector.collapsed);
-    assert_eq!(layout.tree.size, Some(widths.0));
+    assert_eq!(layout.tree.size, Some(widths.0.round()));
     assert_eq!(h.state().panel_layout(), layout);
 
     // The next start: collapsed as left, and the tree opens at its width.
@@ -255,7 +255,7 @@ fn the_layout_round_trips_through_the_settings_store() {
     assert!(h.state().is_collapsed(Pane::Bottom));
     assert!((h.state().regions().left.width() - STRIP).abs() < 0.5);
     click(&mut h, EXPAND_TREE);
-    assert!((h.state().regions().left.width() - widths.0).abs() < 0.5);
+    assert!((h.state().regions().left.width() - widths.0).abs() <= 0.5);
     assert!((h.state().regions().inspector.width() - widths.1).abs() < 0.5);
 
     // A stored width and height are what the panels start at.
