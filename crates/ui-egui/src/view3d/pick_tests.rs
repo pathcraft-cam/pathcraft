@@ -55,6 +55,7 @@ fn scene() -> Scene {
     })
     .to_vec();
     Scene {
+        wcs_origin: None,
         setup: "top".into(),
         frame: Frame::Workpiece,
         stock: None,
@@ -328,6 +329,7 @@ fn empty_scenes_and_hostile_queries_pick_nothing() {
     let mut empty = PickScene::new(Scene {
         setup: "top".into(),
         frame: Frame::Job,
+        wcs_origin: None,
         stock: None,
         solids: vec![],
         drawings: vec![],

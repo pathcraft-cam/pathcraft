@@ -251,7 +251,7 @@ again against the review's 47 actions for the corpus 07 pocket.
 | M2b.13 | Failed verification in the view (UX-6): the failing program drawn dimmed with markers at its findings, *Locate* opens playback paused at the finding's step with the tool shown, and a path made stale by an edit drawn dimmed; the points come from what `sim.stock` already reads, the oracle stays independent | 12 | |
 | M2b.14 | The basics (UX-7): keyboard shortcuts (Ctrl+N/O/S/Shift+S/Z/Y, Delete, Enter, F, 1–4 for the views, Space for play), a Save / Don't save / Cancel prompt in place of the "Discard unsaved edits" checkbox, undo and redo that name what they undid in a toast, and the job's name and file in the window title; each runs the existing commands | 8 | ✓ #125 (2.7 h) |
 | M2b.15 | Choices in words (UX-8): a label table for every enum the editors show (`stock_corner`, `part_point`, min/max, the operation kinds such as `dropcutter` as "Raster finishing"), an origin corner picker, the tool axis in words, contours numbered from 1, the file name in place of the path; display only, the values written stay the format's | 8 | ✓ #122 (3.0 h) |
-| M2b.16 | Placement (UX-9, D59): place-part presets (centre on the stock, on a stock corner, on the stock top) as one `job.edit` each in the setup's frame (rule 7), an origin triad in the 3D view, and notices for a part outside the stock and a stock larger than the machine's travel | 8 | |
+| M2b.16 | Placement (UX-9, D59): place-part presets (centre on the stock, on a stock corner, on the stock top) as one `job.edit` each in the setup's frame (rule 7), an origin triad in the 3D view, and notices for a part outside the stock and a stock larger than the machine's travel | 8 | ✓ #129 (1.2 h) |
 | M2b.17 | Job tree, step 1 (UX-10, D56): one tree in the left panel in shop order (Machine, Tools, Parts, the setups with stock, origin, operations and program) in place of the Setup and Geometry & operations tabs, the tool library window and the setup selector; the inspector edits any node; row icons PathCraft's own | 16 | ✓ #131 (2.6 h) |
 | M2b.18 | Job tree, step 2 (UX-11, D56): placeholder rows for what is missing, the next one marked, each node's status, failures shown on their operation; a placeholder only navigates (`actions::LOCAL`) | 8 | |
 | M2b.19 | Ribbon slimming (UX-12): dialog buttons in the ribbon and the typed paths in a File menu field, one name per action, one primary button per state, tooltips in plain words first and the command after (D60: it stays), "Verify a file" hidden until the app has it | 8 | |
@@ -455,6 +455,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Contour numbers (M2b.15): the UI numbers contours and regions from 1, the job and the
   engine's own messages from 0 (a strategy error such as "curves 0 and 1 cross"); the messages'
   plain-language copy (M2b.11) could renumber them for display.
+- Placement notices (M2b.16): the stock's travel notice skips a machine with a rotary axis (its
+  stock's extent along the linear axes depends on the joints, M6), and the notices cover the
+  selected setup only (the one the 3D view's scene is for; D59 runs no command for a notice).
 - The D53 steep-and-shallow job on the hemisphere R25 (M3.11 takes it over; test
   `the_d53_job_on_the_hemisphere_r25`, ignored, 19 minutes): ball R3, raster at stepover 1.0 mm up
   to 45° (85 chains), waterline at step-down 1.0 mm from 45° (22 chains), together 0 gouges,
