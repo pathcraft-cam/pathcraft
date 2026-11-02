@@ -1546,3 +1546,136 @@ fn view_scene_names_each_segments_gcode_line_and_each_curves_chords() {
     assert!(v["value"]["toolpath"]["segments"].as_u64().is_some());
     assert!(v["value"]["toolpath"].get("gcode").is_none());
 }
+
+/// M2b.12: `job.run` and `sim.render_png` say which lines each operation wrote, so a front end
+/// names the operation of a finding: the two-tool corpus job (one file per tool) has one run
+/// per operation, each in its tool's file, within the file, in program order, and covering
+/// the cutting moves but not the preamble; a failing program's blocking findings (a clamp
+/// in the facing passes' way) each lie in a run of the operation that hits it.
+#[test]
+fn job_run_and_sim_render_png_name_the_lines_of_each_operation() {
+    let files = [
+        (
+            "c/job.json",
+            include_bytes!("../../../corpus/05-two-tools/job.json").to_vec(),
+        ),
+        (
+            "c/part.stl",
+            include_bytes!("../../../corpus/05-two-tools/part.stl").to_vec(),
+        ),
+    ];
+    let r = Registry::new();
+    let mut ctx = ctx_with(&files);
+    let params = json!({ "path": "c/job.json" });
+    let run = r.invoke(&mut ctx, "job.run", params.clone()).unwrap();
+    let texts: Vec<String> = run["value"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["text"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(texts.len(), 2);
+    let ops = run["value"]["ops"].as_array().unwrap();
+    let runs: Vec<(&str, usize, usize, usize)> = ops
+        .iter()
+        .map(|o| {
+            let n = |k: &str| o[k].as_u64().unwrap() as usize;
+            (o["op"].as_str().unwrap(), n("file"), n("first"), n("last"))
+        })
+        .collect();
+    assert_eq!(
+        runs.iter().map(|r| (r.0, r.1)).collect::<Vec<_>>(),
+        [("rough", 0), ("finish", 1)],
+        "{ops:?}"
+    );
+    for &(op, file, first, last) in &runs {
+        let lines: Vec<&str> = texts[file].lines().collect();
+        assert!(1 <= first && first <= last && last <= lines.len(), "{op}");
+        // The header and preamble come before the operation's lines; its cuts are in them.
+        assert!(
+            lines[..first - 1].iter().any(|l| l.starts_with("G21")),
+            "{op}"
+        );
+        assert!(
+            lines[first - 1..last].iter().any(|l| l.starts_with("G1")),
+            "{op}"
+        );
+    }
+    // The same runs for the same program from sim.render_png.
+    let render = r
+        .invoke(
+            &mut ctx,
+            "sim.render_png",
+            json!({ "path": "c/job.json", "size": 1 }),
+        )
+        .unwrap();
+    assert_eq!(&render["value"]["ops"], &run["value"]["ops"]);
+
+    // A clamp in the way: job.run fails, sim.render_png reports and names the operation.
+    let (mut files, mut job) = block_files();
+    job["setups"][0]["fixtures"] = json!([{
+        "name": "clamp",
+        "shape": { "box": { "min": [40, -10, 0], "max": [50, 0.5, 25] } }
+    }]);
+    files.retain(|f| f.0 != "corpus/block/job.json");
+    files.push(("corpus/block/job.json", serde_json::to_vec(&job).unwrap()));
+    let mut ctx = ctx_with(&files);
+    let params = json!({ "path": "corpus/block/job.json" });
+    let e = r.invoke(&mut ctx, "job.run", params).unwrap_err();
+    assert_eq!(e.code, "verification_failed");
+    let params = json!({ "path": "corpus/block/job.json", "size": 1 });
+    let v = r.invoke(&mut ctx, "sim.render_png", params).unwrap();
+    // The error counts every blocking finding, listed or not (the report lists the worst of
+    // each kind), as the report's counts do.
+    let report = &v["value"]["report"];
+    let blocking: u64 = report["counts"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(code, _)| {
+            report["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["code"] == json!(code) && f["severity"] == json!("block"))
+        })
+        .map(|(_, n)| n.as_u64().unwrap())
+        .sum();
+    assert!(blocking > 0);
+    assert_eq!(
+        e.message,
+        format!("the oracle found {blocking} blocking problem(s); no file was written")
+    );
+    let op = job["setups"][0]["operations"][0]["id"].as_str().unwrap();
+    let ops = v["value"]["ops"].as_array().unwrap();
+    assert!(
+        !ops.is_empty() && ops.iter().all(|o| o["op"] == json!(op)),
+        "{ops:?}"
+    );
+    let blocks: Vec<&Value> = v["value"]["report"]["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["severity"] == json!("block") && f["line"].as_u64() > Some(0))
+        .collect();
+    assert!(!blocks.is_empty());
+    for f in blocks {
+        assert!(
+            ops.iter().any(|o| o["file"] == f["file"]
+                && o["first"].as_u64() <= f["line"].as_u64()
+                && f["line"].as_u64() <= o["last"].as_u64()),
+            "{f} in {ops:?}"
+        );
+    }
+    // G-code files from elsewhere belong to no operation: no `ops`.
+    let text = posted_text();
+    let (mut ctx, _) = block_ctx(&[("in.nc", text.into_bytes())]);
+    let v = r
+        .invoke(
+            &mut ctx,
+            "sim.render_png",
+            json!({ "path": "corpus/block/job.json", "gcode": ["in.nc"], "size": 1 }),
+        )
+        .unwrap();
+    assert!(v["value"].get("ops").is_none());
+}

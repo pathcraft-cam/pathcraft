@@ -885,6 +885,53 @@ pub(crate) fn report_diagnostics(
         .collect()
 }
 
+/// The lines of the posted program one operation wrote: a run of lines of one file. The
+/// oracle's findings name a file and a line; with these a front end names the operation a
+/// finding is in (the Verify tab's groups, architecture §9.1, M2b.12).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct OpLines {
+    /// The operation's id.
+    pub op: String,
+    /// An index into the posted files (the oracle's `file`).
+    pub file: usize,
+    /// The run's first line, 1-based.
+    pub first: usize,
+    /// The run's last line, 1-based, included.
+    pub last: usize,
+}
+
+/// Where each operation of `program` is in its posted files, from the post's line map
+/// (`lines`, in program order): one run per stretch of lines an operation wrote in one file,
+/// in program order. A tool change is the setup's, not its operation's: with one file per
+/// tool it writes the file's header and preamble too, so its lines are in no run, nor are the
+/// program's end and the lines of an item whose block the program lacks.
+pub(crate) fn op_lines(program: &Program, lines: &[pathcraft_post::ItemLines]) -> Vec<OpLines> {
+    let mut out: Vec<OpLines> = Vec::new();
+    for l in lines.iter().filter(|l| l.count > 0) {
+        let Some(block) = program.blocks.get(l.block) else {
+            continue;
+        };
+        if matches!(
+            block.items.get(l.item),
+            Some(Item::ToolChange { .. }) | None
+        ) {
+            continue;
+        }
+        let op = &block.source.op_id;
+        let last = l.first.saturating_add(l.count - 1);
+        match out.last_mut() {
+            Some(run) if run.op == *op && run.file == l.file => run.last = run.last.max(last),
+            _ => out.push(OpLines {
+                op: op.clone(),
+                file: l.file,
+                first: l.first,
+                last,
+            }),
+        }
+    }
+    out
+}
+
 /// The report as JSON for command output.
 pub(crate) fn report_value(report: &pathcraft_oracle::Report) -> serde_json::Value {
     serde_json::from_str(&report.to_json()).unwrap_or(serde_json::Value::Null)
