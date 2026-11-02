@@ -1,0 +1,171 @@
+//! M2b.8: the layout guard rails (UX-1 of the UI/UX review). In windows of 800 × 600 (the
+//! least the app allows), 1280 × 800 and 1920 × 1080, scripted the way a user works, the 3D
+//! view keeps at least its least size after every step, the ribbon and the status bar keep
+//! their fixed heights, and the status bar stays one line.
+
+use crate::Shell;
+use crate::harness::Harness;
+use crate::harness::MemHost;
+use crate::harness::Script;
+use crate::harness::harness_sized;
+use crate::harness::shell_with;
+
+const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
+const PART_PATH: &str = "/w/plate.dxf";
+const STEP_PATH: &str = "/w/bracket.step";
+const OUTPUT: &str = "/w/out/07-pocket-rect-with-a-long-name.nc";
+
+/// The window sizes the guard rails hold at, in points.
+const SIZES: [[f32; 2]; 3] = [[800.0, 600.0], [1280.0, 800.0], [1920.0, 1080.0]];
+
+/// The files the scripts read: the pocket's drawing (corpus 07) and an 800 × 450 × 30 mm STEP
+/// block, as large as the part of review C28, generated in code.
+fn host() -> MemHost {
+    let mut host = MemHost::default();
+    host.files.insert(PART_PATH.to_owned(), POCKET_DXF.to_vec());
+    let step = pathcraft_import::step::box_file([800.0, 450.0, 30.0], false);
+    host.files.insert(STEP_PATH.to_owned(), step.into_bytes());
+    host
+}
+
+/// What every step must leave: the 3D view and its canvas at least their least size, the
+/// ribbon and the status bar at their fixed heights.
+fn guard(h: &Harness<'_, Shell>, step: &str) -> Result<(), String> {
+    let window = h.ctx.content_rect().size();
+    let r = h.state().regions();
+    let canvas = h.state().view().canvas();
+    if std::env::var_os("PATHCRAFT_LAYOUT_PRINT").is_some() {
+        eprintln!(
+            "{window:?} {step}: ribbon {:.0} status {:.0} bottom {:.0} left {:.0} inspector {:.0} view {:?} canvas {:?}",
+            r.ribbon.height(),
+            r.status_bar.height(),
+            r.bottom.height(),
+            r.left.width(),
+            r.inspector.width(),
+            r.view.size(),
+            canvas.map(|c| c.size())
+        );
+    }
+    let min = crate::theme::size::view_min(window);
+    let mut problems = Vec::new();
+    if r.view.width() < min.x || r.view.height() < min.y {
+        problems.push(format!(
+            "the 3D view is {:?}, less than {min:?}",
+            r.view.size()
+        ));
+    }
+    if let Some(c) = canvas {
+        let least = crate::theme::size::canvas_min(window);
+        if c.width() < least.x || c.height() < least.y {
+            problems.push(format!("the canvas is {:?}, less than {least:?}", c.size()));
+        }
+    }
+    let ribbon = crate::theme::size::RIBBON_PANEL;
+    if (r.ribbon.height() - ribbon).abs() > 0.5 {
+        problems.push(format!(
+            "the ribbon is {} high, not {ribbon}",
+            r.ribbon.height()
+        ));
+    }
+    let status = crate::theme::size::STATUS_BAR;
+    if (r.status_bar.height() - status).abs() > 0.5 {
+        problems.push(format!(
+            "the status bar is {} high, not {status}",
+            r.status_bar.height()
+        ));
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{}×{} after {step}: {}",
+            window.x,
+            window.y,
+            problems.join("; ")
+        ))
+    }
+}
+
+/// Review C28: a new job, an 800 × 450 mm STEP part imported, and a setup whose stock is the
+/// part's box grown by 2 mm, with no operations yet: the status bar's export reason ("setup
+/// top has no enabled operations") behind the part's long box.
+fn step_setup(s: &mut Script<'_, '_>) {
+    if let Err(e) = crate::harness::build_part_setup(s, STEP_PATH) {
+        panic!("{e}");
+    }
+}
+
+/// The review's walkthrough: the pocket job of corpus 07 built through the UI, calculated,
+/// every ribbon tab, an export (whose result line made the ribbon two rows tall, review L4),
+/// playback, the bottom panel's tabs and the tool library.
+fn pocket_walkthrough(s: &mut Script<'_, '_>) {
+    s.type_into(
+        "Job name",
+        "07-pocket-rect-machined-on-the-small-router-in-the-back-room",
+    );
+    if let Err(e) = crate::harness::build_pocket_job(s, PART_PATH) {
+        panic!("{e}");
+    }
+    s.click("Calculate all");
+    for tab in ["Job", "Geometry", "Toolpaths", "Simulation", "Export"] {
+        s.click(tab);
+    }
+    s.type_into("Output file", OUTPUT);
+    s.click("Export G-code");
+    assert!(
+        matches!(s.shell().panel.last_export, Some(Ok(_))),
+        "{:?}",
+        s.shell().panel.last_export
+    );
+    s.click("Simulation");
+    s.click_frames("Play back", 5);
+    for tab in ["Messages", "Commands", "G-code", "Verify"] {
+        s.click(tab);
+    }
+    s.click("Job");
+    s.click("Edit tools");
+    s.click("Edit tools");
+}
+
+/// Runs `script` in a window of `size` with [`guard`] after every step; every failure is
+/// reported.
+fn guarded(size: [f32; 2], script: fn(&mut Script<'_, '_>)) {
+    let mut h = harness_sized(shell_with(host()), size);
+    let mut failures = Vec::new();
+    if let Err(e) = guard(&h, "start") {
+        failures.push(e);
+    }
+    let mut s = Script::checked(&mut h, guard);
+    script(&mut s);
+    failures.extend(s.failures);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Review C28 as the regression test: at 1280 × 800 the status bar wrapped the export reason
+/// one letter per line and covered the whole workspace.
+#[test]
+fn a_long_status_never_covers_the_workspace() {
+    guarded(SIZES[1], step_setup);
+}
+
+#[test]
+fn the_3d_view_keeps_its_size_with_a_step_part_in_every_window() {
+    for size in SIZES {
+        guarded(size, step_setup);
+    }
+}
+
+#[test]
+fn the_3d_view_keeps_its_size_through_the_walkthrough_at_800x600() {
+    guarded(SIZES[0], pocket_walkthrough);
+}
+
+#[test]
+fn the_3d_view_keeps_its_size_through_the_walkthrough_at_1280x800() {
+    guarded(SIZES[1], pocket_walkthrough);
+}
+
+#[test]
+fn the_3d_view_keeps_its_size_through_the_walkthrough_at_1920x1080() {
+    guarded(SIZES[2], pocket_walkthrough);
+}

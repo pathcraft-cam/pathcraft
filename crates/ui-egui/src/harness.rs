@@ -293,7 +293,15 @@ pub struct Script<'h, 'a> {
     pub steps: Vec<Step>,
     /// The labels of every button on screen after any step.
     pub buttons: std::collections::BTreeSet<String>,
+    /// Run after every step with the step's label (the layout guard rails of M2b.8 check the
+    /// 3D view's size with it); what it returns is kept in [`Script::failures`].
+    pub check: Option<StepCheck>,
+    /// The checks' failures, in order.
+    pub failures: Vec<String>,
 }
+
+/// A check run after every step of a [`Script`]: an error describes what is wrong.
+pub type StepCheck = fn(&Harness<'_, Shell>, &str) -> Result<(), String>;
 
 impl<'h, 'a> Script<'h, 'a> {
     pub fn new(h: &'h mut Harness<'a, Shell>) -> Self {
@@ -301,6 +309,16 @@ impl<'h, 'a> Script<'h, 'a> {
             h,
             steps: Vec::new(),
             buttons: Default::default(),
+            check: None,
+            failures: Vec::new(),
+        }
+    }
+
+    /// With `check` run after every step.
+    pub fn checked(h: &'h mut Harness<'a, Shell>, check: StepCheck) -> Self {
+        Script {
+            check: Some(check),
+            ..Script::new(h)
         }
     }
 
@@ -318,6 +336,11 @@ impl<'h, 'a> Script<'h, 'a> {
             if let Some(l) = node.accesskit_node().label() {
                 self.buttons.insert(l);
             }
+        }
+        if let Some(check) = self.check
+            && let Err(e) = check(self.h, label)
+        {
+            self.failures.push(e);
         }
     }
 
@@ -423,6 +446,20 @@ impl<'h, 'a> Script<'h, 'a> {
         self.record(label, from);
     }
 
+    /// Opens the combo box labelled `label` and picks `option`, for a label another widget
+    /// shares (the setup editor's *Stock* and the 3D view's *Stock* checkbox).
+    pub fn choose_combo(&mut self, label: &str, option: &str) {
+        let from = self.h.state().log().len();
+        let role = egui::accesskit::Role::ComboBox;
+        self.h.get_by_role_and_label(role, label).scroll_to_me();
+        self.h.run();
+        self.h.get_by_role_and_label(role, label).click();
+        self.h.run();
+        self.h.get_by_label(option).click();
+        self.h.run();
+        self.record(label, from);
+    }
+
     /// Opens the combo box labelled `label` and picks `option`.
     pub fn choose(&mut self, label: &str, option: &str) {
         let from = self.h.state().log().len();
@@ -517,6 +554,45 @@ pub fn fill_new_setup(s: &mut Script<'_, '_>, id: &str, max: [u32; 3]) {
     s.choose("Corner X", "min");
     s.choose("Corner Y", "min");
     s.choose("Corner Z", "top");
+}
+
+/// The state of review C28 (M2b.8): a new job, the part at `part_path` imported (a large STEP
+/// part, in the review), and a setup `top` whose stock is the part's box grown by 2 mm, with no
+/// operations yet, so that export is locked with a long reason beside the part's long box.
+pub fn build_part_setup(s: &mut Script<'_, '_>, part_path: &str) -> Result<(), String> {
+    let message = |s: &Script<'_, '_>| format!("{:?}", s.shell().problem_lines());
+    s.click("New job");
+    s.click("Geometry");
+    s.type_into("Part file", part_path);
+    s.click("Import part");
+    let part = s
+        .shell()
+        .job()
+        .and_then(|j| j["parts"][0]["id"].as_str())
+        .unwrap_or_default()
+        .to_owned();
+    if part.is_empty() {
+        return Err(format!("Import part: no part: {}", message(s)));
+    }
+    s.click("Job");
+    s.click("Add setup");
+    s.type_into("Setup id", "top");
+    s.choose_combo("Stock", "from_part");
+    s.choose("Stock part", &part);
+    s.type_into("Stock offset (mm)", "2");
+    s.choose("Material", "aluminium");
+    s.choose("Coordinate origin", "stock_corner");
+    s.choose("Corner X", "min");
+    s.choose("Corner Y", "min");
+    s.choose("Corner Z", "top");
+    s.click("Add the setup");
+    if s.shell().selected_setup() != Some("top") {
+        return Err(format!(
+            "Add the setup: top is not selected: {}",
+            message(s)
+        ));
+    }
+    Ok(())
 }
 
 /// Builds the M1 pocket job (`corpus/07-pocket-rect/job.json`) from nothing through the ribbon,
