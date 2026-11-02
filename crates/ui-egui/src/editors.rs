@@ -497,8 +497,7 @@ impl Shell {
 
     /// The inspector: the properties of the selection.
     pub(crate) fn inspector_ui(&mut self, ui: &mut Ui) {
-        theme::heading(ui, "Inspector");
-        ui.add_space(theme::space::XS);
+        // The heading and its collapse button are the panel's (`Shell::side_header`, M2b.9).
         egui::ScrollArea::vertical()
             .id_salt("inspector_scroll")
             .auto_shrink([false, false])

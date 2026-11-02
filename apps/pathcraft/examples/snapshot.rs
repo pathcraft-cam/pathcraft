@@ -18,7 +18,8 @@
 //! segment with its G-code line), a large STEP part with a setup and no operations (review C28)
 //! and the Export tab after an export (M2b.8), the origin's corner picker on the setup and
 //! on a new setup (M2b.15), the unsaved edits prompt and an undo's note (M2b.14), and the job
-//! tree's machine and program nodes (M2b.17). They
+//! tree's machine and program nodes (M2b.17), and the calculated job with its bottom panel and
+//! with every panel collapsed (M2b.9). They
 //! are scripted through the headless harness
 //! (`pathcraft_ui_egui::harness`), the way the UI tests drive the shell. `--size WxH` draws them
 //! in a window of that size (1280x800 when it is not given), to look at the layout's guard
@@ -61,7 +62,7 @@ const BROKEN_PATH: &str = "/w/broken.stl";
 const BROKEN_STL: &[u8] = b"this is not an STL file\n";
 
 /// The screens, by name.
-const SCREENS: [&str; 35] = [
+const SCREENS: [&str; 37] = [
     "start",
     // The 3D view's empty states and what exists before a program (M2b.10): a new job, its
     // part without a setup, the setup's stock and origin without an operation.
@@ -115,6 +116,10 @@ const SCREENS: [&str; 35] = [
     // the library unfolded.
     "machine",
     "program",
+    // Collapsible panels (M2b.9): the calculated job with the bottom panel collapsed to its
+    // tabs, and with every panel collapsed.
+    "bottom-collapsed",
+    "panels-collapsed",
 ];
 
 /// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
@@ -200,6 +205,15 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Program of top");
         }
         "calculated" | "picked-segment" => s.click("Calculate all"),
+        "bottom-collapsed" | "panels-collapsed" => {
+            use pathcraft_ui_egui::panels;
+            s.click("Calculate all");
+            s.click(panels::COLLAPSE_BOTTOM);
+            if name == "panels-collapsed" {
+                s.click(panels::COLLAPSE_TREE);
+                s.click(panels::COLLAPSE_INSPECTOR);
+            }
+        }
         "exported" => {
             s.click("Calculate all");
             s.click("Export");

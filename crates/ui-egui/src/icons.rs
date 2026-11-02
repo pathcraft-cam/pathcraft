@@ -90,13 +90,19 @@ pub enum Icon {
     Locate,
     Copy,
     Close,
-    // Disclosure of a collapsible section.
+    // Disclosure of a collapsible section, and a panel's collapse and expand buttons
+    // (M2b.9).
     ChevronRight,
     ChevronDown,
+    ChevronLeft,
+    ChevronUp,
+    // The panels on their collapsed strips (M2b.9): the job tree and the inspector.
+    Tree,
+    Inspector,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 58] = [
+    pub const ALL: [Icon; 62] = [
         Icon::NewJob,
         Icon::Open,
         Icon::Save,
@@ -155,6 +161,10 @@ impl Icon {
         Icon::Close,
         Icon::ChevronRight,
         Icon::ChevronDown,
+        Icon::ChevronLeft,
+        Icon::ChevronUp,
+        Icon::Tree,
+        Icon::Inspector,
     ];
 
     /// The shapes of the icon in `rect` (a square is best; a wider or taller one centres the
@@ -538,6 +548,29 @@ impl Icon {
             }
             Icon::ChevronRight => g.poly(&[(6.0, 3.0), (11.0, 8.0), (6.0, 13.0)]),
             Icon::ChevronDown => g.poly(&[(3.0, 6.0), (8.0, 11.0), (13.0, 6.0)]),
+            Icon::ChevronLeft => g.poly(&[(10.0, 3.0), (5.0, 8.0), (10.0, 13.0)]),
+            Icon::ChevronUp => g.poly(&[(3.0, 10.0), (8.0, 5.0), (13.0, 10.0)]),
+            Icon::Tree => {
+                // A root and two children hanging from it on an elbow line.
+                g.closed(&[(1.5, 1.5), (7.0, 1.5), (7.0, 5.0), (1.5, 5.0)]);
+                g.poly(&[(4.0, 5.0), (4.0, 12.5), (8.0, 12.5)]);
+                g.line((4.0, 8.0), (8.0, 8.0));
+                g.closed(&[(8.0, 6.5), (14.5, 6.5), (14.5, 9.5), (8.0, 9.5)]);
+                g.closed(&[(8.0, 11.0), (14.5, 11.0), (14.5, 14.0), (8.0, 14.0)]);
+            }
+            Icon::Inspector => {
+                // A sheet of properties: a name and a value box on each row.
+                g.closed(&[(1.5, 1.5), (14.5, 1.5), (14.5, 14.5), (1.5, 14.5)]);
+                for y in [5.0, 8.5, 12.0] {
+                    g.line((3.5, y), (6.5, y));
+                    g.closed(&[
+                        (8.0, y - 1.2),
+                        (12.5, y - 1.2),
+                        (12.5, y + 1.2),
+                        (8.0, y + 1.2),
+                    ]);
+                }
+            }
         }
     }
 }

@@ -332,14 +332,14 @@ impl Shell {
                 .on_hover_text("Shows the program's text in the bottom panel (runs no command)")
                 .clicked()
             {
-                self.bottom = BottomTab::Gcode;
+                self.show_tab(BottomTab::Gcode);
             }
             if ui
                 .add(ActionButton::new(SHOW_REPORT).icon(Icon::Report))
                 .on_hover_text("Shows the program's findings in the bottom panel (runs no command)")
                 .clicked()
             {
-                self.bottom = BottomTab::Verify;
+                self.show_tab(BottomTab::Verify);
             }
         });
     }

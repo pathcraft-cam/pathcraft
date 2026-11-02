@@ -37,6 +37,7 @@ pub mod icons;
 pub mod job_tree;
 mod labels;
 pub mod messages;
+pub mod panels;
 mod ribbon;
 pub mod selection;
 mod shortcuts;
@@ -187,6 +188,8 @@ pub struct Shell {
     regions: Regions,
     /// The unsaved edits prompt, the undo note and the window title (M2b.14).
     basics: basics::Basics,
+    /// The panels' collapsed states and sizes (M2b.9).
+    panes: panels::Panes,
 }
 
 /// Where the regions of the layout were drawn in a frame, in points.
@@ -241,6 +244,7 @@ impl Shell {
             central: egui::Rect::NOTHING,
             regions: Regions::default(),
             basics: basics::Basics::default(),
+            panes: panels::Panes::default(),
         }
     }
 
@@ -360,6 +364,8 @@ impl Shell {
             self.ws.new_machine = first.to_owned();
         }
         self.load_recent();
+        // The panels as the user left them (M2b.9).
+        self.load_layout();
         // The user's tool library (M2b.25), or the demo tools of a fresh installation.
         self.load_tool_library();
     }
@@ -390,30 +396,70 @@ impl Shell {
             .show(ui, |ui| self.status_ui(ui))
             .response
             .rect;
-        let bottom = egui::Panel::bottom("bottom_panel")
-            .frame(panel_frame(color::PANEL))
-            .resizable(true)
-            .default_size(layout.bottom.0)
-            .size_range(BOTTOM_MIN..=layout.bottom.1)
-            .show(ui, |ui| self.bottom_ui(ui))
-            .response
-            .rect;
-        let left = egui::Panel::left("left_panel")
-            .frame(panel_frame(color::PANEL))
-            .resizable(true)
-            .default_size(layout.left.0)
-            .size_range(SIDE_MIN..=layout.left.1)
-            .show(ui, |ui| self.left_ui(ui))
-            .response
-            .rect;
-        let inspector = egui::Panel::right("inspector")
-            .frame(panel_frame(color::PANEL))
-            .resizable(true)
-            .default_size(layout.inspector.0)
-            .size_range(SIDE_MIN..=layout.inspector.1)
-            .show(ui, |ui| self.inspector_ui(ui))
-            .response
-            .rect;
+        // The bottom and side panels collapse (M2b.9): the bottom panel to its row of tabs,
+        // the side panels to a strip; the 3D view takes the room. An open panel starts at the
+        // size the user gave it, within the same limits.
+        use panels::Pane;
+        let bottom = if self.is_collapsed(Pane::Bottom) {
+            egui::Panel::bottom("bottom_panel_collapsed")
+                .frame(panel_frame(color::PANEL))
+                .resizable(false)
+                .exact_size(panels::BOTTOM_COLLAPSED)
+                .show(ui, |ui| self.bottom_tabs(ui))
+                .response
+                .rect
+        } else {
+            egui::Panel::bottom("bottom_panel")
+                .frame(panel_frame(color::PANEL))
+                .resizable(true)
+                .default_size(self.pane_default(Pane::Bottom, layout.bottom.0))
+                .size_range(BOTTOM_MIN..=layout.bottom.1)
+                .show(ui, |ui| self.bottom_ui(ui))
+                .response
+                .rect
+        };
+        let left = if self.is_collapsed(Pane::Tree) {
+            egui::Panel::left("left_panel_collapsed")
+                .frame(panels::strip_frame())
+                .resizable(false)
+                .exact_size(panels::STRIP)
+                .show(ui, |ui| self.collapsed_ui(ui, Pane::Tree))
+                .response
+                .rect
+        } else {
+            egui::Panel::left("left_panel")
+                .frame(panel_frame(color::PANEL))
+                .resizable(true)
+                .default_size(self.pane_default(Pane::Tree, layout.left.0))
+                .size_range(SIDE_MIN..=layout.left.1)
+                .show(ui, |ui| {
+                    self.side_header(ui, Pane::Tree);
+                    self.left_ui(ui)
+                })
+                .response
+                .rect
+        };
+        let inspector = if self.is_collapsed(Pane::Inspector) {
+            egui::Panel::right("inspector_collapsed")
+                .frame(panels::strip_frame())
+                .resizable(false)
+                .exact_size(panels::STRIP)
+                .show(ui, |ui| self.collapsed_ui(ui, Pane::Inspector))
+                .response
+                .rect
+        } else {
+            egui::Panel::right("inspector")
+                .frame(panel_frame(color::PANEL))
+                .resizable(true)
+                .default_size(self.pane_default(Pane::Inspector, layout.inspector.0))
+                .size_range(SIDE_MIN..=layout.inspector.1)
+                .show(ui, |ui| {
+                    self.side_header(ui, Pane::Inspector);
+                    self.inspector_ui(ui)
+                })
+                .response
+                .rect
+        };
         let central = egui::CentralPanel::default()
             .frame(panel_frame(color::APP))
             .show(ui, |ui| {
@@ -456,6 +502,9 @@ impl Shell {
         self.view_action(action);
         self.view_clicks();
         self.follow_playback();
+        // The sizes the user dragged the panels to, and the bottom panel opened by a blocking
+        // finding or a new error (M2b.9), before the toast that error would show.
+        self.panels_after_frame(ui.ctx());
 
         self.drop_hint(ui.ctx());
         let central = self.central;

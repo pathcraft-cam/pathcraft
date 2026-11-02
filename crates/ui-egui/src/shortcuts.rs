@@ -83,6 +83,13 @@ impl Shell {
             "Front" => self.standard_view(StandardView::Front),
             "Right" => self.standard_view(StandardView::Right),
             "Iso" => self.standard_view(StandardView::Iso),
+            // A panel's key collapses it, or expands it when it is collapsed (M2b.9).
+            label if crate::panels::Pane::of_label(label).is_some() => {
+                if let Some((pane, _)) = crate::panels::Pane::of_label(label) {
+                    let collapsed = self.is_collapsed(pane);
+                    self.set_collapsed(pane, !collapsed);
+                }
+            }
             "Play" => {
                 if let Some(p) = self.view.playback_mut() {
                     p.player.toggle();

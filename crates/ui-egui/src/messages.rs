@@ -94,8 +94,10 @@ pub mod code {
     /// One apply of an editor found several fields empty or not readable; each is listed
     /// under this one message.
     pub const FIELDS_TO_FIX: &str = "fields_to_fix";
+    /// The panel layout could not be stored (M2b.9).
+    pub const LAYOUT_NOT_SAVED: &str = "layout_not_saved";
 
-    pub const ALL: [&str; 22] = [
+    pub const ALL: [&str; 23] = [
         START_UP,
         INVALID_FIELD,
         NOTHING_CHANGED,
@@ -118,6 +120,7 @@ pub mod code {
         LIBRARY_SAVED,
         REQUIRED_FIELD,
         FIELDS_TO_FIX,
+        LAYOUT_NOT_SAVED,
     ];
 }
 
@@ -293,6 +296,13 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
         "Some fields of the editor are empty or do not read as their kind of value, so nothing \
          was sent; each is listed below and marked beside its field.",
         "Fill in or correct the marked fields and apply again.",
+    ),
+    ui(
+        code::LAYOUT_NOT_SAVED,
+        "Panel layout not saved",
+        "A panel was collapsed, expanded or resized, but the panel layout could not be \
+         written to the settings; the panels stay as they are until PathCraft closes.",
+        "Check that PathCraft's settings directory (in the user's configuration directory) can be written.",
     ),
 ];
 
@@ -644,6 +654,16 @@ impl Messages {
         }
     }
 
+    /// The newest error of the current messages that is listed under no other (the one a
+    /// toast announces), by its `seq`.
+    pub fn newest_error(&self) -> Option<u64> {
+        self.current
+            .iter()
+            .filter(|m| m.severity == Severity::Error && m.part_of.is_none())
+            .map(|m| m.seq)
+            .max()
+    }
+
     /// The current messages listed under error `seq`, in order.
     pub fn children(&self, seq: u64) -> impl Iterator<Item = &Message> {
         self.current.iter().filter(move |m| m.part_of == Some(seq))
@@ -963,8 +983,13 @@ impl Shell {
         };
         let note = self.msgs.find(seq).map(Message::cause).unwrap_or_default();
         match target {
-            Target::Field { editor, pointer } => self.open_editor(&editor, &pointer, note),
+            // The field's editor, in the inspector opened for it (M2b.9).
+            Target::Field { editor, pointer } => {
+                self.expand(crate::panels::Pane::Inspector);
+                self.open_editor(&editor, &pointer, note)
+            }
             Target::Machine => {
+                self.expand(crate::panels::Pane::Inspector);
                 self.select(Selection::Machine);
                 true
             }
@@ -976,7 +1001,7 @@ impl Shell {
                     return false;
                 }
                 self.set_gcode_line(file, line);
-                self.bottom = BottomTab::Gcode;
+                self.show_tab(BottomTab::Gcode);
                 true
             }
             Target::Point(p) => {
@@ -994,7 +1019,7 @@ impl Shell {
                 }
                 // The setup's program in the job tree, its findings in the Verify tab.
                 self.select(Selection::Program(s));
-                self.bottom = BottomTab::Verify;
+                self.show_tab(BottomTab::Verify);
                 true
             }
         }
@@ -1315,7 +1340,7 @@ impl Shell {
                     });
             });
         if show {
-            self.bottom = BottomTab::Messages;
+            self.show_tab(BottomTab::Messages);
             self.msgs.dismiss_toast();
         }
     }

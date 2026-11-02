@@ -279,8 +279,8 @@ impl Shell {
                     self.calculate(vec![id]);
                 }
             }
-            Next::Findings => self.bottom = BottomTab::Verify,
-            Next::Error => self.bottom = BottomTab::Messages,
+            Next::Findings => self.show_tab(BottomTab::Verify),
+            Next::Error => self.show_tab(BottomTab::Messages),
         }
     }
 }
