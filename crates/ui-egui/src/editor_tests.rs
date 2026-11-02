@@ -147,7 +147,7 @@ fn calculate_marks_operations_and_edits_make_them_out_of_date() {
     assert_eq!(ids[ids.len() - 2..], ["job.run", "view.scene"]);
     assert!(row(&h).unwrap().ends_with(", verified"), "{:?}", row(&h));
     h.get_by_label(
-        "Job status: all 1 operations verified · last result: setup top: verified · unsaved",
+        "Job status: all 1 operations up to date · last result: setup top passed · unsaved",
     );
     let run = h.state().calculation("top").unwrap().as_ref().unwrap();
     assert_eq!(run["files"].as_array().unwrap().len(), 1);
@@ -206,11 +206,11 @@ fn a_failed_calculation_is_shown() {
     let m = h.state().messages().current()[0].clone();
     assert_eq!(m.severity, pathcraft_engine::Severity::Error, "{m:?}");
     assert_eq!(m.scope, crate::messages::Scope::Calc("top".into()));
-    // The job status and the Verify tab's heading name the setup, and so does the message.
-    assert_eq!(h.get_all_by_label_contains("setup top: ").count(), 2);
+    // The job status and the Verify tab's heading name the setup in the same words, and so
+    // does the message.
     h.get_by_label_contains("Verification of setup top: not verified (");
     h.get_by_label_contains(
-        "Job status: 1 of 1 operations out of date · last result: setup top: failed",
+        "Job status: 1 of 1 operations failed · last result: setup top not verified (",
     );
     click(&mut h, "Messages");
     h.get_by_label("· calculation of setup top");

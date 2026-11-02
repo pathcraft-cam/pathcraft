@@ -368,8 +368,13 @@ impl Shell {
         let (stale, all) = self.out_of_date();
         let (icon, color) = match (&self.ws.job, stale) {
             (None, _) => (Icon::Info, theme::color::HINT),
-            (Some(_), 0) if all > 0 => (Icon::Verified, theme::color::OK),
+            // Up to date: the verdicts' colour, never a clean pass while warnings stand.
+            (Some(_), 0) if all > 0 => {
+                let s = self.job_verdict();
+                (s.icon(), s.color())
+            }
             (Some(_), 0) => (Icon::Info, theme::color::LABEL),
+            (Some(_), _) if self.failed_ops() > 0 => (Icon::Error, theme::color::ERROR),
             (Some(_), _) => (Icon::OutOfDate, theme::color::WARNING),
         };
         let status = self.job_status();
