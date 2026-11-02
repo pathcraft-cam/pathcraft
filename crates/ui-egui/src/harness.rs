@@ -602,6 +602,28 @@ pub fn build_part_setup(s: &mut Script<'_, '_>, part_path: &str) -> Result<(), S
 /// and the pocket 4 mm deep in steps of 2 mm with a helical entry. An error names the step
 /// that went wrong.
 pub fn build_pocket_job(s: &mut Script<'_, '_>, part_path: &str) -> Result<(), String> {
+    build_pocket_job_to(s, part_path, PocketStage::Operation)
+}
+
+/// How far [`build_pocket_job_to`] builds the pocket job: each stage includes the ones before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PocketStage {
+    /// The new job and its tool.
+    Job,
+    /// The drawing imported and moved.
+    Part,
+    /// The setup added and selected.
+    Setup,
+    /// The pocket added and selected: the whole job, not calculated.
+    Operation,
+}
+
+/// [`build_pocket_job`] up to `stage` (the 3D view's empty states, M2b.10).
+pub fn build_pocket_job_to(
+    s: &mut Script<'_, '_>,
+    part_path: &str,
+    stage: PocketStage,
+) -> Result<(), String> {
     let message = |s: &Script<'_, '_>| format!("{:?}", s.shell().problem_lines());
     // Job tab: a new job for the first machine of the library.
     s.type_into("Job name", "07-pocket-rect");
@@ -630,6 +652,9 @@ pub fn build_pocket_job(s: &mut Script<'_, '_>, part_path: &str) -> Result<(), S
         return Err(format!("Add the tool: {}", message(s)));
     }
     s.click("Edit tools");
+    if stage == PocketStage::Job {
+        return Ok(());
+    }
 
     // Geometry tab: import the drawing; its id comes from the file name.
     s.click("Geometry");
@@ -652,6 +677,9 @@ pub fn build_pocket_job(s: &mut Script<'_, '_>, part_path: &str) -> Result<(), S
         s.type_into(label, text);
     }
     s.click("Apply part");
+    if stage == PocketStage::Part {
+        return Ok(());
+    }
 
     // Job tab: a setup, edited in the Setup tab.
     s.click("Job");
@@ -663,6 +691,9 @@ pub fn build_pocket_job(s: &mut Script<'_, '_>, part_path: &str) -> Result<(), S
             "Add the setup: top is not selected: {}",
             message(s)
         ));
+    }
+    if stage == PocketStage::Setup {
+        return Ok(());
     }
 
     // Toolpaths tab: the pocket.

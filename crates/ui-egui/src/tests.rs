@@ -326,7 +326,9 @@ fn the_3d_view_shows_the_job_and_hides_without_one() {
     h.state_mut().refresh_view();
     h.run();
     assert!(h.query_by_label("No job open").is_none());
-    h.get_by_label("No toolpath");
+    // No toolpath yet: no legend; the canvas's empty state says so (M2b.10,
+    // `empty_state_tests`).
+    assert!(h.query_by_label("No toolpath").is_none());
     assert!(!h.get_by_label("Fit").accesskit_node().is_disabled());
     // The harness installs no GPU renderer, and the view says so instead of a blank canvas.
     h.get_by_label("The 3D view needs the GPU renderer");

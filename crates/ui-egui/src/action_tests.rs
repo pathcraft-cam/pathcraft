@@ -170,6 +170,10 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Setup");
     s.choose("Verify against part", "block");
     s.click("Apply setup");
+    // Nothing calculated yet: the 3D view's empty state calculates the setup as the ribbon's
+    // Calculate setup does, then points to the findings (M2b.10).
+    s.click(crate::empty_state::CALCULATE);
+    s.click(crate::empty_state::FINDINGS);
     s.click("Toolpaths");
     s.click("Calculate setup");
     s.click("Calculate all");
@@ -330,9 +334,10 @@ fn session(recent: &RecentFiles, script: impl FnOnce(&mut Script<'_, '_>, &FakeD
 
 /// The start screen's actions (M2b.5), each in a session of its own because each opens a job
 /// and the screen shows only while none is open: a new job, a job from the dialog, a part from
-/// the dialog (into a new job), an example, a part dropped without a job, and a recent part.
+/// the dialog (into a new job), an example, a part dropped without a job, a recent part, and the
+/// 3D view's empty states of a new job, which need one without a part (M2b.10).
 type StartScript = fn(&mut Script<'_, '_>, &FakeDialog);
-const START_SCREEN: [StartScript; 6] = [
+const START_SCREEN: [StartScript; 7] = [
     |s, _| s.click("Start a new job"),
     |s, d| {
         d.pick(EXAMPLE_JOB);
@@ -345,6 +350,17 @@ const START_SCREEN: [StartScript; 6] = [
     |s, _| s.click("Example: 07-pocket-rect"),
     |s, _| s.drop_files("Drop a part file", &[PART_PATH]),
     |s, _| s.click("Recent part: plate.dxf in /w"),
+    // The 3D view's empty states of a new job (M2b.10): the part from the dialog, a setup,
+    // the way to the operations.
+    |s, d| {
+        s.click("Start a new job");
+        d.pick(PART_PATH);
+        s.click(crate::empty_state::IMPORT);
+        s.click(crate::empty_state::ADD_SETUP);
+        crate::harness::fill_new_setup(s, "top", [80, 60, 15]);
+        s.click("Add the setup");
+        s.click(crate::empty_state::CHOOSE_OPERATION);
+    },
 ];
 
 /// The M2 exit criterion "every UI action maps to a registry id; no command is UI-only", over

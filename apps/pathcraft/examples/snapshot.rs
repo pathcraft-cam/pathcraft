@@ -9,9 +9,9 @@
 //!
 //! The first form draws the start screen, the second one named screen; `--all` writes every
 //! screen into a directory as `<screen>.png`. The screens ([`SCREENS`]) are the empty start,
-//! the M1 pocket job (corpus 07) built through the UI with its operation editor, the Setup
-//! tab, the tool library (a job's tool, and a demo tool of the user's library), the job
-//! calculated, a calculation that fails verification, a form
+//! the 3D view's empty states (a new job, its part without a setup, a setup without an
+//! operation), the M1 pocket job (corpus 07) built through the UI with its operation editor, the Setup
+//! tab, the tool library (a job's tool, and a demo tool of the user's library), the job calculated, a calculation that fails verification, a form
 //! with values that cannot be read, the ribbon's Job, Geometry, Simulation and Export tabs
 //! over the calculated job, and the 3D view's selection (a picked contour, a picked toolpath
 //! segment with its G-code line), a large STEP part with a setup and no operations (review C28)
@@ -57,8 +57,13 @@ const BROKEN_PATH: &str = "/w/broken.stl";
 const BROKEN_STL: &[u8] = b"this is not an STL file\n";
 
 /// The screens, by name.
-const SCREENS: [&str; 26] = [
+const SCREENS: [&str; 29] = [
     "start",
+    // The 3D view's empty states and what exists before a program (M2b.10): a new job, its
+    // part without a setup, the setup's stock and origin without an operation.
+    "new-job",
+    "part-no-setup",
+    "setup-no-ops",
     "pocket-editor",
     "setup",
     "tool-library",
@@ -130,8 +135,13 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
     if !SCREENS.contains(&name) {
         return Err(format!("no screen {name:?}; the screens: {SCREENS:?}"));
     }
-    match name {
+    use pathcraft_ui_egui::harness::PocketStage;
+    let stage = match name {
         "start" => return Ok(()),
+        "new-job" => {
+            s.click("New job");
+            return Ok(());
+        }
         "import-failed" => {
             s.drop_files("Drop a part file", &[BROKEN_PATH]);
             return Ok(());
@@ -143,12 +153,14 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Messages");
             return Ok(());
         }
-        _ => {}
-    }
-    if name == "step-setup" {
-        return pathcraft_ui_egui::harness::build_part_setup(s, STEP_PATH);
-    }
-    pathcraft_ui_egui::harness::build_pocket_job(s, PART_PATH)?;
+        "part-no-setup" => PocketStage::Part,
+        "setup-no-ops" => PocketStage::Setup,
+        "step-setup" => {
+            return pathcraft_ui_egui::harness::build_part_setup(s, STEP_PATH);
+        }
+        _ => PocketStage::Operation,
+    };
+    pathcraft_ui_egui::harness::build_pocket_job_to(s, PART_PATH, stage)?;
     match name {
         "setup" => s.click("Setup"),
         "tool-library" => {
