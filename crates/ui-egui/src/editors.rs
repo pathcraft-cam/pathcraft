@@ -277,13 +277,20 @@ impl Shell {
         if let Some(f) = focus {
             form.locate(&f.pointer, &f.note);
         }
+        let top = ui.cursor().top();
         form.ui(ui, key, fields);
+        // Enter in one of the form's fields applies it (M2b.14).
+        let drawn = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top());
+        let entered = crate::shortcuts::enter_in(&mut self.basics.enter, ui, drawn);
         ui.add_space(theme::space::XS);
         let (applied, cancelled) = ui
             .horizontal(|ui| {
-                let a = ui.add(ActionButton::new(apply).icon(Icon::Verified).primary());
+                let hover = crate::actions::with_shortcut(ui.ctx(), "Applies the editor", apply);
+                let a = ui
+                    .add(ActionButton::new(apply).icon(Icon::Verified).primary())
+                    .on_hover_text(hover);
                 let c = cancel.is_some_and(|c| theme::button(ui, c).clicked());
-                (a.clicked(), c)
+                (a.clicked() || entered, c)
             })
             .inner;
         ui.add_space(theme::space::M);
@@ -699,18 +706,17 @@ impl Shell {
             let place = Place::At(format!("/parts/{i}"));
             self.patch_checked(&key, &fields, &place, &part, &new, &format!("part {id}"));
         }
+        let hover = crate::actions::with_shortcut(
+            ui.ctx(),
+            "Removes the part from the job (runs job.edit)",
+            "Remove part",
+        );
         if ui
             .add(ActionButton::new("Remove part").icon(Icon::Remove))
+            .on_hover_text(hover)
             .clicked()
         {
-            self.begin(Scope::Edit(format!("part:{id}")));
-            self.edit(
-                "job.edit",
-                json!({
-                    "patch": [{ "op": "remove", "path": format!("/parts/{i}") }],
-                    "summary": format!("remove part {id}"),
-                }),
-            );
+            self.remove_part(id);
         }
     }
 

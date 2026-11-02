@@ -98,6 +98,18 @@ pub const ACTIONS: &[Action] = &[
     // passing program (a failing one plays from what Calculate read), with the stocks there.
     act("Locate", &["sim.stock"]),
     act(crate::messages::SHOW_PLACE, &["sim.stock"]),
+    // The prompt before unsaved edits are replaced (M2b.14): *Save changes* runs `job.save`
+    // (or *Save as…*'s dialog) and then what was asked for, *Don't save* runs that with
+    // `discard: true`: a new job, a job opened, or a drop that opens one and imports parts
+    // into it.
+    act(
+        crate::basics::SAVE_CHANGES,
+        &["job.save", "job.new", "job.open", "part.import", "job.edit"],
+    ),
+    act(
+        crate::basics::DONT_SAVE,
+        &["job.new", "job.open", "part.import", "job.edit"],
+    ),
     // The 3D view's empty states (M2b.10): the same as the ribbon's Import part… and
     // Calculate setup.
     act(crate::empty_state::IMPORT, &["part.import", "job.edit"]),
@@ -212,6 +224,8 @@ pub const LOCAL: &[&str] = &[
     // Empties the 3D view's selection (M2b.6); picking itself is a click on the canvas, no
     // button, and runs nothing.
     crate::selection::CLEAR_PICKS,
+    // The unsaved edits prompt's Cancel (M2b.14): the job stays as it is.
+    crate::basics::CANCEL,
     // The 3D view's empty states (M2b.10): they show the Toolpaths tab, the Verify tab or the
     // Messages tab.
     crate::empty_state::CHOOSE_OPERATION,
@@ -231,6 +245,126 @@ pub const READS: [&str; 2] = ["job.get", "view.scene"];
 /// the user's tool library (M2b.25; the demo tools when none is stored; not run for a stored
 /// library refused unread, too large or not text).
 pub const START: [&str; 3] = ["command.list", "machine.list", "tools.load"];
+
+/// A keyboard shortcut (M2b.14): its key and the actions it runs, each exactly as clicking
+/// its button does (the same code, so the same commands). Which of them runs depends on what
+/// is open or selected.
+#[derive(Debug, Clone, Copy)]
+pub struct Shortcut {
+    pub key: egui::KeyboardShortcut,
+    /// The actions it runs (labels of [`ACTIONS`], [`LOCAL`] or [`PLAYBACK`]); their buttons
+    /// name the key in their tooltips.
+    pub actions: &'static [&'static str],
+    /// What it runs instead when none of `actions` can (*Ctrl+S* on a job without a file:
+    /// *Save as…*); their tooltips do not name it.
+    pub otherwise: &'static [&'static str],
+    pub when: When,
+}
+
+/// When a [`Shortcut`] fires. None fires while the unsaved edits prompt is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum When {
+    /// Also while a text field has focus: no text field uses the key (*Ctrl+N*, *Ctrl+O*,
+    /// *Ctrl+S*, *Ctrl+Shift+S*).
+    Always,
+    /// While no text field has focus: a text field undoes and redoes its own typing with
+    /// *Ctrl+Z* and *Ctrl+Y*.
+    NotTyping,
+    /// While no widget has keyboard focus: a focused field or button takes the key itself
+    /// (*Delete*, *Space*, *F*, the digits).
+    Unfocused,
+    /// Only in a text field of an editor: *Enter* applies that editor.
+    InEditorField,
+}
+
+const fn key(
+    modifiers: egui::Modifiers,
+    key: egui::Key,
+    actions: &'static [&'static str],
+    when: When,
+) -> Shortcut {
+    Shortcut {
+        key: egui::KeyboardShortcut::new(modifiers, key),
+        actions,
+        otherwise: &[],
+        when,
+    }
+}
+
+const CTRL: egui::Modifiers = egui::Modifiers::COMMAND;
+const CTRL_SHIFT: egui::Modifiers = egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT);
+const PLAIN: egui::Modifiers = egui::Modifiers::NONE;
+
+/// Every keyboard shortcut, in the order they are looked for. A shortcut matches with Shift
+/// held too, so those with Shift come first (*Ctrl+Shift+S* before *Ctrl+S*).
+pub const SHORTCUTS: &[Shortcut] = &[
+    key(CTRL, egui::Key::N, &["New job"], When::Always),
+    key(CTRL, egui::Key::O, &["Open…"], When::Always),
+    key(CTRL_SHIFT, egui::Key::S, &["Save as…"], When::Always),
+    Shortcut {
+        otherwise: &["Save as…"],
+        ..key(CTRL, egui::Key::S, &["Save"], When::Always)
+    },
+    key(CTRL_SHIFT, egui::Key::Z, &["Redo"], When::NotTyping),
+    key(CTRL, egui::Key::Z, &["Undo"], When::NotTyping),
+    key(CTRL, egui::Key::Y, &["Redo"], When::NotTyping),
+    // What the inspector shows; with nothing selected, the setup the Setup tab shows.
+    key(
+        PLAIN,
+        egui::Key::Delete,
+        &["Remove operation", "Remove part", "Remove setup"],
+        When::Unfocused,
+    ),
+    key(
+        PLAIN,
+        egui::Key::Enter,
+        &[
+            "Apply operation",
+            "Add the operation",
+            "Apply part",
+            "Apply setup",
+            "Add the setup",
+            "Apply tool",
+            "Add the tool",
+        ],
+        When::InEditorField,
+    ),
+    key(PLAIN, egui::Key::F, &["Fit"], When::Unfocused),
+    key(PLAIN, egui::Key::Num1, &["Top"], When::Unfocused),
+    key(PLAIN, egui::Key::Num2, &["Front"], When::Unfocused),
+    key(PLAIN, egui::Key::Num3, &["Right"], When::Unfocused),
+    key(PLAIN, egui::Key::Num4, &["Iso"], When::Unfocused),
+    // Plays and pauses an open playback; without one, opens it as the ribbon's Play back.
+    key(
+        PLAIN,
+        egui::Key::Space,
+        &["Play", "Pause", "Play back"],
+        When::Unfocused,
+    ),
+];
+
+/// The keys that run the action labelled `label`, as its tooltip names them (`Ctrl+Shift+Z or
+/// Ctrl+Y`; `⌘` for Ctrl on a Mac); `None` when no key does.
+pub fn shortcut_text(ctx: &egui::Context, label: &str) -> Option<String> {
+    let keys: Vec<String> = SHORTCUTS
+        .iter()
+        .filter(|s| s.actions.contains(&label))
+        .map(|s| match s.when {
+            When::InEditorField => "Enter in one of its fields".to_owned(),
+            _ => ctx.format_shortcut(&s.key),
+        })
+        .collect();
+    (!keys.is_empty()).then(|| keys.join(" or "))
+}
+
+/// `text` and a line naming the keys of the action labelled `label` ([`shortcut_text`]), for
+/// a tooltip.
+pub fn with_shortcut(ctx: &egui::Context, text: &str, label: &str) -> String {
+    match shortcut_text(ctx, label) {
+        Some(k) => format!("{text}\nShortcut: {k}"),
+        None => text.to_owned(),
+    }
+}
 
 /// The action labelled `label`: a button, a row by its prefix ([`ROWS`]) or a drop.
 pub fn action(label: &str) -> Option<&'static Action> {
@@ -291,5 +425,40 @@ mod tests {
         );
         assert_eq!(tooltip("Open…").as_deref(), Some("Runs job.open"));
         assert_eq!(tooltip("Clear messages"), None);
+    }
+
+    /// Every shortcut runs actions of the tables; no key is listed twice; the tooltips name
+    /// the keys.
+    #[test]
+    fn shortcuts_run_listed_actions() {
+        let mut keys = Vec::new();
+        for s in SHORTCUTS {
+            for a in s.actions.iter().chain(s.otherwise) {
+                assert!(
+                    action(a).is_some() || LOCAL.contains(a) || PLAYBACK.contains(a),
+                    "{a}"
+                );
+            }
+            assert!(!keys.contains(&s.key), "{:?}", s.key);
+            keys.push(s.key);
+        }
+        let ctx = egui::Context::default();
+        ctx.set_os(egui::os::OperatingSystem::Nix);
+        let text = |label| shortcut_text(&ctx, label);
+        assert_eq!(text("Redo").as_deref(), Some("Ctrl+Shift+Z or Ctrl+Y"));
+        assert_eq!(text("Save").as_deref(), Some("Ctrl+S"));
+        assert_eq!(text("Save as…").as_deref(), Some("Ctrl+Shift+S"));
+        assert_eq!(text("Top").as_deref(), Some("1"));
+        assert_eq!(text("Remove part").as_deref(), Some("Delete"));
+        assert_eq!(text("Pause").as_deref(), Some("Space"));
+        assert_eq!(
+            text("Apply part").as_deref(),
+            Some("Enter in one of its fields")
+        );
+        assert_eq!(text("Open"), None);
+        assert_eq!(
+            with_shortcut(&ctx, "Fit the view", "Fit"),
+            "Fit the view\nShortcut: F"
+        );
     }
 }

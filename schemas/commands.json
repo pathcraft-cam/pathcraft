@@ -5176,15 +5176,36 @@
               {
                 "axes": [
                   {
+                    "dir": [
+                      1.0,
+                      0.0,
+                      0.0
+                    ],
                     "kind": "linear",
+                    "max": 300.0,
+                    "min": 0.0,
                     "name": "X"
                   },
                   {
+                    "dir": [
+                      0.0,
+                      1.0,
+                      0.0
+                    ],
                     "kind": "linear",
+                    "max": 300.0,
+                    "min": 0.0,
                     "name": "Y"
                   },
                   {
+                    "dir": [
+                      0.0,
+                      0.0,
+                      1.0
+                    ],
                     "kind": "linear",
+                    "max": 0.0,
+                    "min": -80.0,
                     "name": "Z"
                   }
                 ],
@@ -5200,7 +5221,7 @@
         }
       ],
       "read_only": true,
-      "summary": "List the machines of the machine library, with their dialect and axes."
+      "summary": "List the machines of the machine library, with their dialect and axes (a linear axis with its travel)."
     },
     "id": "machine.list",
     "output_schema": {
@@ -5208,9 +5229,34 @@
         "AxisSummary": {
           "description": "One machine axis.",
           "properties": {
+            "dir": {
+              "description": "The direction it moves the tool relative to the workpiece (linear) or turns about\n(rotary), in machine coordinates.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
             "kind": {
               "description": "`linear` or `rotary`.",
               "type": "string"
+            },
+            "max": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "min": {
+              "description": "A linear axis's travel: from `min` to `max`, mm (absent for a rotary axis).",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
             },
             "name": {
               "description": "The axis letter (X, Y, Z, A, B, C).",
@@ -5219,7 +5265,8 @@
           },
           "required": [
             "name",
-            "kind"
+            "kind",
+            "dir"
           ],
           "type": "object"
         },

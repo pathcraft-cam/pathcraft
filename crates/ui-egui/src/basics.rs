@@ -1,0 +1,460 @@
+//! The basics (M2b.14, architecture §9.1): the prompt before unsaved edits are replaced, undo
+//! and redo that say what they took back, the job in the window title, and the actions the
+//! ribbon, the inspector and the keyboard share ([`crate::shortcuts`]).
+//!
+//! **The prompt.** A new job, a job opened (typed, with the dialog, a recent one, an example,
+//! a dropped one) or closing the window would replace a job with unsaved edits (`job.get`'s
+//! `modified`; the engine refuses the replacing command without `discard: true`). The shell
+//! asks first, *Save changes* / *Don't save* / *Cancel*, and does nothing else meanwhile:
+//!
+//! * *Save changes* runs `job.save` (or *Save as…*'s dialog when the job has no file); once
+//!   the job is saved, it does what was asked. A save that fails or a dialog that is cancelled
+//!   stops there, with the job as it was (the failure is in the Messages tab).
+//! * *Don't save* does what was asked with `discard: true`, the same command the CLI and MCP
+//!   send.
+//! * *Cancel* (or Escape, or a click beside the prompt) does nothing.
+//!
+//! Each of them runs the code its button runs; there is no command of the prompt's own.
+
+use crate::LeftTab;
+use crate::Shell;
+use crate::icons::Icon;
+use crate::messages::Scope;
+use crate::theme;
+use crate::theme::ActionButton;
+use crate::workspace::Selection;
+use serde_json::json;
+
+/// The prompt's buttons.
+pub const SAVE_CHANGES: &str = "Save changes";
+pub const DONT_SAVE: &str = "Don't save";
+pub const CANCEL: &str = "Cancel";
+
+/// How long the undo and redo toast stays, in seconds of the UI's clock.
+pub const NOTE_SECONDS: f64 = 4.0;
+
+/// The mark of unsaved edits in the window title.
+pub const UNSAVED_MARK: &str = "•";
+
+/// What would replace a job with unsaved edits: what the prompt does after *Save changes* or
+/// *Don't save*.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Replace {
+    /// *New job*, for the machine and name chosen in the Job tab.
+    NewJob,
+    /// A job file opened (typed, picked in the dialog, recent, an example).
+    Open(String),
+    /// Files dropped onto the window, among them a job file: the whole drop waits.
+    Drop(Vec<Result<String, String>>),
+    /// The window's close button.
+    Close,
+}
+
+impl Replace {
+    /// What it does, as the prompt says it.
+    fn doing(&self) -> String {
+        match self {
+            Replace::NewJob => "Starting a new job closes this one".to_owned(),
+            Replace::Open(p) => format!("Opening {} closes this job", crate::files::file_name(p)),
+            Replace::Drop(_) => "Opening the dropped job file closes this one".to_owned(),
+            Replace::Close => "Closing PathCraft closes the job".to_owned(),
+        }
+    }
+}
+
+/// A short note over the 3D view: what an undo or redo took back or made again.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Note {
+    pub text: String,
+    /// When it was first drawn (the UI's clock).
+    since: Option<f64>,
+}
+
+/// The state of the basics.
+#[derive(Debug, Default)]
+pub(crate) struct Basics {
+    /// The open prompt and what waits on it.
+    pub prompt: Option<Replace>,
+    /// The prompt answered a close: the next close request is not cancelled.
+    pub closing: bool,
+    /// The undo or redo note shown.
+    pub note: Option<Note>,
+    /// The window title last sent.
+    pub title: Option<String>,
+    /// The text field that had focus when Enter was pressed this frame: the editor holding it
+    /// applies ([`crate::shortcuts`]).
+    pub enter: Option<egui::Id>,
+}
+
+/// The window title for a job: its file's name (or, without a file, its name), the mark of
+/// unsaved edits, and PathCraft's name; the job's name too when it is not the file's.
+pub fn window_title(name: Option<&str>, path: Option<&str>, modified: bool) -> String {
+    let name = name.map(str::trim).filter(|n| !n.is_empty());
+    let mut s = match (path.map(crate::files::file_name), name) {
+        (Some(file), Some(name)) if file_stem(file) != name => format!("{name} ({file})"),
+        (Some(file), _) => file.to_owned(),
+        (None, Some(name)) => format!("{name} (not saved yet)"),
+        (None, None) => "New job (not saved yet)".to_owned(),
+    };
+    if modified {
+        s.push(' ');
+        s.push_str(UNSAVED_MARK);
+    }
+    s.push_str(" — PathCraft");
+    s
+}
+
+/// A job file's name without `.pcjob.json` or `.json`.
+fn file_stem(file: &str) -> &str {
+    file.strip_suffix(".pcjob.json")
+        .or_else(|| file.strip_suffix(".json"))
+        .unwrap_or(file)
+}
+
+impl Shell {
+    /// The unsaved edits prompt, when it is open: what waits on it.
+    pub fn unsaved_prompt(&self) -> Option<&Replace> {
+        self.basics.prompt.as_ref()
+    }
+
+    /// The undo or redo note shown over the 3D view ("Undid: move pocket").
+    pub fn history_note(&self) -> Option<&str> {
+        self.basics.note.as_ref().map(|n| n.text.as_str())
+    }
+
+    /// The window title: the open job and its unsaved mark, or PathCraft alone.
+    pub fn window_title(&self) -> String {
+        match &self.ws.job {
+            None => "PathCraft".to_owned(),
+            Some(j) => window_title(
+                j.job["meta"]["name"].as_str(),
+                j.path.as_deref(),
+                j.modified,
+            ),
+        }
+    }
+
+    /// The window title last sent to the window (`None` before the first frame).
+    pub fn sent_title(&self) -> Option<&str> {
+        self.basics.title.as_deref()
+    }
+
+    /// True when doing `then` now would replace unsaved edits: the prompt opens and `then`
+    /// waits on it. False when it may go ahead (nothing unsaved, or the prompt answered
+    /// *Don't save* or *Save changes* for it).
+    pub(crate) fn ask_first(&mut self, then: Replace) -> bool {
+        let unsaved = self.ws.job.as_ref().is_some_and(|j| j.modified);
+        if !unsaved || self.ws.discard {
+            return false;
+        }
+        self.basics.prompt = Some(then);
+        true
+    }
+
+    /// *New job* (the ribbon's button and Ctrl+N): `job.new` for the machine and name chosen
+    /// in the Job tab, after the prompt when the open job has unsaved edits.
+    pub(crate) fn new_job(&mut self) {
+        if self.ws.new_machine.is_empty() || self.ask_first(Replace::NewJob) {
+            return;
+        }
+        let p = json!({
+            "machine": self.ws.new_machine,
+            "name": self.ws.new_name,
+            "discard": self.ws.discard,
+        });
+        self.open_job("job.new", p);
+    }
+
+    /// *Undo* (the ribbon's button and Ctrl+Z): `job.undo`, and a note naming the step.
+    pub(crate) fn undo(&mut self) {
+        self.history_step(true);
+    }
+
+    /// *Redo* (the ribbon's button, Ctrl+Y and Ctrl+Shift+Z): `job.redo`, and a note naming
+    /// the step.
+    pub(crate) fn redo(&mut self) {
+        self.history_step(false);
+    }
+
+    fn history_step(&mut self, back: bool) {
+        let Some(j) = &self.ws.job else {
+            return;
+        };
+        let list = if back { &j.undo } else { &j.redo };
+        // The summary the edit was recorded with (`job.get`'s history, next step first).
+        let Some(summary) = list.first().cloned() else {
+            return;
+        };
+        self.begin(Scope::History);
+        let id = if back { "job.undo" } else { "job.redo" };
+        if self.edit(id, json!({})).is_some() {
+            let verb = if back { "Undid" } else { "Redid" };
+            let what = if summary.trim().is_empty() {
+                "the last edit".to_owned()
+            } else {
+                summary
+            };
+            self.basics.note = Some(Note {
+                text: format!("{verb}: {what}"),
+                since: None,
+            });
+        }
+    }
+
+    /// *Remove operation* (the ribbon's button and Delete): `op.remove`.
+    pub(crate) fn remove_operation(&mut self, id: &str) {
+        self.begin(Scope::Edit(format!("op:{id}")));
+        self.edit("op.remove", json!({ "id": id }));
+    }
+
+    /// *Remove part* (the inspector's button and Delete): `job.edit` removing it.
+    pub(crate) fn remove_part(&mut self, id: &str) {
+        let Some(i) = self.ws.job.as_ref().and_then(|j| j.position("parts", id)) else {
+            return;
+        };
+        self.begin(Scope::Edit(format!("part:{id}")));
+        self.edit(
+            "job.edit",
+            json!({
+                "patch": [{ "op": "remove", "path": format!("/parts/{i}") }],
+                "summary": format!("remove part {id}"),
+            }),
+        );
+    }
+
+    /// *Remove setup* (the ribbon's button and Delete): `job.edit` removing the selected setup
+    /// and its operations.
+    pub(crate) fn remove_setup(&mut self) {
+        let Some(i) = self.setup_index() else {
+            return;
+        };
+        let id = self.setup.clone().unwrap_or_default();
+        self.begin(Scope::Edit(format!("setup:{id}")));
+        self.edit(
+            "job.edit",
+            json!({
+                "patch": [{ "op": "remove", "path": format!("/setups/{i}") }],
+                "summary": format!("remove setup {id}"),
+            }),
+        );
+    }
+
+    /// Delete: removes what the inspector shows (an operation or a part); with nothing
+    /// selected, the setup the Setup tab shows. Anything else (a new operation's editor, a new
+    /// setup's) removes nothing.
+    pub(crate) fn delete_selected(&mut self) {
+        match self.ws.selection.clone() {
+            Selection::Op(id) => self.remove_operation(&id),
+            Selection::Part(id) => self.remove_part(&id),
+            Selection::None if self.left == LeftTab::Setup && !self.ws.new_setup => {
+                self.remove_setup();
+            }
+            Selection::None | Selection::NewOp(_) => {}
+        }
+    }
+
+    /// Does what waited on the prompt, `discard` as answered.
+    fn go_on(&mut self, ctx: &egui::Context, then: Replace, discard: bool) {
+        self.ws.discard = discard;
+        match then {
+            Replace::NewJob => self.new_job(),
+            Replace::Open(path) => self.open_job_file(&path),
+            Replace::Drop(paths) => self.open_dropped(paths),
+            Replace::Close => {
+                self.basics.closing = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+        self.ws.discard = false;
+        self.repaint = true;
+    }
+
+    /// A close request of the window (eframe's close button, or the system's): with unsaved
+    /// edits it is cancelled and the prompt asks; *Save changes* or *Don't save* close it.
+    pub(crate) fn close_request(&mut self, ctx: &egui::Context) {
+        let asked = ctx.input(|i| i.viewport().close_requested());
+        if asked && !self.basics.closing && self.ask_first(Replace::Close) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+    }
+
+    /// The prompt, while it is open: modal, over the whole window.
+    pub(crate) fn prompt_ui(&mut self, ctx: &egui::Context) {
+        let Some(then) = self.basics.prompt.clone() else {
+            return;
+        };
+        let (file, has_file) = match &self.ws.job {
+            Some(j) => match &j.path {
+                Some(p) => (crate::files::file_name(p).to_owned(), true),
+                None => (
+                    j.job["meta"]["name"]
+                        .as_str()
+                        .filter(|n| !n.trim().is_empty())
+                        .unwrap_or("the new job")
+                        .to_owned(),
+                    false,
+                ),
+            },
+            // The job went away meanwhile (a control request): nothing to save.
+            None => {
+                self.basics.prompt = None;
+                self.go_on(ctx, then, false);
+                return;
+            }
+        };
+        let mut answer = None;
+        let modal = egui::Modal::new(egui::Id::new("unsaved_prompt"))
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::color::PANEL)
+                    .stroke(egui::Stroke::new(1.0, theme::color::GROUP_STROKE))
+                    .corner_radius(egui::CornerRadius::same(theme::GROUP_RADIUS))
+                    .inner_margin(egui::Margin::same(theme::space::L as i8)),
+            )
+            .show(ctx, |ui| {
+                ui.set_max_width(420.0);
+                theme::heading(ui, format!("Save the changes to {file}?"));
+                ui.add_space(theme::space::S);
+                ui.label(format!(
+                    "{}. Its unsaved edits are lost unless you save them first.",
+                    then.doing()
+                ));
+                if !has_file {
+                    theme::hint(ui, "The job has no file yet: saving asks where to put it.");
+                }
+                ui.add_space(theme::space::M);
+                ui.horizontal(|ui| {
+                    let save = ui
+                        .add(ActionButton::new(SAVE_CHANGES).icon(Icon::Save).primary())
+                        .on_hover_text(if has_file {
+                            "Runs job.save, then goes on"
+                        } else {
+                            "Asks where to save the job (Save as…), runs job.save, then goes on"
+                        });
+                    if save.clicked() {
+                        answer = Some(SAVE_CHANGES);
+                    }
+                    let skip = ui
+                        .add(ActionButton::new(DONT_SAVE).icon(Icon::Remove))
+                        .on_hover_text("Goes on without saving: the edits are discarded");
+                    if skip.clicked() {
+                        answer = Some(DONT_SAVE);
+                    }
+                    if theme::button(ui, CANCEL)
+                        .on_hover_text("Keeps the job open as it is; nothing runs")
+                        .clicked()
+                    {
+                        answer = Some(CANCEL);
+                    }
+                });
+            });
+        if answer.is_none() && modal.should_close() {
+            answer = Some(CANCEL);
+        }
+        let Some(answer) = answer else {
+            return;
+        };
+        self.basics.prompt = None;
+        self.repaint = true;
+        match answer {
+            SAVE_CHANGES => {
+                if has_file {
+                    self.save_job();
+                } else {
+                    self.save_as_dialog();
+                }
+                let saved = self.ws.job.as_ref().is_some_and(|j| !j.modified);
+                if saved {
+                    self.go_on(ctx, then, false);
+                }
+            }
+            DONT_SAVE => self.go_on(ctx, then, true),
+            _ => {}
+        }
+    }
+
+    /// The undo or redo note over the top of the 3D view, for [`NOTE_SECONDS`].
+    pub(crate) fn note_ui(&mut self, ctx: &egui::Context, area: egui::Rect) {
+        let now = ctx.input(|i| i.time);
+        let Some(note) = self.basics.note.as_mut() else {
+            return;
+        };
+        let since = *note.since.get_or_insert(now);
+        let left = NOTE_SECONDS - (now - since);
+        if left <= 0.0 || !left.is_finite() {
+            self.basics.note = None;
+            return;
+        }
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(left.max(0.05)));
+        let text = note.text.clone();
+        // At the top of the canvas, clear of the view's rows above it.
+        let at = match self.view.canvas() {
+            Some(c) if area.contains_rect(c) => c.center_top() + egui::vec2(0.0, 12.0),
+            _ => area.center_top() + egui::vec2(0.0, 40.0),
+        };
+        egui::Area::new(egui::Id::new("history_note"))
+            .order(egui::Order::Foreground)
+            .pivot(egui::Align2::CENTER_TOP)
+            .fixed_pos(at)
+            .interactable(false)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(theme::color::PANEL)
+                    .corner_radius(egui::CornerRadius::same(theme::RADIUS))
+                    .show(ui, |ui| {
+                        ui.set_max_width(360.0);
+                        theme::notice(ui, theme::Severity::Info, |ui| {
+                            ui.add(egui::Label::new(text).wrap());
+                        });
+                    });
+            });
+    }
+
+    /// Sends the window title when it changed ([`Shell::window_title`]).
+    pub(crate) fn title_ui(&mut self, ctx: &egui::Context) {
+        let title = self.window_title();
+        if self.basics.title.as_deref() != Some(title.as_str()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.basics.title = Some(title);
+        }
+    }
+
+    /// The next undo and redo steps, for the Undo and Redo tooltips
+    /// ([`crate::shortcuts::hover_extra`]).
+    pub(crate) fn history_next(&self) -> (Option<String>, Option<String>) {
+        match &self.ws.job {
+            Some(j) => (j.undo.first().cloned(), j.redo.first().cloned()),
+            None => (None, None),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_title_names_the_file_the_job_and_unsaved_edits() {
+        let t = |name, path, modified| window_title(name, path, modified);
+        assert_eq!(
+            t(Some("plate"), Some("/w/plate.pcjob.json"), true),
+            "plate.pcjob.json • — PathCraft"
+        );
+        assert_eq!(
+            t(Some("plate"), Some("/w/plate.json"), false),
+            "plate.json — PathCraft"
+        );
+        assert_eq!(
+            t(Some("07-pocket-rect"), Some("/w/job.json"), false),
+            "07-pocket-rect (job.json) — PathCraft"
+        );
+        assert_eq!(
+            t(Some("bracket"), None, true),
+            "bracket (not saved yet) • — PathCraft"
+        );
+        assert_eq!(
+            t(Some("  "), None, true),
+            "New job (not saved yet) • — PathCraft"
+        );
+    }
+}

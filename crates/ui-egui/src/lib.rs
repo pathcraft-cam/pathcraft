@@ -21,6 +21,7 @@
 #![allow(clippy::result_large_err)]
 
 pub mod actions;
+pub mod basics;
 mod bottom_panel;
 pub mod control;
 mod corner_picker;
@@ -39,6 +40,7 @@ mod left_panel;
 pub mod messages;
 mod ribbon;
 pub mod selection;
+mod shortcuts;
 mod simulation;
 pub mod status_bar;
 pub mod theme;
@@ -202,6 +204,8 @@ pub struct Shell {
     central: egui::Rect,
     /// Where each region of the layout was drawn last frame (the layout guard rails, M2b.8).
     regions: Regions,
+    /// The unsaved edits prompt, the undo note and the window title (M2b.14).
+    basics: basics::Basics,
 }
 
 /// Where the regions of the layout were drawn in a frame, in points.
@@ -255,6 +259,7 @@ impl Shell {
             library: tool_library::ToolLibrary::default(),
             central: egui::Rect::NOTHING,
             regions: Regions::default(),
+            basics: basics::Basics::default(),
         }
     }
 
@@ -388,6 +393,9 @@ impl Shell {
         self.start();
         // Files dropped onto the window (M2b.5), before anything shows the job.
         self.drop_files(ui.ctx());
+        // The window's close button and the keyboard (M2b.14), before anything is drawn.
+        self.close_request(ui.ctx());
+        self.shortcuts(ui.ctx());
         use theme::color;
         use theme::panel_frame;
         // The layout's guard rails (M2b.8): the ribbon and the status bar have fixed heights,
@@ -476,6 +484,9 @@ impl Shell {
         self.drop_hint(ui.ctx());
         let central = self.central;
         self.toast_ui(ui.ctx(), central);
+        self.note_ui(ui.ctx(), central);
+        self.prompt_ui(ui.ctx());
+        self.title_ui(ui.ctx());
         if std::mem::take(&mut self.repaint) {
             ui.ctx().request_repaint();
         }
@@ -525,6 +536,8 @@ pub fn apply_style(ctx: &egui::Context) {
 
 #[cfg(test)]
 mod action_tests;
+#[cfg(test)]
+mod basics_tests;
 #[cfg(test)]
 mod bottom_tests;
 #[cfg(test)]

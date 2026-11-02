@@ -394,6 +394,15 @@ impl<'h, 'a> Script<'h, 'a> {
         self.record(label, from);
     }
 
+    /// Presses `key` with `modifiers` held (a keyboard shortcut, M2b.14), a step labelled
+    /// `label`: the action the key runs.
+    pub fn key(&mut self, label: &str, modifiers: Modifiers, key: Key) {
+        let from = self.h.state().log().len();
+        self.h.key_press_modifiers(modifiers, key);
+        self.h.run();
+        self.record(label, from);
+    }
+
     /// Lets `frames` frames pass without input, as a user waiting (a step labelled `wait`).
     pub fn wait(&mut self, frames: usize) {
         let from = self.h.state().log().len();

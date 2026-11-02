@@ -659,7 +659,10 @@ impl Shell {
                 ),
             ),
             (Some(FileKind::Job), FileKind::Job) => {
-                self.open_job_file_in(path);
+                // Unsaved edits: the prompt first (M2b.14).
+                if !self.ask_first(crate::basics::Replace::Open(path.to_owned())) {
+                    self.open_job_file_in(path);
+                }
             }
             (Some(FileKind::Part), FileKind::Part) => self.import_into_job_in(path),
         }
@@ -667,6 +670,9 @@ impl Shell {
 
     /// `job.open` of a job file (the typed path, an example); it becomes a recent file.
     pub(crate) fn open_job_file(&mut self, path: &str) {
+        if self.ask_first(crate::basics::Replace::Open(path.to_owned())) {
+            return;
+        }
         self.begin(Scope::Job);
         self.open_job_file_in(path);
     }
@@ -757,6 +763,15 @@ impl Shell {
     /// action of [`Scope::Drop`], so every message of what it opened and imported stays, in
     /// order, followed by the files it did not use.
     pub(crate) fn open_dropped(&mut self, paths: Vec<Result<String, String>>) {
+        // A job file among them would replace unsaved edits: the whole drop waits on the
+        // prompt (M2b.14).
+        let opens_job = paths.iter().any(|p| {
+            p.as_deref()
+                .is_ok_and(|p| kind_of(p) == Some(FileKind::Job))
+        });
+        if opens_job && self.ask_first(crate::basics::Replace::Drop(paths.clone())) {
+            return;
+        }
         self.begin(Scope::Drop);
         let mut problems: Vec<(&'static str, String)> = Vec::new();
         let mut job: Option<String> = None;

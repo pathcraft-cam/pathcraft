@@ -15,12 +15,13 @@
 //! with values that cannot be read, the ribbon's Job, Geometry, Simulation and Export tabs
 //! over the calculated job, and the 3D view's selection (a picked contour, a picked toolpath
 //! segment with its G-code line), a large STEP part with a setup and no operations (review C28)
-//! and the Export tab after an export (M2b.8), a pass with warnings (M2b.12), and the origin's
-//! corner picker on the setup and on a new setup (M2b.15), *Locate* into the playback of a
-//! program that failed verification and a toolpath an edit made stale (M2b.13). They are
-//! scripted through the headless harness (`pathcraft_ui_egui::harness`), the way the UI tests drive the shell.
-//! `--size WxH` draws them in a window of that size (1280x800 when it is not given), to look at
-//! the layout's guard rails at 800x600 and 1920x1080.
+//! and the Export tab after an export (M2b.8), a pass with warnings (M2b.12), the origin's
+//! corner picker on the setup and on a new setup (M2b.15), the unsaved edits prompt and an
+//! undo's note (M2b.14), and *Locate* into the playback of a program that failed verification
+//! and a toolpath an edit made stale (M2b.13). They are scripted through the headless harness
+//! (`pathcraft_ui_egui::harness`), the way the UI tests drive the shell. `--size WxH` draws them
+//! in a window of that size (1280x800 when it is not given), to look at the layout's guard
+//! rails at 800x600 and 1920x1080.
 //!
 //! The shell is drawn by egui's wgpu renderer into a texture, the 3D view by its own renderer.
 //! It needs a wgpu adapter: a GPU, or a software one such as Mesa's lavapipe (Vulkan) or
@@ -59,7 +60,7 @@ const BROKEN_PATH: &str = "/w/broken.stl";
 const BROKEN_STL: &[u8] = b"this is not an STL file\n";
 
 /// The screens, by name.
-const SCREENS: [&str; 34] = [
+const SCREENS: [&str; 36] = [
     "start",
     // The 3D view's empty states and what exists before a program (M2b.10): a new job, its
     // part without a setup, the setup's stock and origin without an operation.
@@ -107,6 +108,11 @@ const SCREENS: [&str; 34] = [
     // setup before its origin is chosen.
     "setup-origin",
     "new-setup",
+    // The basics (M2b.14): New job over the unsaved pocket job asks first; an undo names its
+    // step in a note over the 3D view, the pointer still on Undo (its tooltip names the next
+    // step and the keys).
+    "unsaved-prompt",
+    "undone",
     // Failed verification in the view (M2b.13): Locate on the failing program's first finding
     // (playback paused at its step, the tool there; `verification-failed` shows the program
     // dimmed with its findings marked), and a calculated toolpath an edit made stale.
@@ -274,6 +280,14 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("plate · DXF drawing · mm");
         }
         "pocket-advanced" => s.click("Advanced operation fields"),
+        "unsaved-prompt" => {
+            s.click("Job");
+            s.click("New job");
+        }
+        "undone" => {
+            s.click("Job");
+            s.click("Undo");
+        }
         "setup-origin" => s.click("Setup"),
         "new-setup" => {
             s.click("Job");
