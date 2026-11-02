@@ -33,6 +33,10 @@ allow = [
     # reaches it through proc-macro2 -> unicode-ident, so serde derive, thiserror and schemars
     # need it; the owner allowed it generally rather than per crate.
     "Unicode-3.0",
+    # Owner decision (2026-11-02, AGENTS.md rule 5): MPL-2.0 is copyleft per file only; allowed
+    # for a dependency used unmodified from crates.io (first: jagua-rs under sparrow, the M5
+    # nesting), marked in ATTRIBUTION.md, its source location named in binary releases.
+    "MPL-2.0",
 ]
 confidence-threshold = 0.93
 unused-allowed-license = "allow"

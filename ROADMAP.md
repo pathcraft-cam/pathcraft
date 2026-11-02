@@ -37,9 +37,9 @@ Corpus numbers are measured by the oracle (`cargo xtask verify-corpus`), never e
 | M2b | UI usability: visual style, grouped ribbon, a Messages tab, shorter editors, file dialogs and drag-and-drop, 3D selection; the UI/UX review's 17 packages (layout, messages, verification, the job tree, placement, shortcuts, accessibility) and a persistent tool library | ≈ 238 h | — |
 | M3 | 3D finishing and roughing, STEP and 3MF import | ≈ 184 h | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | ≈ 150 h | — |
-| M5 | v1.0 release: all v1 controllers, machine library, engraving, installers | ≈ 102 h | — |
+| M5 | v1.0 release: all v1 controllers, machine library, engraving and V-carving with flat bottom, nesting, flat and projected laser engraving, installers | ≈ 192 h | — |
 | M6 | Indexed 4th axis (3+1) | ≈ 130 h | — |
-| M7 | Wrapped and simultaneous 4th axis | ≈ 160 h | — |
+| M7 | Wrapped and simultaneous 4th axis, wrapped laser engraving | ≈ 168 h | — |
 
 ## Waiting on the owner
 

@@ -1,0 +1,357 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ToolLibrary",
+  "description": "A tool library: the tools a user keeps from job to job.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "description": "Optional JSON Schema reference for editors.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "schema": {
+      "description": "Always `pathcraft.tools/1`.",
+      "type": "string"
+    },
+    "tools": {
+      "description": "The tools, in the order the user keeps them; ids are unique.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/LibraryTool"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "tools"
+  ],
+  "$defs": {
+    "Cutter": {
+      "description": "The cutting shape. Flat, ball and bull-nose end mills are defined; V-bit, drill, chamfer and\nengraver follow with the strategies and oracle checks that use them (roadmap M5). Which\noperations accept which shape is each strategy's decision (architecture §3, \"Tool\").",
+      "oneOf": [
+        {
+          "description": "Flat end mill of diameter `d` (mm).",
+          "type": "object",
+          "properties": {
+            "d": {
+              "type": "number",
+              "format": "double"
+            },
+            "kind": {
+              "type": "string",
+              "const": "flat"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "d"
+          ]
+        },
+        {
+          "description": "Ball end mill of diameter `d` (mm): a hemisphere of radius d/2 at the tip.",
+          "type": "object",
+          "properties": {
+            "d": {
+              "type": "number",
+              "format": "double"
+            },
+            "kind": {
+              "type": "string",
+              "const": "ball"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "d"
+          ]
+        },
+        {
+          "description": "Bull-nose (corner-radius) end mill of diameter `d` (mm) with corner radius `r` (mm),\n0 < r < d/2: a flat bottom of diameter d − 2r rounding into the side. A corner radius of\nd/2 is written as `ball`, none as `flat`.",
+          "type": "object",
+          "properties": {
+            "d": {
+              "type": "number",
+              "format": "double"
+            },
+            "kind": {
+              "type": "string",
+              "const": "bull"
+            },
+            "r": {
+              "description": "Corner radius (mm), above 0 and below d/2.",
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "d",
+            "r"
+          ]
+        }
+      ]
+    },
+    "FeedPreset": {
+      "type": "object",
+      "properties": {
+        "cut": {
+          "description": "mm/min.",
+          "type": "number",
+          "format": "double"
+        },
+        "demo": {
+          "description": "Demo data: a preset PathCraft ships for trying it out, its numbers worked out from a\ncited public source (`pathcraft.tools/1`, `demo_tools`), not from the tool maker. Check\nthem against the tool maker's figures before cutting. Default: false.",
+          "type": "boolean"
+        },
+        "material": {
+          "$ref": "#/$defs/Material"
+        },
+        "plunge": {
+          "description": "mm/min.",
+          "type": "number",
+          "format": "double"
+        },
+        "rpm": {
+          "type": "number",
+          "format": "double"
+        },
+        "step_down": {
+          "description": "mm.",
+          "type": "number",
+          "format": "double"
+        },
+        "step_over": {
+          "description": "mm.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "material",
+        "rpm",
+        "cut",
+        "plunge",
+        "step_down",
+        "step_over"
+      ]
+    },
+    "HolderSection": {
+      "description": "One section of the holder stack: a cone frustum from `z0` (diameter `d0`) to `z1` (`d1`).",
+      "type": "object",
+      "properties": {
+        "d0": {
+          "type": "number",
+          "format": "double"
+        },
+        "d1": {
+          "type": "number",
+          "format": "double"
+        },
+        "z0": {
+          "type": "number",
+          "format": "double"
+        },
+        "z1": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "z0",
+        "z1",
+        "d0",
+        "d1"
+      ]
+    },
+    "LibraryTool": {
+      "description": "One tool of the library: a job's tool entry (`id`, `tool`, `presets`) with a demo mark and\nnotes.",
+      "type": "object",
+      "properties": {
+        "demo": {
+          "description": "Demo data: a tool PathCraft ships for trying it out, not a product's data. Its\ndimensions are an example; measure your own tool. Default: false.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "Unique in the library; the tool keeps it in a job when no job tool has it yet.",
+          "type": "string"
+        },
+        "notes": {
+          "description": "Free text: where the data come from, what the tool is for. Default: empty.",
+          "type": "string"
+        },
+        "presets": {
+          "description": "Feeds and speeds per material. Default: none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FeedPreset"
+          }
+        },
+        "tool": {
+          "$ref": "#/$defs/Tool"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "tool"
+      ]
+    },
+    "Material": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "aluminium",
+            "pcb"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "plastic": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "plastic"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "wood": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "wood"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "other": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "other"
+          ]
+        }
+      ]
+    },
+    "Tool": {
+      "description": "A tool's physical data (architecture §3, \"Tool\"). The library entry around it (id, feed\npresets per material) belongs to the job model.",
+      "type": "object",
+      "properties": {
+        "center_cutting": {
+          "description": "Whether the tool cuts at its centre (can plunge).",
+          "type": "boolean"
+        },
+        "cutter": {
+          "description": "Cutting shape: `flat`, `ball` or `bull`.",
+          "$ref": "#/$defs/Cutter"
+        },
+        "flute_length": {
+          "description": "Length of the cutting flutes (mm).",
+          "type": "number",
+          "format": "double"
+        },
+        "flutes": {
+          "description": "Number of flutes.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "gauge_length": {
+          "description": "Length from the spindle nose to the tip (mm).",
+          "type": "number",
+          "format": "double"
+        },
+        "holder": {
+          "description": "Holder sections from the tip upwards, starting at or above `stickout`. Default: none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HolderSection"
+          }
+        },
+        "max_ramp_angle": {
+          "description": "Steepest ramp into material, degrees from the plane normal to the tool axis.\nDefault: 90 for centre-cutting tools, 0 otherwise.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "measured_d": {
+          "description": "Measured cutting diameter (mm); replaces the nominal one everywhere when set.\nDefault: none.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "name": {
+          "type": "string"
+        },
+        "number": {
+          "description": "The T word.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "shank_d": {
+          "description": "Shank diameter (mm).",
+          "type": "number",
+          "format": "double"
+        },
+        "stickout": {
+          "description": "Length from the holder face to the tip (mm).",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "number",
+        "name",
+        "cutter",
+        "flute_length",
+        "shank_d",
+        "stickout",
+        "gauge_length",
+        "flutes",
+        "center_cutting"
+      ]
+    }
+  }
+}

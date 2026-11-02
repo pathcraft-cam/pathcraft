@@ -83,6 +83,11 @@ pub const ACTIONS: &[Action] = &[
     act("Add the tool", &["job.validate", "job.edit"]),
     act("Apply tool", &["job.validate", "job.edit"]),
     act("Remove tool", &["job.edit"]),
+    // The user's tool library (M2b.25): a library tool copied into the job; a job tool saved
+    // to the library, which the engine checks before the shell stores it in its settings.
+    act("Add to job", &["job.edit"]),
+    act("Save to library", &["tools.check"]),
+    act("Remove from library", &["tools.check"]),
     // 3D view, and its playback bar (M2.6).
     act("Reload view", &["view.scene"]),
     act("Simulate", &["sim.stock"]),
@@ -93,9 +98,11 @@ pub const ACTIONS: &[Action] = &[
     calculate(crate::empty_state::CALCULATE),
 ];
 
-/// The rows of the start screen and the *Open recent* menu (M2b.5), by the prefix of their
-/// label (the rest is the file, [`crate::files::recent_label`]): a recent job opens, a recent
-/// part is imported into the open job or a new one, an example job opens.
+/// Buttons whose label ends in data, by the prefix of their label: the rows of the start
+/// screen and the *Open recent* menu (M2b.5; the rest is the file,
+/// [`crate::files::recent_label`]): a recent job opens, a recent part is imported into the
+/// open job or a new one, an example job opens; and the tool library window's *Save as preset
+/// for <material>* (M2b.25), the selected setup's stock material.
 pub const ROWS: &[Action] = &[
     act(crate::files::RECENT_JOB, &["job.open"]),
     act(
@@ -103,7 +110,11 @@ pub const ROWS: &[Action] = &[
         &["part.import", "job.new", "job.edit"],
     ),
     act(crate::files::EXAMPLE, &["job.open"]),
+    act(SAVE_PRESET, &["tools.check"]),
 ];
+
+/// The start of the label of *Save as preset for <material>* ([`ROWS`]).
+pub const SAVE_PRESET: &str = "Save as preset for ";
 
 /// Files dropped onto the window (M2b.5), no button: a job file opens; a part is imported into
 /// the open job, or into a new one. The UI tests drop them by these names.
@@ -212,8 +223,10 @@ pub const LOCAL_PREFIXES: &[&str] = &["Remove preset "];
 /// the 3D view (`view.scene`). They change nothing.
 pub const READS: [&str; 2] = ["job.get", "view.scene"];
 
-/// What the shell runs on its first frame: the commands on offer and the machine library.
-pub const START: [&str; 2] = ["command.list", "machine.list"];
+/// What the shell runs on its first frame: the commands on offer, the machine library and
+/// the user's tool library (M2b.25; the demo tools when none is stored; not run for a stored
+/// library refused unread, too large or not text).
+pub const START: [&str; 3] = ["command.list", "machine.list", "tools.load"];
 
 /// The action labelled `label`: a button, a row by its prefix ([`ROWS`]) or a drop.
 pub fn action(label: &str) -> Option<&'static Action> {

@@ -112,6 +112,15 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     }
     s.click("Add the tool");
     s.click("Remove tool");
+    // The user's library (M2b.25): a demo tool copied into the job and removed from the
+    // library, then the job's copy saved back, its aluminium preset first.
+    let demo = "flat6.35 · 6.35 mm (1/4 in) flat end mill, 2 flutes (demo)";
+    s.click(demo);
+    s.click("Add to job");
+    s.click(demo);
+    s.click("Remove from library");
+    s.click("Save as preset for aluminium");
+    s.click("Save to library");
     s.click("Edit tools");
 
     // The machine: another one from the library, undone, redone and undone.

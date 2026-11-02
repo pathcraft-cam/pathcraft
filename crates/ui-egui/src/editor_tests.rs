@@ -97,6 +97,7 @@ fn the_editors_build_the_same_job_as_the_commands() {
         [
             "command.list",
             "machine.list",
+            "tools.load",
             "job.new",
             // Each editor checks the job its edit would leave before it sends the edit.
             "job.validate",
@@ -902,6 +903,7 @@ fn the_3d_operation_editors_add_and_change_zlevel_raster_and_waterline() {
         [
             "command.list",
             "machine.list",
+            "tools.load",
             "job.open",
             // Each editor checks the job its edit would leave before it sends the edit.
             "job.validate",

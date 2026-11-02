@@ -66,6 +66,9 @@ pub struct RunResult {
     pub files: Vec<RunFile>,
     /// The oracle's report (oracle.md §2); `pass` is true here, or the command fails.
     pub report: Value,
+    /// The lines each operation wrote in `files`, in program order: a finding's `file` and
+    /// `line` name its operation. `sim.render_png` returns the same for a failing program.
+    pub ops: Vec<pipeline::OpLines>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -116,6 +119,24 @@ fn file_name(output: &str, tool: u32, many: bool) -> String {
     }
 }
 
+/// How many blocking findings `report` has, listed or not: the counts of every kind whose
+/// listed findings block (the report lists only the worst of each kind), at least the listed.
+pub(crate) fn blocking_count(report: &pathcraft_oracle::Report) -> u64 {
+    let block = pathcraft_oracle::Severity::Block;
+    let listed = report.blocking().count() as u64;
+    let counted = report
+        .counts
+        .iter()
+        .filter(|(code, _)| {
+            report
+                .findings
+                .iter()
+                .any(|f| f.code == **code && f.severity == block)
+        })
+        .fold(0u64, |n, (_, c)| n.saturating_add(*c));
+    counted.max(listed)
+}
+
 /// Writes the files (or returns their text) only when the oracle passed them; otherwise the
 /// command fails with every finding and nothing is written.
 pub(crate) fn write_if_verified(
@@ -125,11 +146,7 @@ pub(crate) fn write_if_verified(
 ) -> Result<Vec<RunFile>, CommandError> {
     let (report, names) = (judged.report(), judged.names());
     let Some(verified) = judged.verified() else {
-        let blocks = report
-            .findings
-            .iter()
-            .filter(|f| f.severity == pathcraft_oracle::Severity::Block)
-            .count();
+        let blocks = blocking_count(report);
         let mut e = CommandError::new(
             VERIFICATION_FAILED,
             format!("the oracle found {blocks} blocking problem(s); no file was written"),
@@ -204,6 +221,7 @@ impl Command for Run {
         )?;
         let c = pipeline::check_setup(ctx, &loaded, p.setup.as_deref())?;
         let g = c.generated;
+        let ops = pipeline::op_lines(&g.program, &c.lines);
         // Kept for playback (`sim.stock`) whether or not the oracle passed it, so a failing
         // program can be watched; it is never written or returned from there.
         let (files, pass, final_stock) = c.judged.playback_parts();
@@ -233,6 +251,7 @@ impl Command for Run {
                 dialect: c.dialect,
                 files: written,
                 report: pipeline::report_value(report),
+                ops,
             },
             diagnostics,
         })
