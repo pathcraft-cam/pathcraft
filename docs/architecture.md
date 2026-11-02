@@ -1543,7 +1543,8 @@ wizard.
 * **Bottom panel**, always present, four tabs (it can be collapsed to its tab row and opened
   again, to give the 3D view room; D55): **Verify** (findings by severity, click to
   locate), **G-code** (the posted text, in step with playback), **Commands** (every action as
-  its command with its parameters, copyable), **Messages** (the errors and warnings of the
+  its command with its parameters, copyable; it stays visible, with the command lines in the
+  tooltips, D60), **Messages** (the errors and warnings of the
   actions, each with an explanation of its code, its location and what to do; a count badge,
   a short toast for a new error).
   The verdict never reads as a clean pass while warnings stand: a program that passed with
