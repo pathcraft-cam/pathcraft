@@ -1561,7 +1561,10 @@ wizard.
 
 **Calculation is manual** (D42): an edit marks the operations it affects out of date; *Calculate*
 (one operation, or all) generates, posts and verifies, never one without the others, so the view
-and the report always agree. Whether automatic recalculation is fast enough for large jobs, and
+and the report always agree. Export of a setup whose program is out of date asks first
+("Program out of date – recalculate?"): *Recalculate* calculates the setup and then exports
+what the oracle passed, *Cancel* exports nothing; the user decides, and nothing is exported
+from a stale calculation (D61). Whether automatic recalculation is fast enough for large jobs, and
 how much simulation and verification productive use needs, are open (roadmap, "Open").
 
 **Built: the shell (M2.1).** `apps/pathcraft` opens an eframe window on wgpu and hands each
