@@ -311,6 +311,8 @@ pub(crate) struct Form {
     pub focus: Option<String>,
     /// The field focused last (for tests and `ui.state`).
     pub focused: Option<String>,
+    /// `focus` only scrolls to its field, without marking or focusing it ([`Form::reveal`]).
+    pub reveal: bool,
 }
 
 impl Form {
@@ -755,16 +757,34 @@ impl Form {
         };
         self.errors.insert(key.clone(), note.to_owned());
         self.focus = Some(key);
+        self.reveal = false;
+        true
+    }
+
+    /// Scrolls to the field at `pointer` when it is next drawn, opening a collapsed
+    /// "Advanced" section that holds it, without marking or focusing it (a node of the job
+    /// tree under a setup, M2b.17). Returns whether the form has such a field.
+    pub fn reveal(&mut self, pointer: &str) -> bool {
+        let Some(key) = self.field_key(pointer) else {
+            return false;
+        };
+        self.focus = Some(key);
+        self.reveal = true;
         true
     }
 
     /// Focuses `response` and scrolls to it when it is the field to focus.
     fn take_focus(&mut self, key: &str, response: &egui::Response) {
         if self.focus.as_deref() == Some(key) {
-            response.request_focus();
-            response.scroll_to_me(Some(egui::Align::Center));
+            if self.reveal {
+                response.scroll_to_me(Some(egui::Align::TOP));
+            } else {
+                response.request_focus();
+                response.scroll_to_me(Some(egui::Align::Center));
+                self.focused = Some(key.to_owned());
+            }
             self.focus = None;
-            self.focused = Some(key.to_owned());
+            self.reveal = false;
         }
     }
 
@@ -801,18 +821,22 @@ impl Form {
     /// Whether a field under `field` (at `base`) has an error: a collapsed section holding one
     /// opens.
     fn has_error(&self, field: &Field, base: &str) -> bool {
+        self.holds(field, base, |k| self.errors.contains_key(k))
+    }
+
+    /// Whether a field under `field` (at `base`) has a key for which `is` holds.
+    fn holds(&self, field: &Field, base: &str, is: impl Fn(&str) -> bool + Copy) -> bool {
         let key = format!("{base}{}", field.ptr);
         match &field.kind {
-            Kind::Section { fields, .. } => fields.iter().any(|f| self.has_error(f, base)),
+            Kind::Section { fields, .. } => fields.iter().any(|f| self.holds(f, base, is)),
             // Only its own columns: another field may edit the others.
-            Kind::Matrix { rows, cols, .. } => (0..*rows).any(|r| {
-                cols.clone()
-                    .any(|c| self.errors.contains_key(&format!("{key}/{r}/{c}")))
-            }),
+            Kind::Matrix { rows, cols, .. } => {
+                (0..*rows).any(|r| cols.clone().any(|c| is(&format!("{key}/{r}/{c}"))))
+            }
             _ => {
                 let (sub, choice) = (format!("{key}/"), format!("{key}#"));
-                self.errors
-                    .keys()
+                let keys = self.errors.keys().chain(self.focus.iter());
+                keys.filter(|k| is(k))
                     .any(|k| *k == key || k.starts_with(&sub) || k.starts_with(&choice))
             }
         }
@@ -1125,7 +1149,11 @@ impl Form {
                 advanced,
                 fields,
             } => {
-                let open = *advanced && self.has_error(field, base);
+                let revealed = self
+                    .focus
+                    .clone()
+                    .is_some_and(|f| self.holds(field, base, |k| k == f.as_str()));
+                let open = *advanced && (self.has_error(field, base) || revealed);
                 let draw = |ui: &mut Ui| {
                     for sub in fields {
                         self.field_ui(ui, salt, sub, base);

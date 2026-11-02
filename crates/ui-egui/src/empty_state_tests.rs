@@ -102,7 +102,7 @@ fn a_part_shows_without_a_setup_and_the_view_asks_for_one() {
     // nothing.
     s.click("Add a setup");
     assert!(ran(&s).is_empty());
-    assert_eq!(s.shell().left_tab(), crate::LeftTab::Setup);
+    assert_eq!(s.shell().selection(), &crate::Selection::NewSetup);
     s.h.get_by_label("Setup id");
 }
 
@@ -181,7 +181,7 @@ fn the_view_asks_for_a_calculation_and_shows_a_failed_one() {
     s.click("Geometry");
     s.type_into("Part file", BLOCK_PATH);
     s.click("Import part");
-    s.click("Setup");
+    s.click("Setup top");
     s.click("Advanced setup fields");
     s.choose("Verify against part", "block");
     s.click("Apply setup");

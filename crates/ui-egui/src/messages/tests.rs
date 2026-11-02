@@ -2,12 +2,13 @@
 //! explanations, and the tab, badge and toast in the headless harness.
 
 use super::*;
-use crate::LeftTab;
+
 use crate::form::Field;
 use crate::form::Form;
 use crate::form::Kind;
 use crate::harness::Harness;
 use crate::harness::MemHost;
+use crate::harness::NodeT;
 use crate::harness::Queryable;
 use crate::harness::Script;
 use crate::harness::TALL;
@@ -735,8 +736,9 @@ fn locate_focuses_the_field_a_message_points_to() {
             pointer: "/heights/step_down".into()
         })
     );
-    // Another selection and tab; Locate brings the operation back and focuses the field.
-    click(&mut h, "Setup");
+    // Another node of the job tree, then none; Locate brings the operation back and focuses
+    // the field.
+    click(&mut h, "Setup top");
     h.state_mut().ws.selection = Selection::None;
     h.run();
     click(&mut h, "Messages");
@@ -744,7 +746,12 @@ fn locate_focuses_the_field_a_message_points_to() {
     h.get_by_label(SHOW_FIELD).click();
     h.run();
     assert_eq!(h.state().selection(), &Selection::Op("pocket".into()));
-    assert_eq!(h.state().left_tab(), LeftTab::GeometryOps);
+    assert_eq!(
+        h.get_by_label("Operation pocket")
+            .accesskit_node()
+            .toggled(),
+        Some(egui::accesskit::Toggled::True)
+    );
     assert!(h.get_by_label("Step down (mm)").is_focused());
     // The message in the tab, and beside the field, in plain words.
     assert_eq!(h.get_all_by_label_contains(&problem.cause()).count(), 2);

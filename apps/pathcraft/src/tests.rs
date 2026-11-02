@@ -249,8 +249,7 @@ fn the_tool_library_persists_in_the_config_directory() {
     h.get_by_label("Open a job…").click();
     h.run();
     let mut s = pathcraft_ui_egui::harness::Script::new(&mut h);
-    s.click("Edit tools");
-    s.click("T1 flat6 · 6 mm flat");
+    s.click("Tool flat6");
     s.click("Save to library");
     let log: Vec<&str> = h.state().log().iter().map(|r| r.id.as_str()).collect();
     let stored = std::fs::read_to_string(config.join("tools.json"))

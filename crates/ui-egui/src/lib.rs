@@ -34,8 +34,8 @@ mod form;
 #[cfg(any(test, feature = "harness"))]
 pub mod harness;
 pub mod icons;
+pub mod job_tree;
 mod labels;
-mod left_panel;
 pub mod messages;
 mod ribbon;
 pub mod selection;
@@ -97,24 +97,6 @@ impl RibbonTab {
     }
 }
 
-/// The left panel's tabs; one is visible at a time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LeftTab {
-    Setup,
-    GeometryOps,
-}
-
-impl LeftTab {
-    pub const ALL: [LeftTab; 2] = [LeftTab::Setup, LeftTab::GeometryOps];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            LeftTab::Setup => "Setup",
-            LeftTab::GeometryOps => "Geometry & operations",
-        }
-    }
-}
-
 /// The bottom panel's tabs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BottomTab {
@@ -167,7 +149,7 @@ impl CommandRecord {
 pub struct Shell {
     dispatch: Box<dyn Dispatch>,
     ribbon: RibbonTab,
-    left: LeftTab,
+
     bottom: BottomTab,
     /// The setups of the open job and the selected one (filled from M2.3 on).
     setups: Vec<String>,
@@ -238,7 +220,7 @@ impl Shell {
         Shell {
             dispatch,
             ribbon: RibbonTab::Job,
-            left: LeftTab::Setup,
+
             bottom: BottomTab::Verify,
             setups: Vec::new(),
             setup: None,
@@ -326,10 +308,6 @@ impl Shell {
         self.ribbon
     }
 
-    pub fn left_tab(&self) -> LeftTab {
-        self.left
-    }
-
     pub fn bottom_tab(&self) -> BottomTab {
         self.bottom
     }
@@ -372,7 +350,7 @@ impl Shell {
             }
             Err(e) => self.notice(format!("command.list failed: {}: {}", e.code, e.message)),
         }
-        // The machine library, for new jobs and the Setup tab.
+        // The machine library, for new jobs and the machine node.
         match self.call("machine.list", json!({})) {
             Ok(v) => self.ws.machines = v["value"].as_array().cloned().unwrap_or_default(),
             Err(e) => self.notice(format!("machine.list failed: {}: {}", e.code, e.message)),
@@ -478,7 +456,7 @@ impl Shell {
         self.view_action(action);
         self.view_clicks();
         self.follow_playback();
-        self.tools_window(ui.ctx());
+
         self.drop_hint(ui.ctx());
         let central = self.central;
         self.toast_ui(ui.ctx(), central);

@@ -20,7 +20,8 @@ const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part
 const POCKET_JOB: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/job.json");
 const JOB: &str = "/w/07/job.json";
 /// The demo flat end mill's row in the window.
-const FLAT: &str = "flat6.35 · 6.35 mm (1/4 in) flat end mill, 2 flutes (demo)";
+/// The demo flat end mill's row in the job tree, under Tool library (M2b.17).
+const FLAT: &str = "Library tool flat6.35";
 
 struct Fixture {
     h: Harness<'static, Shell>,
@@ -58,8 +59,8 @@ impl Fixture {
         Script::new(&mut self.h).click(label);
     }
 
-    /// Opens the corpus pocket job (aluminium stock, tool flat6 T1) and the tool library
-    /// window.
+    /// Opens the corpus pocket job (aluminium stock, tool flat6 T1) and shows the tool
+    /// library in the job tree.
     fn open_job(&mut self) {
         let r = self
             .h
@@ -69,7 +70,7 @@ impl Fixture {
         self.h.state_mut().refresh();
         self.h.run();
         self.click("Job");
-        self.click("Edit tools");
+        self.click(crate::ribbon::SHOW_LIBRARY);
     }
 
     fn lib(&self) -> &ToolLibrary {
@@ -130,7 +131,7 @@ fn a_fresh_installation_shows_the_demo_tools() {
     f.h.get_by_label("aluminium (demo values)");
     f.h.get_by_label("plastic (acrylic) (demo values)");
     // The 3 mm end mill says why it has no presets.
-    f.click("flat3 · 3 mm flat end mill, 2 flutes (demo)");
+    f.click("Library tool flat3");
     f.h.get_by_label("None: the feeds are typed in each operation.");
     f.h.get_by_label_contains("cover end mills from 1/4 in");
 }
@@ -148,7 +149,7 @@ fn without_a_store_the_library_is_not_kept() {
     h.state_mut().refresh();
     h.run();
     Script::new(&mut h).click("Job");
-    Script::new(&mut h).click("Edit tools");
+    Script::new(&mut h).click(crate::ribbon::SHOW_LIBRARY);
     h.get_by_label_contains("the tool library cannot be kept");
     Script::new(&mut h).click(FLAT);
     assert!(
@@ -175,7 +176,11 @@ fn the_library_is_kept_and_read_back() {
     // The tool's own demo mark and notes stay in the library; its presets keep theirs.
     assert!(added.get("demo").is_none() && added.get("notes").is_none());
     assert!(added["presets"].as_array().unwrap().iter().all(is_demo));
-    assert_eq!(f.h.state().ws.tool_sel.as_deref(), Some("flat6.35"));
+    // The copy is selected in the job tree.
+    assert_eq!(
+        f.h.state().selection(),
+        &crate::Selection::Tool("flat6.35".into())
+    );
     // Saving it back unchanged changes nothing and runs nothing.
     let n = f.ran().len();
     f.click("Save to library");
@@ -235,7 +240,6 @@ fn a_copied_tool_feeds_new_operations() {
     let v = f.h.state_mut().call("job.validate", json!({ "job": job }));
     assert!(v.is_ok(), "{v:?}");
 
-    f.click("Edit tools");
     f.click("Toolpaths");
     f.click("Add pocket");
     Script::new(&mut f.h).choose("Tool", "flat6.35");
@@ -273,13 +277,13 @@ fn a_preset_is_saved_back() {
     f.click(FLAT);
     f.click("Add to job");
     // The job's flat6 has no preset: the button says why it is disabled.
-    f.click("T1 flat6 · 6 mm flat");
+    f.click("Tool flat6");
     assert!(
         f.h.get_by_label("Save as preset for aluminium")
             .accesskit_node()
             .is_disabled()
     );
-    f.click("T2 flat6.35 · 6.35 mm (1/4 in) flat end mill, 2 flutes (demo)");
+    f.click("Tool flat6.35");
     f.h.get_by_label_contains("Presets for aluminium, plastic (acrylic) are demo values");
     // The preset changed in the job, as the editor applies it.
     let job = f.job();
@@ -354,7 +358,7 @@ fn unreadable_libraries_are_notices() {
         // The first save keeps the unreadable file, then stores the new library.
         f.open_job();
         f.h.get_by_label_contains("The stored library could not be read");
-        f.click("T1 flat6 · 6 mm flat");
+        f.click("Tool flat6");
         f.click("Save to library");
         let store = f.settings.store.borrow().clone();
         assert_eq!(
@@ -374,7 +378,7 @@ fn a_failing_store_keeps_the_library() {
     let mut f = Fixture::new(None);
     f.open_job();
     *f.settings.fail.borrow_mut() = Some("disk full".into());
-    f.click("T1 flat6 · 6 mm flat");
+    f.click("Tool flat6");
     f.click("Save to library");
     assert!(f.codes().contains(&code::LIBRARY_NOT_SAVED.to_owned()));
     assert!(f.h.state().problem_lines().join("\n").contains("disk full"));

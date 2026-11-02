@@ -99,7 +99,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                 .hint("The cutter, from the job's tool library")
                 .tooltip(
                     "The tool this operation cuts with; its diameter, flutes and feed presets \
-                     come from the tool library (Job tab, Edit tools). Facing, profile, pocket \
+                     come from the job's tool (under Tools in the job tree). Facing, profile, pocket \
                      and drill take flat end mills; Z-level roughing, raster finishing and \
                      waterline also ball and bull-nose end mills.",
                 ),

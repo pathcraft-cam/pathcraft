@@ -1,7 +1,7 @@
-//! The tool library window's part for the user's library (M2b.25): the library's tools, one
-//! library tool with *Add to job* and *Remove from library*, and under a job tool's editor
-//! *Save to library* and *Save as preset for <material>*. What the buttons do is
-//! [`crate::tool_library`]'s; M2b.17's job tree calls the same functions.
+//! The inspector's part for the user's library (M2b.25), shown from the job tree (M2b.17): the
+//! library as a whole, one library tool with *Add to job* and *Remove from library*, and under
+//! a job tool's editor *Save to library* and *Save as preset for <material>*. What the buttons
+//! do is [`crate::tool_library`]'s.
 
 use super::material_text;
 use super::selection_header;
@@ -18,11 +18,13 @@ use serde_json::Value;
 use serde_json::json;
 
 impl Shell {
-    /// The library's tools as rows; demo tools say so under the list.
-    pub(super) fn library_list_ui(&mut self, ui: &mut Ui) {
+    /// The library as a whole: where it came from, whether it can be kept, and its demo
+    /// tools; its tools are rows of the job tree under it.
+    pub(super) fn library_overview(&mut self, ui: &mut Ui) {
         let lib = self.tool_library().clone();
         let kept = self.library_kept();
-        theme::group_with(ui, Some(Icon::Tool), "Tool library", |ui| {
+        selection_header(ui, Icon::Library, "Your tool library");
+        {
             match lib.origin {
                 Origin::Demo => theme::hint(
                     ui,
@@ -41,18 +43,17 @@ impl Shell {
                 theme::status(ui, theme::Severity::Warning, why);
             }
             if lib.tools.is_empty() {
-                theme::hint(ui, "No tools yet: save one from the job's tools above.");
-            }
-            for t in &lib.tools {
-                let id = t["id"].as_str().unwrap_or_default().to_owned();
-                let text = format!("{id} · {}", t["tool"]["name"].as_str().unwrap_or_default());
-                if ui
-                    .selectable_label(self.ws.lib_sel.as_deref() == Some(&id), text)
-                    .on_hover_text("Shows the tool; Add to job copies it into the job")
-                    .clicked()
-                {
-                    self.ws.lib_sel = Some(id);
-                }
+                theme::hint(
+                    ui,
+                    "No tools yet: select a tool of the job and Save to library.",
+                );
+            } else {
+                theme::label(ui, format!("{} tools", lib.tools.len()));
+                theme::hint(
+                    ui,
+                    "Select one under Tool library in the job tree: Add to job copies it into \
+                     the job.",
+                );
             }
             if lib.tools.iter().any(is_demo) {
                 theme::status(
@@ -61,14 +62,14 @@ impl Shell {
                     format!("Demo tools: {DEMO_NOTE}"),
                 );
             }
-        });
+        }
     }
 
     /// A tool of the library: what it is, its presets and notes, *Add to job* and *Remove
     /// from library*.
     pub(super) fn library_tool_ui(&mut self, ui: &mut Ui, id: &str) {
         let Some(t) = self.tool_library().tool(id).cloned() else {
-            self.ws.lib_sel = None;
+            self.select(crate::workspace::Selection::Library);
             return;
         };
         selection_header(ui, Icon::Tool, &format!("Library tool {id}"));
