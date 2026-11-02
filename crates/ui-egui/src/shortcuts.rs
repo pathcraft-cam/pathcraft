@@ -1,0 +1,140 @@
+//! Keyboard shortcuts (M2b.14, architecture §9.1): each key of
+//! [`crate::actions::SHORTCUTS`] runs the code its button runs, so the same commands, and its
+//! buttons name it in their tooltips.
+//!
+//! A key fires only where it cannot mean something else ([`crate::actions::When`]): while a
+//! text field has focus, only *Ctrl+N*, *Ctrl+O*, *Ctrl+S* and *Ctrl+Shift+S* (a field has no
+//! use for them) and *Enter* (it applies the editor of the field); *Ctrl+Z* and *Ctrl+Y* are
+//! the field's own undo there. The plain keys (*Delete*, *F*, *1*–*4*, *Space*) fire only while
+//! no widget has keyboard focus, so a focused button keeps *Space* and *Enter*. None fires
+//! while the unsaved edits prompt is open.
+
+use crate::Shell;
+use crate::actions::SHORTCUTS;
+use crate::actions::Shortcut;
+use crate::actions::When;
+use crate::view3d::camera::StandardView;
+use egui::Key;
+
+/// Where the next undo and redo steps are kept for the ribbon's tooltips (in the context's
+/// temporary data, written every frame).
+fn history_id() -> egui::Id {
+    egui::Id::new("pathcraft_history_next")
+}
+
+impl Shell {
+    /// The keys pressed this frame, before anything is drawn.
+    pub(crate) fn shortcuts(&mut self, ctx: &egui::Context) {
+        self.basics.enter = None;
+        ctx.data_mut(|d| d.insert_temp(history_id(), self.history_next()));
+        if self.basics.prompt.is_some() {
+            return;
+        }
+        let typing = ctx.text_edit_focused();
+        let focused = ctx.memory(|m| m.focused());
+        let mut fired: Option<Shortcut> = None;
+        for s in SHORTCUTS {
+            let allowed = match s.when {
+                When::Always => true,
+                When::NotTyping => !typing,
+                When::Unfocused => focused.is_none(),
+                When::InEditorField => {
+                    // The field keeps the key: the editor whose field it is applies, when it
+                    // is drawn (`Shell::enter_applies`).
+                    if typing && ctx.input(|i| i.modifiers.is_none() && i.key_pressed(Key::Enter)) {
+                        self.basics.enter = focused;
+                    }
+                    false
+                }
+            };
+            if allowed && ctx.input_mut(|i| i.consume_shortcut(&s.key)) {
+                fired = Some(*s);
+                break;
+            }
+        }
+        if let Some(s) = fired {
+            self.run_shortcut(&s);
+            self.repaint = true;
+        }
+    }
+
+    /// Runs what the shortcut's button runs, where that button could run it.
+    fn run_shortcut(&mut self, s: &Shortcut) {
+        let Some(&first) = s.actions.first() else {
+            return;
+        };
+        let job = self.ws.job.is_some();
+        match first {
+            "New job" => self.new_job(),
+            "Open…" => self.open_dialog(),
+            "Save" if job => {
+                if self.ws.job.as_ref().is_some_and(|j| j.path.is_some()) {
+                    self.save_job();
+                } else {
+                    self.save_as_dialog();
+                }
+            }
+            "Save as…" if job => self.save_as_dialog(),
+            "Undo" => self.undo(),
+            "Redo" => self.redo(),
+            "Remove operation" => self.delete_selected(),
+            "Fit" => self.view.fit(),
+            "Top" => self.standard_view(StandardView::Top),
+            "Front" => self.standard_view(StandardView::Front),
+            "Right" => self.standard_view(StandardView::Right),
+            "Iso" => self.standard_view(StandardView::Iso),
+            "Play" => {
+                if let Some(p) = self.view.playback_mut() {
+                    p.player.toggle();
+                } else if self.view.has_path() {
+                    self.start_playback();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// One of the 3D view's standard views, fitted, as its button does.
+    fn standard_view(&mut self, v: StandardView) {
+        if matches!(self.view.state(), crate::view3d::ViewState::Ready(_)) {
+            self.view.camera_mut().set_view(v);
+            self.view.fit();
+        }
+    }
+}
+
+/// True once, in the frame Enter was pressed in the text field `enter` (the shell's, taken
+/// at the start of the frame) when it was drawn inside `rect` of `ui`'s layer: the editor
+/// drawn there applies.
+pub(crate) fn enter_in(enter: &mut Option<egui::Id>, ui: &egui::Ui, rect: egui::Rect) -> bool {
+    let Some(id) = *enter else {
+        return false;
+    };
+    let inside = ui
+        .ctx()
+        .read_response(id)
+        .is_some_and(|r| r.layer_id == ui.layer_id() && rect.contains(r.rect.center()));
+    if inside {
+        *enter = None;
+    }
+    inside
+}
+
+/// The lines a ribbon button's tooltip adds for the keyboard (M2b.14): the step Undo or Redo
+/// would take, and the keys that run it.
+pub(crate) fn hover_extra(ui: &mut egui::Ui, label: &str) {
+    let next: Option<(Option<String>, Option<String>)> =
+        ui.ctx().data(|d| d.get_temp(history_id()));
+    let (undo, redo) = next.unwrap_or_default();
+    let step = match label {
+        "Undo" => undo,
+        "Redo" => redo,
+        _ => None,
+    };
+    if let Some(s) = step.filter(|s| !s.trim().is_empty()) {
+        ui.label(format!("Next: {s}"));
+    }
+    if let Some(k) = crate::actions::shortcut_text(ui.ctx(), label) {
+        ui.label(egui::RichText::new(format!("Shortcut: {k}")).color(crate::theme::color::LABEL));
+    }
+}

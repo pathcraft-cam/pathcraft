@@ -15,8 +15,9 @@
 //! with values that cannot be read, the ribbon's Job, Geometry, Simulation and Export tabs
 //! over the calculated job, and the 3D view's selection (a picked contour, a picked toolpath
 //! segment with its G-code line), a large STEP part with a setup and no operations (review C28)
-//! and the Export tab after an export (M2b.8), and the origin's corner picker on the setup and
-//! on a new setup (M2b.15). They are scripted through the headless harness
+//! and the Export tab after an export (M2b.8), the origin's corner picker on the setup and
+//! on a new setup (M2b.15), and the unsaved edits prompt and an undo's note (M2b.14). They
+//! are scripted through the headless harness
 //! (`pathcraft_ui_egui::harness`), the way the UI tests drive the shell. `--size WxH` draws them
 //! in a window of that size (1280x800 when it is not given), to look at the layout's guard
 //! rails at 800x600 and 1920x1080.
@@ -58,7 +59,7 @@ const BROKEN_PATH: &str = "/w/broken.stl";
 const BROKEN_STL: &[u8] = b"this is not an STL file\n";
 
 /// The screens, by name.
-const SCREENS: [&str; 29] = [
+const SCREENS: [&str; 31] = [
     "start",
     // The 3D view's empty states and what exists before a program (M2b.10): a new job, its
     // part without a setup, the setup's stock and origin without an operation.
@@ -103,6 +104,11 @@ const SCREENS: [&str; 29] = [
     // setup before its origin is chosen.
     "setup-origin",
     "new-setup",
+    // The basics (M2b.14): New job over the unsaved pocket job asks first; an undo names its
+    // step in a note over the 3D view, the pointer still on Undo (its tooltip names the next
+    // step and the keys).
+    "unsaved-prompt",
+    "undone",
 ];
 
 /// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
@@ -246,6 +252,14 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("plate · DXF drawing · mm");
         }
         "pocket-advanced" => s.click("Advanced operation fields"),
+        "unsaved-prompt" => {
+            s.click("Job");
+            s.click("New job");
+        }
+        "undone" => {
+            s.click("Job");
+            s.click("Undo");
+        }
         "setup-origin" => s.click("Setup"),
         "new-setup" => {
             s.click("Job");

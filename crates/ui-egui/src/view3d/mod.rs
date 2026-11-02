@@ -608,7 +608,11 @@ impl View3d {
             let ready = matches!(self.state, ViewState::Ready(_));
             if ui
                 .add_enabled(ready, ActionButton::icon_only(Icon::Fit, "Fit"))
-                .on_hover_text("Fit the part, stock and toolpath into the view (double-click)")
+                .on_hover_text(crate::actions::with_shortcut(
+                    ui.ctx(),
+                    "Fit the part, stock and toolpath into the view (double-click)",
+                    "Fit",
+                ))
                 .clicked()
             {
                 self.fit();
@@ -622,7 +626,11 @@ impl View3d {
                 };
                 if ui
                     .add_enabled(ready, ActionButton::icon_only(icon, v.label()))
-                    .on_hover_text(format!("{} view", v.label()))
+                    .on_hover_text(crate::actions::with_shortcut(
+                        ui.ctx(),
+                        &format!("{} view", v.label()),
+                        v.label(),
+                    ))
                     .clicked()
                 {
                     self.camera.set_view(v);

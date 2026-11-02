@@ -1619,8 +1619,8 @@ commands they run (the tooltip of each button names its commands, from the table
 
 * *Ribbon.* **Job**: New job (machine from `machine.list`, name; `job.new`), Open, Save and
   Save as (`job.open`, `job.save`; through the file dialogs or by a typed path, M2b.5 below),
-  Open recent, "Discard unsaved
-  edits" (their `discard`), Undo and Redo (`job.undo`, `job.redo`), Add and Remove setup
+  Open recent (a job with unsaved edits is replaced only after the prompt of M2b.14 below,
+  whose *Don't save* sends `discard`), Undo and Redo (`job.undo`, `job.redo`), Add and Remove setup
   (`job.edit`), and the tool library. **Geometry**: Import part (from the dialog or a typed
   path; `part.import` reads the file
   and reports its sha256, then one `job.edit` adds the part, its id from the file name);
@@ -1736,8 +1736,8 @@ rest are small buttons stacked beside it (`ribbon_stack`), with the fields they 
 name is under it, a thin line after it. The groups, left to right:
 
 * **Job**: New (New job, the machine and name for it), File (Open… with the file dialog as its
-  large button; the job file's path with Open beside it, Open recent, Save, Save as, Save as…
-  and "Discard unsaved edits"), History (Undo, Redo), Setups (Add setup, Remove setup),
+  large button; the job file's path with Open beside it, Open recent, Save, Save as, Save
+  as…), History (Undo, Redo), Setups (Add setup, Remove setup),
   Libraries (the tool library);
 * **Geometry**: Import (Import part… with the file dialog as its large button; the part file's
   path with Import part beside it, "File in inches"), Parts (Show parts, which
@@ -2189,7 +2189,7 @@ files (`no_file_dialog`, `file_dialog_failed`, `unknown_file_type`, `wrong_file_
   name. A file of the wrong kind (a part picked to open, a job picked to import, any other
   extension) is an error that says what to do, and runs nothing; so is a relative path.
 * *Drag-and-drop*: files dropped onto the window are sorted by extension. A job file opens
-  (`job.open`, with the Job tab's *Discard unsaved edits*; at most one per drop, a second is
+  (`job.open`, after the unsaved edits prompt of M2b.14; at most one per drop, a second is
   said); then each part is imported into the open job, or, with none open, into a new job for
   the machine chosen in the Job tab, named after the file, once the file was read
   (`part.import`, `job.new`, `job.edit`). Parts dropped with a job that did not open are not imported into whatever job
@@ -2325,6 +2325,51 @@ line and the status bar covered the window):
   800, 1099, 1100 and 1920 points, and that the export's result and the job status are cut,
   not wrapped; `status_bar` tests the slots. The app's least window size is 800 × 600, the size these tests
   start from.
+
+**Built: the basics (M2b.14, UX-7).** `pathcraft_ui_egui::shortcuts` and `basics`; each key and
+each answer of the prompt runs the code its button runs, so the same commands, and is listed
+in `actions` (`SHORTCUTS`; *Save changes* and *Don't save* in `ACTIONS`, *Cancel* in `LOCAL`):
+
+* *Keyboard shortcuts*: Ctrl+N New job, Ctrl+O Open…, Ctrl+S Save (Save as… for a job without
+  a file), Ctrl+Shift+S Save as…, Ctrl+Z Undo, Ctrl+Y and Ctrl+Shift+Z Redo (⌘ for Ctrl on a
+  Mac); Delete removes what the inspector shows (Remove operation, Remove part) or, with
+  nothing selected, the setup the Setup tab shows (Remove setup); Enter in a field of an
+  editor applies that editor (the operation, part, setup and tool editors and the new ones);
+  F fits the 3D view, 1–4 are its Top, Front, Right and Iso views; Space plays and pauses an
+  open playback, or opens one (Play back). A key fires only where it cannot mean something
+  else (`actions::When`): while a text field has focus only the Ctrl+N/O/S/Shift+S keys (no
+  field uses them) and Enter; Ctrl+Z and Ctrl+Y are the field's own undo there; the plain keys
+  fire only while no widget has keyboard focus, so a focused button keeps Space and Enter. No
+  key fires while the prompt is open. A key does what its button would, where the button
+  could (Ctrl+Z with nothing to undo does nothing). Each button's tooltip names its keys
+  ("Shortcut: Ctrl+S"), the ribbon's, the editors' apply buttons, *Remove part*, the 3D view's
+  Fit and views and the playback's Play and Pause.
+* *The unsaved edits prompt* replaces the "Discard unsaved edits" checkbox (review R1). When
+  New job, Open (typed, Open…, Open recent, an example, a dropped job file) or the window's
+  close button would replace a job with unsaved edits (`job.get`'s `modified`), a modal asks
+  *Save changes* / *Don't save* / *Cancel*, and what was asked for waits. *Save changes* runs
+  `job.save` (Save as…'s dialog for a job without a file) and, once the job is saved, goes on;
+  a failed save or a cancelled dialog stops there. *Don't save* goes on with `discard: true`,
+  the same command the CLI and MCP send. *Cancel*, Escape or a click beside the prompt does
+  nothing. A drop that opens a job waits whole, its parts with it. Closing: the shell cancels
+  eframe's close request (`ViewportCommand::CancelClose`) and asks; an answer that goes on
+  closes the window (`ViewportCommand::Close`), and that close is not asked about again. An
+  unsaved new job counts as unsaved edits, as the engine counts it.
+* *Undo and redo name their step* (review M6): a note over the top of the 3D view for four
+  seconds, "Undid: move face" or "Redid: add pocket", from the summary the edit was recorded
+  with (`job.get`'s `undo` and `redo`, read before the step; `job.undo` also reports it as a
+  note in the Messages tab). The Undo and Redo tooltips name the next step ("Next: move face").
+* *The window title* (review W6): the job's file name, its name too when it differs from the
+  file's ("07-pocket-rect (job.json)"), "(not saved yet)" for a job without a file, and a mark
+  for unsaved edits: "plate.pcjob.json • — PathCraft"; "PathCraft" with no job. It is sent with
+  `ViewportCommand::Title` when it changes.
+* *Tests* (`basics_tests`, and the app's `closing_with_unsaved_edits_asks_first`): every
+  shortcut through the harness's key events against its button's commands and params, the
+  keys that must not fire while typing (and Enter, which applies, only in an editor), the
+  prompt on every path (New job and Ctrl+N, Open, Open…, Ctrl+O, Open recent, a drop, the
+  close request) with each answer, Save changes for a job without a file, the undo and redo
+  note and tooltips, and the title and its viewport command. The snapshot example shows the
+  prompt (`unsaved-prompt`) and an undo's note (`undone`).
 
 **Built: what exists, and what to do next (M2b.10).** The 3D view draws what the job has as
 soon as it has it: an imported part without a setup, in the job frame (`view.scene` returns
