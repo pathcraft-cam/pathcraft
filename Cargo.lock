@@ -1994,6 +1994,7 @@ dependencies = [
  "egui_kittest",
  "log",
  "pathcraft-engine",
+ "pathcraft-import",
  "pathcraft-job",
  "pathcraft-mcp",
  "pathcraft-ui-egui",
