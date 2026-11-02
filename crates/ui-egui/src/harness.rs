@@ -575,14 +575,11 @@ pub fn build_part_setup(s: &mut Script<'_, '_>, part_path: &str) -> Result<(), S
     s.click("Job");
     s.click("Add setup");
     s.type_into("Setup id", "top");
-    s.choose_combo("Stock", "from_part");
+    s.choose_combo("Stock", "Box around a part");
     s.choose("Stock part", &part);
     s.type_into("Stock offset (mm)", "2");
-    s.choose("Material", "aluminium");
-    s.choose("Coordinate origin", "stock_corner");
-    s.choose("Corner X", "min");
-    s.choose("Corner Y", "min");
-    s.choose("Corner Z", "top");
+    s.choose("Material", "Aluminium");
+    s.click("Origin: top front left corner");
     s.click("Add the setup");
     if s.shell().selected_setup() != Some("top") {
         return Err(format!(
