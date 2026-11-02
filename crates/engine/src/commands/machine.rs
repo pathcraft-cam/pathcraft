@@ -25,6 +25,14 @@ pub struct AxisSummary {
     pub name: String,
     /// `linear` or `rotary`.
     pub kind: String,
+    /// The direction it moves the tool relative to the workpiece (linear) or turns about
+    /// (rotary), in machine coordinates.
+    pub dir: [f64; 3],
+    /// A linear axis's travel: from `min` to `max`, mm (absent for a rotary axis).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
 }
 
 /// One machine of the library.
@@ -47,7 +55,8 @@ impl Command for List {
 
     fn docs() -> CommandDocs {
         CommandDocs {
-            summary: "List the machines of the machine library, with their dialect and axes."
+            summary: "List the machines of the machine library, with their dialect and axes (a \
+                      linear axis with its travel)."
                 .into(),
             body: "The library is what the front end loaded at start (`--machines`, \
                    `$PATHCRAFT_MACHINES`, `./machines`), sorted by id. A job names its machine by \
@@ -63,9 +72,9 @@ impl Command for List {
                     "name": "Generic GRBL router 300x300",
                     "dialect": "grbl-1.1",
                     "axes": [
-                        { "name": "X", "kind": "linear" },
-                        { "name": "Y", "kind": "linear" },
-                        { "name": "Z", "kind": "linear" }
+                        { "name": "X", "kind": "linear", "dir": [1.0, 0.0, 0.0], "min": 0.0, "max": 300.0 },
+                        { "name": "Y", "kind": "linear", "dir": [0.0, 1.0, 0.0], "min": 0.0, "max": 300.0 },
+                        { "name": "Z", "kind": "linear", "dir": [0.0, 0.0, 1.0], "min": -80.0, "max": 0.0 }
                     ],
                     "notes": "A generic 3-axis desktop router for tests and examples; not a product. Limits are typical values, check your machine."
                 }]))),
@@ -84,11 +93,26 @@ impl Command for List {
                     axes: m
                         .axes
                         .iter()
-                        .map(|a| AxisSummary {
-                            name: a.name().to_owned(),
-                            kind: match a {
-                                Axis::Linear { .. } => "linear".to_owned(),
-                                Axis::Rotary { .. } => "rotary".to_owned(),
+                        .map(|a| match a {
+                            Axis::Linear {
+                                name,
+                                dir,
+                                min,
+                                max,
+                                ..
+                            } => AxisSummary {
+                                name: name.clone(),
+                                kind: "linear".to_owned(),
+                                dir: *dir,
+                                min: Some(*min),
+                                max: Some(*max),
+                            },
+                            Axis::Rotary { name, dir, .. } => AxisSummary {
+                                name: name.clone(),
+                                kind: "rotary".to_owned(),
+                                dir: *dir,
+                                min: None,
+                                max: None,
                             },
                         })
                         .collect(),

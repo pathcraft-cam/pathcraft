@@ -1324,7 +1324,8 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   builds, DXF, SVG; the format from the extension), `toolpath.generate` (parts
   imported with their sha256 checked, strategy, linking, `ir::validate`), `job.run`,
   `gcode.verify`, `sim.render_png`, `machine.list` (the machine library the front end loaded:
-  id, name, dialect and axes of each machine, for the UI's machine choice), `tools.load` and
+  id, name, dialect and axes of each machine, a linear axis with its direction and travel, for
+  the UI's machine choice and its travel notice, §9.1), `tools.load` and
   `tools.check` (the user's tool library, `pathcraft.tools/1`, from its text or a path, or the
   demo tools of a fresh installation; an edited library checked before a front end stores
   it; M2b.25, §9.1), `view.scene` and `sim.stock` (below), and the editing commands below.
