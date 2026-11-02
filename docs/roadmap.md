@@ -8,23 +8,29 @@ Exit criteria are measurable: corpus metrics, tests and gates, not impressions. 
 the full "before you finish" checklist in [AGENTS.md](../AGENTS.md) passes in CI on every Tier 1
 platform ([architecture §2](architecture.md#platforms-and-toolchain)), plus the wasm check.
 
-CI is GitHub Actions; the repository is on GitHub, private for now. Every run includes
-`cargo xtask ci` and `cargo deny`; pull requests also run `owner-paths`, which lists changes to
+CI is GitHub Actions; the repository is on GitHub, private for now. CI has two tiers (owner
+decision, 2026-11-02): a pull request runs the **quick check**, `cargo xtask ci --quick`, which is
+every gate except the full `cargo test` (the golden and corpus gates still run every corpus job,
+so they catch two pull requests that pass apart and break together), and every push to `main`
+runs the **full** `cargo xtask ci` as the fail-safe. The full local `cargo xtask ci` before a
+pull request is ready is the gate for tests (AGENTS.md, "Picking work"); a red `main` is fixed
+before any other work. Pull requests also run `owner-paths`, which lists changes to
 the oracle's paths and refuses pull requests that mix them with other files (D35). Dependabot keeps Cargo dependencies
 current. While the repository is private, its Actions minutes are limited (macOS counts 10×),
 so pull requests run Linux x86_64, Windows x86_64 and wasm, and every push to `main` plus a
 nightly run covers the full Tier 1 and Tier 2 matrix. An exit criterion counts only once that
 full run is green. The split ends when the repository goes public.
 
-**Reduced CI (D46, temporary).** The Actions minutes are used up, so until they are reinstated
-CI runs only the `gates` job on Linux x86_64 for pull requests and manual runs
-(`cargo xtask ci --no-deny`, which includes the wasm check), plus `owner-paths`. Windows, macOS,
-arm, Tier 2, the wasip1 goldens, `cargo deny`, the runs on `main` and the nightly run are
-switched off, not deleted: setting the repository variable `FULL_CI` to `true` brings them all
+**Reduced CI (D46, temporary).** The Actions minutes are short, so until they are reinstated
+CI runs only the `gates` job on Linux x86_64: the quick check for pull requests, the full
+`cargo xtask ci --no-deny` (which includes the wasm check) for pushes to `main` and manual runs,
+plus `owner-paths`. Windows, macOS, arm, Tier 2, the wasip1 goldens, `cargo deny` and the
+nightly run are switched off, not deleted: setting the repository variable `FULL_CI` to `true` brings them all
 back. Meanwhile every pull request runs the full `cargo xtask ci` (with `cargo deny`) locally and
 says so in its description, and no exit criterion is ticked until the full CI has run green
 again. To save minutes further, draft pull requests run no CI (it starts when the pull request
-is marked ready for review), a new push cancels the run of the commit it replaces, and a pull
+is marked ready for review), a new push cancels the run of the commit it replaces (on a pull
+request, and on `main`, where the newest run covers the commits before it), and a pull
 request that changes only Markdown files (outside `corpus/`) runs just the `assets` and `docs`
 gates.
 
