@@ -1926,13 +1926,14 @@ yet (roadmap, "Open").
 **Built: the bottom panel, the status bar and export (M2.5).** The four rules below are kept
 from what the engine returned for the selected setup's last Calculate; the UI judges nothing:
 
-* *Verify tab* (`bottom_panel`, `findings`): the findings of the last calculation grouped as blocking, warnings and info (collapsed), each with its code,
-  message and place, and a heading with the verdict, the coverage and the counts. They come
+* *Verify tab* (`bottom_panel`, `findings`): the findings of the last calculation grouped as
+  blocking, warnings and info (collapsed), then by operation and kind (M2b.12, below), and a
+  heading with the verdict, the coverage and the counts. They come
   from the oracle's report (each finding with its file, line and point in the setup's WCS) and
   from the pipeline's diagnostics (generation warnings such as `unreachable`, which point into
   the job); a diagnostic that repeats a report finding is listed once, from the report, and
-  one that does not decode is listed with its raw text. Codes with more findings than the
-  report lists (it keeps the worst 20 of each) say how many there are. `job.run` hands out
+  one that does not decode is listed with its raw text. Kinds with more findings than the
+  report lists (it keeps the worst 20 of each) say how many more it counts. `job.run` hands out
   neither the text nor the report of a program the oracle failed (`verified.rs`), so after
   `verification_failed` Calculate runs `sim.render_png` (`size: 1`) on the same setup, which
   reports on failing programs too, for the findings' points; it is in the Commands tab like
@@ -2067,6 +2068,52 @@ cause. A part dropped or imported while no job is open is read (`part.import`) b
 job is started (`job.new`, then `job.edit`), so a file that cannot be read leaves no empty job
 behind (finding M8, listed under UX-16 but done here with the import messages). `ui.state` gives
 each message's `headline` and `cause` and the toast's `more`.
+
+**Built: readable verification (M2b.12, UX-5, D57).** The Verify tab's heading is the verdict
+in words and colour (`findings::Verdict`):
+* "passed", green, only when nothing warns;
+* "passed with N warnings" in the warning colour while any warning stands, a leftover
+  (`unexpected_leftover`) among them, acknowledged or not;
+* "failed with N blocking findings", red;
+* "not verified (code)" when the calculation stopped before the oracle.
+
+N is the report's count (`counts`: every finding, listed or not), not the 20 per kind it lists.
+Under the heading are the coverage and the counts per severity. The findings are grouped by
+severity, then by operation in run order, then by kind. Each group heading names the kind's
+title, the operation (`id · kind · tool`) and the count: "Gouge into the part · pocket · flat6
+(20)". Some findings belong to no single operation, such as material left after the whole
+program or a finding at the program's start; their groups say "whole program". A kind's
+findings that the report counts without listing them say "not listed", as their operation is
+not known. Under each heading are:
+* one sentence on what the kind means for the part (`findings::PART_EFFECTS`: the oracle's
+  codes, tested to cover `oracle::report::code`, and `unreachable`; other codes use their
+  explanation's meaning);
+* the findings, worst first as the report orders them, each with *Locate* and, for a warning,
+  *Acknowledge*;
+* how many more the report counts.
+
+An oracle finding's operation is the one whose lines hold its line: `job.run` and
+`sim.render_png` return the lines each operation wrote (`ops`, §9), for a failing program too.
+Each finding shows its message with numbers at 0.01 (`explain::display_text`, M2b.11:
+`416.00000000000006 mm²` is `416 mm²`) and where it is (X, Y, Z at 0.01, the line of its
+file). Its tooltip keeps the finding as reported, unrounded, with its code's explanation.
+
+This is presentation only:
+* no finding is hidden;
+* the groups' counts add up to the report's (tested);
+* acknowledged warnings stay listed, dimmed;
+* *Locate* works as before, and for an oracle finding it now also selects the operation;
+* the oracle's report is unchanged.
+
+Export needs no acknowledgement for a warning (D57) and stays locked by a blocking finding. The
+strip and the status bar use the same words for the same state:
+* the strip: "all N operations up to date · last result: setup top passed with 42 warnings",
+  its icon and colour following the job's verdicts;
+* the status bar: "Export: setup top passed with 42 warnings" in the warning colour, or
+  "Export locked: setup top failed with 202 blocking findings";
+* the Export tab: "Ready: setup top passed with 42 warnings".
+
+`job.run`'s `verification_failed` message counts the blocking findings the same way.
 
 **Built: the scripted UI tests (M2.8).** `pathcraft_ui_egui::actions` lists every action that
 runs commands: the label of its button (or of the machine choice) and the registry ids it

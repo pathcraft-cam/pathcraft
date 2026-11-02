@@ -9,6 +9,7 @@ use crate::Selection;
 use crate::Shell;
 use crate::findings::GcodeRef;
 use crate::findings::Level;
+use crate::findings::count_of;
 use crate::harness::EngineDispatch;
 use crate::harness::Harness;
 use crate::harness::LIBRARY;
@@ -153,10 +154,9 @@ fn open(h: &mut Harness<'_, Shell>, job: Value) {
     h.run();
 }
 
-/// The text of the Verify tab's warning rows.
+/// The Verify tab's warning rows: each has Acknowledge, or says it is acknowledged.
 fn warning_rows(h: &Harness<'_, Shell>) -> usize {
-    h.query_all_by_label_contains("warning: unexpected_leftover: ")
-        .count()
+    h.query_all_by_label("Acknowledge").count() + h.query_all_by_label("acknowledged").count()
 }
 
 /// The exit criterion "export is disabled while verification fails": a facing pass runs into
@@ -185,10 +185,7 @@ fn export_is_disabled_while_verification_fails() {
 
     click(&mut h, "Calculate all");
     let lock = h.state().export_lock().unwrap();
-    assert!(
-        lock.starts_with("verification of setup top failed with "),
-        "{lock}"
-    );
+    assert!(lock.starts_with("setup top failed with "), "{lock}");
     assert!(export(&h));
     // The reason is in the status bar and in the Export tab.
     assert_eq!(
@@ -218,12 +215,22 @@ fn export_is_disabled_while_verification_fails() {
     );
     let r = h.state().verify_report().unwrap();
     assert_eq!(r.pass, Some(false));
-    let blocks = r.count(Level::Block);
-    assert!(blocks > 0);
+    // The verdict and the lock in the same words, with the report's count (M2b.12).
+    let blocks = r.total(Level::Block);
+    assert!(blocks >= r.count(Level::Block) as u64 && blocks > 0);
+    let words = format!("failed with {}", count_of(blocks, "blocking finding"));
+    assert_eq!(lock, format!("setup top {words}"));
+    h.get_by_label(&format!("Verification of setup top: {words}"));
+    h.get_by_label_contains(&format!("last result: setup top {words}"));
     h.get_by_label(&format!("Blocking (no program is written) ({blocks})"));
-    h.get_all_by_label_contains("blocking: fixture_contact: ")
-        .next()
-        .unwrap();
+    // Grouped by operation and kind: the clamp findings are the facing operation's.
+    h.get_by_label_contains("Tool hits a clamp · op-1 · facing · flat6 (");
+    assert!(
+        r.findings
+            .iter()
+            .filter(|f| f.code == "fixture_contact" && f.gcode.is_some())
+            .all(|f| f.op.as_deref() == Some("op-1"))
+    );
     // The G-code tab has no program to show.
     click(&mut h, "G-code");
     h.get_by_label_contains("No program: the last calculation of setup top failed");
@@ -231,11 +238,17 @@ fn export_is_disabled_while_verification_fails() {
 
     // Click-to-locate: the view centres on the first finding's point and marks it.
     click(&mut h, "Verify");
-    let first = h.state().verify_report().unwrap().findings[0].clone();
+    // The first row is the first finding of the first group (M2b.12).
+    let r = h.state().verify_report().unwrap();
+    let first = r.findings[r.groups()[0].listed[0]].clone();
     let point = first.point.unwrap();
+    h.get_all_by_label("Locate").next().unwrap().scroll_to_me();
+    h.run();
     h.get_all_by_label("Locate").next().unwrap().click();
     h.run();
     assert_eq!(h.state().view().camera().target, point);
+    // An oracle finding names its operation now: Locate selects it too.
+    assert_eq!(h.state().selection(), &Selection::Op("op-1".into()));
     assert_eq!(h.state().view().marker(), Some(point));
 
     // Without the clamp the setup is out of date: still locked, and the old findings are no
@@ -254,7 +267,10 @@ fn export_is_disabled_while_verification_fails() {
     h.get_by_label_contains("The job changed since setup top was calculated");
     click(&mut h, "Calculate all");
     assert_eq!(h.state().export_lock(), None);
-    h.get_by_label("Export: setup top verified");
+    let verdict = h.state().verdict("top").unwrap();
+    assert!(verdict.passed(), "{verdict:?}");
+    h.get_by_label(&format!("Export: setup top {}", verdict.words()));
+    assert_eq!(h.state().export_severity(), verdict.severity());
     assert!(!export(&h));
 }
 
@@ -277,7 +293,23 @@ fn a_warning_stays_visible_until_the_job_changes() {
     let warnings = h.state().verify_report().unwrap().count(Level::Warning);
     assert!(warnings > 0);
     assert_eq!(warning_rows(&h), warnings);
-    h.get_by_label(&format!("Warnings ({warnings})"));
+    // D57: a leftover is a warning; the verdict says so in the warning colour, the same words
+    // in the Verify tab, the strip and the status bar, and export needs no acknowledgement.
+    let total = h.state().verify_report().unwrap().total(Level::Warning);
+    h.get_by_label(&format!("Warnings ({total})"));
+    let words = format!("passed with {}", count_of(total, "warning"));
+    let verdict = h.state().verdict("top").unwrap();
+    assert_eq!(verdict.words(), words);
+    assert_eq!(verdict.severity(), crate::theme::Severity::Warning);
+    h.get_by_label(&format!("Verification of setup top: {words}"));
+    h.get_by_label_contains(&format!("last result: setup top {words}"));
+    h.get_by_label(&format!("Export: setup top {words}"));
+    assert_eq!(
+        h.state().export_severity(),
+        crate::theme::Severity::Warning,
+        "never a clean pass while warnings stand"
+    );
+    h.get_by_label_contains("Material left over · whole program (");
 
     // Acknowledged, it stays listed, marked as acknowledged.
     click(&mut h, "Acknowledge");
