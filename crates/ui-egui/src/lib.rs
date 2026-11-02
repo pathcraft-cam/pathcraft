@@ -27,6 +27,7 @@ pub mod control;
 mod corner_picker;
 mod editors;
 pub mod empty_state;
+mod failed_view;
 pub mod files;
 pub mod findings;
 pub mod fonts;
@@ -37,6 +38,7 @@ pub mod icons;
 pub mod job_tree;
 mod labels;
 pub mod messages;
+pub mod placement;
 mod ribbon;
 pub mod selection;
 mod shortcuts;
@@ -268,7 +270,8 @@ impl Shell {
             params["setup"] = json!(s);
         }
         let result = self.call("view.scene", params);
-        self.view.load(result);
+        // With the last calculation's program, failing or out of date (M2b.13).
+        self.load_scene(result);
         // The coordinate origin is named after the setup's work offset register.
         let register = self
             .ws
@@ -283,6 +286,8 @@ impl Shell {
         self.view.set_origin_label(register);
         self.view_stale = false;
         self.view_setup = self.setup.clone();
+        // The placement notices of the new scene (M2b.16, D59).
+        self.update_notices();
         // The status bar, drawn before the view, shows the scene's bounding boxes.
         self.repaint = true;
     }
@@ -439,6 +444,7 @@ impl Shell {
                         self.view.load(Err(e));
                         self.view_stale = false;
                         self.view_setup = None;
+                        self.update_notices();
                     }
                 }
                 self.central = ui.max_rect();
@@ -531,6 +537,8 @@ mod bottom_tests;
 mod editor_tests;
 #[cfg(test)]
 mod empty_state_tests;
+#[cfg(test)]
+mod failed_view_tests;
 #[cfg(test)]
 mod file_tests;
 #[cfg(test)]

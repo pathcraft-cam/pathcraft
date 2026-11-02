@@ -723,6 +723,14 @@ impl Shell {
         ui.add_space(theme::space::XS);
         let fields = part_fields();
         let key = format!("part:{id}");
+        // The presets (M2b.16) first: placing the part on the stock is what most imports need.
+        // They wait while the editor holds values not applied (a preset would replace them).
+        let dirty = self
+            .ws
+            .forms
+            .get(&key)
+            .is_some_and(|f| f.source == part && f.values != Form::load(&fields, &part).values);
+        self.placement_ui(ui, i, &part, dirty);
         let built = self.form_ui(ui, &key, &part, &fields, "Apply part");
         if let Some(new) = built {
             let place = Place::At(format!("/parts/{i}"));

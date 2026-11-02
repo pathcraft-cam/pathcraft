@@ -277,10 +277,10 @@ impl Shell {
                 "The job changed since the setup was calculated: calculate it again before \
                  exporting."
             }
-            ProgramState::Verified { .. } => {
+            ProgramState::Judged(v) if v.passed() => {
                 "Generated, posted and verified by the oracle: the Verify tab lists its findings."
             }
-            ProgramState::Failed(_) => {
+            ProgramState::Judged(_) => {
                 "The last calculation failed: the Verify tab and the Messages tab say why."
             }
         };

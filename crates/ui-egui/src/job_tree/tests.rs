@@ -128,11 +128,14 @@ fn the_tree_shows_each_nodes_status() {
         row(&h, "Operation pocket").status.map(|s| s.text),
         Some("verified".to_owned())
     );
+    // The program's status is the verdict in the Verify tab's words (M2b.12).
     let program = row(&h, "Program of top");
+    let words = crate::findings::Verdict::of(Ok(()), &h.state().ws.calcs["top"].report).words();
     assert_eq!(
         program.status.as_ref().map(|s| s.text.as_str()),
-        Some("verified")
+        Some(words.as_str())
     );
+    assert!(words.starts_with("passed"), "{words}");
     // Its value counts the program's lines.
     let lines: usize = h
         .state()
@@ -168,16 +171,20 @@ fn the_tree_shows_each_nodes_status() {
     Script::new(&mut h).choose("Verify against part", "block");
     click(&mut h, "Apply setup");
     click(&mut h, "Calculate all");
-    for l in ["Operation pocket", "Program of top"] {
-        assert_eq!(
-            row(&h, l).status.map(|s| s.text),
-            Some("failed: verification_failed".to_owned()),
-            "{l}"
-        );
-    }
     assert_eq!(
-        h.state().program_state("top"),
-        ProgramState::Failed("verification_failed".into())
+        row(&h, "Operation pocket").status.map(|s| s.text),
+        Some("failed: verification_failed".to_owned())
+    );
+    let ProgramState::Judged(verdict) = h.state().program_state("top") else {
+        panic!("not judged: {:?}", h.state().program_state("top"));
+    };
+    assert!(
+        matches!(verdict, crate::findings::Verdict::Failed(n) if n > 0),
+        "{verdict:?}"
+    );
+    assert_eq!(
+        row(&h, "Program of top").status.map(|s| s.text),
+        Some(verdict.words())
     );
 }
 

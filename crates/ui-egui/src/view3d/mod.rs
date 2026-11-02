@@ -9,9 +9,12 @@
 //! [`playback`] (M2.6) plays the program back on the oracle's stock model from `sim.stock`.
 //! [`pick`] (M2b.6) finds the part, contour or toolpath segment under the pointer; hovering
 //! highlights it and clicking selects it ([`ViewSelection`], pure view state the shell shows).
+//! [`failed`] (M2b.13) draws a program the oracle failed dimmed, with its findings marked, and
+//! a toolpath an edit made stale dimmed.
 
 pub mod buffers;
 pub mod camera;
+pub mod failed;
 #[cfg(feature = "wgpu")]
 pub mod gpu;
 pub mod pick;
@@ -92,6 +95,10 @@ pub struct Loaded {
     /// The parts' and the stock's bounds in `frame`, for the status bar (M2.5).
     pub part_bounds: Option<Bounds>,
     pub stock: Option<Bounds>,
+    /// Each part's bounds in `frame`, and where the workpiece frame's zero is in the job frame
+    /// (placement, M2b.16).
+    pub parts: Vec<scene::PartBox>,
+    pub wcs_origin: Option<[f64; 3]>,
     pub segments: usize,
     pub totals: Vec<ClassTotal>,
     pub buffers: Arc<SceneBuffers>,
@@ -234,6 +241,16 @@ pub struct View3d {
     clicked: Option<ViewClick>,
     /// The canvas last frame, in points.
     rect: Option<egui::Rect>,
+    /// A program the oracle failed, drawn dimmed in place of a preview (M2b.13), and why it
+    /// cannot be drawn when it cannot.
+    failed: Option<failed::FailedView>,
+    failed_error: Option<String>,
+    /// The findings marked at their points.
+    marks: Vec<failed::FindingMark>,
+    /// The toolpath shown is out of date (drawn dimmed).
+    out_of_date: bool,
+    /// The shell's notices on the scene (M2b.16, D59), outlined on the canvas.
+    notices: Vec<ViewNotice>,
 }
 
 impl Default for View3d {
@@ -267,6 +284,11 @@ impl View3d {
             hover_key: None,
             clicked: None,
             rect: None,
+            failed: None,
+            failed_error: None,
+            marks: Vec::new(),
+            out_of_date: false,
+            notices: Vec::new(),
         }
     }
 
@@ -280,9 +302,18 @@ impl View3d {
         &self.state
     }
 
-    /// The view shows a toolpath: there is a program to play back (Simulate).
+    /// The view shows a toolpath, a failing program's among them: there is a program to play
+    /// back (Simulate).
     pub fn has_path(&self) -> bool {
-        matches!(&self.state, ViewState::Ready(l) if l.segments > 0)
+        matches!(&self.state, ViewState::Ready(l) if l.segments > 0) || self.failed.is_some()
+    }
+
+    /// No scene: no failing program, no marks.
+    fn drop_failed(&mut self) {
+        self.failed = None;
+        self.failed_error = None;
+        self.marks.clear();
+        self.out_of_date = false;
     }
 
     pub fn camera(&self) -> &Camera {
@@ -312,6 +343,8 @@ impl View3d {
     /// a result that does not decode, is shown in the view.
     pub fn load(&mut self, result: Result<Value, CommandError>) {
         self.notes.clear();
+        // The shell works them out again from the new scene.
+        self.notices.clear();
         self.marker = None;
         self.hover = None;
         self.hover_key = None;
@@ -321,12 +354,14 @@ impl View3d {
                 self.state = ViewState::NoJob;
                 self.clear_playback();
                 self.drop_picks();
+                self.drop_failed();
                 return;
             }
             Err(e) => {
                 self.state = ViewState::Failed(format!("{}: {}", e.code, e.message));
                 self.clear_playback();
                 self.drop_picks();
+                self.drop_failed();
                 return;
             }
         };
@@ -358,6 +393,7 @@ impl View3d {
             self.state = ViewState::Empty;
             self.clear_playback();
             self.drop_picks();
+            self.drop_failed();
             return;
         }
         let built = decoded.and_then(|s| buffers::build(&s).map(|b| (s, b)));
@@ -367,6 +403,7 @@ impl View3d {
                 self.state = ViewState::Failed(format!("the scene does not load: {e}"));
                 self.clear_playback();
                 self.drop_picks();
+                self.drop_failed();
                 return;
             }
         };
@@ -389,6 +426,8 @@ impl View3d {
             has_stock: scene.stock.is_some(),
             part_bounds: scene.part_bounds(),
             stock: scene.stock,
+            parts: scene.part_boxes(),
+            wcs_origin: scene.wcs_origin,
             segments: scene.toolpath.as_ref().map_or(0, |t| t.segments()),
             totals: scene
                 .toolpath
@@ -548,7 +587,8 @@ impl View3d {
     /// the oracle read it, up to the current step, instead of the preview.
     pub fn visible_mask(&self) -> u32 {
         let mask = buffers::visible_mask(&self.hidden, self.show_stock, true);
-        if self.playback.is_none() {
+        // A failing program is drawn from the oracle's reading too (M2b.13).
+        if self.playback.is_none() && self.failed.is_none() {
             return mask;
         }
         let preview = MoveClass::ALL.iter().fold(0u32, |m, c| m | 1 << c.id());
@@ -681,6 +721,7 @@ impl View3d {
             ViewState::Ready(l) => l.clone(),
         };
         self.legend_ui(ui, &loaded);
+        self.failed_ui(ui);
         for n in &self.notes {
             ui.weak(n);
         }
@@ -729,8 +770,10 @@ impl View3d {
         self.handle_picks(ui, &response, rect);
         if !self.gpu {
             self.paint_origin(ui, rect);
+            self.paint_marks(ui, rect);
             self.paint_marker(ui, rect);
             self.paint_picks(ui, rect);
+            self.paint_overlay(ui, rect);
             return;
         }
         #[cfg(feature = "wgpu")]
@@ -739,7 +782,7 @@ impl View3d {
             let uniforms = gpu::Uniforms {
                 view_proj: self.camera.view_proj(self.aspect, l.buffers.origin),
                 eye: d.map(|x| x as f32),
-                palette: buffers::palette(),
+                palette: self.line_palette(),
                 part_color: buffers::PART_COLOR,
                 background: buffers::BACKGROUND,
                 visible: self.visible_mask(),
@@ -777,8 +820,10 @@ impl View3d {
         }
         // Over the scene, so after its paint callback.
         self.paint_origin(ui, rect);
+        self.paint_marks(ui, rect);
         self.paint_marker(ui, rect);
         self.paint_picks(ui, rect);
+        self.paint_overlay(ui, rect);
         #[cfg(not(feature = "wgpu"))]
         let _ = l;
     }
@@ -1008,6 +1053,9 @@ impl View3d {
         }
     }
 }
+
+mod overlay;
+pub use overlay::ViewNotice;
 
 #[cfg(test)]
 mod tests;

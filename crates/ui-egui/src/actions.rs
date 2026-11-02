@@ -15,15 +15,16 @@ pub struct Action {
     /// ([`READS`]).
     pub commands: &'static [&'static str],
     /// Run only after the first command failed with `verification_failed`: `job.run` hands out
-    /// no report of a failing program, `sim.render_png` reports on it (§9.1, M2.5).
-    pub on_failure: Option<&'static str>,
+    /// no report of a failing program, `sim.render_png` reports on it (§9.1, M2.5), and
+    /// `sim.stock` reads the failing program for the 3D view (M2b.13).
+    pub on_failure: &'static [&'static str],
 }
 
 const fn act(label: &'static str, commands: &'static [&'static str]) -> Action {
     Action {
         label,
         commands,
-        on_failure: None,
+        on_failure: &[],
     }
 }
 
@@ -31,7 +32,7 @@ const fn calculate(label: &'static str) -> Action {
     Action {
         label,
         commands: &["job.run"],
-        on_failure: Some("sim.render_png"),
+        on_failure: &["sim.render_png", "sim.stock"],
     }
 }
 
@@ -77,6 +78,16 @@ pub const ACTIONS: &[Action] = &[
     act("Apply operation", &["job.validate", "op.update"]),
     act("Apply part", &["job.validate", "job.edit"]),
     act("Remove part", &["job.edit"]),
+    // The part's placement presets (M2b.16): each one `job.edit` of its transform.
+    act(crate::placement::CENTRE_ON_TOP, &["job.edit"]),
+    act(crate::placement::CENTRE, &["job.edit"]),
+    act(crate::placement::TOP, &["job.edit"]),
+    act(crate::placement::BOTTOM, &["job.edit"]),
+    act(crate::placement::BACK_LEFT, &["job.edit"]),
+    act(crate::placement::BACK_RIGHT, &["job.edit"]),
+    act(crate::placement::FRONT_LEFT, &["job.edit"]),
+    act(crate::placement::FRONT_RIGHT, &["job.edit"]),
+    act(crate::placement::ORIGIN, &["job.edit"]),
     // The 3D view's picked contours as the operation's geometry selection (M2b.6).
     act(crate::selection::USE_PICKED_CONTOURS, &["op.update"]),
     // A tool of the job.
@@ -92,6 +103,11 @@ pub const ACTIONS: &[Action] = &[
     act("Reload view", &["view.scene"]),
     act("Simulate", &["sim.stock"]),
     act("Update stock", &["sim.stock"]),
+    // Locate on an oracle finding, in the Verify tab or as a message's *Show in 3D view*:
+    // playback paused at the finding's step (M2b.13), started as Simulate starts it for a
+    // passing program (a failing one plays from what Calculate read), with the stocks there.
+    act("Locate", &["sim.stock"]),
+    act(crate::messages::SHOW_PLACE, &["sim.stock"]),
     // The prompt before unsaved edits are replaced (M2b.14): *Save changes* runs `job.save`
     // (or *Save as…*'s dialog) and then what was asked for, *Don't save* runs that with
     // `discard: true`: a new job, a job opened, or a drop that opens one and imports parts
@@ -170,12 +186,12 @@ pub const OPENERS: &[(&str, &str)] = &[
     ("Add tool", "Add the tool"),
 ];
 
-/// Buttons that run no command: they cancel an editor, move the 3D view, locate or acknowledge
-/// a finding or a message, clear the messages or show them from the toast, copy text, or are
-/// egui's window controls. Tabs ([`crate::RibbonTab`], [`crate::BottomTab`]), the rows of
-/// the job tree and their fold buttons ([`crate::job_tree::is_tree_label`], M2b.17: a row
-/// only selects its node) and the rows of lists (G-code lines and files, which select) run
-/// none either. The job tree's placeholder rows (M2b.18) only navigate, and belong here.
+/// Buttons that run no command: they cancel an editor, move the 3D view, acknowledge a finding,
+/// show what a message points at, clear the messages or show them from the toast, copy text, or
+/// are egui's window controls. Tabs ([`crate::RibbonTab`], [`crate::BottomTab`]), the rows of
+/// the job tree and their fold buttons ([`crate::job_tree::is_tree_label`], M2b.17: a row only
+/// selects its node) and the rows of lists (G-code lines and files, which select) run none
+/// either. The job tree's placeholder rows (M2b.18) only navigate, and belong here.
 pub const LOCAL: &[&str] = &[
     "Cancel new operation",
     "Cancel new setup",
@@ -185,7 +201,6 @@ pub const LOCAL: &[&str] = &[
     "Front",
     "Right",
     "Iso",
-    "Locate",
     "Acknowledge",
     "Copy",
     "Copy MCP",
@@ -201,7 +216,6 @@ pub const LOCAL: &[&str] = &[
     crate::messages::SHOW_FIELD,
     crate::messages::SHOW_MACHINE,
     crate::messages::SHOW_LINE,
-    crate::messages::SHOW_PLACE,
     crate::messages::SHOW_FINDINGS,
     crate::messages::COPY_DETAILS,
     crate::messages::DETAILS,
@@ -396,9 +410,10 @@ pub fn tooltip(label: &str) -> Option<String> {
             .and_then(|(_, apply)| action(apply))
     })?;
     let mut s = format!("Runs {}", a.commands.join(", then "));
-    if let Some(f) = a.on_failure {
+    if !a.on_failure.is_empty() {
         s.push_str(&format!(
-            " ({f} when verification fails, for the findings' points)"
+            " ({} when verification fails, for the findings' points and the failing program's path)",
+            a.on_failure.join(", then ")
         ));
     }
     Some(s)

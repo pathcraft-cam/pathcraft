@@ -28,7 +28,6 @@ use crate::Shell;
 use crate::editors::kind_icon;
 use crate::editors::material_text;
 use crate::editors::op_kind;
-use crate::findings::Level;
 use crate::icons::Icon;
 use crate::labels;
 use crate::status_bar::mm;
@@ -198,11 +197,9 @@ pub enum ProgramState {
     NotCalculated,
     /// Calculated, and the job changed since.
     OutOfDate,
-    /// Calculated and verified, with this many warnings (D57: never a clean pass while
-    /// warnings stand).
-    Verified { warnings: usize },
-    /// Its last calculation failed with this code.
-    Failed(String),
+    /// Calculated, and judged: the verdict in the same words as the Verify tab, the strip and
+    /// the status bar (M2b.12, D57: never a clean pass while warnings stand).
+    Judged(crate::findings::Verdict),
 }
 
 impl ProgramState {
@@ -216,21 +213,13 @@ impl ProgramState {
             ProgramState::OutOfDate => {
                 s(Icon::OutOfDate, theme::color::WARNING, "out of date".into())
             }
-            ProgramState::Verified { warnings: 0 } => {
-                s(Icon::Verified, theme::color::OK, "verified".into())
-            }
-            ProgramState::Verified { warnings: 1 } => s(
-                Icon::Warning,
-                theme::color::WARNING,
-                "verified, 1 warning".into(),
-            ),
-            ProgramState::Verified { warnings } => s(
-                Icon::Warning,
-                theme::color::WARNING,
-                format!("verified, {warnings} warnings"),
-            ),
-            ProgramState::Failed(code) => {
-                s(Icon::Error, theme::color::ERROR, format!("failed: {code}"))
+            ProgramState::Judged(v) => {
+                let (icon, color) = match v.severity() {
+                    theme::Severity::Ok => (Icon::Verified, theme::color::OK),
+                    theme::Severity::Warning => (Icon::Warning, theme::color::WARNING),
+                    _ => (Icon::Error, theme::color::ERROR),
+                };
+                s(icon, color, v.words())
             }
         }
     }
@@ -386,12 +375,11 @@ impl Shell {
         if statuses.contains(&OpStatus::OutOfDate) || !self.calc_current(setup) {
             return ProgramState::OutOfDate;
         }
-        match &calc.outcome {
-            Ok(_) => ProgramState::Verified {
-                warnings: calc.report.count(Level::Warning),
-            },
-            Err((code, _)) => ProgramState::Failed(code.clone()),
-        }
+        let outcome = match &calc.outcome {
+            Ok(_) => Ok(()),
+            Err((code, _)) => Err(code.as_str()),
+        };
+        ProgramState::Judged(crate::findings::Verdict::of(outcome, &calc.report))
     }
 
     /// Whether the row labelled `label` is folded; the tool library starts folded.
@@ -568,9 +556,7 @@ impl Shell {
                 .sum();
             let state = self.program_state(&id);
             let value = match (&state, lines) {
-                (ProgramState::Verified { .. } | ProgramState::OutOfDate, n) if n > 0 => {
-                    count(n, "line")
-                }
+                (ProgramState::Judged(_) | ProgramState::OutOfDate, n) if n > 0 => count(n, "line"),
                 _ => String::new(),
             };
             let mut r =

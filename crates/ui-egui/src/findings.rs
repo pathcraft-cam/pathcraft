@@ -1,20 +1,35 @@
 //! The Verify tab's findings (architecture §9.1): what one calculation of a setup reported, from
-//! the oracle's report and the pipeline's diagnostics, grouped by severity, each with what it
-//! points at so it can be located.
+//! the oracle's report and the pipeline's diagnostics, grouped by severity, operation and kind,
+//! each with what it points at so it can be located.
 //!
 //! Nothing here judges a program; it reads what the engine returned. Input it cannot read is
 //! kept as a finding with its raw text, never dropped (golden rule 2).
+//!
+//! **Readable verification** (M2b.12, D57). The calculation's [`Verdict`] is said in words and a
+//! colour: "passed" only without warnings, "passed with N warnings" in the warning colour while
+//! warnings stand (a leftover, `unexpected_leftover`, is one), "failed with N blocking
+//! findings". The counts are the report's (`counts`: every finding, listed or not). The findings
+//! are grouped by operation and kind ([`VerifyReport::groups`]), each kind with one sentence on
+//! what it means for the part ([`part_effect`]). An oracle finding's operation is the one whose
+//! lines hold the finding's line (the result's `ops`); findings of no single operation (material
+//! left after the whole program, the program's start and end) are the whole program's. Each
+//! finding is shown with its numbers at 0.01 ([`Finding::display`]); the message as reported
+//! stays in its tooltip. Presentation only: no finding is hidden or dropped, the groups' counts
+//! add up to the report's, and the order within a group is the report's (worst first).
 
 use crate::workspace::location_text;
 use pathcraft_engine::Diagnostic;
 use pathcraft_engine::Location;
 use pathcraft_engine::Severity;
+use pathcraft_engine::explain::display_text;
+use pathcraft_engine::explain::round_numbers;
+use pathcraft_engine::explain::rounded;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
 /// How a finding affects the program, in the order the Verify tab lists them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Level {
     /// An oracle `block` finding or an error: no program is written.
     Block,
@@ -45,6 +60,211 @@ impl Level {
     }
 }
 
+/// `n` and the noun, plural unless `n` is 1: `1 warning`, `42 warnings`.
+pub fn count_of(n: u64, noun: &str) -> String {
+    if n == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{n} {noun}s")
+    }
+}
+
+/// The verdict on one calculation, in words and a colour (D57). The same words stand for the
+/// same state in the Verify tab, the strip and the status bar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    /// The oracle passed the program and nothing warns.
+    Passed,
+    /// The oracle passed the program; this many warnings stand (listed or not, acknowledged or
+    /// not). Never shown as a clean pass.
+    PassedWithWarnings(u64),
+    /// The oracle failed the program with this many blocking findings: nothing is written.
+    Failed(u64),
+    /// The calculation stopped before the oracle judged a program (the error's code).
+    NotVerified(String),
+}
+
+impl Verdict {
+    /// The verdict on a calculation whose command failed with `outcome`'s code (or succeeded),
+    /// with `report` its findings.
+    pub fn of(outcome: Result<(), &str>, report: &VerifyReport) -> Verdict {
+        let blocking = report.total(Level::Block);
+        match outcome {
+            Err(code) if code == pathcraft_engine::commands::run::VERIFICATION_FAILED => {
+                Verdict::Failed(blocking)
+            }
+            Err(code) => Verdict::NotVerified(code.to_owned()),
+            Ok(()) if blocking > 0 => Verdict::Failed(blocking),
+            Ok(()) => match report.total(Level::Warning) {
+                0 => Verdict::Passed,
+                n => Verdict::PassedWithWarnings(n),
+            },
+        }
+    }
+
+    /// The verdict in words, to follow "setup top": `passed`, `passed with 42 warnings`,
+    /// `failed with 20 blocking findings`, `not verified (invalid_job)`.
+    pub fn words(&self) -> String {
+        match self {
+            Verdict::Passed => "passed".to_owned(),
+            Verdict::PassedWithWarnings(n) => format!("passed with {}", count_of(*n, "warning")),
+            Verdict::Failed(0) => "failed".to_owned(),
+            Verdict::Failed(n) => format!("failed with {}", count_of(*n, "blocking finding")),
+            Verdict::NotVerified(code) => format!("not verified ({code})"),
+        }
+    }
+
+    /// Its colour and icon: a clean pass only without warnings.
+    pub fn severity(&self) -> crate::theme::Severity {
+        use crate::theme::Severity;
+        match self {
+            Verdict::Passed => Severity::Ok,
+            Verdict::PassedWithWarnings(_) => Severity::Warning,
+            Verdict::Failed(_) | Verdict::NotVerified(_) => Severity::Error,
+        }
+    }
+
+    /// Whether the oracle passed the program (with or without warnings).
+    pub fn passed(&self) -> bool {
+        matches!(self, Verdict::Passed | Verdict::PassedWithWarnings(_))
+    }
+}
+
+/// What each kind of finding means for the part, in one sentence (the Verify tab's groups): the
+/// oracle's codes (oracle.md §2, tested to cover `oracle::report::code`) and the pipeline's
+/// warnings met most often. Other codes use their explanation's meaning ([`part_effect`]).
+pub const PART_EFFECTS: &[(&str, &str)] = &[
+    // The oracle's blocking findings: the program is not written.
+    (
+        "parse_error",
+        "A line of the program cannot be read, so what the machine would do cannot be checked.",
+    ),
+    (
+        "unsupported_construct",
+        "The program uses a construct whose effect depends on the controller's settings, so what \
+         the machine would do cannot be checked.",
+    ),
+    (
+        "unsupported_axis_mode",
+        "The program needs axes or a tool direction this version cannot check yet.",
+    ),
+    (
+        "unsupported",
+        "The program uses something this version of the verifier cannot judge yet.",
+    ),
+    (
+        "invalid_input",
+        "What the verifier was given cannot be used, so the program cannot be checked.",
+    ),
+    (
+        "preamble",
+        "The program does not set units, plane and absolute mode first, so the machine could \
+         move in the wrong units or mode.",
+    ),
+    (
+        "feed_missing",
+        "A cut would start before any feed rate is set, at a speed nobody chose.",
+    ),
+    (
+        "feed_limit",
+        "A move asks for a faster feed than the machine's axes allow, so it would not run as \
+         programmed.",
+    ),
+    (
+        "rpm_limit",
+        "The spindle speed is outside what the machine's spindle can run.",
+    ),
+    (
+        "unknown_tool",
+        "The program calls a tool number the job does not define, so the wrong tool could be in \
+         the spindle.",
+    ),
+    (
+        "envelope",
+        "A move goes beyond the machine's travel: the machine would stop on a limit or crash.",
+    ),
+    (
+        "rapid_contact",
+        "A rapid move would drive the tool into material: a crash that can break the tool and \
+         damage the part.",
+    ),
+    (
+        "rapid_clearance",
+        "A rapid move passes too close above the work, so a small setup error would make it a \
+         crash.",
+    ),
+    (
+        "shank_contact",
+        "The tool would cut deeper than its flutes, so the shank rubs the material and the tool \
+         can break.",
+    ),
+    (
+        "fixture_contact",
+        "The tool would hit a clamp or fixture: tool, fixture and part can be damaged.",
+    ),
+    (
+        "spindle_off_cut",
+        "The tool would cut while the spindle stands still and would break.",
+    ),
+    (
+        "ramp_angle",
+        "The tool would go down into material more steeply than it can cut, and can break.",
+    ),
+    (
+        "gouge",
+        "The cutter would cut into the finished part: the part would be damaged there.",
+    ),
+    (
+        "part_not_closed",
+        "The part's mesh has holes, so cuts into the part cannot be found.",
+    ),
+    // The oracle's warnings: the program is written.
+    (
+        "unexpected_leftover",
+        "Material stays above the finished shape: the part is not to size there until another \
+         pass or the operator removes it.",
+    ),
+    (
+        "envelope_span_only",
+        "Only the program's size was checked against the machine's travel, not where it lies.",
+    ),
+    (
+        "grid_coarsened",
+        "The stock was checked on a coarser grid, so very small defects can be missed.",
+    ),
+    (
+        "gcode_warning",
+        "The program can be read, but a line in it deserves a look.",
+    ),
+    // The oracle's metrics.
+    (
+        "ignored_leftover",
+        "Material stays where the job means to leave it (a holding tab): remove it after \
+         machining.",
+    ),
+    // The pipeline's warnings met most often.
+    (
+        "unreachable",
+        "The tool is too large for part of the shape (an inside corner, a narrow slot), so \
+         material stays there.",
+    ),
+];
+
+/// One sentence on what findings of `code` mean for the part: [`PART_EFFECTS`], otherwise the
+/// code's explanation.
+pub fn part_effect(code: &str) -> Option<&'static str> {
+    PART_EFFECTS
+        .iter()
+        .find(|(c, _)| *c == code)
+        .map(|(_, s)| *s)
+        .or_else(|| crate::messages::explanation(code).map(|x| x.meaning))
+}
+
+/// The heading of a kind of finding: its explanation's title, or the code.
+pub fn kind_title(code: &str) -> String {
+    crate::messages::explanation(code).map_or_else(|| code.to_owned(), |x| x.title.to_owned())
+}
+
 /// A place in a posted program: the file's index in the setup's files (the oracle's `file`),
 /// 1-based line and byte column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,7 +287,7 @@ pub struct Finding {
     /// A point in the setup's workpiece frame (its WCS), mm.
     pub point: Option<[f64; 3]>,
     pub gcode: Option<GcodeRef>,
-    /// Where it points, as text (a pointer into the job, a file and line, …).
+    /// Where it points, as text (a pointer into the job, a file and line, …), as reported.
     pub place: Option<String>,
 }
 
@@ -77,13 +297,85 @@ impl Finding {
         self.op.is_some() || self.point.is_some() || self.gcode.is_some()
     }
 
-    /// The finding as one line of text.
+    /// The finding as reported, on one line: severity, code, message and place, unrounded (the
+    /// row's tooltip).
     pub fn text(&self) -> String {
         let mut s = format!("{}: {}: {}", self.level.label(), self.code, self.message);
         if let Some(p) = &self.place {
             s.push_str(&format!(" (at {p})"));
         }
         s
+    }
+
+    /// The finding for people to read: its message with numbers at 0.01, and where it is (a
+    /// point as X, Y and Z, a line of a file). A diagnostic of the operation its group names
+    /// says no more than its message; another keeps its place, its numbers rounded.
+    pub fn display(&self) -> String {
+        let message = display_text(&self.message);
+        let message = message.strip_suffix('.').unwrap_or(&message);
+        let mut at = Vec::new();
+        if let Some(p) = self.point {
+            at.push(format!(
+                "X {} Y {} Z {}",
+                rounded(p[0]),
+                rounded(p[1]),
+                rounded(p[2])
+            ));
+        }
+        if let Some(g) = self.gcode {
+            at.push(format!("line {} of file {}", g.line, g.file + 1));
+        }
+        if at.is_empty()
+            && self.op.is_none()
+            && let Some(p) = &self.place
+        {
+            at.push(round_numbers(p));
+        }
+        if at.is_empty() {
+            format!("{message}.")
+        } else {
+            format!("{message}, at {}.", at.join(", "))
+        }
+    }
+}
+
+/// A kind of finding with more findings than the report lists (it keeps the worst of each).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unlisted {
+    pub code: String,
+    /// Its listed findings' level; blocking when none is listed.
+    pub level: Level,
+    /// How many there are in all (the report's `counts`).
+    pub total: u64,
+    /// How many of them the report lists.
+    pub listed: u64,
+}
+
+impl Unlisted {
+    /// How many the report counts without listing them.
+    pub fn more(&self) -> u64 {
+        self.total.saturating_sub(self.listed)
+    }
+}
+
+/// Findings of one kind in one operation (or the whole program), as the Verify tab groups them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Group {
+    pub level: Level,
+    /// The operation; `None` for the whole program (no single operation).
+    pub op: Option<String>,
+    pub code: String,
+    /// Indices into [`VerifyReport::findings`], in the report's order (worst first).
+    pub listed: Vec<usize>,
+    /// Findings of this kind the report counts but does not list (in the whole program's group:
+    /// they may be any operation's).
+    pub unlisted: u64,
+}
+
+impl Group {
+    /// How many findings the group stands for, listed or not.
+    pub fn count(&self) -> u64 {
+        (self.listed.len() as u64).saturating_add(self.unlisted)
     }
 }
 
@@ -95,16 +387,26 @@ pub struct VerifyReport {
     /// The oracle's verdict; `None` when the oracle did not run (the pipeline failed before it).
     pub pass: Option<bool>,
     pub coverage_pct: Option<f64>,
-    /// Codes with more findings than the report lists (it keeps the worst of each code): the
-    /// code and how many there are in all.
-    pub unlisted: Vec<(String, u64)>,
+    /// Kinds with more findings than the report lists.
+    pub unlisted: Vec<Unlisted>,
+    /// The calculated job's operations in run order: id and label (`id · kind · tool`).
+    pub ops: Vec<(String, String)>,
     /// Indices into `findings` of acknowledged warnings. Acknowledged warnings stay listed.
     pub acknowledged: BTreeSet<usize>,
 }
 
 impl VerifyReport {
+    /// Listed findings of `level`.
     pub fn count(&self, level: Level) -> usize {
         self.findings.iter().filter(|f| f.level == level).count()
+    }
+
+    /// Findings of `level`, listed or not: the report's counts.
+    pub fn total(&self, level: Level) -> u64 {
+        self.unlisted
+            .iter()
+            .filter(|u| u.level == level)
+            .fold(self.count(level) as u64, |n, u| n.saturating_add(u.more()))
     }
 
     /// Acknowledges warning `index`; anything else is left as it is.
@@ -123,6 +425,85 @@ impl VerifyReport {
             .filter(|(i, f)| f.level == Level::Warning && !self.acknowledged.contains(i))
             .count()
     }
+
+    /// How operation `op` is named: its label, or its id when the job no longer has it.
+    pub fn op_label(&self, op: &str) -> String {
+        self.ops
+            .iter()
+            .find(|(id, _)| id == op)
+            .map_or_else(|| op.to_owned(), |(_, label)| label.clone())
+    }
+
+    /// The heading of group `g`: the kind's title, where (its operation; the whole program; or,
+    /// for findings only counted, "not listed", since the report names no line for them), and
+    /// how many findings it stands for.
+    pub fn group_heading(&self, g: &Group) -> String {
+        let place = match &g.op {
+            Some(op) => self.op_label(op),
+            None if g.listed.is_empty() => "not listed".to_owned(),
+            None => "whole program".to_owned(),
+        };
+        format!("{} · {place} ({})", kind_title(&g.code), g.count())
+    }
+
+    /// The findings grouped by level, then operation (in run order; the whole program's last),
+    /// then kind (in the order the report lists them), each group in the report's order. Every
+    /// finding is in exactly one group, and a kind's unlisted findings are in its whole-program
+    /// group, so the groups' counts add up to the report's.
+    pub fn groups(&self) -> Vec<Group> {
+        let mut out: Vec<Group> = Vec::new();
+        for (i, f) in self.findings.iter().enumerate() {
+            let k = group_index(&mut out, f.level, f.op.as_ref(), &f.code);
+            if let Some(g) = out.get_mut(k) {
+                g.listed.push(i);
+            }
+        }
+        for u in self.unlisted.iter().filter(|u| u.more() > 0) {
+            let k = group_index(&mut out, u.level, None, &u.code);
+            if let Some(g) = out.get_mut(k) {
+                g.unlisted = g.unlisted.saturating_add(u.more());
+            }
+        }
+        // Operations in run order, then those the job no longer has, then the whole program;
+        // kinds in the order the findings list them. The sort is stable.
+        let first_of = |code: &str| {
+            self.findings
+                .iter()
+                .position(|f| f.code == code)
+                .unwrap_or(usize::MAX)
+        };
+        let op_rank = |op: &Option<String>| match op {
+            Some(op) => (
+                0,
+                self.ops
+                    .iter()
+                    .position(|(id, _)| id == op)
+                    .unwrap_or(usize::MAX),
+            ),
+            None => (1, 0),
+        };
+        out.sort_by_key(|g| (g.level, op_rank(&g.op), first_of(&g.code)));
+        out
+    }
+}
+
+/// The index of the group of `level`, `op` and `code` in `groups`, added at the end when there
+/// is none.
+fn group_index(groups: &mut Vec<Group>, level: Level, op: Option<&String>, code: &str) -> usize {
+    if let Some(k) = groups
+        .iter()
+        .position(|g| g.level == level && g.op.as_ref() == op && g.code == code)
+    {
+        return k;
+    }
+    groups.push(Group {
+        level,
+        op: op.cloned(),
+        code: code.to_owned(),
+        listed: Vec::new(),
+        unlisted: 0,
+    });
+    groups.len() - 1
 }
 
 fn level_of(severity: Severity) -> Level {
@@ -166,9 +547,59 @@ fn op_at(job: &Value, pointer: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// A run of lines one operation wrote (`job.run`'s and `sim.render_png`'s `ops`).
+struct OpRun {
+    op: String,
+    file: usize,
+    first: usize,
+    last: usize,
+}
+
+/// The runs of `ops`; an entry that does not read as one names no operation (its findings
+/// stay, as the whole program's).
+fn op_runs(ops: Option<&Value>) -> Vec<OpRun> {
+    ops.and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|r| {
+                    Some(OpRun {
+                        op: r["op"].as_str()?.to_owned(),
+                        file: index(&r["file"])?,
+                        first: index(&r["first"])?,
+                        last: index(&r["last"])?,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The calculated job's operations in run order, with their labels as the operation list shows
+/// them (`id · kind · tool`).
+fn op_labels(job: &Value) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for setup in job["setups"].as_array().map_or(&[][..], Vec::as_slice) {
+        for op in setup["operations"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice)
+        {
+            let Some(id) = op["id"].as_str() else {
+                continue;
+            };
+            let kind = crate::editors::op_kind(op);
+            let label = match op["tool"].as_str() {
+                Some(tool) => format!("{id} · {kind} · {tool}"),
+                None => format!("{id} · {kind}"),
+            };
+            out.push((id.to_owned(), label));
+        }
+    }
+    out
+}
+
 /// A finding of the oracle's report (oracle.md §2: `code`, `severity`, `file`, `line`,
-/// `column`, `at`, `message`, …).
-fn oracle_finding(f: &Value) -> Finding {
+/// `column`, `at`, `message`, …); its operation is the one whose lines hold its line.
+fn oracle_finding(f: &Value, runs: &[OpRun]) -> Finding {
     let code = f["code"].as_str().unwrap_or("unknown").to_owned();
     // An unknown severity is treated as blocking, never as less than it may be.
     let level = match f["severity"].as_str() {
@@ -200,12 +631,17 @@ fn oracle_finding(f: &Value) -> Finding {
         (None, Some(p)) => Some(format!("({}, {}, {})", p[0], p[1], p[2])),
         (None, None) => None,
     };
+    let op = gcode.and_then(|g| {
+        runs.iter()
+            .find(|r| r.file == g.file && r.first <= g.line && g.line <= r.last)
+            .map(|r| r.op.clone())
+    });
     Finding {
         level,
         code,
         message,
         oracle: true,
-        op: None,
+        op,
         point,
         gcode,
         place,
@@ -257,35 +693,50 @@ fn diagnostic_finding(d: &Value, job: &Value) -> Finding {
     f
 }
 
-/// The findings of one calculation: the oracle's `report` (when the oracle ran), the
-/// pipeline's `diagnostics`, and the command's error (`code`, `message`, `location`) when it
-/// failed for another reason than the oracle's verdict. The report's findings also come back
-/// as diagnostics; each is listed once, from the report, which has its point.
+/// The findings of one calculation: the oracle's `report` (when the oracle ran) with the lines
+/// each operation wrote (`ops`, the result's), the pipeline's `diagnostics`, and the command's
+/// error (`code`, `message`, `location`) when it failed for another reason than the oracle's
+/// verdict. The report's findings also come back as diagnostics; each is listed once, from the
+/// report, which has its point.
 pub fn build(
     job: &Value,
     report: Option<&Value>,
+    ops: Option<&Value>,
     diagnostics: &[Value],
     error: Option<&Value>,
 ) -> VerifyReport {
-    let mut out = VerifyReport::default();
+    let mut out = VerifyReport {
+        ops: op_labels(job),
+        ..VerifyReport::default()
+    };
+    let runs = op_runs(ops);
     let mut from_report = BTreeSet::new();
     if let Some(r) = report.filter(|r| r.is_object()) {
         out.pass = r["pass"].as_bool();
         out.coverage_pct = r["metrics"]["coverage_pct"].as_f64();
         let listed = r["findings"].as_array().map_or(&[][..], Vec::as_slice);
-        let mut per_code: BTreeMap<String, u64> = BTreeMap::new();
+        // Per code: how many are listed, and their level.
+        let mut per_code: BTreeMap<String, (u64, Level)> = BTreeMap::new();
         for f in listed {
-            let f = oracle_finding(f);
+            let f = oracle_finding(f, &runs);
             from_report.insert((f.code.clone(), f.message.clone()));
-            let n = per_code.entry(f.code.clone()).or_insert(0);
-            *n = n.saturating_add(1);
+            let n = per_code.entry(f.code.clone()).or_insert((0, f.level));
+            n.0 = n.0.saturating_add(1);
             out.findings.push(f);
         }
         if let Some(counts) = r["counts"].as_object() {
             for (code, n) in counts {
                 let total = n.as_u64().unwrap_or(0);
-                if total > per_code.get(code).copied().unwrap_or(0) {
-                    out.unlisted.push((code.clone(), total));
+                // A kind none of whose findings is listed counts as blocking, never as less
+                // than it may be.
+                let (listed, level) = per_code.get(code).copied().unwrap_or((0, Level::Block));
+                if total > listed {
+                    out.unlisted.push(Unlisted {
+                        code: code.clone(),
+                        level,
+                        total,
+                        listed,
+                    });
                 }
             }
         }
@@ -317,112 +768,5 @@ pub fn build(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn job() -> Value {
-        json!({ "setups": [{ "id": "top", "operations": [{ "id": "op-1" }, { "id": "op-2" }] }] })
-    }
-
-    #[test]
-    fn findings_are_grouped_and_located() {
-        let report = json!({
-            "pass": false,
-            "findings": [
-                { "code": "unexpected_leftover", "severity": "warn", "file": 0, "line": 0, "column": 0,
-                  "at": [1.0, 2.0, -3.0], "message": "leftover" },
-                { "code": "fixture_contact", "severity": "block", "file": 1, "line": 22, "column": 1,
-                  "at": [104.0, 17.4, -1.0], "message": "clamp" },
-            ],
-            "counts": { "fixture_contact": 57, "unexpected_leftover": 1 },
-            "metrics": { "coverage_pct": 99.5 },
-        });
-        let diagnostics = [
-            // The report's warning again, as job.run returns it: listed once.
-            json!({ "severity": "warning", "code": "unexpected_leftover", "message": "leftover" }),
-            json!({ "severity": "warning", "code": "unreachable", "message": "too narrow",
-                    "location": { "kind": "job", "pointer": "/setups/0/operations/1/geometry" } }),
-            json!({ "severity": "info", "code": "disabled", "message": "off",
-                    "location": { "kind": "op", "op_id": "op-1" } }),
-        ];
-        let r = build(&job(), Some(&report), &diagnostics, None);
-        let codes: Vec<&str> = r.findings.iter().map(|f| f.code.as_str()).collect();
-        assert_eq!(
-            codes,
-            [
-                "fixture_contact",
-                "unexpected_leftover",
-                "unreachable",
-                "disabled"
-            ]
-        );
-        assert_eq!(r.pass, Some(false));
-        assert_eq!(r.coverage_pct, Some(99.5));
-        assert_eq!(r.unlisted, [("fixture_contact".to_owned(), 57)]);
-        let block = &r.findings[0];
-        assert_eq!(
-            block.gcode,
-            Some(GcodeRef {
-                file: 1,
-                line: 22,
-                column: 1
-            })
-        );
-        assert_eq!(block.point, Some([104.0, 17.4, -1.0]));
-        assert_eq!(r.findings[2].op.as_deref(), Some("op-2"));
-        assert_eq!(r.findings[3].op.as_deref(), Some("op-1"));
-        assert_eq!(r.count(Level::Warning), 2);
-    }
-
-    #[test]
-    fn only_warnings_are_acknowledged_and_they_stay_listed() {
-        let diagnostics = [
-            json!({ "severity": "error", "code": "e", "message": "m" }),
-            json!({ "severity": "warning", "code": "w", "message": "m" }),
-        ];
-        let mut r = build(&job(), None, &diagnostics, None);
-        assert_eq!(r.open_warnings(), 1);
-        assert!(!r.acknowledge(0), "a blocking finding is not acknowledged");
-        assert!(r.acknowledge(1));
-        assert!(!r.acknowledge(7));
-        assert_eq!(r.open_warnings(), 0);
-        assert_eq!(r.findings.len(), 2);
-    }
-
-    /// Malformed input is kept as findings, never dropped and never a panic.
-    #[test]
-    fn hostile_reports_and_diagnostics_are_kept() {
-        let report = json!({
-            "pass": "yes",
-            "findings": [
-                { "severity": "catastrophic", "line": -4, "at": [1.0, "x", 2.0] },
-                { "code": "c", "severity": "warn", "line": 1e300, "at": [1.0, 2.0] },
-                7,
-            ],
-            "counts": { "c": "many", "d": 3 },
-        });
-        let diagnostics = [
-            json!("not a diagnostic"),
-            json!({ "severity": "warning", "code": "p", "message": "m",
-                    "location": { "kind": "point", "at": [1.0, 2.0, 3.0] } }),
-            json!({ "severity": "warning", "code": "j", "message": "m",
-                    "location": { "kind": "job", "pointer": "/setups/99/operations/x" } }),
-        ];
-        let error = json!({ "code": "invalid_job", "message": "bad" });
-        let r = build(&job(), Some(&report), &diagnostics, Some(&error));
-        assert_eq!(r.findings.len(), 7);
-        // An unknown severity counts as blocking.
-        assert_eq!(r.findings[0].level, Level::Block);
-        assert_eq!(r.findings[0].point, None);
-        assert!(r.findings.iter().all(|f| f.gcode.is_none()));
-        assert!(r.findings.iter().any(|f| f.code == "unreadable_diagnostic"));
-        assert!(r.findings.iter().any(|f| f.code == "invalid_job"));
-        assert!(r.findings.iter().any(|f| f.point == Some([1.0, 2.0, 3.0])));
-        assert_eq!(r.pass, None);
-        assert_eq!(r.unlisted, [("d".to_owned(), 3)]);
-        // Nothing at all is not a panic either.
-        let empty = build(&Value::Null, Some(&Value::Null), &[], None);
-        assert!(empty.findings.is_empty());
-    }
-}
+#[path = "findings_tests.rs"]
+mod tests;
