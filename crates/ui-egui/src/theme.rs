@@ -199,7 +199,7 @@ pub fn ribbon_text_width(ctx: &egui::Context) -> f32 {
 /// How glyph coverage becomes opacity: a gamma below egui's dark-mode default (about 0.5),
 /// for a heavier stroke of the light bundled face (M2b.24).
 pub const TEXT_COVERAGE: egui::epaint::FontColorTransferFunction =
-    egui::epaint::FontColorTransferFunction::Gamma(0.38);
+    egui::epaint::FontColorTransferFunction::Gamma(0.28);
 
 /// Every text colour on every background the UI draws it on, by name, for the contrast test
 /// (WCAG 2.2 AA, 4.5 : 1 for text, M2b.24): the text hierarchy on the surfaces, the severities
