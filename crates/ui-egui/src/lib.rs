@@ -24,6 +24,7 @@ pub mod actions;
 mod bottom_panel;
 pub mod control;
 mod editors;
+pub mod empty_state;
 pub mod files;
 pub mod findings;
 pub mod fonts;
@@ -265,8 +266,9 @@ impl Shell {
     }
 
     /// Reloads the 3D view from the open job (`view.scene` with `session: true`, for the
-    /// selected setup). Call it after anything that changes what the view shows: opening a
-    /// job, an edit, a Calculate.
+    /// selected setup; a job without a setup shows its parts in the job frame, M2b.10). Call
+    /// it after anything that changes what the view shows: opening a job, an edit, a
+    /// Calculate.
     pub fn refresh_view(&mut self) {
         let mut params = json!({ "session": true });
         if let Some(s) = &self.setup {
@@ -274,6 +276,18 @@ impl Shell {
         }
         let result = self.call("view.scene", params);
         self.view.load(result);
+        // The coordinate origin is named after the setup's work offset register.
+        let register = self
+            .ws
+            .job
+            .as_ref()
+            .zip(self.setup_index())
+            .and_then(|(j, i)| {
+                j.setups().get(i)?["wcs"]["register"]
+                    .as_str()
+                    .map(str::to_owned)
+            });
+        self.view.set_origin_label(register);
         self.view_stale = false;
         self.view_setup = self.setup.clone();
         // The status bar, drawn before the view, shows the scene's bounding boxes.
@@ -412,19 +426,15 @@ impl Shell {
                 // Reload what the view shows after the job, a calculation or the selected
                 // setup changed, before drawing it.
                 if self.view_stale || self.view_setup != self.setup {
-                    if self.ws.job.is_some() && self.setup.is_some() {
+                    if self.ws.job.is_some() {
+                        // A job without a setup too: its parts, in the job frame (M2b.10).
                         self.refresh_view();
                     } else {
-                        // No job, or a job without a setup: nothing to ask the engine for
-                        // (`view.scene` shows one setup).
-                        let e = if self.ws.job.is_none() {
-                            CommandError::new(pathcraft_engine::code::NO_OPEN_JOB, "no job is open")
-                        } else {
-                            CommandError::new(
-                                messages::code::NO_SETUP,
-                                "add a setup to see its part and stock",
-                            )
-                        };
+                        // No job: nothing to ask the engine for.
+                        let e = CommandError::new(
+                            pathcraft_engine::code::NO_OPEN_JOB,
+                            "no job is open",
+                        );
                         self.view.load(Err(e));
                         self.view_stale = false;
                         self.view_setup = None;
@@ -432,6 +442,8 @@ impl Shell {
                 }
                 self.central = ui.max_rect();
                 let action = self.view.ui(ui);
+                // What to do next while the canvas has no toolpath to show (M2b.10).
+                self.empty_state_ui(ui);
                 // No job: the start screen in the view's place (M2b.5).
                 if self.ws.job.is_none() {
                     self.start_screen(ui);
@@ -507,6 +519,8 @@ mod action_tests;
 mod bottom_tests;
 #[cfg(test)]
 mod editor_tests;
+#[cfg(test)]
+mod empty_state_tests;
 #[cfg(test)]
 mod file_tests;
 #[cfg(test)]
