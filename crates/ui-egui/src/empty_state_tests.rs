@@ -174,8 +174,8 @@ fn the_view_asks_for_a_calculation_and_shows_a_failed_one() {
     assert!(s.h.query_by_label("No toolpath").is_none());
     s.h.get_by_label("Calculate the toolpath");
 
-    // Verified against the block it cuts into, the pocket fails verification: no toolpath,
-    // and the empty state points to the findings.
+    // Verified against the block it cuts into, the pocket fails verification: no preview, the
+    // failing program drawn dimmed (M2b.13), and the empty state points to the findings.
     s.choose("Geometry part", "plate");
     s.click("Apply operation");
     s.click("Geometry");
@@ -188,7 +188,10 @@ fn the_view_asks_for_a_calculation_and_shows_a_failed_one() {
     assert_eq!(s.shell().next_step(), Some(Next::Calculate));
     s.click("Calculate this setup");
     // What the ribbon's Calculate setup runs, the findings' points after the failure.
-    assert_eq!(ran(&s), ["job.run", "sim.render_png", "view.scene"]);
+    assert_eq!(
+        ran(&s),
+        ["job.run", "sim.render_png", "sim.stock", "view.scene"]
+    );
     assert_eq!(s.shell().next_step(), Some(Next::Findings));
     s.h.get_by_label("The program did not pass verification");
     s.click("Messages");
@@ -196,10 +199,11 @@ fn the_view_asks_for_a_calculation_and_shows_a_failed_one() {
     assert!(ran(&s).is_empty());
     assert_eq!(s.shell().bottom_tab(), BottomTab::Verify);
 
-    // Undone, the job is no longer the one that failed: calculate again, and it passes.
+    // Undone, the job is no longer the one that failed: its program stays drawn, dimmed, and
+    // the view asks to calculate again (M2b.13); calculated, it passes.
     s.click("Job");
     s.click("Undo");
-    assert_eq!(s.shell().next_step(), Some(Next::Calculate));
+    assert_eq!(s.shell().next_step(), Some(Next::OutOfDate));
     s.click("Calculate this setup");
     assert_eq!(ran(&s), ["job.run", "view.scene"]);
     assert!(loaded(s.shell()).segments > 0);

@@ -1994,20 +1994,22 @@ yet (roadmap, "Open").
 **Built: the bottom panel, the status bar and export (M2.5).** The four rules below are kept
 from what the engine returned for the selected setup's last Calculate; the UI judges nothing:
 
-* *Verify tab* (`bottom_panel`, `findings`): the findings of the last calculation grouped as blocking, warnings and info (collapsed), each with its code,
-  message and place, and a heading with the verdict, the coverage and the counts. They come
+* *Verify tab* (`bottom_panel`, `findings`): the findings of the last calculation grouped as
+  blocking, warnings and info (collapsed), then by operation and kind (M2b.12, below), and a
+  heading with the verdict, the coverage and the counts. They come
   from the oracle's report (each finding with its file, line and point in the setup's WCS) and
   from the pipeline's diagnostics (generation warnings such as `unreachable`, which point into
   the job); a diagnostic that repeats a report finding is listed once, from the report, and
-  one that does not decode is listed with its raw text. Codes with more findings than the
-  report lists (it keeps the worst 20 of each) say how many there are. `job.run` hands out
+  one that does not decode is listed with its raw text. Kinds with more findings than the
+  report lists (it keeps the worst 20 of each) say how many more it counts. `job.run` hands out
   neither the text nor the report of a program the oracle failed (`verified.rs`), so after
   `verification_failed` Calculate runs `sim.render_png` (`size: 1`) on the same setup, which
   reports on failing programs too, for the findings' points; it is in the Commands tab like
   every command. *Locate* selects the finding's operation (Geometry & operations tab), centres
   the 3D view on its point and marks it with a ring (`View3d::look_at`; the view keeps its
-  orientation and zooms in to at most a quarter of the scene), and makes its line the G-code
-  tab's current line, opening that tab when the line is all it has. *Acknowledge* marks a
+  orientation and zooms in to at most a quarter of the scene), opens playback paused at the
+  finding's step (M2b.13, below), and makes its line the G-code tab's current line, opening
+  that tab when the line is all it has. *Acknowledge* marks a
   warning; it stays listed, dimmed. The findings stay while the job is, for that setup, the job
   that was calculated (machine, parts, the setup with its operations, their tools); after any
   other change the tab says that the job changed and how many findings that calculation had,
@@ -2136,9 +2138,96 @@ job is started (`job.new`, then `job.edit`), so a file that cannot be read leave
 behind (finding M8, listed under UX-16 but done here with the import messages). `ui.state` gives
 each message's `headline` and `cause` and the toast's `more`.
 
+**Built: readable verification (M2b.12, UX-5, D57).** The Verify tab's heading is the verdict
+in words and colour (`findings::Verdict`):
+* "passed", green, only when nothing warns;
+* "passed with N warnings" in the warning colour while any warning stands, a leftover
+  (`unexpected_leftover`) among them, acknowledged or not;
+* "failed with N blocking findings", red;
+* "not verified (code)" when the calculation stopped before the oracle.
+
+N is the report's count (`counts`: every finding, listed or not), not the 20 per kind it lists.
+Under the heading are the coverage and the counts per severity. The findings are grouped by
+severity, then by operation in run order, then by kind. Each group heading names the kind's
+title, the operation (`id · kind · tool`) and the count: "Gouge into the part · pocket · flat6
+(20)". Some findings belong to no single operation, such as material left after the whole
+program or a finding at the program's start; their groups say "whole program". A kind's
+findings that the report counts without listing them say "not listed", as their operation is
+not known. Under each heading are:
+* one sentence on what the kind means for the part (`findings::PART_EFFECTS`: the oracle's
+  codes, tested to cover `oracle::report::code`, and `unreachable`; other codes use their
+  explanation's meaning);
+* the findings, worst first as the report orders them, each with *Locate* and, for a warning,
+  *Acknowledge*;
+* how many more the report counts.
+
+An oracle finding's operation is the one whose lines hold its line: `job.run` and
+`sim.render_png` return the lines each operation wrote (`ops`, §9), for a failing program too.
+Each finding shows its message with numbers at 0.01 (`explain::display_text`, M2b.11:
+`416.00000000000006 mm²` is `416 mm²`) and where it is (X, Y, Z at 0.01, the line of its
+file). Its tooltip keeps the finding as reported, unrounded, with its code's explanation.
+
+This is presentation only:
+* no finding is hidden;
+* the groups' counts add up to the report's (tested);
+* acknowledged warnings stay listed, dimmed;
+* *Locate* works as before, and for an oracle finding it now also selects the operation;
+* the oracle's report is unchanged.
+
+Export needs no acknowledgement for a warning (D57) and stays locked by a blocking finding. The
+strip and the status bar use the same words for the same state:
+* the strip: "all N operations up to date · last result: setup top passed with 42 warnings",
+  its icon and colour following the job's verdicts;
+* the status bar: "Export: setup top passed with 42 warnings" in the warning colour, or
+  "Export locked: setup top failed with 202 blocking findings";
+* the Export tab: "Ready: setup top passed with 42 warnings".
+
+`job.run`'s `verification_failed` message counts the blocking findings the same way.
+
+**Built: failed verification in the view (M2b.13, UX-6, review findings M4 and V4).** A
+calculation that fails leaves no preview in the session: `job.run` keeps the program before
+it, so `view.scene` returns an older program for that setup. The view never draws it: for a
+setup whose last calculation failed, the shell drops the toolpath from `view.scene`'s result
+before the view loads it (`failed_view`), so no stale passing path stands beside a failure.
+What is drawn instead comes from what the engine already keeps (no new command):
+* *The failing program.* `job.run` keeps a failing program for playback, so after
+  `verification_failed` Calculate runs, after `sim.render_png`, `sim.stock` on it once (with the
+  path, at the view's `max_cells`), as Simulate would, and keeps the result with the
+  calculation. The view draws its path, as the oracle read it, dimmed towards the background
+  (`view3d::failed::dim`, 35 % of the colour; in the palette, so no buffer is rebuilt) and
+  over the part and the stock (a line pipeline without the depth test: a gouge lies inside the
+  part, which would hide it; a failing program's playback draws its path and tool so too), and a
+  diamond at each blocking (red) or warning (amber) finding's point while the job is the one
+  calculated, the marks the Verify tab lists. A row above the canvas says what it is ("Program
+  that failed verification, drawn dimmed: N segments · M findings marked"), and the canvas's
+  strip says that it failed and that *Locate* plays it back (M2b.10's empty state). Simulate
+  plays it. A `sim.stock` that fails, or a result that does not decode, is said above the
+  canvas, never drawn. The strip counts the failed operations apart from those out of date
+  ("1 of 1 operations failed", in the error colour).
+* *Locate* on an oracle finding (the Verify tab's, and a message's *Show in 3D view* at a
+  finding's point) opens playback paused at the finding's step with the tool shown: the step
+  that runs its line (`SimData::step_of_line`; for a line without a move, the step before it),
+  or the last step for a finding of the whole program. A failing program plays from the result
+  Calculate kept, a passing one as Simulate starts it (`sim.stock`); the oracle's stocks at and
+  around the step are asked for at once (one `sim.stock` without the path), so the stock shown
+  is the one at the tool. The view still centres on the point and rings it, the G-code tab
+  shows the finding's line, and closing the playback shows the dimmed program again.
+* *Out of date.* While the job differs from the one a setup was calculated with (the
+  out-of-date marking, `calc_current`), its toolpath, a failing program's too, is drawn
+  dimmed, without the findings' marks, and the canvas's strip says "Out of date: the job
+  changed since this calculation" with *Calculate this setup*. An undo back to the calculated
+  job, or calculating again, draws it in its colours.
+
+The oracle's paths and findings are unchanged: the view shows what `sim.stock` read and where
+the report put each finding. Tests (`failed_view_tests`, `view3d/failed/tests.rs`): a failing
+calculation drawn dimmed with its marks and no older passing path, *Locate* and *Show in 3D
+view* into playback at the finding's step with the tool and its stock, a passing program's
+warning located the same way, an edit dimming the path until it is calculated again; Calculate,
+*Locate* and *Show in 3D view* in `every_ui_action_maps_to_a_registry_id`.
+
 **Built: the scripted UI tests (M2.8).** `pathcraft_ui_egui::actions` lists every action that
 runs commands: the label of its button (or of the machine choice) and the registry ids it
-runs, `sim.render_png` after a failed verification marked as such. Beside them it lists the
+runs, `sim.render_png` and `sim.stock` after a failed verification marked as such (M2b.13). Beside them it lists the
 buttons that only open an editor, the playback bar's controls (they move the step shown; while
 a playback is open the shell follows it with `sim.stock` without the path, the "follow"), and
 the buttons that run nothing (list rows, the view's and the bottom panel's own buttons, egui's
@@ -2396,13 +2485,15 @@ stock and origin stay in view; a canvas smaller than 160 × 100 points has none.
 * no setup: *Add a setup*, the Job tab's *Add setup* (the new setup's editor);
 * no operation: *Choose an operation* (the Toolpaths tab);
 * not calculated, or changed since: *Calculate this setup*, the Toolpaths tab's *Calculate
-  setup* (`job.run`, and `sim.render_png` after `verification_failed`);
+  setup* (`job.run`, and `sim.render_png` and `sim.stock` after `verification_failed`);
 * a calculation of the job as it is now that failed verification: *Show the findings* (the
   Verify tab);
 * one that failed otherwise: *Show the error* (the Messages tab).
 
 Each button runs the same code as its ribbon counterpart and is in the table of actions
-(`actions.rs`). There is no empty state while a toolpath or a playback is shown. The view
+(`actions.rs`). There is no empty state while a playback, or a toolpath of the job as it is,
+is shown; over a toolpath that is out of date, or a program that failed verification, the
+strip says so (M2b.13, above). The view
 still lists the scene's other diagnostics above the canvas (a part's import warnings, for
 example).
 

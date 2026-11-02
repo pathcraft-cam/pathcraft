@@ -370,6 +370,21 @@ impl<'h, 'a> Script<'h, 'a> {
         self.record(label, from);
     }
 
+    /// Clicks the first of the widgets labelled `label`, for a button every row of a list has
+    /// (the Verify tab's *Locate*).
+    pub fn click_first(&mut self, label: &str) {
+        let from = self.h.state().log().len();
+        if let Some(n) = self.h.get_all_by_label(label).next() {
+            n.scroll_to_me();
+        }
+        self.h.run();
+        if let Some(n) = self.h.get_all_by_label(label).next() {
+            n.click();
+        }
+        self.h.run();
+        self.record(label, from);
+    }
+
     /// Clicks the widget labelled `label` and runs `frames` frames, for what keeps repainting
     /// (playback while it plays), where running until the UI settles would never end.
     pub fn click_frames(&mut self, label: &str, frames: usize) {

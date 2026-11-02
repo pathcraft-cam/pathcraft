@@ -1,0 +1,119 @@
+//! What the 3D view shows of the selected setup's last calculation (architecture §9.1,
+//! M2b.13, review findings M4 and V4), and *Locate* into its playback.
+//!
+//! * A calculation that failed leaves no preview in the session (`job.run` keeps the program
+//!   before it), so the view never draws the toolpath `view.scene` returns for a setup whose
+//!   last calculation failed: it is an older program's (V4). A program the oracle failed is
+//!   drawn instead, dimmed, from the `sim.stock` result Calculate read after the failure, with
+//!   a mark at each of its findings while the job is the one calculated.
+//! * A toolpath shown while the job differs from the one calculated (the out-of-date marking
+//!   of the calculations, [`Shell::calc_current`]) is drawn dimmed, and the canvas's note says
+//!   to calculate (`crate::empty_state`, [`crate::empty_state::Next::OutOfDate`]).
+//! * *Locate* on an oracle finding opens playback of the setup's program paused at the
+//!   finding's step, with the tool shown: the step that runs the finding's line, or the last
+//!   step for a finding of the whole program. A failing program plays from the result Calculate
+//!   already has; a passing one as *Simulate* starts it (`sim.stock`). The stocks at and
+//!   around that step are asked for at once, so the stock shown is the oracle's at that step.
+
+use crate::Shell;
+use crate::findings::Finding;
+use crate::findings::Level;
+use crate::view3d::failed::FindingMark;
+use pathcraft_engine::CommandError;
+use serde_json::Value;
+
+impl Shell {
+    /// Takes `view.scene`'s result for the selected setup: without the toolpath when the
+    /// setup's last calculation failed (that toolpath is an earlier program's), then the
+    /// failing program, the findings' marks and whether what is drawn is out of date.
+    pub(crate) fn load_scene(&mut self, mut result: Result<Value, CommandError>) {
+        let failed = self
+            .setup
+            .as_ref()
+            .and_then(|s| self.ws.calcs.get(s))
+            .is_some_and(|c| c.outcome.is_err());
+        if failed
+            && let Ok(v) = &mut result
+            && let Some(value) = v.get_mut("value").and_then(Value::as_object_mut)
+        {
+            value.remove("toolpath");
+        }
+        self.view.load(result);
+        self.sync_view();
+    }
+
+    /// Hands the view what it shows of the selected setup's last calculation besides the scene.
+    pub(crate) fn sync_view(&mut self) {
+        let Some(setup) = self.setup.clone() else {
+            self.view.show_failed(None);
+            self.view.set_marks(Vec::new());
+            self.view.set_out_of_date(false);
+            return;
+        };
+        let current = self.calc_current(&setup);
+        let calc = self.ws.calcs.get(&setup);
+        let failed = calc.and_then(|c| c.failed.clone());
+        // The marks follow the Verify tab: the findings of the job as it was calculated.
+        let marks = match calc {
+            Some(c) if current && c.failed.is_some() => c
+                .report
+                .findings
+                .iter()
+                .filter(|f| f.level != Level::Info)
+                .filter_map(|f| {
+                    Some(FindingMark {
+                        at: f.point?,
+                        blocking: f.level == Level::Block,
+                    })
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let stale = calc.is_some() && !current;
+        self.view.show_failed(failed);
+        self.view.set_marks(marks);
+        self.view.set_out_of_date(stale);
+    }
+
+    /// *Locate* into playback: opens the selected setup's program paused at the step of oracle
+    /// finding `f` with the tool shown, and asks for the oracle's stocks there. Returns whether
+    /// a playback shows the finding's step.
+    pub(crate) fn play_to_finding(&mut self, f: &Finding) -> bool {
+        let Some(setup) = self.setup.clone() else {
+            return false;
+        };
+        if !f.oracle || !(f.gcode.is_some() || f.point.is_some()) {
+            return false;
+        }
+        let open = self.view.playback().is_some_and(|p| p.data.setup == setup);
+        if !open {
+            if self.view.failed().is_some() {
+                if !self.view.play_failed() {
+                    return false;
+                }
+            } else if self.view.has_path() {
+                self.start_playback();
+            } else {
+                return false;
+            }
+        }
+        let Some(p) = self.view.playback() else {
+            return false;
+        };
+        let k = match f.gcode {
+            Some(g) => p.data.step_of_line(g.file, g.line),
+            // A finding of the whole program (material left after it): the final stock.
+            None => p.data.steps(),
+        };
+        self.view.seek_playback(k);
+        // The G-code tab follows the step now; a finding's own line, set after this, stays.
+        self.follow_playback();
+        let batch = self
+            .view
+            .playback()
+            .map(|p| p.next_batch())
+            .unwrap_or_default();
+        self.playback_stocks(&batch);
+        true
+    }
+}
