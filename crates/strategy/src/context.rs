@@ -96,6 +96,14 @@ impl Context {
             })?
             .tool
             .clone();
+        let SetupFrame {
+            stock,
+            wcs_origin: origin,
+        } = setup_frame(job, setup, part_bbox)?;
+        let to_wp = |b: Aabb3| Aabb3 {
+            min: b.min - origin,
+            max: b.max - origin,
+        };
         let bbox = |part: &str, at: String| {
             part_bbox(part).ok_or_else(|| {
                 StrategyError::new(
@@ -105,70 +113,6 @@ impl Context {
                 )
             })
         };
-
-        let shape_at = format!("{setup_pointer}/stock/shape");
-        let stock = match &s.stock.shape {
-            StockShape::Box { min, max } => Aabb3 {
-                min: v(*min),
-                max: v(*max),
-            },
-            StockShape::FromPart { part, offset } => {
-                let b = bbox(part, format!("{shape_at}/from_part/part"))?;
-                let o = Vec3::new(*offset, *offset, *offset);
-                Aabb3 {
-                    min: b.min - o,
-                    max: b.max + o,
-                }
-            }
-            StockShape::Cylinder { .. } => {
-                return Err(StrategyError::new(
-                    code::UNSUPPORTED_AXIS_MODE,
-                    format!("{shape_at}/cylinder"),
-                    "cylinder stock needs rotary work",
-                ));
-            }
-            StockShape::FromMesh { .. } => {
-                return Err(StrategyError::new(
-                    code::UNSUPPORTED,
-                    format!("{shape_at}/from_mesh"),
-                    "stock from a mesh is not implemented yet",
-                ));
-            }
-        };
-
-        let wcs_at = format!("{setup_pointer}/wcs");
-        if s.wcs.orientation != ROT_IDENTITY {
-            return Err(StrategyError::new(
-                code::UNSUPPORTED,
-                format!("{wcs_at}/orientation"),
-                "a rotated workpiece frame is not implemented yet",
-            ));
-        }
-        let origin = match &s.wcs.origin {
-            WcsOrigin::StockCorner { x, y, z } => Vec3::new(
-                side(*x, stock.min.x, stock.max.x),
-                side(*y, stock.min.y, stock.max.y),
-                match z {
-                    Face::Top => stock.max.z,
-                    Face::Bottom => stock.min.z,
-                },
-            ),
-            WcsOrigin::StockTopCenter => Vec3::new(
-                (stock.min.x + stock.max.x) / 2.0,
-                (stock.min.y + stock.max.y) / 2.0,
-                stock.max.z,
-            ),
-            WcsOrigin::PartPoint { part, point } => {
-                bbox(part, format!("{wcs_at}/origin/part_point/part"))?;
-                v(*point)
-            }
-            WcsOrigin::Explicit(p) => v(*p),
-        };
-        let to_wp = |b: Aabb3| Aabb3 {
-            min: b.min - origin,
-            max: b.max - origin,
-        };
-        let stock = to_wp(stock);
 
         let part = o
             .geometry
@@ -240,6 +184,111 @@ impl Context {
             },
         })
     }
+}
+
+/// A setup's stock and coordinate origin, which need no operation (architecture §3): the
+/// stock box in the setup's workpiece frame and the WCS origin in the job frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SetupFrame {
+    /// The stock's bounding box in the workpiece frame (mm).
+    pub stock: Aabb3,
+    /// The WCS origin in the job frame (part meshes move by minus this into the workpiece
+    /// frame).
+    pub wcs_origin: Vec3,
+}
+
+/// Resolves the stock and the WCS origin of setup `setup`, as [`Context::from_job`] does for
+/// each of its operations; `part_bbox` as there. A stock or frame v1 cannot machine (a
+/// cylinder, a stock from a mesh, a rotated workpiece frame) is an error, never a box or an
+/// unrotated frame in its place (rule 7).
+pub fn setup_frame(
+    job: &Job,
+    setup: usize,
+    part_bbox: &dyn Fn(&str) -> Option<Aabb3>,
+) -> Result<SetupFrame, StrategyError> {
+    let setup_pointer = format!("/setups/{setup}");
+    let s = job.setups.get(setup).ok_or_else(|| {
+        StrategyError::new(
+            code::INVALID_VALUE,
+            "/setups",
+            format!("the job has no setup {setup}"),
+        )
+    })?;
+    let bbox = |part: &str, at: String| {
+        part_bbox(part).ok_or_else(|| {
+            StrategyError::new(
+                code::UNKNOWN_REFERENCE,
+                at,
+                format!("no geometry for part `{part}`"),
+            )
+        })
+    };
+
+    let shape_at = format!("{setup_pointer}/stock/shape");
+    let stock = match &s.stock.shape {
+        StockShape::Box { min, max } => Aabb3 {
+            min: v(*min),
+            max: v(*max),
+        },
+        StockShape::FromPart { part, offset } => {
+            let b = bbox(part, format!("{shape_at}/from_part/part"))?;
+            let o = Vec3::new(*offset, *offset, *offset);
+            Aabb3 {
+                min: b.min - o,
+                max: b.max + o,
+            }
+        }
+        StockShape::Cylinder { .. } => {
+            return Err(StrategyError::new(
+                code::UNSUPPORTED_AXIS_MODE,
+                format!("{shape_at}/cylinder"),
+                "cylinder stock needs rotary work",
+            ));
+        }
+        StockShape::FromMesh { .. } => {
+            return Err(StrategyError::new(
+                code::UNSUPPORTED,
+                format!("{shape_at}/from_mesh"),
+                "stock from a mesh is not implemented yet",
+            ));
+        }
+    };
+
+    let wcs_at = format!("{setup_pointer}/wcs");
+    if s.wcs.orientation != ROT_IDENTITY {
+        return Err(StrategyError::new(
+            code::UNSUPPORTED,
+            format!("{wcs_at}/orientation"),
+            "a rotated workpiece frame is not implemented yet",
+        ));
+    }
+    let origin = match &s.wcs.origin {
+        WcsOrigin::StockCorner { x, y, z } => Vec3::new(
+            side(*x, stock.min.x, stock.max.x),
+            side(*y, stock.min.y, stock.max.y),
+            match z {
+                Face::Top => stock.max.z,
+                Face::Bottom => stock.min.z,
+            },
+        ),
+        WcsOrigin::StockTopCenter => Vec3::new(
+            (stock.min.x + stock.max.x) / 2.0,
+            (stock.min.y + stock.max.y) / 2.0,
+            stock.max.z,
+        ),
+        WcsOrigin::PartPoint { part, point } => {
+            bbox(part, format!("{wcs_at}/origin/part_point/part"))?;
+            v(*point)
+        }
+        WcsOrigin::Explicit(p) => v(*p),
+    };
+    Ok(SetupFrame {
+        stock: Aabb3 {
+            min: stock.min - origin,
+            max: stock.max - origin,
+        },
+        wcs_origin: origin,
+    })
 }
 
 fn v(a: [f64; 3]) -> Vec3 {
