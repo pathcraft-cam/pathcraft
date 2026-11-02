@@ -101,6 +101,10 @@ binaries, files, schema ids).
    branch carries it (`git branch -a --list '*<ID>*'`). Claim it with a **draft pull request**
    titled `<ID>: <summary>` on your first commit (without GitHub: your branch `<ID>-<slug>`).
    Drafts run no CI; mark the pull request ready for review once local `cargo xtask ci` passes.
+   CI on a pull request is only the quick check (no full `cargo test`), so the full local run is
+   the gate for tests; `main` runs the full set after every merge. **A red `main` comes first:**
+   while CI on `main` fails, the next work is the fix (a `chore:` pull request), and no package
+   starts from the red commit.
    When every open package of a milestone waits on the owner, a package of the next milestone
    that does not depend on them may start (D41); free packages of the earlier one come first.
 2. **One pull request per work package** (D32); combine only what cannot be reviewed apart, and

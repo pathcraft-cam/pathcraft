@@ -25,7 +25,10 @@ const USAGE: &str = "\
 usage: cargo xtask <command>
 
 commands:
-  ci [--no-deny]   run every gate below plus fmt, clippy, test and cargo deny
+  ci [--no-deny] [--quick]
+                   run every gate below plus fmt, clippy, test and cargo deny; --quick
+                   leaves out `cargo test` (the gates below still run their own tests):
+                   CI's pull request check, while `main` runs the full set
   layers           crate layer rules, licence fields and lint headers (architecture §2)
   wasm-check       build the L0–L5 and L4½ crates for wasm32-unknown-unknown (§11)
   assets           every asset attributed, no font files (golden rule 8)
@@ -48,7 +51,7 @@ const PENDING_GATES: &[&str] = &[];
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
-        Some("ci") => ci(args.iter().any(|a| a == "--no-deny")),
+        Some("ci") => ci(has(&args, "--no-deny"), has(&args, "--quick")),
         Some("layers") => workspace_root().and_then(|root| layers(&root)),
         Some("wasm-check") => workspace_root().and_then(|root| wasm_check(&root)),
         Some("assets") => workspace_root().and_then(|root| assets(&root)),
@@ -262,7 +265,8 @@ fn docs(root: &Path) -> Result<(), String> {
 }
 
 /// Every gate in order; runs them all and reports each failure, so one run shows everything.
-fn ci(no_deny: bool) -> Result<(), String> {
+/// `quick` leaves out the full `cargo test` and names it as not run.
+fn ci(no_deny: bool, quick: bool) -> Result<(), String> {
     let root = workspace_root()?;
     let cargo_step = |args: &[&str]| {
         let mut cmd = cargo();
@@ -286,10 +290,14 @@ fn ci(no_deny: bool) -> Result<(), String> {
                 ])
             }),
         ),
-        (
+    ];
+    if !quick {
+        steps.push((
             "test",
             Box::new(|| cargo_step(&["test", "--workspace", "--locked"])),
-        ),
+        ));
+    }
+    steps.extend::<Vec<Step>>(vec![
         ("layers", Box::new(|| layers(&root))),
         ("wasm-check", Box::new(|| wasm_check(&root))),
         ("assets", Box::new(|| assets(&root))),
@@ -297,7 +305,7 @@ fn ci(no_deny: bool) -> Result<(), String> {
         ("golden", Box::new(|| golden(&root, false))),
         ("floors --check", Box::new(|| floors(&root, true, false))),
         ("verify-corpus", Box::new(|| verify_corpus(&root))),
-    ];
+    ]);
     if !no_deny {
         steps.push((
             "deny",
@@ -314,6 +322,9 @@ fn ci(no_deny: bool) -> Result<(), String> {
         }
     }
     let mut skipped: Vec<&str> = PENDING_GATES.to_vec();
+    if quick {
+        skipped.push("test (--quick)");
+    }
     if no_deny {
         skipped.push("deny (--no-deny)");
     }

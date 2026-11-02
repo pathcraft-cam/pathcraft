@@ -1,11 +1,15 @@
-# Reduced CI (D46, docs/roadmap.md): while the Actions minutes are exhausted, pull requests run
-# only `cargo xtask ci --no-deny` on Linux x86_64 (which includes the wasm check). The other jobs,
-# the other platforms, the runs on main and the nightly run come back when the repository
-# variable FULL_CI is set to "true"; contributors run `cargo xtask ci` (with cargo deny) locally.
-# Reinstating the full CI is open in docs/roadmap.md.
+# Two tiers (docs/roadmap.md, "CI"): a pull request runs the quick check
+# (`cargo xtask ci --no-deny --quick`: every gate but the full `cargo test`; the golden and
+# corpus gates still run the corpus), and every push to main runs the full
+# `cargo xtask ci --no-deny` as the fail-safe. Contributors run the full `cargo xtask ci` (with
+# cargo deny) locally before a pull request is ready; a red main is fixed before anything else.
+# Reduced CI (D46): while the Actions minutes are short, everything runs on Linux x86_64 only.
+# The other jobs, the other platforms and the nightly run come back when the repository variable
+# FULL_CI is set to "true"; reinstating the full CI is open in docs/roadmap.md.
 # To save minutes, pull requests run CI only once they are ready for review (not as drafts), a new
-# push cancels the run of the commit it replaces, and a pull request that changes only Markdown
-# runs just the `assets` and `docs` gates.
+# push cancels the run it replaces (on a pull request, and on main, where the newest run covers
+# the commits before it), and a pull request or push to main that changes only Markdown runs
+# just the `assets` and `docs` gates.
 name: ci
 
 on:
@@ -21,11 +25,12 @@ on:
 permissions:
   contents: read
 
-# A new push to a pull request cancels the run for the commit it replaces; runs on main, the
+# A new push to a pull request or to main cancels the run for the commit it replaces; the
 # nightly run and manual runs are never cancelled.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.event.pull_request.number
+    || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -34,9 +39,10 @@ env:
 jobs:
   # Every gate of `cargo xtask ci` except cargo deny, which runs in its own job.
   gates:
-    # Reduced CI (D46): pull requests and manual runs only, Linux x86_64 only. Never on drafts.
+    # Pull requests (quick), pushes to main and manual runs (full); the nightly run only with
+    # FULL_CI (D46). Never on drafts.
     if: (vars.FULL_CI == 'true' || github.event_name == 'pull_request'
-      || github.event_name == 'workflow_dispatch')
+      || github.event_name == 'push' || github.event_name == 'workflow_dispatch')
       && github.event.pull_request.draft != true
     name: gates (${{ matrix.os }})
     strategy:
@@ -54,22 +60,30 @@ jobs:
         with:
           # `xtask docs` reads the `Dn:` commits of the whole history.
           fetch-depth: 0
-      # A pull request whose every changed file is Markdown needs only the gates that read
-      # Markdown. Corpus READMEs are excluded: a test checks that they exist.
+      # A pull request or a push to main whose every changed file is Markdown needs only the
+      # gates that read Markdown. A corpus part's README counts as Markdown when it is edited,
+      # not when it is added, deleted or renamed: a test checks that every part has one.
+      # Nightly and manual runs always run everything.
       - name: markdown-only change?
         id: changes
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         shell: bash
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          changed=$(git diff --name-only "$BASE...$HEAD")
           markdown_only=true
-          [ -n "$changed" ] || markdown_only=false
-          while IFS= read -r f; do
+          # A push without a usable previous commit (a new branch, a force-push) runs everything.
+          if changed=$(git diff --name-status --no-renames "$BASE...$HEAD" 2>/dev/null); then
+            [ -n "$changed" ] || markdown_only=false
+          else
+            markdown_only=false
+            changed=""
+          fi
+          while IFS=$'\t' read -r status f; do
+            [ -n "$f" ] || continue
             case "$f" in
-              corpus/*) markdown_only=false ;;
+              corpus/*/README.md) [ "$status" = M ] || markdown_only=false ;;
               *.md) ;;
               *) markdown_only=false ;;
             esac
@@ -85,7 +99,11 @@ jobs:
         with:
           # A Markdown-only run builds only xtask; its cache would be incomplete.
           save-if: ${{ steps.changes.outputs.markdown_only != 'true' }}
-      - if: steps.changes.outputs.markdown_only != 'true'
+      - name: quick check (pull request)
+        if: github.event_name == 'pull_request' && steps.changes.outputs.markdown_only != 'true'
+        run: cargo xtask ci --no-deny --quick
+      - name: full check (main, nightly, manual)
+        if: github.event_name != 'pull_request' && steps.changes.outputs.markdown_only != 'true'
         run: cargo xtask ci --no-deny
       - if: steps.changes.outputs.markdown_only == 'true'
         run: cargo xtask assets && cargo xtask docs
