@@ -566,7 +566,8 @@ impl View3d {
     pub fn ui(&mut self, ui: &mut Ui) -> Option<ViewAction> {
         let least = crate::theme::size::canvas_min(ui.ctx().content_rect().size()).y;
         let rows = match self.state {
-            ViewState::Ready(_) => {
+            // An empty canvas keeps its least size too: the shell's empty state is drawn on it.
+            ViewState::Ready(_) | ViewState::Empty => {
                 (ui.available_height() - least - ui.spacing().item_spacing.y).max(0.0)
             }
             _ => ui.available_height(),
@@ -579,9 +580,21 @@ impl View3d {
             .inner;
         match loaded {
             Some(l) => self.canvas_ui(ui, &l),
+            None if matches!(self.state, ViewState::Empty) => self.empty_canvas_ui(ui),
             None => self.rect = None,
         }
         action
+    }
+
+    /// The canvas without a scene, for the shell's empty state (M2b.10): the background colour
+    /// over the room the rows above left.
+    fn empty_canvas_ui(&mut self, ui: &mut Ui) {
+        let size = ui.available_size().max(egui::vec2(32.0, 32.0));
+        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        let [r, g, b, _] = buffers::BACKGROUND.map(|x| (x * 255.0) as u8);
+        ui.painter()
+            .rect_filled(rect, 0.0, egui::Color32::from_rgb(r, g, b));
+        self.rect = Some(rect);
     }
 
     /// The rows above the canvas; the scene to draw when there is one.
@@ -650,14 +663,8 @@ impl View3d {
                 for n in &self.notes {
                     ui.weak(n);
                 }
-                // The canvas, empty: the shell's empty state is drawn on it (M2b.10).
-                let size = ui.available_size().max(egui::vec2(32.0, 32.0));
-                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                let [r, g, b, _] = buffers::BACKGROUND.map(|x| (x * 255.0) as u8);
-                ui.painter()
-                    .rect_filled(rect, 0.0, egui::Color32::from_rgb(r, g, b));
-                self.rect = Some(rect);
-                return action;
+                // The canvas, empty, is drawn below the rows (`empty_canvas_ui`).
+                return (None, action);
             }
             ViewState::Failed(e) => {
                 ui.colored_label(ui.visuals().error_fg_color, e.clone());
