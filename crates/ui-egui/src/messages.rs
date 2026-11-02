@@ -1236,7 +1236,8 @@ impl Shell {
             });
             ui.add(egui::Label::new(egui::RichText::new(m.cause()).color(text)).wrap());
             let details = card_details(m, wrapped);
-            ui.horizontal(|ui| {
+            // Wrapped, so what to do stays readable in a narrow panel.
+            ui.horizontal_wrapped(|ui| {
                 let (label, icon, hint) = button_for(located.as_ref().map(|(_, t)| t));
                 if ui
                     .add(ActionButton::new(label).icon(icon).small())
