@@ -100,6 +100,17 @@ pub(crate) struct Calc {
     pub report: crate::findings::VerifyReport,
 }
 
+impl Calc {
+    /// Its verdict in words and colour (M2b.12, D57).
+    pub fn verdict(&self) -> crate::findings::Verdict {
+        let outcome = match &self.outcome {
+            Ok(_) => Ok(()),
+            Err((code, _)) => Err(code.as_str()),
+        };
+        crate::findings::Verdict::of(outcome, &self.report)
+    }
+}
+
 /// An operation's state in the list (§9.1: verified or out of date).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpStatus {
@@ -341,17 +352,18 @@ impl Shell {
                 return;
             };
             let mut report = None;
+            // The lines each operation wrote, which name the operation of a finding.
+            let mut ops = None;
             let mut diagnostics: Vec<Value>;
             let mut error = None;
             let outcome = match self.call("job.run", json!({ "session": true, "setup": id })) {
                 Ok(v) => {
-                    self.ws.last_result = Some(format!("setup {id}: verified"));
                     report = Some(v["value"]["report"].clone());
+                    ops = Some(v["value"]["ops"].clone());
                     diagnostics = v["diagnostics"].as_array().cloned().unwrap_or_default();
                     Ok(v["value"].clone())
                 }
                 Err(e) => {
-                    self.ws.last_result = Some(format!("setup {id}: failed ({})", e.code));
                     if e.code == VERIFICATION_FAILED {
                         // The findings are the Verify tab's; the message points there.
                         let summary = CommandError::new(&e.code, e.message.clone());
@@ -371,6 +383,7 @@ impl Shell {
                         let p = json!({ "session": true, "setup": id, "size": 1 });
                         if let Ok(r) = self.call("sim.render_png", p) {
                             report = Some(r["value"]["report"].clone());
+                            ops = Some(r["value"]["ops"].clone());
                             diagnostics = r["diagnostics"].as_array().cloned().unwrap_or_default();
                         }
                     } else {
@@ -383,20 +396,56 @@ impl Shell {
                     Err((e.code, e.message))
                 }
             };
-            let report =
-                crate::findings::build(&snapshot, report.as_ref(), &diagnostics, error.as_ref());
-            self.ws.calcs.insert(
-                id,
-                Calc {
-                    snapshot,
-                    outcome,
-                    report,
-                },
+            let report = crate::findings::build(
+                &snapshot,
+                report.as_ref(),
+                ops.as_ref(),
+                &diagnostics,
+                error.as_ref(),
             );
+            let calc = Calc {
+                snapshot,
+                outcome,
+                report,
+            };
+            // The Verify tab's words for the same state (D57).
+            self.ws.last_result = Some(format!("setup {id} {}", calc.verdict().words()));
+            self.ws.calcs.insert(id, calc);
         }
         self.view_stale = true;
         // The playback showed the program before this calculation.
         self.view.clear_playback();
+    }
+
+    /// The verdict on `setup`'s last calculation while the job is, for that setup, the one it
+    /// calculated; `None` otherwise.
+    pub fn verdict(&self, setup: &str) -> Option<crate::findings::Verdict> {
+        if !self.calc_current(setup) {
+            return None;
+        }
+        self.ws.calcs.get(setup).map(Calc::verdict)
+    }
+
+    /// The colour of the job's verdicts: the worst over its setups whose calculation is
+    /// current, `Ok` when there is none.
+    pub(crate) fn job_verdict(&self) -> crate::theme::Severity {
+        use crate::theme::Severity;
+        let worst = self
+            .setups
+            .iter()
+            .filter_map(|s| self.verdict(s))
+            .map(|v| match v.severity() {
+                Severity::Error => 2,
+                Severity::Warning => 1,
+                _ => 0,
+            })
+            .max()
+            .unwrap_or(0);
+        match worst {
+            2 => Severity::Error,
+            1 => Severity::Warning,
+            _ => Severity::Ok,
+        }
     }
 
     /// The status of operation `id` of the open job; `None` when there is no such operation.
@@ -454,7 +503,7 @@ impl Shell {
         let mut s = if all == 0 {
             "Job status: no operations".to_owned()
         } else if stale == 0 {
-            format!("Job status: all {all} operations verified")
+            format!("Job status: all {all} operations up to date")
         } else {
             format!("Job status: {stale} of {all} operations out of date")
         };

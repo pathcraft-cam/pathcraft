@@ -15,11 +15,11 @@
 //! with values that cannot be read, the ribbon's Job, Geometry, Simulation and Export tabs
 //! over the calculated job, and the 3D view's selection (a picked contour, a picked toolpath
 //! segment with its G-code line), a large STEP part with a setup and no operations (review C28)
-//! and the Export tab after an export (M2b.8), and the origin's corner picker on the setup and
-//! on a new setup (M2b.15). They are scripted through the headless harness
-//! (`pathcraft_ui_egui::harness`), the way the UI tests drive the shell. `--size WxH` draws them
-//! in a window of that size (1280x800 when it is not given), to look at the layout's guard
-//! rails at 800x600 and 1920x1080.
+//! and the Export tab after an export (M2b.8), a pass with warnings (M2b.12), and the origin's
+//! corner picker on the setup and on a new setup (M2b.15). They are scripted through the
+//! headless harness (`pathcraft_ui_egui::harness`), the way the UI tests drive the shell.
+//! `--size WxH` draws them in a window of that size (1280x800 when it is not given), to look at
+//! the layout's guard rails at 800x600 and 1920x1080.
 //!
 //! The shell is drawn by egui's wgpu renderer into a texture, the 3D view by its own renderer.
 //! It needs a wgpu adapter: a GPU, or a software one such as Mesa's lavapipe (Vulkan) or
@@ -58,7 +58,7 @@ const BROKEN_PATH: &str = "/w/broken.stl";
 const BROKEN_STL: &[u8] = b"this is not an STL file\n";
 
 /// The screens, by name.
-const SCREENS: [&str; 29] = [
+const SCREENS: [&str; 32] = [
     "start",
     // The 3D view's empty states and what exists before a program (M2b.10): a new job, its
     // part without a setup, the setup's stock and origin without an operation.
@@ -99,6 +99,9 @@ const SCREENS: [&str; 29] = [
     "params-error",
     "verification-failed-messages",
     "missing-fields",
+    // Readable verification (M2b.12): a pass with warnings, a leftover among them, in the
+    // warning colour (the clean pass is `calculated`, the failure `verification-failed`).
+    "verified-with-warnings",
     // Choices in words and the origin corner picker (M2b.15): the setup's origin, and a new
     // setup before its origin is chosen.
     "setup-origin",
@@ -202,9 +205,11 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             };
             s.click(tab);
         }
-        "verification-failed" | "verification-failed-messages" => {
+        "verification-failed" | "verification-failed-messages" | "verified-with-warnings" => {
             // The pocket verified against a 100 × 60 × 20 mm block it cuts into. With two parts
-            // the pocket names its own.
+            // the pocket names its own. With warnings: the block 10 mm lower, its top 5 mm
+            // below the stock's, so the pocket stays above it and leaves the stock above the
+            // part's top.
             s.choose("Geometry part", "plate");
             s.click("Apply operation");
             s.click("Geometry");
@@ -213,6 +218,10 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             let problems = s.shell().problem_lines();
             if !problems.is_empty() {
                 return Err(format!("Import part: {problems:?}"));
+            }
+            if name == "verified-with-warnings" {
+                s.type_into("Move (mm) z", "-10");
+                s.click("Apply part");
             }
             s.click("Setup");
             s.click("Advanced setup fields");
