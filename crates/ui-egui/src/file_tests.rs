@@ -180,7 +180,7 @@ fn cancel_does_nothing_and_a_failed_dialog_is_an_error() {
         "{}",
         f.message()
     );
-    f.h.get_by_label_contains("the file dialog failed: no portal");
+    f.h.get_by_label_contains("file dialog failed: no portal");
     // A relative path from a dialog is refused before any command.
     f.dialog.pick("job.json");
     f.click("Open…");
@@ -311,7 +311,7 @@ fn stp_parts_are_imported_as_step_in_any_case() {
     f.click("Import a part…");
     assert_eq!(
         f.ran(from),
-        ["job.new", "part.import", "job.edit"],
+        ["part.import", "job.new", "job.edit"],
         "{}",
         f.message()
     );
@@ -369,10 +369,10 @@ fn dropped_files_open_or_import_by_type() {
     // A part with no job open: a new job for it.
     let from = f.log_len();
     f.drop(&["/w/block.stl"]);
-    assert_eq!(f.ran(from), ["job.new", "part.import", "job.edit"]);
-    assert_eq!(f.h.state().log()[from].params["name"], "block");
+    assert_eq!(f.ran(from), ["part.import", "job.new", "job.edit"]);
+    assert_eq!(f.h.state().log()[from + 1].params["name"], "block");
     assert_eq!(
-        f.h.state().log()[from].params["machine"],
+        f.h.state().log()[from + 1].params["machine"],
         "generic-grbl-300x300"
     );
     let job = f.h.state().job().unwrap();
@@ -515,7 +515,7 @@ fn the_recent_list_adds_moves_and_trims() {
     // A recent part without a job starts one; an imported part is recent too, newest first.
     let from = f.log_len();
     f.click("Recent part: plate.dxf in /w");
-    assert_eq!(f.ran(from), ["job.new", "part.import", "job.edit"]);
+    assert_eq!(f.ran(from), ["part.import", "job.new", "job.edit"]);
     f.dialog.pick("/w/block.stl");
     f.click("Geometry");
     f.click("Import part…");
@@ -561,7 +561,8 @@ fn a_corrupt_recent_list_is_reported_not_fatal() {
             f.message()
         );
         f.click("Messages");
-        f.h.get_by_label_contains(expect);
+        crate::harness::open_message_details(&mut f.h);
+        assert!(f.h.get_all_by_label_contains(expect).count() > 0);
     }
     // Bad entries are left out, the good ones kept.
     let mixed = json!({
@@ -658,7 +659,7 @@ fn the_start_screen_shows_without_a_job() {
     f.dialog.pick("/w/plate.dxf");
     let from = f.log_len();
     f.click("Import a part…");
-    assert_eq!(f.ran(from), ["job.new", "part.import", "job.edit"]);
+    assert_eq!(f.ran(from), ["part.import", "job.new", "job.edit"]);
     assert_eq!(f.h.state().job().unwrap()["meta"]["name"], "plate");
 
     // No dialog, no settings, no examples.

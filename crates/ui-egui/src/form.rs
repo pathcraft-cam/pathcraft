@@ -298,6 +298,9 @@ pub(crate) struct Form {
     pub errors: BTreeMap<String, String>,
     /// The same problems with the field labels, in form order: (field key, problem).
     pub problems: Vec<(String, String)>,
+    /// The fields among `problems` that are empty and need a value or a choice: field key →
+    /// label.
+    pub missing: BTreeMap<String, String>,
     /// Where a field's value came from, shown under it while the value is unchanged (a feed
     /// from the tool's preset for the stock's material): field key → (value, source).
     pub sources: BTreeMap<String, (String, String)>,
@@ -487,6 +490,7 @@ impl Form {
     pub fn build(&mut self, fields: &[Field]) -> Option<Value> {
         self.errors.clear();
         self.problems.clear();
+        self.missing.clear();
         let mut out = self.source.clone();
         for field in fields {
             self.build_field(field, "", &mut out);
@@ -707,6 +711,9 @@ impl Form {
     }
 
     fn fail(&mut self, label: &str, key: &str, message: &str) {
+        if self.text(key).is_empty() {
+            self.missing.insert(key.to_owned(), label.to_owned());
+        }
         self.errors.insert(key.to_owned(), message.to_owned());
         self.problems
             .push((key.to_owned(), format!("{label}: {message}")));
