@@ -50,10 +50,10 @@ const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dx
 const BLOCK_STL: &[u8] = include_bytes!("../../../corpus/01-block/part.stl");
 const PART_PATH: &str = "/w/plate.dxf";
 const BLOCK_PATH: &str = "/w/block.stl";
+const STEP_PATH: &str = "/w/bracket.step";
 /// A file named `.stl` that is no STL (24 bytes, too short for the binary header).
 const BROKEN_PATH: &str = "/w/broken.stl";
 const BROKEN_STL: &[u8] = b"this is not an STL file\n";
-const STEP_PATH: &str = "/w/bracket.step";
 
 /// The screens, by name.
 const SCREENS: [&str; 26] = [
@@ -79,6 +79,10 @@ const SCREENS: [&str; 26] = [
     "export-tab",
     "picked-contour",
     "picked-segment",
+    // The layout's guard rails (M2b.8): the state of review C28 (an 800 × 450 mm STEP part, a
+    // setup without operations) and the Export tab after an export.
+    "step-setup",
+    "exported",
     // Messages in plain words (M2b.11): a part that cannot be read, dropped on the start
     // screen (no job is left behind); the owner's `.stp` case as a request the job format
     // cannot read; a failed verification; an operation added with its required fields empty.
@@ -86,10 +90,6 @@ const SCREENS: [&str; 26] = [
     "params-error",
     "verification-failed-messages",
     "missing-fields",
-    // The layout's guard rails (M2b.8): the state of review C28 (an 800 × 450 mm STEP part, a
-    // setup without operations) and the Export tab after an export.
-    "step-setup",
-    "exported",
     // Readable verification (M2b.12): a pass with warnings, a leftover among them, in the
     // warning colour (the clean pass is `calculated`, the failure `verification-failed`).
     "verified-with-warnings",
@@ -273,10 +273,10 @@ fn render(name: &str, out: &str, size: [f32; 2]) -> Result<(), String> {
     let mut host = MemHost::default();
     host.files.insert(PART_PATH.to_owned(), POCKET_DXF.to_vec());
     host.files.insert(BLOCK_PATH.to_owned(), BLOCK_STL.to_vec());
-    host.files
-        .insert(BROKEN_PATH.to_owned(), BROKEN_STL.to_vec());
     let step = pathcraft_import::step::box_file([800.0, 450.0, 30.0], false);
     host.files.insert(STEP_PATH.to_owned(), step.into_bytes());
+    host.files
+        .insert(BROKEN_PATH.to_owned(), BROKEN_STL.to_vec());
     let shell = pathcraft_ui_egui::harness::shell_with(host).with_gpu_view();
     // Scripted in a tall window, as the UI tests are, so that long editors and their choices
     // fit; drawn at the harness's usual size.
