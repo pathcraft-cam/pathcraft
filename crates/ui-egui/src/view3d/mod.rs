@@ -49,6 +49,22 @@ pub enum ViewAction {
     SimStock(Vec<usize>),
 }
 
+/// The codes of `view.scene` diagnostics the view does not list above the canvas: the part's
+/// size is in the status bar, and that the job has no setup (`job_frame`) or the setup no
+/// toolpath (`no_toolpath`) is what the shell's empty state on the canvas says, with what to
+/// do (M2b.10).
+pub const SHOWN_ELSEWHERE: [&str; 3] = [code::BOUNDING_BOX, "job_frame", "no_toolpath"];
+
+/// How long the coordinate origin's arrows are on screen, points.
+pub const ORIGIN_ARROW: f32 = 36.0;
+
+/// The colours of the origin's X, Y and Z arrows.
+pub const ORIGIN_COLORS: [egui::Color32; 3] = [
+    egui::Color32::from_rgb(232, 96, 86),
+    egui::Color32::from_rgb(112, 200, 104),
+    egui::Color32::from_rgb(96, 150, 240),
+];
+
 /// The label of a move class in the legend.
 pub fn class_label(c: MoveClass) -> &'static str {
     match c {
@@ -172,6 +188,9 @@ struct HoverKey {
 pub enum ViewState {
     /// No job is open: the canvas is hidden.
     NoJob,
+    /// The job has nothing to draw yet (no part, no setup): an empty canvas, which the shell's
+    /// empty state fills (M2b.10).
+    Empty,
     /// `view.scene` failed, or its result did not decode; the message says why.
     Failed(String),
     Ready(Box<Loaded>),
@@ -183,8 +202,12 @@ pub struct View3d {
     hidden: Vec<MoveClass>,
     show_part: bool,
     show_stock: bool,
-    /// The diagnostics of the last `view.scene` (no toolpath yet, job frame, …).
+    /// The diagnostics of the last `view.scene` that the shell's empty states do not say
+    /// already (M2b.10): a part's import warnings, for example.
     notes: Vec<String>,
+    /// The name of the coordinate origin drawn at the workpiece frame's zero (the setup's WCS
+    /// register, such as `G54`).
+    origin_label: Option<String>,
     generation: u64,
     /// The view's aspect ratio last frame, for fitting outside a frame.
     aspect: f64,
@@ -228,6 +251,7 @@ impl View3d {
             show_part: true,
             show_stock: true,
             notes: Vec::new(),
+            origin_label: None,
             generation: 0,
             aspect: 1.5,
             gpu: false,
@@ -314,17 +338,29 @@ impl View3d {
                 ) else {
                     continue;
                 };
-                // The part size is in the status bar; the rest is about the view.
-                if d.get("code").and_then(Value::as_str) != Some(code::BOUNDING_BOX) {
+                // The part size is in the status bar; that there is no setup or no toolpath yet,
+                // the empty state on the canvas says with what to do (M2b.10). The rest is
+                // about the view.
+                let code = d.get("code").and_then(Value::as_str);
+                if !SHOWN_ELSEWHERE.contains(&code.unwrap_or_default()) {
                     self.notes.push(format!("{sev}: {msg}"));
                 }
             }
         }
-        let built = v
+        let decoded = v
             .get("value")
             .ok_or_else(|| "the result has no value".to_owned())
-            .and_then(Scene::from_value)
-            .and_then(|s| buffers::build(&s).map(|b| (s, b)));
+            .and_then(Scene::from_value);
+        // A job without a part or a setup has nothing to draw yet: an empty canvas.
+        if let Ok(scene) = &decoded
+            && scene.bounds().is_none()
+        {
+            self.state = ViewState::Empty;
+            self.clear_playback();
+            self.drop_picks();
+            return;
+        }
+        let built = decoded.and_then(|s| buffers::build(&s).map(|b| (s, b)));
         let (scene, buffers) = match built {
             Ok(x) => x,
             Err(e) => {
@@ -530,7 +566,8 @@ impl View3d {
     pub fn ui(&mut self, ui: &mut Ui) -> Option<ViewAction> {
         let least = crate::theme::size::canvas_min(ui.ctx().content_rect().size()).y;
         let rows = match self.state {
-            ViewState::Ready(_) => {
+            // An empty canvas keeps its least size too: the shell's empty state is drawn on it.
+            ViewState::Ready(_) | ViewState::Empty => {
                 (ui.available_height() - least - ui.spacing().item_spacing.y).max(0.0)
             }
             _ => ui.available_height(),
@@ -543,9 +580,21 @@ impl View3d {
             .inner;
         match loaded {
             Some(l) => self.canvas_ui(ui, &l),
+            None if matches!(self.state, ViewState::Empty) => self.empty_canvas_ui(ui),
             None => self.rect = None,
         }
         action
+    }
+
+    /// The canvas without a scene, for the shell's empty state (M2b.10): the background colour
+    /// over the room the rows above left.
+    fn empty_canvas_ui(&mut self, ui: &mut Ui) {
+        let size = ui.available_size().max(egui::vec2(32.0, 32.0));
+        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        let [r, g, b, _] = buffers::BACKGROUND.map(|x| (x * 255.0) as u8);
+        ui.painter()
+            .rect_filled(rect, 0.0, egui::Color32::from_rgb(r, g, b));
+        self.rect = Some(rect);
     }
 
     /// The rows above the canvas; the scene to draw when there is one.
@@ -618,6 +667,13 @@ impl View3d {
                 ui.weak("No job open");
                 return (None, action);
             }
+            ViewState::Empty => {
+                for n in &self.notes {
+                    ui.weak(n);
+                }
+                // The canvas, empty, is drawn below the rows (`empty_canvas_ui`).
+                return (None, action);
+            }
             ViewState::Failed(e) => {
                 ui.colored_label(ui.visuals().error_fg_color, e.clone());
                 return (None, action);
@@ -639,8 +695,8 @@ impl View3d {
 
     fn legend_ui(&mut self, ui: &mut Ui, l: &Loaded) {
         ui.horizontal_wrapped(|ui| {
+            // Without a toolpath the empty state on the canvas says why (M2b.10).
             if l.segments == 0 {
-                ui.weak("No toolpath");
                 return;
             }
             ui.label(format!("{} segments", l.segments));
@@ -672,6 +728,7 @@ impl View3d {
         self.handle_input(ui, &response, rect);
         self.handle_picks(ui, &response, rect);
         if !self.gpu {
+            self.paint_origin(ui, rect);
             self.paint_marker(ui, rect);
             self.paint_picks(ui, rect);
             return;
@@ -719,6 +776,7 @@ impl View3d {
             }
         }
         // Over the scene, so after its paint callback.
+        self.paint_origin(ui, rect);
         self.paint_marker(ui, rect);
         self.paint_picks(ui, rect);
         #[cfg(not(feature = "wgpu"))]
@@ -823,6 +881,73 @@ impl View3d {
                     -(y as f32) * rect.height() / 2.0,
                 ),
         )
+    }
+
+    /// The name of the coordinate origin, drawn beside it (the setup's WCS register).
+    pub fn set_origin_label(&mut self, label: Option<String>) {
+        self.origin_label = label;
+    }
+
+    /// Where the coordinate origin and the ends of its X, Y and Z arrows land on the canvas as
+    /// drawn last frame: `None` without a workpiece frame (the job frame has no origin of the
+    /// setup) or before the first frame. The arrows are the workpiece frame's own axes (rule
+    /// 7: nothing here assumes the tool axis), [`ORIGIN_ARROW`] points long on screen
+    /// whatever the zoom; an axis seen end-on has no arrow (`None`).
+    pub fn origin_axes(&self) -> Option<(egui::Pos2, [Option<egui::Pos2>; 3])> {
+        let ViewState::Ready(l) = &self.state else {
+            return None;
+        };
+        if l.frame != Frame::Workpiece {
+            return None;
+        }
+        let rect = self.rect?;
+        let o = self.to_canvas(rect, [0.0; 3])?;
+        // A step along each axis small enough to stay near the origin on screen.
+        let step = self.camera.half_height.max(1e-6) * 0.1;
+        let ends = [0, 1, 2].map(|i| {
+            let mut p = [0.0; 3];
+            p[i] = step;
+            let d = self.to_canvas(rect, p)? - o;
+            (d.length() > 0.5).then(|| o + d.normalized() * ORIGIN_ARROW)
+        });
+        Some((o, ends))
+    }
+
+    /// The coordinate origin of a workpiece frame: X, Y and Z arrows (red, green, blue) from
+    /// the zero point, which is marked with a ring and the origin's name.
+    fn paint_origin(&self, ui: &Ui, rect: egui::Rect) {
+        let Some((o, ends)) = self.origin_axes() else {
+            return;
+        };
+        let painter = ui.painter().with_clip_rect(rect);
+        let font = egui::FontId::proportional(crate::theme::size::SMALL);
+        for ((end, color), name) in ends.into_iter().zip(ORIGIN_COLORS).zip(["X", "Y", "Z"]) {
+            let Some(end) = end else { continue };
+            painter.arrow(o, end - o, egui::Stroke::new(2.0, color));
+            let along = (end - o).normalized();
+            painter.text(
+                end + along * 8.0,
+                egui::Align2::CENTER_CENTER,
+                name,
+                font.clone(),
+                color,
+            );
+        }
+        painter.circle(
+            o,
+            3.5,
+            crate::theme::color::HEADING,
+            egui::Stroke::new(1.0, crate::theme::color::APP),
+        );
+        if let Some(label) = &self.origin_label {
+            painter.text(
+                o + egui::vec2(-6.0, 6.0),
+                egui::Align2::RIGHT_TOP,
+                label,
+                font,
+                crate::theme::color::HEADING,
+            );
+        }
     }
 
     /// A ring around the marked point, where it lands in `rect`.
