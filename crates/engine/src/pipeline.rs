@@ -119,6 +119,17 @@ pub(crate) fn setup_context(
     Context::from_job(&loaded.job, setup, 0, &bbox).map_err(|e| strategy_error(loaded, e))
 }
 
+/// A setup's stock and WCS origin, which need no operation (`view.scene`, M2b.10).
+pub(crate) fn setup_frame(
+    loaded: &Loaded,
+    setup: usize,
+    parts: &BTreeMap<String, PartGeom>,
+) -> Result<pathcraft_strategy::SetupFrame, CommandError> {
+    let bbox = |id: &str| -> Option<Aabb3> { parts.get(id).map(PartGeom::bbox) };
+    pathcraft_strategy::setup_frame(&loaded.job, setup, &bbox)
+        .map_err(|e| strategy_error(loaded, e))
+}
+
 /// The program starts on the clearance surface above the WCS origin (architecture §4).
 pub(crate) fn start_pose(first: &Context) -> Pose {
     Pose::new(Vec3::new(0.0, 0.0, first.safe_z), UnitVec3::Z)

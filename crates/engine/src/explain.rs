@@ -251,9 +251,9 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "job_frame",
         "Shown in the job's frame",
-        "The setup has no operations yet, so its stock and workpiece frame are not worked out; \
-         the parts are shown where the job places them.",
-        "Add an operation to see the part in the setup's frame with its stock.",
+        "The job has no setup yet, so there is no stock and no workpiece frame; the parts are \
+         shown where the job places them.",
+        "Add a setup: its stock and coordinate origin are shown as soon as it has them.",
     ),
     e(
         "no_toolpath",
