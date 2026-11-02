@@ -2193,7 +2193,9 @@ What is drawn instead comes from what the engine already keeps (no new command):
   `verification_failed` Calculate runs, after `sim.render_png`, `sim.stock` on it once (with the
   path, at the view's `max_cells`), as Simulate would, and keeps the result with the
   calculation. The view draws its path, as the oracle read it, dimmed towards the background
-  (`view3d::failed::dim`, 35 % of the colour; in the palette, so no buffer is rebuilt), and a
+  (`view3d::failed::dim`, 35 % of the colour; in the palette, so no buffer is rebuilt) and
+  over the part and the stock (a line pipeline without the depth test: a gouge lies inside the
+  part, which would hide it; a failing program's playback draws its path and tool so too), and a
   diamond at each blocking (red) or warning (amber) finding's point while the job is the one
   calculated, the marks the Verify tab lists. A row above the canvas says what it is ("Program
   that failed verification, drawn dimmed: N segments · M findings marked"), and the canvas's

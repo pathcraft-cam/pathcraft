@@ -1369,6 +1369,7 @@ impl View3d {
                 path_segments: u32::try_from(f.program.data.classes.len()).unwrap_or(u32::MAX),
                 show_field: false,
                 tool: Vec::new(),
+                on_top: true,
             });
         };
         let k = p.player.position();
@@ -1382,6 +1383,8 @@ impl View3d {
             path_segments: u32::try_from(p.data.segments_at(k)).unwrap_or(u32::MAX),
             show_field: p.show_field,
             tool,
+            // A failing program's path and tool over the part, which hides a gouge (M2b.13).
+            on_top: !p.data.pass,
         })
     }
 }
