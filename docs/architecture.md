@@ -1569,8 +1569,8 @@ wizard.
   warnings" in the warning colour (D57). Export needs no acknowledgement for a warning: a
   leftover is uncut material, which the next pass or the operator can see, not a gouge or a
   collision, and blocking findings still lock export.
-* **Status bar**: units, the part's bounding box, machine, dialect, axes in use, and why
-  export is locked when it is.
+* **Status bar**: one line: why export is locked when it is (first), machine, dialect, axes
+  in use, units, and the stock's and the part's bounding boxes.
 * **Notices**: a part placed outside its setup's stock and a stock larger than the machine's
   travel are shown as notices (in the 3D view and the Messages tab), not as validator errors
   (D59): the job stays valid, and the oracle still judges what the program does.
@@ -1679,8 +1679,9 @@ built through the UI with its operation editor, the Setup tab, the tool library,
 calculated, a calculation that fails verification, a form with values that cannot be read, the
 ribbon's Job, Geometry, Simulation and Export tabs over the calculated job, the editors of a new
 facing, profile and drill and of the part, the pocket's Advanced section, values the job
-validator marks, and the 3D view's selection (a picked contour, a picked toolpath segment with
-its G-code line).
+validator marks, the 3D view's selection (a picked contour, a picked toolpath segment with
+its G-code line), a large STEP part with a setup and no operations (review C28) and the Export
+tab after an export. `--size WxH` draws them in a window of that size (1280x800 by default).
 
 **Built: the visual style (M2b.1).** `pathcraft_ui_egui::theme` holds the look in one place,
 PathCraft's own design: the palette (a dark slate background, the panels a step lighter, the
@@ -1755,14 +1756,13 @@ sentence what it does (`ribbon::what`), says why it is disabled when it is, and 
 commands it runs from the table of actions, or that it runs none. Show parts and Show verify
 report run none; Play back runs `sim.stock`, as Simulate does. The strip sits at the right end
 of the tab row in a frame of its own: the setup selector, Calculate all and the job status with
-its icon. Every group of a tab is equally high, so the names line up; a group that does not fit
-beside the one before it starts the next row whole (its width is remembered from the frame
-before), so the ribbon works down to the app's least window width of 800 px. The text in the
-ribbon is not wrapped, so a group keeps its width. Tests (`ribbon_tests`): every tab shows its
-groups in order with their names in one line and its entry point leftmost and large, with and
-without a job; every ribbon button says what it does and its commands match the table; the
-tooltip shows them and the reason a button is disabled; Show parts, Show verify report and Play
-back do what they say; at 800 px the groups wrap whole.
+its icon. Every group of a tab is equally high, so the names line up; the groups stand in one
+row of a fixed height, never wrapped, with icon-only buttons below 1100 px (M2b.8, below).
+Tests (`ribbon_tests`): every tab shows its groups in order with their names in one line and
+its entry point leftmost and large, with and without a job; every ribbon button says what it
+does and its commands match the table; the tooltip shows them and the reason a button is
+disabled; Show parts, Show verify report and Play back do what they say; the ribbon keeps its
+height and its groups fit in one row from 800 px up (M2b.8).
 
 **Built: the editors (M2b.4).** Each editor (`editors::fields`) shows its essential fields first,
 in titled groups, and the rest under one collapsed "Advanced" section, last, whose header has an
@@ -2017,7 +2017,8 @@ from what the engine returned for the selected setup's last Calculate; the UI ju
   setup's workpiece frame (from `view.scene`; size and extent), the machine (id and name, from
   the library or the inline machine), its controller dialect and axes, and the export state
   with the reason when it is locked. The control channel's `ui.state` has the same items
-  (`status_bar`).
+  (`status_bar`), in that order; the bar shows them in fixed slots, the export state first
+  (M2b.8, below).
 * *Export* (ribbon, Export tab): an output path and **Export G-code**, which runs `job.run`
   with `session: true`, the setup and `output`, the engine's only G-code write path: it
   generates, posts and verifies again and writes only files the oracle passed (one per tool,
@@ -2270,6 +2271,55 @@ view state, never sent anywhere:
 * *Lifetime.* A reloaded scene (after an edit) keeps the picked part and contours while it
   still has them; a picked segment goes, since the program may have changed, and a segment
   picked on the playback path goes with the playback.
+
+**Built: the layout's guard rails (M2b.8).** No state of the job and no text can take the
+3D view's room (review C28: on a large STEP part, the export reason wrapped one letter per
+line and the status bar covered the window):
+
+* *Status bar*: one line, `theme::size::STATUS_BAR` high, in seven fixed slots
+  (`status_bar::slots`): the export state first, the one item that must always be readable
+  (28 % of the bar, at least 340 points or half of a narrower bar), then the machine, dialect,
+  axes, units, stock and part in fixed proportions of the rest; below 1100 points of window
+  width these show their values without their names ("grbl-1.1"). A slot's width depends on
+  the bar's width alone, never on its text, so nothing moves when a text changes; a text
+  longer than its slot is cut with an ellipsis, the whole item in its tooltip and its
+  accessibility label (`theme::status_fit`).
+* *Ribbon*: `theme::size::RIBBON_PANEL` high on every tab and in every state: the row of tabs
+  with the strip, and one row of groups that never wraps. Below 1100 points of window width,
+  and on a tab whose groups with their texts were found wider than the window (their width is
+  remembered from the last frame that drew them so; the Job tab needs about 1240 points), every
+  button with an icon shows the icon alone (`theme::ribbon_compact`), its name the first line
+  of its tooltip and still its accessibility label; the ribbon's fields are three fifths as
+  wide, the machine for a new job loses the name beside it (its tooltip), and the hint lines
+  are left out (each button's tooltip says what it does). So every group of every tab fits
+  beside the others from the least window the app allows (800 × 600) up; were a row still too
+  wide (larger fonts), it scrolls sideways, never growing. A line of
+  text in a group (the export's state and its last result, a setup's verification) is cut at
+  300 points (180 below 1100), the whole text in its tooltip; the strip's job status is cut to
+  the room the tabs leave. A text with an icon (`theme::icon_text`) left less than 120 points
+  on its row is cut the same way rather than wrapped a letter per line.
+* *3D view*: it keeps at least `theme::size::view_min` (two fifths of the window each way, at
+  least 320 × 240 points): the bottom panel and the side panels can be dragged no larger than
+  leaves it (`PanelSizes`; the side panels share the width in the proportion of their default
+  widths, 290 and 330 points, and the bottom panel starts at 200 points or a quarter of a lower
+  window). In the view, the rows above the canvas (its buttons, the playback bar, the legend,
+  notes) get what `theme::size::canvas_min` leaves, the view's least size less 16 × 80 points,
+  and scroll beyond it, so the canvas keeps that size.
+* *Tests* (`layout_tests`): at 800 × 600, 1280 × 800 and 1920 × 1080, the state of review
+  C28 (an 800 × 450 × 30 mm STEP box generated in code, a setup whose stock is its box grown by
+  2 mm, no operations; `harness::build_part_setup`) and the walkthrough of the corpus 07 pocket
+  (built through the UI with a long job name, calculated, every ribbon tab, an export, playback,
+  the bottom panel's tabs, the tool library) are scripted, and after every step
+  (`Script::checked`) the 3D view and its canvas have at least their least size and the ribbon
+  and the status bar their fixed heights. The C28 test failed before: the status bar grew to
+  103 points and the canvas fell to 632 × 218 at 1280 × 800. At 800 × 600 the view went from
+  168 × 177 points to at least 320 × 287 and the canvas to at least 304 × 160; at 1280 × 800
+  the canvas is at least 632 × 270, at 1920 × 1080 at least 1272 × 573 (during playback, whose
+  bar takes rows above it). `ribbon_tests` check the ribbon's height, its groups in one row
+  inside the window and its buttons' texts or icons on every tab, with and without a job, at
+  800, 1099, 1100 and 1920 points, and that the export's result and the job status are cut,
+  not wrapped; `status_bar` tests the slots. The app's least window size is 800 × 600, the size these tests
+  start from.
 
 Four rules make verification visible:
 

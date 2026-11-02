@@ -47,3 +47,5 @@ required-features = ["snapshot"]
 
 [dev-dependencies]
 pathcraft-ui-egui = { path = "../../crates/ui-egui", features = ["harness", "wgpu"] }
+# The snapshot example's large STEP part (review C28, M2b.8), generated in code.
+pathcraft-import = { path = "../../crates/import", features = ["step"] }

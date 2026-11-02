@@ -4,6 +4,7 @@
 //! cargo run -p pathcraft --example snapshot --features snapshot -- shell.png
 //! cargo run -p pathcraft --example snapshot --features snapshot -- shell.png calculated
 //! cargo run -p pathcraft --example snapshot --features snapshot -- --all out/
+//! cargo run -p pathcraft --example snapshot --features snapshot -- --size 800x600 --all out/
 //! ```
 //!
 //! The first form draws the start screen, the second one named screen; `--all` writes every
@@ -13,8 +14,11 @@
 //! calculated, a calculation that fails verification, a form
 //! with values that cannot be read, the ribbon's Job, Geometry, Simulation and Export tabs
 //! over the calculated job, and the 3D view's selection (a picked contour, a picked toolpath
-//! segment with its G-code line). They are scripted through the headless harness
-//! (`pathcraft_ui_egui::harness`), the way the UI tests drive the shell.
+//! segment with its G-code line), a large STEP part with a setup and no operations (review C28)
+//! and the Export tab after an export (M2b.8). They are scripted through the headless harness
+//! (`pathcraft_ui_egui::harness`), the way the UI tests drive the shell. `--size WxH` draws them
+//! in a window of that size (1280x800 when it is not given), to look at the layout's guard
+//! rails at 800x600 and 1920x1080.
 //!
 //! The shell is drawn by egui's wgpu renderer into a texture, the 3D view by its own renderer.
 //! It needs a wgpu adapter: a GPU, or a software one such as Mesa's lavapipe (Vulkan) or
@@ -47,12 +51,13 @@ const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dx
 const BLOCK_STL: &[u8] = include_bytes!("../../../corpus/01-block/part.stl");
 const PART_PATH: &str = "/w/plate.dxf";
 const BLOCK_PATH: &str = "/w/block.stl";
+const STEP_PATH: &str = "/w/bracket.step";
 /// A file named `.stl` that is no STL (24 bytes, too short for the binary header).
 const BROKEN_PATH: &str = "/w/broken.stl";
 const BROKEN_STL: &[u8] = b"this is not an STL file\n";
 
 /// The screens, by name.
-const SCREENS: [&str; 24] = [
+const SCREENS: [&str; 26] = [
     "start",
     "pocket-editor",
     "setup",
@@ -77,6 +82,10 @@ const SCREENS: [&str; 24] = [
     "export-tab",
     "picked-contour",
     "picked-segment",
+    // The layout's guard rails (M2b.8): the state of review C28 (an 800 × 450 mm STEP part, a
+    // setup without operations) and the Export tab after an export.
+    "step-setup",
+    "exported",
     // Messages in plain words (M2b.11): a part that cannot be read, dropped on the start
     // screen (no job is left behind); the owner's `.stp` case as a request the job format
     // cannot read; a failed verification; an operation added with its required fields empty.
@@ -136,6 +145,9 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         }
         _ => {}
     }
+    if name == "step-setup" {
+        return pathcraft_ui_egui::harness::build_part_setup(s, STEP_PATH);
+    }
     pathcraft_ui_egui::harness::build_pocket_job(s, PART_PATH)?;
     match name {
         "setup" => s.click("Setup"),
@@ -150,6 +162,12 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("flat6.35 · 6.35 mm (1/4 in) flat end mill, 2 flutes (demo)");
         }
         "calculated" | "picked-segment" => s.click("Calculate all"),
+        "exported" => {
+            s.click("Calculate all");
+            s.click("Export");
+            s.type_into("Output file", "/w/out/07-pocket-rect.nc");
+            s.click("Export G-code");
+        }
         // Each ribbon tab of the calculated job.
         "job-tab" | "geometry-tab" | "simulation-tab" | "export-tab" => {
             s.click("Calculate all");
@@ -243,7 +261,7 @@ fn render_state() -> Result<egui_wgpu::RenderState, String> {
     Ok(state)
 }
 
-fn render(name: &str, out: &str) -> Result<(), String> {
+fn render(name: &str, out: &str, size: [f32; 2]) -> Result<(), String> {
     let state = render_state()?;
     let info = state.adapter.get_info();
     eprintln!(
@@ -254,6 +272,8 @@ fn render(name: &str, out: &str) -> Result<(), String> {
     let mut host = MemHost::default();
     host.files.insert(PART_PATH.to_owned(), POCKET_DXF.to_vec());
     host.files.insert(BLOCK_PATH.to_owned(), BLOCK_STL.to_vec());
+    let step = pathcraft_import::step::box_file([800.0, 450.0, 30.0], false);
+    host.files.insert(STEP_PATH.to_owned(), step.into_bytes());
     host.files
         .insert(BROKEN_PATH.to_owned(), BROKEN_STL.to_vec());
     let mut shell = pathcraft_ui_egui::harness::shell_with(host).with_gpu_view();
@@ -276,7 +296,7 @@ fn render(name: &str, out: &str) -> Result<(), String> {
     h.run();
     let mut s = Script::new(&mut h);
     script(&mut s, name)?;
-    h.set_size(eframe::egui::Vec2::from(SIZE));
+    h.set_size(eframe::egui::Vec2::from(size));
     h.run();
     let mut s = Script::new(&mut h);
     pick(&mut s, name)?;
@@ -298,20 +318,37 @@ fn render(name: &str, out: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// `WxH` in points, both at least 1 and at most 8192.
+fn parse_size(text: &str) -> Result<[f32; 2], String> {
+    let bad = || format!("--size {text:?}: give it as WxH, for example 800x600");
+    let (w, h) = text.split_once('x').ok_or_else(bad)?;
+    let w: u16 = w.parse().map_err(|_| bad())?;
+    let h: u16 = h.parse().map_err(|_| bad())?;
+    if !(1..=8192).contains(&w) || !(1..=8192).contains(&h) {
+        return Err(bad());
+    }
+    Ok([f32::from(w), f32::from(h)])
+}
+
 fn run(args: &[String]) -> Result<(), String> {
+    let (size, args) = match args {
+        [flag, size, rest @ ..] if flag == "--size" => (parse_size(size)?, rest),
+        _ => (SIZE, args),
+    };
     match args {
         [flag, dir] if flag == "--all" => {
             std::fs::create_dir_all(dir).map_err(|e| format!("{dir}: {e}"))?;
             for name in SCREENS {
                 let out = std::path::Path::new(dir).join(format!("{name}.png"));
-                render(name, &out.to_string_lossy())?;
+                render(name, &out.to_string_lossy(), size)?;
             }
             Ok(())
         }
-        [out] => render("start", out),
-        [out, name] => render(name, out),
+        [out] => render("start", out, size),
+        [out, name] => render(name, out, size),
         _ => Err(format!(
-            "usage: snapshot <out.png> [screen] | snapshot --all <dir>; the screens: {SCREENS:?}"
+            "usage: snapshot [--size WxH] <out.png> [screen] | snapshot [--size WxH] --all \
+             <dir>; the screens: {SCREENS:?}"
         )),
     }
 }

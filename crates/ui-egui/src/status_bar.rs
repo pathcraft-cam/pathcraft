@@ -25,6 +25,45 @@ use pathcraft_engine::Severity;
 use serde_json::Value;
 use serde_json::json;
 
+/// The index of the export state in [`Shell::status_items`].
+const EXPORT: usize = 6;
+
+/// The status bar's slots, left to right: an item of [`Shell::status_items`] and its share of
+/// the bar's width. The export state comes first, the one item that must always be readable;
+/// then the machine, its dialect and axes, the units, the stock and the part.
+const SLOTS: [(usize, f32); 7] = [
+    (EXPORT, 0.28),
+    (3, 0.19),
+    (4, 0.10),
+    (5, 0.08),
+    (0, 0.07),
+    (2, 0.14),
+    (1, 0.14),
+];
+
+/// The least width of the export state's slot, in points (or half of a narrower bar).
+const EXPORT_MIN: f32 = 340.0;
+
+/// The width of each of [`SLOTS`] in a bar `width` points wide with `gap` between slots: its
+/// share of what the gaps leave, the export state at least [`EXPORT_MIN`] and the others
+/// sharing the rest in their proportions. Fixed by the bar's width alone, never by the texts,
+/// so nothing moves when a text changes.
+pub fn slots(width: f32, gap: f32) -> [f32; 7] {
+    let gaps = gap * (SLOTS.len() - 1) as f32;
+    let free = (width - gaps).max(0.0);
+    let export = (free * SLOTS[0].1).max(EXPORT_MIN.min(free * 0.5));
+    let rest: f32 = SLOTS.iter().skip(1).map(|s| s.1).sum();
+    let mut out = [0.0; 7];
+    for (k, (o, s)) in out.iter_mut().zip(SLOTS).enumerate() {
+        *o = if k == 0 {
+            export
+        } else {
+            ((free - export) * s.1 / rest).floor()
+        };
+    }
+    out
+}
+
 /// The job's machine as the status bar shows it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MachineInfo {
@@ -250,20 +289,66 @@ impl Shell {
         out
     }
 
+    /// The status bar: one line of fixed slots ([`slots`]), the export state first. A text
+    /// longer than its slot is cut with an ellipsis, the whole of it in its tooltip and its
+    /// accessibility label; nothing wraps the bar taller (M2b.8, review C28).
     pub(crate) fn status_ui(&mut self, ui: &mut Ui) {
+        use crate::theme;
         let items = self.status_items();
-        ui.horizontal_wrapped(|ui| {
-            let last = items.len().saturating_sub(1);
-            for (i, item) in items.iter().enumerate() {
-                if i == last && item.starts_with("Export locked") {
-                    crate::theme::status(ui, crate::theme::Severity::Warning, item);
-                } else if i == last {
-                    crate::theme::status(ui, crate::theme::Severity::Ok, item);
-                } else {
-                    ui.label(egui::RichText::new(item).color(crate::theme::color::LABEL));
-                }
-                if i < last {
-                    ui.separator();
+        let gap = theme::space::L;
+        let widths = slots(ui.available_width(), gap);
+        let compact = theme::narrow(ui.ctx());
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            for (k, (&(item, _), width)) in SLOTS.iter().zip(widths).enumerate() {
+                let text = items.get(item).map_or("", String::as_str);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(width, theme::size::BODY + 6.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_width(width);
+                        if item == EXPORT {
+                            let severity = if text.starts_with("Export locked") {
+                                theme::Severity::Warning
+                            } else {
+                                theme::Severity::Ok
+                            };
+                            theme::status_fit(ui, severity.icon(), severity.color(), text, width);
+                        } else {
+                            // Below 1100 px the values alone ("grbl-1.1" for "Dialect:
+                            // grbl-1.1"); the whole item is the tooltip and the label.
+                            let shown = match text.split_once(": ") {
+                                Some((_, value)) if compact => value,
+                                _ => text,
+                            };
+                            let whole = text.to_owned();
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(shown).color(theme::color::LABEL),
+                                )
+                                .truncate()
+                                .show_tooltip_when_elided(false),
+                            )
+                            .on_hover_text(text)
+                            .widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::WidgetType::Label,
+                                    true,
+                                    whole.clone(),
+                                )
+                            });
+                        }
+                    },
+                );
+                if k + 1 < SLOTS.len() {
+                    // The line between slots, in the middle of the gap.
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(gap, 16.0), egui::Sense::hover());
+                    ui.painter().vline(
+                        rect.center().x,
+                        rect.y_range(),
+                        egui::Stroke::new(1.0, theme::color::GROUP_STROKE),
+                    );
                 }
             }
         });
@@ -454,6 +539,30 @@ mod tests {
             max: [100.0, 60.0, 0.0],
         };
         assert_eq!(box_text(&b), "100 × 60 × 21 mm (X 0…100, Y 0…60, Z -21…0)");
+    }
+
+    /// M2b.8: the slots fill the bar and no more, the export state's is the widest and at least
+    /// its least width (or half of a narrower bar), and every slot has room.
+    #[test]
+    fn the_status_bar_slots_fill_one_line() {
+        let gap = 12.0;
+        for width in [784.0f32, 1083.0, 1264.0, 1904.0, 3824.0] {
+            let w = slots(width, gap);
+            let total: f32 = w.iter().sum::<f32>() + gap * 6.0;
+            assert!(
+                total <= width + 0.01 && total > width - 8.0,
+                "{width}: {w:?}"
+            );
+            assert!(
+                w[0] >= EXPORT_MIN.min((width - gap * 6.0) / 2.0) - 0.01,
+                "{w:?}"
+            );
+            assert!(w.iter().skip(1).all(|x| *x < w[0] && *x >= 30.0), "{w:?}");
+        }
+        // Fixed by the width alone: the same widths every time.
+        assert_eq!(slots(1264.0, gap), slots(1264.0, gap));
+        assert_eq!(SLOTS.iter().filter(|s| s.0 == EXPORT).count(), 1);
+        assert_eq!(SLOTS[0].0, EXPORT, "the export state first");
     }
 
     #[test]

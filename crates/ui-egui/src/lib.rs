@@ -196,6 +196,34 @@ pub struct Shell {
     library: tool_library::ToolLibrary,
     /// Where the 3D view was drawn last frame, for the toast over it.
     central: egui::Rect,
+    /// Where each region of the layout was drawn last frame (the layout guard rails, M2b.8).
+    regions: Regions,
+}
+
+/// Where the regions of the layout were drawn in a frame, in points.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Regions {
+    pub ribbon: egui::Rect,
+    pub status_bar: egui::Rect,
+    pub bottom: egui::Rect,
+    pub left: egui::Rect,
+    pub inspector: egui::Rect,
+    /// The 3D view's panel (its canvas is [`view3d::View3d::canvas`]).
+    pub view: egui::Rect,
+}
+
+impl Default for Regions {
+    fn default() -> Self {
+        let r = egui::Rect::NOTHING;
+        Regions {
+            ribbon: r,
+            status_bar: r,
+            bottom: r,
+            left: r,
+            inspector: r,
+            view: r,
+        }
+    }
 }
 
 impl Shell {
@@ -222,6 +250,7 @@ impl Shell {
             msgs: messages::Messages::default(),
             library: tool_library::ToolLibrary::default(),
             central: egui::Rect::NOTHING,
+            regions: Regions::default(),
         }
     }
 
@@ -284,6 +313,11 @@ impl Shell {
         self.bottom
     }
 
+    /// Where each region of the layout was drawn last frame.
+    pub fn regions(&self) -> Regions {
+        self.regions
+    }
+
     pub fn command_count(&self) -> Option<usize> {
         self.command_count
     }
@@ -338,29 +372,47 @@ impl Shell {
         self.drop_files(ui.ctx());
         use theme::color;
         use theme::panel_frame;
-        egui::Panel::top("ribbon")
+        // The layout's guard rails (M2b.8): the ribbon and the status bar have fixed heights,
+        // and the bottom and side panels never take the room the 3D view keeps
+        // (`theme::size::view_min`), however they are dragged.
+        let layout = PanelSizes::of(ui.available_rect_before_wrap().size());
+        let ribbon = egui::Panel::top("ribbon")
             .frame(panel_frame(color::RIBBON))
-            .show(ui, |ui| self.ribbon_ui(ui));
-        egui::Panel::bottom("status_bar")
+            .exact_size(theme::size::RIBBON_PANEL)
+            .show(ui, |ui| self.ribbon_ui(ui))
+            .response
+            .rect;
+        let status_bar = egui::Panel::bottom("status_bar")
             .frame(panel_frame(color::APP))
-            .show(ui, |ui| self.status_ui(ui));
-        egui::Panel::bottom("bottom_panel")
+            .exact_size(theme::size::STATUS_BAR)
+            .show(ui, |ui| self.status_ui(ui))
+            .response
+            .rect;
+        let bottom = egui::Panel::bottom("bottom_panel")
             .frame(panel_frame(color::PANEL))
             .resizable(true)
-            .default_size(200.0)
-            .min_size(80.0)
-            .show(ui, |ui| self.bottom_ui(ui));
-        egui::Panel::left("left_panel")
+            .default_size(layout.bottom.0)
+            .size_range(BOTTOM_MIN..=layout.bottom.1)
+            .show(ui, |ui| self.bottom_ui(ui))
+            .response
+            .rect;
+        let left = egui::Panel::left("left_panel")
             .frame(panel_frame(color::PANEL))
             .resizable(true)
-            .default_size(290.0)
-            .show(ui, |ui| self.left_ui(ui));
-        egui::Panel::right("inspector")
+            .default_size(layout.left.0)
+            .size_range(SIDE_MIN..=layout.left.1)
+            .show(ui, |ui| self.left_ui(ui))
+            .response
+            .rect;
+        let inspector = egui::Panel::right("inspector")
             .frame(panel_frame(color::PANEL))
             .resizable(true)
-            .default_size(330.0)
-            .show(ui, |ui| self.inspector_ui(ui));
-        let action = egui::CentralPanel::default()
+            .default_size(layout.inspector.0)
+            .size_range(SIDE_MIN..=layout.inspector.1)
+            .show(ui, |ui| self.inspector_ui(ui))
+            .response
+            .rect;
+        let central = egui::CentralPanel::default()
             .frame(panel_frame(color::APP))
             .show(ui, |ui| {
                 // Reload what the view shows after the job, a calculation or the selected
@@ -391,8 +443,16 @@ impl Shell {
                     self.start_screen(ui);
                 }
                 action
-            })
-            .inner;
+            });
+        self.regions = Regions {
+            ribbon,
+            status_bar,
+            bottom,
+            left,
+            inspector,
+            view: central.response.rect,
+        };
+        let action = central.inner;
         self.view_action(action);
         self.view_clicks();
         self.follow_playback();
@@ -402,6 +462,41 @@ impl Shell {
         self.toast_ui(ui.ctx(), central);
         if std::mem::take(&mut self.repaint) {
             ui.ctx().request_repaint();
+        }
+    }
+}
+
+/// The least height of the bottom panel (its tab row and a line) and width of a side panel.
+const BOTTOM_MIN: f32 = 80.0;
+const SIDE_MIN: f32 = 160.0;
+
+/// The default and the greatest size of the bottom panel (height) and of the side panels
+/// (width) in a window: whatever the panels are dragged to, the 3D view keeps
+/// [`theme::size::view_min`] (M2b.8). The side panels share the width the view leaves in the
+/// proportion of their defaults (290 and 330 points); the bottom panel starts at 200 points,
+/// or a quarter of a lower window.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PanelSizes {
+    pub bottom: (f32, f32),
+    pub left: (f32, f32),
+    pub inspector: (f32, f32),
+}
+
+impl PanelSizes {
+    pub fn of(window: egui::Vec2) -> Self {
+        let view = theme::size::view_min(window);
+        let height = window.y - theme::size::RIBBON_PANEL - theme::size::STATUS_BAR - view.y;
+        let bottom_max = height.max(BOTTOM_MIN);
+        let bottom = (200.0f32.min(window.y / 4.0)).clamp(BOTTOM_MIN, bottom_max);
+        let sides = (window.x - view.x).max(2.0 * SIDE_MIN);
+        let side = |default: f32| {
+            let max = (sides * default / 620.0).max(SIDE_MIN);
+            (default.min(max), max)
+        };
+        PanelSizes {
+            bottom: (bottom, bottom_max),
+            left: side(290.0),
+            inspector: side(330.0),
         }
     }
 }
@@ -420,6 +515,8 @@ mod bottom_tests;
 mod editor_tests;
 #[cfg(test)]
 mod file_tests;
+#[cfg(test)]
+mod layout_tests;
 #[cfg(test)]
 mod ribbon_tests;
 #[cfg(test)]

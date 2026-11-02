@@ -338,13 +338,22 @@ fn units_bounding_box_machine_and_dialect_are_shown() {
     ] {
         h.get_by_label(item);
     }
-    // Units first, then the boxes, the machine, its dialect and axes, the export state.
+    // The items (as `ui.state` lists them): units first, then the boxes, the machine, its
+    // dialect and axes, the export state. On the bar (M2b.8) the export state comes first,
+    // then the machine, its dialect and axes, the units, the stock and the part, on one line.
     let items = h.state().status_items();
     assert_eq!(items.len(), 7);
-    let y = h.get_by_label("Units: mm").rect().center().y;
-    let dialect = h.get_by_label("Dialect: grbl-1.1").rect();
-    assert!((dialect.center().y - y).abs() < 30.0, "one bar");
-    assert!(h.get_by_label("Units: mm").rect().left() < dialect.left());
+    assert_eq!(items[0], "Units: mm");
+    assert!(items[6].starts_with("Export"), "{items:?}");
+    let shown: Vec<egui::Rect> = [6, 3, 4, 5, 0, 2, 1]
+        .iter()
+        .map(|&i| h.get_by_label(&items[i]).rect())
+        .collect();
+    let y = shown[0].center().y;
+    for w in shown.windows(2) {
+        assert!(w[0].left() < w[1].left(), "{shown:?}");
+        assert!((w[1].center().y - y).abs() < 1.0, "one line: {shown:?}");
+    }
 
     // Another machine from the library: the bar follows.
     let changed = h.state_mut().edit(
