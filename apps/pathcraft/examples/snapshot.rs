@@ -16,8 +16,9 @@
 //! over the calculated job, and the 3D view's selection (a picked contour, a picked toolpath
 //! segment with its G-code line), a large STEP part with a setup and no operations (review C28)
 //! and the Export tab after an export (M2b.8), the origin's corner picker on the setup and
-//! on a new setup (M2b.15), and placement: the part's presets before and after one, a part
-//! outside its stock and a stock larger than the machine's travel (M2b.16). They are scripted through the headless harness
+//! on a new setup (M2b.15), the unsaved edits prompt and an undo's note (M2b.14), and
+//! placement: the part's presets before and after one, a part outside its stock and a stock
+//! larger than the machine's travel (M2b.16). They are scripted through the headless harness
 //! (`pathcraft_ui_egui::harness`), the way the UI tests drive the shell. `--size WxH` draws them
 //! in a window of that size (1280x800 when it is not given), to look at the layout's guard
 //! rails at 800x600 and 1920x1080.
@@ -59,7 +60,7 @@ const BROKEN_PATH: &str = "/w/broken.stl";
 const BROKEN_STL: &[u8] = b"this is not an STL file\n";
 
 /// The screens, by name.
-const SCREENS: [&str; 35] = [
+const SCREENS: [&str; 37] = [
     "start",
     // The 3D view's empty states and what exists before a program (M2b.10): a new job, its
     // part without a setup, the setup's stock and origin without an operation.
@@ -104,6 +105,11 @@ const SCREENS: [&str; 35] = [
     // setup before its origin is chosen.
     "setup-origin",
     "new-setup",
+    // The basics (M2b.14): New job over the unsaved pocket job asks first; an undo names its
+    // step in a note over the 3D view, the pointer still on Undo (its tooltip names the next
+    // step and the keys).
+    "unsaved-prompt",
+    "undone",
     // Placement (M2b.16): the drawing where its file puts it (on the stock's bottom corner)
     // with the part's presets, the same after "Centre on the stock top", a part sticking out of
     // its stock, and the C28 stock larger than the machine's travel, with their notices.
@@ -274,6 +280,14 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
                 "part-outside" => s.click("Messages"),
                 _ => {}
             }
+        }
+        "unsaved-prompt" => {
+            s.click("Job");
+            s.click("New job");
+        }
+        "undone" => {
+            s.click("Job");
+            s.click("Undo");
         }
         "setup-origin" => s.click("Setup"),
         "new-setup" => {

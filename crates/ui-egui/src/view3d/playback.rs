@@ -1202,8 +1202,14 @@ impl View3d {
             } else {
                 ("Play", Icon::Play)
             };
+            let hover = if p.player.playing() {
+                "Pauses the playback"
+            } else {
+                "Plays the program back from the step shown"
+            };
             if ui
                 .add(ActionButton::new(play).icon(icon).primary())
+                .on_hover_text(crate::actions::with_shortcut(ui.ctx(), hover, play))
                 .clicked()
             {
                 p.player.toggle();

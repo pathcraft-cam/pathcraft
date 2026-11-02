@@ -398,7 +398,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Unsaved changes",
         "Opening or starting another job would lose the changes to the open job that are not saved \
          yet.",
-        "Save the job first, or tick 'Discard unsaved edits' and try again.",
+        "Save the job first, or answer Don't save when PathCraft asks.",
     ),
     e(
         "nothing_to_undo",

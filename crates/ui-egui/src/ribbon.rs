@@ -223,6 +223,7 @@ pub(crate) fn hover_ui(ui: &mut Ui, label: &str, disabled: Option<&str>) {
     if let Some(why) = disabled {
         theme::status(ui, theme::Severity::Warning, why);
     }
+    crate::shortcuts::hover_extra(ui, label);
     ui.label(
         egui::RichText::new(runs(label))
             .monospace()
@@ -436,12 +437,7 @@ impl Shell {
                 Ok(())
             };
             if ribbon_button_tone(ui, "New job", Size::Large, tone, machine) {
-                let p = json!({
-                    "machine": self.ws.new_machine,
-                    "name": self.ws.new_name,
-                    "discard": self.ws.discard,
-                });
-                self.open_job("job.new", p);
+                self.new_job();
             }
             theme::ribbon_stack(ui, |ui| {
                 // Below 1100 px without the name beside it, which is its tooltip and label.
@@ -507,12 +503,6 @@ impl Shell {
                     if ribbon_button(ui, "Save as…", Size::Small, has_job.and(dialog)) {
                         self.save_as_dialog();
                     }
-                    ui.add_space(theme::space::S);
-                    ui.checkbox(&mut self.ws.discard, "Discard unsaved edits")
-                        .on_hover_text(
-                            "New job, Open, Open… and Open recent replace a job with unsaved \
-                             edits only while this is ticked",
-                        );
                 });
             });
         });
@@ -526,13 +516,11 @@ impl Shell {
                 _ => Err("Nothing to redo"),
             };
             if ribbon_button(ui, "Undo", Size::Large, undo) {
-                self.begin(Scope::History);
-                self.edit("job.undo", json!({}));
+                self.undo();
             }
             theme::ribbon_stack(ui, |ui| {
                 if ribbon_button(ui, "Redo", Size::Small, redo) {
-                    self.begin(Scope::History);
-                    self.edit("job.redo", json!({}));
+                    self.redo();
                 }
             });
         });
@@ -546,18 +534,8 @@ impl Shell {
                 None => Err("Select a setup first"),
             };
             theme::ribbon_stack(ui, |ui| {
-                if ribbon_button(ui, "Remove setup", Size::Small, setup)
-                    && let Some(i) = self.setup_index()
-                {
-                    let id = self.setup.clone().unwrap_or_default();
-                    self.begin(Scope::Edit(format!("setup:{id}")));
-                    self.edit(
-                        "job.edit",
-                        json!({
-                            "patch": [{ "op": "remove", "path": format!("/setups/{i}") }],
-                            "summary": format!("remove setup {id}"),
-                        }),
-                    );
+                if ribbon_button(ui, "Remove setup", Size::Small, setup) {
+                    self.remove_setup();
                 }
             });
         });
@@ -802,8 +780,7 @@ impl Shell {
                 if ribbon_button(ui, "Remove operation", Size::Small, any)
                     && let Some((id, _, _)) = &selected
                 {
-                    self.begin(Scope::Edit(format!("op:{id}")));
-                    self.edit("op.remove", json!({ "id": id }));
+                    self.remove_operation(id);
                 }
             });
         });

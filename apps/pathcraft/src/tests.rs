@@ -167,6 +167,55 @@ fn recent_files_persist_in_the_config_directory() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The window's close button (eframe's close request, M2b.14): with unsaved edits the close is
+/// cancelled and the prompt asks; Don't save closes the window, and the close request that
+/// follows is not cancelled again.
+#[test]
+fn closing_with_unsaved_edits_asks_first() {
+    use pathcraft_ui_egui::egui::ViewportCommand;
+    use pathcraft_ui_egui::egui::ViewportEvent;
+    use pathcraft_ui_egui::egui::ViewportId;
+    let engine = GuardedEngine {
+        registry: Registry::new(),
+        ctx: Ctx::new(
+            Box::new(host::DesktopHost),
+            pathcraft_ui_egui::harness::library(),
+        ),
+    };
+    let mut h = harness(Shell::new(Box::new(engine)));
+    h.get_by_label("New job").click();
+    h.run();
+    assert!(h.state().job().is_some());
+    let close = |h: &mut pathcraft_ui_egui::harness::Harness<'_, Shell>| {
+        if let Some(v) = h.input_mut().viewports.get_mut(&ViewportId::ROOT) {
+            v.events.push(ViewportEvent::Close);
+        }
+        h.step();
+        h.output()
+            .viewport_output
+            .get(&ViewportId::ROOT)
+            .map(|v| v.commands.clone())
+            .unwrap_or_default()
+    };
+    assert!(close(&mut h).contains(&ViewportCommand::CancelClose));
+    h.run();
+    assert_eq!(
+        h.state().unsaved_prompt(),
+        Some(&pathcraft_ui_egui::basics::Replace::Close)
+    );
+    h.get_by_label(pathcraft_ui_egui::basics::DONT_SAVE).click();
+    h.step();
+    let sent = h
+        .output()
+        .viewport_output
+        .get(&ViewportId::ROOT)
+        .map(|v| v.commands.clone())
+        .unwrap_or_default();
+    assert!(sent.contains(&ViewportCommand::Close), "{sent:?}");
+    h.run();
+    assert!(!close(&mut h).contains(&ViewportCommand::CancelClose));
+}
+
 /// The tool library (M2b.25) is `tools.json` in the configuration directory: the demo tools
 /// before anything is stored, a tool saved from a job written there, and read again at the
 /// next start.
