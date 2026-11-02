@@ -1535,7 +1535,8 @@ wizard.
 * **3D view** in the middle: part, stock, toolpath coloured by move class, rapids, simulated
   stock as layers; standard views; the playback bar.
 * **Inspector** on the right: the properties of the selection.
-* **Bottom panel**, always visible, four tabs: **Verify** (findings by severity, click to
+* **Bottom panel**, always present, four tabs (it can be collapsed to its tab row and opened
+  again, to give the 3D view room; D55): **Verify** (findings by severity, click to
   locate), **G-code** (the posted text, in step with playback), **Commands** (every action as
   its command with its parameters, copyable), **Messages** (the errors and warnings of the
   actions, each with an explanation of its code, its location and what to do; a count badge,
