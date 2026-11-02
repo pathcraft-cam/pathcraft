@@ -1554,6 +1554,9 @@ wizard.
   collision, and blocking findings still lock export.
 * **Status bar**: units, the part's bounding box, machine, dialect, axes in use, and why
   export is locked when it is.
+* **Notices**: a part placed outside its setup's stock and a stock larger than the machine's
+  travel are shown as notices (in the 3D view and the Messages tab), not as validator errors
+  (D59): the job stays valid, and the oracle still judges what the program does.
 * **Look**: dark theme only. Lengths in mm by default; inch is a display setting.
 
 **Calculation is manual** (D42): an edit marks the operations it affects out of date; *Calculate*
