@@ -12,12 +12,11 @@ fn the_shell_shows_every_region_of_the_layout() {
     for tab in RibbonTab::ALL {
         h.get_by_label(tab.label());
     }
-    h.get_by_label("Active setup");
     h.get_by_label("Calculate all");
     h.get_by_label("Job status: no job open");
-    for tab in LeftTab::ALL {
-        h.get_by_label(tab.label());
-    }
+    // The left panel is the job tree (M2b.17); the strip has no setup selector any more.
+    h.get_by_label("Job tree");
+    assert!(h.query_by_label("Active setup").is_none());
     h.get_by_label("3D view");
     h.get_by_label("Inspector");
     for tab in BottomTab::ALL {
@@ -41,7 +40,7 @@ fn the_shell_shows_every_region_of_the_layout() {
     let view = h.get_by_label("3D view").rect();
     let bottom = h.get_by_label("Verify").rect();
     let status = h.get_by_label("Units: mm").rect();
-    let left = h.get_by_label("Setup").rect();
+    let left = h.get_by_label("Job tree").rect();
     let inspector = h.get_by_label("Inspector").rect();
     assert!(ribbon.top() < view.top(), "{ribbon:?} {view:?}");
     assert!(view.top() < bottom.top(), "{view:?} {bottom:?}");
@@ -73,11 +72,7 @@ fn tabs_switch_and_the_strip_stays() {
         assert_eq!(h.state().ribbon_tab(), tab);
         // The strip beside the tabs is visible on every tab.
         h.get_by_label("Calculate all");
-        h.get_by_label("Active setup");
     }
-    h.get_by_label("Geometry & operations").click();
-    h.run();
-    assert_eq!(h.state().left_tab(), LeftTab::GeometryOps);
     h.get_by_label("No job open: create or open one in the Job tab");
     h.get_by_label("G-code").click();
     h.run();

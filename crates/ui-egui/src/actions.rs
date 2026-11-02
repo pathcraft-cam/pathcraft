@@ -67,19 +67,19 @@ pub const ACTIONS: &[Action] = &[
     act("Start a new job", &["job.new"]),
     act("Open a job…", &["job.open"]),
     act("Import a part…", &["part.import", "job.new", "job.edit"]),
-    // Left panel, Setup tab. An editor checks the job its edit would leave with the job
-    // validator before it sends the edit (M2b.4); a problem stops it there.
+    // The inspector, editing the node selected in the job tree (M2b.17). An editor checks the
+    // job its edit would leave with the job validator before it sends the edit (M2b.4); a
+    // problem stops it there. The machine's node: its choice.
     act("Machine", &["job.edit"]),
     act("Add the setup", &["job.validate", "job.edit"]),
     act("Apply setup", &["job.validate", "job.edit"]),
-    // Inspector.
     act("Add the operation", &["job.validate", "op.add"]),
     act("Apply operation", &["job.validate", "op.update"]),
     act("Apply part", &["job.validate", "job.edit"]),
     act("Remove part", &["job.edit"]),
     // The 3D view's picked contours as the operation's geometry selection (M2b.6).
     act(crate::selection::USE_PICKED_CONTOURS, &["op.update"]),
-    // Tool library window.
+    // A tool of the job.
     act("Add the tool", &["job.validate", "job.edit"]),
     act("Apply tool", &["job.validate", "job.edit"]),
     act("Remove tool", &["job.edit"]),
@@ -113,8 +113,8 @@ pub const ACTIONS: &[Action] = &[
 /// Buttons whose label ends in data, by the prefix of their label: the rows of the start
 /// screen and the *Open recent* menu (M2b.5; the rest is the file,
 /// [`crate::files::recent_label`]): a recent job opens, a recent part is imported into the
-/// open job or a new one, an example job opens; and the tool library window's *Save as preset
-/// for <material>* (M2b.25), the selected setup's stock material.
+/// open job or a new one, an example job opens; and a job tool's *Save as preset for
+/// <material>* (M2b.25), the active setup's stock material.
 pub const ROWS: &[Action] = &[
     act(crate::files::RECENT_JOB, &["job.open"]),
     act(
@@ -166,18 +166,20 @@ pub const OPENERS: &[(&str, &str)] = &[
     ("Add Z-level roughing", "Add the operation"),
     ("Add raster finishing", "Add the operation"),
     ("Add waterline", "Add the operation"),
-    ("Edit tools", "Add the tool"),
-    ("New tool", "Add the tool"),
+    // The Job tab's Tools group (M2b.17): the new tool's editor in the inspector.
+    ("Add tool", "Add the tool"),
 ];
 
 /// Buttons that run no command: they cancel an editor, move the 3D view, locate or acknowledge
 /// a finding or a message, clear the messages or show them from the toast, copy text, or are
-/// egui's window controls. Tabs ([`crate::RibbonTab`],
-/// [`crate::LeftTab`], [`crate::BottomTab`]) and the rows of lists (tools, parts, operations,
-/// G-code lines and files, which select) run none either.
+/// egui's window controls. Tabs ([`crate::RibbonTab`], [`crate::BottomTab`]), the rows of
+/// the job tree and their fold buttons ([`crate::job_tree::is_tree_label`], M2b.17: a row
+/// only selects its node) and the rows of lists (G-code lines and files, which select) run
+/// none either. The job tree's placeholder rows (M2b.18) only navigate, and belong here.
 pub const LOCAL: &[&str] = &[
     "Cancel new operation",
     "Cancel new setup",
+    crate::editors::CANCEL_NEW_TOOL,
     "Fit",
     "Top",
     "Front",
@@ -203,9 +205,15 @@ pub const LOCAL: &[&str] = &[
     crate::messages::SHOW_FINDINGS,
     crate::messages::COPY_DETAILS,
     crate::messages::DETAILS,
-    // The ribbon's buttons that show a panel's tab (M2b.2).
+    // The ribbon's buttons that show a panel's tab (M2b.2) or select a node of the job tree
+    // (M2b.17).
     "Show parts",
     "Show verify report",
+    crate::ribbon::SHOW_LIBRARY,
+    // The Program node's buttons that show the bottom panel's G-code and Verify tabs
+    // (M2b.17).
+    crate::editors::SHOW_GCODE,
+    crate::editors::SHOW_REPORT,
     // An editor's collapsed section of the fields most jobs leave at their defaults (M2b.1),
     // one per editor (M2b.4).
     "Advanced operation fields",
@@ -214,7 +222,6 @@ pub const LOCAL: &[&str] = &[
     "Advanced tool fields",
     // A tool's list of feed presets (M2b.4): an item added to the form; *Apply tool* sends it.
     "Add preset",
-    "Close window",
     "Hide",
     "Show",
     // Empties the 3D view's selection (M2b.6); picking itself is a click on the canvas, no
@@ -304,11 +311,16 @@ pub const SHORTCUTS: &[Shortcut] = &[
     key(CTRL_SHIFT, egui::Key::Z, &["Redo"], When::NotTyping),
     key(CTRL, egui::Key::Z, &["Undo"], When::NotTyping),
     key(CTRL, egui::Key::Y, &["Redo"], When::NotTyping),
-    // What the inspector shows; with nothing selected, the setup the Setup tab shows.
+    // The node selected in the job tree (M2b.17): an operation, a part, a tool, a setup.
     key(
         PLAIN,
         egui::Key::Delete,
-        &["Remove operation", "Remove part", "Remove setup"],
+        &[
+            "Remove operation",
+            "Remove part",
+            "Remove tool",
+            "Remove setup",
+        ],
         When::Unfocused,
     ),
     key(

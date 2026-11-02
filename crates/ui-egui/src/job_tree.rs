@@ -1,0 +1,823 @@
+//! The job tree (M2b.17, UX-10, D56; architecture §9.1): the left panel, one tree in the order
+//! work is done in the shop.
+//!
+//! * **Machine**: the job's machine.
+//! * **Tools**: the job's tools, and the user's **tool library** (M2b.25) with its tools.
+//! * **Parts**: the job's parts.
+//! * **Each setup**, with its **stock**, **origin**, **workholding** and **clearance**, its
+//!   **operations** in run order, and its **program** (the calculated program, the G-code tab
+//!   and the export state).
+//!
+//! Selecting a row selects its node ([`Selection`]): the inspector edits it with the editor
+//! of that node, and a setup's node (the setup, an item of it, an operation, its program)
+//! makes that setup the active one. The tree is the setup selector; there is no other. A row
+//! only selects: it runs no command, and every edit stays an editor's command.
+//!
+//! The rows are built as data first ([`Shell::tree_rows`]) and drawn after, one line each, so
+//! the tree can be tested without drawing it and walked row by row (keyboard traversal,
+//! M2b.24). Placeholder rows for what is missing (M2b.18) are further [`Row`]s of that list,
+//! built in [`Shell::tree_rows`] beside the nodes they stand for.
+//!
+//! Each row's accessibility label names its node ("Setup top", "Operation pocket",
+//! "Library tool flat6.35"; [`Row::label`]), which tests and agents click; its text shows the
+//! node's name, one key value and its status (review finding E9), cut to the panel's width,
+//! never wrapped. Nodes with children fold and unfold with the chevron before them
+//! ("Fold Tool library"); the tool library starts folded.
+
+use crate::Shell;
+use crate::editors::kind_icon;
+use crate::editors::material_text;
+use crate::editors::op_kind;
+use crate::findings::Level;
+use crate::icons::Icon;
+use crate::labels;
+use crate::status_bar::mm;
+use crate::theme;
+use crate::workspace::OpStatus;
+use crate::workspace::Selection;
+use crate::workspace::SetupItem;
+use egui::Color32;
+use egui::Ui;
+use serde_json::Value;
+
+/// The height of a row, in points.
+pub const ROW_HEIGHT: f32 = 22.0;
+/// How far a level of the tree is indented, in points.
+pub const INDENT: f32 = 14.0;
+
+/// The label of the machine's row.
+pub const MACHINE: &str = "Machine of the job";
+/// The labels of the rows that stand for a group of nodes.
+pub const TOOLS: &str = "Tools of the job";
+pub const LIBRARY: &str = "Tool library";
+pub const PARTS: &str = "Parts of the job";
+/// The rows of items being added (selected while their editor is open).
+pub const NEW_TOOL: &str = "New tool";
+pub const NEW_SETUP: &str = "New setup";
+pub const NEW_OPERATION: &str = "New operation";
+/// The start of the label of a row's fold button: "Fold Tool library", "Unfold Setup top".
+pub const FOLD: &str = "Fold ";
+pub const UNFOLD: &str = "Unfold ";
+
+/// The start of each row's label, by the node it stands for. A row's label is the start and
+/// the node's id ("Setup top"), or the start alone for a group.
+pub const ROW_LABELS: &[&str] = &[
+    MACHINE,
+    TOOLS,
+    "Tool ",
+    NEW_TOOL,
+    LIBRARY,
+    "Library tool ",
+    PARTS,
+    "Part ",
+    "Setup ",
+    NEW_SETUP,
+    "Stock of ",
+    "Origin of ",
+    "Workholding of ",
+    "Clearance of ",
+    "Operation ",
+    NEW_OPERATION,
+    "Program of ",
+];
+
+/// Whether `label` is the label of a row of the job tree (which only selects) or of its fold
+/// button (which only folds).
+pub fn is_tree_label(label: &str) -> bool {
+    label.starts_with(FOLD)
+        || label.starts_with(UNFOLD)
+        || ROW_LABELS.iter().any(|p| label.starts_with(p))
+}
+
+/// The label of the row of `node` ("Setup top"); `None` for no node.
+pub fn label(node: &Selection) -> Option<String> {
+    Some(match node {
+        Selection::None => return None,
+        Selection::Machine => MACHINE.to_owned(),
+        Selection::Tools => TOOLS.to_owned(),
+        Selection::Tool(id) => format!("Tool {id}"),
+        Selection::NewTool => NEW_TOOL.to_owned(),
+        Selection::Library => LIBRARY.to_owned(),
+        Selection::LibraryTool(id) => format!("Library tool {id}"),
+        Selection::Parts => PARTS.to_owned(),
+        Selection::Part(id) => format!("Part {id}"),
+        Selection::Setup(id) => format!("Setup {id}"),
+        Selection::SetupItem(id, item) => format!("{} of {id}", item.label()),
+        Selection::NewSetup => NEW_SETUP.to_owned(),
+        Selection::Op(id) => format!("Operation {id}"),
+        Selection::NewOp(_) => NEW_OPERATION.to_owned(),
+        Selection::Program(id) => format!("Program of {id}"),
+    })
+}
+
+/// A node's status as a row shows it: its icon, colour and word.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Status {
+    pub icon: Icon,
+    pub color: Color32,
+    pub text: String,
+}
+
+/// One row of the tree.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    /// How deep it is: 0 for the machine, the groups and the setups.
+    pub depth: u8,
+    /// What selecting it selects.
+    pub node: Selection,
+    /// Its accessibility label ([`label`]).
+    pub label: String,
+    pub icon: Icon,
+    /// Its name, then one key value in the hint colour.
+    pub name: String,
+    pub value: String,
+    pub status: Option<Status>,
+    /// It has rows under it, which it shows (`Some(false)`) or folds away (`Some(true)`).
+    pub folded: Option<bool>,
+    /// The active setup (D56: the setup every panel shows).
+    pub active: bool,
+    /// The whole text and more, on hovering it.
+    pub tooltip: Option<String>,
+    /// What the 3D view picked of it (M2b.6), shown under the row.
+    pub picked: Option<String>,
+}
+
+impl Row {
+    fn new(depth: u8, node: Selection, icon: Icon, name: impl Into<String>) -> Row {
+        Row {
+            depth,
+            label: label(&node).unwrap_or_default(),
+            node,
+            icon,
+            name: name.into(),
+            value: String::new(),
+            status: None,
+            folded: None,
+            active: false,
+            tooltip: None,
+            picked: None,
+        }
+    }
+
+    fn value(mut self, value: impl Into<String>) -> Row {
+        self.value = value.into();
+        self
+    }
+
+    /// What the row shows, as one text: "pocket, bottom -4 mm · T1, out of date".
+    pub fn text(&self) -> String {
+        let mut t = self.name.clone();
+        for part in [Some(&self.value), self.status.as_ref().map(|s| &s.text)]
+            .into_iter()
+            .flatten()
+            .filter(|p| !p.is_empty())
+        {
+            t.push_str(", ");
+            t.push_str(part);
+        }
+        t
+    }
+}
+
+/// How an operation's status looks in the tree and the inspector: its icon and colour.
+pub(crate) fn status_look(status: &OpStatus) -> (Icon, Color32) {
+    match status {
+        OpStatus::Verified => (Icon::Verified, theme::color::OK),
+        OpStatus::Failed(_) => (Icon::Error, theme::color::ERROR),
+        OpStatus::OutOfDate => (Icon::OutOfDate, theme::color::WARNING),
+        OpStatus::Disabled => (Icon::Disabled, theme::color::HINT),
+    }
+}
+
+/// The state of a setup's program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProgramState {
+    /// No enabled operation: nothing to calculate.
+    NoOperations,
+    /// Never calculated.
+    NotCalculated,
+    /// Calculated, and the job changed since.
+    OutOfDate,
+    /// Calculated and verified, with this many warnings (D57: never a clean pass while
+    /// warnings stand).
+    Verified { warnings: usize },
+    /// Its last calculation failed with this code.
+    Failed(String),
+}
+
+impl ProgramState {
+    pub fn status(&self) -> Status {
+        let s = |icon, color, text: String| Status { icon, color, text };
+        match self {
+            ProgramState::NoOperations => s(Icon::Info, theme::color::HINT, "no operations".into()),
+            ProgramState::NotCalculated => {
+                s(Icon::Info, theme::color::HINT, "not calculated".into())
+            }
+            ProgramState::OutOfDate => {
+                s(Icon::OutOfDate, theme::color::WARNING, "out of date".into())
+            }
+            ProgramState::Verified { warnings: 0 } => {
+                s(Icon::Verified, theme::color::OK, "verified".into())
+            }
+            ProgramState::Verified { warnings: 1 } => s(
+                Icon::Warning,
+                theme::color::WARNING,
+                "verified, 1 warning".into(),
+            ),
+            ProgramState::Verified { warnings } => s(
+                Icon::Warning,
+                theme::color::WARNING,
+                format!("verified, {warnings} warnings"),
+            ),
+            ProgramState::Failed(code) => {
+                s(Icon::Error, theme::color::ERROR, format!("failed: {code}"))
+            }
+        }
+    }
+}
+
+/// A JSON enum value's tag: `"table"`, or the key of `{ "rotary": … }`.
+fn tag(v: &Value) -> Option<&str> {
+    match v {
+        Value::String(s) => Some(s),
+        Value::Object(m) => m.keys().next().map(String::as_str),
+        _ => None,
+    }
+}
+
+/// A stock's material and shape in words: "Aluminium · box 80 × 60 × 15 mm".
+pub(crate) fn stock_text(stock: &Value) -> String {
+    let material = match &stock["material"] {
+        Value::String(s) => labels::MATERIAL.text(s).to_owned(),
+        Value::Null => String::new(),
+        m => material_text(m),
+    };
+    let shape = &stock["shape"];
+    let n = |v: &Value| v.as_f64();
+    let size = match tag(shape) {
+        Some("box") => {
+            let b = &shape["box"];
+            let d: Option<Vec<String>> = (0..3)
+                .map(|k| Some(mm(n(&b["max"][k])? - n(&b["min"][k])?)))
+                .collect();
+            match d {
+                Some(d) => format!("box {} mm", d.join(" × ")),
+                None => "box".to_owned(),
+            }
+        }
+        Some("from_part") => {
+            let p = &shape["from_part"];
+            let part = p["part"].as_str().unwrap_or("a part");
+            match n(&p["offset"]) {
+                Some(o) => format!("box around {part} + {} mm", mm(o)),
+                None => format!("box around {part}"),
+            }
+        }
+        Some("cylinder") => {
+            let c = &shape["cylinder"];
+            match (n(&c["radius"]), n(&c["length"])) {
+                (Some(r), Some(l)) => format!("cylinder Ø {} × {} mm", mm(2.0 * r), mm(l)),
+                _ => "cylinder".to_owned(),
+            }
+        }
+        Some(t) => labels::STOCK_SHAPE.text(t).to_lowercase(),
+        None => "no stock".to_owned(),
+    };
+    if material.is_empty() {
+        size
+    } else {
+        format!("{material} · {size}")
+    }
+}
+
+/// A setup's coordinate origin and work offset in words: "top front left corner · G54".
+pub(crate) fn origin_text(wcs: &Value) -> String {
+    let o = &wcs["origin"];
+    let s = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+    let origin = match tag(o) {
+        Some("stock_corner") => {
+            let c = &o["stock_corner"];
+            labels::corner(&s(&c["x"]), &s(&c["y"]), &s(&c["z"]))
+        }
+        Some("part_point") => match o["part_point"]["part"].as_str() {
+            Some(p) => format!("point on {p}"),
+            None => labels::ORIGIN.text("part_point").to_lowercase(),
+        },
+        Some(t) => labels::ORIGIN.text(t).to_lowercase(),
+        None => "not chosen".to_owned(),
+    };
+    match wcs["register"].as_str() {
+        Some(r) => format!("{origin} · {r}"),
+        None => origin,
+    }
+}
+
+/// What holds the stock, in words; the format's default is the table.
+fn workholding_text(setup: &Value) -> String {
+    let w = tag(&setup["workholding"]).unwrap_or("table");
+    labels::WORKHOLDING.text(w).to_owned()
+}
+
+/// The clearance in words: the safe height of a plane, or the clearance's kind.
+fn clearance_text(setup: &Value) -> String {
+    let c = &setup["clearance"];
+    match tag(c) {
+        Some("plane") | None => match c["plane"]["safe_z"].as_f64() {
+            Some(z) => format!("safe Z {} mm", mm(z)),
+            None => "default safe height".to_owned(),
+        },
+        Some(t) => labels::CLEARANCE.text(t).to_owned(),
+    }
+}
+
+/// An operation's one key value: how deep it goes and its tool's T number ("bottom -4 mm ·
+/// T1"); its kind in words first when its id does not say it.
+fn op_value(job: &Value, op: &Value, id: &str, kind: &str) -> String {
+    let mut parts = Vec::new();
+    let words = labels::op_kind(kind);
+    if !id.eq_ignore_ascii_case(kind) && !id.eq_ignore_ascii_case(&words) {
+        parts.push(words);
+    }
+    if let Some(b) = op["heights"]["bottom"].as_f64() {
+        parts.push(format!("bottom {} mm", mm(b)));
+    }
+    if let Some(tool) = op["tool"].as_str() {
+        let number = job["tools"]
+            .as_array()
+            .and_then(|t| t.iter().find(|t| t["id"] == tool))
+            .and_then(|t| t["tool"]["number"].as_u64());
+        parts.push(match number {
+            Some(n) => format!("T{n}"),
+            None => tool.to_owned(),
+        });
+    }
+    parts.join(" · ")
+}
+
+/// How many of `n` things, in words: "1 tool", "3 tools".
+fn count(n: usize, one: &str) -> String {
+    match n {
+        1 => format!("1 {one}"),
+        n => format!("{n} {one}s"),
+    }
+}
+
+impl Shell {
+    /// The state of setup `setup`'s program (the Program node, the export lock's reasons).
+    pub fn program_state(&self, setup: &str) -> ProgramState {
+        let Some(j) = &self.ws.job else {
+            return ProgramState::NoOperations;
+        };
+        let Some(i) = j.setup_index(setup) else {
+            return ProgramState::NoOperations;
+        };
+        let statuses: Vec<OpStatus> = j
+            .ops(i)
+            .iter()
+            .filter_map(|o| self.op_status(o["id"].as_str()?))
+            .filter(|s| *s != OpStatus::Disabled)
+            .collect();
+        if statuses.is_empty() {
+            return ProgramState::NoOperations;
+        }
+        let Some(calc) = self.ws.calcs.get(setup) else {
+            return ProgramState::NotCalculated;
+        };
+        if statuses.contains(&OpStatus::OutOfDate) || !self.calc_current(setup) {
+            return ProgramState::OutOfDate;
+        }
+        match &calc.outcome {
+            Ok(_) => ProgramState::Verified {
+                warnings: calc.report.count(Level::Warning),
+            },
+            Err((code, _)) => ProgramState::Failed(code.clone()),
+        }
+    }
+
+    /// Whether the row labelled `label` is folded; the tool library starts folded.
+    fn folded(&self, label: &str) -> bool {
+        (label == LIBRARY) != self.ws.fold_toggled.contains(label)
+    }
+
+    /// The rows of the job tree, top to bottom, without those of folded nodes. Empty without
+    /// a job.
+    pub fn tree_rows(&self) -> Vec<Row> {
+        let mut rows = Vec::new();
+        let Some(j) = &self.ws.job else {
+            return rows;
+        };
+        let job = &j.job;
+        // A node with rows under it: folded or not, and whether to add them.
+        let fold = |row: &mut Row, has: bool| -> bool {
+            if !has {
+                return false;
+            }
+            let f = self.folded(&row.label);
+            row.folded = Some(f);
+            !f
+        };
+
+        // The machine.
+        let machine = j.machine_id().unwrap_or("none").to_owned();
+        let inline = job["machine"].get("inline").is_some();
+        let mut m = Row::new(0, Selection::Machine, Icon::Machine, "Machine").value(&machine);
+        if inline {
+            m.tooltip = Some(format!("{machine} (inline in the job)"));
+        }
+        rows.push(m);
+
+        // The tools, and the user's library.
+        let tools = job["tools"].as_array().cloned().unwrap_or_default();
+        let mut t =
+            Row::new(0, Selection::Tools, Icon::Tool, "Tools").value(count(tools.len(), "tool"));
+        if fold(&mut t, true) {
+            rows.push(t);
+            for tool in &tools {
+                let id = tool["id"].as_str().unwrap_or_default();
+                let name = match tool["tool"]["number"].as_u64() {
+                    Some(n) => format!("T{n} {id}"),
+                    None => id.to_owned(),
+                };
+                let value = tool["tool"]["name"].as_str().unwrap_or_default();
+                rows.push(
+                    Row::new(1, Selection::Tool(id.to_owned()), Icon::Tool, name).value(value),
+                );
+            }
+            if self.ws.selection == Selection::NewTool {
+                rows.push(Row::new(1, Selection::NewTool, Icon::Add, "New tool…"));
+            }
+            let lib = &self.library;
+            let mut l = Row::new(1, Selection::Library, Icon::Library, "Tool library")
+                .value(count(lib.tools.len(), "tool"));
+            l.tooltip = Some(
+                "Your tools, kept from job to job: Add to job copies one into this job".to_owned(),
+            );
+            let open = fold(&mut l, !lib.tools.is_empty());
+            rows.push(l);
+            if open {
+                for tool in &lib.tools {
+                    let id = tool["id"].as_str().unwrap_or_default();
+                    let mut value = tool["tool"]["name"].as_str().unwrap_or_default().to_owned();
+                    // A demo tool says so, where its name does not.
+                    if crate::tool_library::is_demo(tool) && !value.contains("demo") {
+                        value.push_str(" (demo)");
+                    }
+                    rows.push(
+                        Row::new(2, Selection::LibraryTool(id.to_owned()), Icon::Tool, id)
+                            .value(value),
+                    );
+                }
+            }
+        } else {
+            rows.push(t);
+        }
+
+        // The parts.
+        let parts = job["parts"].as_array().cloned().unwrap_or_default();
+        let mut p =
+            Row::new(0, Selection::Parts, Icon::Part, "Parts").value(count(parts.len(), "part"));
+        let open = fold(&mut p, !parts.is_empty());
+        rows.push(p);
+        if open {
+            for part in &parts {
+                let id = part["id"].as_str().unwrap_or_default();
+                let format = part["source"]["format"].as_str().unwrap_or_default();
+                let path = part["source"]["path"].as_str().unwrap_or_default();
+                let mut r =
+                    Row::new(1, Selection::Part(id.to_owned()), Icon::Part, id).value(format!(
+                        "{} · {}",
+                        labels::PART_FORMAT.text(format),
+                        part["units_in_file"].as_str().unwrap_or("mm")
+                    ));
+                r.tooltip = Some(format!("{}\n{path}", labels::file_name(path)));
+                r.picked = self.picked_note_for_part(id);
+                rows.push(r);
+            }
+        }
+
+        // The setups, each with what it holds, its operations and its program.
+        for (s, setup) in j.setups().iter().enumerate() {
+            let id = setup["id"].as_str().unwrap_or_default().to_owned();
+            let mut r = Row::new(
+                0,
+                Selection::Setup(id.clone()),
+                Icon::Setup,
+                format!("Setup {id}"),
+            )
+            .value(setup["name"].as_str().unwrap_or_default());
+            r.active = self.setup.as_deref() == Some(id.as_str());
+            if r.active {
+                r.tooltip = Some(format!(
+                    "Setup {id} is the active setup: the 3D view, the bottom panel and new \
+                     operations show and use it"
+                ));
+            }
+            let open = fold(&mut r, true);
+            rows.push(r);
+            if !open {
+                continue;
+            }
+            for item in SetupItem::ALL {
+                let (icon, value) = match item {
+                    SetupItem::Stock => (Icon::Stock, stock_text(&setup["stock"])),
+                    SetupItem::Origin => (Icon::Origin, origin_text(&setup["wcs"])),
+                    SetupItem::Workholding => (Icon::Workholding, workholding_text(setup)),
+                    SetupItem::Clearance => (Icon::Clearance, clearance_text(setup)),
+                };
+                rows.push(
+                    Row::new(
+                        1,
+                        Selection::SetupItem(id.clone(), item),
+                        icon,
+                        item.label(),
+                    )
+                    .value(value),
+                );
+            }
+            for op in j.ops(s) {
+                let op_id = op["id"].as_str().unwrap_or_default();
+                let kind = op_kind(op);
+                let mut r = Row::new(1, Selection::Op(op_id.to_owned()), kind_icon(&kind), op_id)
+                    .value(op_value(job, op, op_id, &kind));
+                r.status = self.op_status(op_id).map(|st| {
+                    let (icon, color) = status_look(&st);
+                    Status {
+                        icon,
+                        color,
+                        text: st.label(),
+                    }
+                });
+                r.tooltip = Some(labels::op_name(op_id, &kind));
+                r.picked = self.picked_note_for_op(op_id);
+                rows.push(r);
+            }
+            if let Selection::NewOp(kind) = &self.ws.selection
+                && self.setup.as_deref() == Some(id.as_str())
+            {
+                rows.push(Row::new(
+                    1,
+                    self.ws.selection.clone(),
+                    kind_icon(kind),
+                    format!("New {}…", labels::op_kind(kind).to_lowercase()),
+                ));
+            }
+            let lines: usize = self
+                .program_files(&id)
+                .iter()
+                .map(|(_, text)| text.lines().count())
+                .sum();
+            let state = self.program_state(&id);
+            let value = match (&state, lines) {
+                (ProgramState::Verified { .. } | ProgramState::OutOfDate, n) if n > 0 => {
+                    count(n, "line")
+                }
+                _ => String::new(),
+            };
+            let mut r =
+                Row::new(1, Selection::Program(id.clone()), Icon::Program, "Program").value(value);
+            r.status = Some(state.status());
+            rows.push(r);
+        }
+        if self.ws.selection == Selection::NewSetup {
+            rows.push(Row::new(
+                0,
+                Selection::NewSetup,
+                Icon::AddSetup,
+                "New setup…",
+            ));
+        }
+        rows
+    }
+
+    /// The left panel: the job tree.
+    pub(crate) fn left_ui(&mut self, ui: &mut Ui) {
+        theme::heading(ui, "Job tree");
+        ui.add_space(theme::space::XS);
+        if self.ws.job.is_none() {
+            theme::label(ui, "No job open: create or open one in the Job tab");
+            return;
+        }
+        let rows = self.tree_rows();
+        let mut select = None;
+        let mut toggle = None;
+        egui::ScrollArea::vertical()
+            .id_salt("tree_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                for row in &rows {
+                    let selected = self.row_selected(row);
+                    let (clicked, folded) = row_ui(ui, row, selected);
+                    if clicked {
+                        select = Some(row.node.clone());
+                    }
+                    if folded {
+                        toggle = Some(row.label.clone());
+                    }
+                    if let Some(note) = &row.picked {
+                        picked_note(ui, row.depth, note);
+                    }
+                }
+            });
+        if let Some(label) = toggle
+            && !self.ws.fold_toggled.remove(&label)
+        {
+            self.ws.fold_toggled.insert(label);
+        }
+        if let Some(node) = select
+            && node != self.ws.selection
+        {
+            self.select(node);
+        }
+    }
+
+    /// The row labelled `label`, if the tree shows it.
+    pub fn tree_row(&self, label: &str) -> Option<Row> {
+        self.tree_rows().into_iter().find(|r| r.label == label)
+    }
+
+    /// *Show tool library*: the library's node selected and unfolded.
+    pub(crate) fn show_library(&mut self) {
+        if self.folded(LIBRARY) && !self.ws.fold_toggled.remove(LIBRARY) {
+            self.ws.fold_toggled.insert(LIBRARY.to_owned());
+        }
+        self.select(Selection::Library);
+    }
+
+    /// The label of the selected node's row (for `ui.state` and tests); `None` with nothing
+    /// selected.
+    pub fn selected_node(&self) -> Option<String> {
+        label(&self.ws.selection)
+    }
+
+    /// Whether `row` shows as selected: its node is the selection.
+    fn row_selected(&self, row: &Row) -> bool {
+        row.node == self.ws.selection
+    }
+}
+
+/// Draws one row: the fold chevron, the icon, the name and value cut to the room left, the
+/// status at the right end. Returns whether the row was clicked and whether its chevron was.
+fn row_ui(ui: &mut Ui, row: &Row, selected: bool) -> (bool, bool) {
+    let width = ui.available_width();
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(width, ROW_HEIGHT), egui::Sense::click());
+    // Its label names the node; its value is what the row shows (name, value, status).
+    let label = row.label.clone();
+    let shown = row.text();
+    response.widget_info(|| {
+        let mut info =
+            egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, &label);
+        info.current_text_value = Some(shown.clone());
+        info
+    });
+    let indent = rect.left() + theme::space::XS + f32::from(row.depth) * INDENT;
+    let chevron = egui::Rect::from_min_size(
+        egui::pos2(indent, rect.top()),
+        egui::vec2(theme::size::ICON, ROW_HEIGHT),
+    );
+    let mut folded_clicked = false;
+    if let Some(folded) = row.folded {
+        let id = response.id.with("fold");
+        let r = ui.interact(chevron, id, egui::Sense::click());
+        let text = format!("{}{}", if folded { UNFOLD } else { FOLD }, row.label);
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &text));
+        folded_clicked = r.clicked();
+        if ui.is_rect_visible(chevron) {
+            let icon = if folded {
+                Icon::ChevronRight
+            } else {
+                Icon::ChevronDown
+            };
+            let color = if r.hovered() {
+                theme::color::TEXT
+            } else {
+                theme::color::HINT
+            };
+            let sq = egui::Rect::from_center_size(chevron.center(), egui::Vec2::splat(10.0));
+            icon.paint(ui.painter(), sq, color);
+        }
+    }
+    let clicked = response.clicked() && !folded_clicked;
+    if !ui.is_rect_visible(rect) {
+        return (clicked, folded_clicked);
+    }
+    let painter = ui.painter();
+    let fill = if selected {
+        Some(theme::color::SELECTION)
+    } else if response.hovered() {
+        Some(theme::color::GROUP)
+    } else {
+        None
+    };
+    if let Some(f) = fill {
+        painter.rect_filled(rect, egui::CornerRadius::same(theme::RADIUS), f);
+    }
+    if row.active {
+        // The active setup: an accent bar along the row's left edge.
+        let bar = egui::Rect::from_min_size(rect.min, egui::vec2(3.0, ROW_HEIGHT));
+        painter.rect_filled(
+            bar,
+            egui::CornerRadius::same(1),
+            theme::color::ACCENT_STROKE,
+        );
+    }
+    let icon_at = chevron.right() + theme::space::XS;
+    let icon_rect = egui::Rect::from_center_size(
+        egui::pos2(icon_at + theme::size::ICON / 2.0, rect.center().y),
+        egui::Vec2::splat(theme::size::ICON),
+    );
+    let icon_color = if row.active || selected {
+        theme::color::ACCENT_HIGHLIGHT
+    } else {
+        theme::color::LABEL
+    };
+    row.icon.paint(painter, icon_rect, icon_color);
+    let text_left = icon_rect.right() + theme::space::S;
+    let right = rect.right() - theme::space::XS;
+    // The status at the right end, at most two fifths of the row.
+    let mut text_right = right;
+    if let Some(st) = &row.status {
+        let room = ((right - text_left) * 0.4).max(0.0);
+        let galley = line_galley(ui, &st.text, st.color, room - theme::size::ICON - 4.0);
+        let w = galley.size().x;
+        let x = right - w;
+        let pos = egui::pos2(x, rect.center().y - galley.size().y / 2.0);
+        painter.galley(pos, galley, st.color);
+        let icon = egui::Rect::from_center_size(
+            egui::pos2(x - 4.0 - theme::size::ICON / 2.0, rect.center().y),
+            egui::Vec2::splat(theme::size::ICON - 2.0),
+        );
+        st.icon.paint(painter, icon, st.color);
+        text_right = icon.left() - theme::space::S;
+    }
+    // The name, then the value in the hint colour, cut together to the room left.
+    let name_color = if selected || row.active {
+        theme::color::HEADING
+    } else {
+        theme::color::TEXT
+    };
+    let mut job = egui::text::LayoutJob::default();
+    let font = egui::FontId::proportional(theme::size::BODY);
+    job.append(
+        &row.name,
+        0.0,
+        egui::TextFormat::simple(font.clone(), name_color),
+    );
+    if !row.value.is_empty() {
+        job.append(
+            &row.value,
+            theme::space::S,
+            egui::TextFormat::simple(
+                egui::FontId::proportional(theme::size::SMALL + 1.0),
+                theme::color::HINT,
+            ),
+        );
+    }
+    job.wrap.max_width = (text_right - text_left).max(1.0);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let galley = ui.painter().layout_job(job);
+    let elided = galley.elided;
+    let pos = egui::pos2(text_left, rect.center().y - galley.size().y / 2.0);
+    ui.painter().galley(pos, galley, name_color);
+    // On hovering it: the whole text where it was cut, and what the row tells besides.
+    let mut tip = Vec::new();
+    if elided {
+        tip.push(format!("{} {}", row.name, row.value));
+    }
+    if let Some(st) = &row.status {
+        tip.push(format!("Status: {}", st.text));
+    }
+    if let Some(t) = &row.tooltip {
+        tip.push(t.clone());
+    }
+    if !tip.is_empty() {
+        response.on_hover_text(tip.join("\n"));
+    }
+    (clicked, folded_clicked)
+}
+
+/// One line of text in `color`, cut to `width` with an ellipsis.
+fn line_galley(ui: &Ui, text: &str, color: Color32, width: f32) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        text.to_owned(),
+        egui::FontId::proportional(theme::size::SMALL + 1.0),
+        color,
+    );
+    job.wrap.max_width = width.max(1.0);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    ui.painter().layout_job(job)
+}
+
+/// What the 3D view picked of a row's item (M2b.6), under the row in the accent colour.
+fn picked_note(ui: &mut Ui, depth: u8, note: &str) {
+    ui.horizontal(|ui| {
+        ui.add_space(f32::from(depth.saturating_add(1)) * INDENT + theme::size::ICON);
+        theme::icon_text(ui, Icon::ViewIso, theme::color::ACCENT_HIGHLIGHT, note);
+    });
+}
+
+#[cfg(test)]
+mod tests;

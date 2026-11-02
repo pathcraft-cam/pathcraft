@@ -144,8 +144,7 @@ impl Shell {
         if let Some(op) = &f.op
             && self.ws.job.as_ref().and_then(|j| j.find_op(op)).is_some()
         {
-            self.ws.selection = Selection::Op(op.clone());
-            self.left = crate::LeftTab::GeometryOps;
+            self.select(Selection::Op(op.clone()));
             found = true;
         }
         if let Some(p) = f.point {

@@ -4,12 +4,12 @@
 //! A click shows what it picked: a part or a contour selects its part in the inspector (a
 //! contour keeps an operation that is being edited, so its contours can be used), a toolpath
 //! segment selects its operation and makes its G-code line the G-code tab's current line, and
-//! the left panel's Geometry & operations tab marks them. The one action is
+//! the job tree selects their nodes and marks what was picked under them (M2b.17). The one
+//! action is
 //! [`USE_PICKED_CONTOURS`] in the inspector: it sends `op.update` with the operation's
 //! `geometry.part` and `geometry.select: { curves }`, one undo step, like any edit.
 
 use crate::BottomTab;
-use crate::LeftTab;
 use crate::Selection;
 use crate::Shell;
 use crate::form::merge_diff;
@@ -48,7 +48,7 @@ pub fn contour_changes(op: &Value, part: &str, curves: &[usize]) -> Option<Value
 }
 
 impl Shell {
-    /// Shows the view's last click in the inspector, the left panel and the G-code tab.
+    /// Shows the view's last click in the inspector, the job tree and the G-code tab.
     pub(crate) fn view_clicks(&mut self) {
         let Some(click) = self.view.take_click() else {
             return;
@@ -62,23 +62,20 @@ impl Shell {
             None => {}
             Some(Picked::Part { id }) => {
                 if has_part(self, &id) {
-                    self.ws.selection = Selection::Part(id);
-                    self.left = LeftTab::GeometryOps;
+                    self.select(Selection::Part(id));
                 }
             }
             Some(Picked::Contour { part, .. }) => {
-                self.left = LeftTab::GeometryOps;
                 // An operation being edited stays, so the contours can be used for it.
                 if !matches!(self.ws.selection, Selection::Op(_)) && has_part(self, &part) {
-                    self.ws.selection = Selection::Part(part);
+                    self.select(Selection::Part(part));
                 }
             }
             Some(Picked::Segment(s)) => {
-                self.left = LeftTab::GeometryOps;
                 if let Some(op) = &s.op
                     && self.ws.job.as_ref().and_then(|j| j.find_op(op)).is_some()
                 {
-                    self.ws.selection = Selection::Op(op.clone());
+                    self.select(Selection::Op(op.clone()));
                 }
                 let files = self
                     .setup
@@ -163,7 +160,7 @@ impl Shell {
                     None => {
                         theme::hint(
                             ui,
-                            "Select an operation in the left panel to use these contours as its geometry selection.",
+                            "Select an operation in the job tree to use these contours as its geometry selection.",
                         );
                     }
                 }
@@ -191,13 +188,13 @@ impl Shell {
         }
     }
 
-    /// What the left panel marks under a part's row: its picked contours.
+    /// What the job tree marks under a part's row: its picked contours.
     pub(crate) fn picked_note_for_part(&self, id: &str) -> Option<String> {
         let (part, curves) = self.view.selection().contours.as_ref()?;
         (part == id).then(|| format!("Picked in the 3D view: {}", crate::labels::contours(curves)))
     }
 
-    /// What the left panel marks under an operation's row: its picked segment.
+    /// What the job tree marks under an operation's row: its picked segment.
     pub(crate) fn picked_note_for_op(&self, id: &str) -> Option<String> {
         let s = self.view.selection().segment.as_ref()?;
         if s.op.as_deref() != Some(id) {
