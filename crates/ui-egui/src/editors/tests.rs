@@ -618,10 +618,9 @@ fn a_new_operation_takes_its_feeds_from_the_tool_preset() {
     assert_eq!(value(&h, "Step down (mm)").as_deref(), Some(""));
     click(&mut h, "Cancel new operation");
 
-    // A preset for aluminium, added in the tool library.
+    // A preset for aluminium, added to the job's tool (its node in the job tree).
     click(&mut h, "Job");
-    click(&mut h, "Edit tools");
-    click(&mut h, "T1 flat6 · 6 mm flat");
+    click(&mut h, "Tool flat6");
     click(&mut h, "Advanced tool fields");
     click(&mut h, "Add preset");
     choose(&mut h, "Preset material", "Aluminium");
@@ -643,7 +642,7 @@ fn a_new_operation_takes_its_feeds_from_the_tool_preset() {
         h.state().problem_lines()
     );
     // A second tool without one.
-    click(&mut h, "New tool");
+    click(&mut h, "Add tool");
     for (label, text) in [
         ("Tool id", "spare"),
         ("Tool name", "3 mm flat"),
@@ -657,7 +656,6 @@ fn a_new_operation_takes_its_feeds_from_the_tool_preset() {
         type_into(&mut h, label, text);
     }
     click(&mut h, "Add the tool");
-    click(&mut h, "Edit tools");
 
     click(&mut h, "Toolpaths");
     click(&mut h, "Add pocket");
@@ -888,7 +886,7 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
     }
 
     // The setup.
-    click(&mut h, "Setup");
+    click(&mut h, "Setup top");
     check(
         &h,
         "setup",
@@ -904,8 +902,7 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
         &["Workholding", "Safe Z (mm)", "Verify against part"],
     );
     // The part.
-    click(&mut h, "Geometry & operations");
-    click(&mut h, "plate · DXF drawing · mm");
+    click(&mut h, "Part plate");
     check(
         &h,
         "part",
@@ -914,9 +911,7 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
         &["Rotate, scale, mirror row 1 column 1"],
     );
     // The tool.
-    click(&mut h, "Job");
-    click(&mut h, "Edit tools");
-    click(&mut h, "T1 flat6 · 6 mm flat");
+    click(&mut h, "Tool flat6");
     check(
         &h,
         "tool",
@@ -956,7 +951,7 @@ fn advanced_opens_on_an_error_inside() {
     h.get_by_label("⚠ must not be negative, is -1");
 
     // The setup: rotary workholding, which v1 cannot machine.
-    click(&mut h, "Setup");
+    click(&mut h, "Setup top");
     click(&mut h, "Advanced setup fields");
     choose(&mut h, "Workholding", "On a rotary axis");
     type_into(&mut h, "Rotary joint", "A");
@@ -968,8 +963,7 @@ fn advanced_opens_on_an_error_inside() {
     h.get_by_label_contains("⚠ unsupported_axis_mode: rotary workholding");
 
     // The part: a transform that flattens it.
-    click(&mut h, "Geometry & operations");
-    click(&mut h, "plate · DXF drawing · mm");
+    click(&mut h, "Part plate");
     click(&mut h, "Advanced part fields");
     type_into(&mut h, "Rotate, scale, mirror row 3 column 3", "0");
     click(&mut h, "Advanced part fields");
@@ -979,9 +973,7 @@ fn advanced_opens_on_an_error_inside() {
     h.get_by_label_contains("⚠ the linear part must be invertible");
 
     // The tool: a ramp angle beyond 90 degrees.
-    click(&mut h, "Job");
-    click(&mut h, "Edit tools");
-    click(&mut h, "T1 flat6 · 6 mm flat");
+    click(&mut h, "Tool flat6");
     click(&mut h, "Advanced tool fields");
     type_into(&mut h, "Max ramp angle (deg)", "95");
     click(&mut h, "Advanced tool fields");
@@ -1114,7 +1106,7 @@ fn invalid_values_are_marked_as_the_validator_judges_them() {
     let mut h = pocket_job();
     let cases = cases();
     assert_eq!(cases.len(), 28);
-    judge(&mut h, cases, &[(OP, "pocket · Pocket · flat6")]);
+    judge(&mut h, cases, &[(OP, "Operation pocket")]);
 }
 
 /// Runs each case of a verdict table in `h`; `ops` names the list item that opens the editor
@@ -1161,19 +1153,10 @@ fn judge(h: &mut Harness<'_, Shell>, cases: Vec<Case>, ops: &[(&str, &str)]) {
 
         let op_item = ops.iter().find(|(b, _)| *b == case.base).map(|(_, i)| *i);
         match case.base {
-            _ if op_item.is_some() => click(h, "Geometry & operations"),
-            "/setups/0" => click(h, "Setup"),
-            "/parts/0" => {
-                click(h, "Geometry & operations");
-                click(h, "plate · DXF drawing · mm");
-            }
-            _ => {
-                click(h, "Job");
-                if !shown(h, "T1 flat6 · 6 mm flat") {
-                    click(h, "Edit tools");
-                }
-                click(h, "T1 flat6 · 6 mm flat");
-            }
+            _ if op_item.is_some() => {}
+            "/setups/0" => click(h, "Setup top"),
+            "/parts/0" => click(h, "Part plate"),
+            _ => click(h, "Tool flat6"),
         }
         if let Some(item) = op_item {
             click(h, item);
@@ -1384,9 +1367,9 @@ fn invalid_3d_values_are_marked_as_the_validator_judges_them() {
         &mut h,
         solid_cases(),
         &[
-            (ROUGH, "rough · Z-level roughing · ball6"),
-            (SHALLOW, "shallow · Raster finishing · ball6"),
-            (STEEP, "steep · Waterline · ball6"),
+            (ROUGH, "Operation rough"),
+            (SHALLOW, "Operation shallow"),
+            (STEEP, "Operation steep"),
         ],
     );
 }

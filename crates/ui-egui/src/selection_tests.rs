@@ -3,11 +3,12 @@
 //! segment's G-code line, playback, and scenes where there is nothing to pick.
 
 use crate::BottomTab;
-use crate::LeftTab;
+
 use crate::Selection;
 use crate::Shell;
 use crate::harness::Harness;
 use crate::harness::MemHost;
+use crate::harness::NodeT;
 use crate::harness::Queryable;
 use crate::harness::Script;
 use crate::harness::TALL;
@@ -47,8 +48,7 @@ fn contour_pos(h: &Harness<'_, Shell>, part: &str, curve: usize) -> egui::Pos2 {
 fn a_picked_contour_becomes_the_operations_geometry_selection() {
     let mut h = pocket();
     let mut s = Script::new(&mut h);
-    s.click("Geometry & operations");
-    s.click("pocket · Pocket · flat6");
+    s.click("Operation pocket");
     assert_eq!(s.shell().selection(), &Selection::Op("pocket".into()));
     let pos = contour_pos(s.h, "plate", 0);
     let contour = Picked::Contour {
@@ -62,7 +62,7 @@ fn a_picked_contour_becomes_the_operations_geometry_selection() {
     assert_eq!(s.shell().view().hovered(), Some(&contour));
     assert!(s.shell().view().selection().is_empty());
 
-    // A click picks it: the operation being edited stays selected, the left panel marks the
+    // A click picks it: the operation being edited stays selected, the job tree marks the
     // drawing, the inspector offers to use it.
     s.click_at("3D view", pos, Modifiers::NONE);
     assert_eq!(s.shell().log().len(), before, "picking runs no command");
@@ -71,7 +71,6 @@ fn a_picked_contour_becomes_the_operations_geometry_selection() {
         Some(("plate".into(), vec![0]))
     );
     assert_eq!(s.shell().selection(), &Selection::Op("pocket".into()));
-    assert_eq!(s.shell().left_tab(), LeftTab::GeometryOps);
     s.h.get_by_label("Picked in the 3D view: Contour 1");
     s.h.get_by_label("Contour 1 of plate");
 
@@ -138,10 +137,14 @@ fn a_picked_contour_with_no_operation_selected_selects_its_drawing() {
     let pos = contour_pos(s.h, "plate", 0);
     s.click_at("3D view", pos, Modifiers::NONE);
     assert_eq!(s.shell().selection(), &Selection::Part("plate".into()));
-    assert_eq!(s.shell().left_tab(), LeftTab::GeometryOps);
+    // The job tree shows the part's node selected.
+    assert_eq!(
+        s.h.get_by_label("Part plate").accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::True)
+    );
     // The inspector says how to use the contours; there is no operation to use them for.
     s.h.get_by_label(
-        "Select an operation in the left panel to use these contours as its geometry selection.",
+        "Select an operation in the job tree to use these contours as its geometry selection.",
     );
     assert!(s.h.query_by_label(USE_PICKED_CONTOURS).is_none());
 }
@@ -167,7 +170,6 @@ fn a_picked_segment_selects_its_operation_and_shows_its_gcode_line() {
     let (file, line) = seg.line.expect("job.run posted the program");
     // Its operation is selected, the G-code tab shows its line, which is a feed or an arc.
     assert_eq!(s.shell().selection(), &Selection::Op("pocket".into()));
-    assert_eq!(s.shell().left_tab(), LeftTab::GeometryOps);
     assert_eq!(s.shell().bottom_tab(), BottomTab::Gcode);
     assert_eq!(s.shell().gcode_line(), (file, Some(line)));
     let files = s.shell().program_files("top");

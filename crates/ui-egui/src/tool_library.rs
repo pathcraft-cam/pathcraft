@@ -2,8 +2,8 @@
 //! in the front end's settings store ([`crate::files::Settings`], the desktop app's
 //! configuration directory) as `tools.json`, a `pathcraft.tools/1` file.
 //!
-//! The library logic lives here, apart from the window that shows it, so the job tree of
-//! M2b.17 calls the same functions: what a library tool becomes in a job
+//! The library logic lives here, apart from the inspector that shows it from the job tree
+//! (M2b.17, `editors::library_ui`): what a library tool becomes in a job
 //! ([`entry_for_job`]), what a job tool does to the library when it is saved back
 //! ([`with_tool_saved`], [`with_preset_saved`]), and the shell's actions over them. The file is
 //! read and checked by the engine (`tools.load`, which also hands out the demo tools of a fresh
@@ -313,7 +313,7 @@ impl Shell {
     }
 
     /// *Add to job*: the library tool `id` copied into the job's tool list (`job.edit`), so
-    /// the job stays complete on its own; it is selected in the window.
+    /// the job stays complete on its own; the copy is selected in the job tree.
     pub(crate) fn add_library_tool(&mut self, id: &str) {
         let (Some(tool), Some(j)) = (self.library.tool(id).cloned(), &self.ws.job) else {
             return;
@@ -336,8 +336,7 @@ impl Shell {
             )
             .is_some()
         {
-            self.ws.lib_sel = None;
-            self.ws.tool_sel = Some(new_id);
+            self.select(crate::workspace::Selection::Tool(new_id));
         }
     }
 
@@ -399,7 +398,7 @@ impl Shell {
             .cloned()
             .collect();
         if self.store_library(tools, format!("tool {id} removed from the tool library")) {
-            self.ws.lib_sel = None;
+            self.select(crate::workspace::Selection::Library);
         }
     }
 

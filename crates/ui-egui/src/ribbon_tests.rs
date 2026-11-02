@@ -5,7 +5,7 @@
 //! ribbon keeps one height, its groups in one row; below 1100 px its buttons show icons alone.
 
 use crate::BottomTab;
-use crate::LeftTab;
+
 use crate::RibbonTab;
 use crate::Shell;
 use crate::actions;
@@ -56,7 +56,7 @@ fn calculated() -> Harness<'static, Shell> {
 /// The ribbon's band: under the row of tabs, above the panels.
 fn band(h: &Harness<'_, Shell>) -> Rect {
     let tabs = h.get_by_role_and_label(Role::Button, "Job").rect();
-    let panels = h.get_by_role_and_label(Role::Button, "Setup").rect();
+    let panels = h.get_by_label("Job tree").rect();
     Rect::from_min_max(pos2(0.0, tabs.bottom()), pos2(f32::INFINITY, panels.top()))
 }
 
@@ -190,7 +190,8 @@ fn every_ribbon_button_says_what_it_does_and_which_commands_it_runs() {
         "Redo",
         "Add setup",
         "Remove setup",
-        "Edit tools",
+        "Add tool",
+        crate::ribbon::SHOW_LIBRARY,
         "Import part…",
         "Import part",
         "Show parts",
@@ -227,17 +228,25 @@ fn the_tooltip_names_the_action_its_command_and_why_it_is_disabled() {
     h.get_by_label("Open a job first");
 }
 
-/// The buttons that run no command show a panel's tab; Play back is the 3D view's Simulate.
+/// The buttons that run no command show a panel's tab or select a node of the job tree (the
+/// parts, the tool library); Play back is the 3D view's Simulate.
 #[test]
 fn the_ribbon_shows_parts_the_report_and_plays_back() {
     let mut h = calculated();
     open_tab(&mut h, RibbonTab::Geometry);
-    h.get_by_role_and_label(Role::Button, "Setup").click();
-    h.run();
     let before = h.state().log().len();
     h.get_by_label("Show parts").click();
     h.run();
-    assert_eq!(h.state().left_tab(), LeftTab::GeometryOps);
+    assert_eq!(h.state().selection(), &crate::Selection::Parts);
+    open_tab(&mut h, RibbonTab::Job);
+    assert!(
+        h.query_by_label("Library tool flat6.35").is_none(),
+        "folded"
+    );
+    h.get_by_label(crate::ribbon::SHOW_LIBRARY).click();
+    h.run();
+    assert_eq!(h.state().selection(), &crate::Selection::Library);
+    h.get_by_label("Library tool flat6.35");
 
     open_tab(&mut h, RibbonTab::Simulation);
     h.get_by_role_and_label(Role::Button, "G-code").click();

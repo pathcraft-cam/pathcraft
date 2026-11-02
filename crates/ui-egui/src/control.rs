@@ -320,7 +320,9 @@ pub fn ui_state(shell: &mut Shell) -> Value {
     };
     json!({
         "ribbon_tab": shell.ribbon.label(),
-        "left_tab": shell.left.label(),
+        // The left panel is the job tree (M2b.17): one view, and the node selected in it.
+        "left_tab": "Job tree",
+        "selected_node": shell.selected_node(),
         "bottom_tab": shell.bottom.label(),
         "setups": shell.setups,
         "selected_setup": shell.setup,

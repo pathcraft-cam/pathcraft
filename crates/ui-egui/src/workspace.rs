@@ -124,25 +124,105 @@ impl OpStatus {
     }
 }
 
-/// What the inspector edits.
+/// What the inspector edits: a node of the job tree (M2b.17, [`crate::job_tree`]), or an item
+/// not added yet.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Selection {
     #[default]
     None,
-    Op(String),
+    /// The job's machine.
+    Machine,
+    /// The job's tool list.
+    Tools,
+    /// A tool of the job, by id.
+    Tool(String),
+    /// A new tool of the job, not yet added.
+    NewTool,
+    /// The user's tool library (M2b.25).
+    Library,
+    /// A tool of the user's library, by id.
+    LibraryTool(String),
+    /// The job's parts.
+    Parts,
     Part(String),
+    /// A setup, by id; selecting it makes it the active setup.
+    Setup(String),
+    /// One aspect of a setup (its stock, origin, workholding or clearance): the setup's
+    /// editor, scrolled to it.
+    SetupItem(String, SetupItem),
+    /// A new setup, not yet added.
+    NewSetup,
+    Op(String),
     /// A new operation of this kind (`facing`, `profile`, `pocket`, `drill`), not yet added.
     NewOp(String),
+    /// The calculated program of a setup (its G-code and its export state).
+    Program(String),
+}
+
+/// What a setup holds besides its operations, each a node under it in the job tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SetupItem {
+    Stock,
+    Origin,
+    Workholding,
+    Clearance,
+}
+
+impl SetupItem {
+    pub const ALL: [SetupItem; 4] = [
+        SetupItem::Stock,
+        SetupItem::Origin,
+        SetupItem::Workholding,
+        SetupItem::Clearance,
+    ];
+
+    /// Its name in the tree and in its row's label ("Stock of top").
+    pub fn label(self) -> &'static str {
+        match self {
+            SetupItem::Stock => "Stock",
+            SetupItem::Origin => "Origin",
+            SetupItem::Workholding => "Workholding",
+            SetupItem::Clearance => "Clearance",
+        }
+    }
+
+    /// The setup editor's field that shows it, by its pointer in the setup.
+    pub fn pointer(self) -> &'static str {
+        match self {
+            SetupItem::Stock => "/stock/shape",
+            SetupItem::Origin => "/wcs/origin",
+            SetupItem::Workholding => "/workholding",
+            SetupItem::Clearance => "/clearance",
+        }
+    }
+}
+
+impl Selection {
+    /// The setup the selection belongs to, which becomes the active one: a setup, an item of
+    /// it, its program, or one of its operations (looked up in `job`).
+    pub(crate) fn setup<'a>(&'a self, job: Option<&'a JobState>) -> Option<&'a str> {
+        match self {
+            Selection::Setup(s) | Selection::SetupItem(s, _) | Selection::Program(s) => Some(s),
+            Selection::Op(id) => {
+                let j = job?;
+                let (s, _) = j.find_op(id)?;
+                j.setups().get(s)?["id"].as_str()
+            }
+            _ => None,
+        }
+    }
 }
 
 /// A field an editor focuses when it is next drawn (click-to-locate from the Messages tab):
 /// the editor's key, the field's pointer in the value it edits, and the message, shown beside
-/// the field.
+/// the field. A node of the job tree under a setup only reveals its field (`reveal`): the
+/// editor scrolls to it without marking or focusing it (M2b.17).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Focus {
     pub editor: String,
     pub pointer: String,
     pub note: String,
+    pub reveal: bool,
 }
 
 /// The shell's editing state.
@@ -156,8 +236,6 @@ pub(crate) struct Workspace {
     pub selection: Selection,
     pub forms: BTreeMap<String, Form>,
     pub focus: Option<Focus>,
-    /// The Setup tab shows a new setup instead of the selected one.
-    pub new_setup: bool,
     // Ribbon inputs.
     pub file_path: String,
     pub discard: bool,
@@ -165,12 +243,11 @@ pub(crate) struct Workspace {
     pub new_name: String,
     pub import_path: String,
     pub import_inch: bool,
-    // The tool library window.
-    pub tools_open: bool,
-    /// The job's tool shown in the window: its id, or `None` for a new one.
-    pub tool_sel: Option<String>,
-    /// The tool of the user's library shown in the window, in place of a job tool (M2b.25).
-    pub lib_sel: Option<String>,
+    /// The job tree's nodes the user folded or unfolded from how they start (M2b.17: the tool
+    /// library starts folded, the rest unfolded), by their row labels.
+    pub fold_toggled: std::collections::BTreeSet<String>,
+    /// The selection the job tree showed last frame: a new one is scrolled into view.
+    pub tree_shown: Selection,
 }
 
 pub(crate) fn location_text(l: &Location) -> String {
@@ -312,18 +389,48 @@ impl Shell {
         let gone = match (&self.ws.selection, &self.ws.job) {
             (Selection::Op(id), Some(j)) => j.find_op(id).is_none(),
             (Selection::Part(id), Some(j)) => j.position("parts", id).is_none(),
-            (Selection::NewOp(_), Some(_)) => false,
+            (Selection::Tool(id), Some(j)) => j.position("tools", id).is_none(),
+            (
+                Selection::Setup(id) | Selection::SetupItem(id, _) | Selection::Program(id),
+                Some(j),
+            ) => j.setup_index(id).is_none(),
+            (Selection::LibraryTool(id), Some(_)) => self.library.tool(id).is_none(),
+            (
+                Selection::NewOp(_)
+                | Selection::NewSetup
+                | Selection::NewTool
+                | Selection::Machine
+                | Selection::Tools
+                | Selection::Library
+                | Selection::Parts,
+                Some(_),
+            ) => false,
             (Selection::None, _) => false,
             (_, None) => true,
         };
         if gone {
             self.ws.selection = Selection::None;
         }
-        if let (Some(t), Some(j)) = (&self.ws.tool_sel, &self.ws.job)
-            && j.position("tools", t).is_none()
-        {
-            self.ws.tool_sel = None;
+    }
+
+    /// Selects `sel` (a node of the job tree, or an item to add): the inspector shows it, and
+    /// a setup, an item of it, its program or an operation of it makes that setup the active
+    /// one (D56: the tree is the setup selector).
+    pub(crate) fn select(&mut self, sel: Selection) {
+        if let Some(s) = sel.setup(self.ws.job.as_ref()) {
+            self.setup = Some(s.to_owned());
         }
+        if let Selection::SetupItem(s, item) = &sel {
+            // The setup's editor scrolls to the item's field (and opens Advanced for it).
+            self.ws.focus = Some(Focus {
+                editor: format!("setup:{s}"),
+                pointer: item.pointer().to_owned(),
+                note: String::new(),
+                reveal: true,
+            });
+        }
+        self.ws.selection = sel;
+        self.repaint = true;
     }
 
     /// The selected setup's index in the open job.

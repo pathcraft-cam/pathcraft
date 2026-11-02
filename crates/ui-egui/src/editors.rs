@@ -68,6 +68,9 @@ pub(crate) fn kind_icon(kind: &str) -> Icon {
         "profile" => Icon::Profile,
         "pocket" => Icon::Pocket,
         "drill" => Icon::Drill,
+        "zlevel" => Icon::ZLevel,
+        "dropcutter" => Icon::Raster,
+        "waterline" => Icon::Waterline,
         _ => Icon::Operation,
     }
 }
@@ -275,7 +278,12 @@ impl Shell {
         let focus = self.ws.focus.take_if(|f| f.editor == key);
         let form = form_in(&mut self.ws.forms, key, source, fields);
         if let Some(f) = focus {
-            form.locate(&f.pointer, &f.note);
+            // A setup's node in the job tree only scrolls to its field (M2b.17).
+            if f.reveal {
+                form.reveal(&f.pointer);
+            } else {
+                form.locate(&f.pointer, &f.note);
+            }
         }
         let top = ui.cursor().top();
         form.ui(ui, key, fields);
@@ -498,19 +506,32 @@ impl Shell {
                 // The 3D view's picks (M2b.6) first, so Use picked contours sits above the
                 // operation it applies to.
                 self.picks_ui(ui);
+                // Any node of the job tree (M2b.17), with the editor that edits it.
                 match self.ws.selection.clone() {
                     Selection::None => {
                         theme::label(ui, "Nothing selected");
                         theme::hint(
                             ui,
-                            "Select an operation or a part in the left panel's Geometry & \
-                             operations tab, or click a part, a contour or a toolpath segment \
-                             in the 3D view, to see it here.",
+                            "Select a node of the job tree on the left (the machine, a tool, a \
+                             part, a setup, an operation or a program), or click a part, a \
+                             contour or a toolpath segment in the 3D view, to see it here.",
                         );
                     }
+                    Selection::Machine => self.machine_editor(ui),
+                    Selection::Tools => self.tools_overview(ui),
+                    Selection::Tool(id) => self.tool_editor(ui, &id),
+                    Selection::NewTool => self.new_tool_editor(ui),
+                    Selection::Library => self.library_overview(ui),
+                    Selection::LibraryTool(id) => self.library_tool_ui(ui, &id),
+                    Selection::Parts => self.parts_overview(ui),
+                    Selection::Part(id) => self.part_editor(ui, &id),
+                    Selection::Setup(id) | Selection::SetupItem(id, _) => {
+                        self.setup_editor(ui, &id)
+                    }
+                    Selection::NewSetup => self.new_setup_editor(ui),
                     Selection::Op(id) => self.op_editor(ui, &id),
                     Selection::NewOp(kind) => self.new_op_editor(ui, &kind),
-                    Selection::Part(id) => self.part_editor(ui, &id),
+                    Selection::Program(id) => self.program_inspector(ui, &id),
                 }
             });
     }
@@ -559,7 +580,7 @@ impl Shell {
             &format!("Operation {}", crate::labels::op_name(id, &kind)),
         );
         if let Some(st) = self.op_status(id) {
-            let (icon, color) = crate::left_panel::status_look(&st);
+            let (icon, color) = crate::job_tree::status_look(&st);
             theme::icon_text(ui, icon, color, format!("Status: {}", st.label()));
         }
         // In words, display only (rule 7: the value is the operation's, never assumed).
@@ -623,7 +644,8 @@ impl Shell {
             theme::status(
                 ui,
                 theme::Severity::Warning,
-                "The job has no tools: add one in the tool library (Job tab)",
+                "The job has no tools: Add tool (Job tab), or copy one from the tool library \
+                 in the job tree",
             );
         }
         // The operation's tool, as chosen in the form so far.
@@ -756,170 +778,129 @@ impl Shell {
         }
     }
 
-    /// The tool library window: the job's tools (architecture §3), edited with `job.edit`.
-    pub(crate) fn tools_window(&mut self, ctx: &egui::Context) {
-        if !self.ws.tools_open || self.ws.job.is_none() {
-            return;
-        }
-        let mut open = true;
-        // Over the 3D view, clear of the ribbon and the panels' editors.
-        let at = ctx.content_rect().center() - egui::vec2(360.0, 220.0);
-        egui::Window::new("Tool library")
-            .open(&mut open)
-            .default_pos(at.max(egui::pos2(0.0, 120.0)))
-            .default_width(720.0)
-            .vscroll(true)
-            .show(ctx, |ui| self.tools_ui(ui));
-        if !open {
-            self.ws.tools_open = false;
-        }
-    }
-
-    /// The window's content: the user's library and the job's tools, and what is selected in
-    /// them, side by side where the window is wide enough (M2b.25).
-    fn tools_ui(&mut self, ui: &mut Ui) {
+    /// A tool of the job (a node of the job tree, M2b.17): *Save to library* and *Save as
+    /// preset for <material>* (M2b.25), its editor (`job.edit`) and *Remove tool*.
+    fn tool_editor(&mut self, ui: &mut Ui, id: &str) {
         let Some(j) = &self.ws.job else { return };
         let tools = j.job["tools"].as_array().cloned().unwrap_or_default();
-        if ui.available_width() >= 600.0 {
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(280.0);
-                    self.tool_lists_ui(ui, &tools);
-                });
-                ui.add_space(theme::space::M);
-                ui.vertical(|ui| self.tool_detail_ui(ui, &tools));
-            });
-        } else {
-            self.tool_lists_ui(ui, &tools);
-            ui.add_space(theme::space::S);
-            self.tool_detail_ui(ui, &tools);
+        let Some(i) = tools.iter().position(|t| t["id"] == id) else {
+            return;
+        };
+        let fields = tool_fields();
+        let old = tools.get(i).cloned().unwrap_or_default();
+        selection_header(ui, Icon::Tool, &format!("Tool {id}"));
+        demo_presets_note(ui, &old);
+        self.save_back_ui(ui, id, &old);
+        let key = format!("tool:{id}");
+        if let Some(new) = self.form_ui(ui, &key, &old, &fields, "Apply tool") {
+            // A demo preset whose numbers the user changed is no longer demo data.
+            let new = crate::tool_library::presets_changed_lose_demo(&old, &new);
+            let place = Place::At(format!("/tools/{i}"));
+            self.patch_checked(&key, &fields, &place, &old, &new, &format!("tool {id}"));
+            // A renamed tool stays selected under its new id.
+            if let Some(new_id) = new["id"].as_str()
+                && new_id != id
+                && self
+                    .ws
+                    .job
+                    .as_ref()
+                    .is_some_and(|j| j.position("tools", new_id).is_some())
+            {
+                self.select(Selection::Tool(new_id.to_owned()));
+            }
+        }
+        let hover = crate::actions::with_shortcut(
+            ui.ctx(),
+            "Removes the tool from the job (runs job.edit)",
+            "Remove tool",
+        );
+        if ui
+            .add(ActionButton::new("Remove tool").icon(Icon::Remove))
+            .on_hover_text(hover)
+            .clicked()
+        {
+            self.remove_tool(id);
         }
     }
 
-    /// The job's tools and the library's, each a row that selects it.
-    fn tool_lists_ui(&mut self, ui: &mut Ui, tools: &[Value]) {
-        theme::group_with(ui, Some(Icon::Tool), "Tools of the job", |ui| {
-            if tools.is_empty() {
-                theme::hint(
-                    ui,
-                    "No tools yet: add one from the tool library, or fill in a new tool.",
-                );
-            }
-            for t in tools {
-                let id = t["id"].as_str().unwrap_or_default().to_owned();
-                let text = format!(
-                    "T{} {id} · {}",
-                    crate::form::number_text(&t["tool"]["number"]),
-                    t["tool"]["name"].as_str().unwrap_or_default()
-                );
-                let shown = self.ws.lib_sel.is_none() && self.ws.tool_sel.as_deref() == Some(&id);
-                if ui.selectable_label(shown, text).clicked() {
-                    self.ws.tool_sel = Some(id);
-                    self.ws.lib_sel = None;
-                }
-            }
-            if ui
-                .add(ActionButton::new("New tool").icon(Icon::Add))
-                .clicked()
-            {
-                self.ws.tool_sel = None;
-                self.ws.lib_sel = None;
-                self.ws.forms.remove("new-tool");
+    /// *Remove tool* (the inspector's button and Delete): `job.edit` removing it.
+    pub(crate) fn remove_tool(&mut self, id: &str) {
+        let Some(i) = self.ws.job.as_ref().and_then(|j| j.position("tools", id)) else {
+            return;
+        };
+        self.begin(Scope::Edit(format!("tool:{id}")));
+        self.edit(
+            "job.edit",
+            json!({
+                "patch": [{ "op": "remove", "path": format!("/tools/{i}") }],
+                "summary": format!("remove tool {id}"),
+            }),
+        );
+    }
+
+    /// A new tool of the job: a flat end mill until the user picks another cutter kind; every
+    /// dimension must be typed in, and it is not taken for centre cutting until the user says
+    /// so (a plunge needs a centre-cutting tool). Its T number is the next one the job does not
+    /// use.
+    fn new_tool_editor(&mut self, ui: &mut Ui) {
+        let Some(j) = &self.ws.job else { return };
+        let tools = j.job["tools"].as_array().cloned().unwrap_or_default();
+        let fields = tool_fields();
+        let number = tools
+            .iter()
+            .filter_map(|t| t["tool"]["number"].as_u64())
+            .max()
+            .map_or(1, |n| n.saturating_add(1));
+        let template = json!({
+            "tool": {
+                "number": number,
+                "cutter": { "kind": "flat" },
+                "center_cutting": false,
             }
         });
-        ui.add_space(theme::space::S);
-        self.library_list_ui(ui);
-    }
-
-    /// What is selected in the window: a library tool, a job tool's editor, or a new tool.
-    fn tool_detail_ui(&mut self, ui: &mut Ui, tools: &[Value]) {
-        if let Some(id) = self.ws.lib_sel.clone() {
-            self.library_tool_ui(ui, &id);
+        selection_header(ui, Icon::Tool, "New tool");
+        theme::hint(
+            ui,
+            "Or copy one from your tool library: select it under Tools, Tool library in the \
+             job tree.",
+        );
+        let (built, cancel) = self.form_ui_with(
+            ui,
+            "new-tool",
+            &template,
+            &fields,
+            "Add the tool",
+            Some(CANCEL_NEW_TOOL),
+        );
+        if cancel {
+            self.ws.forms.remove("new-tool");
+            self.select(Selection::Tools);
             return;
         }
-        let fields = tool_fields();
-        match self.ws.tool_sel.clone() {
-            Some(id) => {
-                let Some(i) = tools.iter().position(|t| t["id"] == id) else {
-                    return;
-                };
-                let old = tools.get(i).cloned().unwrap_or_default();
-                selection_header(ui, Icon::Tool, &format!("Tool {id}"));
-                demo_presets_note(ui, &old);
-                self.save_back_ui(ui, &id, &old);
-                let key = format!("tool:{id}");
-                if let Some(new) = self.form_ui(ui, &key, &old, &fields, "Apply tool") {
-                    // A demo preset whose numbers the user changed is no longer demo data.
-                    let new = crate::tool_library::presets_changed_lose_demo(&old, &new);
-                    let place = Place::At(format!("/tools/{i}"));
-                    self.patch_checked(&key, &fields, &place, &old, &new, &format!("tool {id}"));
-                    if let Some(new_id) = new["id"].as_str()
-                        && self
-                            .ws
-                            .job
-                            .as_ref()
-                            .is_some_and(|j| j.position("tools", new_id).is_some())
-                    {
-                        self.ws.tool_sel = Some(new_id.to_owned());
-                    }
-                }
-                if ui
-                    .add(ActionButton::new("Remove tool").icon(Icon::Remove))
-                    .clicked()
-                {
-                    self.begin(Scope::Edit(format!("tool:{id}")));
-                    self.edit(
-                        "job.edit",
-                        json!({
-                            "patch": [{ "op": "remove", "path": format!("/tools/{i}") }],
-                            "summary": format!("remove tool {id}"),
-                        }),
-                    );
-                }
-            }
-            None => {
-                // A new tool, a flat end mill until the user picks another cutter kind; every
-                // dimension must be typed in, and it is not taken for centre cutting until the
-                // user says so (a plunge needs a centre-cutting tool). Its T number is the
-                // next one the job does not use.
-                let number = tools
-                    .iter()
-                    .filter_map(|t| t["tool"]["number"].as_u64())
-                    .max()
-                    .map_or(1, |n| n.saturating_add(1));
-                let template = json!({
-                    "tool": {
-                        "number": number,
-                        "cutter": { "kind": "flat" },
-                        "center_cutting": false,
-                    }
-                });
-                selection_header(ui, Icon::Tool, "New tool");
-                if let Some(tool) = self.form_ui(ui, "new-tool", &template, &fields, "Add the tool")
-                {
-                    let place = Place::Append("/tools".to_owned());
-                    if !self.validated("new-tool", &fields, &place, &tool) {
-                        return;
-                    }
-                    let id = tool["id"].as_str().unwrap_or_default().to_owned();
-                    if self
-                        .edit(
-                            "job.edit",
-                            json!({
-                                "patch": [{ "op": "add", "path": "/tools/-", "value": tool }],
-                                "summary": format!("add tool {id}"),
-                            }),
-                        )
-                        .is_some()
-                    {
-                        self.ws.forms.remove("new-tool");
-                        self.ws.tool_sel = Some(id);
-                    }
-                }
-            }
+        let Some(tool) = built else { return };
+        let place = Place::Append("/tools".to_owned());
+        if !self.validated("new-tool", &fields, &place, &tool) {
+            return;
+        }
+        let id = tool["id"].as_str().unwrap_or_default().to_owned();
+        if self
+            .edit(
+                "job.edit",
+                json!({
+                    "patch": [{ "op": "add", "path": "/tools/-", "value": tool }],
+                    "summary": format!("add tool {id}"),
+                }),
+            )
+            .is_some()
+        {
+            self.ws.forms.remove("new-tool");
+            self.select(Selection::Tool(id));
         }
     }
 }
+
+/// The new tool editor's cancel button; it runs nothing.
+pub const CANCEL_NEW_TOOL: &str = "Cancel new tool";
 
 /// Every operation id of the job.
 fn all_op_ids(job: &Value) -> std::collections::BTreeSet<String> {
@@ -933,8 +914,9 @@ fn all_op_ids(job: &Value) -> std::collections::BTreeSet<String> {
         .collect()
 }
 
-/// The title above an editor: what is selected, with its icon.
-fn selection_header(ui: &mut Ui, icon: Icon, text: &str) {
+/// The title above an editor: what is selected, with its icon. Its accessibility label is
+/// "Inspector: <text>", apart from the job tree's row of the same node ("Setup top").
+pub(crate) fn selection_header(ui: &mut Ui, icon: Icon, text: &str) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = theme::space::S;
         theme::icon(
@@ -943,7 +925,10 @@ fn selection_header(ui: &mut Ui, icon: Icon, text: &str) {
             theme::size::ICON + 4.0,
             theme::color::ACCENT_STROKE,
         );
-        theme::title(ui, text);
+        let label = format!("Inspector: {text}");
+        theme::title(ui, text).widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label.clone())
+        });
     });
 }
 
@@ -951,4 +936,6 @@ fn selection_header(ui: &mut Ui, icon: Icon, text: &str) {
 mod tests;
 
 mod library_ui;
+mod nodes;
 use library_ui::demo_presets_note;
+pub(crate) use nodes::{SHOW_GCODE, SHOW_REPORT};
