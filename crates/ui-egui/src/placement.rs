@@ -1,0 +1,711 @@
+//! Placement (M2b.16, UX-9 of the UI review, D59): the part inspector's presets that place a
+//! part on the selected setup's stock, and the notices for a part outside its setup's stock and
+//! a stock larger than the machine's travel.
+//!
+//! Everything here is worked out from what the shell already has: the 3D view's scene of the
+//! selected setup (`view.scene`: each part's box and the stock box in the setup's workpiece
+//! frame, and where that frame's zero lies in the job frame), the open job (`job.get`) and the
+//! machine library (`machine.list`, each linear axis with its travel). No command runs for a
+//! notice. A preset is one `job.edit` of the part's transform: one undo step.
+//!
+//! **Frames (rule 7).** The boxes are in the workpiece frame, whose axes are the setup's own:
+//! "top" is the frame's +Z side of the stock, whatever the job frame calls up. A move worked
+//! out there goes back to the job frame through the setup's orientation (`wcs.orientation`,
+//! row-major from the job frame to the workpiece frame: a move `d` there is `Rᵀ d` in the job
+//! frame), never assuming the two frames' axes agree. A drawing is flat: its top and bottom
+//! are its plane; its depth comes from its operations.
+//!
+//! **Precision.** The scene's points are `f32`, so a box is good to about 1e-7 of its size,
+//! and a drawing's arcs come as chords within the scene's tolerance (0.01 mm). A moved
+//! coordinate of the transform is rounded to 0.0001 mm, so the job file reads as typed.
+
+use crate::Shell;
+use crate::icons::Icon;
+use crate::messages::code;
+use crate::theme;
+use crate::theme::ActionButton;
+use crate::view3d::ViewState;
+use crate::view3d::scene::Bounds;
+use crate::view3d::scene::Frame;
+use crate::view3d::scene::PartBox;
+use egui::Ui;
+use pathcraft_engine::Location;
+use serde_json::Value;
+use serde_json::json;
+
+/// How far a part may lie past its stock, or a stock past the machine's travel, before a
+/// notice says so, mm: room for the scene's `f32` points, not a machining tolerance.
+pub const SLACK: f64 = 0.001;
+
+/// The grid a moved coordinate is rounded to, mm.
+pub const ROUND: f64 = 1e-4;
+
+/// A side of the stock in X or Y.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Min,
+    Max,
+}
+
+/// One way to place a part on the stock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Preset {
+    /// Its middle over the stock's middle in X and Y; its height stays.
+    Centre,
+    /// Centred in X and Y, its top on the stock's top.
+    CentreOnTop,
+    /// Its top on the stock's top; X and Y stay.
+    Top,
+    /// Its bottom on the stock's bottom; X and Y stay.
+    Bottom,
+    /// Its corner on the stock's corner in X and Y (min X is the left, min Y the front, as the
+    /// origin corner picker says); its height stays.
+    Corner { x: Side, y: Side },
+    /// Its own zero (the file's 0, 0, 0) on the setup's coordinate origin.
+    Origin,
+}
+
+pub const CENTRE: &str = "Centre on the stock";
+pub const CENTRE_ON_TOP: &str = "Centre on the stock top";
+pub const TOP: &str = "Top on the stock top";
+pub const BOTTOM: &str = "Bottom on the stock bottom";
+pub const FRONT_LEFT: &str = "Front left corner";
+pub const FRONT_RIGHT: &str = "Front right corner";
+pub const BACK_LEFT: &str = "Back left corner";
+pub const BACK_RIGHT: &str = "Back right corner";
+pub const ORIGIN: &str = "Part zero on the origin";
+
+impl Preset {
+    /// Every preset, in the order the inspector shows them.
+    pub const ALL: [Preset; 9] = [
+        Preset::CentreOnTop,
+        Preset::Centre,
+        Preset::Top,
+        Preset::Bottom,
+        Preset::Corner {
+            x: Side::Min,
+            y: Side::Max,
+        },
+        Preset::Corner {
+            x: Side::Max,
+            y: Side::Max,
+        },
+        Preset::Corner {
+            x: Side::Min,
+            y: Side::Min,
+        },
+        Preset::Corner {
+            x: Side::Max,
+            y: Side::Min,
+        },
+        Preset::Origin,
+    ];
+
+    /// The button's text and accessibility label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Preset::Centre => CENTRE,
+            Preset::CentreOnTop => CENTRE_ON_TOP,
+            Preset::Top => TOP,
+            Preset::Bottom => BOTTOM,
+            Preset::Corner {
+                x: Side::Min,
+                y: Side::Min,
+            } => FRONT_LEFT,
+            Preset::Corner {
+                x: Side::Max,
+                y: Side::Min,
+            } => FRONT_RIGHT,
+            Preset::Corner {
+                x: Side::Min,
+                y: Side::Max,
+            } => BACK_LEFT,
+            Preset::Corner {
+                x: Side::Max,
+                y: Side::Max,
+            } => BACK_RIGHT,
+            Preset::Origin => ORIGIN,
+        }
+    }
+
+    /// What it does, in a sentence (its tooltip); `drawing` for a flat part.
+    pub fn what(self, drawing: bool, register: &str) -> String {
+        let top = if drawing { "its plane" } else { "its top" };
+        let bottom = if drawing { "its plane" } else { "its bottom" };
+        match self {
+            Preset::Centre => {
+                "Its middle over the stock's middle in X and Y; its height stays.".to_owned()
+            }
+            Preset::CentreOnTop => format!(
+                "Centred on the stock in X and Y, {top} on the stock's top (+Z of the setup's \
+                 frame)."
+            ),
+            Preset::Top => format!(
+                "{} on the stock's top (+Z of the setup's frame); X and Y stay.",
+                capital(top)
+            ),
+            Preset::Bottom => format!(
+                "{} on the stock's bottom (−Z of the setup's frame); X and Y stay.",
+                capital(bottom)
+            ),
+            Preset::Corner { .. } => {
+                let corner = self.label().trim_end_matches(" corner").to_lowercase();
+                format!(
+                    "Its {corner} corner on the stock's (left is X min, front Y min); its \
+                     height stays."
+                )
+            }
+            Preset::Origin => format!(
+                "Its own zero (0, 0, 0 in the file) on the setup's coordinate origin ({register})."
+            ),
+        }
+    }
+}
+
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
+}
+
+/// The move in the workpiece frame that puts `part` where `preset` says on `stock`; `None`
+/// for [`Preset::Origin`], which is a place of its own ([`placed`]).
+pub fn shift(preset: Preset, part: &Bounds, stock: &Bounds) -> Option<[f64; 3]> {
+    let centre = |i: usize| (stock.min[i] + stock.max[i] - part.min[i] - part.max[i]) / 2.0;
+    let to = |i: usize, side: Side| match side {
+        Side::Min => stock.min[i] - part.min[i],
+        Side::Max => stock.max[i] - part.max[i],
+    };
+    Some(match preset {
+        Preset::Centre => [centre(0), centre(1), 0.0],
+        Preset::CentreOnTop => [centre(0), centre(1), to(2, Side::Max)],
+        Preset::Top => [0.0, 0.0, to(2, Side::Max)],
+        Preset::Bottom => [0.0, 0.0, to(2, Side::Min)],
+        Preset::Corner { x, y } => [to(0, x), to(1, y), 0.0],
+        Preset::Origin => return None,
+    })
+}
+
+/// `x` on the [`ROUND`] grid, never `-0`.
+fn round(x: f64) -> f64 {
+    let r = (x / ROUND).round() * ROUND;
+    if r == 0.0 { 0.0 } else { r }
+}
+
+/// What the presets need, from the scene of the selected setup.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Placing {
+    pub setup: String,
+    pub part: PartBox,
+    pub stock: Bounds,
+    /// The workpiece frame's zero in the job frame.
+    pub origin: Option<[f64; 3]>,
+    /// Row-major, from the job frame to the workpiece frame.
+    pub orientation: [[f64; 3]; 3],
+}
+
+/// The part's transform after `preset`: its 3 × 3 part unchanged, its move shifted (rounded to
+/// [`ROUND`] where it changes). An error says why it cannot be worked out.
+pub fn placed(
+    transform: [[f64; 4]; 3],
+    preset: Preset,
+    p: &Placing,
+) -> Result<[[f64; 4]; 3], String> {
+    let mut t = transform;
+    let target: [Option<f64>; 3] = match shift(preset, &p.part.bounds, &p.stock) {
+        Some(d) => {
+            // A move d in the workpiece frame is Rᵀ d in the job frame.
+            let r = &p.orientation;
+            let job = [0, 1, 2].map(|k| (0..3).map(|i| r[i][k] * d[i]).sum::<f64>());
+            [0, 1, 2].map(|k| (job[k] != 0.0).then(|| t[k][3] + job[k]))
+        }
+        None => {
+            let o = p.origin.ok_or_else(|| {
+                "the 3D view's scene does not say where the coordinate origin is".to_owned()
+            })?;
+            o.map(Some)
+        }
+    };
+    for (row, v) in t.iter_mut().zip(target) {
+        if let Some(v) = v {
+            if !v.is_finite() {
+                return Err("the new position is not a finite number".to_owned());
+            }
+            row[3] = round(v);
+        }
+    }
+    Ok(t)
+}
+
+/// The transform of a part as `job.get` gives it (absent is the identity).
+pub fn transform_of(part: &Value) -> Result<[[f64; 4]; 3], String> {
+    match part.get("transform") {
+        None | Some(Value::Null) => Ok(pathcraft_job::IDENTITY),
+        Some(v) => serde_json::from_value(v.clone())
+            .map_err(|e| format!("the part's transform does not read: {e}")),
+    }
+}
+
+/// The orientation of a setup as `job.get` gives it (absent is the identity).
+pub fn orientation_of(setup: &Value) -> Result<[[f64; 3]; 3], String> {
+    match setup["wcs"].get("orientation") {
+        None | Some(Value::Null) => Ok(pathcraft_job::ROT_IDENTITY),
+        Some(v) => serde_json::from_value(v.clone())
+            .map_err(|e| format!("the setup's orientation does not read: {e}")),
+    }
+}
+
+/// One notice (D59): a warning in the Messages tab and an outline in the 3D view; the job
+/// stays valid.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Notice {
+    pub code: &'static str,
+    pub text: String,
+    /// Where in the job it points (the part's transform, the setup's stock).
+    pub pointer: String,
+    /// The box the 3D view outlines, in the scene's frame, and its short label there.
+    pub outline: Bounds,
+    pub label: String,
+}
+
+/// The words for a side of the stock: X min is the left, Y min the front (the origin corner
+/// picker's words), Z min the bottom.
+fn side_word(axis: usize, max: bool) -> &'static str {
+    match (axis, max) {
+        (0, false) => "left side (X min)",
+        (0, true) => "right side (X max)",
+        (1, false) => "front (Y min)",
+        (1, true) => "back (Y max)",
+        (_, false) => "bottom (Z min)",
+        (_, true) => "top (Z max)",
+    }
+}
+
+/// A length for a notice: at most two decimals (M2b.11, 0.01 mm), no trailing zeros.
+pub fn mm(x: f64) -> String {
+    let s = format!("{x:.2}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" {
+        "0".to_owned()
+    } else {
+        s.to_owned()
+    }
+}
+
+/// Is `part` outside `stock` (beyond [`SLACK`])? The notice for it, if so.
+pub fn part_outside(setup: &str, index: usize, part: &PartBox, stock: &Bounds) -> Option<Notice> {
+    let b = &part.bounds;
+    let mut past: Vec<String> = Vec::new();
+    let mut apart = false;
+    for i in 0..3 {
+        let below = stock.min[i] - b.min[i];
+        let above = b.max[i] - stock.max[i];
+        if b.max[i] < stock.min[i] - SLACK || b.min[i] > stock.max[i] + SLACK {
+            apart = true;
+        }
+        if below > SLACK {
+            past.push(format!("{} mm past its {}", mm(below), side_word(i, false)));
+        }
+        if above > SLACK {
+            past.push(format!("{} mm past its {}", mm(above), side_word(i, true)));
+        }
+    }
+    if past.is_empty() {
+        return None;
+    }
+    let (text, label) = if apart {
+        (
+            format!(
+                "Part {} lies outside the stock of setup {setup} ({})",
+                part.id,
+                past.join(", ")
+            ),
+            format!("{} outside the stock", part.id),
+        )
+    } else {
+        (
+            format!(
+                "Part {} sticks out of the stock of setup {setup}: {}",
+                part.id,
+                past.join(", ")
+            ),
+            format!("{} partly outside the stock", part.id),
+        )
+    };
+    Some(Notice {
+        code: code::PART_OUTSIDE_STOCK,
+        text,
+        pointer: format!("/parts/{index}/transform"),
+        outline: *b,
+        label,
+    })
+}
+
+/// One linear machine axis: its letter, direction (machine frame) and travel.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Travel {
+    pub name: String,
+    pub dir: [f64; 3],
+    pub min: f64,
+    pub max: f64,
+}
+
+/// The linear axes of a machine as `machine.list` or an inline machine gives them; `None` when
+/// the machine has a rotary axis (its stock turns, so its extent along the linear axes depends
+/// on the joints: no notice yet, M6) or an axis without its travel.
+pub fn travels(machine: &Value) -> Option<Vec<Travel>> {
+    let axes = machine["axes"].as_array()?;
+    let mut out = Vec::new();
+    for a in axes {
+        if a["kind"].as_str()? != "linear" {
+            return None;
+        }
+        let dir: [f64; 3] = serde_json::from_value(a["dir"].clone()).ok()?;
+        let (min, max) = (a["min"].as_f64()?, a["max"].as_f64()?);
+        let len = dir.iter().map(|x| x * x).sum::<f64>().sqrt();
+        if !(len > 0.0 && len.is_finite() && min.is_finite() && max.is_finite()) {
+            return None;
+        }
+        out.push(Travel {
+            name: a["name"].as_str().unwrap_or("?").to_owned(),
+            dir: dir.map(|x| x / len),
+            min,
+            max,
+        });
+    }
+    Some(out)
+}
+
+/// Is the stock larger than the machine's travel along one of its linear axes? The stock's
+/// extent along an axis is its box projected on the axis's direction; the workpiece frame's
+/// axes are the machine's at all rotary joints 0 with the identity orientation (the only one
+/// the engine resolves yet, §3).
+pub fn stock_over_travel(
+    setup: (&str, usize),
+    stock: &Bounds,
+    machine: &str,
+    axes: &[Travel],
+) -> Option<Notice> {
+    let size = [0, 1, 2].map(|i| stock.max[i] - stock.min[i]);
+    let over: Vec<String> = axes
+        .iter()
+        .filter_map(|a| {
+            let extent: f64 = (0..3).map(|i| a.dir[i].abs() * size[i]).sum();
+            let travel = a.max - a.min;
+            (extent > travel + SLACK).then(|| {
+                format!(
+                    "{} mm along {}, which travels {} mm",
+                    mm(extent),
+                    a.name,
+                    mm(travel)
+                )
+            })
+        })
+        .collect();
+    if over.is_empty() {
+        return None;
+    }
+    Some(Notice {
+        code: code::STOCK_OVER_TRAVEL,
+        text: format!(
+            "The stock of setup {} ({} × {} × {} mm) is larger than machine {machine} can \
+             travel: {}",
+            setup.0,
+            mm(size[0]),
+            mm(size[1]),
+            mm(size[2]),
+            over.join("; ")
+        ),
+        pointer: format!("/setups/{}/stock/shape", setup.1),
+        outline: *stock,
+        label: "Stock larger than the machine's travel".to_owned(),
+    })
+}
+
+/// The parts setup `s` uses: its operations' parts, the part its stock is made from and the
+/// one it is verified against; every part when it names none yet.
+pub fn used_parts(setup: &Value) -> Option<Vec<String>> {
+    let mut ids: Vec<String> = Vec::new();
+    let mut add = |v: &Value| {
+        if let Some(id) = v.as_str()
+            && !ids.iter().any(|x| x == id)
+        {
+            ids.push(id.to_owned());
+        }
+    };
+    for op in setup["operations"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+    {
+        add(&op["geometry"]["part"]);
+    }
+    add(&setup["stock"]["shape"]["from_part"]["part"]);
+    add(&setup["verify_part"]);
+    (!ids.is_empty()).then_some(ids)
+}
+
+impl Shell {
+    /// What the presets need for part `id`, or why they cannot run.
+    pub(crate) fn placing(&self, id: &str) -> Result<Placing, String> {
+        let j = self.ws.job.as_ref().ok_or("no job is open")?;
+        let setup = self
+            .setup
+            .clone()
+            .ok_or("Add a setup first: a part is placed on a setup's stock")?;
+        let s = j
+            .setup_index(&setup)
+            .and_then(|i| j.setups().get(i))
+            .ok_or("Add a setup first: a part is placed on a setup's stock")?;
+        if s["stock"]["shape"]["from_part"]["part"] == id {
+            return Err(format!(
+                "The stock of setup {setup} is this part's box, so it moves with the part"
+            ));
+        }
+        if self.view_stale || self.view_setup.as_deref() != Some(setup.as_str()) {
+            return Err("The 3D view is being updated".to_owned());
+        }
+        let l = match self.view.state() {
+            ViewState::Ready(l) if l.setup == setup && l.frame == Frame::Workpiece => l,
+            ViewState::Failed(_) => {
+                return Err(
+                    "The 3D view could not show the setup (see its message), so its stock is \
+                     not known"
+                        .to_owned(),
+                );
+            }
+            _ => return Err(format!("The 3D view does not show setup {setup}")),
+        };
+        let stock = l
+            .stock
+            .ok_or_else(|| format!("Setup {setup} has no stock in the 3D view"))?;
+        let part = l
+            .parts
+            .iter()
+            .find(|p| p.id == id)
+            .cloned()
+            .ok_or_else(|| format!("The 3D view has no geometry for part {id}"))?;
+        Ok(Placing {
+            orientation: orientation_of(s)?,
+            setup,
+            part,
+            stock,
+            origin: l.wcs_origin,
+        })
+    }
+
+    /// The part inspector's presets (above its editor): each one `job.edit` of the part's
+    /// transform. `dirty` says the part's editor holds values not applied yet: a preset would
+    /// replace them, so it waits.
+    pub(crate) fn placement_ui(&mut self, ui: &mut Ui, index: usize, part: &Value, dirty: bool) {
+        let id = part["id"].as_str().unwrap_or_default().to_owned();
+        let placing = self.placing(&id).and_then(|p| {
+            if dirty {
+                Err("Apply the part's changed fields first (Apply part)".to_owned())
+            } else {
+                Ok(p)
+            }
+        });
+        let several = self.setups.len() > 1;
+        let register = self
+            .ws
+            .job
+            .as_ref()
+            .zip(self.setup_index())
+            .and_then(|(j, i)| j.setups().get(i)?["wcs"]["register"].as_str())
+            .unwrap_or("the work offset")
+            .to_owned();
+        let drawing = part["source"]["format"]
+            .as_str()
+            .is_some_and(|f| matches!(f, "dxf" | "svg"));
+        let title = match &placing {
+            Ok(p) => format!("Place on the stock of {}", p.setup),
+            Err(_) => "Place on the stock".to_owned(),
+        };
+        let mut clicked = None;
+        theme::group_with(ui, Some(Icon::Part), &title, |ui| {
+            match &placing {
+                Ok(_) if several => {
+                    theme::hint(
+                        ui,
+                        "The selected setup's stock; the part moves for every setup.",
+                    );
+                }
+                Ok(_) if drawing => {
+                    theme::hint(
+                        ui,
+                        "A drawing is flat: its top and bottom are its plane; its depth comes \
+                         from its operations.",
+                    );
+                }
+                Ok(_) => {}
+                Err(why) => {
+                    theme::hint(ui, why.clone());
+                }
+            }
+            let enabled = placing.is_ok();
+            let mut button = |ui: &mut Ui, preset: Preset| {
+                let mut b = ActionButton::new(preset.label()).small();
+                if preset == Preset::CentreOnTop {
+                    b = b.primary();
+                }
+                let tip = format!(
+                    "{}\n{}",
+                    preset.what(drawing, &register),
+                    crate::actions::tooltip(preset.label()).unwrap_or_default()
+                );
+                let r = ui.add_enabled(enabled, b);
+                let r = match &placing {
+                    Ok(_) => r.on_hover_text(tip),
+                    Err(why) => r.on_disabled_hover_text(format!("{tip}\n{why}")),
+                };
+                if r.clicked() {
+                    clicked = Some(preset);
+                }
+            };
+            ui.horizontal_wrapped(|ui| {
+                for p in [
+                    Preset::CentreOnTop,
+                    Preset::Centre,
+                    Preset::Top,
+                    Preset::Bottom,
+                ] {
+                    button(ui, p);
+                }
+            });
+            // The corners as they lie seen from above: back row first.
+            ui.horizontal(|ui| {
+                button(ui, Preset::ALL[4]);
+                button(ui, Preset::ALL[5]);
+            });
+            ui.horizontal(|ui| {
+                button(ui, Preset::ALL[6]);
+                button(ui, Preset::ALL[7]);
+            });
+            button(ui, Preset::Origin);
+        });
+        if let (Some(preset), Ok(p)) = (clicked, placing) {
+            self.place(index, part, preset, &p);
+        }
+    }
+
+    /// Applies `preset` to part `index`: one `job.edit` (one undo step), or a note that nothing
+    /// changed.
+    fn place(&mut self, index: usize, part: &Value, preset: Preset, p: &Placing) {
+        let id = part["id"].as_str().unwrap_or_default();
+        self.begin(crate::messages::Scope::Edit(format!("part:{id}")));
+        let new = transform_of(part).and_then(|t| Ok((t, placed(t, preset, p)?)));
+        let (old, new) = match new {
+            Ok(x) => x,
+            Err(e) => {
+                self.msgs.push(
+                    pathcraft_engine::Severity::Error,
+                    code::CANNOT_PLACE,
+                    format!("{}: {e}", preset.label()),
+                    Some(Location::Job {
+                        pointer: format!("/parts/{index}/transform"),
+                    }),
+                    None,
+                );
+                return;
+            }
+        };
+        if new == old {
+            self.msgs.push(
+                pathcraft_engine::Severity::Info,
+                code::NOTHING_CHANGED,
+                format!(
+                    "Part {id} is already there ({}); no command was sent",
+                    preset.label().to_lowercase()
+                ),
+                None,
+                None,
+            );
+            return;
+        }
+        self.edit(
+            "job.edit",
+            json!({
+                "patch": [{
+                    "op": "add",
+                    "path": format!("/parts/{index}/transform"),
+                    "value": new,
+                }],
+                "summary": format!(
+                    "place part {id}: {} of setup {}",
+                    preset.label().to_lowercase(),
+                    p.setup
+                ),
+            }),
+        );
+    }
+
+    /// The notices of the selected setup's scene (D59), worked out again whenever the 3D view
+    /// loads: they go to the Messages tab as warnings and to the view as outlines, and go when
+    /// their condition does.
+    pub(crate) fn update_notices(&mut self) {
+        let notices = self.notices_now();
+        self.view.set_notices(
+            notices
+                .iter()
+                .map(|n| crate::view3d::ViewNotice {
+                    bounds: n.outline,
+                    label: n.label.clone(),
+                })
+                .collect(),
+        );
+        self.msgs.set_notices(
+            notices
+                .into_iter()
+                .map(|n| (n.code, n.text, Location::Job { pointer: n.pointer }))
+                .collect(),
+        );
+    }
+
+    /// The notices that stand now.
+    pub fn notices_now(&self) -> Vec<Notice> {
+        let Some(j) = &self.ws.job else {
+            return Vec::new();
+        };
+        let ViewState::Ready(l) = self.view.state() else {
+            return Vec::new();
+        };
+        if l.frame != Frame::Workpiece {
+            return Vec::new();
+        }
+        let (Some(stock), Some(si)) = (l.stock, j.setup_index(&l.setup)) else {
+            return Vec::new();
+        };
+        let Some(setup) = j.setups().get(si) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let used = used_parts(setup);
+        for p in &l.parts {
+            if used.as_ref().is_some_and(|u| !u.contains(&p.id)) {
+                continue;
+            }
+            let Some(index) = j.position("parts", &p.id) else {
+                continue;
+            };
+            out.extend(part_outside(&l.setup, index, p, &stock));
+        }
+        let machine = j.machine_id().unwrap_or_default().to_owned();
+        let inline = &j.job["machine"]["inline"];
+        let m = if inline.is_object() {
+            Some(inline)
+        } else {
+            self.ws
+                .machines
+                .iter()
+                .find(|m| m["id"] == machine.as_str())
+        };
+        if let Some(axes) = m.and_then(travels) {
+            out.extend(stock_over_travel((&l.setup, si), &stock, &machine, &axes));
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests;

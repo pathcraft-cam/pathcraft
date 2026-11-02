@@ -58,7 +58,7 @@ const BROKEN_PATH: &str = "/w/broken.stl";
 const BROKEN_STL: &[u8] = b"this is not an STL file\n";
 
 /// The screens, by name.
-const SCREENS: [&str; 29] = [
+const SCREENS: [&str; 35] = [
     "start",
     // The 3D view's empty states and what exists before a program (M2b.10): a new job, its
     // part without a setup, the setup's stock and origin without an operation.
@@ -103,6 +103,13 @@ const SCREENS: [&str; 29] = [
     // setup before its origin is chosen.
     "setup-origin",
     "new-setup",
+    // Placement (M2b.16): the drawing where its file puts it (on the stock's bottom corner)
+    // with the part's presets, the same after "Centre on the stock top", a part sticking out of
+    // its stock, and the C28 stock larger than the machine's travel, with their notices.
+    "placement",
+    "placed",
+    "part-outside",
+    "stock-over-travel",
 ];
 
 /// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
@@ -169,6 +176,12 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         "step-setup" => {
             return pathcraft_ui_egui::harness::build_part_setup(s, STEP_PATH);
         }
+        "stock-over-travel" => {
+            pathcraft_ui_egui::harness::build_part_setup(s, STEP_PATH)?;
+            s.click("Messages");
+            return Ok(());
+        }
+        "placement" | "placed" | "part-outside" => PocketStage::Setup,
         _ => PocketStage::Operation,
     };
     pathcraft_ui_egui::harness::build_pocket_job_to(s, PART_PATH, stage)?;
@@ -246,6 +259,21 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("plate · DXF drawing · mm");
         }
         "pocket-advanced" => s.click("Advanced operation fields"),
+        "placement" | "placed" | "part-outside" => {
+            s.click("Geometry & operations");
+            s.click("plate · DXF drawing · mm");
+            let x = if name == "part-outside" { "50" } else { "0" };
+            let z = if name == "part-outside" { "15" } else { "0" };
+            for (label, text) in [("Move (mm) x", x), ("Move (mm) y", "0"), ("Move (mm) z", z)] {
+                s.type_into(label, text);
+            }
+            s.click("Apply part");
+            match name {
+                "placed" => s.click(pathcraft_ui_egui::placement::CENTRE_ON_TOP),
+                "part-outside" => s.click("Messages"),
+                _ => {}
+            }
+        }
         "setup-origin" => s.click("Setup"),
         "new-setup" => {
             s.click("Job");
