@@ -15,8 +15,9 @@
 //! with values that cannot be read, the ribbon's Job, Geometry, Simulation and Export tabs
 //! over the calculated job, and the 3D view's selection (a picked contour, a picked toolpath
 //! segment with its G-code line), a large STEP part with a setup and no operations (review C28)
-//! and the Export tab after an export (M2b.8), and the origin's corner picker on the setup and
-//! on a new setup (M2b.15). They are scripted through the headless harness
+//! and the Export tab after an export (M2b.8), the origin's corner picker on the setup and
+//! on a new setup (M2b.15), and placement: the part's presets before and after one, a part
+//! outside its stock and a stock larger than the machine's travel (M2b.16). They are scripted through the headless harness
 //! (`pathcraft_ui_egui::harness`), the way the UI tests drive the shell. `--size WxH` draws them
 //! in a window of that size (1280x800 when it is not given), to look at the layout's guard
 //! rails at 800x600 and 1920x1080.

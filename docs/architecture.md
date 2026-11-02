@@ -1579,7 +1579,8 @@ wizard.
   in use, units, and the stock's and the part's bounding boxes.
 * **Notices**: a part placed outside its setup's stock and a stock larger than the machine's
   travel are shown as notices (in the 3D view and the Messages tab), not as validator errors
-  (D59): the job stays valid, and the oracle still judges what the program does.
+  (D59): the job stays valid, and the oracle still judges what the program does (M2b.16,
+  below).
 * **Look**: dark theme only. Lengths in mm by default; inch is a display setting.
 
 **Calculation is manual** (D42): an edit marks the operations it affects out of date; *Calculate*
@@ -1686,8 +1687,8 @@ calculated, a calculation that fails verification, a form with values that canno
 ribbon's Job, Geometry, Simulation and Export tabs over the calculated job, the editors of a new
 facing, profile and drill and of the part, the pocket's Advanced section, values the job
 validator marks, the 3D view's selection (a picked contour, a picked toolpath segment with
-its G-code line), a large STEP part with a setup and no operations (review C28) and the Export
-tab after an export. `--size WxH` draws them in a window of that size (1280x800 by default).
+its G-code line), a large STEP part with a setup and no operations (review C28), the Export
+tab after an export and the placement screens (M2b.16). `--size WxH` draws them in a window of that size (1280x800 by default).
 
 **Built: the visual style (M2b.1).** `pathcraft_ui_egui::theme` holds the look in one place,
 PathCraft's own design: the palette (a dark slate background, the panels a step lighter, the
@@ -2420,6 +2421,62 @@ Tests: `labels::tests` (one per enum against the schema, the tool axis in words,
 `words_tests` (the picker writes the format's values on an existing and a new setup, choices
 show words and send the format's values, contours are written from 0, the part's file name).
 The pocket script picks its origin on the drawing and stays byte-identical to the CLI.
+
+**Built: placement (M2b.16, UX-9, D59).** `pathcraft_ui_egui::placement` places a part on the
+stock and says when it or the stock does not fit, from what the shell already has: the 3D
+view's scene of the selected setup (each part's box and the stock box in the workpiece frame,
+and `wcs_origin`, the frame's zero in the job frame), the open job and `machine.list` (each
+linear axis with its direction and travel, §9). No command runs for a notice.
+
+* *Presets*: the part's inspector shows "Place on the stock of <setup>" above its editor:
+  *Centre on the stock top* (in the accent), *Centre on the stock* (X and Y; the height
+  stays), *Top on the stock top*, *Bottom on the stock bottom* (X and Y stay), the four corners
+  in X and Y as they lie seen from above (*Back left corner* … *Front right corner*; left is
+  X min and front Y min, as the origin corner picker says; the height stays) and *Part zero on
+  the origin* (the file's 0, 0, 0 on the setup's coordinate origin). Each is one `job.edit` of
+  `/parts/<i>/transform` (one undo step, "place part plate: centre on the stock top of setup
+  top"); one that changes nothing sends nothing and says so. The move is worked out in the
+  workpiece frame, whose +Z side of the stock is its top, and goes back to the job frame
+  through the setup's orientation (a move `d` there is `Rᵀ d` in the job frame, rule 7); the
+  part's rotation, scale and mirror stay, and only the coordinates that move change, rounded to
+  0.0001 mm (the scene's points are `f32`; a drawing's arcs come as chords within 0.01 mm). A
+  drawing is flat: its top and bottom are its plane, and its depth comes from its operations,
+  which the group's hint says. With several setups the presets use the selected one's stock,
+  and the hint says the part moves for every setup. They are disabled, with the reason in the
+  group and in their tooltips, without a setup, while the view has no scene of the setup, when
+  the stock is made from this part (it moves with it), and while the part's editor holds
+  values not applied (a preset would replace them). The review's case (W2): corpus 07's
+  drawing lands on the stock's bottom corner; *Centre on the stock top* puts it at
+  (10, 10, 15), the corpus job's transform.
+* *Notices* (D59): a used part of the selected setup (its operations' parts, the part its stock
+  is made from and the one it is verified against; every part while it names none) lying
+  more than 0.001 mm outside the stock, `part_outside_stock` ("Part plate sticks out of the
+  stock of setup top: 30 mm past its right side (X max)"), and a stock longer along a linear
+  machine axis than the axis travels, `stock_over_travel` (the box projected on the axis's
+  direction, the workpiece frame's axes taken as the machine's at all rotary joints 0; a
+  machine with a rotary axis gets no travel notice until M6). They are warnings of the
+  Messages tab's scope *placement notice* (`Messages::set_notices`), worked out again whenever
+  the view loads: a notice stays while its condition does and moves to *Earlier* when it goes,
+  never shows a toast, and its button shows the part's move or the setup's stock (a pointer
+  into the job). In the 3D view each outlines its box in the warning colour with a short label
+  (`ViewNotice`). The job stays valid, and the oracle still judges what the program does.
+* *Triad*: the canvas's top left corner shows the frame's X, Y and Z (red, green, blue) as the
+  camera sees them, foreshortened, an axis seen end-on without an arrow, in the job frame too
+  (`View3d::corner_triad`; review finding V5); the coordinate origin at the frame's zero is
+  M2b.10's. Showing the origin while the corner picker is hovered was left out: the picker is
+  a form field, and the stock it would show is the one being edited.
+
+Tests (`placement::tests`): every preset's move on a box, back through a turned workpiece
+frame, the rotation kept, rounding and non-finite values; on corpus 07's drawing every preset
+as one `job.edit` and one undo step (undone and redone), nothing sent when it changes nothing,
+and *Centre on the stock top* giving the corpus job's transform; on the corpus 01 block turned
+90° about Z the box centred on the stock top and its rotation kept, and the presets waiting
+while the editor holds values; two setups (the selected one's stock) and the reasons; the
+notices' wording, the travel of a rotary or incomplete machine, and in the shell both notices
+appearing, outlined, not toasting, located and going with their condition (an edit, an undo,
+the setup removed); the triad seen from the top and the front. The presets are in
+`every_ui_action_maps_to_a_registry_id`, and the snapshot example has the screens `placement`,
+`placed`, `part-outside` and `stock-over-travel`.
 
 Four rules make verification visible:
 
