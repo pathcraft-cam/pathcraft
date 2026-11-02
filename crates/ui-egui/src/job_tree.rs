@@ -600,6 +600,10 @@ impl Shell {
         let rows = self.tree_rows();
         let mut select = None;
         let mut toggle = None;
+        // A node selected from elsewhere (Locate, a pick in the 3D view, a ribbon button) is
+        // scrolled into view once.
+        let reveal = self.ws.tree_shown != self.ws.selection;
+        self.ws.tree_shown = self.ws.selection.clone();
         egui::ScrollArea::vertical()
             .id_salt("tree_scroll")
             .auto_shrink([false, false])
@@ -608,6 +612,14 @@ impl Shell {
                 for row in &rows {
                     let selected = self.row_selected(row);
                     let (clicked, folded) = row_ui(ui, row, selected);
+                    if selected && reveal {
+                        let top = ui.cursor().top() - ROW_HEIGHT - 1.0;
+                        let at = egui::pos2(ui.min_rect().left(), top);
+                        ui.scroll_to_rect(
+                            egui::Rect::from_min_size(at, egui::vec2(1.0, ROW_HEIGHT)),
+                            None,
+                        );
+                    }
                     if clicked {
                         select = Some(row.node.clone());
                     }

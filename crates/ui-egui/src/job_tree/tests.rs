@@ -416,6 +416,17 @@ fn rows_are_one_line_at_800_by_600() {
             r.label
         );
     }
+    // With the library unfolded the tree is taller than the panel: a node selected from
+    // elsewhere (here the program, as the Verify tab's Locate selects it) scrolls into view.
+    click(&mut h, &format!("{UNFOLD}{LIBRARY}"));
+    click(&mut h, MACHINE);
+    h.state_mut().select(Selection::Program("top".into()));
+    h.run();
+    let rect = h.get_by_label("Program of top").rect();
+    assert!(
+        rect.top() >= left.top() && rect.bottom() <= left.bottom(),
+        "{rect:?} outside {left:?}"
+    );
 }
 
 #[test]

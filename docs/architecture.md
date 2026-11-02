@@ -2499,7 +2499,8 @@ Geometry & operations tabs, the tool library window and the strip's setup select
   says so through `job_tree::is_tree_label`). A setup's node, one of its four items, its
   program or one of its operations makes that setup the active one: the tree is the setup
   selector (D56), and the 3D view, the bottom panel, the export and new operations follow it.
-  Folding changes nothing else; the library starts folded, the rest unfolded.
+  Folding changes nothing else; the library starts folded, the rest unfolded. A node
+  selected from elsewhere (*Locate*, a pick, a ribbon button) is scrolled into view.
 * *The inspector edits every node* with the editors that were in the tabs and the window: the
   machine (its choice, *Machine*, one `job.edit` of `/machine`, its axes and dialect), the tools
   and parts as groups (what they hold, where one is added), a job tool (*Save to library*,
@@ -2527,7 +2528,8 @@ Geometry & operations tabs, the tool library window and the strip's setup select
   verification; every node selected by its label with its editor in the inspector and no
   command run; a setup item revealing its field; any of a setup's nodes making it active and
   a new operation going there; the rows of new items; folding; a removed node leaving the
-  tree; rows one line high inside the panel at 800 × 600 with a long name; the texts of
+  tree; rows one line high inside the panel at 800 × 600 with a long name, and a node
+  selected from elsewhere scrolled into view there (it was not before); the texts of
   every stock shape, origin, workholding and clearance. The harness's helpers
   (`build_pocket_job`, `build_part_setup`, `fill_new_setup`) and every UI test go through the
   tree; the byte-identical pocket script and `every_ui_action_maps_to_a_registry_id` (which

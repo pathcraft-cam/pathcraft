@@ -246,6 +246,8 @@ pub(crate) struct Workspace {
     /// The job tree's nodes the user folded or unfolded from how they start (M2b.17: the tool
     /// library starts folded, the rest unfolded), by their row labels.
     pub fold_toggled: std::collections::BTreeSet<String>,
+    /// The selection the job tree showed last frame: a new one is scrolled into view.
+    pub tree_shown: Selection,
 }
 
 pub(crate) fn location_text(l: &Location) -> String {
