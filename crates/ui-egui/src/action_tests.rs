@@ -92,6 +92,27 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click(crate::selection::USE_PICKED_CONTOURS);
     s.click(crate::selection::CLEAR_PICKS);
 
+    // The part's placement presets (M2b.16): each moves the drawing on the 80 × 60 × 15 mm
+    // stock, the last back to (10, 10, 15) where the pocket job has it.
+    s.click("Geometry & operations");
+    s.click("plate · DXF drawing · mm");
+    {
+        use crate::placement::*;
+        for label in [
+            BOTTOM,
+            BACK_RIGHT,
+            FRONT_LEFT,
+            CENTRE,
+            TOP,
+            BACK_LEFT,
+            FRONT_RIGHT,
+            ORIGIN,
+            CENTRE_ON_TOP,
+        ] {
+            s.click(label);
+        }
+    }
+
     // The tool library: the tool renamed, a second tool added and removed.
     s.click("Job");
     s.click("Edit tools");

@@ -38,6 +38,7 @@ pub mod icons;
 mod labels;
 mod left_panel;
 pub mod messages;
+pub mod placement;
 mod ribbon;
 pub mod selection;
 mod shortcuts;
@@ -303,6 +304,8 @@ impl Shell {
         self.view.set_origin_label(register);
         self.view_stale = false;
         self.view_setup = self.setup.clone();
+        // The placement notices of the new scene (M2b.16, D59).
+        self.update_notices();
         // The status bar, drawn before the view, shows the scene's bounding boxes.
         self.repaint = true;
     }
@@ -456,6 +459,7 @@ impl Shell {
                         self.view.load(Err(e));
                         self.view_stale = false;
                         self.view_setup = None;
+                        self.update_notices();
                     }
                 }
                 self.central = ui.max_rect();
