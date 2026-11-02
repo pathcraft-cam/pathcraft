@@ -3,6 +3,7 @@
 //! job as segments by move class. Bulk data is base64 of little-endian arrays, so a
 //! million-segment toolpath stays a few tens of megabytes of JSON.
 
+use crate::Call;
 use crate::Command;
 use crate::CommandDocs;
 use crate::CommandError;
@@ -67,7 +68,7 @@ pub struct SceneParams {
 pub enum Frame {
     /// The setup's workpiece frame (its WCS), as the toolpath.
     Workpiece,
-    /// The job frame: a setup without operations has no resolved workpiece frame yet.
+    /// The job frame: the job has no setup yet.
     Job,
 }
 
@@ -205,11 +206,15 @@ fn gcode_lines(s: &preview::Segments, lines: &[pathcraft_post::ItemLines]) -> Gc
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct SceneView {
+    /// The setup shown; empty when the job has no setup (its parts alone, in the job frame).
     pub setup: String,
     /// Coordinates are in mm, in this frame.
     pub frame: Frame,
-    /// The WCS origin in the job frame (zero in the job frame).
+    /// The WCS origin in the job frame (zero in the job frame). In the workpiece frame the
+    /// origin is the point (0, 0, 0) and its axes are the frame's own.
     pub wcs_origin: [f64; 3],
+    /// The setup's stock box, as soon as the setup has one: in the workpiece frame, with or
+    /// without operations. Absent in the job frame.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stock: Option<Box3>,
     pub parts: Vec<PartView>,
@@ -305,9 +310,11 @@ impl Command for Scene {
                    ran, and it is what that run produced even if the job changed since. Arcs \
                    become chords within `tolerance`, drill cycles their G81 path. Bulk arrays \
                    are base64 of little-endian numbers (see the output schema). A setup \
-                   without operations has no workpiece frame yet: its parts come in the job \
-                   frame, without stock. The preview is for looking at; only the oracle's \
-                   verdict on the posted program counts (architecture §9.1)."
+                   without operations has its stock and coordinate origin all the same: they \
+                   come in its workpiece frame, without a toolpath. A job without a setup has \
+                   its parts in the job frame, without stock (`setup` empty, the info \
+                   `job_frame`). The preview is for looking at; only the \
+                   oracle's verdict on the posted program counts (architecture §9.1)."
                 .into(),
             read_only: true,
             examples: vec![
@@ -322,6 +329,56 @@ impl Command for Scene {
                     title: "A job whose part file is missing".into(),
                     params: serde_json::json!({ "job": crate::commands::job::example_job() }),
                     expect: Expect::Error(code::IO.into()),
+                },
+                Example {
+                    before: vec![Call {
+                        command: "job.new".into(),
+                        params: serde_json::json!({ "machine": "generic-grbl-300x300" }),
+                    }],
+                    title: "A job without a setup: its parts in the job frame, no stock".into(),
+                    params: serde_json::json!({ "session": true }),
+                    expect: Expect::Ok(Some(serde_json::json!({
+                        "setup": "",
+                        "frame": "job",
+                        "wcs_origin": [0.0, 0.0, 0.0],
+                        "parts": [],
+                    }))),
+                },
+                Example {
+                    before: vec![
+                        Call {
+                            command: "job.new".into(),
+                            params: serde_json::json!({ "machine": "generic-grbl-300x300" }),
+                        },
+                        Call {
+                            command: "job.edit".into(),
+                            params: serde_json::json!({ "patch": [{
+                                "op": "add",
+                                "path": "/setups/-",
+                                "value": {
+                                    "id": "top",
+                                    "stock": {
+                                        "material": "aluminium",
+                                        "shape": { "box": { "min": [0, 0, 0], "max": [100, 60, 21] } },
+                                    },
+                                    "wcs": {
+                                        "register": "G54",
+                                        "origin": { "stock_corner": { "x": "min", "y": "min", "z": "top" } },
+                                    },
+                                    "operations": [],
+                                },
+                            }] }),
+                        },
+                    ],
+                    title: "A setup without operations: its stock in the workpiece frame, the origin at the stock's top front left corner".into(),
+                    params: serde_json::json!({ "session": true }),
+                    expect: Expect::Ok(Some(serde_json::json!({
+                        "setup": "top",
+                        "frame": "workpiece",
+                        "wcs_origin": [0.0, 0.0, 21.0],
+                        "stock": { "min": [0.0, 0.0, -21.0], "max": [100.0, 60.0, 0.0] },
+                        "parts": [],
+                    }))),
                 },
                 Example {
                     before: vec![],
@@ -365,34 +422,51 @@ impl Command for Scene {
                 session: p.session,
             },
         )?;
-        let index = pipeline::setup_index(&loaded, p.setup.as_deref())?;
-        let setup = loaded
-            .job
-            .setups
-            .get(index)
-            .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no setup"))?;
-        let setup_id = setup.id.clone();
-        let has_ops = !setup.operations.is_empty();
         let mut diagnostics = Vec::new();
-        let parts = pipeline::load_parts(ctx, &loaded, &mut diagnostics)?;
-        let (frame, origin, stock, start) = if has_ops {
-            let c = pipeline::setup_context(&loaded, index, &parts)?;
-            (
-                Frame::Workpiece,
-                c.wcs_origin,
-                Some(Box3::of(c.stock)),
-                Some(pipeline::start_pose(&c)),
-            )
+        // A job without a setup still shows its parts, where the job places them.
+        let setup = if loaded.job.setups.is_empty() && p.setup.is_none() {
+            None
         } else {
-            diagnostics.push(Diagnostic::new(
-                Severity::Info,
-                "job_frame",
-                format!(
-                    "setup `{setup_id}` has no operations, so its stock and workpiece frame are not resolved; the parts are shown in the job frame"
-                ),
-                Some(loaded.locate(&format!("/setups/{index}/operations"))),
-            ));
-            (Frame::Job, Vec3::new(0.0, 0.0, 0.0), None, None)
+            let index = pipeline::setup_index(&loaded, p.setup.as_deref())?;
+            let setup = loaded
+                .job
+                .setups
+                .get(index)
+                .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no setup"))?;
+            Some((index, setup))
+        };
+        let parts = pipeline::load_parts(ctx, &loaded, &mut diagnostics)?;
+        let setup_id = setup.map(|(_, s)| s.id.clone()).unwrap_or_default();
+        let (frame, origin, stock, start) = match setup {
+            None => {
+                diagnostics.push(Diagnostic::new(
+                    Severity::Info,
+                    "job_frame",
+                    "the job has no setup, so there is no stock or workpiece frame; the parts are shown in the job frame",
+                    Some(loaded.locate("/setups")),
+                ));
+                (Frame::Job, Vec3::new(0.0, 0.0, 0.0), None, None)
+            }
+            Some((index, s)) if !s.operations.is_empty() => {
+                let c = pipeline::setup_context(&loaded, index, &parts)?;
+                (
+                    Frame::Workpiece,
+                    c.wcs_origin,
+                    Some(Box3::of(c.stock)),
+                    Some(pipeline::start_pose(&c)),
+                )
+            }
+            // A setup without operations: its stock and origin need none, so they are shown;
+            // there is no program and no start pose yet.
+            Some((index, _)) => {
+                let f = pipeline::setup_frame(&loaded, index, &parts)?;
+                (
+                    Frame::Workpiece,
+                    f.wcs_origin,
+                    Some(Box3::of(f.stock)),
+                    None,
+                )
+            }
         };
         let part_views = parts
             .iter()
@@ -404,7 +478,8 @@ impl Command for Scene {
             .collect::<Result<Vec<_>, _>>()?;
 
         let label = loaded.label();
-        let toolpath = match (ctx.session.programs.get(&label), start) {
+        let program = ctx.session.programs.get(&label).filter(|_| setup.is_some());
+        let toolpath = match (program, start) {
             (Some(program), Some(start)) if program.setup == setup_id => {
                 let s = preview::segments(program, start, tol, limit).map_err(|e| {
                     CommandError::new(
@@ -473,6 +548,7 @@ impl Command for Scene {
                 ));
                 None
             }
+            (None, _) if setup.is_none() => None,
             (None, _) => {
                 diagnostics.push(Diagnostic::new(
                     Severity::Info,

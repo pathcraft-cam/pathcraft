@@ -111,3 +111,72 @@ fn missing_geometry_and_indices_are_errors() {
         "/setups/0/operations"
     );
 }
+
+/// M2b.10: a setup's stock and origin resolve without an operation, the same as for its
+/// operations, for every origin kind.
+#[test]
+fn the_setup_frame_needs_no_operation_and_matches_the_context() {
+    let bbox = |id: &str| (id == "p").then_some(part());
+    for (shape, origin) in [
+        (json!(null), json!("stock_top_center")),
+        (
+            json!(null),
+            json!({ "stock_corner": { "x": "max", "y": "min", "z": "bottom" } }),
+        ),
+        (
+            json!({ "from_part": { "part": "p", "offset": 2 } }),
+            json!({ "explicit": [0, 0, 20] }),
+        ),
+        (
+            json!(null),
+            json!({ "part_point": { "part": "p", "point": [15, 25, 18] } }),
+        ),
+    ] {
+        let with_op = job(|v| {
+            if !shape.is_null() {
+                v["setups"][0]["stock"]["shape"] = shape.clone();
+            }
+            v["setups"][0]["wcs"]["origin"] = origin.clone();
+        });
+        let c = Context::from_job(&with_op, 0, 0, &bbox).unwrap();
+        let f = pathcraft_strategy::setup_frame(&with_op, 0, &bbox).unwrap();
+        assert_eq!((f.stock, f.wcs_origin), (c.stock, c.wcs_origin), "{origin}");
+        let without = job(|v| {
+            if !shape.is_null() {
+                v["setups"][0]["stock"]["shape"] = shape.clone();
+            }
+            v["setups"][0]["wcs"]["origin"] = origin.clone();
+            v["setups"][0]["operations"] = json!([]);
+        });
+        assert_eq!(
+            pathcraft_strategy::setup_frame(&without, 0, &bbox).unwrap(),
+            f,
+            "{origin}"
+        );
+    }
+    let f = pathcraft_strategy::setup_frame(
+        &job(|v| v["setups"][0]["operations"] = json!([])),
+        0,
+        &bbox,
+    )
+    .unwrap();
+    assert_eq!(f.wcs_origin, Vec3::new(60.0, 50.0, 21.0));
+    assert_eq!(f.stock.max, Vec3::new(50.0, 30.0, 0.0));
+}
+
+/// M2b.10: what v1 cannot machine stays an error without an operation too (rule 7).
+#[test]
+fn the_setup_frame_refuses_what_v1_cannot_resolve() {
+    let j = job(|v| v["setups"][0]["operations"] = json!([]));
+    let e = pathcraft_strategy::setup_frame(&j, 2, &|_| None).unwrap_err();
+    assert_eq!((e.code, e.pointer.as_str()), ("invalid_value", "/setups"));
+    let j = job(|v| {
+        v["setups"][0]["operations"] = json!([]);
+        v["setups"][0]["stock"]["shape"] = json!({ "from_part": { "part": "p", "offset": 1 } });
+    });
+    let e = pathcraft_strategy::setup_frame(&j, 0, &|_| None).unwrap_err();
+    assert_eq!(
+        (e.code, e.pointer.as_str()),
+        ("unknown_reference", "/setups/0/stock/shape/from_part/part")
+    );
+}

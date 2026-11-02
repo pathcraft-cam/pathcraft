@@ -140,6 +140,10 @@ fn startup_notices_stay_visible_in_the_messages_tab() {
     assert_eq!(h.state().notices(), ["machine library x: bad"]);
     h.get_by_label("Messages").click();
     h.run();
+    // Plain words first (M2b.11), the message as reported in the details.
+    h.get_by_label("Problem at start");
+    h.get_by_label("Machine library x: bad.");
+    crate::harness::open_message_details(&mut h);
     h.get_by_label("start_up: machine library x: bad");
     assert_eq!(h.state().messages().counts().warnings, 1);
 }
@@ -157,6 +161,7 @@ fn a_failing_command_list_is_reported() {
     assert_eq!(h.state().command_count(), None);
     h.get_by_label("Messages").click();
     h.run();
+    crate::harness::open_message_details(&mut h);
     h.get_by_label("start_up: command.list failed: internal_panic: command.list broke");
 }
 

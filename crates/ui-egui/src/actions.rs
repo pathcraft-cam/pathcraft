@@ -66,7 +66,7 @@ pub const ACTIONS: &[Action] = &[
     // The start screen, while no job is open (M2b.5): an imported part starts a new job.
     act("Start a new job", &["job.new"]),
     act("Open a job…", &["job.open"]),
-    act("Import a part…", &["job.new", "part.import", "job.edit"]),
+    act("Import a part…", &["part.import", "job.new", "job.edit"]),
     // Left panel, Setup tab. An editor checks the job its edit would leave with the job
     // validator before it sends the edit (M2b.4); a problem stops it there.
     act("Machine", &["job.edit"]),
@@ -103,7 +103,7 @@ pub const ROWS: &[Action] = &[
     act(crate::files::RECENT_JOB, &["job.open"]),
     act(
         crate::files::RECENT_PART,
-        &["job.new", "part.import", "job.edit"],
+        &["part.import", "job.new", "job.edit"],
     ),
     act(crate::files::EXAMPLE, &["job.open"]),
     act(SAVE_PRESET, &["tools.check"]),
@@ -116,7 +116,7 @@ pub const SAVE_PRESET: &str = "Save as preset for ";
 /// the open job, or into a new one. The UI tests drop them by these names.
 pub const DROPS: &[Action] = &[
     act("Drop a job file", &["job.open"]),
-    act("Drop a part file", &["job.new", "part.import", "job.edit"]),
+    act("Drop a part file", &["part.import", "job.new", "job.edit"]),
 ];
 
 /// The playback bar's controls (M2.6) other than *Update stock*: they move the step shown or
@@ -176,6 +176,15 @@ pub const LOCAL: &[&str] = &[
     "Clear recent files",
     "Clear messages",
     "Show messages",
+    // A message's one button and its folded details (M2b.11): they show what it points at
+    // (as *Locate* does) or copy the details.
+    crate::messages::SHOW_FIELD,
+    crate::messages::SHOW_MACHINE,
+    crate::messages::SHOW_LINE,
+    crate::messages::SHOW_PLACE,
+    crate::messages::SHOW_FINDINGS,
+    crate::messages::COPY_DETAILS,
+    crate::messages::DETAILS,
     // The ribbon's buttons that show a panel's tab (M2b.2).
     "Show parts",
     "Show verify report",

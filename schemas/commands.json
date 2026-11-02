@@ -11166,7 +11166,7 @@
   },
   {
     "docs": {
-      "body": "Imports the job's parts (a changed file is an error) and resolves the setup's stock and WCS. The toolpath is the program the last `toolpath.generate` or `job.run` left in the session for the same job source (`path`, `session` or inline) and setup; it is not regenerated, so it is absent until one of them ran, and it is what that run produced even if the job changed since. Arcs become chords within `tolerance`, drill cycles their G81 path. Bulk arrays are base64 of little-endian numbers (see the output schema). A setup without operations has no workpiece frame yet: its parts come in the job frame, without stock. The preview is for looking at; only the oracle's verdict on the posted program counts (architecture §9.1).",
+      "body": "Imports the job's parts (a changed file is an error) and resolves the setup's stock and WCS. The toolpath is the program the last `toolpath.generate` or `job.run` left in the session for the same job source (`path`, `session` or inline) and setup; it is not regenerated, so it is absent until one of them ran, and it is what that run produced even if the job changed since. Arcs become chords within `tolerance`, drill cycles their G81 path. Bulk arrays are base64 of little-endian numbers (see the output schema). A setup without operations has its stock and coordinate origin all the same: they come in its workpiece frame, without a toolpath. A job without a setup has its parts in the job frame, without stock (`setup` empty, the info `job_frame`). The preview is for looking at; only the oracle's verdict on the posted program counts (architecture §9.1).",
       "examples": [
         {
           "expect": {
@@ -11270,6 +11270,112 @@
             }
           },
           "title": "A job whose part file is missing"
+        },
+        {
+          "before": [
+            {
+              "command": "job.new",
+              "params": {
+                "machine": "generic-grbl-300x300"
+              }
+            }
+          ],
+          "expect": {
+            "ok": {
+              "frame": "job",
+              "parts": [],
+              "setup": "",
+              "wcs_origin": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          "params": {
+            "session": true
+          },
+          "title": "A job without a setup: its parts in the job frame, no stock"
+        },
+        {
+          "before": [
+            {
+              "command": "job.new",
+              "params": {
+                "machine": "generic-grbl-300x300"
+              }
+            },
+            {
+              "command": "job.edit",
+              "params": {
+                "patch": [
+                  {
+                    "op": "add",
+                    "path": "/setups/-",
+                    "value": {
+                      "id": "top",
+                      "operations": [],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "expect": {
+            "ok": {
+              "frame": "workpiece",
+              "parts": [],
+              "setup": "top",
+              "stock": {
+                "max": [
+                  100.0,
+                  60.0,
+                  0.0
+                ],
+                "min": [
+                  0.0,
+                  0.0,
+                  -21.0
+                ]
+              },
+              "wcs_origin": [
+                0.0,
+                0.0,
+                21.0
+              ]
+            }
+          },
+          "params": {
+            "session": true
+          },
+          "title": "A setup without operations: its stock in the workpiece frame, the origin at the stock's top front left corner"
         },
         {
           "expect": {
@@ -11405,7 +11511,7 @@
             },
             {
               "const": "job",
-              "description": "The job frame: a setup without operations has no resolved workpiece frame yet.",
+              "description": "The job frame: the job has no setup yet.",
               "type": "string"
             }
           ]
@@ -11690,6 +11796,7 @@
               "type": "array"
             },
             "setup": {
+              "description": "The setup shown; empty when the job has no setup (its parts alone, in the job frame).",
               "type": "string"
             },
             "stock": {
@@ -11700,7 +11807,8 @@
                 {
                   "type": "null"
                 }
-              ]
+              ],
+              "description": "The setup's stock box, as soon as the setup has one: in the workpiece frame, with or\nwithout operations. Absent in the job frame."
             },
             "toolpath": {
               "anyOf": [
@@ -11714,7 +11822,7 @@
               "description": "The last program generated for this job and setup; absent until one is."
             },
             "wcs_origin": {
-              "description": "The WCS origin in the job frame (zero in the job frame).",
+              "description": "The WCS origin in the job frame (zero in the job frame). In the workpiece frame the\norigin is the point (0, 0, 0) and its axes are the frame's own.",
               "items": {
                 "format": "double",
                 "type": "number"
