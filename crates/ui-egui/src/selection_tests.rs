@@ -48,7 +48,7 @@ fn a_picked_contour_becomes_the_operations_geometry_selection() {
     let mut h = pocket();
     let mut s = Script::new(&mut h);
     s.click("Geometry & operations");
-    s.click("pocket · pocket · flat6");
+    s.click("pocket · Pocket · flat6");
     assert_eq!(s.shell().selection(), &Selection::Op("pocket".into()));
     let pos = contour_pos(s.h, "plate", 0);
     let contour = Picked::Contour {
@@ -72,8 +72,8 @@ fn a_picked_contour_becomes_the_operations_geometry_selection() {
     );
     assert_eq!(s.shell().selection(), &Selection::Op("pocket".into()));
     assert_eq!(s.shell().left_tab(), LeftTab::GeometryOps);
-    s.h.get_by_label("Picked in the 3D view: curves 0");
-    s.h.get_by_label("1 contour of plate: curves 0");
+    s.h.get_by_label("Picked in the 3D view: Contour 1");
+    s.h.get_by_label("Contour 1 of plate");
 
     // Use picked contours: one op.update with the part and the curves, one undo step.
     let op = s.shell().job().unwrap()["setups"][0]["operations"][0].clone();
@@ -107,7 +107,11 @@ fn a_picked_contour_becomes_the_operations_geometry_selection() {
     assert_eq!(s.shell().log().len(), n);
     let note = s.shell().messages().current().last().cloned().unwrap();
     assert_eq!(note.code, crate::messages::code::NOTHING_CHANGED);
-    assert!(note.text.contains("already cuts curves 0"), "{}", note.text);
+    assert!(
+        note.text.contains("already cuts contour 1"),
+        "{}",
+        note.text
+    );
 
     // Ctrl-click removes it again; Clear picks and a click on empty space empty the selection.
     // (Find the contour again: the layout may have moved the canvas.)

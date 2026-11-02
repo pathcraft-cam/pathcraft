@@ -624,7 +624,7 @@ fn a_new_operation_takes_its_feeds_from_the_tool_preset() {
     click(&mut h, "T1 flat6 · 6 mm flat");
     click(&mut h, "Advanced tool fields");
     click(&mut h, "Add preset");
-    choose(&mut h, "Preset material", "aluminium");
+    choose(&mut h, "Preset material", "Aluminium");
     for (label, text) in [
         ("Preset spindle (rpm)", "18000"),
         ("Preset cut feed (mm/min)", "1000"),
@@ -898,14 +898,14 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
             "Stock max (mm) x",
             "Material",
             "Coordinate origin",
-            "Corner Z",
-            "WCS register",
+            "Origin: top front left corner",
+            "Work offset",
         ],
         &["Workholding", "Safe Z (mm)", "Verify against part"],
     );
     // The part.
     click(&mut h, "Geometry & operations");
-    click(&mut h, "plate · dxf · mm");
+    click(&mut h, "plate · DXF drawing · mm");
     check(
         &h,
         "part",
@@ -958,7 +958,7 @@ fn advanced_opens_on_an_error_inside() {
     // The setup: rotary workholding, which v1 cannot machine.
     click(&mut h, "Setup");
     click(&mut h, "Advanced setup fields");
-    choose(&mut h, "Workholding", "rotary");
+    choose(&mut h, "Workholding", "On a rotary axis");
     type_into(&mut h, "Rotary joint", "A");
     click(&mut h, "Advanced setup fields");
     assert!(!shown(&h, "Workholding"));
@@ -969,7 +969,7 @@ fn advanced_opens_on_an_error_inside() {
 
     // The part: a transform that flattens it.
     click(&mut h, "Geometry & operations");
-    click(&mut h, "plate · dxf · mm");
+    click(&mut h, "plate · DXF drawing · mm");
     click(&mut h, "Advanced part fields");
     type_into(&mut h, "Rotate, scale, mirror row 3 column 3", "0");
     click(&mut h, "Advanced part fields");
@@ -1114,7 +1114,7 @@ fn invalid_values_are_marked_as_the_validator_judges_them() {
     let mut h = pocket_job();
     let cases = cases();
     assert_eq!(cases.len(), 28);
-    judge(&mut h, cases, &[(OP, "pocket · pocket · flat6")]);
+    judge(&mut h, cases, &[(OP, "pocket · Pocket · flat6")]);
 }
 
 /// Runs each case of a verdict table in `h`; `ops` names the list item that opens the editor
@@ -1165,7 +1165,7 @@ fn judge(h: &mut Harness<'_, Shell>, cases: Vec<Case>, ops: &[(&str, &str)]) {
             "/setups/0" => click(h, "Setup"),
             "/parts/0" => {
                 click(h, "Geometry & operations");
-                click(h, "plate · dxf · mm");
+                click(h, "plate · DXF drawing · mm");
             }
             _ => {
                 click(h, "Job");
@@ -1384,9 +1384,9 @@ fn invalid_3d_values_are_marked_as_the_validator_judges_them() {
         &mut h,
         solid_cases(),
         &[
-            (ROUGH, "rough · zlevel · ball6"),
-            (SHALLOW, "shallow · dropcutter · ball6"),
-            (STEEP, "steep · waterline · ball6"),
+            (ROUGH, "rough · Z-level roughing · ball6"),
+            (SHALLOW, "shallow · Raster finishing · ball6"),
+            (STEEP, "steep · Waterline · ball6"),
         ],
     );
 }
@@ -1445,4 +1445,45 @@ fn locating_a_message_opens_the_advanced_section_of_its_field() {
     h.get_by_label(&format!("⚠ {}", problem.cause()));
     // The summary points nowhere itself: its problems do.
     assert!(!h.state_mut().locate_message(summary.seq));
+}
+
+/// M2b.15: every choice of every editor shows words from a label table that names each of its
+/// values, so no editor shows a format value such as `stock_corner` or `one_way`. The choices
+/// of the job's own ids (tools and parts) are names the user gave and are shown as they are.
+#[test]
+fn every_choice_of_every_editor_shows_words() {
+    const IDS: [&str; 5] = [
+        "Tool",
+        "Geometry part",
+        "Stock part",
+        "Origin part",
+        "Verify against part",
+    ];
+    let mut problems = Vec::new();
+    let mut count = 0;
+    for (editor, fields) in every_editor() {
+        walk(&fields, false, &mut |f, _| {
+            let values: Vec<String> = match &f.kind {
+                Kind::Choice(options) if !IDS.contains(&f.label.as_str()) => {
+                    options.iter().filter(|o| !o.is_empty()).cloned().collect()
+                }
+                Kind::Variant { variants, .. } | Kind::Tagged { variants, .. } => {
+                    variants.iter().map(|v| v.name.clone()).collect()
+                }
+                _ => return,
+            };
+            count += 1;
+            let Some(table) = f.labels else {
+                problems.push(format!("{editor}: {} has no words", f.label));
+                return;
+            };
+            for v in values {
+                if table.get(&v).is_none() {
+                    problems.push(format!("{editor}: {} shows {v} raw", f.label));
+                }
+            }
+        });
+    }
+    assert!(problems.is_empty(), "{problems:#?}");
+    assert!(count > 30, "only {count} choices");
 }

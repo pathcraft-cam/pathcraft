@@ -317,7 +317,7 @@ fn the_tool_library_edits_ball_and_bull_nose_cutters() {
     ] {
         type_into(&mut h, label, text);
     }
-    choose(&mut h, "Cutter", "ball");
+    choose(&mut h, "Cutter", "Ball end mill");
     // The bull-nose's corner radius is not a field of a ball.
     assert!(h.query_by_label("Corner radius (mm)").is_none());
     type_into(&mut h, "Cutter diameter (mm)", "6");
@@ -332,7 +332,7 @@ fn the_tool_library_edits_ball_and_bull_nose_cutters() {
     assert_eq!(cutter(&h), json!({ "kind": "ball", "d": 6.0 }));
 
     // The added tool is selected; it becomes a bull-nose, keeping its diameter.
-    choose(&mut h, "Cutter", "bull");
+    choose(&mut h, "Cutter", "Bull-nose end mill");
     assert_eq!(
         h.get_by_label("Cutter diameter (mm)").value().as_deref(),
         Some("6")
@@ -363,7 +363,7 @@ fn the_tool_library_edits_ball_and_bull_nose_cutters() {
     assert_eq!(cutter(&h), json!({ "kind": "bull", "d": 6.0, "r": 1.0 }));
 
     // Back to flat: the corner radius goes with the kind.
-    choose(&mut h, "Cutter", "flat");
+    choose(&mut h, "Cutter", "Flat end mill");
     click(&mut h, "Apply tool");
     assert_eq!(cutter(&h), json!({ "kind": "flat", "d": 6.0 }));
 }
@@ -568,14 +568,14 @@ fn profile_drill_and_rotary_values_go_through_the_engine() {
     ] {
         type_into(&mut h, label, text);
     }
-    choose(&mut h, "Side", "inside");
+    choose(&mut h, "Side", "Inside");
     click(&mut h, "Tabs");
     type_into(&mut h, "Tabs per curve", "4");
     type_into(&mut h, "Tab width (mm)", "5");
     type_into(&mut h, "Tab height (mm)", "1.5");
     click(&mut h, "Advanced operation fields");
-    choose(&mut h, "Direction", "climb");
-    choose(&mut h, "Lead-in", "arc");
+    choose(&mut h, "Direction", "Climb");
+    choose(&mut h, "Lead-in", "Arc");
     type_into(&mut h, "Lead-in radius (mm)", "2");
     click(&mut h, "Add the operation");
     let op = &h.state().job().unwrap()["setups"][0]["operations"][1];
@@ -600,10 +600,11 @@ fn profile_drill_and_rotary_values_go_through_the_engine() {
     // The new operation's Advanced section stays open, as the user left it.
     type_into(&mut h, "Hole diameters (mm) min", "3");
     type_into(&mut h, "Hole diameters (mm) max", "8");
-    choose(&mut h, "Cycle", "peck");
+    choose(&mut h, "Cycle", "Peck (G83)");
     type_into(&mut h, "Peck depth (mm)", "2");
-    choose(&mut h, "Selection", "curves");
-    type_into(&mut h, "Curves", "0, 1");
+    choose(&mut h, "Selection", "Contours");
+    // Numbered from 1 in the UI, written from 0 (M2b.15).
+    type_into(&mut h, "Contours", "1, 2");
     click(&mut h, "Add the operation");
     let op = &h.state().job().unwrap()["setups"][0]["operations"][2];
     assert_eq!(op["id"], "holes", "{:?}", h.state().problem_lines());
@@ -617,7 +618,7 @@ fn profile_drill_and_rotary_values_go_through_the_engine() {
     let before = h.state().job().cloned();
     click(&mut h, "Setup");
     click(&mut h, "Advanced setup fields");
-    choose(&mut h, "Workholding", "rotary");
+    choose(&mut h, "Workholding", "On a rotary axis");
     type_into(&mut h, "Rotary joint", "A");
     click(&mut h, "Apply setup");
     assert_eq!(h.state().job().cloned(), before);
@@ -690,7 +691,7 @@ fn hostile_numbers_are_errors_not_panics() {
     let fields = vec![
         Field::req("n", "/n"),
         Field::new("i", "/i", Kind::Int { required: false }),
-        Field::new("l", "/l", Kind::IntList),
+        Field::new("l", "/l", Kind::IntList { first: 0 }),
         Field::new(
             "m",
             "/m",
@@ -856,7 +857,7 @@ fn the_3d_operation_editors_add_and_change_zlevel_raster_and_waterline() {
     }
     type_into(&mut h, "Stepover (mm)", "1");
     advanced(&mut h, "Pattern");
-    choose(&mut h, "Pattern", "one_way");
+    choose(&mut h, "Pattern", "One way");
     click(&mut h, "Slope limit");
     type_into(&mut h, "Greatest slope (deg)", "45");
     click(&mut h, "Add the operation");
@@ -867,7 +868,7 @@ fn the_3d_operation_editors_add_and_change_zlevel_raster_and_waterline() {
         type_into(&mut h, label, text);
     }
     advanced(&mut h, "Direction");
-    choose(&mut h, "Direction", "conventional");
+    choose(&mut h, "Direction", "Conventional");
     type_into(&mut h, "Step down (mm)", "1");
     click(&mut h, "Slope limit");
     type_into(&mut h, "Least slope (deg)", "45");

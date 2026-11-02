@@ -23,6 +23,7 @@
 pub mod actions;
 mod bottom_panel;
 pub mod control;
+mod corner_picker;
 mod editors;
 pub mod empty_state;
 pub mod files;
@@ -32,6 +33,7 @@ mod form;
 #[cfg(any(test, feature = "harness"))]
 pub mod harness;
 pub mod icons;
+mod labels;
 mod left_panel;
 pub mod messages;
 mod ribbon;
@@ -537,3 +539,5 @@ mod ribbon_tests;
 mod selection_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod words_tests;

@@ -541,19 +541,17 @@ pub fn pickable_segment(
 }
 
 /// Fills in the new setup's editor (after *Add setup*): id `id`, a box stock from the origin
-/// to `max` (mm), aluminium, and the coordinate origin on the stock's top front left corner.
-/// None of these has a default in the format, so each is given.
+/// to `max` (mm), aluminium, and the coordinate origin on the stock's top front left corner,
+/// clicked in the origin corner picker (M2b.15). None of these has a default in the format, so
+/// each is given.
 pub fn fill_new_setup(s: &mut Script<'_, '_>, id: &str, max: [u32; 3]) {
     s.type_into("Setup id", id);
     for (axis, max) in ["x", "y", "z"].into_iter().zip(max) {
         s.type_into(&format!("Stock min (mm) {axis}"), "0");
         s.type_into(&format!("Stock max (mm) {axis}"), &max.to_string());
     }
-    s.choose("Material", "aluminium");
-    s.choose("Coordinate origin", "stock_corner");
-    s.choose("Corner X", "min");
-    s.choose("Corner Y", "min");
-    s.choose("Corner Z", "top");
+    s.choose("Material", "Aluminium");
+    s.click("Origin: top front left corner");
 }
 
 /// The state of review C28 (M2b.8): a new job, the part at `part_path` imported (a large STEP
@@ -577,14 +575,11 @@ pub fn build_part_setup(s: &mut Script<'_, '_>, part_path: &str) -> Result<(), S
     s.click("Job");
     s.click("Add setup");
     s.type_into("Setup id", "top");
-    s.choose_combo("Stock", "from_part");
+    s.choose_combo("Stock", "Box around a part");
     s.choose("Stock part", &part);
     s.type_into("Stock offset (mm)", "2");
-    s.choose("Material", "aluminium");
-    s.choose("Coordinate origin", "stock_corner");
-    s.choose("Corner X", "min");
-    s.choose("Corner Y", "min");
-    s.choose("Corner Z", "top");
+    s.choose("Material", "Aluminium");
+    s.click("Origin: top front left corner");
     s.click("Add the setup");
     if s.shell().selected_setup() != Some("top") {
         return Err(format!(
@@ -709,7 +704,7 @@ pub fn build_pocket_job_to(
     ] {
         s.type_into(label, text);
     }
-    s.choose("Entry", "helix");
+    s.choose("Entry", "Helix");
     s.type_into("Helix radius (mm)", "2");
     s.type_into("Helix angle (deg)", "3");
     s.click("Add the operation");
