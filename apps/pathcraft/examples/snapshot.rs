@@ -16,8 +16,9 @@
 //! over the calculated job, and the 3D view's selection (a picked contour, a picked toolpath
 //! segment with its G-code line), a large STEP part with a setup and no operations (review C28)
 //! and the Export tab after an export (M2b.8), the origin's corner picker on the setup and
-//! on a new setup (M2b.15), and the unsaved edits prompt and an undo's note (M2b.14). They
-//! are scripted through the headless harness
+//! on a new setup (M2b.15), the unsaved edits prompt and an undo's note (M2b.14), and
+//! placement: the part's presets before and after one, a part outside its stock and a stock
+//! larger than the machine's travel (M2b.16). They are scripted through the headless harness
 //! (`pathcraft_ui_egui::harness`), the way the UI tests drive the shell. `--size WxH` draws them
 //! in a window of that size (1280x800 when it is not given), to look at the layout's guard
 //! rails at 800x600 and 1920x1080.
@@ -59,7 +60,7 @@ const BROKEN_PATH: &str = "/w/broken.stl";
 const BROKEN_STL: &[u8] = b"this is not an STL file\n";
 
 /// The screens, by name.
-const SCREENS: [&str; 31] = [
+const SCREENS: [&str; 37] = [
     "start",
     // The 3D view's empty states and what exists before a program (M2b.10): a new job, its
     // part without a setup, the setup's stock and origin without an operation.
@@ -109,6 +110,13 @@ const SCREENS: [&str; 31] = [
     // step and the keys).
     "unsaved-prompt",
     "undone",
+    // Placement (M2b.16): the drawing where its file puts it (on the stock's bottom corner)
+    // with the part's presets, the same after "Centre on the stock top", a part sticking out of
+    // its stock, and the C28 stock larger than the machine's travel, with their notices.
+    "placement",
+    "placed",
+    "part-outside",
+    "stock-over-travel",
 ];
 
 /// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
@@ -175,6 +183,12 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         "step-setup" => {
             return pathcraft_ui_egui::harness::build_part_setup(s, STEP_PATH);
         }
+        "stock-over-travel" => {
+            pathcraft_ui_egui::harness::build_part_setup(s, STEP_PATH)?;
+            s.click("Messages");
+            return Ok(());
+        }
+        "placement" | "placed" | "part-outside" => PocketStage::Setup,
         _ => PocketStage::Operation,
     };
     pathcraft_ui_egui::harness::build_pocket_job_to(s, PART_PATH, stage)?;
@@ -252,6 +266,21 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("plate · DXF drawing · mm");
         }
         "pocket-advanced" => s.click("Advanced operation fields"),
+        "placement" | "placed" | "part-outside" => {
+            s.click("Geometry & operations");
+            s.click("plate · DXF drawing · mm");
+            let x = if name == "part-outside" { "50" } else { "0" };
+            let z = if name == "part-outside" { "15" } else { "0" };
+            for (label, text) in [("Move (mm) x", x), ("Move (mm) y", "0"), ("Move (mm) z", z)] {
+                s.type_into(label, text);
+            }
+            s.click("Apply part");
+            match name {
+                "placed" => s.click(pathcraft_ui_egui::placement::CENTRE_ON_TOP),
+                "part-outside" => s.click("Messages"),
+                _ => {}
+            }
+        }
         "unsaved-prompt" => {
             s.click("Job");
             s.click("New job");

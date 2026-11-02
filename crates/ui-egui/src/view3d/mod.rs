@@ -92,6 +92,10 @@ pub struct Loaded {
     /// The parts' and the stock's bounds in `frame`, for the status bar (M2.5).
     pub part_bounds: Option<Bounds>,
     pub stock: Option<Bounds>,
+    /// Each part's bounds in `frame`, and where the workpiece frame's zero is in the job frame
+    /// (placement, M2b.16).
+    pub parts: Vec<scene::PartBox>,
+    pub wcs_origin: Option<[f64; 3]>,
     pub segments: usize,
     pub totals: Vec<ClassTotal>,
     pub buffers: Arc<SceneBuffers>,
@@ -234,6 +238,8 @@ pub struct View3d {
     clicked: Option<ViewClick>,
     /// The canvas last frame, in points.
     rect: Option<egui::Rect>,
+    /// The shell's notices on the scene (M2b.16, D59), outlined on the canvas.
+    notices: Vec<ViewNotice>,
 }
 
 impl Default for View3d {
@@ -267,6 +273,7 @@ impl View3d {
             hover_key: None,
             clicked: None,
             rect: None,
+            notices: Vec::new(),
         }
     }
 
@@ -312,6 +319,8 @@ impl View3d {
     /// a result that does not decode, is shown in the view.
     pub fn load(&mut self, result: Result<Value, CommandError>) {
         self.notes.clear();
+        // The shell works them out again from the new scene.
+        self.notices.clear();
         self.marker = None;
         self.hover = None;
         self.hover_key = None;
@@ -389,6 +398,8 @@ impl View3d {
             has_stock: scene.stock.is_some(),
             part_bounds: scene.part_bounds(),
             stock: scene.stock,
+            parts: scene.part_boxes(),
+            wcs_origin: scene.wcs_origin,
             segments: scene.toolpath.as_ref().map_or(0, |t| t.segments()),
             totals: scene
                 .toolpath
@@ -731,6 +742,7 @@ impl View3d {
             self.paint_origin(ui, rect);
             self.paint_marker(ui, rect);
             self.paint_picks(ui, rect);
+            self.paint_overlay(ui, rect);
             return;
         }
         #[cfg(feature = "wgpu")]
@@ -779,6 +791,7 @@ impl View3d {
         self.paint_origin(ui, rect);
         self.paint_marker(ui, rect);
         self.paint_picks(ui, rect);
+        self.paint_overlay(ui, rect);
         #[cfg(not(feature = "wgpu"))]
         let _ = l;
     }
@@ -1008,6 +1021,9 @@ impl View3d {
         }
     }
 }
+
+mod overlay;
+pub use overlay::ViewNotice;
 
 #[cfg(test)]
 mod tests;
