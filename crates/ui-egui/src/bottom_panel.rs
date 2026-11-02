@@ -24,7 +24,6 @@ use crate::findings::Group;
 use crate::findings::Level;
 use crate::findings::VerifyReport;
 use crate::findings::count_of;
-use crate::findings::kind_title;
 use crate::findings::part_effect;
 use crate::icons::Icon;
 use crate::theme;
