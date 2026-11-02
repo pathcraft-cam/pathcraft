@@ -201,7 +201,7 @@ Exit criteria:
   of detail apply by design (owner decision).
 - [ ] Undo/redo round-trips for all M1 ops (property test: random edit sequences, then undo all, returns the original job byte-for-byte).
 
-## M2b — UI usability (≈ 80 h)
+## M2b — UI usability (≈ 238 h)
 
 Blocked by: —
 
@@ -220,9 +220,13 @@ Order: M2b.1 first (the others use its widgets and styles); M2b.3 and M2b.5 need
 current shell and may run beside it.
 
 A workflow-guidance strip (seven step chips under the ribbon with statuses and a hint, the
-former M2b.7) was built as a prototype and rejected by the owner (#100, 2026-11-01). How the
-workflow becomes clear is the subject of the UI/UX review under way; its proposals come to the
-owner as packages.
+former M2b.7) was built as a prototype and rejected by the owner (#100, 2026-11-01). M2b.8 to
+M2b.24 are the UI/UX review's packages UX-1 to UX-17 (2026-11-02; its report is linked from the
+owner's decisions D55–D61, #107–#113), with the owner's decisions written into them; M2b.25 is
+the tool library of D58. Order: M2b.8 first (its canvas-size test guards the others); the
+shared change of M2b.10 before the rest of it; M2b.17 before M2b.18; the others in their order
+where they touch the same panel. After M2b.16, the M2b exit walkthrough is timed and counted
+again against the review's 47 actions for the corpus 07 pocket.
 
 | ID | Work package | h | Done |
 |---|---|---|---|
@@ -232,6 +236,24 @@ owner as packages.
 | M2b.4 | Editors: each editor (facing, profile, pocket, drill, part, tool, setup) shows its essential fields first and the rest under a collapsed "Advanced" group; every field has its unit, a one-line hint and a tooltip; defaults from the tool, stock and material where the format allows, never made up; invalid values marked beside the field before anything is sent (after M2b.1) | 16 | ✓ #98 (1.1 h) |
 | M2b.5 | Files: native open and save dialogs (`rfd` or an equivalent, licence read and recorded, Linux backend chosen so it adds no copyleft or C build dependency outside the app), drag-and-drop of STL, 3MF, STEP, DXF, SVG and job files onto the window, recent files, and a start screen (New, Open, Recent, the corpus examples); typed absolute paths stay possible | 10 | ✓ #94 (0.9 h) |
 | M2b.6 | 3D selection: hover highlight and click to select a part, a contour of a drawing or a toolpath segment (ray picking against the part's BVH and the preview's segments); the selection shows in the inspector and in the left panel; picked contours become an operation's geometry selection; a picked segment shows its G-code line (after M2b.1) | 18 | ✓ #99 (1.2 h) |
+| M2b.8 | Layout guard rails (UX-1): a one-line status bar with fixed slots (no text wraps it taller; a long reason is cut with the whole text in its tooltip), a fixed ribbon height with icon-only buttons below 1100 px, and a snapshot-harness test at 800×600, 1280×800 and 1920×1080 that the 3D canvas keeps a minimum size after every scripted state (the status bar that covered the window on a STEP part, review C28, as its regression test) | 8 | |
+| M2b.9 | Collapsible panels (UX-2, D55): the bottom panel collapses to its tab row and opens again (on a click, and by itself on a blocking finding or a new error), the side panels collapse and remember their widths in the settings store; the 3D view takes the room | 8 | |
+| M2b.10 | Show what exists (UX-3): `view.scene` returns the parts without a setup, and the stock with its coordinate origin for a setup without operations, in its own `Shared change:` pull request first; the 3D view draws them, and canvas empty states (what to do next, with the button for it) replace the info lines | 8 | |
+| M2b.11 | Plain-language messages (UX-4): each message as a headline, its cause, one action button and folded details (code, command, pointer); the root cause first, not under a summary; numbers rounded for display (0.01 mm); written copy for the 25 most frequent codes; the `.stp` case and a params error as tests; a failed import leaves no empty new job; the "every code explained" test stays | 8 | |
+| M2b.12 | Readable verification (UX-5, D57): the verdict in words and colour ("Passed with N warnings" in the warning colour, never a clean pass while warnings stand), lengths and areas at 0.01, findings grouped by operation and kind with one sentence per kind; presentation only: no finding hidden, counts kept, no oracle path | 8 | |
+| M2b.13 | Failed verification in the view (UX-6): the failing program drawn dimmed with markers at its findings, *Locate* opens playback paused at the finding's step with the tool shown, and a path made stale by an edit drawn dimmed; the points come from what `sim.stock` already reads, the oracle stays independent | 12 | |
+| M2b.14 | The basics (UX-7): keyboard shortcuts (Ctrl+N/O/S/Shift+S/Z/Y, Delete, Enter, F, 1–4 for the views, Space for play), a Save / Don't save / Cancel prompt in place of the "Discard unsaved edits" checkbox, undo and redo that name what they undid in a toast, and the job's name and file in the window title; each runs the existing commands | 8 | |
+| M2b.15 | Choices in words (UX-8): a label table for every enum the editors show (`stock_corner`, `part_point`, min/max, the operation kinds such as `dropcutter` as "Raster finishing"), an origin corner picker, the tool axis in words, contours numbered from 1, the file name in place of the path; display only, the values written stay the format's | 8 | |
+| M2b.16 | Placement (UX-9, D59): place-part presets (centre on the stock, on a stock corner, on the stock top) as one `job.edit` each in the setup's frame (rule 7), an origin triad in the 3D view, and notices for a part outside the stock and a stock larger than the machine's travel | 8 | |
+| M2b.17 | Job tree, step 1 (UX-10, D56): one tree in the left panel in shop order (Machine, Tools, Parts, the setups with stock, origin, operations and program) in place of the Setup and Geometry & operations tabs, the tool library window and the setup selector; the inspector edits any node; row icons PathCraft's own | 16 | |
+| M2b.18 | Job tree, step 2 (UX-11, D56): placeholder rows for what is missing, the next one marked, each node's status, failures shown on their operation; a placeholder only navigates (`actions::LOCAL`) | 8 | |
+| M2b.19 | Ribbon slimming (UX-12): dialog buttons in the ribbon and the typed paths in a File menu field, one name per action, one primary button per state, tooltips in plain words first and the command after (D60: it stays), "Verify a file" hidden until the app has it | 8 | |
+| M2b.20 | Editor ergonomics (UX-13): Apply and Revert that stay in view, a mark on a changed editor, Enter applies, values checked on leaving a field (`job.validate`), the stepover shown in both units, no truncated labels or units | 8 | |
+| M2b.21 | Preview readability (UX-14): labelled view buttons, isolate or dim by operation, dashed rapids that can be hidden, fit to the part after the first calculation, *Reload* removed; mask-based like the legend, no buffers rebuilt | 8 | |
+| M2b.22 | Simulation bar (UX-15): a timeline at the bottom of the canvas split by operation, a speed control, start at step 0, plain wording; the playback state machine stays | 8 | |
+| M2b.23 | Export feedback (UX-16, D61): a success toast with the files written and *Show folder* (a host action in `actions::LOCAL`), *Calculate* beside every lock reason, and the "Program out of date – recalculate?" dialog on Export | 6 | |
+| M2b.24 | Accessibility (UX-17): text on the accent and the hints to WCAG AA (4.5 : 1; the theme's contrast test raised to it), Regular weight for body text, a visible keyboard focus, keyboard traversal of the tree and the ribbon | 8 | |
+| M2b.25 | Tool library (D58): a persistent tool library in the user's configuration directory (its own small format, additive under D27), tools copied into a job from it and a job tool's values saved back as its preset, and demo tools on a fresh installation whose presets come from cited public sources recorded in `ATTRIBUTION.md` (never a vendor library, rule 8), each marked as demo data | 12 | |
 
 Exit criteria:
 - [ ] The owner's walkthrough, signed off in the pull request that closes M2b: open the DXF of
