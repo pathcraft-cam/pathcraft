@@ -5,9 +5,10 @@
 //! A key fires only where it cannot mean something else ([`crate::actions::When`]): while a
 //! text field has focus, only *Ctrl+N*, *Ctrl+O*, *Ctrl+S* and *Ctrl+Shift+S* (a field has no
 //! use for them) and *Enter* (it applies the editor of the field); *Ctrl+Z* and *Ctrl+Y* are
-//! the field's own undo there. The plain keys (*Delete*, *F*, *1*–*4*, *Space*) fire only while
-//! no widget has keyboard focus, so a focused button keeps *Space* and *Enter*. None fires
-//! while the unsaved edits prompt is open.
+//! the field's own undo there. The plain keys (*F*, *1*–*4*, *Space*) fire only while no widget
+//! has keyboard focus, so a focused button keeps *Space* and *Enter*; *Delete* also while a row
+//! of the job tree has it, whose arrow keys, Home, End and Enter are the tree's (M2b.24). None
+//! fires while the unsaved edits prompt is open.
 
 use crate::Shell;
 use crate::actions::SHORTCUTS;
@@ -38,6 +39,7 @@ impl Shell {
                 When::Always => true,
                 When::NotTyping => !typing,
                 When::Unfocused => focused.is_none(),
+                When::UnfocusedOrTree => focused.is_none() || focused == self.ws.tree_focus,
                 When::InEditorField => {
                     // The field keeps the key: the editor whose field it is applies, when it
                     // is drawn (`Shell::enter_applies`).
@@ -53,6 +55,8 @@ impl Shell {
             }
         }
         if let Some(s) = fired {
+            // Delete on the focused row: the row that takes its place keeps the focus.
+            self.ws.tree_take_focus = focused.is_some() && focused == self.ws.tree_focus;
             self.run_shortcut(&s);
             self.repaint = true;
         }

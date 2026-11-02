@@ -18,7 +18,8 @@
 //! segment with its G-code line), a large STEP part with a setup and no operations (review C28)
 //! and the Export tab after an export (M2b.8), the origin's corner picker on the setup and
 //! on a new setup (M2b.15), the unsaved edits prompt and an undo's note (M2b.14), and the job
-//! tree's machine and program nodes (M2b.17). They
+//! tree's machine and program nodes (M2b.17), and the keyboard's focus on a row of the tree
+//! and on a ribbon button (M2b.24). They
 //! are scripted through the headless harness
 //! (`pathcraft_ui_egui::harness`), the way the UI tests drive the shell. `--size WxH` draws them
 //! in a window of that size (1280x800 when it is not given), to look at the layout's guard
@@ -39,6 +40,8 @@
     clippy::unimplemented
 )]
 
+use eframe::egui::Key;
+use eframe::egui::Modifiers;
 use eframe::egui_wgpu;
 use egui_kittest::Harness;
 use pathcraft_engine::commands::render::Image;
@@ -61,7 +64,7 @@ const BROKEN_PATH: &str = "/w/broken.stl";
 const BROKEN_STL: &[u8] = b"this is not an STL file\n";
 
 /// The screens, by name.
-const SCREENS: [&str; 35] = [
+const SCREENS: [&str; 37] = [
     "start",
     // The 3D view's empty states and what exists before a program (M2b.10): a new job, its
     // part without a setup, the setup's stock and origin without an operation.
@@ -115,6 +118,10 @@ const SCREENS: [&str; 35] = [
     // the library unfolded.
     "machine",
     "program",
+    // The keyboard (M2b.24): the job tree's row reached with Tab and moved to with the arrow
+    // keys, its focus ring; a button of the ribbon reached with Tab.
+    "keyboard-tree",
+    "keyboard-ribbon",
 ];
 
 /// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
@@ -123,7 +130,6 @@ const SCREENS: [&str; 35] = [
 /// its line in the G-code tab, the pointer over it. The setup screens scroll the origin's
 /// corner picker into view.
 fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
-    use eframe::egui::Modifiers;
     match name {
         "picked-contour" => {
             s.click("Operation pocket");
@@ -267,6 +273,23 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Undo");
         }
         "setup-origin" => s.click("Origin of top"),
+        "keyboard-tree" => {
+            s.click("Operation pocket");
+            let row = pathcraft_ui_egui::job_tree::row_id("Operation pocket");
+            tab_until(s, |s| s.h.ctx.memory(|m| m.has_focus(row)))?;
+            s.key("Up", Modifiers::NONE, Key::ArrowUp);
+        }
+        "keyboard-ribbon" => {
+            let ribbon = s.shell().regions().ribbon;
+            let row_top = ribbon.top() + pathcraft_ui_egui::theme::size::TAB_ROW;
+            tab_until(s, |s| {
+                let focused = s.h.ctx.memory(|m| m.focused());
+                focused
+                    .and_then(|id| s.h.ctx.read_response(id))
+                    .is_some_and(|r| ribbon.contains_rect(r.rect) && r.rect.top() > row_top)
+            })?;
+            s.key("Tab", Modifiers::NONE, Key::Tab);
+        }
         "new-setup" => {
             s.click("Job");
             s.click("Add setup");
@@ -282,6 +305,17 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         _ => {}
     }
     Ok(())
+}
+
+/// Presses Tab until `done` holds, at most 200 times.
+fn tab_until(s: &mut Script<'_, '_>, done: impl Fn(&Script<'_, '_>) -> bool) -> Result<(), String> {
+    for _ in 0..200 {
+        if done(s) {
+            return Ok(());
+        }
+        s.key("Tab", Modifiers::NONE, Key::Tab);
+    }
+    Err("Tab never reached the widget".to_owned())
 }
 
 /// A fresh render state with the 3D view's renderer installed.

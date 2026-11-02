@@ -71,21 +71,28 @@ pub mod color {
     pub const BUTTON_STROKE: Color32 = Color32::from_rgb(92, 102, 117);
     /// The light edge along a raised button's top.
     pub const BUTTON_HIGHLIGHT: Color32 = Color32::from_rgb(108, 118, 133);
-    /// The accent: the primary action of a group, the selection, focus.
-    pub const ACCENT: Color32 = Color32::from_rgb(22, 128, 116);
-    pub const ACCENT_HOVER: Color32 = Color32::from_rgb(28, 148, 134);
-    pub const ACCENT_PRESSED: Color32 = Color32::from_rgb(18, 104, 95);
+    /// The accent: the primary action of a group, the selection. Dark enough that white text
+    /// on it reads at 4.5 : 1 in every state (M2b.24).
+    pub const ACCENT: Color32 = Color32::from_rgb(18, 116, 105);
+    pub const ACCENT_HOVER: Color32 = Color32::from_rgb(22, 126, 115);
+    pub const ACCENT_PRESSED: Color32 = Color32::from_rgb(14, 96, 87);
     pub const ACCENT_STROKE: Color32 = Color32::from_rgb(52, 178, 160);
     pub const ACCENT_HIGHLIGHT: Color32 = Color32::from_rgb(72, 190, 172);
-    /// A selected row or tab.
-    pub const SELECTION: Color32 = Color32::from_rgb(28, 82, 78);
+    /// A selected row or tab: a dark teal, so that every text colour, the severities' too,
+    /// reads on it at 4.5 : 1 (M2b.24).
+    pub const SELECTION: Color32 = Color32::from_rgb(22, 52, 52);
+    /// The edge of a selected row of the job tree.
+    pub const SELECTION_STROKE: Color32 = Color32::from_rgb(40, 104, 98);
+    /// The keyboard focus ring (M2b.24): light, at least 3 : 1 against every surface and fill
+    /// it is drawn around (WCAG 2.2, 1.4.11 and 2.4.7).
+    pub const FOCUS: Color32 = Color32::from_rgb(140, 232, 218);
     /// Text: headings, ordinary text, field labels, hints and units.
     pub const HEADING: Color32 = Color32::from_rgb(240, 243, 247);
     pub const TEXT: Color32 = Color32::from_rgb(214, 219, 227);
     pub const LABEL: Color32 = Color32::from_rgb(172, 181, 194);
-    pub const HINT: Color32 = Color32::from_rgb(128, 138, 152);
+    pub const HINT: Color32 = Color32::from_rgb(150, 160, 174);
     /// Severities.
-    pub const ERROR: Color32 = Color32::from_rgb(240, 98, 88);
+    pub const ERROR: Color32 = Color32::from_rgb(246, 116, 106);
     pub const WARNING: Color32 = Color32::from_rgb(236, 172, 64);
     pub const INFO: Color32 = Color32::from_rgb(110, 168, 232);
     pub const OK: Color32 = Color32::from_rgb(96, 192, 128);
@@ -189,6 +196,103 @@ pub fn ribbon_text_width(ctx: &egui::Context) -> f32 {
     }
 }
 
+/// How glyph coverage becomes opacity: a gamma below egui's dark-mode default (about 0.5),
+/// for a heavier stroke of the light bundled face (M2b.24).
+pub const TEXT_COVERAGE: egui::epaint::FontColorTransferFunction =
+    egui::epaint::FontColorTransferFunction::Gamma(0.38);
+
+/// Every text colour on every background the UI draws it on, by name, for the contrast test
+/// (WCAG 2.2 AA, 4.5 : 1 for text, M2b.24): the text hierarchy on the surfaces, the severities
+/// as text, on a badge and in a notice's tint, a button's text in each state, the selected
+/// and hovered rows and tabs. Disabled widgets are left out (WCAG exempts inactive controls).
+pub fn text_pairs() -> Vec<(String, Color32, Color32)> {
+    use color::*;
+    let mut v = Vec::new();
+    let mut add = |what: &str, fg: Color32, bg: Color32| v.push((what.to_owned(), fg, bg));
+    let surfaces = [
+        ("app", APP),
+        ("panel", PANEL),
+        ("ribbon", RIBBON),
+        ("group", GROUP),
+        ("field", FIELD),
+        // A hovered row of the job tree, and a tooltip (egui's window fill).
+        ("hovered row", GROUP),
+        ("selected row or tab", SELECTION),
+    ];
+    let texts = [
+        ("heading", HEADING),
+        ("text", TEXT),
+        ("label", LABEL),
+        ("hint", HINT),
+    ];
+    for (s, bg) in surfaces {
+        for (t, fg) in texts {
+            add(&format!("{t} on {s}"), fg, bg);
+        }
+        if bg != FIELD {
+            for sev in Severity::ALL {
+                add(&format!("{sev:?} on {s}"), sev.color(), bg);
+            }
+        }
+    }
+    for sev in Severity::ALL {
+        add(&format!("count on a {sev:?} badge"), FIELD, sev.color());
+        for (s, under) in [("panel", PANEL), ("group", GROUP)] {
+            let tint = over(notice_fill(sev), under);
+            add(&format!("{sev:?} in its notice on {s}"), sev.color(), tint);
+            for (t, fg) in texts {
+                add(&format!("{t} in a {sev:?} notice on {s}"), fg, tint);
+            }
+        }
+    }
+    for (s, bg) in [
+        ("button", BUTTON),
+        ("hovered button", BUTTON_HOVER),
+        ("pressed button", BUTTON_PRESSED),
+    ] {
+        add(&format!("text on a {s}"), TEXT, bg);
+    }
+    for (s, bg) in [
+        ("primary button", ACCENT),
+        ("hovered primary button", ACCENT_HOVER),
+        ("pressed primary button", ACCENT_PRESSED),
+    ] {
+        add(&format!("text on a {s}"), Color32::WHITE, bg);
+    }
+    add("label on a hovered tab", LABEL, BUTTON_PRESSED);
+    add("a picked item's note on a panel", ACCENT_HIGHLIGHT, PANEL);
+    add("an inspector's title on a panel", HEADING, PANEL);
+    v
+}
+
+/// `c` painted over the opaque `bg`, blended as egui blends: premultiplied, in gamma space.
+pub fn over(c: Color32, bg: Color32) -> Color32 {
+    let a = u16::from(c.a());
+    let mix = |f: u8, b: u8| {
+        let v = u16::from(f) + (u16::from(b) * (255 - a) + 127) / 255;
+        u8::try_from(v).unwrap_or(u8::MAX)
+    };
+    Color32::from_rgb(mix(c.r(), bg.r()), mix(c.g(), bg.g()), mix(c.b(), bg.b()))
+}
+
+/// The surfaces and fills a focus ring is drawn around or beside, for its contrast test
+/// (WCAG 2.2, 3 : 1 for a focus indicator).
+pub fn focus_neighbours() -> Vec<(&'static str, Color32)> {
+    use color::*;
+    vec![
+        ("app", APP),
+        ("panel", PANEL),
+        ("ribbon", RIBBON),
+        ("group", GROUP),
+        ("field", FIELD),
+        ("button", BUTTON),
+        ("hovered button", BUTTON_HOVER),
+        ("primary button", ACCENT),
+        ("hovered primary button", ACCENT_HOVER),
+        ("selected row", SELECTION),
+    ]
+}
+
 /// The look of the whole UI: called once on the context (`crate::apply_style`).
 pub fn apply(ctx: &egui::Context) {
     ctx.set_theme(egui::ThemePreference::Dark);
@@ -248,6 +352,11 @@ pub fn style(s: &mut egui::Style) {
     v.warn_fg_color = color::WARNING;
     v.error_fg_color = color::ERROR;
     v.weak_text_color = Some(color::HINT);
+    // Ubuntu Light, egui's one bundled proportional face, drawn heavier: the glyphs' edge
+    // coverage is raised more than egui's dark-mode curve does, so 11 to 13 point text reads
+    // close to a Regular weight (review K2, M2b.24). A Regular face from `PATHCRAFT_FONTS_DIR`
+    // goes in front of it when the app is given one (D45).
+    v.text_options.color_transfer_function = TEXT_COVERAGE;
     v.selection.bg_fill = color::SELECTION;
     v.selection.stroke = Stroke::new(1.0, color::HEADING);
     v.text_cursor.stroke = Stroke::new(2.0, color::ACCENT_STROKE);
@@ -687,6 +796,73 @@ pub fn tabs<T: Copy + PartialEq>(
 }
 
 // ---------------------------------------------------------------------------------------------
+// Keyboard focus.
+
+fn focus_visible_id() -> egui::Id {
+    egui::Id::new("pathcraft_focus_visible")
+}
+
+/// Whether the focus ring shows: the keyboard was used after the last pointer press, as a
+/// browser shows `:focus-visible`. A click into a field shows its cursor, not a ring.
+pub fn focus_visible(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(focus_visible_id()))
+        .unwrap_or(false)
+}
+
+/// The keyboard focus ring (M2b.24, review K4): a light ring [`color::FOCUS`], 2 points wide,
+/// around the widget that has keyboard focus, whatever kind it is (a button, a field, a tab,
+/// a row of the job tree, a check box), drawn on that widget's layer once per frame after
+/// everything else. Shown while the keyboard was used last ([`focus_visible`]). Returns the
+/// ring's rectangle when it is drawn.
+pub fn focus_ring(ctx: &egui::Context) -> Option<egui::Rect> {
+    let mut visible = focus_visible(ctx);
+    ctx.input(|i| {
+        for e in &i.events {
+            match e {
+                egui::Event::Key { pressed: true, .. } => visible = true,
+                egui::Event::PointerButton { pressed: true, .. } => visible = false,
+                _ => {}
+            }
+        }
+    });
+    ctx.data_mut(|d| d.insert_temp(focus_visible_id(), visible));
+    if !visible {
+        return None;
+    }
+    let id = ctx.memory(|m| m.focused())?;
+    let r = ctx.read_response(id)?;
+    // Scrolled out of its area: nothing to draw.
+    if !r.interact_rect.is_positive() {
+        return None;
+    }
+    let ring = r.rect.expand(2.0);
+    // Past its area's clip by the ring's width, never further.
+    let painter = ctx
+        .layer_painter(r.layer_id)
+        .with_clip_rect(r.interact_rect.expand(4.0));
+    painter.rect_stroke(
+        ring,
+        CornerRadius::same(RADIUS + 1),
+        Stroke::new(2.0, color::FOCUS),
+        egui::StrokeKind::Inside,
+    );
+    Some(ring)
+}
+
+/// Moves the keyboard focus to the first widget drawn after this point in `ui` that takes
+/// focus (the inspector's first field or button, for Enter on a row of the job tree): egui's
+/// Tab from an anchor here, in this frame.
+pub fn focus_next_here(ui: &mut Ui) {
+    let id = ui.id().with("pathcraft_focus_anchor");
+    let rect = egui::Rect::from_min_size(ui.cursor().min, Vec2::ZERO);
+    ui.memory_mut(|m| {
+        m.request_focus(id);
+        m.move_focus(egui::FocusDirection::Next);
+    });
+    ui.interact(rect, id, Sense::FOCUSABLE);
+}
+
+// ---------------------------------------------------------------------------------------------
 // Buttons.
 
 /// How much a button stands out.
@@ -893,14 +1069,6 @@ impl Widget for ActionButton<'_> {
                         Stroke::new(1.0, h.gamma_multiply(0.7)),
                     );
                 }
-            }
-            if response.has_focus() {
-                painter.rect_stroke(
-                    body.expand(2.0),
-                    r,
-                    Stroke::new(1.0, color::ACCENT_STROKE),
-                    egui::StrokeKind::Outside,
-                );
             }
             let inner = body.shrink2(pad);
             let fg = text_color;
@@ -1191,11 +1359,17 @@ pub fn text_field(ui: &mut Ui, label: &str, value: &mut String, placeholder: &st
 // ---------------------------------------------------------------------------------------------
 // Messages.
 
+/// The tint behind a message of `severity`: its colour, faint.
+pub fn notice_fill(severity: Severity) -> Color32 {
+    let c = severity.color();
+    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 22)
+}
+
 /// The frame of a message: tinted with its severity, a bar of its colour on the left.
 pub fn notice_frame(severity: Severity) -> Frame {
     let c = severity.color();
     Frame::new()
-        .fill(Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 22))
+        .fill(notice_fill(severity))
         .stroke(Stroke::new(1.0, c.gamma_multiply(0.55)))
         .corner_radius(CornerRadius::same(RADIUS))
         .inner_margin(Margin {
