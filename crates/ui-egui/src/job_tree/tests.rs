@@ -96,7 +96,7 @@ fn the_tree_shows_the_job_in_shop_order() {
             "Origin, top front left corner · G54",
             "Workholding, On the table",
             "Clearance, default safe height",
-            "pocket, bottom -4 mm · T1, out of date",
+            "pocket, to -4 mm · T1, out of date",
             "Program, not calculated",
         ]
     );

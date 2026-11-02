@@ -164,7 +164,7 @@ impl Row {
         self
     }
 
-    /// What the row shows, as one text: "pocket, bottom -4 mm · T1, out of date".
+    /// What the row shows, as one text: "pocket, to -4 mm · T1, out of date".
     pub fn text(&self) -> String {
         let mut t = self.name.clone();
         for part in [Some(&self.value), self.status.as_ref().map(|s| &s.text)]
@@ -330,8 +330,8 @@ fn clearance_text(setup: &Value) -> String {
     }
 }
 
-/// An operation's one key value: how deep it goes and its tool's T number ("bottom -4 mm ·
-/// T1"); its kind in words first when its id does not say it.
+/// An operation's one key value: its bottom and its tool's T number ("to -4 mm · T1"); its
+/// kind in words first when its id does not say it.
 fn op_value(job: &Value, op: &Value, id: &str, kind: &str) -> String {
     let mut parts = Vec::new();
     let words = labels::op_kind(kind);
@@ -339,7 +339,7 @@ fn op_value(job: &Value, op: &Value, id: &str, kind: &str) -> String {
         parts.push(words);
     }
     if let Some(b) = op["heights"]["bottom"].as_f64() {
-        parts.push(format!("bottom {} mm", mm(b)));
+        parts.push(format!("to {} mm", mm(b)));
     }
     if let Some(tool) = op["tool"].as_str() {
         let number = job["tools"]
@@ -735,10 +735,16 @@ fn row_ui(ui: &mut Ui, row: &Row, selected: bool) -> (bool, bool) {
     row.icon.paint(painter, icon_rect, icon_color);
     let text_left = icon_rect.right() + theme::space::S;
     let right = rect.right() - theme::space::XS;
-    // The status at the right end, at most two fifths of the row.
+    // The status at the right end: the room the name leaves, and at least two fifths of the
+    // row (the value is cut first).
     let mut text_right = right;
     if let Some(st) = &row.status {
-        let room = ((right - text_left) * 0.4).max(0.0);
+        let name_w = line_galley(ui, &row.name, theme::color::TEXT, f32::INFINITY)
+            .size()
+            .x;
+        let room = (right - text_left - name_w - theme::space::L)
+            .max((right - text_left) * 0.4)
+            .max(0.0);
         let galley = line_galley(ui, &st.text, st.color, room - theme::size::ICON - 4.0);
         let w = galley.size().x;
         let x = right - w;

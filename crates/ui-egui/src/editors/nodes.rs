@@ -303,7 +303,7 @@ impl Shell {
             }
         });
         let lock = self.export_lock();
-        theme::group_with(ui, Some(Icon::Export), "Its export", |ui| {
+        theme::group_with(ui, Some(Icon::Export), "Export state", |ui| {
             match &lock {
                 Some(why) => theme::status(
                     ui,
