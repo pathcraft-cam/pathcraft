@@ -206,7 +206,7 @@ fn main() -> ExitCode {
             .with_app_id("pathcraft")
             .with_icon(icon::icon())
             .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([800.0, 500.0])
+            .with_min_inner_size([800.0, 600.0])
             // Job and part files dropped onto the window (M2b.5).
             .with_drag_and_drop(true),
         renderer: eframe::Renderer::Wgpu,
