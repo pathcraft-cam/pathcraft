@@ -1546,6 +1546,11 @@ wizard.
   its command with its parameters, copyable), **Messages** (the errors and warnings of the
   actions, each with an explanation of its code, its location and what to do; a count badge,
   a short toast for a new error).
+  The verdict never reads as a clean pass while warnings stand: a program that passed with
+  warnings (a leftover beyond the limit among them, `unexpected_leftover`) says "Passed with N
+  warnings" in the warning colour (D57). Export needs no acknowledgement for a warning: a
+  leftover is uncut material, which the next pass or the operator can see, not a gouge or a
+  collision, and blocking findings still lock export.
 * **Status bar**: units, the part's bounding box, machine, dialect, axes in use, and why
   export is locked when it is.
 * **Look**: dark theme only. Lengths in mm by default; inch is a display setting.
