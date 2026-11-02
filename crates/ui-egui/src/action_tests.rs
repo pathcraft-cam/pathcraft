@@ -225,21 +225,41 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Save as…");
     dialog.pick("/w/job.json");
     s.click("Open…");
+    // The recent files, from the Job tab's menu: the job opens at once while nothing is
+    // unsaved.
+    s.click("Open recent");
+    s.click("Recent job: job.json in /w");
     s.click("Geometry");
     dialog.pick(PART_PATH);
     s.click("Import part…");
-    // The recent files, from the Job tab's menu: the job (its unsaved import discarded), then
-    // the drawing imported into it again.
+    // Over the unsaved import the recent job waits on the prompt (M2b.14), whose Don't save
+    // discards the import; then the drawing is imported into the job again.
     s.click("Job");
-    s.click("Discard unsaved edits");
     s.click("Open recent");
     s.click("Recent job: job.json in /w");
+    s.click(crate::basics::DONT_SAVE);
+    // Dropped onto the window: a job file opens at once while nothing is unsaved.
+    s.drop_files("Drop a job file", &["/w/job.json"]);
     s.click("Open recent");
     s.click("Recent part: plate.dxf in /w");
-    // Dropped onto the window: a job file opens, a part is imported into it.
-    s.drop_files("Drop a job file", &["/w/job.json"]);
+    // Over unsaved edits a dropped job file waits on the prompt with the parts dropped with
+    // it; Don't save opens the job and imports the part into it.
+    s.drop_files("Drop a job file", &["/w/job.json", BLOCK_PATH]);
+    s.click(crate::basics::DONT_SAVE);
+    // Save changes saves the job to its file, then starts the new job.
+    s.click("New job");
+    s.click(crate::basics::SAVE_CHANGES);
+    // A part dropped without a job file is imported into the open job; Don't save before a
+    // new job discards it.
     s.drop_files("Drop a part file", &[BLOCK_PATH]);
-    s.click("Discard unsaved edits");
+    s.click("New job");
+    s.click(crate::basics::DONT_SAVE);
+    // Save changes for a job without a file asks where (Save as…), then opens the dropped
+    // job and imports the dropped part into it.
+    s.drop_files("Drop a part file", &[PART_PATH]);
+    dialog.pick("/w/job3.json");
+    s.drop_files("Drop a job file", &["/w/job.json", PART_PATH]);
+    s.click(crate::basics::SAVE_CHANGES);
 
     // The bottom panel's other tabs, for their buttons; they run nothing.
     s.click("Calculate all");
@@ -422,6 +442,7 @@ fn every_ui_action_maps_to_a_registry_id() {
         "/w/out2.nc",
         "/w/job.json",
         "/w/job2.pcjob.json",
+        "/w/job3.json",
     ] {
         assert!(main.files.contains_key(f), "{f}");
     }

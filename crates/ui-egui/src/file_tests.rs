@@ -408,13 +408,16 @@ fn dropped_files_open_or_import_by_type() {
         .map(|p| p["id"].as_str().unwrap().to_owned())
         .collect();
     assert_eq!(ids, ["block", "plate", "bracket"]);
-    // A job file and a part together: the job opens (its unsaved edits discarded), then the
-    // part goes into it, which the engine refuses here (the pocket names no part, and a second
-    // one would make it ambiguous): every message stays, in order. A second job file is
-    // refused, an unknown type is said.
-    f.click("Discard unsaved edits");
+    // A job file and a part together: the prompt asks first (M2b.14), and the whole drop waits
+    // on it. Then the job opens (its unsaved edits discarded), and the part goes into it,
+    // which the engine refuses here (the pocket names no part, and a second one would make it
+    // ambiguous): every message stays, in order. A second job file is refused, an unknown type
+    // is said.
     let from = f.log_len();
     f.drop(&["/w/block.stl", JOB, "/w/other.json", "/w/notes.txt"]);
+    assert!(f.ran(from).is_empty());
+    assert!(f.h.state().unsaved_prompt().is_some());
+    f.click(crate::basics::DONT_SAVE);
     assert_eq!(f.ran(from), ["job.open", "part.import", "job.edit"]);
     let job = f.h.state().job().unwrap();
     assert_eq!(job["meta"]["name"], "07-pocket-rect");
@@ -522,10 +525,11 @@ fn the_recent_list_adds_moves_and_trims() {
     assert_eq!(paths(&f.stored()), ["/w/block.stl", "/w/plate.dxf", JOB]);
     // The Job tab's menu opens a recent job.
     f.click("Job");
-    f.click("Discard unsaved edits");
     f.click("Open recent");
     let from = f.log_len();
     f.click("Recent job: job.json in /w/07");
+    assert!(f.ran(from).is_empty());
+    f.click(crate::basics::DONT_SAVE);
     assert_eq!(f.ran(from), ["job.open"]);
     assert_eq!(paths(&f.stored()), [JOB, "/w/block.stl", "/w/plate.dxf"]);
 }

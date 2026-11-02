@@ -507,11 +507,14 @@ fn file_actions_report_their_errors() {
     click(&mut h, "Add setup");
     crate::harness::fill_new_setup(&mut Script::new(&mut h), "s", [10, 10, 10]);
     click(&mut h, "Add the setup");
-    // Another new job over unsaved edits needs the explicit discard.
+    // Another new job over unsaved edits asks first (M2b.14); Cancel keeps the job.
     click(&mut h, "New job");
-    h.get_by_label("Unsaved changes");
-    crate::harness::open_message_details(&mut h);
-    h.get_by_label_contains("unsaved_changes:");
+    assert_eq!(
+        h.state().unsaved_prompt(),
+        Some(&crate::basics::Replace::NewJob)
+    );
+    click(&mut h, crate::basics::CANCEL);
+    assert_eq!(h.state().unsaved_prompt(), None);
     assert_eq!(h.state().setups.len(), 1);
     type_into(&mut h, "Job file", "/w/out.pcjob.json");
     click(&mut h, "Save as");
@@ -523,13 +526,10 @@ fn file_actions_report_their_errors() {
     h.get_by_label("Job status: no operations");
     click(&mut h, "New job");
     assert_eq!(h.state().setups.len(), 0, "{:?}", h.state().problem_lines());
-    // A new job is unsaved too, so opening over it needs the discard.
+    // A new job is unsaved too, so opening over it asks; Don't save opens the file.
     click(&mut h, "Open");
-    h.get_by_label("Unsaved changes");
-    crate::harness::open_message_details(&mut h);
-    h.get_by_label_contains("unsaved_changes:");
-    click(&mut h, "Discard unsaved edits");
-    click(&mut h, "Open");
+    assert_eq!(h.state().setups.len(), 0);
+    click(&mut h, crate::basics::DONT_SAVE);
     assert_eq!(h.state().setups, ["s"], "{:?}", h.state().problem_lines());
 }
 
