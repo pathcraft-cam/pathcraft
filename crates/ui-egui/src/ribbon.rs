@@ -1,5 +1,5 @@
 //! The ribbon (architecture §9.1, D42): tabs, the strip beside them that stays visible on every
-//! tab (setup selector, Calculate all, job status) and each tab's actions in labelled groups.
+//! tab (Calculate all, job status) and each tab's actions in labelled groups.
 //! What the actions report goes to the Messages tab ([`crate::messages`]).
 //!
 //! Each tab is a row of groups ([`theme::ribbon_group`]): a group's main action is a large
@@ -13,7 +13,7 @@
 //!
 //! * Job: New (New job, the machine and name for it), File (Open… with the file dialog; the
 //!   job file's path with Open, Open recent, Save, Save as, Save as…), History (Undo, Redo),
-//!   Setups (Add setup, Remove setup), Libraries (the tool library);
+//!   Setups (Add setup, Remove setup), Tools (Add tool, Show tool library);
 //! * Geometry: Import (Import part… with the file dialog; the part file's path with Import
 //!   part), Parts (where a part is moved, rotated, scaled and mirrored);
 //! * Toolpaths: Add 2D, and Add 3D once the job format has 3D operations (one button per
@@ -35,9 +35,12 @@ use egui::Ui;
 use serde_json::Value;
 use serde_json::json;
 
-/// The room the strip's setup selector, Calculate all (with its text or alone) and frame take
-/// beside the job status, in points.
-const STRIP_CONTROLS: f32 = 300.0;
+/// The room the strip's Calculate all (with its text or alone) and frame take beside the job
+/// status, in points.
+const STRIP_CONTROLS: f32 = 160.0;
+
+/// The Job tab's button that shows the user's tool library in the job tree; it runs nothing.
+pub const SHOW_LIBRARY: &str = "Show tool library";
 /// The least room for the job status, cut to it with the whole text in its tooltip.
 const STRIP_STATUS_MIN: f32 = 120.0;
 
@@ -71,7 +74,7 @@ pub fn entry_point(tab: RibbonTab) -> &'static str {
 /// The names of a tab's groups, left to right (Add 3D only while there are 3D kinds).
 pub fn groups(tab: RibbonTab) -> Vec<&'static str> {
     match tab {
-        RibbonTab::Job => vec!["New", "File", "History", "Setups", "Libraries"],
+        RibbonTab::Job => vec!["New", "File", "History", "Setups", "Tools"],
         RibbonTab::Geometry => vec!["Import", "Parts"],
         RibbonTab::Toolpaths => {
             let mut g = vec!["Add 2D"];
@@ -97,7 +100,8 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         "Redo" => Icon::Redo,
         "Add setup" => Icon::AddSetup,
         "Remove setup" => Icon::RemoveSetup,
-        "Edit tools" => Icon::Tool,
+        "Add tool" => Icon::Tool,
+        SHOW_LIBRARY => Icon::Library,
         "Import part" | "Import part…" => Icon::Import,
         "Show parts" => Icon::Part,
         "Add facing" => Icon::Facing,
@@ -130,13 +134,16 @@ pub fn what(label: &str) -> Option<&'static str> {
         "Save as…" => "Saves the job to a file chosen in the file dialog",
         "Undo" => "Takes back the last edit of the job",
         "Redo" => "Makes the last edit taken back again",
-        "Add setup" => "Opens the editor of a new setup in the left panel",
-        "Remove setup" => "Removes the selected setup and its operations",
-        "Edit tools" => "Opens or closes the job's tool library",
+        "Add setup" => "Opens the editor of a new setup in the inspector",
+        "Remove setup" => "Removes the active setup and its operations",
+        "Add tool" => "Opens the editor of a new tool of the job in the inspector",
+        SHOW_LIBRARY => {
+            "Shows your tool library in the job tree: select a tool there to copy it into the job"
+        }
         "Import part…" => "Reads a part file chosen in the file dialog and adds it to the job",
         "Import part" => "Reads the part file at the path typed beside it and adds it to the job",
         "Show parts" => {
-            "Shows the job's parts in the left panel: select one to move, rotate, scale or \
+            "Selects the job's parts in the job tree: select one to move, rotate, scale or \
              mirror it in the inspector"
         }
         "Add facing" => "Opens the editor of a new facing operation: flattens the stock's top",
@@ -354,8 +361,9 @@ impl Shell {
     }
 
     /// The strip beside the tabs (§9.1), visible on every tab, at the right end of the tab
-    /// row in a frame of its own: the setup selector, Calculate all and the job status, on
-    /// one line; a status too long for the room left is cut, the whole of it in its tooltip.
+    /// row in a frame of its own: Calculate all and the job status, on one line; a status too
+    /// long for the room left is cut, the whole of it in its tooltip. The active setup is
+    /// chosen in the job tree (M2b.17, D56), which marks it.
     fn strip_ui(&mut self, ui: &mut Ui) {
         let (stale, all) = self.out_of_date();
         let (icon, color) = match (&self.ws.job, stale) {
@@ -370,8 +378,8 @@ impl Shell {
             (Some(_), _) => (Icon::OutOfDate, theme::color::WARNING),
         };
         let status = self.job_status();
-        // What the tabs left, less the selector, Calculate all and the frame (as wide as they
-        // were last frame).
+        // What the tabs left, less Calculate all and the frame (as wide as they were last
+        // frame).
         let id = ui.id().with("strip_controls");
         let controls: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(STRIP_CONTROLS);
         let room = (ui.available_width() - controls).max(STRIP_STATUS_MIN);
@@ -383,14 +391,6 @@ impl Shell {
             .inner_margin(egui::Margin::symmetric(theme::space::M as i8, 2))
             .show(ui, |ui| {
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    let selected = self.setup.clone().unwrap_or_else(|| "no setup".to_owned());
-                    egui::ComboBox::from_label("Active setup")
-                        .selected_text(selected)
-                        .show_ui(ui, |ui| {
-                            for s in &self.setups {
-                                ui.selectable_value(&mut self.setup, Some(s.clone()), s);
-                            }
-                        });
                     let enabled = match &self.ws.job {
                         None => Err("Open a job first"),
                         Some(_) if all == 0 => Err("The job has no enabled operations"),
@@ -531,12 +531,12 @@ impl Shell {
         });
         theme::ribbon_group(ui, "Setups", |ui| {
             if ribbon_button(ui, "Add setup", Size::Large, has_job) {
-                self.ws.new_setup = true;
-                self.left = crate::LeftTab::Setup;
+                self.ws.forms.remove("new-setup");
+                self.select(Selection::NewSetup);
             }
             let setup = match self.setup_index() {
                 Some(_) => Ok(()),
-                None => Err("Select a setup first"),
+                None => Err("Select a setup in the job tree first"),
             };
             theme::ribbon_stack(ui, |ui| {
                 if ribbon_button(ui, "Remove setup", Size::Small, setup) {
@@ -544,10 +544,16 @@ impl Shell {
                 }
             });
         });
-        theme::ribbon_group(ui, "Libraries", |ui| {
-            if ribbon_button(ui, "Edit tools", Size::Large, has_job) {
-                self.ws.tools_open = !self.ws.tools_open;
+        theme::ribbon_group(ui, "Tools", |ui| {
+            if ribbon_button(ui, "Add tool", Size::Large, has_job) {
+                self.ws.forms.remove("new-tool");
+                self.select(Selection::NewTool);
             }
+            theme::ribbon_stack(ui, |ui| {
+                if ribbon_button(ui, SHOW_LIBRARY, Size::Small, has_job) {
+                    self.show_library();
+                }
+            });
         });
     }
 
@@ -569,8 +575,7 @@ impl Shell {
         self.ws.calcs.clear();
         self.ws.last_result = None;
         self.ws.selection = Selection::None;
-        self.ws.new_setup = false;
-        self.ws.tool_sel = None;
+
         self.ws.forms.clear();
         self.refresh();
         true
@@ -629,7 +634,7 @@ impl Shell {
                 Err("Open a job first")
             };
             if ribbon_button(ui, "Show parts", Size::Large, any) {
-                self.left = crate::LeftTab::GeometryOps;
+                self.select(Selection::Parts);
             }
             theme::ribbon_stack(ui, |ui| {
                 let n = match parts {
@@ -735,9 +740,8 @@ impl Shell {
                     continue;
                 }
                 if ribbon_button(ui, label, Size::Large, setup) {
-                    shell.ws.selection = Selection::NewOp(kind.to_owned());
                     shell.ws.forms.remove("new-op");
-                    shell.left = crate::LeftTab::GeometryOps;
+                    shell.select(Selection::NewOp(kind.to_owned()));
                 }
             }
         };

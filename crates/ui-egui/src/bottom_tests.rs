@@ -4,7 +4,7 @@
 
 use crate::BottomTab;
 use crate::Dispatch;
-use crate::LeftTab;
+
 use crate::Selection;
 use crate::Shell;
 use crate::findings::GcodeRef;
@@ -458,8 +458,8 @@ fn export_writes_exactly_the_verified_program() {
     assert_eq!(files.written(), ["/out/block.nc"]);
 }
 
-/// Click-to-locate: a warning on an operation selects it in the Geometry & operations tab; a
-/// finding on a G-code line opens the G-code tab at that line.
+/// Click-to-locate: a warning on an operation selects its node in the job tree; a finding on a
+/// G-code line opens the G-code tab at that line.
 #[test]
 fn click_to_locate_selects_the_operation_and_shows_the_line() {
     let mut job: Value = serde_json::from_str(STAR_JOB).unwrap();
@@ -483,7 +483,13 @@ fn click_to_locate_selects_the_operation_and_shows_the_line() {
     assert!(h.state_mut().locate(i));
     h.run();
     assert_eq!(h.state().selection(), &Selection::Op(op.clone()));
-    assert_eq!(h.state().left_tab(), LeftTab::GeometryOps);
+    assert_eq!(h.state().selected_node(), Some(format!("Operation {op}")));
+    assert!(
+        h.get_by_label(&format!("Operation {op}"))
+            .accesskit_node()
+            .toggled()
+            == Some(egui::accesskit::Toggled::True)
+    );
 
     // A finding on a line of the program (as the oracle reports parser warnings): the G-code
     // tab opens at that line, highlighted and scrolled to.

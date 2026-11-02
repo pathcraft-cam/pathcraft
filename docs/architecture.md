@@ -1549,17 +1549,17 @@ wizard.
 * **Ribbon** at the top, in tabs: Job (file, setups, tool and machine libraries), Geometry
   (import, move, rotate, scale, mirror), Toolpaths (operations by kind, their order),
   Simulation (playback, the verify report), Export (G-code, verify a foreign file). A strip
-  beside the tabs stays visible on every tab: the **setup selector** (every panel shows the
-  selected setup), **Calculate all**, and the job status (operations out of date, the last
-  result).
+  beside the tabs stays visible on every tab: **Calculate all** and the job status (operations
+  out of date, the last result). The active setup, which every panel shows, is chosen in the
+  job tree.
 * **Left panel**: the **job tree** (D56), in the order work is done in the shop: Machine, Tools,
   Parts, the setups (each with its stock, coordinate origin, workholding and clearance, its
   operations in run order and its program), each node with its status (verified, out of date,
   failed) and a placeholder row for what is still missing, the next one marked. Selecting a
-  node shows it in the inspector; a placeholder only navigates. The tree replaces the two tabs
-  the panel has until it is built (**Setup**: machine and axes, workholding, stock, coordinate
-  origin, clearance; **Geometry & operations**: the source geometry and the operations in run
-  order with their status), the tool library window and the strip's setup selector.
+  node shows it in the inspector, and selecting a setup's node makes it the active setup; a
+  placeholder only navigates. The tree takes the place of the panel's two former tabs (Setup;
+  Geometry & operations), the tool library window and the strip's setup selector (M2b.17,
+  below; its placeholders and the next mark are M2b.18's).
 * **3D view** in the middle: part, stock, toolpath coloured by move class, rapids, simulated
   stock as layers; standard views; the playback bar.
 * **Inspector** on the right: the properties of the selection.
@@ -1631,25 +1631,24 @@ commands they run (the tooltip of each button names its commands, from the table
   (`dropcutter`) or waterline, Move up and Move down (`op.move`), Remove
   operation (`op.remove`), Calculate setup. **Export**: Export G-code (M2.5, below).
   **Simulation**: Play back, the 3D view's Simulate (`sim.stock`, playback, M2.6), and a button
-  that shows the Verify tab. Their grouping is M2b.2's (below). The strip: the setup selector (the left panel and new operations
-  follow it), **Calculate all**, and the job status (operations out of date of all enabled
-  ones, the last result, unsaved).
-* *Left panel.* **Setup**: the job's machine (a choice from the library, one `job.edit` of
-  `/machine`) with its axes and controller dialect; for the selected setup: name, workholding,
-  stock (box, from a part, cylinder) and material, work offset (WCS register) and coordinate origin,
-  clearance, the part to verify against. Fixtures are kept and counted, not edited yet.
-  **Geometry & operations**: the parts, and the operations of the selected setup in run order,
-  each with its status (verified, failed with the error code, out of date, disabled).
-* *Inspector*: the editor of the selection: an operation (facing, profile, pocket, drill,
+  that shows the Verify tab. Their grouping is M2b.2's (below). The strip: **Calculate all**,
+  and the job status (operations out of date of all enabled ones, the last result, unsaved).
+* *Left panel*: the job tree (M2b.17, below); the active setup is chosen there, and new
+  operations go into it.
+* *Inspector*: the editor of the node selected in the job tree: the job's machine (a choice
+  from the library, one `job.edit` of `/machine`) with its axes and controller dialect; a setup
+  (name, workholding, stock (box, from a part, cylinder) and material, work offset (WCS
+  register) and coordinate origin, clearance, the part to verify against; fixtures are kept and
+  counted, not edited yet); an operation (facing, profile, pocket, drill,
   zlevel, dropcutter, waterline: tool, geometry part and selection, the kind's own fields, with
   the stepover's unit in its label and the slope limit of a raster or waterline as an optional
   group, feeds, and the heights, entry, leads and retract its strategy reads (M2b.4, below);
   `op.update` with a JSON Merge Patch of what changed), a new operation (`op.add`; its feeds
   start from the tool's preset for the stock's material, else empty, never made up), or a part
-  (units, its move and the rest of its 3 × 4 transform; `job.edit`). The **tool library** window
-  edits the job's tools and their feed presets (`job.edit`; a new tool is a flat end mill until
-  the user picks ball or bull-nose, whose corner radius is then a field of its own, and is not
-  centre cutting until the user says so), beside the user's library (M2b.25, below).
+  (units, its move and the rest of its 3 × 4 transform; `job.edit`); a tool of the job, with
+  its feed presets (`job.edit`; a new tool is a flat end mill until the user picks ball or
+  bull-nose, whose corner radius is then a field of its own, and is not centre cutting until
+  the user says so); and a tool of the user's library (M2b.25, below).
 
 An editor is a form over a value of the job: it knows which field is a number, a choice or an
 enum, not what the values mean. Applying sends one command (one undo step) with only what
@@ -1682,7 +1681,8 @@ egui_kittest's `wgpu` feature and a GPU or software adapter, and are not part of
 the example `cargo run -p pathcraft --example snapshot --features snapshot -- shell.png` renders the shell offscreen
 that way (it ends with an error when there is no adapter). Given a screen name, or `--all <dir>`
 for every one, it scripts the shell there first: the empty start, the pocket job of corpus 07
-built through the UI with its operation editor, the Setup tab, the tool library, the job
+built through the UI with its operation editor, the setup's node, a tool of the job and one of
+the library, the job tree's machine and program nodes (M2b.17), the job
 calculated, a calculation that fails verification, a form with values that cannot be read, the
 ribbon's Job, Geometry, Simulation and Export tabs over the calculated job, the editors of a new
 facing, profile and drill and of the part, the pocket's Advanced section, values the job
@@ -1726,10 +1726,9 @@ copies or redrawings of another program's icons (AGENTS.md rule 8; `ATTRIBUTION.
 
 Editors group their fields with the form's `Section` (a title, or "Advanced"; it adds no level
 to the value, so grouping never changes what a form reads or writes; the groups are M2b.4's,
-below). The left panel shows the machine in its own group and the parts and the operations
-(each with its kind's icon and its status as an icon and a colour) in theirs; the inspector and
-the tool library put a title with the selection's icon above the editor. The ribbon's buttons
-and the strip carry icons.
+below). The job tree's rows carry their nodes' icons and statuses (M2b.17); the inspector puts
+a title with the selection's icon above the editor. The ribbon's buttons and the strip carry
+icons.
 
 **Built: the ribbon (M2b.2).** Each ribbon tab is a row of labelled groups
 (`theme::ribbon_group`), the general pattern of a grouped ribbon in PathCraft's own look: a
@@ -1739,11 +1738,11 @@ name is under it, a thin line after it. The groups, left to right:
 
 * **Job**: New (New job, the machine and name for it), File (Open… with the file dialog as its
   large button; the job file's path with Open beside it, Open recent, Save, Save as, Save
-  as…), History (Undo, Redo), Setups (Add setup, Remove setup),
-  Libraries (the tool library);
+  as…), History (Undo, Redo), Setups (Add setup, Remove setup), Tools (Add tool, the new
+  tool's editor, and Show tool library, the library's node in the job tree, M2b.17);
 * **Geometry**: Import (Import part… with the file dialog as its large button; the part file's
   path with Import part beside it, "File in inches"), Parts (Show parts, which
-  shows the left panel's Geometry & operations tab, the number of parts, and where a part is
+  selects the job tree's parts, the number of parts, and where a part is
   moved, rotated, scaled and mirrored);
 * **Toolpaths**: Add 2D (facing, profile, pocket, drill), Add 3D (Z-level roughing, raster
   finishing, waterline, once the job format has them, M3.10; the group shows only then), Order
@@ -1762,8 +1761,7 @@ stay as small buttons beside their fields. Every button's tooltip names the acti
 sentence what it does (`ribbon::what`), says why it is disabled when it is, and names the
 commands it runs from the table of actions, or that it runs none. Show parts and Show verify
 report run none; Play back runs `sim.stock`, as Simulate does. The strip sits at the right end
-of the tab row in a frame of its own: the setup selector, Calculate all and the job status with
-its icon. Every group of a tab is equally high, so the names line up; the groups stand in one
+of the tab row in a frame of its own: Calculate all and the job status with its icon. Every group of a tab is equally high, so the names line up; the groups stand in one
 row of a fixed height, never wrapped, with icon-only buttons below 1100 px (M2b.8, below).
 Tests (`ribbon_tests`): every tab shows its groups in order with their names in one line and
 its entry point leftmost and large, with and without a job; every ribbon button says what it
@@ -1856,8 +1854,8 @@ at its pointer. The engine reads it (`tools.load`, from the stored text or a pat
 one the demo tools, `pathcraft_job::demo_library`) and checks an edited one (`tools.check`, the
 text to store), so the CLI and MCP use the same parser; the desktop app keeps it as
 `tools.json` in the settings store of the recent files (M2b.5, `$PATHCRAFT_CONFIG_DIR`). The
-logic is `pathcraft_ui_egui::tool_library`, apart from the window, so the job tree (M2b.17) calls
-the same functions:
+logic is `pathcraft_ui_egui::tool_library`, apart from the inspector that shows it from the job
+tree (M2b.17):
 
 * *Start*: the stored library, or with none stored (or no settings store) the demo tools,
   stored with the first change. A library that is not text, larger than 1 MiB, not JSON, of
@@ -1878,11 +1876,11 @@ the same functions:
   material as the library tool's, or adds the tool with that preset alone; *Remove from
   library* removes one. Each runs `tools.check` and then stores the text; one that would change
   nothing says so and runs nothing.
-* *The window* shows the job's tools and the library side by side with the selected tool beside
-  them (one column below 600 px): a library tool with its cutter, lengths, presets (each marked
-  "demo values" where it is) and notes, *Add to job* and *Remove from library*; a job tool with
-  *Save to library* and *Save as preset for <material>* above its editor, each disabled with the
-  reason where it cannot run.
+* *In the job tree* (M2b.17) the library is a node under Tools with its tools under it: a
+  library tool's inspector shows its cutter, lengths, presets (each marked "demo values" where
+  it is) and notes, *Add to job* and *Remove from library*; a job tool's shows *Save to
+  library* and *Save as preset for <material>* above its editor, each disabled with the reason
+  where it cannot run.
 * *The demo tools* (`crates/job/src/demo_tools.rs`, `ATTRIBUTION.md`): a 3 mm flat end mill
   without presets and 6.35 mm (1/4 in) two-flute carbide flat, ball and bull-nose R1 end mills
   with presets for aluminium and acrylic, from two public-domain US government manuals,
@@ -2005,7 +2003,7 @@ from what the engine returned for the selected setup's last Calculate; the UI ju
   neither the text nor the report of a program the oracle failed (`verified.rs`), so after
   `verification_failed` Calculate runs `sim.render_png` (`size: 1`) on the same setup, which
   reports on failing programs too, for the findings' points; it is in the Commands tab like
-  every command. *Locate* selects the finding's operation (Geometry & operations tab), centres
+  every command. *Locate* selects the finding's operation in the job tree, centres
   the 3D view on its point and marks it with a ring (`View3d::look_at`; the view keeps its
   orientation and zooms in to at most a quarter of the scene), opens playback paused at the
   finding's step (M2b.13, below), and makes its line the G-code tab's current line, opening
@@ -2104,7 +2102,7 @@ of the pointer, the choice of a variant there, the first number of a point, or t
 above, the lookup the validator's marks use; a section adds no pointer level, and a collapsed
 "Advanced" section holding the field opens, by the rule that opens it for a validator problem,
 M2b.4); an item the current job lacks, in a rejected edit's job, is the new one of the editor
-the message came from; `/machine` is the Setup tab's machine; a file that is a part's source
+the message came from; `/machine` is the job tree's machine node; a file that is a part's source
 selects the part; an operation, a G-code line (the G-code tab, `Shell::set_gcode_line`) and a
 point (`View3d::look_at`) as their names say. **What clears a message** (`messages` module
 docs, tested): the next action moves the notes (`info`) of earlier actions to *Earlier*; the
@@ -2231,7 +2229,8 @@ runs, `sim.render_png` and `sim.stock` after a failed verification marked as suc
 buttons that only open an editor, the playback bar's controls (they move the step shown; while
 a playback is open the shell follows it with `sim.stock` without the path, the "follow"), and
 the buttons that run nothing (list rows, the view's and the bottom panel's own buttons, egui's
-window controls; tabs are the `RibbonTab`, `LeftTab` and `BottomTab` lists). The ribbon's
+window controls; tabs are the `RibbonTab` and `BottomTab` lists, and the job tree's rows and
+fold buttons `job_tree::is_tree_label`). The ribbon's
 tooltips come from that table. The harness's `Script` drives the shell by label (click, type,
 choose, a button by role where a slider shares its label, frames for a playing playback) and
 records the commands each step ran; `harness::build_pocket_job` builds the M1 pocket job
@@ -2353,8 +2352,8 @@ view state, never sent anywhere:
   empty space clears the selection. The shell shows a click (`crate::selection`): a part
   selects it in the inspector; a contour selects its drawing, unless an operation is being
   edited, which stays so the contour can be used for it; a segment selects its operation and
-  makes its line the G-code tab's current line, opening that tab. Each switches the left panel
-  to Geometry & operations, which marks the picked contours under their drawing and the
+  makes its line the G-code tab's current line, opening that tab. Each selects its node in the
+  job tree (M2b.17), which marks the picked contours under their drawing and the
   picked segment under its operation. During playback a picked segment moves the playback to
   its step (paused), and the G-code tab follows it as it follows playback.
 * *Inspector.* Above the editor, *Picked in the 3D view* lists the selection. With contours
@@ -2423,8 +2422,9 @@ in `actions` (`SHORTCUTS`; *Save changes* and *Don't save* in `ACTIONS`, *Cancel
 
 * *Keyboard shortcuts*: Ctrl+N New job, Ctrl+O Open…, Ctrl+S Save (Save as… for a job without
   a file), Ctrl+Shift+S Save as…, Ctrl+Z Undo, Ctrl+Y and Ctrl+Shift+Z Redo (⌘ for Ctrl on a
-  Mac); Delete removes what the inspector shows (Remove operation, Remove part) or, with
-  nothing selected, the setup the Setup tab shows (Remove setup); Enter in a field of an
+  Mac); Delete removes the node selected in the job tree (M2b.17): an operation, a part, a
+  tool of the job or a setup (Remove operation, Remove part, Remove tool, Remove setup), and
+  nothing on any other node; Enter in a field of an
   editor applies that editor (the operation, part, setup and tool editors and the new ones);
   F fits the 3D view, 1–4 are its Top, Front, Right and Iso views; Space plays and pauses an
   open playback, or opens one (Play back). A key fires only where it cannot mean something
@@ -2544,12 +2544,13 @@ parts) excepted.
   value itself is on hovering it. It is display only and reads the operation's own value
   (rule 7).
 * *Contours from 1*: the 3D view's pick label ("Contour 1 of plate"), the inspector's and the
-  left panel's picks ("Contours 1, 4"), and the selection's Contours and Regions fields number
+  job tree's picks ("Contours 1, 4"), and the selection's Contours and Regions fields number
   from 1, as people count; the job still counts from 0 (`Kind::IntList { first: 1 }` adds and
   subtracts one, and 0 is an error beside the field).
-* *Names*: the inspector's heading and the left panel's rows name an operation as its id and
-  its kind in words ("finish · Raster finishing"); a part's row shows its format in words
-  ("plate · DXF drawing · mm") with its file's name and path on hovering it, and the part
+* *Names*: the inspector's heading names an operation as its id and its kind in words
+  ("finish · Raster finishing"), the job tree's row the kind only where the id does not say it
+  (M2b.17); a part's row shows its format in words ("plate", "DXF drawing · mm") with its
+  file's name and path on hovering it, and the part
   editor its format and file name ("DXF drawing · plate.dxf"), the whole path in the tooltip.
 
 Tests: `labels::tests` (one per enum against the schema, the tool axis in words, contours from
@@ -2613,6 +2614,77 @@ appearing, outlined, not toasting, located and going with their condition (an ed
 the setup removed); the triad seen from the top and the front. The presets are in
 `every_ui_action_maps_to_a_registry_id`, and the snapshot example has the screens `placement`,
 `placed`, `part-outside` and `stock-over-travel`.
+
+**Built: the job tree, step 1 (M2b.17, UX-10, D56).** The left panel is one tree
+(`pathcraft_ui_egui::job_tree`) in the order work is done in the shop: **Machine**; **Tools**,
+the job's tools and under them the user's **Tool library** (M2b.25) with its tools, folded at
+first; **Parts**; then each **setup** with its **Stock**, **Origin**, **Workholding** and
+**Clearance**, its operations in run order, and its **Program**. It replaces the Setup and
+Geometry & operations tabs, the tool library window and the strip's setup selector:
+
+* *Rows.* Each row is one line: a fold chevron where the node has rows under it, the node's
+  icon (PathCraft's own, drawn in code: machine, tool, library, part, setup, stock, origin,
+  workholding, clearance, each operation kind, program; `icons.rs`), its name and one key
+  value in the hint colour ("pocket · to -4 mm · T1", "Aluminium · box 80 × 60 × 15 mm",
+  "top front left corner · G54"; finding E9: no repeated id and kind), and for an operation
+  and a program its status at the right end (an operation: verified, out of date, failed with
+  its code, disabled; a program: not calculated, without operations, out of date, or the
+  calculation's verdict in the Verify tab's words, `findings::Verdict` of M2b.12: passed,
+  passed with N warnings in the warning colour, D57, failed with N blocking findings). Texts are cut to the panel's width with the whole text on hovering,
+  never wrapped. The active setup's row carries an accent bar. The rows are built as data
+  first (`Shell::tree_rows`, one flat list) and drawn after, so the tree is tested without
+  drawing it and a row can be walked to with the keyboard (M2b.24); M2b.18's placeholder rows
+  are further rows of that list.
+* *Labels.* Each row's accessibility label names its node, which tests and agents click:
+  "Machine of the job", "Tools of the job", "Tool flat6", "Tool library", "Library tool
+  flat6.35", "Parts of the job", "Part plate", "Setup top", "Stock of top", "Origin of top",
+  "Workholding of top", "Clearance of top", "Operation pocket", "Program of top"; its value is
+  the row's text with its status ("pocket, to -4 mm · T1, out of date"), and a selected
+  row is toggled on. A fold button is "Fold Tool library" or "Unfold Setup top". An item being
+  added shows as a row while its editor is open ("New tool", "New setup", "New operation",
+  under the active setup). The inspector's heading of a node is labelled "Inspector: …", apart
+  from its row.
+* *Selection.* A row only selects its node (`Selection`; it runs no command, `actions::LOCAL`
+  says so through `job_tree::is_tree_label`). A setup's node, one of its four items, its
+  program or one of its operations makes that setup the active one: the tree is the setup
+  selector (D56), and the 3D view, the bottom panel, the export and new operations follow it.
+  Folding changes nothing else; the library starts folded, the rest unfolded. A node
+  selected from elsewhere (*Locate*, a pick, a ribbon button) is scrolled into view.
+* *The inspector edits every node* with the editors that were in the tabs and the window: the
+  machine (its choice, *Machine*, one `job.edit` of `/machine`, its axes and dialect), the tools
+  and parts as groups (what they hold, where one is added), a job tool (*Save to library*,
+  *Save as preset for <material>*, its editor, *Remove tool*), a new tool (*Add the tool*,
+  *Cancel new tool*), the library and a library tool (*Add to job*, *Remove from library*), a
+  part (M2b.16's placement presets above its editor, on the stock of the setup the tree made
+  active), a setup and a new setup, an operation and a new one, and a program: its state, its
+  files with their lines, whether it can be exported and why not, the last export, and *Open
+  the G-code tab* and *Open the Verify tab*. A setup's stock, origin, workholding and
+  clearance nodes show the setup's editor scrolled to that field (`Form::reveal`), opening
+  its Advanced section for workholding and clearance, without marking or focusing it.
+* *Ribbon.* The Job tab's Tools group has *Add tool* (the new tool's editor) and *Show tool
+  library* (the library's node, unfolded); *Add setup* selects the new setup's node, *Show
+  parts* the parts' node, and the Toolpaths tab's Add buttons the new operation's. The strip
+  holds Calculate all and the job status.
+* *What points somewhere selects a node*: *Locate* and a message's button (a field of an
+  operation, setup, part or tool; `/machine` the machine's node; a calculation's findings the
+  setup's program), the Verify tab's *Locate* (the finding's operation), and a pick in the 3D
+  view (a part, the drawing of a contour, a segment's operation), whose picks the tree marks
+  under the part's or the operation's row. Delete (M2b.14) removes the selected operation,
+  part, tool of the job or setup; on any other node it removes nothing.
+* *`ui.state`* says `"left_tab": "Job tree"` and gives `selected_node`, the selected row's
+  label (additive, control-protocol.md).
+* *Tests* (`job_tree::tests`): the pocket job's rows in shop order with their texts, depths and
+  labels, each in the accessibility tree; statuses after a calculation, an edit and a failed
+  verification; every node selected by its label with its editor in the inspector and no
+  command run; a setup item revealing its field; any of a setup's nodes making it active and
+  a new operation going there; the rows of new items; folding; a removed node leaving the
+  tree; rows one line high inside the panel at 800 × 600 with a long name, and a node
+  selected from elsewhere scrolled into view there (it was not before); the texts of
+  every stock shape, origin, workholding and clearance. The harness's helpers
+  (`build_pocket_job`, `build_part_setup`, `fill_new_setup`) and every UI test go through the
+  tree; the byte-identical pocket script and `every_ui_action_maps_to_a_registry_id` (which
+  now clicks every kind of node, the fold buttons and the program's buttons) pass. Snapshot
+  screens `machine` and `program`.
 
 Four rules make verification visible:
 

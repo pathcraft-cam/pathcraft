@@ -10,17 +10,19 @@
 //! The first form draws the start screen, the second one named screen; `--all` writes every
 //! screen into a directory as `<screen>.png`. The screens ([`SCREENS`]) are the empty start,
 //! the 3D view's empty states (a new job, its part without a setup, a setup without an
-//! operation), the M1 pocket job (corpus 07) built through the UI with its operation editor, the Setup
-//! tab, the tool library (a job's tool, and a demo tool of the user's library), the job calculated, a calculation that fails verification, a form
+//! operation), the M1 pocket job (corpus 07) built through the UI with its operation editor, the
+//! setup's node, the tool library (a job's tool, and a demo tool of the user's library), the job
+//! calculated, a calculation that fails verification, a form
 //! with values that cannot be read, the ribbon's Job, Geometry, Simulation and Export tabs
 //! over the calculated job, and the 3D view's selection (a picked contour, a picked toolpath
 //! segment with its G-code line), a large STEP part with a setup and no operations (review C28)
 //! and the Export tab after an export (M2b.8), a pass with warnings (M2b.12), the origin's
 //! corner picker on the setup and on a new setup (M2b.15), the unsaved edits prompt and an
 //! undo's note (M2b.14), placement: the part's presets before and after one, a part outside
-//! its stock and a stock larger than the machine's travel (M2b.16), and *Locate* into the
+//! its stock and a stock larger than the machine's travel (M2b.16), *Locate* into the
 //! playback of a program that failed verification and a toolpath an edit made stale
-//! (M2b.13). They are scripted through the headless harness
+//! (M2b.13), and the job tree's machine and program nodes (M2b.17). They are scripted
+//! through the headless harness
 //! (`pathcraft_ui_egui::harness`), the way the UI tests drive the shell. `--size WxH` draws them
 //! in a window of that size (1280x800 when it is not given), to look at the layout's guard
 //! rails at 800x600 and 1920x1080.
@@ -62,7 +64,7 @@ const BROKEN_PATH: &str = "/w/broken.stl";
 const BROKEN_STL: &[u8] = b"this is not an STL file\n";
 
 /// The screens, by name.
-const SCREENS: [&str; 40] = [
+const SCREENS: [&str; 42] = [
     "start",
     // The 3D view's empty states and what exists before a program (M2b.10): a new job, its
     // part without a setup, the setup's stock and origin without an operation.
@@ -127,6 +129,10 @@ const SCREENS: [&str; 40] = [
     // dimmed with its findings marked), and a calculated toolpath an edit made stale.
     "failed-locate",
     "out-of-date",
+    // The job tree (M2b.17): the machine's node, and the calculated setup's program node with
+    // the library unfolded.
+    "machine",
+    "program",
 ];
 
 /// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
@@ -138,7 +144,7 @@ fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
     use eframe::egui::Modifiers;
     match name {
         "picked-contour" => {
-            s.click("Geometry & operations");
+            s.click("Operation pocket");
             let pos = pathcraft_ui_egui::harness::contour_pos(s.shell(), "plate", 0)
                 .ok_or("the drawing's contour is not on the canvas")?;
             s.click_at("3D view", pos, Modifiers::NONE);
@@ -208,16 +214,19 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
     };
     pathcraft_ui_egui::harness::build_pocket_job_to(s, PART_PATH, stage)?;
     match name {
-        "setup" => s.click("Setup"),
-        "tool-library" => {
-            s.click("Job");
-            s.click("Edit tools");
-            s.click("T1 flat6 · 6 mm flat");
-        }
+        "setup" => s.click("Setup top"),
+        "tool-library" => s.click("Tool flat6"),
         "library-tool" => {
             s.click("Job");
-            s.click("Edit tools");
-            s.click("flat6.35 · 6.35 mm (1/4 in) flat end mill, 2 flutes (demo)");
+            s.click("Show tool library");
+            s.click("Library tool flat6.35");
+        }
+        "machine" => s.click("Machine of the job"),
+        "program" => {
+            s.click("Calculate all");
+            s.click("Job");
+            s.click("Show tool library");
+            s.click("Program of top");
         }
         "calculated" | "picked-segment" => s.click("Calculate all"),
         "exported" => {
@@ -255,10 +264,11 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
                 return Err(format!("Import part: {problems:?}"));
             }
             if name == "verified-with-warnings" {
+                s.click("Part block");
                 s.type_into("Move (mm) z", "-10");
                 s.click("Apply part");
             }
-            s.click("Setup");
+            s.click("Setup top");
             s.click("Advanced setup fields");
             s.choose("Verify against part", "block");
             s.click("Apply setup");
@@ -290,14 +300,10 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Toolpaths");
             s.click(&format!("Add {kind}"));
         }
-        "part-editor" => {
-            s.click("Geometry & operations");
-            s.click("plate · DXF drawing · mm");
-        }
+        "part-editor" => s.click("Part plate"),
         "pocket-advanced" => s.click("Advanced operation fields"),
         "placement" | "placed" | "part-outside" => {
-            s.click("Geometry & operations");
-            s.click("plate · DXF drawing · mm");
+            s.click("Part plate");
             let x = if name == "part-outside" { "50" } else { "0" };
             let z = if name == "part-outside" { "15" } else { "0" };
             for (label, text) in [("Move (mm) x", x), ("Move (mm) y", "0"), ("Move (mm) z", z)] {
@@ -318,7 +324,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Job");
             s.click("Undo");
         }
-        "setup-origin" => s.click("Setup"),
+        "setup-origin" => s.click("Origin of top"),
         "new-setup" => {
             s.click("Job");
             s.click("Add setup");

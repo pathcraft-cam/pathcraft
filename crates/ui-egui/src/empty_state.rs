@@ -288,8 +288,8 @@ impl Shell {
         match next {
             Next::ImportPart => self.import_dialog(),
             Next::AddSetup => {
-                self.ws.new_setup = true;
-                self.left = crate::LeftTab::Setup;
+                self.ws.forms.remove("new-setup");
+                self.select(crate::Selection::NewSetup);
             }
             Next::AddOperation => self.ribbon = RibbonTab::Toolpaths,
             Next::Calculate | Next::OutOfDate => {

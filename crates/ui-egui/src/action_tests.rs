@@ -4,7 +4,7 @@
 
 use crate::BottomTab;
 use crate::Dispatch;
-use crate::LeftTab;
+
 use crate::RibbonTab;
 use crate::Shell;
 use crate::actions::ACTIONS;
@@ -94,8 +94,7 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
 
     // The part's placement presets (M2b.16): each moves the drawing on the 80 × 60 × 15 mm
     // stock, the last back to (10, 10, 15) where the pocket job has it.
-    s.click("Geometry & operations");
-    s.click("plate · DXF drawing · mm");
+    s.click("Part plate");
     {
         use crate::placement::*;
         for label in [
@@ -113,12 +112,14 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         }
     }
 
-    // The tool library: the tool renamed, a second tool added and removed.
+    // The job's tools in the job tree (M2b.17): the tool renamed, a second tool added and
+    // removed, a third one started and cancelled.
     s.click("Job");
-    s.click("Edit tools");
+    s.click(crate::job_tree::TOOLS);
+    s.click("Tool flat6");
     s.type_into("Tool name", "6 mm flat end mill");
     s.click("Apply tool");
-    s.click("New tool");
+    s.click("Add tool");
     for (label, text) in [
         ("Tool id", "spare"),
         ("Tool name", "3 mm flat"),
@@ -133,27 +134,41 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     }
     s.click("Add the tool");
     s.click("Remove tool");
-    // The user's library (M2b.25): a demo tool copied into the job and removed from the
-    // library, then the job's copy saved back, its aluminium preset first.
-    let demo = "flat6.35 · 6.35 mm (1/4 in) flat end mill, 2 flutes (demo)";
-    s.click(demo);
+    s.click("Add tool");
+    s.click(crate::editors::CANCEL_NEW_TOOL);
+    // The user's library (M2b.25), a node of the job tree: a demo tool copied into the job
+    // and removed from the library, then the job's copy saved back, its aluminium preset
+    // first. The library folds and unfolds.
+    s.click(crate::ribbon::SHOW_LIBRARY);
+    s.click(&format!(
+        "{}{}",
+        crate::job_tree::FOLD,
+        crate::job_tree::LIBRARY
+    ));
+    s.click(&format!(
+        "{}{}",
+        crate::job_tree::UNFOLD,
+        crate::job_tree::LIBRARY
+    ));
+    s.click("Library tool flat6.35");
     s.click("Add to job");
-    s.click(demo);
+    s.click("Library tool flat6.35");
     s.click("Remove from library");
+    s.click("Tool flat6.35");
     s.click("Save as preset for aluminium");
     s.click("Save to library");
-    s.click("Edit tools");
 
     // The machine: another one from the library, undone, redone and undone.
-    s.click("Setup");
+    s.click(crate::job_tree::MACHINE);
     s.choose("Machine", "generic-linuxcnc-400x300");
     s.click("Job");
     s.click("Undo");
     s.click("Redo");
     s.click("Undo");
 
-    // The setup's clearance, changed and undone; a second setup, added and removed.
-    s.click("Advanced setup fields");
+    // The setup's clearance, changed and undone (its node opens the setup's editor at the
+    // clearance); a second setup, added and removed.
+    s.click("Clearance of top");
     s.type_into("Safe Z (mm)", "30");
     s.click("Apply setup");
     s.click("Undo");
@@ -181,14 +196,13 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
 
     // Verification fails: the pocket verified against the 100 × 60 × 20 mm block, which it
     // cuts into. Both Calculate actions then ask sim.render_png for the findings' points.
-    s.click("Geometry & operations");
-    s.click("pocket · Pocket · flat6");
+    s.click("Operation pocket");
     s.choose("Geometry part", "plate");
     s.click("Apply operation");
     s.click("Geometry");
     s.type_into("Part file", BLOCK_PATH);
     s.click("Import part");
-    s.click("Setup");
+    s.click("Setup top");
     s.choose("Verify against part", "block");
     s.click("Apply setup");
     // Nothing calculated yet: the 3D view's empty state calculates the setup as the ribbon's
@@ -227,8 +241,7 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Clear messages");
     s.click("Job");
     s.click("Undo");
-    s.click("Geometry & operations");
-    s.click("block · STL mesh · mm");
+    s.click("Part block");
     s.click("Remove part");
 
     // Passing calculations, the view, export.
@@ -236,6 +249,10 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Toolpaths");
     s.click("Calculate setup");
     s.click("Reload view");
+    // The setup's program node (M2b.17): its G-code and findings in the bottom panel.
+    s.click("Program of top");
+    s.click(crate::editors::SHOW_GCODE);
+    s.click(crate::editors::SHOW_REPORT);
 
     // The ribbon's Play back (M2b.2) is the 3D view's Simulate.
     s.click("Simulation");
@@ -458,7 +475,6 @@ fn every_ui_action_maps_to_a_registry_id() {
     // runs nothing (a tab, a row, the view's and the panel's own buttons): a new button fails
     // here until it is listed in `crate::actions`.
     let tabs: Vec<&str> = (RibbonTab::ALL.iter().map(|t| t.label()))
-        .chain(LeftTab::ALL.iter().map(|t| t.label()))
         .chain(BottomTab::ALL.iter().map(|t| t.label()))
         .collect();
     for b in &buttons {
@@ -468,6 +484,7 @@ fn every_ui_action_maps_to_a_registry_id() {
             || LOCAL_PREFIXES.iter().any(|p| b.starts_with(p))
             || PLAYBACK.contains(&b.as_str())
             || tabs.contains(&b.as_str())
+            || crate::job_tree::is_tree_label(b)
             || is_row(b);
         assert!(known, "the button {b:?} is in no list of crate::actions");
     }

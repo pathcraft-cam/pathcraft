@@ -2,7 +2,6 @@
 //! on every path that would replace a job, undo and redo that name their step, and the window
 //! title.
 
-use crate::LeftTab;
 use crate::Selection;
 use crate::Shell;
 use crate::basics::CANCEL;
@@ -133,8 +132,7 @@ impl Fx {
         self.type_into("Job file", JOB);
         self.click("Open");
         assert!(!self.modified(), "{:?}", self.shell().problem_lines());
-        self.click("Setup");
-        self.click("Advanced setup fields");
+        self.click("Clearance of top");
         self.type_into("Safe Z (mm)", "30");
         self.click("Apply setup");
         assert!(self.modified(), "{:?}", self.shell().problem_lines());
@@ -223,9 +221,8 @@ fn ctrl_shortcuts_run_the_file_and_history_actions() {
     assert_eq!(f.dialog.asked.borrow().len(), 3);
 }
 
-/// Delete removes what the inspector shows, or the setup the Setup tab shows, with the
-/// command and params its button sends; F fits the view, 1–4 are the standard views, Space
-/// plays and pauses.
+/// Delete removes the node selected in the job tree (M2b.17) with the command and params its
+/// button sends; F fits the view, 1–4 are the standard views, Space plays and pauses.
 #[test]
 fn delete_view_and_playback_keys_run_their_buttons() {
     let mut f = Fx::new();
@@ -257,28 +254,28 @@ fn delete_view_and_playback_keys_run_their_buttons() {
         by_button
     };
     // A part: the inspector's Remove part.
-    let part = removes(
-        &mut f,
-        &["Geometry & operations", "plate · DXF drawing · mm"],
-        "Remove part",
-    );
+    let part = removes(&mut f, &["Part plate"], "Remove part");
     assert_eq!(part[0].1["summary"], "remove part plate");
     // The pocket: the ribbon's Remove operation.
     let op = removes(
         &mut f,
-        &[
-            "Geometry & operations",
-            "pocket · Pocket · flat6",
-            "Toolpaths",
-        ],
+        &["Operation pocket", "Toolpaths"],
         "Remove operation",
     );
     assert_eq!(op, [("op.remove".into(), json!({ "id": "pocket" }))]);
-    // Nothing selected, the Setup tab shown: the ribbon's Remove setup.
-    assert_eq!(f.shell().selection(), &Selection::None);
-    let setup = removes(&mut f, &["Setup", "Job"], "Remove setup");
+    // A tool of the job: the inspector's Remove tool.
+    let tool = removes(&mut f, &["Tool flat6"], "Remove tool");
+    assert_eq!(tool[0].1["summary"], "remove tool flat6");
+    // The setup's node: the ribbon's Remove setup.
+    let setup = removes(&mut f, &["Setup top", "Job"], "Remove setup");
     assert_eq!(setup[0].1["summary"], "remove setup top");
-    assert_eq!(f.shell().left_tab(), LeftTab::Setup);
+    // A node Delete removes nothing of: the setup's stock, the machine.
+    for node in ["Stock of top", crate::job_tree::MACHINE] {
+        f.click(node);
+        let from = f.log_len();
+        f.key(Modifiers::NONE, Key::Delete);
+        assert!(f.ran(from).is_empty(), "{node}");
+    }
 
     // The views: each key as its button, which runs nothing.
     assert!(matches!(f.shell().view().state(), ViewState::Ready(_)));
@@ -362,14 +359,13 @@ fn shortcuts_do_not_fire_while_typing_except_enter_and_save() {
     let from = f.log_len();
     f.key(Modifiers::NONE, Key::Enter);
     assert!(f.ran(from).is_empty());
-    // Enter in the setup editor applies it; in the tool library, the tool.
-    f.click("Setup");
-    f.click("Advanced setup fields");
+    // Enter in the setup editor applies it; in a tool's, the tool.
+    f.click("Clearance of top");
     f.type_into("Safe Z (mm)", "30");
     let from = f.log_len();
     f.key(Modifiers::NONE, Key::Enter);
     assert_eq!(f.ran(from), ["job.validate", "job.edit"]);
-    f.click("Edit tools");
+    f.click("Tool flat6");
     f.type_into("Tool name", "6 mm flat end mill");
     let from = f.log_len();
     f.key(Modifiers::NONE, Key::Enter);

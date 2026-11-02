@@ -39,6 +39,14 @@ pub enum Icon {
     Tool,
     Part,
     Import,
+    // The job tree's nodes (M2b.17): the user's tool library, a setup's stock, coordinate
+    // origin, workholding and clearance, and its program.
+    Library,
+    Stock,
+    Origin,
+    Workholding,
+    Clearance,
+    Program,
     // Operations.
     Facing,
     Profile,
@@ -88,7 +96,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 52] = [
+    pub const ALL: [Icon; 58] = [
         Icon::NewJob,
         Icon::Open,
         Icon::Save,
@@ -102,6 +110,12 @@ impl Icon {
         Icon::Tool,
         Icon::Part,
         Icon::Import,
+        Icon::Library,
+        Icon::Stock,
+        Icon::Origin,
+        Icon::Workholding,
+        Icon::Clearance,
+        Icon::Program,
         Icon::Facing,
         Icon::Profile,
         Icon::Pocket,
@@ -244,6 +258,59 @@ impl Icon {
             Icon::Import => {
                 g.poly(&[(1.5, 9.0), (1.5, 14.5), (14.5, 14.5), (14.5, 9.0)]);
                 g.arrow_down(8.0, 1.0, 11.5);
+            }
+            Icon::Library => {
+                // A rack of tools kept from job to job: three cutters standing on a shelf.
+                g.line((1.0, 14.5), (15.0, 14.5));
+                for x in [3.5, 8.0, 12.5] {
+                    g.closed(&[
+                        (x - 1.5, 3.0),
+                        (x + 1.5, 3.0),
+                        (x + 1.5, 12.0),
+                        (x - 1.5, 12.0),
+                    ]);
+                    g.line((x - 1.5, 8.0), (x + 1.5, 6.5));
+                }
+            }
+            Icon::Stock => {
+                // The raw block, its top face shaded.
+                g.block(0.0);
+                let top = [(8.0, 2.0), (14.0, 5.0), (8.0, 8.0), (2.0, 5.0)];
+                let pts: Vec<Pos2> = top.iter().map(|p| g.at(*p)).collect();
+                let fill = g.color.gamma_multiply(0.4);
+                g.out.push(Shape::convex_polygon(pts, fill, Stroke::NONE));
+            }
+            Icon::Origin => {
+                // The work zero: a dot with its X and Y axes and Z up from it.
+                g.dot(4.0, 12.0);
+                g.line((4.0, 12.0), (14.5, 12.0));
+                g.poly(&[(12.0, 10.0), (14.5, 12.0), (12.0, 14.0)]);
+                g.line((4.0, 12.0), (4.0, 1.5));
+                g.poly(&[(2.0, 4.0), (4.0, 1.5), (6.0, 4.0)]);
+                g.line((4.0, 12.0), (10.0, 6.0));
+            }
+            Icon::Workholding => {
+                // A vise: fixed and moving jaw with the block clamped between them.
+                g.line((1.0, 14.5), (15.0, 14.5));
+                g.closed(&[(1.5, 6.0), (4.0, 6.0), (4.0, 14.5), (1.5, 14.5)]);
+                g.closed(&[(12.0, 6.0), (14.5, 6.0), (14.5, 14.5), (12.0, 14.5)]);
+                g.closed(&[(4.0, 8.0), (12.0, 8.0), (12.0, 14.5), (4.0, 14.5)]);
+                g.line((13.25, 6.0), (13.25, 2.0));
+            }
+            Icon::Clearance => {
+                // The safe height: a dashed level over the stock, the tool kept above it.
+                g.closed(&[(2.0, 11.0), (14.0, 11.0), (14.0, 15.0), (2.0, 15.0)]);
+                for x in [1.0, 5.0, 9.0, 13.0] {
+                    g.line((x, 7.0), (x + 2.0, 7.0));
+                }
+                g.arrow_up(8.0, 1.0, 5.5);
+            }
+            Icon::Program => {
+                // A sheet of G-code lines.
+                g.page();
+                g.line((5.0, 6.0), (8.0, 6.0));
+                g.line((5.0, 8.5), (11.0, 8.5));
+                g.line((5.0, 11.0), (10.0, 11.0));
             }
             Icon::Facing => {
                 // A flat top surface and the zigzag passes over it.

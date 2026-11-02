@@ -507,7 +507,7 @@ pub enum Target {
     /// An editor (its key, as in [`Scope::Edit`]) and a field in it (a pointer into the value
     /// it edits; empty for the editor itself).
     Field { editor: String, pointer: String },
-    /// The machine choice in the Setup tab.
+    /// The machine choice, in the inspector of the job tree's machine node.
     Machine,
     /// A line (1-based) of a file (an index into the selected setup's files) in the G-code tab.
     Gcode { file: usize, line: usize },
@@ -1044,8 +1044,7 @@ impl Shell {
         match target {
             Target::Field { editor, pointer } => self.open_editor(&editor, &pointer, note),
             Target::Machine => {
-                self.ws.new_setup = false;
-                self.left = crate::LeftTab::Setup;
+                self.select(Selection::Machine);
                 true
             }
             Target::Gcode { file, line } => {
@@ -1080,77 +1079,40 @@ impl Shell {
                 if !self.setups.contains(&s) {
                     return false;
                 }
-                self.setup = Some(s);
+                // The setup's program in the job tree, its findings in the Verify tab.
+                self.select(Selection::Program(s));
                 self.bottom = BottomTab::Verify;
                 true
             }
         }
     }
 
-    /// Selects the item of `editor`, shows its editor and asks it to focus the field at
-    /// `pointer`, marked with `note`.
+    /// Selects the node of `editor` in the job tree, so the inspector shows its editor, and
+    /// asks the editor to focus the field at `pointer`, marked with `note`.
     fn open_editor(&mut self, editor: &str, pointer: &str, note: String) -> bool {
         let Some(j) = self.ws.job.as_ref() else {
             return false;
         };
         let (kind, id) = editor.split_once(':').unwrap_or((editor, ""));
-        match kind {
-            "op" => {
-                let Some((s, _)) = j.find_op(id) else {
-                    return false;
-                };
-                self.setup = j
-                    .setups()
-                    .get(s)
-                    .and_then(|x| x["id"].as_str())
-                    .map(str::to_owned);
-                self.ws.selection = Selection::Op(id.to_owned());
-                self.left = crate::LeftTab::GeometryOps;
+        let node = match kind {
+            "op" if j.find_op(id).is_some() => Selection::Op(id.to_owned()),
+            // The editor of a new item is shown only while it is open.
+            "new-op" if matches!(self.ws.selection, Selection::NewOp(_)) => {
+                self.ws.selection.clone()
             }
-            "new-op" => {
-                if !matches!(self.ws.selection, Selection::NewOp(_)) {
-                    return false;
-                }
-                self.left = crate::LeftTab::GeometryOps;
-            }
-            "setup" => {
-                if j.setup_index(id).is_none() {
-                    return false;
-                }
-                self.setup = Some(id.to_owned());
-                self.ws.new_setup = false;
-                self.left = crate::LeftTab::Setup;
-            }
-            "new-setup" => {
-                if !self.ws.new_setup {
-                    return false;
-                }
-                self.left = crate::LeftTab::Setup;
-            }
-            "part" => {
-                if j.position("parts", id).is_none() {
-                    return false;
-                }
-                self.ws.selection = Selection::Part(id.to_owned());
-                self.left = crate::LeftTab::GeometryOps;
-            }
-            "tool" => {
-                if j.position("tools", id).is_none() {
-                    return false;
-                }
-                self.ws.tools_open = true;
-                self.ws.tool_sel = Some(id.to_owned());
-            }
-            "new-tool" => {
-                self.ws.tools_open = true;
-                self.ws.tool_sel = None;
-            }
+            "setup" if j.setup_index(id).is_some() => Selection::Setup(id.to_owned()),
+            "new-setup" if self.ws.selection == Selection::NewSetup => Selection::NewSetup,
+            "part" if j.position("parts", id).is_some() => Selection::Part(id.to_owned()),
+            "tool" if j.position("tools", id).is_some() => Selection::Tool(id.to_owned()),
+            "new-tool" => Selection::NewTool,
             _ => return false,
-        }
+        };
+        self.select(node);
         self.ws.focus = (!pointer.is_empty()).then(|| crate::workspace::Focus {
             editor: editor.to_owned(),
             pointer: pointer.to_owned(),
             note,
+            reveal: false,
         });
         true
     }
@@ -1545,7 +1507,7 @@ pub fn button_for(target: Option<&Target>) -> (&'static str, Icon, &'static str)
         Some(Target::Machine) => (
             SHOW_MACHINE,
             Icon::Locate,
-            "Show the machine in the Setup tab",
+            "Show the machine in the job tree",
         ),
         Some(Target::Gcode { .. }) => (SHOW_LINE, Icon::Locate, "Show its line in the G-code tab"),
         Some(Target::Point(_)) => (SHOW_PLACE, Icon::Locate, "Centre the 3D view on its place"),

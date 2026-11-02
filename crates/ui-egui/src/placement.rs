@@ -40,6 +40,17 @@ pub const SLACK: f64 = 0.001;
 /// The grid a moved coordinate is rounded to, mm.
 pub const ROUND: f64 = 1e-4;
 
+/// A part's transform when the job gives none (the job format's identity; `pathcraft-job` is
+/// only a dependency of the test harness, so its constant is not used here).
+const IDENTITY: [[f64; 4]; 3] = [
+    [1.0, 0.0, 0.0, 0.0],
+    [0.0, 1.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 0.0],
+];
+
+/// A setup's orientation when the job gives none (the identity rotation).
+const ROT_IDENTITY: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
 /// A side of the stock in X or Y.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -241,7 +252,7 @@ pub fn placed(
 /// The transform of a part as `job.get` gives it (absent is the identity).
 pub fn transform_of(part: &Value) -> Result<[[f64; 4]; 3], String> {
     match part.get("transform") {
-        None | Some(Value::Null) => Ok(pathcraft_job::IDENTITY),
+        None | Some(Value::Null) => Ok(IDENTITY),
         Some(v) => serde_json::from_value(v.clone())
             .map_err(|e| format!("the part's transform does not read: {e}")),
     }
@@ -250,7 +261,7 @@ pub fn transform_of(part: &Value) -> Result<[[f64; 4]; 3], String> {
 /// The orientation of a setup as `job.get` gives it (absent is the identity).
 pub fn orientation_of(setup: &Value) -> Result<[[f64; 3]; 3], String> {
     match setup["wcs"].get("orientation") {
-        None | Some(Value::Null) => Ok(pathcraft_job::ROT_IDENTITY),
+        None | Some(Value::Null) => Ok(ROT_IDENTITY),
         Some(v) => serde_json::from_value(v.clone())
             .map_err(|e| format!("the setup's orientation does not read: {e}")),
     }

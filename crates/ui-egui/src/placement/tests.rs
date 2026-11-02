@@ -20,6 +20,18 @@ const BLOCK_STL: &[u8] = include_bytes!("../../../../corpus/01-block/part.stl");
 const PART_PATH: &str = "/w/plate.dxf";
 const BLOCK_PATH: &str = "/w/block.stl";
 
+/// The identities used for an absent transform or orientation are the job format's.
+#[test]
+fn absent_transform_and_orientation_are_the_formats_identity() {
+    assert_eq!(IDENTITY, pathcraft_job::IDENTITY);
+    assert_eq!(ROT_IDENTITY, pathcraft_job::ROT_IDENTITY);
+    assert_eq!(transform_of(&json!({})), Ok(pathcraft_job::IDENTITY));
+    assert_eq!(
+        orientation_of(&json!({"wcs": {}})),
+        Ok(pathcraft_job::ROT_IDENTITY)
+    );
+}
+
 fn b(min: [f64; 3], max: [f64; 3]) -> Bounds {
     Bounds { min, max }
 }
@@ -249,16 +261,11 @@ fn job_with(path: &str, max: [u32; 3]) -> Harness<'static, Shell> {
 }
 
 fn select_part(s: &mut Script<'_, '_>) {
-    s.click("Geometry & operations");
     let id = s.shell().job().unwrap()["parts"][0]["id"]
         .as_str()
         .unwrap()
         .to_owned();
-    let row =
-        s.h.query_by_label_contains(&format!("{id} · "))
-            .map(|n| n.accesskit_node().label().unwrap_or_default().to_owned())
-            .unwrap();
-    s.click(&row);
+    s.click(&format!("Part {id}"));
 }
 
 fn transform(shell: &Shell) -> [[f64; 4]; 3] {
@@ -422,8 +429,11 @@ fn presets_act_for_the_selected_setup_and_say_why_not() {
     s.h.get_by_label_contains("the part moves for every setup");
     s.click(CENTRE);
     assert_eq!(moved(transform(s.shell())), [70.0, 30.0, 0.0]);
-    s.choose_combo("Active setup", "top");
+    // The setup's node in the job tree makes it the active setup (M2b.17).
+    s.click("Setup top");
+    assert_eq!(s.shell().selected_setup(), Some("top"));
     select_part(&mut s);
+    assert_eq!(s.shell().selected_setup(), Some("top"));
     s.h.get_by_label("Place on the stock of top");
     s.click(CENTRE);
     assert_eq!(moved(transform(s.shell())), [10.0, 10.0, 0.0]);
@@ -492,7 +502,7 @@ fn notices_come_and_go_with_their_condition() {
     assert_eq!(s.shell().msgs.earlier().len(), earlier + 1);
 
     // The stock larger than the 300 × 300 × 80 mm machine.
-    s.click("Setup");
+    s.click("Setup top");
     s.type_into("Stock max (mm) x", "400");
     s.type_into("Stock max (mm) z", "90");
     s.click("Apply setup");
