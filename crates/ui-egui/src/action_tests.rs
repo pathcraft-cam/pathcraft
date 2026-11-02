@@ -152,7 +152,7 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     // Verification fails: the pocket verified against the 100 × 60 × 20 mm block, which it
     // cuts into. Both Calculate actions then ask sim.render_png for the findings' points.
     s.click("Geometry & operations");
-    s.click("pocket · pocket · flat6");
+    s.click("pocket · Pocket · flat6");
     s.choose("Geometry part", "plate");
     s.click("Apply operation");
     s.click("Geometry");
@@ -170,7 +170,7 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Job");
     s.click("Undo");
     s.click("Geometry & operations");
-    s.click("block · stl · mm");
+    s.click("block · STL mesh · mm");
     s.click("Remove part");
 
     // Passing calculations, the view, export.

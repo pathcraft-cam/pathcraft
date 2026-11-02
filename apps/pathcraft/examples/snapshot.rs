@@ -48,7 +48,7 @@ const PART_PATH: &str = "/w/plate.dxf";
 const BLOCK_PATH: &str = "/w/block.stl";
 
 /// The screens, by name.
-const SCREENS: [&str; 19] = [
+const SCREENS: [&str; 21] = [
     "start",
     "pocket-editor",
     "setup",
@@ -71,12 +71,17 @@ const SCREENS: [&str; 19] = [
     "export-tab",
     "picked-contour",
     "picked-segment",
+    // Choices in words and the origin corner picker (M2b.15): the setup's origin, and a new
+    // setup before its origin is chosen.
+    "setup-origin",
+    "new-setup",
 ];
 
 /// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
 /// where it is drawn. `picked-contour`: the drawing's contour picked while the pocket is
 /// edited, the pointer over it; `picked-segment`: a cut segment of the calculated job picked,
-/// its line in the G-code tab, the pointer over it.
+/// its line in the G-code tab, the pointer over it. The setup screens scroll the origin's
+/// corner picker into view.
 fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
     use eframe::egui::Modifiers;
     match name {
@@ -97,6 +102,11 @@ fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             let (_, pos) = pathcraft_ui_egui::harness::pickable_segment(s.h, cut)
                 .ok_or("no cut segment to pick")?;
             s.hover_at("3D view", pos);
+        }
+        // The origin's corner picker in view.
+        "setup-origin" | "new-setup" => {
+            s.h.get_by_label("Origin: top centre").scroll_to_me();
+            s.h.run();
         }
         _ => {}
     }
@@ -163,9 +173,14 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         }
         "part-editor" => {
             s.click("Geometry & operations");
-            s.click("plate · dxf · mm");
+            s.click("plate · DXF drawing · mm");
         }
         "pocket-advanced" => s.click("Advanced operation fields"),
+        "setup-origin" => s.click("Setup"),
+        "new-setup" => {
+            s.click("Job");
+            s.click("Add setup");
+        }
         "invalid-values" => {
             s.type_into("Stepover (× Ø)", "1.5");
             s.type_into("Cut feed (mm/min)", "9000");

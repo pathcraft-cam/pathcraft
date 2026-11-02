@@ -72,19 +72,10 @@ pub(crate) fn kind_icon(kind: &str) -> Icon {
     }
 }
 
-/// The title of an operation kind's own group of fields: `pocket` gives "Pocket".
+/// The title of an operation kind's own group of fields: `pocket` gives "Pocket",
+/// `dropcutter` "Raster finishing" (the label table, [`crate::labels::OP_KIND`]).
 pub(crate) fn kind_title(kind: &str) -> String {
-    let mut c = kind.chars();
-    match c.next() {
-        _ if kind == "dropcutter" => "Raster finishing".to_owned(),
-        _ if kind == "zlevel" => "Z-level roughing".to_owned(),
-        Some(first) => first
-            .to_uppercase()
-            .chain(c)
-            .collect::<String>()
-            .replace('_', " "),
-        None => "Operation".to_owned(),
-    }
+    crate::labels::op_kind(kind)
 }
 
 /// Where an edit puts the value an editor edits, for checking the job as the edit would leave
@@ -508,18 +499,24 @@ impl Shell {
             return;
         };
         let kind = op_kind(&op);
-        selection_header(ui, kind_icon(&kind), &format!("Operation {id} · {kind}"));
+        selection_header(
+            ui,
+            kind_icon(&kind),
+            &format!("Operation {}", crate::labels::op_name(id, &kind)),
+        );
         if let Some(st) = self.op_status(id) {
             let (icon, color) = crate::left_panel::status_look(&st);
             theme::icon_text(ui, icon, color, format!("Status: {}", st.label()));
         }
+        // In words, display only (rule 7: the value is the operation's, never assumed).
         theme::hint(
             ui,
-            format!(
-                "Tool axis: {}",
-                serde_json::to_string(&op["tool_axis"]).unwrap_or_default()
-            ),
-        );
+            format!("Tool axis: {}", crate::labels::tool_axis(op.get("tool_axis"))),
+        )
+        .on_hover_text(format!(
+            "The direction the tool points along, from the operation's tool_axis: {}",
+            serde_json::to_string(&op["tool_axis"]).unwrap_or_default()
+        ));
         ui.add_space(theme::space::XS);
         let ctx = self.op_context(s, op["tool"].as_str().unwrap_or_default());
         let fields = op_fields(&kind, &ctx);
@@ -560,7 +557,10 @@ impl Shell {
         selection_header(
             ui,
             kind_icon(kind),
-            &format!("New {kind} operation in setup {setup_id}"),
+            &format!(
+                "New operation · {} · setup {setup_id}",
+                crate::labels::op_kind(kind)
+            ),
         );
         if no_tools {
             theme::status(
@@ -629,14 +629,18 @@ impl Shell {
         };
         let part = j.job["parts"][i].clone();
         selection_header(ui, Icon::Part, &format!("Part {id}"));
+        // The file's name; its whole path on hovering it.
+        let path = part["source"]["path"].as_str().unwrap_or_default();
+        let format = part["source"]["format"].as_str().unwrap_or_default();
         theme::hint(
             ui,
             format!(
                 "{} · {}",
-                part["source"]["format"].as_str().unwrap_or_default(),
-                part["source"]["path"].as_str().unwrap_or_default()
+                crate::labels::PART_FORMAT.text(format),
+                crate::labels::file_name(path)
             ),
-        );
+        )
+        .on_hover_text(path);
         ui.add_space(theme::space::XS);
         let fields = part_fields();
         let key = format!("part:{id}");

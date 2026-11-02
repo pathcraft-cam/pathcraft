@@ -1,0 +1,402 @@
+//! Choices in words (M2b.15): a label table for every enum of the job format that the editors
+//! and lists show, so a choice reads "Stock corner" or "Raster finishing", not `stock_corner` or
+//! `dropcutter` (review findings E1, E8, T1).
+//!
+//! Display only: a form still writes the format's own value (`stock_corner`, `min`), commands
+//! and their logs carry it, and a value no table knows is shown as it is, never dropped. Each
+//! table names the `$defs` entry of the job schema (`schemas/pathcraft.job-1.json`) it covers,
+//! and a test walks that entry's variants and fails on one without a label, so a variant added
+//! to the format never shows raw.
+//!
+//! The tool axis is shown in words by [`tool_axis`]: "Vertical (+Z)" for the fixed axis
+//! `[0, 0, 1]`, any other axis named as its vector; nothing here assumes +Z (AGENTS.md rule 7).
+
+use crate::status_bar::mm;
+use serde_json::Value;
+
+/// The words for the values of one enum of the job format.
+#[derive(Debug)]
+pub(crate) struct Table {
+    /// The `$defs` entry of the job schema whose variants the table names.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub def: &'static str,
+    /// (the format's value, the words shown for it).
+    pub rows: &'static [(&'static str, &'static str)],
+}
+
+impl Table {
+    /// The words for `value`, if the table has them.
+    pub fn get(&self, value: &str) -> Option<&'static str> {
+        self.rows.iter().find(|(v, _)| *v == value).map(|(_, l)| *l)
+    }
+
+    /// The words for `value`, or the value itself where the table has none (a value from a
+    /// newer file: shown, never hidden).
+    pub fn text<'a>(&self, value: &'a str) -> &'a str {
+        self.get(value).unwrap_or(value)
+    }
+}
+
+/// Operation kinds, as the ribbon's Add buttons name them.
+pub(crate) const OP_KIND: Table = Table {
+    def: "OpKind",
+    rows: &[
+        ("facing", "Facing"),
+        ("profile", "Profile"),
+        ("pocket", "Pocket"),
+        ("drill", "Drill"),
+        ("zlevel", "Z-level roughing"),
+        ("dropcutter", "Raster finishing"),
+        ("waterline", "Waterline"),
+    ],
+};
+
+/// The coordinate origin's kinds.
+pub(crate) const ORIGIN: Table = Table {
+    def: "WcsOrigin",
+    rows: &[
+        ("stock_corner", "Stock corner"),
+        ("stock_top_center", "Stock top centre"),
+        ("part_point", "Point on a part"),
+        ("explicit", "Point in the job frame"),
+    ],
+};
+
+/// A stock corner's X side, seen from the front of the machine.
+pub(crate) const CORNER_X: Table = Table {
+    def: "Side",
+    rows: &[("min", "left"), ("max", "right")],
+};
+
+/// A stock corner's Y side, seen from the front of the machine.
+pub(crate) const CORNER_Y: Table = Table {
+    def: "Side",
+    rows: &[("min", "front"), ("max", "back")],
+};
+
+/// A stock corner's face.
+pub(crate) const CORNER_Z: Table = Table {
+    def: "Face",
+    rows: &[("top", "top"), ("bottom", "bottom")],
+};
+
+/// The controller's work offsets.
+pub(crate) const REGISTER: Table = Table {
+    def: "WcsRegister",
+    rows: &[
+        ("G54", "G54 (power-on default)"),
+        ("G55", "G55"),
+        ("G56", "G56"),
+        ("G57", "G57"),
+        ("G58", "G58"),
+        ("G59", "G59"),
+    ],
+};
+
+/// Facing's and raster finishing's patterns.
+pub(crate) const PASS_PATTERN: Table = Table {
+    def: "FacingPattern",
+    rows: &[("zigzag", "Zigzag"), ("one_way", "One way")],
+};
+
+/// The pocket's and Z-level roughing's patterns.
+pub(crate) const AREA_PATTERN: Table = Table {
+    def: "PocketPattern",
+    rows: &[("offset", "Offset rings"), ("zigzag", "Zigzag")],
+};
+
+/// The cut direction.
+pub(crate) const DIRECTION: Table = Table {
+    def: "CutDirection",
+    rows: &[("climb", "Climb"), ("conventional", "Conventional")],
+};
+
+/// The side a profile cuts on.
+pub(crate) const PROFILE_SIDE: Table = Table {
+    def: "ProfileSide",
+    rows: &[
+        ("outside", "Outside"),
+        ("inside", "Inside"),
+        ("on", "On the line"),
+    ],
+};
+
+/// The drill cycles, with the G-code cycle each one's moves follow.
+pub(crate) const CYCLE: Table = Table {
+    def: "DrillKind",
+    rows: &[
+        ("simple", "Simple (G81)"),
+        ("dwell", "Dwell (G82)"),
+        ("peck", "Peck (G83)"),
+    ],
+};
+
+/// How the tool goes down into material.
+pub(crate) const ENTRY: Table = Table {
+    def: "Entry",
+    rows: &[("plunge", "Plunge"), ("ramp", "Ramp"), ("helix", "Helix")],
+};
+
+/// Lead-in and lead-out moves.
+pub(crate) const LEAD: Table = Table {
+    def: "Lead",
+    rows: &[("arc", "Arc"), ("line", "Line")],
+};
+
+/// How the tool moves between cuts.
+pub(crate) const RETRACT: Table = Table {
+    def: "Retract",
+    rows: &[
+        ("full", "Full (to the safe height)"),
+        ("minimum", "Minimum"),
+        ("keep_down", "Keep down"),
+    ],
+};
+
+/// What of a part an operation works on.
+pub(crate) const SELECTION: Table = Table {
+    def: "Selection",
+    rows: &[
+        ("all", "All of the part"),
+        ("faces", "Faces"),
+        ("edges", "Edges"),
+        ("curves", "Contours"),
+        ("regions", "Regions"),
+    ],
+};
+
+/// Stock and feed preset materials.
+pub(crate) const MATERIAL: Table = Table {
+    def: "Material",
+    rows: &[
+        ("aluminium", "Aluminium"),
+        ("plastic", "Plastic"),
+        ("wood", "Wood"),
+        ("pcb", "Circuit board (PCB)"),
+        ("other", "Other"),
+    ],
+};
+
+/// The stock's shapes.
+pub(crate) const STOCK_SHAPE: Table = Table {
+    def: "StockShape",
+    rows: &[
+        ("box", "Box"),
+        ("from_part", "Box around a part"),
+        ("cylinder", "Cylinder"),
+        ("from_mesh", "From a mesh"),
+    ],
+};
+
+/// What holds the part.
+pub(crate) const WORKHOLDING: Table = Table {
+    def: "Workholding",
+    rows: &[("table", "On the table"), ("rotary", "On a rotary axis")],
+};
+
+/// The clearance surface's shapes.
+pub(crate) const CLEARANCE: Table = Table {
+    def: "Clearance",
+    rows: &[
+        ("plane", "Plane (safe height)"),
+        ("cylinder", "Cylinder (rotary work)"),
+    ],
+};
+
+/// The cutter shapes.
+pub(crate) const CUTTER: Table = Table {
+    def: "Cutter",
+    rows: &[
+        ("flat", "Flat end mill"),
+        ("ball", "Ball end mill"),
+        ("bull", "Bull-nose end mill"),
+    ],
+};
+
+/// The units of a part's file.
+pub(crate) const UNITS: Table = Table {
+    def: "Units",
+    rows: &[("mm", "Millimetres (mm)"), ("inch", "Inches")],
+};
+
+/// The part file formats.
+pub(crate) const PART_FORMAT: Table = Table {
+    def: "PartFormat",
+    rows: &[
+        ("stl", "STL mesh"),
+        ("3mf", "3MF mesh"),
+        ("step", "STEP model"),
+        ("dxf", "DXF drawing"),
+        ("svg", "SVG drawing"),
+    ],
+};
+
+/// How an operation's tool axis is chosen; [`tool_axis`] adds the details.
+pub(crate) const TOOL_AXIS: Table = Table {
+    def: "ToolAxis",
+    rows: &[
+        ("fixed", "Fixed"),
+        ("indexed", "Indexed"),
+        ("wrapped", "Wrapped"),
+        ("simultaneous", "Simultaneous"),
+    ],
+};
+
+/// Every table, for the test that each covers its enum.
+#[cfg(test)]
+pub(crate) const ALL: &[&Table] = &[
+    &OP_KIND,
+    &ORIGIN,
+    &CORNER_X,
+    &CORNER_Y,
+    &CORNER_Z,
+    &REGISTER,
+    &PASS_PATTERN,
+    &AREA_PATTERN,
+    &DIRECTION,
+    &PROFILE_SIDE,
+    &CYCLE,
+    &ENTRY,
+    &LEAD,
+    &RETRACT,
+    &SELECTION,
+    &MATERIAL,
+    &STOCK_SHAPE,
+    &WORKHOLDING,
+    &CLEARANCE,
+    &CUTTER,
+    &UNITS,
+    &PART_FORMAT,
+    &TOOL_AXIS,
+];
+
+/// An operation kind in words: `dropcutter` is "Raster finishing".
+pub(crate) fn op_kind(kind: &str) -> String {
+    match OP_KIND.get(kind) {
+        Some(l) => l.to_owned(),
+        None if kind.is_empty() => "Operation".to_owned(),
+        None => kind.to_owned(),
+    }
+}
+
+/// An operation as lists, headings and picks name it: its id and its kind in words
+/// (`finish · Raster finishing`).
+pub(crate) fn op_name(id: &str, kind: &str) -> String {
+    format!("{id} · {}", op_kind(kind))
+}
+
+/// Contour `index` (a `geometry.select.curves` index, from 0) as the UI numbers it, from 1.
+pub(crate) fn contour_number(index: usize) -> usize {
+    index.saturating_add(1)
+}
+
+/// Contour indices as the UI lists them, numbered from 1: `1, 4, 5`.
+pub(crate) fn contour_list(indices: &[usize]) -> String {
+    indices
+        .iter()
+        .map(|&i| contour_number(i).to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// "Contour 1" or "Contours 1, 4, 5".
+pub(crate) fn contours(indices: &[usize]) -> String {
+    match indices {
+        [one] => format!("Contour {}", contour_number(*one)),
+        _ => format!("Contours {}", contour_list(indices)),
+    }
+}
+
+/// A unit direction along a coordinate axis in words, if `v` is one: `+Z`, `−X`.
+fn axis_word(v: [f64; 3]) -> Option<String> {
+    const EPS: f64 = 1e-9;
+    let names = ["X", "Y", "Z"];
+    let mut found = None;
+    for (i, &c) in v.iter().enumerate() {
+        if (c.abs() - 1.0).abs() <= EPS {
+            if found.is_some() {
+                return None;
+            }
+            found = Some((i, c > 0.0));
+        } else if c.abs() > EPS {
+            return None;
+        }
+    }
+    let (i, plus) = found?;
+    let name = names.get(i)?;
+    Some(format!("{}{name}", if plus { "+" } else { "−" }))
+}
+
+/// An operation's tool axis in words, display only: "Vertical (+Z)" for the fixed axis
+/// `[0, 0, 1]`, "Horizontal (+X)" for one along X or Y, "Pointing down (−Z)", another fixed
+/// axis as its vector; indexed, wrapped and simultaneous axes with what they name. An absent
+/// axis is the format's default, the fixed +Z (architecture §3). A value that is none of these
+/// is shown as its JSON, never hidden.
+pub(crate) fn tool_axis(axis: Option<&Value>) -> String {
+    let Some(axis) = axis.filter(|a| !a.is_null()) else {
+        return "Vertical (+Z), the default".to_owned();
+    };
+    let raw = || serde_json::to_string(axis).unwrap_or_default();
+    let Some((name, body)) = axis.as_object().and_then(|m| m.iter().next()) else {
+        return raw();
+    };
+    match name.as_str() {
+        "fixed" => {
+            let v: Option<Vec<f64>> = body
+                .as_array()
+                .map(|a| a.iter().filter_map(Value::as_f64).collect());
+            let Some([x, y, z]) = v.and_then(|v| <[f64; 3]>::try_from(v).ok()) else {
+                return raw();
+            };
+            match axis_word([x, y, z]) {
+                Some(w) if w == "+Z" => "Vertical (+Z)".to_owned(),
+                Some(w) if w == "−Z" => "Pointing down (−Z)".to_owned(),
+                Some(w) => format!("Horizontal ({w})"),
+                None => format!("Tilted along ({}, {}, {})", mm(x), mm(y), mm(z)),
+            }
+        }
+        "indexed" => {
+            let joints: Vec<String> = body["joints"]
+                .as_object()
+                .map(|j| {
+                    j.iter()
+                        .map(|(k, v)| match v.as_f64() {
+                            Some(d) => format!("{k} {}°", mm(d)),
+                            None => k.clone(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            format!("{}: {}", TOOL_AXIS.text(name), joints.join(", "))
+        }
+        "wrapped" => format!(
+            "{} around joint {}",
+            TOOL_AXIS.text(name),
+            body["joint"].as_str().unwrap_or("?")
+        ),
+        "simultaneous" => format!(
+            "{} ({})",
+            TOOL_AXIS.text(name),
+            body["policy"].as_str().unwrap_or("no policy")
+        ),
+        _ => raw(),
+    }
+}
+
+/// A stock corner in words: "top front left corner".
+pub(crate) fn corner(x: &str, y: &str, z: &str) -> String {
+    format!(
+        "{} {} {} corner",
+        CORNER_Z.text(z),
+        CORNER_Y.text(y),
+        CORNER_X.text(x)
+    )
+}
+
+/// A part's file as lists show it: its file name, the whole path in the tooltip.
+pub(crate) fn file_name(path: &str) -> &str {
+    crate::files::file_name(path)
+}
+
+#[cfg(test)]
+mod tests;

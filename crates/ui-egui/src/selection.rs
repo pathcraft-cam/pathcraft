@@ -29,13 +29,10 @@ pub const USE_PICKED_CONTOURS: &str = "Use picked contours";
 /// The inspector's button that empties the 3D view's selection; it runs nothing.
 pub const CLEAR_PICKS: &str = "Clear picks";
 
-/// Curve indices as the inspector and the left panel list them: `0, 3, 4`.
+/// Curve indices as the inspector and the left panel list them, numbered from 1 (M2b.15):
+/// `[0, 3, 4]` is `1, 4, 5`. The values written stay the format's, from 0.
 pub fn curve_list(curves: &[usize]) -> String {
-    curves
-        .iter()
-        .map(usize::to_string)
-        .collect::<Vec<_>>()
-        .join(", ")
+    crate::labels::contour_list(curves)
 }
 
 /// The JSON Merge Patch that makes `op` cut the curves `curves` of drawing `part`; `None`
@@ -120,8 +117,8 @@ impl Shell {
                     Severity::Info,
                     code::NOTHING_CHANGED,
                     format!(
-                        "Operation {id} already cuts curves {} of {part}; no command was sent",
-                        curve_list(&curves)
+                        "Operation {id} already cuts {} of {part}; no command was sent",
+                        crate::labels::contours(&curves).to_lowercase()
                     ),
                     None,
                     None,
@@ -148,24 +145,15 @@ impl Shell {
                 theme::label(ui, format!("Part {id}"));
             }
             if let Some((part, curves)) = &sel.contours {
-                let noun = if curves.len() == 1 {
-                    "contour"
-                } else {
-                    "contours"
-                };
                 theme::label(
                     ui,
-                    format!(
-                        "{} {noun} of {part}: curves {}",
-                        curves.len(),
-                        curve_list(curves)
-                    ),
+                    format!("{} of {part}", crate::labels::contours(curves)),
                 );
                 match &op {
                     Some(id) => {
                         let tip = format!(
-                            "Runs op.update: operation {id} cuts curves {} of {part} (geometry.part and geometry.select)",
-                            curve_list(curves)
+                            "Runs op.update: operation {id} cuts {} of {part} (geometry.part and geometry.select, counted from 0 in the job)",
+                            crate::labels::contours(curves).to_lowercase()
                         );
                         if ui
                             .add(ActionButton::new(USE_PICKED_CONTOURS).icon(Icon::Verified))
@@ -209,7 +197,12 @@ impl Shell {
     /// What the left panel marks under a part's row: its picked contours.
     pub(crate) fn picked_note_for_part(&self, id: &str) -> Option<String> {
         let (part, curves) = self.view.selection().contours.as_ref()?;
-        (part == id).then(|| format!("Picked in the 3D view: curves {}", curve_list(curves)))
+        (part == id).then(|| {
+            format!(
+                "Picked in the 3D view: {}",
+                crate::labels::contours(curves)
+            )
+        })
     }
 
     /// What the left panel marks under an operation's row: its picked segment.
