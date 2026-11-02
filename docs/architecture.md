@@ -1806,6 +1806,16 @@ required, and the editor says so. A new setup asks for its material and its coor
 corners are typed, and its register as G54, the controllers' power-on work offset. A drawing's
 bottom has no source at all: required.
 
+**The tool library** (D58). Tools live in a persistent library in the user's configuration
+directory, beside the job: each tool with its feed presets (spindle speed, feeds, step down,
+stepover) per material. A tool added to a job is copied from the library into the job's tool
+list, so a job stays complete on its own; a tool's values edited in a job can be saved back to
+the library as its preset. A fresh installation starts with a few demo tools for testing. Their
+presets are not made up either: each comes from a cited public source (published chip-load
+and cutting-speed tables, worked through the stated formulas), recorded in `ATTRIBUTION.md`
+like any asset (rule 8, never a vendor's tool library), and each is marked as demo data to be
+checked against the tool maker's figures before cutting.
+
 **Invalid values marked before anything is sent.** Once every field reads as its type, the
 editor builds the job as the edit would leave it (the value at its place; a new operation
 without an id gets one no other operation has, as the engine would) and runs `job.validate` on
