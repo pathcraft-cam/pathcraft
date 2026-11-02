@@ -714,7 +714,8 @@ fn a_new_setup_asks_for_its_material_and_origin() {
     let m = h.state().problem_lines();
     for field in ["Material", "Coordinate origin"] {
         let line = format!(
-            "invalid_field: {field}: required: choose one; nothing was sent (see the marked field)"
+            "required_field: {field}: required: choose one; nothing was sent (see the marked \
+             field)"
         );
         assert!(m.contains(&line), "{line} not in {m:?}");
     }
@@ -1411,7 +1412,7 @@ fn locating_a_message_opens_the_advanced_section_of_its_field() {
     assert!(
         summary
             .text
-            .starts_with("The job's validator (job.validate) found 1 problem(s)"),
+            .starts_with("The job's validator found 1 problem"),
         "{summary:?}"
     );
     let problem = current
@@ -1440,7 +1441,8 @@ fn locating_a_message_opens_the_advanced_section_of_its_field() {
     assert!(h.state_mut().locate_message(problem.seq));
     h.run();
     assert!(h.get_by_label("Allowance XY (mm)").is_focused());
-    h.get_by_label(&format!("⚠ {}", problem.line()));
+    // Marked with the message in plain words (M2b.11).
+    h.get_by_label(&format!("⚠ {}", problem.cause()));
     // The summary points nowhere itself: its problems do.
     assert!(!h.state_mut().locate_message(summary.seq));
 }

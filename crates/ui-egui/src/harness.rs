@@ -433,6 +433,39 @@ impl<'h, 'a> Script<'h, 'a> {
     }
 }
 
+/// Opens the folded details of every message card on screen (M2b.11), as a user clicks
+/// *Details*: for tests that read a message as reported (its code, command and place).
+pub fn open_message_details(h: &mut Harness<'_, Shell>) {
+    let n = h.get_all_by_label(crate::messages::DETAILS).count();
+    for i in 0..n {
+        // Scrolled into the Messages tab's view first: a header outside it takes no click.
+        if let Some(node) = h.get_all_by_label(crate::messages::DETAILS).nth(i) {
+            node.scroll_to_me();
+        }
+        h.run();
+        if let Some(node) = h.get_all_by_label(crate::messages::DETAILS).nth(i) {
+            node.click();
+        }
+        h.run();
+    }
+}
+
+/// The owner's `.stp` case as the shell once sent it (fixed in #106): an import whose
+/// `job.edit` names the part's format `stp`, which the job format cannot read, so the edit is
+/// refused with `invalid_job` and, under it, `parse` at the patch in the params. Needs an open
+/// job; for the Messages tab's tests and snapshot (M2b.11).
+pub fn stp_params_error(shell: &mut Shell) {
+    let part = serde_json::json!({
+        "id": "bracket",
+        "source": { "path": "/w/bracket.stp", "sha256": "0".repeat(64), "format": "stp" },
+    });
+    shell.begin(crate::messages::Scope::Import);
+    shell.edit(
+        "job.edit",
+        serde_json::json!({ "patch": [{ "op": "add", "path": "/parts/-", "value": part }] }),
+    );
+}
+
 /// Where the middle of the first chord of curve `curve` of drawing `part` is on the 3D view's
 /// canvas, as drawn last frame (to click or hover a contour, M2b.6).
 pub fn contour_pos(shell: &Shell, part: &str, curve: usize) -> Option<egui::Pos2> {

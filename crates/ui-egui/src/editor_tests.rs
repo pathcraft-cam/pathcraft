@@ -21,6 +21,7 @@ use crate::harness::Script;
 use crate::harness::TALL;
 use crate::harness::harness_sized;
 use crate::harness::shell_with;
+use crate::messages::Message;
 use serde_json::Value;
 use serde_json::json;
 
@@ -211,6 +212,12 @@ fn a_failed_calculation_is_shown() {
     );
     click(&mut h, "Messages");
     h.get_by_label("· calculation of setup top");
+    // The code and the message as reported are in the folded details (M2b.11).
+    assert!(
+        h.query_by_label_contains(&format!("{}: ", m.code))
+            .is_none()
+    );
+    crate::harness::open_message_details(&mut h);
     h.get_by_label_contains(&format!("{}: ", m.code));
 }
 
@@ -242,16 +249,49 @@ fn bad_field_input_is_shown_and_nothing_is_sent() {
         2,
         "name, gauge length"
     );
-    // One message per field in the Messages tab, each pointing at its field.
-    let fields = h.state().messages().current().to_vec();
+    // One summary of the apply in the Messages tab (E6 of the UI review), and under it one
+    // message per field, each pointing at its field: an empty required one as "Required: …".
+    let all = h.state().messages().current().to_vec();
+    let [summary, fields @ ..] = all.as_slice() else {
+        panic!("{all:?}");
+    };
+    assert_eq!(summary.code, crate::messages::code::FIELDS_TO_FIX);
+    assert_eq!(
+        summary.text,
+        "2 required fields are empty (Tool name, Gauge length (mm)) and 6 do not read as \
+         their values (Tool number (T), Cutter diameter (mm), Flute length (mm), Shank diameter \
+         (mm), Stickout (mm), Flutes); nothing was sent"
+    );
     assert_eq!(fields.len(), 8, "{fields:?}");
     assert!(fields.iter().all(|m| {
-        m.code == crate::messages::code::INVALID_FIELD
+        m.part_of == Some(summary.seq)
             && m.field
                 .as_ref()
                 .is_some_and(|(editor, _)| editor == "new-tool")
     }));
+    let required: Vec<String> = fields
+        .iter()
+        .filter(|m| m.code == crate::messages::code::REQUIRED_FIELD)
+        .map(Message::headline)
+        .collect();
+    assert_eq!(
+        required,
+        ["Required: Tool name", "Required: Gauge length (mm)"]
+    );
+    assert_eq!(
+        fields
+            .iter()
+            .filter(|m| m.code == crate::messages::code::INVALID_FIELD)
+            .count(),
+        6
+    );
     click(&mut h, "Messages");
+    h.get_by_label("Fields to fill in or correct");
+    h.get_by_label("Required: Tool name");
+    h.get_by_label(
+        "Cutter diameter (mm): not a number: abc; nothing was sent (see the marked field).",
+    );
+    crate::harness::open_message_details(&mut h);
     h.get_by_label(
         "invalid_field: Cutter diameter (mm): not a number: abc; nothing was sent (see the \
          marked field)",
@@ -351,7 +391,7 @@ fn a_rejected_edit_is_shown_with_its_location() {
     assert_eq!(sent(&h), edits, "nothing was sent");
     let m = h.state().problem_lines();
     assert!(
-        m[0].starts_with("invalid_job: The job's validator (job.validate) found 1 problem(s)"),
+        m[0].starts_with("invalid_job: The job's validator found 1 problem; nothing was sent"),
         "{m:?}"
     );
     assert!(
@@ -360,7 +400,11 @@ fn a_rejected_edit_is_shown_with_its_location() {
     );
     h.get_by_label("⚠ [80.0, 60.0, -5.0] is not above min [0.0, 0.0, 0.0] on every axis");
     click(&mut h, "Messages");
-    h.get_by_label_contains("invalid_job: The job's validator (job.validate) found 1 problem(s)");
+    // The root cause first, the summary folded into its details (M2b.11).
+    h.get_by_label("Value out of range");
+    assert!(h.query_by_label("Problem in the job").is_none());
+    crate::harness::open_message_details(&mut h);
+    h.get_by_label_contains("invalid_job: The job's validator found 1 problem; nothing was sent");
     // The user's input stays in the field to be corrected.
     assert_eq!(
         h.get_by_label("Stock max (mm) z").value().as_deref(),
@@ -456,6 +500,8 @@ fn file_actions_report_their_errors() {
     click(&mut h, "Messages");
     type_into(&mut h, "Job file", "/w/missing.pcjob.json");
     click(&mut h, "Open");
+    h.get_by_label("File cannot be opened or saved");
+    crate::harness::open_message_details(&mut h);
     h.get_by_label_contains("io: cannot read /w/missing.pcjob.json");
     click(&mut h, "New job");
     click(&mut h, "Add setup");
@@ -463,6 +509,8 @@ fn file_actions_report_their_errors() {
     click(&mut h, "Add the setup");
     // Another new job over unsaved edits needs the explicit discard.
     click(&mut h, "New job");
+    h.get_by_label("Unsaved changes");
+    crate::harness::open_message_details(&mut h);
     h.get_by_label_contains("unsaved_changes:");
     assert_eq!(h.state().setups.len(), 1);
     type_into(&mut h, "Job file", "/w/out.pcjob.json");
@@ -477,6 +525,8 @@ fn file_actions_report_their_errors() {
     assert_eq!(h.state().setups.len(), 0, "{:?}", h.state().problem_lines());
     // A new job is unsaved too, so opening over it needs the discard.
     click(&mut h, "Open");
+    h.get_by_label("Unsaved changes");
+    crate::harness::open_message_details(&mut h);
     h.get_by_label_contains("unsaved_changes:");
     click(&mut h, "Discard unsaved edits");
     click(&mut h, "Open");
