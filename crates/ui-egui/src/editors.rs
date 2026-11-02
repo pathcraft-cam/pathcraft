@@ -208,8 +208,9 @@ pub(crate) fn follow_tool(form: &mut Form, job: &Value, setup: usize, kind: &str
             .as_deref()
             .is_none_or(|c| c.is_empty() || Some(c) == previous.as_deref());
         if untouched {
+            // A preset's value is the form's starting value, no unsaved change (M2b.20).
             let value = new.values.get(&key).cloned().unwrap_or_default();
-            form.values.insert(key, value);
+            form.set_loaded(&key, value);
         }
     }
     form.sources = new
@@ -244,28 +245,43 @@ impl Shell {
         form_in(&mut self.ws.forms, key, source, fields)
     }
 
-    /// Draws form `key` over `source` and an apply button. Returns the edited value when the
-    /// user applied it and every field read as its type; otherwise the problems are shown
-    /// beside the fields.
+    /// Whether form `key` has unsaved changes (M2b.20): its heading is marked.
+    pub(crate) fn form_changed(&self, key: &str) -> bool {
+        self.ws.forms.get(key).is_some_and(Form::changed)
+    }
+
+    /// Draws form `key` over `source` (the value at `place` in the job) and its footer with the
+    /// apply button. Returns the edited value when the user applied it and every field read as
+    /// its type; otherwise the problems are shown beside the fields.
     pub(crate) fn form_ui(
         &mut self,
         ui: &mut Ui,
         key: &str,
         source: &Value,
         fields: &[Field],
+        place: &Place,
         apply: &str,
     ) -> Option<Value> {
-        self.form_ui_with(ui, key, source, fields, apply, None).0
+        self.form_ui_with(ui, key, source, fields, place, apply, None)
+            .0
     }
 
     /// [`Shell::form_ui`] with a cancel button beside the apply button; the second value says
     /// whether it was clicked.
+    ///
+    /// The footer (M2b.20) holds *Apply* (or *Add*), *Revert* and the cancel button under a
+    /// line that says whether the form has unsaved changes; it stays at the bottom of the
+    /// panel's view while the form runs on below it ([`footer_ui`]). *Revert* loads the form
+    /// again from `source`. Leaving a field (a text field losing its focus, a choice or a switch
+    /// changed) checks the values once per change ([`Shell::check_on_leave`]).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn form_ui_with(
         &mut self,
         ui: &mut Ui,
         key: &str,
         source: &Value,
         fields: &[Field],
+        place: &Place,
         apply: &str,
         cancel: Option<&str>,
     ) -> (Option<Value>, bool) {
@@ -278,28 +294,35 @@ impl Shell {
             form.locate(&f.pointer, &f.note);
         }
         let top = ui.cursor().top();
+        // A located field is centred in the view by the form itself.
+        let locating = form.focus.is_some();
         form.ui(ui, key, fields);
         // Enter in one of the form's fields applies it (M2b.14).
         let drawn = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top());
         let entered = crate::shortcuts::enter_in(&mut self.basics.enter, ui, drawn);
-        ui.add_space(theme::space::XS);
-        let (applied, cancelled) = ui
-            .horizontal(|ui| {
-                let hover = crate::actions::with_shortcut(ui.ctx(), "Applies the editor", apply);
-                let a = ui
-                    .add(ActionButton::new(apply).icon(Icon::Verified).primary())
-                    .on_hover_text(hover);
-                let c = cancel.is_some_and(|c| theme::button(ui, c).clicked());
-                (a.clicked() || entered, c)
-            })
-            .inner;
-        ui.add_space(theme::space::M);
-        if cancelled {
-            return (None, true);
-        }
-        if !applied {
+        let state = FooterState {
+            changed: form.changed(),
+            elsewhere: form.elsewhere,
+            locating,
+        };
+        let clicked = footer_ui(ui, key, top, state, apply, cancel);
+        let left = std::mem::take(&mut form.left);
+        if clicked.revert {
+            *form = Form::load(fields, source);
+            ui.ctx().request_repaint();
             return (None, false);
         }
+        if clicked.cancel {
+            return (None, true);
+        }
+        if !(clicked.apply || entered) {
+            if left && form.values != form.checked {
+                self.check_on_leave(key, fields, place);
+            }
+            return (None, false);
+        }
+        // The apply checks the values itself.
+        form.checked = form.values.clone();
         self.msgs.begin(Scope::Edit(key.to_owned()));
         let built = form.build(fields);
         if built.is_none() {
@@ -351,22 +374,10 @@ impl Shell {
         (built, false)
     }
 
-    /// Checks the job as an edit of form `key` would leave it, with `value` at `place`, with
-    /// `job.validate`: the validator the engine runs on the edit itself. Each problem is marked
-    /// beside the field it names and listed in the Messages tab, under one `invalid_job`
-    /// message of the apply, with its place in the job; a marked one is linked to its field
-    /// (so *Locate* goes to the mark), one the form has no field for is located in the job.
-    /// `false` then, and the edit must not be sent.
-    pub(crate) fn validated(
-        &mut self,
-        key: &str,
-        fields: &[Field],
-        place: &Place,
-        value: &Value,
-    ) -> bool {
-        let Some(mut job) = self.ws.job.as_ref().map(|j| j.job.clone()) else {
-            return false;
-        };
+    /// The job as an edit would leave it, with `value` at `place`, and the pointer of `value`
+    /// in it.
+    fn edited_job(&self, place: &Place, value: &Value) -> Option<(Value, String)> {
+        let mut job = self.ws.job.as_ref().map(|j| j.job.clone())?;
         let base = match place {
             Place::At(ptr) => {
                 if let Some(slot) = job.pointer_mut(ptr) {
@@ -405,6 +416,86 @@ impl Shell {
                 }
             }
         };
+        Some((job, base))
+    }
+
+    /// Checks the values of form `key` when the user left one of its fields (M2b.20, review E4),
+    /// before anything is applied, and sends no edit: a field that does not read as its type is
+    /// marked once the user changed it (an empty field of a new item is not wrong yet), and once
+    /// every field reads, `job.validate` runs on the job as the edit would leave it, the same
+    /// check as *Apply*'s ([`Shell::validated`]), and each of its problems is marked beside its
+    /// field. A problem elsewhere in the job is counted under the form; *Apply* lists it. The
+    /// Messages tab is left to *Apply*; the command is in the Commands tab like every command.
+    fn check_on_leave(&mut self, key: &str, fields: &[Field], place: &Place) {
+        let Some(form) = self.ws.forms.get(key) else {
+            return;
+        };
+        let mut probe = form.clone();
+        let value = probe.build_all(fields);
+        let unreadable = std::mem::take(&mut probe.errors);
+        let mut found: BTreeMap<String, String> = BTreeMap::new();
+        let mut elsewhere = 0;
+        let validated = unreadable.is_empty();
+        let checked = match self.edited_job(place, &value).filter(|_| validated) {
+            Some((job, base)) => {
+                self.ws.on_leave.push(self.log.len());
+                Some((self.call("job.validate", json!({ "job": job })), base))
+            }
+            None => None,
+        };
+        if let Some((Err(e), base)) = checked {
+            for (pointer, message) in validator_problems(&e) {
+                let rel = pointer.as_deref().and_then(|p| inside(p, &base));
+                match rel.and_then(|r| probe.field_key(r)) {
+                    Some(k) => {
+                        let text = match found.remove(&k) {
+                            Some(e) if e != message => format!("{e}; {message}"),
+                            _ => message,
+                        };
+                        found.insert(k, text);
+                    }
+                    None => elsewhere += 1,
+                }
+            }
+        }
+        let Some(form) = self.ws.forms.get_mut(key) else {
+            return;
+        };
+        for (k, e) in unreadable {
+            if form.touched(&k) || form.errors.contains_key(&k) {
+                found.insert(k, e);
+            }
+        }
+        if !validated {
+            // The validator could not run: its marks stay on the fields not changed since.
+            for (k, e) in &form.errors {
+                if form.values.get(k) == form.checked.get(k) && !found.contains_key(k) {
+                    found.insert(k.clone(), e.clone());
+                }
+            }
+            elsewhere = form.elsewhere;
+        }
+        form.errors = found;
+        form.elsewhere = elsewhere;
+        form.checked = form.values.clone();
+    }
+
+    /// Checks the job as an edit of form `key` would leave it, with `value` at `place`, with
+    /// `job.validate`: the validator the engine runs on the edit itself. Each problem is marked
+    /// beside the field it names and listed in the Messages tab, under one `invalid_job`
+    /// message of the apply, with its place in the job; a marked one is linked to its field
+    /// (so *Locate* goes to the mark), one the form has no field for is located in the job.
+    /// `false` then, and the edit must not be sent.
+    pub(crate) fn validated(
+        &mut self,
+        key: &str,
+        fields: &[Field],
+        place: &Place,
+        value: &Value,
+    ) -> bool {
+        let Some((job, base)) = self.edited_job(place, value) else {
+            return false;
+        };
         let e = match self.call("job.validate", json!({ "job": job })) {
             Ok(_) => return true,
             Err(e) => e,
@@ -415,40 +506,15 @@ impl Shell {
             self.msgs.error(&e, "job.validate");
             return false;
         };
-        let diagnostics = if e.diagnostics.is_empty() {
-            vec![Diagnostic::new(
-                Severity::Error,
-                &e.code,
-                e.message.clone(),
-                e.location.clone(),
-            )]
-        } else {
-            e.diagnostics.clone()
-        };
+        form.elsewhere = 0;
         // Each problem with the field that shows it, if the form has one. A pointer into the
         // inline job (`/job/...`) becomes one into the job, as `job.edit` reports it, so that
         // the Messages tab locates it in the job's editors.
         let mut problems = Vec::new();
-        for d in diagnostics {
-            let pointer = match &d.location {
-                Some(Location::Param { pointer }) => {
-                    pointer.strip_prefix("/job").map(str::to_owned)
-                }
-                _ => None,
-            };
-            let message = if d.code == pathcraft_engine::code::INVALID_VALUE {
-                d.message.clone()
-            } else {
-                format!("{}: {}", d.code, d.message)
-            };
-            let inside = pointer.as_deref().and_then(|p| {
-                if p == base {
-                    Some("")
-                } else {
-                    p.strip_prefix(base.as_str()).filter(|r| r.starts_with('/'))
-                }
-            });
-            let field = match inside {
+        for d in diagnostics(&e) {
+            let pointer = job_pointer(&d);
+            let message = problem_text(&d);
+            let field = match pointer.as_deref().and_then(|p| inside(p, &base)) {
                 Some(rel) if form.mark(fields, rel, &message) => Some(rel.to_owned()),
                 _ => None,
             };
@@ -553,10 +619,12 @@ impl Shell {
             return;
         };
         let kind = op_kind(&op);
-        selection_header(
+        let key = format!("op:{id}");
+        editor_heading(
             ui,
             kind_icon(&kind),
             &format!("Operation {}", crate::labels::op_name(id, &kind)),
+            self.form_changed(&key),
         );
         if let Some(st) = self.op_status(id) {
             let (icon, color) = crate::left_panel::status_look(&st);
@@ -577,18 +645,17 @@ impl Shell {
         ui.add_space(theme::space::XS);
         let ctx = self.op_context(s, op["tool"].as_str().unwrap_or_default());
         let fields = op_fields(&kind, &ctx);
-        let key = format!("op:{id}");
-        let Some(new) = self.form_ui(ui, &key, &op, &fields, "Apply operation") else {
+        let place = Place::At(format!("/setups/{s}/operations/{o}"));
+        let Some(new) = self.form_ui(ui, &key, &op, &fields, &place, "Apply operation") else {
             return;
         };
         match merge_diff(&op, &new) {
             Some(changes) => {
-                let place = Place::At(format!("/setups/{s}/operations/{o}"));
                 if self.validated(&key, &fields, &place, &new) {
                     self.edit("op.update", json!({ "id": id, "changes": changes }));
                 }
             }
-            None => self.nothing_changed(),
+            None => self.nothing_changed(&key, &fields, &op),
         }
     }
 
@@ -611,13 +678,14 @@ impl Shell {
             "kind": { kind: new_kind(kind) },
             "feeds": {},
         });
-        selection_header(
+        editor_heading(
             ui,
             kind_icon(kind),
             &format!(
                 "New operation · {} · setup {setup_id}",
                 crate::labels::op_kind(kind)
             ),
+            self.form_changed("new-op"),
         );
         if no_tools {
             theme::status(
@@ -658,6 +726,7 @@ impl Shell {
             "new-op",
             &template,
             &fields,
+            &Place::NewOp(s),
             "Add the operation",
             Some("Cancel new operation"),
         );
@@ -685,7 +754,13 @@ impl Shell {
             return;
         };
         let part = j.job["parts"][i].clone();
-        selection_header(ui, Icon::Part, &format!("Part {id}"));
+        let key = format!("part:{id}");
+        editor_heading(
+            ui,
+            Icon::Part,
+            &format!("Part {id}"),
+            self.form_changed(&key),
+        );
         // The file's name; its whole path on hovering it.
         let path = part["source"]["path"].as_str().unwrap_or_default();
         let format = part["source"]["format"].as_str().unwrap_or_default();
@@ -700,10 +775,9 @@ impl Shell {
         .on_hover_text(path);
         ui.add_space(theme::space::XS);
         let fields = part_fields();
-        let key = format!("part:{id}");
-        let built = self.form_ui(ui, &key, &part, &fields, "Apply part");
+        let place = Place::At(format!("/parts/{i}"));
+        let built = self.form_ui(ui, &key, &part, &fields, &place, "Apply part");
         if let Some(new) = built {
-            let place = Place::At(format!("/parts/{i}"));
             self.patch_checked(&key, &fields, &place, &part, &new, &format!("part {id}"));
         }
         let hover = crate::actions::with_shortcut(
@@ -720,7 +794,12 @@ impl Shell {
         }
     }
 
-    fn nothing_changed(&mut self) {
+    /// An apply that changes nothing: said, and the form `key` loaded again from `source`, so
+    /// that a value typed differently ("6.0" for 6) no longer counts as a change.
+    fn nothing_changed(&mut self, key: &str, fields: &[Field], source: &Value) {
+        if let Some(f) = self.ws.forms.get_mut(key) {
+            *f = Form::load(fields, source);
+        }
         self.msgs.push(
             Severity::Info,
             code::NOTHING_CHANGED,
@@ -748,7 +827,7 @@ impl Shell {
         };
         let ops = json_patch(&base, old, new);
         if ops.is_empty() {
-            self.nothing_changed();
+            self.nothing_changed(key, fields, old);
             return;
         }
         if self.validated(key, fields, place, new) {
@@ -844,14 +923,19 @@ impl Shell {
                     return;
                 };
                 let old = tools.get(i).cloned().unwrap_or_default();
-                selection_header(ui, Icon::Tool, &format!("Tool {id}"));
+                let key = format!("tool:{id}");
+                editor_heading(
+                    ui,
+                    Icon::Tool,
+                    &format!("Tool {id}"),
+                    self.form_changed(&key),
+                );
                 demo_presets_note(ui, &old);
                 self.save_back_ui(ui, &id, &old);
-                let key = format!("tool:{id}");
-                if let Some(new) = self.form_ui(ui, &key, &old, &fields, "Apply tool") {
+                let place = Place::At(format!("/tools/{i}"));
+                if let Some(new) = self.form_ui(ui, &key, &old, &fields, &place, "Apply tool") {
                     // A demo preset whose numbers the user changed is no longer demo data.
                     let new = crate::tool_library::presets_changed_lose_demo(&old, &new);
-                    let place = Place::At(format!("/tools/{i}"));
                     self.patch_checked(&key, &fields, &place, &old, &new, &format!("tool {id}"));
                     if let Some(new_id) = new["id"].as_str()
                         && self
@@ -894,10 +978,11 @@ impl Shell {
                         "center_cutting": false,
                     }
                 });
-                selection_header(ui, Icon::Tool, "New tool");
-                if let Some(tool) = self.form_ui(ui, "new-tool", &template, &fields, "Add the tool")
+                editor_heading(ui, Icon::Tool, "New tool", self.form_changed("new-tool"));
+                let place = Place::Append("/tools".to_owned());
+                if let Some(tool) =
+                    self.form_ui(ui, "new-tool", &template, &fields, &place, "Add the tool")
                 {
-                    let place = Place::Append("/tools".to_owned());
                     if !self.validated("new-tool", &fields, &place, &tool) {
                         return;
                     }
@@ -933,9 +1018,226 @@ fn all_op_ids(job: &Value) -> std::collections::BTreeSet<String> {
         .collect()
 }
 
-/// The title above an editor: what is selected, with its icon.
-fn selection_header(ui: &mut Ui, icon: Icon, text: &str) {
-    ui.horizontal(|ui| {
+/// The problems of a failed `job.validate`: its diagnostics, or the error itself.
+fn diagnostics(e: &pathcraft_engine::CommandError) -> Vec<Diagnostic> {
+    if e.diagnostics.is_empty() {
+        vec![Diagnostic::new(
+            Severity::Error,
+            &e.code,
+            e.message.clone(),
+            e.location.clone(),
+        )]
+    } else {
+        e.diagnostics.clone()
+    }
+}
+
+/// A problem's pointer into the job: one into the inline job of `job.validate` (`/job/...`)
+/// without its `/job`.
+fn job_pointer(d: &Diagnostic) -> Option<String> {
+    match &d.location {
+        Some(Location::Param { pointer }) => pointer.strip_prefix("/job").map(str::to_owned),
+        _ => None,
+    }
+}
+
+/// A problem as shown beside its field: the validator's message, prefixed with its code when
+/// that is not `invalid_value`.
+fn problem_text(d: &Diagnostic) -> String {
+    if d.code == pathcraft_engine::code::INVALID_VALUE {
+        d.message.clone()
+    } else {
+        format!("{}: {}", d.code, d.message)
+    }
+}
+
+/// Each problem of a failed `job.validate` with its pointer into the job and its text.
+fn validator_problems(e: &pathcraft_engine::CommandError) -> Vec<(Option<String>, String)> {
+    diagnostics(e)
+        .iter()
+        .map(|d| (job_pointer(d), problem_text(d)))
+        .collect()
+}
+
+/// `pointer` relative to the edited value at `base` (`""` for the value itself), when it lies
+/// inside it.
+fn inside<'a>(pointer: &'a str, base: &str) -> Option<&'a str> {
+    if pointer == base {
+        Some("")
+    } else {
+        pointer.strip_prefix(base).filter(|r| r.starts_with('/'))
+    }
+}
+
+/// What an editor's footer shows besides its buttons.
+#[derive(Debug, Clone, Copy)]
+struct FooterState {
+    /// The form has unsaved changes.
+    changed: bool,
+    /// Problems the last check found elsewhere in the job.
+    elsewhere: usize,
+    /// The form focuses a located field this frame (and scrolls to it itself).
+    locating: bool,
+}
+
+/// What was clicked in an editor's footer.
+#[derive(Debug, Clone, Copy, Default)]
+struct FooterClicks {
+    apply: bool,
+    revert: bool,
+    cancel: bool,
+}
+
+/// *Revert*'s label for an editor whose apply button is `apply`: "Revert operation" for
+/// "Apply operation", "Revert new tool" for "Add the tool" (each editor's own, so that
+/// editors shown side by side keep their buttons apart).
+pub(crate) fn revert_label(apply: &str) -> String {
+    if let Some(rest) = apply.strip_prefix("Apply ") {
+        format!("Revert {rest}")
+    } else if let Some(rest) = apply.strip_prefix("Add the ") {
+        format!("Revert new {rest}")
+    } else {
+        "Revert".to_owned()
+    }
+}
+
+/// The status line of a changed editor's footer.
+pub(crate) const UNSAVED: &str = "Unsaved changes";
+/// The status line of an unchanged editor's footer.
+pub(crate) const SAVED: &str = "No unsaved changes";
+/// The mark beside a changed editor's heading.
+pub(crate) const MARK: &str = "unsaved";
+
+/// An editor's footer (M2b.20, review E3): whether the form has unsaved changes, then its
+/// apply button, *Revert* (enabled while there are changes) and the cancel button, if any. Its
+/// room is kept after the form; while that place lies below the view of the panel (`ui`'s clip
+/// rectangle, the scroll area's view), the footer is drawn at the bottom of the view instead,
+/// over the fields, never above the form's top `form_top`: the buttons stay in view however
+/// long the editor is. Its height is the last frame's, so the room kept matches it.
+fn footer_ui(
+    ui: &mut Ui,
+    key: &str,
+    form_top: f32,
+    state: FooterState,
+    apply: &str,
+    cancel: Option<&str>,
+) -> FooterClicks {
+    let id = egui::Id::new(("editor-footer", key));
+    let gap = theme::space::S;
+    let guess = 2.0 * ui.spacing().interact_size.y + 3.0 * gap;
+    let height: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(guess);
+    ui.add_space(theme::space::XS);
+    let width = ui.available_width();
+    let (natural, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    ui.add_space(theme::space::M);
+    let view = ui.clip_rect();
+    let y = natural
+        .top()
+        .min(view.bottom() - height)
+        .max(form_top.min(natural.top()));
+    let rect = egui::Rect::from_min_size(egui::pos2(natural.left(), y), natural.size());
+    let stuck = y < natural.top() - 0.5;
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt(("editor-footer", key))
+            .max_rect(rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    // Over the fields it covers: their colour, a line along its top, a shadow while it sits
+    // over them, and no click through it.
+    child.interact(rect, id.with("under"), egui::Sense::click());
+    if stuck {
+        let shadow =
+            egui::Rect::from_min_max(rect.left_top() - egui::vec2(0.0, 6.0), rect.right_top());
+        child
+            .painter()
+            .rect_filled(shadow, 0.0, theme::color::SHADOW.gamma_multiply(0.4));
+    }
+    child.painter().rect_filled(rect, 0.0, theme::color::PANEL);
+    child.painter().line_segment(
+        [rect.left_top(), rect.right_top()],
+        egui::Stroke::new(1.0, theme::color::GROUP_STROKE),
+    );
+    child.add_space(gap);
+    if state.changed {
+        theme::icon_text(&mut child, Icon::OutOfDate, theme::color::WARNING, UNSAVED)
+            .on_hover_text(
+                "The fields hold values not applied yet: Apply sends them (Enter in a field \
+                 does too), Revert drops them",
+            );
+    } else {
+        theme::hint(&mut child, SAVED);
+    }
+    if state.elsewhere > 0 {
+        theme::status(
+            &mut child,
+            theme::Severity::Warning,
+            match state.elsewhere {
+                1 => "1 problem elsewhere in the job: Apply lists it".to_owned(),
+                n => format!("{n} problems elsewhere in the job: Apply lists them"),
+            },
+        );
+    }
+    child.add_space(theme::space::XS);
+    let mut clicked = FooterClicks::default();
+    let narrow = width < 290.0;
+    child.horizontal_wrapped(|ui| {
+        let hover = crate::actions::with_shortcut(ui.ctx(), "Applies the editor", apply);
+        clicked.apply = ui
+            .add(ActionButton::new(apply).icon(Icon::Verified).primary())
+            .on_hover_text(hover)
+            .clicked();
+        // Its icon alone where a panel is too narrow for both buttons on one line; its label
+        // stays its accessibility label and heads its tooltip.
+        let revert = revert_label(apply);
+        let button = if narrow {
+            ActionButton::icon_only(Icon::Undo, &revert)
+        } else {
+            ActionButton::new(&revert).icon(Icon::Undo)
+        };
+        clicked.revert = ui
+            .add_enabled(state.changed, button)
+            .on_hover_text(format!(
+                "{revert}: drops the edits not applied yet; the fields show the values as \
+                 they are in the job (runs no command)"
+            ))
+            .on_disabled_hover_text(format!("{revert}: nothing to revert, no field was changed"))
+            .clicked();
+        clicked.cancel = cancel.is_some_and(|c| theme::button(ui, c).clicked());
+    });
+    let used = child.min_rect().height() + gap;
+    if (used - height).abs() > 0.5 {
+        ui.data_mut(|d| d.insert_temp(id, used));
+        ui.ctx().request_repaint();
+    }
+    // A field newly given the keyboard focus under the footer scrolls up above it, once per
+    // focus (a scroll area that cannot scroll further leaves it there).
+    let scrolled_for = id.with("scrolled-for");
+    let focused = ui.ctx().memory(|m| m.focused());
+    let handled: Option<egui::Id> = ui.data(|d| d.get_temp(scrolled_for));
+    if stuck
+        && !state.locating
+        && let Some(focused) = focused
+        && handled != Some(focused)
+        && let Some(r) = ui.ctx().read_response(focused)
+        && r.layer_id == ui.layer_id()
+        && r.rect.top() >= form_top
+        && r.rect.bottom() > rect.top()
+        && r.rect.top() < rect.bottom()
+    {
+        ui.data_mut(|d| d.insert_temp(scrolled_for, focused));
+        // The field and the footer's height under it brought into view, as egui scrolls to
+        // a widget.
+        let room = r.rect.with_max_y(r.rect.bottom() + rect.height() + gap);
+        ui.scroll_to_rect(room, None);
+    }
+    clicked
+}
+
+/// The title above an editor: what is selected, with its icon, and a mark while its form has
+/// unsaved changes (M2b.20).
+pub(crate) fn editor_heading(ui: &mut Ui, icon: Icon, text: &str, changed: bool) {
+    ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = theme::space::S;
         theme::icon(
             ui,
@@ -944,7 +1246,20 @@ fn selection_header(ui: &mut Ui, icon: Icon, text: &str) {
             theme::color::ACCENT_STROKE,
         );
         theme::title(ui, text);
+        if changed {
+            ui.label(
+                egui::RichText::new(format!("● {MARK}"))
+                    .size(theme::size::SMALL)
+                    .color(theme::color::WARNING),
+            )
+            .on_hover_text("This editor has changes not applied yet");
+        }
     });
+}
+
+/// The title above an editor that edits nothing (a library tool).
+fn selection_header(ui: &mut Ui, icon: Icon, text: &str) {
+    editor_heading(ui, icon, text, false);
 }
 
 #[cfg(test)]

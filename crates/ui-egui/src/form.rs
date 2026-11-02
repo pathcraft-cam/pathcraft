@@ -160,6 +160,36 @@ pub(crate) struct Field {
     pub labels: Option<&'static Table>,
     /// A drawn corner picker in place of a variant's side choices (the coordinate origin).
     pub picker: Option<CornerPicker>,
+    /// The number in a second unit, shown live on the line under it (M2b.20).
+    pub also: Option<Also>,
+}
+
+/// A number field's value shown in a second unit as well (M2b.20): a stepover as a fraction of
+/// the tool diameter also in mm, and one in mm also as a fraction, `0.4 × Ø = 2.4 mm`. The
+/// value written stays the field's own.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Also {
+    /// The second value is the field's times this (the tool diameter, or its inverse).
+    pub factor: f64,
+    /// The second value's unit (one of [`theme::UNITS`]).
+    pub unit: &'static str,
+}
+
+impl Also {
+    /// `0.4 × Ø = 2.4 mm` for `text` in a field of unit `own`; nothing when `text` is no
+    /// finite number.
+    pub fn text(&self, text: &str, own: &str) -> Option<String> {
+        let v = text.trim().parse::<f64>().ok().filter(|v| v.is_finite())?;
+        let other = v * self.factor;
+        other.is_finite().then(|| {
+            format!(
+                "{} {own} = {} {}",
+                crate::status_bar::mm(v),
+                crate::status_bar::mm(other),
+                self.unit
+            )
+        })
+    }
 }
 
 /// A [`Kind::Variant`] whose `corner` variant has the body `{x, y, z}` of a box corner (`x`
@@ -183,7 +213,14 @@ impl Field {
             placeholder: None,
             labels: None,
             picker: None,
+            also: None,
         }
+    }
+
+    /// With its value shown in a second unit too ([`Also`]).
+    pub fn also(mut self, factor: f64, unit: &'static str) -> Self {
+        self.also = Some(Also { factor, unit });
+        self
     }
 
     /// With words for the format's values of a choice or variant.
@@ -311,6 +348,18 @@ pub(crate) struct Form {
     pub focus: Option<String>,
     /// The field focused last (for tests and `ui.state`).
     pub focused: Option<String>,
+    /// The values as loaded (and as a new operation's preset filled them): a form whose values
+    /// differ has unsaved changes ([`Form::changed`], M2b.20).
+    pub loaded: BTreeMap<String, String>,
+    /// The values when they were last checked on leaving a field ([`Form::left`]), so that a
+    /// check runs at most once per change.
+    pub checked: BTreeMap<String, String>,
+    /// Whether the user left a field this frame: a text field lost its focus, or a choice or a
+    /// switch changed. The editor then checks the values ([`crate::Shell::form_ui_with`]).
+    pub left: bool,
+    /// How many problems the last check on leaving a field found outside the fields of the
+    /// form (another part of the job): *Apply* lists them.
+    pub elsewhere: usize,
 }
 
 impl Form {
@@ -322,7 +371,37 @@ impl Form {
         for field in fields {
             f.load_field(field, "", source);
         }
+        f.loaded = f.values.clone();
+        f.checked = f.values.clone();
         f
+    }
+
+    /// Whether the values differ from those loaded: the editor has unsaved changes. Spaces
+    /// around a value do not count, as they do not when it is read.
+    pub fn changed(&self) -> bool {
+        self.values.len() != self.loaded.len()
+            || self
+                .values
+                .iter()
+                .any(|(k, v)| self.loaded.get(k).is_none_or(|l| l.trim() != v.trim()))
+    }
+
+    /// Whether the user changed field `key`: its value differs from the one loaded, or it is a
+    /// new one (an added list item's) that is no longer empty.
+    pub fn touched(&self, key: &str) -> bool {
+        let now = self.text(key);
+        match self.loaded.get(key) {
+            Some(l) => l.trim() != now,
+            None => !now.is_empty(),
+        }
+    }
+
+    /// Takes `value` for field `key` as if it had been loaded (a preset's default filled in):
+    /// it is no unsaved change.
+    pub fn set_loaded(&mut self, key: &str, value: String) {
+        self.loaded.insert(key.to_owned(), value.clone());
+        self.checked.insert(key.to_owned(), value.clone());
+        self.values.insert(key.to_owned(), value);
     }
 
     fn load_field(&mut self, field: &Field, base: &str, root: &Value) {
@@ -488,6 +567,13 @@ impl Form {
     /// The edited value: the source with every field written in. `None` when a field does not
     /// read as its type; the problems are then in `errors`.
     pub fn build(&mut self, fields: &[Field]) -> Option<Value> {
+        let out = self.build_all(fields);
+        self.errors.is_empty().then_some(out)
+    }
+
+    /// The edited value with every field that reads written in, and the problems of those that
+    /// do not in `errors` (their values stay as in the source).
+    pub fn build_all(&mut self, fields: &[Field]) -> Value {
         self.errors.clear();
         self.problems.clear();
         self.missing.clear();
@@ -495,7 +581,7 @@ impl Form {
         for field in fields {
             self.build_field(field, "", &mut out);
         }
-        self.errors.is_empty().then_some(out)
+        out
     }
 
     fn text(&self, key: &str) -> &str {
@@ -790,11 +876,29 @@ impl Form {
             .get(key)
             .filter(|(v, _)| self.text(key) == v.trim())
             .map(|(_, s)| s.as_str());
-        match (field.hint.as_deref(), source) {
+        let hint = match (field.hint.as_deref(), source) {
             (Some(h), Some(s)) => Some(format!("{h} · {s}")),
             (Some(h), None) => Some(h.to_owned()),
             (None, Some(s)) => Some(s.to_owned()),
             (None, None) => None,
+        };
+        // The value in its second unit first, live (M2b.20): the typed value, else the default
+        // the empty field stands for.
+        let also = field.also.and_then(|a| {
+            let own = theme::split_unit(&field.label).1?;
+            let typed = self.text(key);
+            match a.text(typed, own) {
+                Some(t) => Some(t),
+                None if typed.is_empty() => {
+                    let d = a.text(field.placeholder.as_deref()?, own)?;
+                    Some(format!("default {d}"))
+                }
+                None => None,
+            }
+        });
+        match (also, hint) {
+            (Some(a), Some(h)) => Some(format!("{a} · {h}")),
+            (a, h) => a.or(h),
         }
     }
 
@@ -855,6 +959,7 @@ impl Form {
             })
             .inner;
         let ckey = format!("{key}#");
+        self.left |= clicked.is_some();
         match clicked {
             Some(Spot::Corner { x, y, z }) => {
                 self.values.insert(ckey, p.corner.clone());
@@ -903,10 +1008,24 @@ impl Form {
         let hint = hint.as_deref();
         match &field.kind {
             Kind::Num { required } | Kind::Int { required } | Kind::Text { required } => {
-                let shown = match (required, &field.placeholder) {
+                let mut shown = match (required, &field.placeholder) {
                     (true, _) => "required",
                     (false, Some(p)) => p.as_str(),
                     (false, None) => "default",
+                };
+                // A default too long for the field is shown whole under it, the field saying
+                // "default" (M2b.20: nothing cut short).
+                let unit = theme::split_unit(&field.label).1.is_some();
+                let longer;
+                let hint = if theme::fits(ui, shown, theme::field_width(ui, unit) - 10.0) {
+                    hint
+                } else {
+                    longer = match hint {
+                        Some(h) => format!("Empty: {shown} · {h}"),
+                        None => format!("Empty: {shown}"),
+                    };
+                    shown = "default";
+                    Some(longer.as_str())
                 };
                 let error = self.error_text(&key);
                 let row =
@@ -916,6 +1035,7 @@ impl Form {
                     theme::text_edit(ui, &mut s, &field.label, shown, w)
                 });
                 self.take_focus(&key, &r);
+                self.left |= r.lost_focus();
                 self.values.insert(key, s);
             }
             Kind::Bool => {
@@ -926,6 +1046,7 @@ impl Form {
                 self.take_focus(&key, &r);
                 if r.changed() {
                     self.values.insert(key, b.to_string());
+                    self.left = true;
                 }
             }
             Kind::Choice(options) => {
@@ -958,6 +1079,7 @@ impl Form {
                 self.take_focus(&key, &r);
                 if chosen != current {
                     self.values.insert(key.clone(), chosen);
+                    self.left = true;
                 }
             }
             Kind::IntList { first } => {
@@ -972,6 +1094,7 @@ impl Form {
                     theme::text_edit(ui, &mut s, &field.label, &example, w)
                 });
                 self.take_focus(&key, &r);
+                self.left |= r.lost_focus();
                 self.values.insert(key, s);
             }
             Kind::Nums { n, required } => {
@@ -1004,6 +1127,7 @@ impl Form {
                             let mut s = self.values.get(&k).cloned().unwrap_or_default();
                             let r = theme::text_edit(ui, &mut s, &label, "", each);
                             self.take_focus(&k, &r);
+                            self.left |= r.lost_focus();
                             self.values.insert(k, s);
                         }
                     });
@@ -1056,6 +1180,7 @@ impl Form {
                 self.take_focus(&ckey, &r);
                 if chosen != current {
                     self.values.insert(ckey.clone(), chosen.clone());
+                    self.left = true;
                 }
                 if let Some(p) = &field.picker
                     && self.picker_ui(ui, salt, &key, p, &chosen, variants)
@@ -1091,6 +1216,7 @@ impl Form {
                 self.take_focus(&ckey, &r);
                 if chosen != current {
                     self.values.insert(ckey.clone(), chosen.clone());
+                    self.left = true;
                 }
                 if let Some(var) = variants.iter().find(|v| v.name == chosen) {
                     ui.indent(format!("{salt}{key}/indent"), |ui| {
@@ -1110,6 +1236,7 @@ impl Form {
                     self.take_focus(&ckey, &r);
                     if r.changed() {
                         self.values.insert(ckey, on.to_string());
+                        self.left = true;
                     }
                 }
                 if on {
@@ -1209,13 +1336,19 @@ impl Form {
                         .color(theme::color::HINT);
                     ui.label(small);
                     let label = format!("{} {axis}", field.label);
+                    // "required" or "default" where it fits; a part too narrow for it shows
+                    // none (the label's dot, or the hint, says it), never a cut word (M2b.20).
+                    let shown = if theme::fits(ui, shown, each - 10.0) {
+                        shown
+                    } else {
+                        ""
+                    };
                     responses.push(theme::text_edit(ui, t, &label, shown, each));
                 }
             }
             responses
         };
-        let full = ui.available_width();
-        let column = full - theme::label_width(full) - 60.0;
+        let column = theme::field_width(ui, row.unit.is_some());
         let responses = if column / n.max(1) as f32 >= 50.0 {
             theme::field_row(ui, row, |ui, w| parts(ui, w, &mut texts))
         } else {
@@ -1235,6 +1368,7 @@ impl Form {
         };
         for (k, r) in keys.iter().zip(&responses) {
             self.take_focus(k, r);
+            self.left |= r.lost_focus();
         }
         for (k, t) in keys.iter().zip(texts) {
             self.values.insert(k.clone(), t);
@@ -1351,7 +1485,8 @@ fn combo(
     let r = egui::ComboBox::from_id_salt(id)
         .selected_text(shown)
         .width(width)
-        .truncate()
+        // A choice too long for the field wraps, never cut short (M2b.20).
+        .wrap()
         .show_ui(ui, |ui| {
             for (value, text) in options {
                 ui.selectable_value(chosen, value.clone(), *text);

@@ -1,0 +1,342 @@
+//! M2b.20, editor ergonomics (review E2–E5): *Apply* and *Revert* stay in view below a long
+//! editor, a changed editor is marked and *Revert* drops its edits, Enter applies, leaving a
+//! field checks its value with `job.validate` once per change and sends no edit, the stepover
+//! shows in both units, and no label, unit or default is cut short.
+
+use super::*;
+use crate::harness::NodeT;
+use egui::Key;
+use egui::Vec2;
+
+const SMALL: Vec2 = Vec2::new(800.0, 600.0);
+const LARGE: Vec2 = Vec2::new(1280.0, 800.0);
+
+/// `h` drawn at `size`, settled.
+fn resize(h: &mut Harness<'_, Shell>, size: Vec2) {
+    h.set_size(size);
+    h.run();
+}
+
+/// The checks run on leaving a field so far.
+fn on_leave(h: &Harness<'_, Shell>) -> usize {
+    h.state().checks_on_leave().len()
+}
+
+/// Every `job.validate` the shell ran.
+fn validates(h: &Harness<'_, Shell>) -> usize {
+    h.state()
+        .log()
+        .iter()
+        .filter(|r| r.id == "job.validate")
+        .count()
+}
+
+fn pocket_value(h: &Harness<'_, Shell>, pointer: &str) -> Value {
+    let job = h.state().job().cloned().unwrap();
+    job.pointer(&format!("/setups/0/operations/0{pointer}"))
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+/// The rectangle the inspector's editors are seen in: under its heading, above the bottom
+/// panel's tabs.
+fn inspector_view(h: &Harness<'_, Shell>) -> egui::Rect {
+    let top = h.get_by_label("Inspector").rect().bottom();
+    let bottom = h.get_by_label("Verify").rect().top();
+    let x = h.get_by_label("Inspector").rect().left();
+    egui::Rect::from_x_y_ranges(x..=x + 400.0, top..=bottom)
+}
+
+/// In a long editor at 800 × 600 (the pocket with its Advanced section open), *Apply* and
+/// *Revert* stay in the inspector's view wherever it is scrolled: at the top of the form, with
+/// fields running on below them, and at its end.
+#[test]
+fn the_buttons_stay_in_view_in_a_long_editor_at_800x600() {
+    let mut h = pocket_job();
+    click(&mut h, "Advanced operation fields");
+    resize(&mut h, SMALL);
+    let view = inspector_view(&h);
+    let role = egui::accesskit::Role::ComboBox;
+    for (end, label) in [("top", "Tool"), ("end", "Retract")] {
+        h.get_by_role_and_label(role, label).scroll_to_me();
+        h.run();
+        for button in ["Apply operation", "Revert operation"] {
+            let r = h.get_by_label(button).rect();
+            assert!(
+                view.expand(1.0).contains_rect(r),
+                "{button} at the form's {end}: {r:?} not in {view:?}"
+            );
+        }
+    }
+    // Scrolled to the top, the form runs on below the buttons: they are not at its end.
+    h.get_by_role_and_label(role, "Tool").scroll_to_me();
+    h.run();
+    let apply = h.get_by_label("Apply operation").rect();
+    let retract = h.get_by_role_and_label(role, "Retract").rect();
+    assert!(retract.top() > apply.bottom(), "{retract:?} {apply:?}");
+    // The same in the setup's editor in the left panel.
+    click(&mut h, "Setup");
+    click(&mut h, "Advanced setup fields");
+    h.get_by_label("Setup name").scroll_to_me();
+    h.run();
+    let apply = h.get_by_label("Apply setup").rect();
+    let left_top = h.get_by_label("Setup").rect().bottom();
+    let left_bottom = h.get_by_label("Verify").rect().top();
+    assert!(
+        apply.top() > left_top && apply.bottom() < left_bottom,
+        "{apply:?}"
+    );
+}
+
+/// A changed editor is marked on its heading and in its footer; *Revert* drops the edits
+/// without a command; an apply clears the mark, and so does one that changes nothing ("2.0"
+/// for 2 is no change).
+#[test]
+fn a_changed_editor_is_marked_and_revert_drops_the_edits() {
+    let mut h = pocket_job();
+    assert!(!shown(&h, MARK));
+    h.get_by_label(SAVED);
+    let revert = h.get_by_label("Revert operation");
+    assert!(revert.accesskit_node().is_disabled());
+
+    type_into(&mut h, "Step down (mm)", "1.5");
+    h.get_by_label(&format!("● {MARK}"));
+    h.get_by_label(UNSAVED);
+    assert!(
+        !h.get_by_label("Revert operation")
+            .accesskit_node()
+            .is_disabled()
+    );
+    let n = h.state().log().len();
+    click(&mut h, "Revert operation");
+    assert_eq!(h.state().log().len(), n, "Revert runs no command");
+    assert_eq!(
+        h.state().ws.forms["op:pocket"].values["/heights/step_down"],
+        "2"
+    );
+    assert!(!shown(&h, &format!("● {MARK}")));
+    h.get_by_label(SAVED);
+    assert_eq!(pocket_value(&h, "/heights/step_down"), json!(2.0));
+
+    // Applied, the mark goes: the form loads again from the changed job.
+    type_into(&mut h, "Step down (mm)", "1.5");
+    click(&mut h, "Apply operation");
+    assert_eq!(pocket_value(&h, "/heights/step_down"), json!(1.5));
+    assert!(!shown(&h, &format!("● {MARK}")));
+
+    // The same value typed another way changes nothing, and the mark goes with the apply.
+    type_into(&mut h, "Step down (mm)", "1.50");
+    h.get_by_label(&format!("● {MARK}"));
+    let sent = edits_sent(&h);
+    click(&mut h, "Apply operation");
+    assert_eq!(edits_sent(&h), sent);
+    assert!(!shown(&h, &format!("● {MARK}")));
+
+    // Every editor names its own Revert.
+    for (apply, revert) in [
+        ("Apply operation", "Revert operation"),
+        ("Apply setup", "Revert setup"),
+        ("Add the tool", "Revert new tool"),
+        ("Add the operation", "Revert new operation"),
+    ] {
+        assert_eq!(revert_label(apply), revert);
+        assert!(crate::actions::LOCAL.contains(&revert), "{revert}");
+    }
+}
+
+/// Enter in a field applies the editor (M2b.14), also at 800 × 600 where the footer sits over
+/// the form, for a field at the form's end.
+#[test]
+fn enter_applies_with_the_footer_in_view() {
+    let mut h = pocket_job();
+    resize(&mut h, SMALL);
+    let sent = edits_sent(&h);
+    type_into(&mut h, "Plunge feed (mm/min)", "250");
+    assert!(h.get_by_label("Plunge feed (mm/min)").is_focused());
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(edits_sent(&h), sent + 1);
+    assert_eq!(pocket_value(&h, "/feeds/plunge"), json!(250.0));
+    assert!(!shown(&h, &format!("● {MARK}")));
+}
+
+/// Leaving a field checks the values: once every field reads, `job.validate` runs on the job
+/// as the edit would leave it, once per change, and its problem is marked beside the field
+/// before *Apply*, with no edit sent and nothing in the Messages tab. A value that does not
+/// read is marked without a command.
+#[test]
+fn leaving_a_field_marks_a_bad_value_without_sending_an_edit() {
+    let mut h = pocket_job();
+    let sent = edits_sent(&h);
+    let (checks, runs) = (on_leave(&h), validates(&h));
+    let messages = h.state().messages().current().len();
+
+    type_into(&mut h, "Stepover (× Ø)", "1.5");
+    assert_eq!(on_leave(&h), checks, "typing is no leaving");
+    // Into another field: the stepover is left.
+    click(&mut h, "Step down (mm)");
+    assert_eq!(on_leave(&h), checks + 1);
+    assert_eq!(validates(&h), runs + 1);
+    h.get_by_label("⚠ must be above 0 and at most 1, is 1.5");
+    // Leaving again without a change, and frames going by, check nothing more.
+    click(&mut h, "Cut feed (mm/min)");
+    click(&mut h, "Step down (mm)");
+    h.run();
+    assert_eq!(validates(&h), runs + 1);
+    assert_eq!(edits_sent(&h), sent);
+    assert_eq!(h.state().messages().current().len(), messages);
+    // The check is the one Apply runs, on an inline job.
+    let i = *h.state().checks_on_leave().last().unwrap();
+    let r = &h.state().log()[i];
+    assert_eq!(r.id, "job.validate");
+    assert_eq!(
+        r.params["job"]["setups"][0]["operations"][0]["kind"]["pocket"]["stepover"],
+        json!(1.5)
+    );
+
+    // A value that does not read is marked on leaving it, without a command.
+    type_into(&mut h, "Cut feed (mm/min)", "fast");
+    click(&mut h, "Step down (mm)");
+    assert_eq!(validates(&h), runs + 1);
+    h.get_by_label("⚠ not a number: fast");
+    // Corrected, both marks go once the values are checked again.
+    type_into(&mut h, "Cut feed (mm/min)", "1000");
+    type_into(&mut h, "Stepover (× Ø)", "0.5");
+    click(&mut h, "Step down (mm)");
+    // One check on leaving the feed (the stepover still 1.5), one on leaving the stepover.
+    assert_eq!(validates(&h), runs + 3);
+    assert!(!shown(&h, "⚠ must be above 0 and at most 1, is 0.5"));
+    assert!(h.query_by_label_contains("⚠").is_none());
+    assert_eq!(edits_sent(&h), sent);
+    // Apply then sends the edit, after its own check.
+    click(&mut h, "Apply operation");
+    assert_eq!(edits_sent(&h), sent + 1);
+    assert_eq!(validates(&h), runs + 4);
+}
+
+/// A new operation's empty required fields are not marked when the user leaves another field:
+/// they are not wrong yet, and the validator waits until every field reads.
+#[test]
+fn leaving_a_field_of_a_new_operation_marks_only_what_was_changed() {
+    let mut h = pocket_job();
+    click(&mut h, "Toolpaths");
+    click(&mut h, "Add pocket");
+    let runs = validates(&h);
+    type_into(&mut h, "Stepover (× Ø)", "abc");
+    click(&mut h, "Operation id");
+    h.get_by_label("⚠ not a number: abc");
+    assert!(!shown(&h, "⚠ required"));
+    assert_eq!(validates(&h), runs);
+}
+
+/// The stepover in both units, from the operation's tool (a 6 mm cutter): a pocket's fraction
+/// of the diameter also in mm, a raster's mm also as a fraction, live as it is typed, and the
+/// default an empty field stands for.
+#[test]
+fn the_stepover_shows_in_both_units() {
+    let mut h = pocket_job();
+    h.get_by_label_contains("0.4 × Ø = 2.4 mm · Distance between passes");
+    type_into(&mut h, "Stepover (× Ø)", "0.5");
+    h.get_by_label_contains("0.5 × Ø = 3 mm");
+    // Empty, the format's default.
+    type_into(&mut h, "Stepover (× Ø)", "");
+    h.get_by_label_contains("default 0.4 × Ø = 2.4 mm");
+
+    let mut h = solid_job();
+    click(&mut h, "Geometry & operations");
+    click(&mut h, "shallow · Raster finishing · ball6");
+    h.get_by_label_contains("1 mm = 0.167 × Ø");
+    type_into(&mut h, "Stepover (mm)", "1.2");
+    h.get_by_label_contains("1.2 mm = 0.2 × Ø");
+    click(&mut h, "rough · Z-level roughing · ball6");
+    h.get_by_label_contains("0.3 × Ø = 1.8 mm");
+
+    // Without a tool diameter there is no second value.
+    let ctx = OpContext::default();
+    for kind in ["pocket", "dropcutter"] {
+        walk(&op_fields(kind, &ctx), false, &mut |f, _| {
+            assert!(f.also.is_none(), "{}", f.label);
+        });
+    }
+}
+
+/// No field label, unit, choice or default is cut short in any editor at 1280 × 800 or
+/// 800 × 600 (review E2: "mm/…", "Verify against …", "default (the only …"): every editor
+/// drawn with its Advanced section open, the texts noted as cut (`theme::take_cuts`) are none.
+#[test]
+fn no_label_unit_or_default_is_cut_in_the_editors() {
+    let mut h = pocket_job();
+    let mut cut = Vec::new();
+    for size in [LARGE, SMALL] {
+        resize(&mut h, size);
+        let mut look = |h: &mut Harness<'_, Shell>, what: &str| {
+            h.run();
+            for c in theme::take_cuts(&h.ctx) {
+                cut.push(format!("{what} at {size:?}: {c:?}"));
+            }
+        };
+        theme::take_cuts(&h.ctx);
+        click(&mut h, "Geometry & operations");
+        click(&mut h, "pocket · Pocket · flat6");
+        open_advanced(&mut h, "Advanced operation fields");
+        look(&mut h, "pocket");
+        click(&mut h, "Toolpaths");
+        for (kind, label) in crate::ribbon::OP_KINDS {
+            if !h.query_by_label(label).is_some() {
+                continue;
+            }
+            click(&mut h, label);
+            open_advanced(&mut h, "Advanced operation fields");
+            look(&mut h, kind);
+        }
+        click(&mut h, "Cancel new operation");
+        click(&mut h, "Setup");
+        open_advanced(&mut h, "Advanced setup fields");
+        look(&mut h, "setup");
+        click(&mut h, "Job");
+        click(&mut h, "Add setup");
+        open_advanced(&mut h, "Advanced setup fields");
+        look(&mut h, "new setup");
+        click(&mut h, "Cancel new setup");
+        click(&mut h, "Geometry & operations");
+        click(&mut h, "plate · DXF drawing · mm");
+        open_advanced(&mut h, "Advanced part fields");
+        look(&mut h, "part");
+        click(&mut h, "Job");
+        click(&mut h, "Edit tools");
+        click(&mut h, "T1 flat6 · 6 mm flat");
+        open_advanced(&mut h, "Advanced tool fields");
+        look(&mut h, "tool");
+        click(&mut h, "Close window");
+    }
+    assert!(cut.is_empty(), "{cut:#?}");
+}
+
+/// Opens the collapsed Advanced section labelled `label` unless a field in it shows.
+fn open_advanced(h: &mut Harness<'_, Shell>, label: &str) {
+    let inside = match label {
+        "Advanced operation fields" => "Retract",
+        "Advanced setup fields" => "Workholding",
+        "Advanced part fields" => "Rotate, scale, mirror row 1 column 1",
+        _ => "Measured diameter (mm)",
+    };
+    if !shown(h, inside) {
+        click(h, label);
+    }
+    assert!(shown(h, inside), "{label}: {inside}");
+}
+
+/// The detector the test above relies on sees a cut: a default wider than its field.
+#[test]
+fn a_default_wider_than_its_field_is_noted_as_cut() {
+    let mut h = egui_kittest::Harness::builder()
+        .with_size([300.0, 100.0])
+        .build_ui(|ui| {
+            let mut s = String::new();
+            theme::text_edit(ui, &mut s, "Narrow", "a default far too long to fit", 60.0);
+        });
+    h.run();
+    assert_eq!(theme::take_cuts(&h.ctx), ["a default far too long to fit"]);
+    // Taken, they are gone.
+    assert!(theme::take_cuts(&h.ctx).is_empty());
+}

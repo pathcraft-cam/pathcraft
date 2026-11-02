@@ -5,6 +5,7 @@
 use crate::LeftTab;
 use crate::Shell;
 use crate::editors::Place;
+use crate::editors::editor_heading;
 use crate::editors::kind_icon;
 use crate::editors::op_kind;
 use crate::editors::setup_fields;
@@ -64,13 +65,16 @@ impl Shell {
                 "wcs": { "register": "G54" },
                 "operations": [],
             });
-            setup_header(ui, "New setup");
+            let changed = self.form_changed("new-setup");
+            editor_heading(ui, Icon::Setup, "New setup", changed);
             let fields = setup_fields(&parts, true);
+            let place = Place::Append("/setups".to_owned());
             let (built, cancel) = self.form_ui_with(
                 ui,
                 "new-setup",
                 &template,
                 &fields,
+                &place,
                 "Add the setup",
                 Some("Cancel new setup"),
             );
@@ -80,7 +84,6 @@ impl Shell {
                 return;
             }
             if let Some(setup) = built {
-                let place = Place::Append("/setups".to_owned());
                 if !self.validated("new-setup", &fields, &place, &setup) {
                     return;
                 }
@@ -110,14 +113,15 @@ impl Shell {
             return;
         };
         let id = setup["id"].as_str().unwrap_or_default().to_owned();
-        setup_header(ui, &format!("Setup {id}"));
+        let key = format!("setup:{id}");
+        let changed = self.form_changed(&key);
+        editor_heading(ui, Icon::Setup, &format!("Setup {id}"), changed);
         if let Some(n) = setup["fixtures"].as_array().map(Vec::len) {
             theme::hint(ui, format!("Fixtures: {n} (kept; edited with job.edit)"));
         }
         let fields = setup_fields(&parts, false);
-        let key = format!("setup:{id}");
-        if let Some(new) = self.form_ui(ui, &key, &setup, &fields, "Apply setup") {
-            let place = Place::At(format!("/setups/{i}"));
+        let place = Place::At(format!("/setups/{i}"));
+        if let Some(new) = self.form_ui(ui, &key, &setup, &fields, &place, "Apply setup") {
             let summary = format!("setup {id}");
             self.patch_checked(&key, &fields, &place, &setup, &new, &summary);
         }
@@ -315,19 +319,5 @@ fn picked_note(ui: &mut Ui, note: String) {
     ui.horizontal(|ui| {
         ui.add_space(theme::space::L);
         theme::icon_text(ui, Icon::ViewIso, theme::color::ACCENT_HIGHLIGHT, note);
-    });
-}
-
-/// The title above the setup's editor.
-fn setup_header(ui: &mut Ui, text: &str) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = theme::space::S;
-        theme::icon(
-            ui,
-            Icon::Setup,
-            theme::size::ICON + 4.0,
-            theme::color::ACCENT_STROKE,
-        );
-        theme::title(ui, text);
     });
 }
