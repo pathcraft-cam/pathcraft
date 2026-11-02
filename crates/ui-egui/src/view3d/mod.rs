@@ -523,8 +523,33 @@ impl View3d {
         (mask & !preview) | sim
     }
 
-    /// Draws the view into `ui`; returns what needs a command.
+    /// Draws the view into `ui`; returns what needs a command. The rows above the canvas (the
+    /// view's buttons, playback, the legend, notes) get the height the canvas's least size
+    /// leaves (`theme::size::canvas_min`) and scroll beyond it, so the canvas keeps its size
+    /// (M2b.8).
     pub fn ui(&mut self, ui: &mut Ui) -> Option<ViewAction> {
+        let least = crate::theme::size::canvas_min(ui.ctx().content_rect().size()).y;
+        let rows = match self.state {
+            ViewState::Ready(_) => {
+                (ui.available_height() - least - ui.spacing().item_spacing.y).max(0.0)
+            }
+            _ => ui.available_height(),
+        };
+        let (loaded, action) = egui::ScrollArea::vertical()
+            .id_salt("view_rows")
+            .max_height(rows)
+            .auto_shrink([false, true])
+            .show(ui, |ui| self.rows_ui(ui))
+            .inner;
+        match loaded {
+            Some(l) => self.canvas_ui(ui, &l),
+            None => self.rect = None,
+        }
+        action
+    }
+
+    /// The rows above the canvas; the scene to draw when there is one.
+    fn rows_ui(&mut self, ui: &mut Ui) -> (Option<Box<Loaded>>, Option<ViewAction>) {
         let mut action = None;
         use crate::icons::Icon;
         use crate::theme::ActionButton;
@@ -583,13 +608,11 @@ impl View3d {
         let loaded = match &self.state {
             ViewState::NoJob => {
                 ui.weak("No job open");
-                self.rect = None;
-                return action;
+                return (None, action);
             }
             ViewState::Failed(e) => {
                 ui.colored_label(ui.visuals().error_fg_color, e.clone());
-                self.rect = None;
-                return action;
+                return (None, action);
             }
             ViewState::Ready(l) => l.clone(),
         };
@@ -597,8 +620,13 @@ impl View3d {
         for n in &self.notes {
             ui.weak(n);
         }
-        self.canvas_ui(ui, &loaded);
-        action
+        if !self.gpu {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                "The 3D view needs the GPU renderer",
+            );
+        }
+        (Some(loaded), action)
     }
 
     fn legend_ui(&mut self, ui: &mut Ui, l: &Loaded) {
@@ -626,12 +654,6 @@ impl View3d {
     }
 
     fn canvas_ui(&mut self, ui: &mut Ui, l: &Loaded) {
-        if !self.gpu {
-            ui.colored_label(
-                ui.visuals().warn_fg_color,
-                "The 3D view needs the GPU renderer",
-            );
-        }
         let size = ui.available_size().max(egui::vec2(32.0, 32.0));
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
         let aspect = f64::from(rect.width() / rect.height().max(1.0));

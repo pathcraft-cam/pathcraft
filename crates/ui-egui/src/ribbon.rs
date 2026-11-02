@@ -35,6 +35,12 @@ use egui::Ui;
 use serde_json::Value;
 use serde_json::json;
 
+/// The room the strip's setup selector, Calculate all (with its text or alone) and frame take
+/// beside the job status, in points.
+const STRIP_CONTROLS: f32 = 300.0;
+/// The least room for the job status, cut to it with the whole text in its tooltip.
+const STRIP_STATUS_MIN: f32 = 120.0;
+
 /// The operation kinds the Toolpaths tab adds, as the job format names them.
 pub const OP_KINDS: [(&str, &str); 7] = [
     ("facing", "Add facing"),
@@ -238,7 +244,12 @@ pub(crate) fn ribbon_button_tone(
     tone: Tone,
     enabled: Result<(), &str>,
 ) -> bool {
-    let b = action_button(label).tone(tone);
+    // Below 1100 px the ribbon shows icons alone; the tooltip names the action (M2b.8).
+    let b = match action_icon(label) {
+        Some(icon) if theme::ribbon_compact(ui.ctx()) => ActionButton::icon_only(icon, label),
+        _ => action_button(label),
+    }
+    .tone(tone);
     let b = match size {
         Size::Large => b.large().min_height(theme::size::RIBBON),
         Size::Small => b.small(),
@@ -262,9 +273,19 @@ pub(crate) fn ribbon_button(
     ribbon_button_tone(ui, label, size, tone(label), enabled)
 }
 
-/// A text field with a visible label that is also its accessibility label.
+/// A text field with a visible label that is also its accessibility label; below 1100 px
+/// ([`theme::ribbon_compact`]) narrower, as the ribbon's buttons are.
 pub(crate) fn labelled_text(ui: &mut Ui, label: &str, text: &mut String, width: f32) {
-    theme::labelled_text_edit(ui, label, text, width);
+    theme::labelled_text_edit(ui, label, text, compact_width(ui, width));
+}
+
+/// A width in the ribbon: three fifths of it below 1100 px.
+pub(crate) fn compact_width(ui: &Ui, width: f32) -> f32 {
+    if theme::ribbon_compact(ui.ctx()) {
+        (width * 0.6).round()
+    } else {
+        width
+    }
 }
 
 /// A labelled text field on a line of its own, in a column of a ribbon group.
@@ -273,28 +294,67 @@ pub(crate) fn field_line(ui: &mut Ui, label: &str, text: &mut String, width: f32
 }
 
 impl Shell {
+    /// The ribbon, [`theme::size::RIBBON_PANEL`] high whatever it shows (M2b.8): the row of
+    /// tabs with the strip, and the selected tab's groups in one row that never wraps. Below
+    /// 1100 px the buttons show icons alone; a row still too wide for the window scrolls
+    /// sideways rather than growing.
     pub(crate) fn ribbon_ui(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            theme::tabs(ui, &mut self.ribbon, &RibbonTab::ALL, RibbonTab::label);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                self.strip_ui(ui);
-            });
-        });
+        let width = ui.available_width();
+        // Icons alone below 1100 px, and where the tab's groups with their texts were found
+        // too wide for the window (their width is remembered from the last frame that drew
+        // them with texts). Decided again after the tabs, which may select another tab.
+        let decide = |ui: &Ui, tab: RibbonTab| {
+            let id = ui.id().with(("ribbon_labelled_width", tab.label()));
+            let natural: Option<f32> = ui.data(|d| d.get_temp(id));
+            let compact = theme::narrow(ui.ctx()) || natural.is_some_and(|w| w > width);
+            theme::set_ribbon_compact(ui.ctx(), compact);
+            (id, natural, compact)
+        };
+        decide(ui, self.ribbon);
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, theme::size::TAB_ROW),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_height(theme::size::TAB_ROW);
+                theme::tabs(ui, &mut self.ribbon, &RibbonTab::ALL, RibbonTab::label);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.strip_ui(ui);
+                });
+            },
+        );
+        let (id, natural, compact) = decide(ui, self.ribbon);
         ui.add_space(theme::space::XS);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = theme::space::M;
-            match self.ribbon {
-                RibbonTab::Job => self.job_tab(ui),
-                RibbonTab::Geometry => self.geometry_tab(ui),
-                RibbonTab::Toolpaths => self.toolpaths_tab(ui),
-                RibbonTab::Simulation => self.simulation_tab(ui),
-                RibbonTab::Export => self.export_tab(ui),
+        let row = egui::ScrollArea::horizontal()
+            .id_salt(("ribbon_row", self.ribbon.label()))
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = theme::space::M;
+                    match self.ribbon {
+                        RibbonTab::Job => self.job_tab(ui),
+                        RibbonTab::Geometry => self.geometry_tab(ui),
+                        RibbonTab::Toolpaths => self.toolpaths_tab(ui),
+                        RibbonTab::Simulation => self.simulation_tab(ui),
+                        RibbonTab::Export => self.export_tab(ui),
+                    }
+                });
+            });
+        if !compact {
+            let needed = row.content_size.x;
+            if natural != Some(needed) {
+                ui.data_mut(|d| d.insert_temp(id, needed));
             }
-        });
+            if needed > row.inner_rect.width() + 0.5 {
+                // Drawn again at once with icons alone.
+                ui.ctx()
+                    .request_discard("the ribbon's groups do not fit with their texts");
+            }
+        }
     }
 
     /// The strip beside the tabs (§9.1), visible on every tab, at the right end of the tab
-    /// row in a frame of its own: the setup selector, Calculate all and the job status.
+    /// row in a frame of its own: the setup selector, Calculate all and the job status, on
+    /// one line; a status too long for the room left is cut, the whole of it in its tooltip.
     fn strip_ui(&mut self, ui: &mut Ui) {
         let (stale, all) = self.out_of_date();
         let (icon, color) = match (&self.ws.job, stale) {
@@ -304,7 +364,13 @@ impl Shell {
             (Some(_), _) => (Icon::OutOfDate, theme::color::WARNING),
         };
         let status = self.job_status();
-        egui::Frame::new()
+        // What the tabs left, less the selector, Calculate all and the frame (as wide as they
+        // were last frame).
+        let id = ui.id().with("strip_controls");
+        let controls: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(STRIP_CONTROLS);
+        let room = (ui.available_width() - controls).max(STRIP_STATUS_MIN);
+        let mut status_left = 0.0;
+        let frame = egui::Frame::new()
             .fill(theme::color::PANEL)
             .stroke(egui::Stroke::new(1.0, theme::color::GROUP_STROKE))
             .corner_radius(egui::CornerRadius::same(theme::GROUP_RADIUS))
@@ -329,9 +395,15 @@ impl Shell {
                         self.calculate(setups);
                     }
                     theme::divider(ui);
-                    theme::icon_text(ui, icon, color, status);
+                    status_left = theme::status_fit(ui, icon, color, status, room).rect.left();
                 });
             });
+        // Everything before the status, and the frame's right margin and edge after it.
+        let controls_now = status_left - frame.response.rect.left() + theme::space::M + 1.0;
+        if (controls_now - controls).abs() > 0.5 {
+            ui.data_mut(|d| d.insert_temp(id, controls_now));
+            ui.ctx().request_repaint();
+        }
     }
 
     fn job_tab(&mut self, ui: &mut Ui) {
@@ -372,14 +444,29 @@ impl Shell {
                 self.open_job("job.new", p);
             }
             theme::ribbon_stack(ui, |ui| {
-                egui::ComboBox::from_label("Machine for a new job")
+                // Below 1100 px without the name beside it, which is its tooltip and label.
+                const MACHINE: &str = "Machine for a new job";
+                let compact = theme::ribbon_compact(ui.ctx());
+                let combo = if compact {
+                    egui::ComboBox::from_id_salt(MACHINE)
+                } else {
+                    egui::ComboBox::from_label(MACHINE)
+                };
+                let r = combo
                     .selected_text(self.ws.new_machine.clone())
-                    .width(150.0)
+                    .width(compact_width(ui, 150.0))
                     .show_ui(ui, |ui| {
                         for id in &ids {
                             ui.selectable_value(&mut self.ws.new_machine, id.clone(), id);
                         }
+                    })
+                    .response;
+                if compact {
+                    let r = r.on_hover_text(MACHINE);
+                    r.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, MACHINE)
                     });
+                }
                 field_line(ui, "Job name", &mut self.ws.new_name, 140.0);
             });
         });
