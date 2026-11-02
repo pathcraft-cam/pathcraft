@@ -250,7 +250,7 @@ again against the review's 47 actions for the corpus 07 pocket.
 | M2b.12 | Readable verification (UX-5, D57): the verdict in words and colour ("Passed with N warnings" in the warning colour, never a clean pass while warnings stand), lengths and areas at 0.01, findings grouped by operation and kind with one sentence per kind; presentation only: no finding hidden, counts kept, no oracle path | 8 | |
 | M2b.13 | Failed verification in the view (UX-6): the failing program drawn dimmed with markers at its findings, *Locate* opens playback paused at the finding's step with the tool shown, and a path made stale by an edit drawn dimmed; the points come from what `sim.stock` already reads, the oracle stays independent | 12 | |
 | M2b.14 | The basics (UX-7): keyboard shortcuts (Ctrl+N/O/S/Shift+S/Z/Y, Delete, Enter, F, 1–4 for the views, Space for play), a Save / Don't save / Cancel prompt in place of the "Discard unsaved edits" checkbox, undo and redo that name what they undid in a toast, and the job's name and file in the window title; each runs the existing commands | 8 | ✓ #125 (2 h) |
-| M2b.15 | Choices in words (UX-8): a label table for every enum the editors show (`stock_corner`, `part_point`, min/max, the operation kinds such as `dropcutter` as "Raster finishing"), an origin corner picker, the tool axis in words, contours numbered from 1, the file name in place of the path; display only, the values written stay the format's | 8 | |
+| M2b.15 | Choices in words (UX-8): a label table for every enum the editors show (`stock_corner`, `part_point`, min/max, the operation kinds such as `dropcutter` as "Raster finishing"), an origin corner picker, the tool axis in words, contours numbered from 1, the file name in place of the path; display only, the values written stay the format's | 8 | ✓ #122 (3.0 h) |
 | M2b.16 | Placement (UX-9, D59): place-part presets (centre on the stock, on a stock corner, on the stock top) as one `job.edit` each in the setup's frame (rule 7), an origin triad in the 3D view, and notices for a part outside the stock and a stock larger than the machine's travel | 8 | |
 | M2b.17 | Job tree, step 1 (UX-10, D56): one tree in the left panel in shop order (Machine, Tools, Parts, the setups with stock, origin, operations and program) in place of the Setup and Geometry & operations tabs, the tool library window and the setup selector; the inspector edits any node; row icons PathCraft's own | 16 | |
 | M2b.18 | Job tree, step 2 (UX-11, D56): placeholder rows for what is missing, the next one marked, each node's status, failures shown on their operation; a placeholder only navigates (`actions::LOCAL`) | 8 | |
@@ -260,7 +260,7 @@ again against the review's 47 actions for the corpus 07 pocket.
 | M2b.22 | Simulation bar (UX-15): a timeline at the bottom of the canvas split by operation, a speed control, start at step 0, plain wording; the playback state machine stays | 8 | |
 | M2b.23 | Export feedback (UX-16, D61): a success toast with the files written and *Show folder* (a host action in `actions::LOCAL`), *Calculate* beside every lock reason, and the "Program out of date – recalculate?" dialog on Export | 6 | |
 | M2b.24 | Accessibility (UX-17): text on the accent and the hints to WCAG AA (4.5 : 1; the theme's contrast test raised to it), Regular weight for body text, a visible keyboard focus, keyboard traversal of the tree and the ribbon | 8 | |
-| M2b.25 | Tool library (D58): a persistent tool library in the user's configuration directory (its own small format, additive under D27), tools copied into a job from it and a job tool's values saved back as its preset, and demo tools on a fresh installation whose presets come from cited public sources recorded in `ATTRIBUTION.md` (never a vendor library, rule 8), each marked as demo data | 12 | |
+| M2b.25 | Tool library (D58): a persistent tool library in the user's configuration directory (its own small format, additive under D27), tools copied into a job from it and a job tool's values saved back as its preset, and demo tools on a fresh installation whose presets come from cited public sources recorded in `ATTRIBUTION.md` (never a vendor library, rule 8), each marked as demo data | 12 | ✓ #119 (2.5 h) |
 
 Exit criteria:
 - [ ] The owner's walkthrough, signed off in the pull request that closes M2b: open the DXF of
@@ -333,7 +333,7 @@ Exit criteria:
 - [ ] Rest machining after a 6 mm rough with a 2 mm tool: coverage ≥ 99.5 % and removed volume = the analytic remaining volume ±2 %.
 - [ ] Cycle-time estimate within ±10 % of the times measured on two real machines (owner-provided logs).
 
-## M5 — v1.0 release (≈ 102 h)
+## M5 — v1.0 release (≈ 192 h)
 
 Blocked by: —
 
@@ -343,11 +343,52 @@ machines); engraving (single-line font from the `PATHCRAFT_FONTS_DIR` build inpu
 installers for Windows, macOS and Linux; MCP tool docs and an agent tutorial. Oracle (owner
 approval): V-bit, chamfer and engraver sweep on the 0.01 mm tiles ([oracle.md](oracle.md) §3).
 
+Added by the owner (2026-11-02), part of v1.0:
+
+* **V-carving** (≈ 24 h, replaces "V-carve basic"; after M4's rest machining): V-bit walls from
+  the medial axis of the region (the depth set by the bit angle and the local width, limited
+  by the bit's maximum depth), and a **flat-bottom mode**: an end mill clears the area the
+  flat bottom allows, the V-bit cuts the walls down to it. Every case handled: corners and
+  narrow places that neither the flat bit nor the V-bit reaches at full depth get the corner
+  cleanup (the V-bit at the depth it fits, else a smaller tool through rest machining), and
+  whatever still remains is an unreachable-material warning with its location, never left
+  silently. Sources: the published description of the calculations
+  ([Scorchworks, "F-Engrave calculations"](https://www.scorchworks.com/Fengrave/f-engrave_calculations.htm);
+  F-Engrave itself is GPL and its code is never read) and the medial-axis V-carving
+  literature. A preset in the operation editor (text or drawing, bit, depth, flat bottom) sets
+  it up in one step.
+* **Nesting** (≈ 24 h): the outlines of the job's parts (the regions of a DXF or SVG; for a mesh
+  or STEP part its silhouette, the projection onto XY, so a part with undercuts nests by its
+  widest outline) packed onto the stock with
+  [sparrow](https://github.com/JeroenGar/sparrow) (MIT) on
+  [jagua-rs](https://github.com/JeroenGar/jagua-rs) (MPL-2.0, unmodified; AGENTS.md rule 5):
+  `min_item_separation` from the tool diameter plus a gap, the allowed rotations per part
+  (discrete, stepped or free, for example to keep the grain), clamps, keep-outs and stock
+  flaws as holes in the container. Parts inside other parts' holes are not supported by
+  jagua-rs 1.0 (it rejects items with holes) and are left out or done by PathCraft later.
+  Sparrow searches at random for a set time, so nesting is a command whose result, the
+  placement of each part instance, is stored in the job (an additive format change, D27); the
+  G-code is generated from the stored placements and stays deterministic (architecture §10).
+  The command runs natively and in the browser build (sparrow's web demo,
+  [sparrowstudio.app](https://sparrowstudio.app/), shows how); where threads are missing it
+  runs on one worker. One sheet per nesting run (strip packing with the sheet's width).
+* **Laser engraving, flat** (≈ 30 h): a laser tool kind (no cutter shape; spot size, power
+  range), a GRBL laser-mode dialect (`$32=1`, M4 dynamic power, S as power), engraving and
+  cutting of 2D drawings at a fixed focus height. Oracle (owner approval, owner paths): the
+  laser checks: the beam is off on every rapid, the power is within the machine's range, the
+  program ends with the beam off, no plunge semantics; a laser corpus part with goldens.
+* **Engraving projected onto a surface** (≈ 12 h, after the flat laser): a 2D drawing projected
+  onto a mesh or STEP part along Z, for a cutter (the drop-cutter along a path of M3.6, at the
+  engraving depth below the surface) and for the laser (the focus height following the surface).
+
 Exit criteria:
 - [ ] Every corpus part × every applicable op × every v1 dialect: 0 errors; the floors in `corpus/` are all at or above M4 values.
 - [ ] Each v1 dialect's output is accepted by the real controller or its official simulator, *in the owner's lab* (owner signs off; ≥ 3 test parts cut per dialect family).
 - [ ] Fuzzing: 24 h `cargo fuzz` on the gcode parser and importers with no panics (corpus checked in).
 - [ ] Clean `cargo deny`, complete ATTRIBUTION.md, reproducible release builds (two builders, same hash).
+- [ ] V-carving on corpus text and a drawing with sharp inside corners, with and without flat bottom: 0 gouges; wall depth within `tol.gouge` of the analytic V depth; every place neither tool reaches is a warning with its location (a test removes the corner cleanup and checks the warnings appear).
+- [ ] Nesting a corpus sheet of mixed DXF, SVG and mesh parts: the oracle finds 0 gouges in any neighbouring part, every gap is at least the set separation, and the same stored job gives byte-identical G-code on every platform.
+- [ ] Laser: injected faults (beam on during a rapid, power above the machine's range, a program ending with the beam on) are each caught at their line; the laser corpus part passes the oracle.
 
 ## M6 — Indexed 4th axis, 3+1 (≈ 130 h, ±100 %)
 
@@ -369,13 +410,14 @@ Exit criteria:
 - [ ] Round trip: IR pose → post (`ik`) → parser → `oracle::fk` reproduces every pose within 1e-6 mm.
 - [ ] Owner hardware sign-off on the owner's Smoothieware machine with its rotary A axis. Before its rotary post is written, Smoothieware's rotary behaviour is verified on that machine (axis word, wrap and rollover, feed units for rotary moves) and recorded in gcode.md. LinuxCNC's simulator serves as the second reference.
 
-## M7 — Wrapped and simultaneous 4th axis (≈ 160 h, ±100 %)
+## M7 — Wrapped and simultaneous 4th axis (≈ 168 h, ±100 %)
 
 Blocked by: —
 
 Scope: wrapped 2.5D (geometry unrolled onto a cylinder: engraving, slots, pockets), rotary
 roughing and finishing around the A axis, `Simultaneous` blocks, joint-space subdivision,
-inverse-time feed output.
+inverse-time feed output. Laser engraving wrapped onto a cylinder (≈ 8 h, after M5's laser and
+the wrapped engraving; owner, 2026-11-02).
 
 Exit criteria:
 - [ ] Wrapped slot on cylinders of 3 diameters: depth error ≤ `tol.gouge`, width error ≤ 0.02 mm.
@@ -408,11 +450,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
   editing from the CLI (each `pathcraft-cli` call is a fresh session, so the edit commands are
   useful over MCP and in the desktop app only), wait until a front end needs them.
 - PR template: the clean-room statement from CONTRIBUTING.md as a checkbox.
-- Editors (M2b.4): the choices show the format's own words (`stock_corner`, `one_way`,
-  `keep_down`), which the tooltips explain; plain-language names for them, the format word kept
-  for the command log, if the owner's walkthrough finds them hard. The validator's verdict
-  comes on *Apply* (one `job.validate`); marking values while they are typed would need a check
-  per change.
+- Editors (M2b.4): the validator's verdict comes on *Apply* (one `job.validate`); marking
+  values while they are typed would need a check per change.
+- Contour numbers (M2b.15): the UI numbers contours and regions from 1, the job and the
+  engine's own messages from 0 (a strategy error such as "curves 0 and 1 cross"); the messages'
+  plain-language copy (M2b.11) could renumber them for display.
 - The D53 steep-and-shallow job on the hemisphere R25 (M3.11 takes it over; test
   `the_d53_job_on_the_hemisphere_r25`, ignored, 19 minutes): ball R3, raster at stepover 1.0 mm up
   to 45° (85 chains), waterline at step-down 1.0 mm from 45° (22 chains), together 0 gouges,

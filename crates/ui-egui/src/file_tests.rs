@@ -475,7 +475,12 @@ fn dragging_files_over_the_window_shows_what_a_drop_does() {
     });
     f.h.step();
     // The hint is painted on a layer of its own, above the layout, and runs nothing.
-    assert_eq!(f.ran(0).len(), 2, "{:?}", f.ran(0));
+    assert_eq!(
+        f.ran(0).len(),
+        crate::actions::START.len(),
+        "{:?}",
+        f.ran(0)
+    );
     let shapes = &f.h.output().shapes;
     assert!(
         shapes

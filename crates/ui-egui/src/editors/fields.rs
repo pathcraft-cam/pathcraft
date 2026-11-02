@@ -13,6 +13,8 @@ use crate::form::Absent;
 use crate::form::Field;
 use crate::form::Kind;
 use crate::form::Variant;
+use crate::labels;
+use crate::labels::Table;
 use crate::status_bar::mm;
 
 /// What an operation's fields show besides the operation: the job's tools and parts, the
@@ -38,8 +40,12 @@ fn short(x: f64) -> String {
     mm(x)
 }
 
-fn choices(label: &str, ptr: &str, options: &[&str], default: &str) -> Field {
-    Field::choice_or_default(label, ptr, options).default_text(&format!("default ({default})"))
+/// A choice with a default in the format, shown in the words of `table`.
+fn choices(label: &str, ptr: &str, table: &'static Table, default: &str) -> Field {
+    let options: Vec<&str> = table.rows.iter().map(|(v, _)| *v).collect();
+    Field::choice_or_default(label, ptr, &options)
+        .labels(table)
+        .default_text(&format!("default ({})", table.text(default)))
 }
 
 /// The operation kinds whose geometry is a 2D drawing, whose depth `heights.bottom` must give.
@@ -120,31 +126,33 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                     Variant::unit("all"),
                     Variant::with(
                         "curves",
-                        vec![Field::new("Curves", "", Kind::IntList)
-                        .hint("Curve numbers, from 0: 0, 2, 5")
+                        vec![Field::new("Contours", "", Kind::IntList { first: 1 })
+                        .hint("Contour numbers, from 1: 1, 3, 6")
                         .tooltip(
-                            "Every curve of the drawing, closed and open, numbered from 0 in \
-                             the order it starts in the file.",
+                            "Every contour (curve) of the drawing, closed and open, numbered \
+                             from 1 in the order it starts in the file, as the 3D view names \
+                             them (Contour 1). The job file counts them from 0.",
                         )],
                     ),
                     Variant::with(
                         "regions",
-                        vec![Field::new("Regions", "", Kind::IntList)
-                        .hint("Region numbers, from 0: 0, 1")
+                        vec![Field::new("Regions", "", Kind::IntList { first: 1 })
+                        .hint("Region numbers, from 1: 1, 2")
                         .tooltip(
-                            "The regions the closed curves nest into (even-odd: a curve inside \
-                             another is a hole), numbered from 0 in the order of their outer \
-                             curves in the file.",
+                            "The regions the closed contours nest into (even-odd: a contour \
+                             inside another is a hole), numbered from 1 in the order of their \
+                             outer contours in the file. The job file counts them from 0.",
                         )],
                     ),
                 ],
             },
         )
+        .labels(&labels::SELECTION)
         .hint("What of the part this operation works on")
         .tooltip(
-            "all: every curve or region of the part. curves: curves by number (open ones too). \
-         regions: closed areas by number, each with its holes. Facing, Z-level roughing, \
-         raster finishing and waterline work on the whole part: all only.",
+            "All of the part: every contour or region. Contours: by number (open ones too). \
+         Regions: closed areas by number, each with its holes. Facing, Z-level roughing, \
+         raster finishing and waterline work on the whole part only.",
         );
     let part = Field::new(
         "Geometry part",
@@ -164,13 +172,13 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         choices(
             "Direction",
             &format!("{k}/direction"),
-            &["climb", "conventional"],
+            &labels::DIRECTION,
             "climb",
         )
         .hint("Which side of the tool the material is on")
         .tooltip(
-            "climb: the material stays on the right of the tool's travel (the usual choice on \
-             a rigid machine; a cleaner wall). conventional: on the left (for machines with \
+            "Climb: the material stays on the right of the tool's travel (the usual choice on \
+             a rigid machine; a cleaner wall). Conventional: on the left (for machines with \
              backlash).",
         )
     };
@@ -197,12 +205,12 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                 choices(
                     "Pattern",
                     &format!("{k}/pattern"),
-                    &["zigzag", "one_way"],
+                    &labels::PASS_PATTERN,
                     "zigzag",
                 )
                 .hint("How the passes join")
                 .tooltip(
-                    "zigzag: alternating directions, staying down between passes. one_way: \
+                    "Zigzag: alternating directions, staying down between passes. One way: \
                      every pass in the same direction, retracting between them.",
                 ),
                 angle("Pass angle (deg)"),
@@ -226,14 +234,14 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                 choices(
                     "Side",
                     &format!("{k}/side"),
-                    &["outside", "inside", "on"],
+                    &labels::PROFILE_SIDE,
                     "outside",
                 )
-                .hint("Where the tool runs: outside or inside the regions, or on the curves")
+                .hint("Where the tool runs: outside or inside the regions, or on the contours")
                 .tooltip(
-                    "outside: the regions are the part that remains (outer boundaries cut \
-                     outside, holes inside). inside: the regions are cut out. on: the tool \
-                     centre follows the curves, also open ones.",
+                    "Outside: the regions are the part that remains (outer boundaries cut \
+                     outside, holes inside). Inside: the regions are cut out. On the line: the \
+                     tool centre follows the contours, also open ones.",
                 ),
                 Field::new(
                     "Tabs",
@@ -274,13 +282,13 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                 choices(
                     "Pattern",
                     &format!("{k}/pattern"),
-                    &["offset", "zigzag"],
+                    &labels::AREA_PATTERN,
                     "offset",
                 )
                 .hint("Rings along the walls, or parallel passes")
                 .tooltip(
-                    "offset: rings offset inwards from the boundary (and outwards from \
-                     islands). zigzag: parallel passes at the pattern angle, then one pass \
+                    "Offset rings: rings offset inwards from the boundary (and outwards from \
+                     islands). Zigzag: parallel passes at the pattern angle, then one pass \
                      along the boundary.",
                 ),
             ],
@@ -317,10 +325,11 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                         ],
                     },
                 )
+                .labels(&labels::CYCLE)
                 .hint("How each hole is drilled")
                 .tooltip(
-                    "simple: straight down and out (G81). dwell: with a pause at the bottom \
-                     (G82). peck: in steps, retracting after each (G83). Written as plain \
+                    "Simple: straight down and out (G81). Dwell: with a pause at the bottom \
+                     (G82). Peck: in steps, retracting after each (G83). Written as plain \
                      moves.",
                 ),
             ],
@@ -353,14 +362,14 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                 choices(
                     "Pattern",
                     &format!("{k}/pattern"),
-                    &["offset", "zigzag"],
+                    &labels::AREA_PATTERN,
                     "offset",
                 )
                 .hint("Rings along the part, or parallel passes, on each level")
                 .tooltip(
-                    "offset: rings offset inwards from the stock boundary and outwards from the \
-                     part's section at each level. zigzag: parallel passes at the pattern angle, \
-                     then one pass along the boundary.",
+                    "Offset rings: rings offset inwards from the stock boundary and outwards \
+                     from the part's section at each level. Zigzag: parallel passes at the \
+                     pattern angle, then one pass along the boundary.",
                 ),
             ],
             vec![angle("Pattern angle (deg)"), dir()],
@@ -380,13 +389,13 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                 choices(
                     "Pattern",
                     &format!("{k}/pattern"),
-                    &["zigzag", "one_way"],
+                    &labels::PASS_PATTERN,
                     "zigzag",
                 )
                 .hint("How the passes join")
                 .tooltip(
-                    "zigzag: each pass joins the next where the move stays on the part. \
-                     one_way: every pass in the same direction.",
+                    "Zigzag: each pass joins the next where the move stays on the part. \
+                     One way: every pass in the same direction.",
                 ),
                 angle("Pass angle (deg)"),
             ],
@@ -491,10 +500,11 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
             ],
         },
     )
+    .labels(&labels::ENTRY)
     .hint("How the tool goes down into material")
     .tooltip(
-        "plunge: straight down (needs a centre-cutting tool). ramp: down along the path. \
-         helix: down a spiral. A tool that does not cut at its centre needs a ramp or a helix.",
+        "Plunge: straight down (needs a centre-cutting tool). Ramp: down along the path. \
+         Helix: down a spiral. A tool that does not cut at its centre needs a ramp or a helix.",
     );
     let feeds = vec![
         Field::req("Spindle (rpm)", "/feeds/rpm")
@@ -671,9 +681,11 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                 ],
             },
         )
+        .labels(&labels::LEAD)
+        .default_text("None")
         .hint(&format!("A tangent move {what} each cut"))
         .tooltip(
-            "none: the cut starts and ends on the path. arc or line: a tangent move on the \
+            "None: the cut starts and ends on the path. Arc or Line: a tangent move on the \
              waste side, which avoids a mark where the tool enters or leaves the wall.",
         )
     };
@@ -688,18 +700,13 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         linking.push(lead("Lead-out", "/linking/lead_out", "out of"));
     }
     linking.push(
-        choices(
-            "Retract",
-            "/linking/retract",
-            &["full", "minimum", "keep_down"],
-            "full",
-        )
-        .hint("How the tool moves between cuts")
-        .tooltip(
-            "full: up to safe Z before every move across (the strict rapid policy). minimum \
-             and keep_down are part of the format but not implemented yet: Calculate reports \
-             them.",
-        ),
+        choices("Retract", "/linking/retract", &labels::RETRACT, "full")
+            .hint("How the tool moves between cuts")
+            .tooltip(
+                "Full: up to the safe height before every move across (the strict rapid \
+                 policy). Minimum and Keep down are part of the format but not implemented \
+                 yet: Calculate reports them.",
+            ),
     );
     advanced.push(Field::section("Entry and linking", linking));
     out.push(Field::advanced_for("Advanced operation fields", advanced));
@@ -740,6 +747,7 @@ fn material(label: &str, ptr: &str) -> Field {
             ],
         },
     )
+    .labels(&labels::MATERIAL)
 }
 
 /// The fields of a setup; `with_id` for a new one.
@@ -825,10 +833,11 @@ pub(crate) fn setup_fields(parts: &[String], with_id: bool) -> Vec<Field> {
             ],
         },
     )
+    .labels(&labels::STOCK_SHAPE)
     .hint("The raw material before the first operation")
     .tooltip(
-        "box: a block between two corners. from_part: a part's bounding box grown by an \
-         offset. cylinder: round stock, for rotary work (not machinable in this build).",
+        "Box: a block between two corners. Box around a part: a part's bounding box grown by \
+         an offset. Cylinder: round stock, for rotary work (not machinable in this build).",
     );
     let material = material("Material", "/stock/material")
         .hint("What the stock is; it picks the tools' feed presets")
@@ -845,13 +854,17 @@ pub(crate) fn setup_fields(parts: &[String], with_id: bool) -> Vec<Field> {
                 Variant::with(
                     "stock_corner",
                     vec![
+                        // Drawn by the corner picker, which sets all three.
                         Field::choice("Corner X", "/x", &["min", "max"])
+                            .labels(&labels::CORNER_X)
                             .hint("The stock's left (min) or right (max) side")
                             .tooltip("The origin's X: the stock's smallest or largest x."),
                         Field::choice("Corner Y", "/y", &["min", "max"])
+                            .labels(&labels::CORNER_Y)
                             .hint("The stock's front (min) or back (max) side")
                             .tooltip("The origin's Y: the stock's smallest or largest y."),
                         Field::choice("Corner Z", "/z", &["top", "bottom"])
+                            .labels(&labels::CORNER_Z)
                             .hint("The stock's top or bottom face")
                             .tooltip(
                                 "With top, heights below the stock top are negative: a cut \
@@ -886,18 +899,22 @@ pub(crate) fn setup_fields(parts: &[String], with_id: bool) -> Vec<Field> {
             ],
         },
     )
+    .labels(&labels::ORIGIN)
+    .corner_picker("stock_corner", Some("stock_top_center"))
     .hint("Where the program's zero is: where you touch off on the machine")
     .tooltip(
-        "No default: choose it. stock_corner: a corner of the stock. stock_top_center: the \
-         middle of the stock's top. part_point: a point of a part. explicit: any point. The \
-         operations' heights are measured from it.",
+        "No default: choose it, or click a corner of the stock (or the middle of its top) in \
+         the drawing. Stock corner: a corner of the stock. Stock top centre: the middle of the \
+         stock's top. Point on a part: a point of a part. Point in the job frame: any point. \
+         The operations' heights are measured from it.",
     );
     let register = Field::choice(
-        "WCS register",
+        "Work offset",
         "/wcs/register",
         &["G54", "G55", "G56", "G57", "G58", "G59"],
     )
-    .hint("The controller's work offset that holds this origin")
+    .labels(&labels::REGISTER)
+    .hint("The controller's work offset (WCS register) that holds this origin")
     .tooltip(
         "The program selects it; set the same offset on the machine when you touch off. G54 is \
          the controller's power-on default.",
@@ -920,10 +937,11 @@ pub(crate) fn setup_fields(parts: &[String], with_id: bool) -> Vec<Field> {
             ],
         },
     )
+    .labels(&labels::WORKHOLDING)
     .hint("What holds the part")
     .tooltip(
-        "table: clamped on the table (default). rotary: turned by a rotary axis, which this \
-         build cannot machine yet (roadmap M6).",
+        "On the table: clamped on the table (default). On a rotary axis: turned by a rotary \
+         axis, which this build cannot machine yet (roadmap M6).",
     );
     let clearance = Field::new(
         "Clearance",
@@ -961,10 +979,11 @@ pub(crate) fn setup_fields(parts: &[String], with_id: bool) -> Vec<Field> {
             ],
         },
     )
+    .labels(&labels::CLEARANCE)
     .hint("Heights the tool travels at between cuts")
     .tooltip(
-        "plane: horizontal heights (default, derived from the stock and fixtures). cylinder: \
-         about a rotary axis, for rotary work (roadmap M6).",
+        "Plane: heights along the tool axis (default, derived from the stock and fixtures). \
+         Cylinder: about a rotary axis, for rotary work (roadmap M6).",
     );
     let mut verify_options = vec![String::new()];
     verify_options.extend(parts.iter().cloned());
@@ -1011,7 +1030,7 @@ pub(crate) fn part_fields() -> Vec<Field> {
         Field::section(
             "Units",
             vec![
-                choices("Units in file", "/units_in_file", &["mm", "inch"], "mm")
+                choices("Units in file", "/units_in_file", &labels::UNITS, "mm")
                     .hint("The unit of the file's coordinates")
                     .tooltip(
                         "STL has no unit of its own: an inch file read as mm comes out 25.4 \
@@ -1122,11 +1141,12 @@ pub(crate) fn tool_fields() -> Vec<Field> {
                 ],
             },
         )
+        .labels(&labels::CUTTER)
         .hint("The shape of the cutting end")
         .tooltip(
-            "flat: a flat end mill (facing, profile, pocket and drill take these). ball: a ball \
-             end mill. bull: a flat end with rounded corners. Ball and bull-nose cut the 3D \
-             operations.",
+            "Flat end mill: facing, profile, pocket and drill take these. Ball end mill: a \
+             hemisphere at the tip. Bull-nose end mill: a flat end with rounded corners. Ball \
+             and bull-nose cut the 3D operations.",
         ),
     ];
     let lengths = vec![

@@ -585,6 +585,10 @@
           "type": "number",
           "format": "double"
         },
+        "demo": {
+          "description": "Demo data: a preset PathCraft ships for trying it out, its numbers worked out from a\ncited public source (`pathcraft.tools/1`, `demo_tools`), not from the tool maker. Check\nthem against the tool maker's figures before cutting. Default: false.",
+          "type": "boolean"
+        },
         "material": {
           "$ref": "#/$defs/Material"
         },

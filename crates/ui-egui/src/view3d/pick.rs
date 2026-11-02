@@ -95,7 +95,11 @@ impl Picked {
     pub fn describe(&self) -> String {
         match self {
             Picked::Part { id } => format!("Part {id}"),
-            Picked::Contour { part, curve } => format!("Contour {curve} of {part}"),
+            // Numbered from 1, as the editors number them (M2b.15).
+            Picked::Contour { part, curve } => format!(
+                "Contour {} of {part}",
+                crate::labels::contour_number(*curve)
+            ),
             Picked::Segment(s) => {
                 let mut t = format!("Segment {}", s.index);
                 match (s.class, s.step) {
