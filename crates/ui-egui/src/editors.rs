@@ -299,11 +299,48 @@ impl Shell {
         self.msgs.begin(Scope::Edit(key.to_owned()));
         let built = form.build(fields);
         if built.is_none() {
-            for (field, problem) in form.problems.clone() {
+            // One message per apply (E6 of the UI review): several fields are listed under one
+            // summary, an empty required one as "Required: <its label>".
+            let problems = form.problems.clone();
+            let missing = form.missing.clone();
+            let parent = if problems.len() > 1 {
+                // The fields by name, so the summary says which even when its list is folded.
+                let label = |(k, p): &(String, String)| match missing.get(k) {
+                    Some(l) => l.clone(),
+                    None => p.split_once(": ").map_or(p.as_str(), |(l, _)| l).to_owned(),
+                };
+                let (empty, unreadable): (Vec<_>, Vec<_>) =
+                    problems.iter().partition(|(k, _)| missing.contains_key(k));
+                let empty: Vec<String> = empty.into_iter().map(label).collect();
+                let unreadable: Vec<String> = unreadable.into_iter().map(label).collect();
+                let text = match (empty.len(), unreadable.len()) {
+                    (n, 0) => format!(
+                        "{n} required fields are empty: {}; nothing was sent",
+                        empty.join(", ")
+                    ),
+                    (0, n) => format!(
+                        "{n} fields do not read as their values: {}; nothing was sent",
+                        unreadable.join(", ")
+                    ),
+                    (e, u) => format!(
+                        "{e} required fields are empty ({}) and {u} do not read as their values \
+                         ({}); nothing was sent",
+                        empty.join(", "),
+                        unreadable.join(", ")
+                    ),
+                };
+                self.msgs
+                    .push(Severity::Error, code::FIELDS_TO_FIX, text, None, None)
+            } else {
+                None
+            };
+            for (field, problem) in problems {
                 self.msgs.field(
                     key,
                     &field,
                     format!("{problem}; nothing was sent (see the marked field)"),
+                    missing.get(&field).map(String::as_str),
+                    parent,
                 );
             }
         }
@@ -421,13 +458,17 @@ impl Shell {
         let summary = Diagnostic::new(
             Severity::Error,
             &e.code,
+            // In plain words (M2b.11): the command that found them is in the details.
             format!(
-                "The job's validator (job.validate) found {} problem(s); nothing was sent{}",
-                problems.len(),
-                if marked > 0 {
-                    " (see the marked fields)"
-                } else {
-                    ""
+                "The job's validator found {}; nothing was sent{}",
+                match problems.len() {
+                    1 => "1 problem".to_owned(),
+                    n => format!("{n} problems"),
+                },
+                match marked {
+                    0 => "",
+                    1 => " (see the marked field)",
+                    _ => " (see the marked fields)",
                 }
             ),
             None,

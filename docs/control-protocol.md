@@ -88,8 +88,10 @@ When a request could not be read far enough to find its `id`, the response's `id
   `info`; `current` and `earlier`, each message with `seq`, `severity`, `code`, `message`,
   `location`, `place`, `field` (`null` or the `editor` and `pointer` of an editor field),
   `scope` (what it came from), `command`, `part_of` (the `seq` of the error it is listed
-  under), the code's `title`, `meaning` and `action`, and `locatable`; `earlier_trimmed`, how
-  many earlier ones are no longer kept; `toast`, `null` or the new error it announces),
+  under), the code's `title`, `meaning` and `action`, the `headline` and `cause` the tab shows,
+  and `locatable`; `earlier_trimmed`, how many earlier ones are no longer kept; `toast`, `null`
+  or the new error it announces: its root cause's `title` and `message`, and `more`, the other
+  problems listed with it),
   `command_count`, `log` (every command the UI ran, oldest first: `id`, `params`, `error`
   (`null` or `{ code, message }`), `cli`), `open_job` (the `job.get` value, or `null` when no job is open) and
   `open_job_error` (`null`, or why `job.get` failed otherwise). Reading the job is not logged,
