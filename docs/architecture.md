@@ -1529,9 +1529,14 @@ wizard.
   beside the tabs stays visible on every tab: the **setup selector** (every panel shows the
   selected setup), **Calculate all**, and the job status (operations out of date, the last
   result).
-* **Left panel**, two tabs, one visible at a time: **Setup** (machine and the axes it has,
-  workholding, stock, coordinate origin, clearance) and **Geometry & operations** (the source
-  geometry and the operations in run order, each with its status: verified or out of date).
+* **Left panel**: the **job tree** (D56), in the order work is done in the shop: Machine, Tools,
+  Parts, the setups (each with its stock, coordinate origin, workholding and clearance, its
+  operations in run order and its program), each node with its status (verified, out of date,
+  failed) and a placeholder row for what is still missing, the next one marked. Selecting a
+  node shows it in the inspector; a placeholder only navigates. The tree replaces the two tabs
+  the panel has until it is built (**Setup**: machine and axes, workholding, stock, coordinate
+  origin, clearance; **Geometry & operations**: the source geometry and the operations in run
+  order with their status), the tool library window and the strip's setup selector.
 * **3D view** in the middle: part, stock, toolpath coloured by move class, rapids, simulated
   stock as layers; standard views; the playback bar.
 * **Inspector** on the right: the properties of the selection.
