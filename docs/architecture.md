@@ -236,13 +236,16 @@ Job
           └─ linking: { entry: Plunge|Ramp{angle}|Helix{r,angle}, lead_in, lead_out, retract: Full|Minimum|KeepDown }
 ```
 
-**Schema 1 in JSON.** The published schemas are `schemas/pathcraft.job-1.json` and
-`schemas/pathcraft.machine-1.json`, generated from the types; a test fails when they drift, and
+**Schema 1 in JSON.** The published schemas are `schemas/pathcraft.job-1.json`,
+`schemas/pathcraft.machine-1.json` and `schemas/pathcraft.tools-1.json` (the user's tool
+library, D58: `{ schema, tools: [{ id, tool, presets, demo, notes }] }`, §9.1), generated
+from the types; a test fails when they drift, and
 regenerating them for anything but an additive change (D27) is a format change. Enums are written externally tagged in snake_case
 (`{"ref": {"id": "…"}}` or `{"inline": {…}}` for the machine, `{"fixed": [0, 0, 1]}` for the
 tool axis, `{"facing": {…}}` for the operation kind), except cutters and machine axes, which
 carry a `kind` field. A tool-library entry is `{ id, tool, presets }` with the physical `Tool`
-of `pathcraft-tool` inside. Part transforms are row-major 3×4 matrices (default identity; the
+of `pathcraft-tool` inside; a preset marked `demo: true` is demo data PathCraft ships (D58),
+to be checked against the tool maker's figures. Part transforms are row-major 3×4 matrices (default identity; the
 linear part must be invertible; a negative determinant mirrors the part (D43), and the engine
 then reverses every triangle's winding and every arc's turning direction, so a mirrored solid
 stays closed with outward normals and a mirrored drawing's arcs stay on their mirrored circles;
@@ -1321,8 +1324,10 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   builds, DXF, SVG; the format from the extension), `toolpath.generate` (parts
   imported with their sha256 checked, strategy, linking, `ir::validate`), `job.run`,
   `gcode.verify`, `sim.render_png`, `machine.list` (the machine library the front end loaded:
-  id, name, dialect and axes of each machine, for the UI's machine choice), `view.scene` and
-  `sim.stock` (below), and the editing commands below.
+  id, name, dialect and axes of each machine, for the UI's machine choice), `tools.load` and
+  `tools.check` (the user's tool library, `pathcraft.tools/1`, from its text or a path, or the
+  demo tools of a fresh installation; an edited library checked before a front end stores
+  it; M2b.25, §9.1), `view.scene` and `sim.stock` (below), and the editing commands below.
 * **Editing** (M2.2; `engine::edit`, `commands/edit.rs`). The session holds at most one job
   open for editing, with its undo and redo stacks. `job.new` (an empty job for a machine),
   `job.open` (a file, or an inline job) and `job.get` (the job with every default written out,
@@ -1584,7 +1589,8 @@ frame to `pathcraft_ui_egui::Shell`, which draws the layout above
 in PathCraft's dark theme (M2b.1, below). The shell reaches the engine only
 through a `Dispatch` (`invoke(id, params)`) that the front end supplies, and logs every command
 it runs for the Commands tab as `pathcraft-cli call <id> '<params>'`; on its first frame it runs
-`command.list` and `machine.list` through the same path. The app's `Dispatch` is the registry inside
+`command.list`, `machine.list` and `tools.load` (the tool library, M2b.25) through the same
+path. The app's `Dispatch` is the registry inside
 `pathcraft_mcp::invoke_guarded` (§13), followed by `reset_after_panic`, which clears the session
 after an `internal_panic` as the MCP server does
 (the open job and its history stay). Its `Host` (`DesktopHost`) reads and writes
@@ -1636,7 +1642,7 @@ commands they run (the tooltip of each button names its commands, from the table
   (units, its move and the rest of its 3 × 4 transform; `job.edit`). The **tool library** window
   edits the job's tools and their feed presets (`job.edit`; a new tool is a flat end mill until
   the user picks ball or bull-nose, whose corner radius is then a field of its own, and is not
-  centre cutting until the user says so).
+  centre cutting until the user says so), beside the user's library (M2b.25, below).
 
 An editor is a form over a value of the job: it knows which field is a number, a choice or an
 enum, not what the values mean. Applying sends one command (one undo step) with only what
@@ -1833,6 +1839,66 @@ presets are not made up either: each comes from a cited public source (published
 and cutting-speed tables, worked through the stated formulas), recorded in `ATTRIBUTION.md`
 like any asset (rule 8, never a vendor's tool library), and each is marked as demo data to be
 checked against the tool maker's figures before cutting.
+
+**Built: the tool library (M2b.25).** The library is a file of its own, `pathcraft.tools/1`
+(`pathcraft_job::ToolLibrary`, §3): the tools, each the job's tool entry (`id`, the physical
+`Tool`, its presets) with a `demo` mark and `notes`; T numbers may repeat (the job assigns
+them). It is read with a cap of 1 MiB before parsing, at most 1000 tools and 64 presets a
+tool, and checked with the job validator's own checks for a tool and its presets, every problem
+at its pointer. The engine reads it (`tools.load`, from the stored text or a path, and without
+one the demo tools, `pathcraft_job::demo_library`) and checks an edited one (`tools.check`, the
+text to store), so the CLI and MCP use the same parser; the desktop app keeps it as
+`tools.json` in the settings store of the recent files (M2b.5, `$PATHCRAFT_CONFIG_DIR`). The
+logic is `pathcraft_ui_egui::tool_library`, apart from the window, so the job tree (M2b.17) calls
+the same functions:
+
+* *Start*: the stored library, or with none stored (or no settings store) the demo tools,
+  stored with the first change. A library that is not text, larger than 1 MiB, not JSON, of
+  another schema or with a bad tool is a start-up notice in the Messages tab and the library
+  starts empty; the unreadable file stays where it is until a tool is next saved, which first
+  keeps it as `tools-unreadable.json`. A store that cannot be written is `library_not_saved`
+  and the library stays as it was; without a settings store the buttons that save say so.
+* *Add to job* copies a library tool into the job's tool list (`job.edit`): its id, or the first
+  free `<id>-2`, `<id>-3`…, its T number, or the next after the job's highest when the job uses
+  it; its presets keep their demo marks, the tool's own mark and notes stay in the library. New
+  operations then take their feeds from the copied tool's preset for the stock material as
+  before (M2b.4), and the editor says "demo values: check against your tool maker's figures"
+  beside the feeds a demo preset filled. A preset whose numbers the user changes and applies in
+  the job loses its demo mark.
+* *Save to library* saves a job tool, as applied, in place of the library tool with its id (the
+  user's notes kept, a demo tool's mark and notes dropped) or adds it; *Save as preset for
+  <material>* (the selected setup's stock material) saves the job tool's preset for that
+  material as the library tool's, or adds the tool with that preset alone; *Remove from
+  library* removes one. Each runs `tools.check` and then stores the text; one that would change
+  nothing says so and runs nothing.
+* *The window* shows the job's tools and the library side by side with the selected tool beside
+  them (one column below 600 px): a library tool with its cutter, lengths, presets (each marked
+  "demo values" where it is) and notes, *Add to job* and *Remove from library*; a job tool with
+  *Save to library* and *Save as preset for <material>* above its editor, each disabled with the
+  reason where it cannot run.
+* *The demo tools* (`crates/job/src/demo_tools.rs`, `ATTRIBUTION.md`): a 3 mm flat end mill
+  without presets and 6.35 mm (1/4 in) two-flute carbide flat, ball and bull-nose R1 end mills
+  with presets for aluminium and acrylic, from two public-domain US government manuals,
+  *TC 9-524 Fundamentals of Machine Tools* (US Army, 1996) and *NAVEDTRA 12204-A Machinery
+  Repairman* (US Navy, 1993). Spindle speed n = Vc · 1000 / (π · D) at the low end of the
+  source's carbide cutting speed (aluminium 800 sfpm, TC 9-524 Table 8-1 doubled for carbide;
+  plastics 500 fpm, NAVEDTRA chapter 3), raised to 8,000 rpm, the generic machines' least
+  speed, where it falls below (the cutting speed stays inside the source's range); cut feed
+  vf = n · z · fz with the low end of TC 9-524 Table 8-3 for aluminium (0.003 in) and NAVEDTRA
+  Table 7-4 for plastic (0.007 in); plunge the advance of a high-speed twist drill of the same
+  diameter (TC 9-524 Table 4-4: 0.005 in per revolution at the low drilling speed); step down
+  0.25 × D and stepover 0.4 × D, the format's own defaults; each rounded down. The 3 mm tool has
+  no presets (the tables cover cutters from 1/4 in and warn that small end mills need lighter
+  feeds), wood and MDF none (no public-domain or openly licensed chip-load table was found), and
+  there is no demo drill (no drill cutter yet, M5). Every tool and preset is marked demo data.
+* *Tests*: the format's round trip and malformed, oversized and wrong-schema files
+  (`crates/job/tests/tool_library.rs`), demo tools copied into a job that validates on both
+  generic machines; the commands and `demo_presets_follow_their_sources`, which works every
+  demo preset out again from the sources' values (`commands/tools_tests.rs`); in the shell
+  (`tool_library/tests.rs`) the demo tools on a fresh installation, the library kept and read
+  back, unreadable libraries as notices and kept before they are replaced, a failing store, a
+  copied tool feeding a new pocket, a preset saved back; the app's library in its
+  configuration directory; and the actions in `every_ui_action_maps_to_a_registry_id`.
 
 **Invalid values marked before anything is sent.** Once every field reads as its type, the
 editor builds the job as the edit would leave it (the value at its place; a new operation
