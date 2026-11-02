@@ -332,6 +332,8 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
         "A placement preset could not work out where to put the part (the message says why), \
          so nothing was sent.",
         "Reload the 3D view and try again, or type the part's move in its editor.",
+    ),
+    ui(
         code::LAYOUT_NOT_SAVED,
         "Panel layout not saved",
         "A panel was collapsed, expanded or resized, but the panel layout could not be \
