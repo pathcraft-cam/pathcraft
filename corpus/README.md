@@ -1,0 +1,45 @@
+# Reference corpus
+
+The parts that every PathCraft change is checked against: each job runs through engine, post
+and oracle, and must meet its floors. The rules are in [oracle.md §5](../docs/oracle.md#5-reference-corpus-corpus).
+
+## What lives here, and what does not
+
+| Here, in `corpus/` | In [`p3rd1x/pathcraft-corpus`](https://github.com/p3rd1x/pathcraft-corpus) |
+|---|---|
+| Small parts **generated in code** and the jobs that machine them | Real CAD files that cannot be generated (today: the 33 NIST STEP files) |
+| Changes with the code, in the same commit | Files only added, never changed; used at a pinned commit, checked against its `SHA256SUMS` |
+| Licence: PathCraft's own (`ATTRIBUTION.md`, "Assets") | Licence per source in that repository's `ATTRIBUTION.md` |
+
+Both stay where they are on purpose ([workflow.md, "Corpus files (D50)"](../docs/workflow.md#corpus-files-d50)):
+the generator, its parts, their floors and the goldens in [`tests/golden`](../tests/golden)
+change together, and the floor check reads the floors' history from this repository's git.
+A real-world file (a user's part, another CAD program's export) never goes here: it goes to
+the companion repository, with its source and licence (golden rule 8).
+
+## A part directory
+
+- `part.stl`, `part.dxf` or `part.svg`: written by the generator in
+  [`crates/engine/src/corpus_tests.rs`](../crates/engine/src/corpus_tests.rs), never by hand.
+- `job.json`: the job (setups, tools, operations).
+- `expect.json`: the operations that apply and the **floors** (`min_coverage_pct`,
+  `max_gouge_mm`, `max_leftover_mm`, `max_warnings`).
+- `README.md`: what the part tests.
+
+The posted G-code and verify report of each job are its golden in `tests/golden/<part>/`.
+
+## Commands
+
+```sh
+cargo xtask verify-corpus     # every job: no error, every metric meets its floor, no floor lowered
+cargo xtask golden            # the goldens match byte for byte (1 and 8 threads)
+cargo xtask golden --bless    # rewrite generated parts and goldens; review the diff before committing
+cargo xtask floors --raise    # raise each floor to its measured value where that is stricter
+```
+
+## Adding a part
+
+Add its generator entry in `corpus_tests.rs`, write `job.json`, `expect.json` and `README.md`
+in a new `corpus/NN-name/`, run `cargo xtask golden --bless`, review the generated part and
+golden, and raise its floors to what it measures. Floors only ever rise; lowering one needs the
+owner's approval (AGENTS.md, "Parallel agents").

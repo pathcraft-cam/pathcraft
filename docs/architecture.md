@@ -1387,8 +1387,13 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   start height, the retract plane, the bottom, back up; pecks and dwells change only the
   timing). Bulk arrays are base64 of little-endian `f32`/`u32`/`u8`, so a million segments are
   about 33 MB of JSON rather than hundreds; more than `max_segments` (default 4 M, at most
-  16 M) is an error, never a shortened preview. A setup without operations has no resolved
-  workpiece frame, so its parts come in the job frame without stock (`frame: "job"`). The
+  16 M) is an error, never a shortened preview. A setup's stock and coordinate origin need no
+  operation (`strategy::setup_frame`, the resolution `Context::from_job` uses for each
+  operation), so a setup without operations comes in its workpiece frame with its stock, only
+  without a toolpath (M2b.10). A job without a setup has its parts in the job frame without
+  stock (`frame: "job"`, `setup` empty, the info `job_frame`); with several setups one must be
+  named. The workpiece frame's origin is the point (0, 0, 0), `wcs_origin` its place
+  in the job frame. The
   preview is only for looking: the oracle judges the posted program, never this. For picking
   in the 3D view (M2b.6) a drawing lists the chords of each curve (`curve_lines`, in the order
   of `geometry.select.curves`), and a program that `job.run` posted carries each segment's
@@ -1448,7 +1453,14 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   desktop app a PathCraft bug. The test `every_code_has_an_explanation` reads the codes from their
   definitions in the source (every code-shaped `const … &str`, and the literal codes of
   `CommandError::new`, `Diagnostic::new` and the like, test code left out) and fails for a code
-  without an entry and for an entry whose code is gone.
+  without an entry and for an entry whose code is gone. **Plain words** (M2b.11): `cause` picks
+  what a front end for people shows under the title: the message itself when `is_plain` finds
+  no command id, JSON pointer or term of the format's reader in it (a backtick, `(s)`,
+  "params", "variant", "expected one of", …), shown by `display_text` (decimals rounded to
+  0.01, below that to two significant digits, so `416.00000000000006` is `416`; absolute paths
+  of files cut to their names; first word capitalised), and otherwise the entry's meaning. The
+  25 codes met most often (the corpus runs, the UI review's walkthroughs, then the codes the
+  tests raise most) have copy written for that reader; a test keeps it plain.
 * Part hashes use an in-crate SHA-256 (FIPS 180-4), so hashing adds no dependency.
 * **CLI** (`pathcraft-cli`): each subcommand is one registry id: `list`, `describe <id>`,
   `validate <job>`, `import <part> [--inch]` (STL, STEP, 3MF, DXF or SVG), `generate <job> [--setup <id>]`, and
@@ -2000,7 +2012,8 @@ listed under it, then the diagnostics of a result, a diagnostic that does not de
 its raw text. A failed verification is one message pointing to the Verify tab, whose findings
 are not repeated; the other failures of a calculation come with their diagnostics. The shell's
 own problems have codes of their own (a field that does not read as its type, `invalid_field`,
-one message per field; nothing to apply; export locked or without a path; start-up problems;
+or a required one left empty, `required_field`, one message per field under one summary of the
+apply when there are several, M2b.11; nothing to apply; export locked or without a path; start-up problems;
 the file actions' problems, M2b.5 below)
 with explanations beside the engine's (`messages::UI_EXPLANATIONS`, tested to cover
 `messages::code::ALL`). Each row shows the severity, the code's title, where it came from, the
@@ -2029,6 +2042,26 @@ more message counting the rest, so nothing goes without a trace. Commands an age
 the control channel answer the agent and add no message; `ui.state` has the tab
 (`messages`: counts, current and earlier messages with their explanations and whether they can
 be located, the toast).
+
+**Built: plain-language messages (M2b.11, UX-4).** Each message is a card: a headline (the
+code's title, or the shell's own such as "Required: Tool name"), its cause in plain words
+(`engine::explain::cause`, above), one button and what to do beside it, and a folded
+*Details* section with everything else (the message as reported with its place, the code, the
+command, the scope, the field, the code's meaning when the cause is the message), so nothing is
+dropped. The button goes where the message points (*Show field*, *Show machine*, *Show G-code
+line*, *Show in 3D view*, *Show findings*: what *Locate* did); a message that points nowhere
+copies its details for a report (*Copy details*). The root cause comes first: an error with one
+problem listed under it (the owner's `.stp` case: `invalid_job`, and under it `parse` at the
+params' patch) is shown as that problem, the summary folded into its details; with several, the
+summary card is followed by one card per problem, and its button goes to the first. The toast
+tells the root cause and how many more problems there are, and the badge counts problems, not
+their summaries. An editor's apply that finds several fields empty or unreadable is one
+`fields_to_fix` summary naming them, with each field under it, an empty required one as
+`required_field` ("Required: <label>", finding E6). A field marked by *Show field* carries the
+cause. A part dropped or imported while no job is open is read (`part.import`) before the new
+job is started (`job.new`, then `job.edit`), so a file that cannot be read leaves no empty job
+behind (finding M8, listed under UX-16 but done here with the import messages). `ui.state` gives
+each message's `headline` and `cause` and the toast's `more`.
 
 **Built: the scripted UI tests (M2.8).** `pathcraft_ui_egui::actions` lists every action that
 runs commands: the label of its button (or of the machine choice) and the registry ids it
@@ -2087,8 +2120,8 @@ files (`no_file_dialog`, `file_dialog_failed`, `unknown_file_type`, `wrong_file_
 * *Drag-and-drop*: files dropped onto the window are sorted by extension. A job file opens
   (`job.open`, with the Job tab's *Discard unsaved edits*; at most one per drop, a second is
   said); then each part is imported into the open job, or, with none open, into a new job for
-  the machine chosen in the Job tab, named after the file (`job.new`, `part.import`,
-  `job.edit`). Parts dropped with a job that did not open are not imported into whatever job
+  the machine chosen in the Job tab, named after the file, once the file was read
+  (`part.import`, `job.new`, `job.edit`). Parts dropped with a job that did not open are not imported into whatever job
   is open. Every file not used is listed with why (unknown type, a second job, a path that is
   not absolute or not text), and the messages of every command stay, in order. While files are
   dragged over the window a hint says what a drop does. winit 0.30 delivers drops on X11,

@@ -664,13 +664,25 @@ impl Shell {
     /// job. False when either failed (the error is in the Messages tab). Within the action under
     /// way: its callers begin it ([`Shell::import_into_job`] an import, a drop its own).
     pub(crate) fn import_part_at(&mut self, path: &str) -> bool {
+        match self.read_part(path) {
+            Some(v) => self.add_part(path, &v),
+            None => false,
+        }
+    }
+
+    /// `part.import`: reads the part file and reports its hash and format; `None` when it
+    /// failed (the error is in the Messages tab). It needs no job.
+    pub(crate) fn read_part(&mut self, path: &str) -> Option<Value> {
         let units = if self.ws.import_inch { "inch" } else { "mm" };
-        let Some(v) = self.act(
+        self.act(
             "part.import",
             json!({ "path": path, "units_in_file": units }),
-        ) else {
-            return false;
-        };
+        )
+    }
+
+    /// `job.edit`: adds the part `part.import` read (its result `v`) to the open job.
+    pub(crate) fn add_part(&mut self, path: &str, v: &Value) -> bool {
+        let units = if self.ws.import_inch { "inch" } else { "mm" };
         let sha = v["value"]["sha256"].as_str().unwrap_or_default().to_owned();
         // The format as `part.import` read it (`step` for a `.stp` file), never the extension:
         // the job format names formats, not extensions.

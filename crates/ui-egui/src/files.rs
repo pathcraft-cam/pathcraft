@@ -682,7 +682,9 @@ impl Shell {
     }
 
     /// Imports a part into the open job; without one, a new job for the machine chosen in the
-    /// Job tab, named after the file, comes first. One import action, the new job included.
+    /// Job tab, named after the file, is started once the file was read, so a file that cannot
+    /// be read leaves no empty new job behind (finding M8 of the UI review, M2b.11). One import
+    /// action, the new job included.
     pub(crate) fn import_into_job(&mut self, path: &str) {
         self.begin(Scope::Import);
         self.import_into_job_in(path);
@@ -701,6 +703,9 @@ impl Shell {
                 );
                 return;
             }
+            let Some(read) = self.read_part(path) else {
+                return;
+            };
             let p = json!({
                 "machine": self.ws.new_machine,
                 "name": stem(path),
@@ -709,6 +714,10 @@ impl Shell {
             if !self.open_job_in("job.new", p) {
                 return;
             }
+            if self.add_part(path, &read) {
+                self.remember(path, FileKind::Part);
+            }
+            return;
         }
         if self.import_part_at(path) {
             self.remember(path, FileKind::Part);
@@ -847,7 +856,7 @@ impl Shell {
                             "Runs part.import, then job.edit (into the open job)"
                         }
                         FileKind::Part => {
-                            "Runs job.new, part.import, then job.edit (a new job for it)"
+                            "Runs part.import, job.new, then job.edit (a new job for it)"
                         }
                     })
                 } else {

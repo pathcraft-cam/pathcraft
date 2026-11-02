@@ -51,9 +51,12 @@ const BLOCK_STL: &[u8] = include_bytes!("../../../corpus/01-block/part.stl");
 const PART_PATH: &str = "/w/plate.dxf";
 const BLOCK_PATH: &str = "/w/block.stl";
 const STEP_PATH: &str = "/w/bracket.step";
+/// A file named `.stl` that is no STL (24 bytes, too short for the binary header).
+const BROKEN_PATH: &str = "/w/broken.stl";
+const BROKEN_STL: &[u8] = b"this is not an STL file\n";
 
 /// The screens, by name.
-const SCREENS: [&str; 21] = [
+const SCREENS: [&str; 25] = [
     "start",
     "pocket-editor",
     "setup",
@@ -80,6 +83,13 @@ const SCREENS: [&str; 21] = [
     // setup without operations) and the Export tab after an export.
     "step-setup",
     "exported",
+    // Messages in plain words (M2b.11): a part that cannot be read, dropped on the start
+    // screen (no job is left behind); the owner's `.stp` case as a request the job format
+    // cannot read; a failed verification; an operation added with its required fields empty.
+    "import-failed",
+    "params-error",
+    "verification-failed-messages",
+    "missing-fields",
 ];
 
 /// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
@@ -117,8 +127,20 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
     if !SCREENS.contains(&name) {
         return Err(format!("no screen {name:?}; the screens: {SCREENS:?}"));
     }
-    if name == "start" {
-        return Ok(());
+    match name {
+        "start" => return Ok(()),
+        "import-failed" => {
+            s.drop_files("Drop a part file", &[BROKEN_PATH]);
+            return Ok(());
+        }
+        "params-error" => {
+            s.click("Start a new job");
+            pathcraft_ui_egui::harness::stp_params_error(s.h.state_mut());
+            s.h.run();
+            s.click("Messages");
+            return Ok(());
+        }
+        _ => {}
     }
     if name == "step-setup" {
         return pathcraft_ui_egui::harness::build_part_setup(s, STEP_PATH);
@@ -149,7 +171,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             };
             s.click(tab);
         }
-        "verification-failed" => {
+        "verification-failed" | "verification-failed-messages" => {
             // The pocket verified against a 100 × 60 × 20 mm block it cuts into. With two parts
             // the pocket names its own.
             s.choose("Geometry part", "plate");
@@ -166,6 +188,15 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.choose("Verify against part", "block");
             s.click("Apply setup");
             s.click("Calculate all");
+            if name == "verification-failed-messages" {
+                s.click("Messages");
+            }
+        }
+        "missing-fields" => {
+            s.click("Toolpaths");
+            s.click("Add pocket");
+            s.click("Add the operation");
+            s.click("Messages");
         }
         "invalid-input" => {
             s.type_into("Cut feed (mm/min)", "fast");
@@ -235,6 +266,8 @@ fn render(name: &str, out: &str, size: [f32; 2]) -> Result<(), String> {
     host.files.insert(BLOCK_PATH.to_owned(), BLOCK_STL.to_vec());
     let step = pathcraft_import::step::box_file([800.0, 450.0, 30.0], false);
     host.files.insert(STEP_PATH.to_owned(), step.into_bytes());
+    host.files
+        .insert(BROKEN_PATH.to_owned(), BROKEN_STL.to_vec());
     let shell = pathcraft_ui_egui::harness::shell_with(host).with_gpu_view();
     // Scripted in a tall window, as the UI tests are, so that long editors and their choices
     // fit; drawn at the harness's usual size.

@@ -85,8 +85,13 @@ pub mod code {
     pub const DROP_LEFT_OUT: &str = "drop_left_out";
     /// A dropped file came without a usable path.
     pub const DROPPED_PATH_UNUSABLE: &str = "dropped_path_unusable";
+    /// A required editor field is empty; nothing was sent (headline "Required: <field>").
+    pub const REQUIRED_FIELD: &str = "required_field";
+    /// One apply of an editor found several fields empty or not readable; each is listed
+    /// under this one message.
+    pub const FIELDS_TO_FIX: &str = "fields_to_fix";
 
-    pub const ALL: [&str; 18] = [
+    pub const ALL: [&str; 20] = [
         START_UP,
         INVALID_FIELD,
         NOTHING_CHANGED,
@@ -105,6 +110,8 @@ pub mod code {
         RECENT_NOT_SAVED,
         DROP_LEFT_OUT,
         DROPPED_PATH_UNUSABLE,
+        REQUIRED_FIELD,
+        FIELDS_TO_FIX,
     ];
 }
 
@@ -134,9 +141,9 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
     ),
     ui(
         code::INVALID_FIELD,
-        "Field not readable",
-        "The field's text does not read as what the field holds (a number, a whole number, a \
-         choice), so nothing was sent.",
+        "Value not readable",
+        "The text in the field is not a number, a whole number or one of the choices, so nothing \
+         was sent.",
         "Correct the marked field and apply again.",
     ),
     ui(
@@ -148,9 +155,10 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
     ui(
         code::EXPORT_LOCKED,
         "Export locked",
-        "Only a program the oracle verified for the job as it is now can be exported: the \
-         setup is not calculated, has an operation out of date, or its verification failed.",
-        "Calculate the setup and fix its blocking findings (Verify tab).",
+        "Only a program that passed verification for the job as it is now can be exported, and \
+         this setup's has not: it is not calculated, an operation changed since, or its \
+         verification failed.",
+        "Calculate the setup and fix the problems its findings name.",
     ),
     ui(
         code::NO_OUTPUT_PATH,
@@ -201,10 +209,10 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
     ),
     ui(
         code::UNKNOWN_FILE_TYPE,
-        "File type not read",
-        "The file's extension names no format PathCraft reads: it opens job files (.json) and \
-         imports STL, 3MF, STEP (.step, .stp), DXF and SVG parts.",
-        "Export the file in one of these formats, or give it its right extension.",
+        "File type not supported",
+        "PathCraft opens job files (.json) and imports STL, 3MF, STEP (.step, .stp), DXF and SVG \
+         parts; this file's ending is none of them.",
+        "Export the file in one of these formats, or give it its right ending.",
     ),
     ui(
         code::WRONG_FILE_TYPE,
@@ -249,6 +257,20 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
         "The dropped file came without an absolute path PathCraft can use (it is relative, \
          or not valid text).",
         "Open it with Open… or Import part…, or rename the file or its directory.",
+    ),
+    ui(
+        code::REQUIRED_FIELD,
+        "Required field empty",
+        "The field needs a value or a choice before the change can be applied, so nothing was \
+         sent.",
+        "Fill in the marked field and apply again.",
+    ),
+    ui(
+        code::FIELDS_TO_FIX,
+        "Fields to fill in or correct",
+        "Some fields of the editor are empty or do not read as their kind of value, so nothing \
+         was sent; each is listed below and marked beside its field.",
+        "Fill in or correct the marked fields and apply again.",
     ),
 ];
 
@@ -325,6 +347,9 @@ pub struct Message {
     pub command: Option<String>,
     /// A problem listed with an error (each problem of `invalid_job`): that error's `seq`.
     pub part_of: Option<u64>,
+    /// A headline the shell wrote for this message ("Required: Tool"), in place of its code's
+    /// title.
+    pub headline: Option<String>,
 }
 
 impl Message {
@@ -339,6 +364,56 @@ impl Message {
     pub fn explanation(&self) -> Option<&'static Explanation> {
         explanation_at(&self.code, self.location.as_ref())
     }
+
+    /// What happened, in a few plain words: the shell's own headline, else the title of the
+    /// code's explanation (the code itself for one without).
+    pub fn headline(&self) -> String {
+        match (&self.headline, self.explanation()) {
+            (Some(h), _) => h.clone(),
+            (None, Some(x)) => x.title.to_owned(),
+            (None, None) => self.code.clone(),
+        }
+    }
+
+    /// Why, in plain words: the message itself when it is plain, rounded for display, else
+    /// the meaning of its code ([`pathcraft_engine::explain::cause`]).
+    pub fn cause(&self) -> String {
+        pathcraft_engine::explain::cause(self.explanation(), &self.text)
+    }
+
+    /// The folded details: everything the headline and cause leave out, so nothing is lost
+    /// (golden rule 2): the code, the command, where it points, the message as reported and,
+    /// when the cause is the message, the meaning of its code.
+    pub fn details(&self) -> Vec<String> {
+        let x = self.explanation();
+        let mut lines = vec![self.line()];
+        let mut origin = format!("code {}", self.code);
+        if let Some(c) = &self.command {
+            origin.push_str(&format!(" · command {c}"));
+        }
+        origin.push_str(&format!(" · {}", self.scope.label()));
+        lines.push(origin);
+        if let Some((editor, pointer)) = &self.field {
+            lines.push(format!("field {pointer} of editor {editor}"));
+        }
+        if let Some(x) = x
+            && self.cause() != x.meaning
+        {
+            lines.push(x.meaning.to_owned());
+        }
+        if x.is_none() {
+            lines.push(format!(
+                "PathCraft has no explanation of {} yet; please report it",
+                self.code
+            ));
+        }
+        lines
+    }
+
+    /// What to do, in plain words.
+    pub fn action(&self) -> Option<&'static str> {
+        self.explanation().map(|x| x.action)
+    }
 }
 
 /// Current messages by severity.
@@ -349,12 +424,17 @@ pub struct Counts {
     pub info: usize,
 }
 
-/// The short note for a new error.
+/// The short note for a new error: its root cause first (the first problem listed with it, if
+/// any), in plain words.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Toast {
+    /// The error it announces.
     pub seq: u64,
+    /// The headline and the cause of the root cause.
     pub title: String,
     pub text: String,
+    /// The other problems listed with the error.
+    pub more: usize,
     /// When it was first shown (the UI's clock); `None` until then.
     pub since: Option<f64>,
 }
@@ -481,6 +561,7 @@ impl Messages {
                         scope,
                         command: command.map(str::to_owned),
                         part_of: None,
+                        headline: None,
                     });
                     self.over = Some((seq, 1));
                 }
@@ -498,35 +579,87 @@ impl Messages {
             scope,
             command: command.map(str::to_owned),
             part_of,
+            headline: None,
         }))
     }
 
     fn add(&mut self, mut m: Message) -> u64 {
         m.seq = self.next;
         self.next = self.next.saturating_add(1);
-        if m.severity == Severity::Error && m.part_of.is_none() {
-            let title = m
-                .explanation()
-                .map_or_else(|| m.code.clone(), |x| x.title.to_owned());
+        let announce = m.severity == Severity::Error && m.part_of.is_none();
+        let listed = m.part_of.is_some() && m.part_of == self.toast.as_ref().map(|t| t.seq);
+        let seq = m.seq;
+        self.current.push(m);
+        if announce {
             self.toast = Some(Toast {
-                seq: m.seq,
-                title,
-                text: m.text.clone(),
+                seq,
+                title: String::new(),
+                text: String::new(),
+                more: 0,
                 since: None,
             });
         }
-        let seq = m.seq;
-        self.current.push(m);
+        if announce || listed {
+            self.refresh_toast();
+        }
         seq
     }
 
-    /// A field problem of an editor (the shell's own).
-    pub fn field(&mut self, editor: &str, pointer: &str, text: impl Into<String>) {
-        if let Some(seq) = self.push(Severity::Error, code::INVALID_FIELD, text, None, None)
-            && let Some(m) = self.current.iter_mut().find(|m| m.seq == seq)
-        {
-            m.field = Some((editor.to_owned(), pointer.to_owned()));
+    /// The toast's words, from the root cause of the error it announces ([`Messages::root`]).
+    fn refresh_toast(&mut self) {
+        let Some(seq) = self.toast.as_ref().map(|t| t.seq) else {
+            return;
+        };
+        let listed = self.children(seq).count();
+        let Some(root) = self.root(seq) else {
+            return;
+        };
+        let (title, text) = (root.headline(), root.cause());
+        if let Some(t) = &mut self.toast {
+            t.title = title;
+            t.text = text;
+            t.more = listed.saturating_sub(1);
         }
+    }
+
+    /// The current messages listed under error `seq`, in order.
+    pub fn children(&self, seq: u64) -> impl Iterator<Item = &Message> {
+        self.current.iter().filter(move |m| m.part_of == Some(seq))
+    }
+
+    /// The root cause of current message `seq`: the first problem listed under it, or the
+    /// message itself (M2b.11: the most specific message first, not a summary such as "the
+    /// edit is rejected").
+    pub fn root(&self, seq: u64) -> Option<&Message> {
+        self.children(seq)
+            .next()
+            .or_else(|| self.current.iter().find(|m| m.seq == seq))
+    }
+
+    /// A field problem of an editor (the shell's own), listed under `part_of` when given: an
+    /// empty required field (`required`, the field's label) is `required_field` with the
+    /// headline "Required: <label>", any other `invalid_field`.
+    pub fn field(
+        &mut self,
+        editor: &str,
+        pointer: &str,
+        text: impl Into<String>,
+        required: Option<&str>,
+        part_of: Option<u64>,
+    ) {
+        let code = match required {
+            Some(_) => code::REQUIRED_FIELD,
+            None => code::INVALID_FIELD,
+        };
+        let Some(seq) = self.push_in(Severity::Error, code, text.into(), None, None, part_of)
+        else {
+            return;
+        };
+        if let Some(m) = self.current.iter_mut().find(|m| m.seq == seq) {
+            m.field = Some((editor.to_owned(), pointer.to_owned()));
+            m.headline = required.map(|label| format!("Required: {label}"));
+        }
+        self.refresh_toast();
     }
 
     /// A problem an editor found in its edit before sending it (the job's validator, M2b.4),
@@ -628,9 +761,13 @@ impl Messages {
             .find(|m| m.seq == seq)
     }
 
+    /// The current messages by severity, each problem once: an error with problems listed
+    /// under it is their summary and counts through them (M2b.11, the root cause first).
     pub fn counts(&self) -> Counts {
         let mut c = Counts::default();
-        for m in &self.current {
+        let summaries: std::collections::BTreeSet<u64> =
+            self.current.iter().filter_map(|m| m.part_of).collect();
+        for m in self.current.iter().filter(|m| !summaries.contains(&m.seq)) {
             match m.severity {
                 Severity::Error => c.errors += 1,
                 Severity::Warning => c.warnings += 1,
@@ -802,7 +939,7 @@ impl Shell {
         let Some(target) = self.message_target(seq) else {
             return false;
         };
-        let note = self.msgs.find(seq).map(Message::line).unwrap_or_default();
+        let note = self.msgs.find(seq).map(Message::cause).unwrap_or_default();
         match target {
             Target::Field { editor, pointer } => self.open_editor(&editor, &pointer, note),
             Target::Machine => {
@@ -959,7 +1096,7 @@ impl Shell {
                 ),
             );
         });
-        let mut locate = None;
+        let mut act = None;
         egui::ScrollArea::vertical()
             .id_salt("messages_scroll")
             .auto_shrink([false, false])
@@ -983,13 +1120,38 @@ impl Shell {
                     if tops.is_empty() {
                         continue;
                     }
+                    // The root cause first (M2b.11): an error with one problem listed under it
+                    // shows that problem, the error folded into its details; with several, the
+                    // error sums them up and each follows as its own message.
                     let mut rows = |ui: &mut Ui| {
                         for m in &tops {
-                            self.message_row(ui, m, false, &mut locate);
-                            for child in current.iter().filter(|c| c.part_of == Some(m.seq)) {
-                                ui.indent(("message_child", child.seq), |ui| {
-                                    self.message_row(ui, child, false, &mut locate);
-                                });
+                            let children: Vec<&Message> = current
+                                .iter()
+                                .filter(|c| c.part_of == Some(m.seq))
+                                .collect();
+                            let alone = Around::alone(m);
+                            match children.as_slice() {
+                                [] => self.message_card(ui, m, alone, &mut act),
+                                [only] => {
+                                    let around = Around {
+                                        wrapped: Some(m),
+                                        ..alone
+                                    };
+                                    self.message_card(ui, only, around, &mut act);
+                                }
+                                many => {
+                                    let around = Around {
+                                        first: many.first().copied(),
+                                        ..alone
+                                    };
+                                    self.message_card(ui, m, around, &mut act);
+                                    for child in many {
+                                        ui.indent(("message_child", child.seq), |ui| {
+                                            let around = Around::alone(child);
+                                            self.message_card(ui, child, around, &mut act);
+                                        });
+                                    }
+                                }
                             }
                         }
                     };
@@ -1024,7 +1186,11 @@ impl Shell {
                                 );
                             }
                             for m in earlier.iter().rev() {
-                                self.message_row(ui, m, true, &mut locate);
+                                let around = Around {
+                                    dim: true,
+                                    ..Around::alone(m)
+                                };
+                                self.message_card(ui, m, around, &mut act);
                             }
                         });
                 }
@@ -1032,70 +1198,80 @@ impl Shell {
         if clear {
             self.clear_messages();
         }
-        if let Some(seq) = locate {
-            self.locate_message(seq);
+        match act {
+            Some(Act::Locate(seq)) => {
+                self.locate_message(seq);
+            }
+            Some(Act::Copy(text)) => ui.ctx().copy_text(text),
+            None => {}
         }
     }
 
-    /// One message as a notice in its severity's colour and icon; an earlier one (`dim`) in
-    /// the hint colour.
-    fn message_row(&self, ui: &mut Ui, m: &Message, dim: bool, locate: &mut Option<u64>) {
-        let severity = theme_severity(m.severity);
-        let color = if dim {
-            theme::color::HINT
+    /// One message as a card in its severity's colour and icon (M2b.11): the headline, the
+    /// cause, one button with what to do beside it, and the folded details (code, command,
+    /// where it points, the message as reported), with what is `around` it.
+    fn message_card(&self, ui: &mut Ui, m: &Message, around: Around<'_>, act: &mut Option<Act>) {
+        let Around {
+            severity,
+            wrapped,
+            first,
+            dim,
+        } = around;
+        let sev = theme_severity(severity);
+        let (color, text) = if dim {
+            (theme::color::HINT, theme::color::HINT)
         } else {
-            severity.color()
+            (sev.color(), theme::color::TEXT)
         };
-        let x = m.explanation();
-        let target = self.message_target(m.seq);
-        theme::notice(ui, severity, |ui| {
-            ui.horizontal(|ui| {
-                let hint = match &target {
-                    Some(Target::Field { .. }) => "Open its editor and the field it points to",
-                    Some(Target::Machine) => "Show the machine in the Setup tab",
-                    Some(Target::Gcode { .. }) => "Show its line in the G-code tab",
-                    Some(Target::Point(_)) => "Centre the 3D view on its point",
-                    Some(Target::Verify(_)) => "Show the findings in the Verify tab",
-                    None => "It points at nothing the app can show",
-                };
-                let button = ActionButton::new("Locate").icon(Icon::Locate).small();
-                if ui
-                    .add_enabled(target.is_some(), button)
-                    .on_hover_text(hint)
-                    .on_disabled_hover_text(hint)
-                    .clicked()
-                {
-                    *locate = Some(m.seq);
-                }
-                let sev = match m.severity {
-                    Severity::Error => "error",
-                    Severity::Warning => "warning",
-                    Severity::Info => "note",
-                };
-                ui.colored_label(color, sev);
-                let title = x.map_or(m.code.as_str(), |x| x.title);
-                ui.label(
-                    egui::RichText::new(title)
-                        .strong()
-                        .color(theme::color::HEADING),
-                );
+        // Where the message points, else where the summary it stands for or its first
+        // problem does.
+        let located = std::iter::once(m)
+            .chain(wrapped)
+            .chain(first)
+            .find_map(|x| self.message_target(x.seq).map(|t| (x.seq, t)));
+        theme::notice(ui, sev, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new(m.headline()).strong().color(color));
                 theme::hint(ui, format!("· {}", m.scope.label()));
             });
-            ui.add(egui::Label::new(egui::RichText::new(m.line()).color(color)).wrap());
-            match x {
-                Some(x) => {
-                    theme::hint(ui, format!("{} What to do: {}", x.meaning, x.action));
+            ui.add(egui::Label::new(egui::RichText::new(m.cause()).color(text)).wrap());
+            let details = card_details(m, wrapped);
+            // Wrapped, so what to do stays readable in a narrow panel.
+            ui.horizontal_wrapped(|ui| {
+                let (label, icon, hint) = button_for(located.as_ref().map(|(_, t)| t));
+                if ui
+                    .add(ActionButton::new(label).icon(icon).small())
+                    .on_hover_text(hint)
+                    .clicked()
+                {
+                    *act = Some(match &located {
+                        Some((seq, _)) => Act::Locate(*seq),
+                        None => Act::Copy(details.join("\n")),
+                    });
                 }
-                None => {
-                    theme::hint(
-                        ui,
-                        format!(
-                            "PathCraft has no explanation of {} yet; please report it",
-                            m.code
-                        ),
+                if let Some(a) = m.action() {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(format!("What to do: {a}"))
+                                .color(theme::color::HINT),
+                        )
+                        .wrap(),
                     );
                 }
-            }
+            });
+            egui::CollapsingHeader::new(DETAILS)
+                .id_salt(("message_details", m.seq, dim))
+                .default_open(false)
+                .show(ui, |ui| {
+                    for line in &details {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(line).small().color(theme::color::LABEL),
+                            )
+                            .wrap(),
+                        );
+                    }
+                });
         });
         ui.add_space(theme::space::XS);
     }
@@ -1133,12 +1309,21 @@ impl Shell {
                                     .color(theme::Severity::Error.color()),
                             );
                             let short: String = t.text.chars().take(120).collect();
-                            let more = if t.text.chars().count() > 120 {
+                            let cut = if t.text.chars().count() > 120 {
                                 "…"
                             } else {
                                 ""
                             };
-                            ui.add(egui::Label::new(format!("{short}{more}")).wrap());
+                            ui.add(egui::Label::new(format!("{short}{cut}")).wrap());
+                            match t.more {
+                                0 => {}
+                                1 => {
+                                    theme::hint(ui, "and 1 more problem");
+                                }
+                                n => {
+                                    theme::hint(ui, format!("and {n} more problems"));
+                                }
+                            }
                             show = ui
                                 .add(ActionButton::new("Show messages").primary().small())
                                 .clicked();
@@ -1169,6 +1354,8 @@ impl Shell {
                 "title": x.map(|x| x.title),
                 "meaning": x.map(|x| x.meaning),
                 "action": x.map(|x| x.action),
+                "headline": m.headline(),
+                "cause": m.cause(),
                 "locatable": self.message_target(m.seq).is_some(),
             })
         };
@@ -1178,7 +1365,9 @@ impl Shell {
             "current": self.msgs.current.iter().map(one).collect::<Vec<_>>(),
             "earlier": self.msgs.earlier.iter().map(one).collect::<Vec<_>>(),
             "earlier_trimmed": self.msgs.trimmed,
-            "toast": self.msgs.toast.as_ref().map(|t| json!({ "seq": t.seq, "title": t.title, "message": t.text })),
+            "toast": self.msgs.toast.as_ref().map(|t| json!({
+                "seq": t.seq, "title": t.title, "message": t.text, "more": t.more,
+            })),
         })
     }
 }
@@ -1190,6 +1379,89 @@ fn theme_severity(s: Severity) -> theme::Severity {
         Severity::Warning => theme::Severity::Warning,
         Severity::Info => theme::Severity::Info,
     }
+}
+
+/// What a message card shows besides its message.
+#[derive(Debug, Clone, Copy)]
+struct Around<'a> {
+    /// The card's colour: that of the error a root cause stands for.
+    severity: Severity,
+    /// The summary a root cause stands for, folded into its details.
+    wrapped: Option<&'a Message>,
+    /// The first problem of a summary with several, where its button goes when the summary
+    /// points nowhere itself.
+    first: Option<&'a Message>,
+    /// An earlier message, in the hint colour.
+    dim: bool,
+}
+
+impl Around<'_> {
+    fn alone(m: &Message) -> Self {
+        Around {
+            severity: m.severity,
+            wrapped: None,
+            first: None,
+            dim: false,
+        }
+    }
+}
+
+/// What a message card's button does when clicked.
+enum Act {
+    /// Shows what message `seq` points at ([`Shell::locate_message`]).
+    Locate(u64),
+    /// Copies the details to the clipboard.
+    Copy(String),
+}
+
+/// The folded section of a message card.
+pub const DETAILS: &str = "Details";
+/// The labels of a message card's one button, by what the message points at.
+pub const SHOW_FIELD: &str = "Show field";
+pub const SHOW_MACHINE: &str = "Show machine";
+pub const SHOW_LINE: &str = "Show G-code line";
+pub const SHOW_PLACE: &str = "Show in 3D view";
+pub const SHOW_FINDINGS: &str = "Show findings";
+pub const COPY_DETAILS: &str = "Copy details";
+
+/// The button of a message that points at `target`: its label, icon and tooltip. A message
+/// that points at nothing the app can show copies its details, for a report.
+pub fn button_for(target: Option<&Target>) -> (&'static str, Icon, &'static str) {
+    match target {
+        Some(Target::Field { .. }) => (
+            SHOW_FIELD,
+            Icon::Locate,
+            "Open its editor at the field it is about",
+        ),
+        Some(Target::Machine) => (
+            SHOW_MACHINE,
+            Icon::Locate,
+            "Show the machine in the Setup tab",
+        ),
+        Some(Target::Gcode { .. }) => (SHOW_LINE, Icon::Locate, "Show its line in the G-code tab"),
+        Some(Target::Point(_)) => (SHOW_PLACE, Icon::Locate, "Centre the 3D view on its place"),
+        Some(Target::Verify(_)) => (
+            SHOW_FINDINGS,
+            Icon::Locate,
+            "Show the findings in the Verify tab",
+        ),
+        None => (
+            COPY_DETAILS,
+            Icon::Copy,
+            "Copy the details (code, command, where, the message as reported), for a report",
+        ),
+    }
+}
+
+/// The details of message `m` folded under its card, with those of the summary it was
+/// `wrapped` in when the card shows the root cause in that summary's place.
+pub fn card_details(m: &Message, wrapped: Option<&Message>) -> Vec<String> {
+    let mut lines = m.details();
+    if let Some(w) = wrapped {
+        lines.push("Reported with:".to_owned());
+        lines.extend(w.details());
+    }
+    lines
 }
 
 #[cfg(test)]

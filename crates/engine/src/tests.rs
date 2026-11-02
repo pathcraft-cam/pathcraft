@@ -1304,8 +1304,10 @@ fn view_scene_sends_part_stock_and_the_last_toolpath() {
     );
 }
 
+/// M2b.10: a setup without operations still has its stock and origin, in its workpiece frame,
+/// and no toolpath; a program left in the session from before the operations went is not shown.
 #[test]
-fn view_scene_without_operations_uses_the_job_frame() {
+fn view_scene_without_operations_shows_the_stock_in_the_workpiece_frame() {
     let (files, _) = block_files();
     let r = Registry::new();
     let mut ctx = ctx_with(&files);
@@ -1315,16 +1317,59 @@ fn view_scene_without_operations_uses_the_job_frame() {
         json!({ "path": "corpus/block/job.json" }),
     )
     .unwrap();
+    let with_op = r
+        .invoke(&mut ctx, "view.scene", json!({ "session": true }))
+        .unwrap();
+    r.invoke(&mut ctx, "toolpath.generate", json!({ "session": true }))
+        .unwrap();
     r.invoke(&mut ctx, "op.remove", json!({ "id": "op-1" }))
         .unwrap();
     let v = r
         .invoke(&mut ctx, "view.scene", json!({ "session": true }))
         .unwrap();
-    assert_eq!(v["value"]["frame"], json!("job"));
-    assert!(v["value"].get("stock").is_none());
+    let s = &v["value"];
+    assert_eq!(s["setup"], json!("top"));
+    assert_eq!(s["frame"], json!("workpiece"));
+    // The same stock, origin and part as with the operation.
+    for key in ["wcs_origin", "stock", "parts"] {
+        assert_eq!(s[key], with_op["value"][key], "{key}");
+    }
+    assert_eq!(s["wcs_origin"], json!([0.0, 0.0, 21.0]));
     assert_eq!(
-        v["value"]["parts"][0]["bbox"]["max"],
-        json!([100.0, 60.0, 20.0])
+        s["stock"],
+        json!({ "min": [0.0, 0.0, -21.0], "max": [100.0, 60.0, 0.0] })
+    );
+    assert_eq!(s["parts"][0]["bbox"]["max"], json!([100.0, 60.0, -1.0]));
+    assert!(s.get("toolpath").is_none());
+    let codes: Vec<&str> = v["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["code"].as_str().unwrap())
+        .collect();
+    // The import's own note on the part, then why there is no toolpath.
+    assert_eq!(codes, ["bounding_box", "no_toolpath"], "{v}");
+    assert!(
+        v["diagnostics"][1]["message"]
+            .as_str()
+            .unwrap()
+            .contains("no operations now")
+    );
+    // Another origin moves stock and part with it.
+    r.invoke(
+        &mut ctx,
+        "job.edit",
+        json!({ "patch": [{ "op": "replace", "path": "/setups/0/wcs/origin",
+                            "value": "stock_top_center" }] }),
+    )
+    .unwrap();
+    let v = r
+        .invoke(&mut ctx, "view.scene", json!({ "session": true }))
+        .unwrap();
+    assert_eq!(v["value"]["wcs_origin"], json!([50.0, 30.0, 21.0]));
+    assert_eq!(
+        v["value"]["stock"],
+        json!({ "min": [-50.0, -30.0, -21.0], "max": [50.0, 30.0, 0.0] })
     );
     for bad in [
         json!({ "session": true, "tolerance": -1 }),
@@ -1335,6 +1380,83 @@ fn view_scene_without_operations_uses_the_job_frame() {
             "invalid_params"
         );
     }
+}
+
+/// M2b.10: a job without a setup shows its parts in the job frame, without stock or toolpath,
+/// and says why; naming a setup it does not have is still an error.
+#[test]
+fn view_scene_without_a_setup_shows_the_parts_in_the_job_frame() {
+    let (files, _) = block_files();
+    let r = Registry::new();
+    let mut ctx = ctx_with(&files);
+    r.invoke(
+        &mut ctx,
+        "job.open",
+        json!({ "path": "corpus/block/job.json" }),
+    )
+    .unwrap();
+    r.invoke(&mut ctx, "toolpath.generate", json!({ "session": true }))
+        .unwrap();
+    r.invoke(
+        &mut ctx,
+        "job.edit",
+        json!({ "patch": [{ "op": "remove", "path": "/setups/0" }] }),
+    )
+    .unwrap();
+    let v = r
+        .invoke(&mut ctx, "view.scene", json!({ "session": true }))
+        .unwrap();
+    let s = &v["value"];
+    assert_eq!(s["setup"], json!(""));
+    assert_eq!(s["frame"], json!("job"));
+    assert_eq!(s["wcs_origin"], json!([0.0, 0.0, 0.0]));
+    assert!(s.get("stock").is_none());
+    assert!(s.get("toolpath").is_none());
+    assert_eq!(s["parts"][0]["kind"], json!("solid"));
+    assert_eq!(s["parts"][0]["bbox"]["max"], json!([100.0, 60.0, 20.0]));
+    assert_eq!(f32s(&s["parts"][0]["vertices_f32"]).len(), 8 * 3);
+    // The import's note on the part, then why there is no stock; no `no_toolpath`.
+    assert_eq!(v["diagnostics"][0]["code"], json!("bounding_box"));
+    assert_eq!(
+        v["diagnostics"][1],
+        json!({
+            "severity": "info",
+            "code": "job_frame",
+            "message": "the job has no setup, so there is no stock or workpiece frame; the parts are shown in the job frame",
+            "location": { "kind": "job", "pointer": "/setups" },
+        })
+    );
+    assert_eq!(v["diagnostics"].as_array().map(Vec::len), Some(2));
+    let e = r
+        .invoke(
+            &mut ctx,
+            "view.scene",
+            json!({ "session": true, "setup": "top" }),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "unknown_reference");
+    // A job with two setups still needs one named.
+    r.invoke(&mut ctx, "job.undo", json!({})).unwrap();
+    r.invoke(
+        &mut ctx,
+        "job.edit",
+        json!({ "patch": [{ "op": "copy", "from": "/setups/0", "path": "/setups/-" },
+                          { "op": "replace", "path": "/setups/1/id", "value": "bottom" },
+                          { "op": "replace", "path": "/setups/1/operations", "value": [] }] }),
+    )
+    .unwrap();
+    let e = r
+        .invoke(&mut ctx, "view.scene", json!({ "session": true }))
+        .unwrap_err();
+    assert_eq!(e.code, "invalid_params");
+    let v = r
+        .invoke(
+            &mut ctx,
+            "view.scene",
+            json!({ "session": true, "setup": "bottom" }),
+        )
+        .unwrap();
+    assert_eq!(v["value"]["frame"], json!("workpiece"));
 }
 
 fn u32s(b64: &Value) -> Vec<u32> {

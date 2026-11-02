@@ -138,7 +138,7 @@ fn an_unreadable_patch_is_explained_as_a_request() {
     assert_eq!(d.location.as_ref(), Some(&at));
     let x = explain_at(&d.code, d.location.as_ref()).unwrap();
     assert_eq!(x, &PARSE_IN_PARAMS);
-    assert!(x.action.contains("PathCraft bug"), "{}", x.action);
+    assert!(x.meaning.contains("fault in PathCraft"), "{}", x.meaning);
     assert!(!x.meaning.contains("line and column"), "{}", x.meaning);
     // In a file it stays a file to correct.
     let file = Location::File {
