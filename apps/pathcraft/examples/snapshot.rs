@@ -11,8 +11,9 @@
 //! the M1 pocket job (corpus 07) built through the UI with its operation editor, the Setup
 //! tab, the tool library, the job calculated, a calculation that fails verification, a form
 //! with values that cannot be read, the ribbon's Job, Geometry, Simulation and Export tabs
-//! over the calculated job, and the 3D view's selection (a picked contour, a picked toolpath
-//! segment with its G-code line). They are scripted through the headless harness
+//! over the calculated job, the 3D view's selection (a picked contour, a picked toolpath
+//! segment with its G-code line), and the origin's corner picker on the setup and on a new
+//! setup. They are scripted through the headless harness
 //! (`pathcraft_ui_egui::harness`), the way the UI tests drive the shell.
 //!
 //! The shell is drawn by egui's wgpu renderer into a texture, the 3D view by its own renderer.

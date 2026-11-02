@@ -84,7 +84,7 @@ pub(crate) const CORNER_Z: Table = Table {
 pub(crate) const REGISTER: Table = Table {
     def: "WcsRegister",
     rows: &[
-        ("G54", "G54 (power-on default)"),
+        ("G54", "G54 (default)"),
         ("G55", "G55"),
         ("G56", "G56"),
         ("G57", "G57"),

@@ -936,7 +936,11 @@ impl Form {
                 let options: Vec<(String, &str)> = options
                     .iter()
                     .map(|o| {
-                        let text = if o.is_empty() { default } else { field.words(o) };
+                        let text = if o.is_empty() {
+                            default
+                        } else {
+                            field.words(o)
+                        };
                         (o.clone(), text)
                     })
                     .collect();

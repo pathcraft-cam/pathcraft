@@ -36,12 +36,24 @@ fn variants(schema: &Value, def: &str) -> BTreeSet<String> {
 fn covers(table: &Table) {
     let s = schema();
     let want = variants(&s, table.def);
-    assert!(!want.is_empty(), "{}: no such enum in the schema", table.def);
+    assert!(
+        !want.is_empty(),
+        "{}: no such enum in the schema",
+        table.def
+    );
     let have: BTreeSet<String> = table.rows.iter().map(|(v, _)| (*v).to_owned()).collect();
     let missing: Vec<_> = want.difference(&have).collect();
     let extra: Vec<_> = have.difference(&want).collect();
-    assert!(missing.is_empty(), "{}: no words for {missing:?}", table.def);
-    assert!(extra.is_empty(), "{}: not in the format: {extra:?}", table.def);
+    assert!(
+        missing.is_empty(),
+        "{}: no words for {missing:?}",
+        table.def
+    );
+    assert!(
+        extra.is_empty(),
+        "{}: not in the format: {extra:?}",
+        table.def
+    );
     for (v, l) in table.rows {
         assert!(!l.trim().is_empty(), "{}: {v} has empty words", table.def);
         assert!(!l.contains('_'), "{}: {v} reads as a value: {l}", table.def);
@@ -165,8 +177,8 @@ fn the_tool_axis_reads_in_words_and_assumes_no_axis() {
     assert_eq!(t(json!({ "fixed": [1, 0, 0] })), "Horizontal (+X)");
     assert_eq!(t(json!({ "fixed": [0, -1, 0] })), "Horizontal (−Y)");
     assert_eq!(
-        t(json!({ "fixed": [0.0, 0.7071, 0.7071] })),
-        "Tilted along (0, 0.707, 0.707)"
+        t(json!({ "fixed": [0.0, 0.6, 0.8] })),
+        "Tilted along (0, 0.6, 0.8)"
     );
     assert_eq!(
         t(json!({ "indexed": { "joints": { "A": 90.0, "B": 0.0 } } })),

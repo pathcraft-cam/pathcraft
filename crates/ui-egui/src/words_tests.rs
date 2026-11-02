@@ -68,7 +68,10 @@ fn the_origin_corner_picker_writes_the_formats_values() {
     let mut h = pocket_job();
     click(&mut h, "Setup");
     // The pocket job's origin, the top front left corner, is marked; the choices are gone.
-    assert_eq!(value(&h, "Coordinate origin").as_deref(), Some("Stock corner"));
+    assert_eq!(
+        value(&h, "Coordinate origin").as_deref(),
+        Some("Stock corner")
+    );
     assert!(marked(&h, "Origin: top front left corner"));
     assert!(!marked(&h, "Origin: bottom back right corner"));
     assert_eq!(h.get_all_by_label_contains("Origin: ").count(), 9);
@@ -114,10 +117,16 @@ fn a_new_setup_picks_its_origin_on_the_drawing() {
     let mut h = pocket_job();
     click(&mut h, "Job");
     click(&mut h, "Add setup");
-    assert_eq!(value(&h, "Coordinate origin").as_deref(), Some("choose one"));
+    assert_eq!(
+        value(&h, "Coordinate origin").as_deref(),
+        Some("choose one")
+    );
     assert!(!marked(&h, "Origin: top front left corner"));
     click(&mut h, "Origin: top back right corner");
-    assert_eq!(value(&h, "Coordinate origin").as_deref(), Some("Stock corner"));
+    assert_eq!(
+        value(&h, "Coordinate origin").as_deref(),
+        Some("Stock corner")
+    );
     type_into(&mut h, "Setup id", "flip");
     for axis in ["x", "y", "z"] {
         type_into(&mut h, &format!("Stock min (mm) {axis}"), "0");
@@ -201,5 +210,8 @@ fn a_part_shows_its_file_name_not_its_path() {
     click(&mut h, "plate · DXF drawing · mm");
     assert!(h.query_by_label("DXF drawing · plate.dxf").is_some());
     assert!(h.query_by_label_contains(PART_PATH).is_none());
-    assert_eq!(value(&h, "Units in file").as_deref(), Some("Millimetres (mm)"));
+    assert_eq!(
+        value(&h, "Units in file").as_deref(),
+        Some("Millimetres (mm)")
+    );
 }

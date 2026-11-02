@@ -1616,7 +1616,7 @@ commands they run (the tooltip of each button names its commands, from the table
   ones, the last result, unsaved).
 * *Left panel.* **Setup**: the job's machine (a choice from the library, one `job.edit` of
   `/machine`) with its axes and controller dialect; for the selected setup: name, workholding,
-  stock (box, from a part, cylinder) and material, WCS register and coordinate origin,
+  stock (box, from a part, cylinder) and material, work offset (WCS register) and coordinate origin,
   clearance, the part to verify against. Fixtures are kept and counted, not edited yet.
   **Geometry & operations**: the parts, and the operations of the selected setup in run order,
   each with its status (verified, failed with the error code, out of date, disabled).
@@ -1785,7 +1785,7 @@ open. A field the format requires is never under Advanced, except inside a choic
   finishing stepover or step down is chosen for the scallop it leaves (§3), not given by a
   preset.
 * *Setup*: General (id for a new one, name), Stock and material, Coordinates (the origin and
-  the WCS register). Advanced: workholding, the safe heights, the part to verify against.
+  the work offset, the WCS register). Advanced: workholding, the safe heights, the part to verify against.
 * *Part*: units, and its move (the last column of the transform, x y z). Advanced: the
   rotation, scale and mirror (the 3 × 3 linear part). Both are `Matrix` fields over columns
   of one matrix; one left at the identity where the part had none keeps it absent.
@@ -2137,7 +2137,7 @@ files (`no_file_dialog`, `file_dialog_failed`, `unknown_file_type`, `wrong_file_
 
 **Built: selection in the 3D view (M2b.6).** Hovering over the view highlights what is under
 the pointer, a part, a contour of a drawing or a toolpath segment, with a label beside the
-pointer (*Contour 0 of plate*, *Segment 194 · Cut · pocket · G-code line 37*); a click selects
+pointer (*Contour 1 of plate*, *Segment 194 · Cut · pocket · G-code line 37*); a click selects
 it. Picking is geometry in the view and runs no command; the selection (`ViewSelection`) is
 view state, never sent anywhere:
 
@@ -2176,6 +2176,52 @@ view state, never sent anywhere:
 * *Lifetime.* A reloaded scene (after an edit) keeps the picked part and contours while it
   still has them; a picked segment goes, since the program may have changed, and a segment
   picked on the playback path goes with the playback.
+
+**Built: choices in words (M2b.15).** The editors and lists show the job format's values in
+words; the values written, the commands and their log stay the format's.
+`pathcraft_ui_egui::labels` holds one label table per enum the UI shows (the operation kinds,
+as the ribbon names them: `dropcutter` is "Raster finishing", `zlevel` "Z-level roughing"; the
+coordinate origin and a corner's sides; the work offsets; the patterns; climb and conventional;
+a profile's side; the drill cycles with their G-code cycle, "Peck (G83)"; entry, leads and
+retract; the geometry selection; materials; stock shapes, workholding and clearance; cutters;
+units; part formats; the tool axis's kinds). Each table names the schema's `$defs` entry it
+covers, and a test per enum walks that entry's variants in the job schema generated from the
+job crate and fails on a variant without words or words for a value the format lacks, so a
+variant added later never shows raw; a value no table knows (from a newer file) is shown as it
+is. A form field takes a table (`Field::labels`): its choice shows the words, its option
+list and the combo's accessibility value too, so tests choose by the words; a test checks that
+every choice of every editor has a table naming each of its values, the job's own ids (tools,
+parts) excepted.
+
+* *Origin corner picker* (`corner_picker`): the coordinate origin is picked on a small drawing
+  of the stock box (oblique, from the front, the right and above, the axes labelled), its eight
+  corners and the middle of its top clickable, in place of the three min/max and top/bottom
+  choices of `stock_corner`, while the origin is not chosen yet, a stock corner or the stock top
+  centre. A corner writes `stock_corner` with its `x`, `y` and `z`, the middle of the top
+  `stock_top_center`, the values the choices wrote; the chosen spot is marked and named under
+  the drawing ("Top front left corner"). Every spot is a radio button with its own
+  accessibility label ("Origin: top front left corner"), which the scripted pocket job clicks.
+  A point on a part or in the job frame keeps its fields. The format has no bottom centre, so
+  the picker offers none.
+* *Tool axis*: the operation editor says "Tool axis: Vertical (+Z)" for the fixed axis
+  `[0, 0, 1]`, "Pointing down (−Z)" and "Horizontal (+X)" along the other axes, "Tilted along
+  (x, y, z)" otherwise, and names an indexed, wrapped or simultaneous axis with its joints; the
+  value itself is on hovering it. It is display only and reads the operation's own value
+  (rule 7).
+* *Contours from 1*: the 3D view's pick label ("Contour 1 of plate"), the inspector's and the
+  left panel's picks ("Contours 1, 4"), and the selection's Contours and Regions fields number
+  from 1, as people count; the job still counts from 0 (`Kind::IntList { first: 1 }` adds and
+  subtracts one, and 0 is an error beside the field).
+* *Names*: the inspector's heading and the left panel's rows name an operation as its id and
+  its kind in words ("finish · Raster finishing"); a part's row shows its format in words
+  ("plate · DXF drawing · mm") with its file's name and path on hovering it, and the part
+  editor its format and file name ("DXF drawing · plate.dxf"), the whole path in the tooltip.
+
+Tests: `labels::tests` (one per enum against the schema, the tool axis in words, contours from
+1), `corner_picker::tests`, `editors::tests::every_choice_of_every_editor_shows_words`, and
+`words_tests` (the picker writes the format's values on an existing and a new setup, choices
+show words and send the format's values, contours are written from 0, the part's file name).
+The pocket script picks its origin on the drawing and stays byte-identical to the CLI.
 
 Four rules make verification visible:
 

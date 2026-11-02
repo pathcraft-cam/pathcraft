@@ -114,10 +114,7 @@ pub(crate) fn picker(
     let width = SIZE.x.min(ui.available_width().max(120.0));
     let (rect, response) = ui.allocate_exact_size(vec2(width, SIZE.y), Sense::hover());
     // The front bottom left corner, so the box sits in the middle of the picture.
-    let o = pos2(
-        rect.center().x - (W + DEPTH.x) / 2.0,
-        rect.bottom() - 22.0,
-    );
+    let o = pos2(rect.center().x - (W + DEPTH.x) / 2.0, rect.bottom() - 22.0);
     let painter = ui.painter_at(rect.expand(2.0));
 
     // Faces: the top tinted, so it reads as the top.
@@ -172,25 +169,36 @@ pub(crate) fn picker(
         }
     }
 
-    // The axes, named where they run along the box.
+    // The axes: an arrow beside the edge each runs along, pointing to its max, and its name.
     let small = egui::FontId::proportional(theme::size::SMALL);
-    let axis = |p: Pos2, text: &str, align: egui::Align2| {
-        painter.text(p, align, text, small.clone(), theme::color::HINT);
+    let axis_stroke = Stroke::new(1.2, theme::color::HINT);
+    let axis = |from: Pos2, to: Pos2, name: &str, align: egui::Align2, gap: Vec2| {
+        painter.arrow(from, to - from, axis_stroke);
+        painter.text(to + gap, align, name, small.clone(), theme::color::HINT);
     };
+    let x0 = at(o, 0.3, 0.0, 0.0) + vec2(0.0, 9.0);
     axis(
-        at(o, 0.5, 0.0, 0.0) + vec2(0.0, 6.0),
-        "X →",
-        egui::Align2::CENTER_TOP,
-    );
-    axis(
-        at(o, 1.0, 0.5, 0.0) + vec2(8.0, 2.0),
-        "Y ↗",
+        x0,
+        x0 + vec2(W * 0.4, 0.0),
+        "X",
         egui::Align2::LEFT_CENTER,
+        vec2(3.0, 0.0),
     );
+    let y0 = at(o, 1.0, 0.3, 0.0) + vec2(9.0, 4.0);
     axis(
-        at(o, 0.0, 0.0, 0.5) - vec2(8.0, 0.0),
-        "Z ↑",
-        egui::Align2::RIGHT_CENTER,
+        y0,
+        y0 + DEPTH * 0.4,
+        "Y",
+        egui::Align2::LEFT_BOTTOM,
+        vec2(2.0, 0.0),
+    );
+    let z0 = at(o, 0.0, 0.0, 0.25) - vec2(9.0, 0.0);
+    axis(
+        z0,
+        z0 - vec2(0.0, H * 0.5),
+        "Z",
+        egui::Align2::CENTER_BOTTOM,
+        vec2(0.0, -1.0),
     );
 
     // The spots, clickable.

@@ -145,10 +145,7 @@ impl Shell {
                 theme::label(ui, format!("Part {id}"));
             }
             if let Some((part, curves)) = &sel.contours {
-                theme::label(
-                    ui,
-                    format!("{} of {part}", crate::labels::contours(curves)),
-                );
+                theme::label(ui, format!("{} of {part}", crate::labels::contours(curves)));
                 match &op {
                     Some(id) => {
                         let tip = format!(
@@ -197,12 +194,7 @@ impl Shell {
     /// What the left panel marks under a part's row: its picked contours.
     pub(crate) fn picked_note_for_part(&self, id: &str) -> Option<String> {
         let (part, curves) = self.view.selection().contours.as_ref()?;
-        (part == id).then(|| {
-            format!(
-                "Picked in the 3D view: {}",
-                crate::labels::contours(curves)
-            )
-        })
+        (part == id).then(|| format!("Picked in the 3D view: {}", crate::labels::contours(curves)))
     }
 
     /// What the left panel marks under an operation's row: its picked segment.

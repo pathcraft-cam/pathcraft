@@ -107,7 +107,11 @@ fn a_picked_contour_becomes_the_operations_geometry_selection() {
     assert_eq!(s.shell().log().len(), n);
     let note = s.shell().messages().current().last().cloned().unwrap();
     assert_eq!(note.code, crate::messages::code::NOTHING_CHANGED);
-    assert!(note.text.contains("already cuts contour 1"), "{}", note.text);
+    assert!(
+        note.text.contains("already cuts contour 1"),
+        "{}",
+        note.text
+    );
 
     // Ctrl-click removes it again; Clear picks and a click on empty space empty the selection.
     // (Find the contour again: the layout may have moved the canvas.)

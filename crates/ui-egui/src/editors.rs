@@ -511,7 +511,10 @@ impl Shell {
         // In words, display only (rule 7: the value is the operation's, never assumed).
         theme::hint(
             ui,
-            format!("Tool axis: {}", crate::labels::tool_axis(op.get("tool_axis"))),
+            format!(
+                "Tool axis: {}",
+                crate::labels::tool_axis(op.get("tool_axis"))
+            ),
         )
         .on_hover_text(format!(
             "The direction the tool points along, from the operation's tool_axis: {}",
