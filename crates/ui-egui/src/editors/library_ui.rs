@@ -41,7 +41,7 @@ impl Shell {
                 theme::status(ui, theme::Severity::Warning, why);
             }
             if lib.tools.is_empty() {
-                theme::hint(ui, "No tools yet: save one from the job's tools below.");
+                theme::hint(ui, "No tools yet: save one from the job's tools above.");
             }
             for t in &lib.tools {
                 let id = t["id"].as_str().unwrap_or_default().to_owned();

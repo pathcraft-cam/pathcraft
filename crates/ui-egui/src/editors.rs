@@ -742,13 +742,14 @@ impl Shell {
         }
     }
 
-    /// The library's tools and the job's, each a row that selects it.
+    /// The job's tools and the library's, each a row that selects it.
     fn tool_lists_ui(&mut self, ui: &mut Ui, tools: &[Value]) {
-        self.library_list_ui(ui);
-        ui.add_space(theme::space::S);
         theme::group_with(ui, Some(Icon::Tool), "Tools of the job", |ui| {
             if tools.is_empty() {
-                theme::hint(ui, "No tools yet: fill in the new tool below and add it.");
+                theme::hint(
+                    ui,
+                    "No tools yet: add one from the tool library, or fill in a new tool.",
+                );
             }
             for t in tools {
                 let id = t["id"].as_str().unwrap_or_default().to_owned();
@@ -772,6 +773,8 @@ impl Shell {
                 self.ws.forms.remove("new-tool");
             }
         });
+        ui.add_space(theme::space::S);
+        self.library_list_ui(ui);
     }
 
     /// What is selected in the window: a library tool, a job tool's editor, or a new tool.
