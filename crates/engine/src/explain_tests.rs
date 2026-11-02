@@ -375,3 +375,82 @@ fn h() { DataError::at("after_tests", "/", "m"); }
     lits.sort();
     assert_eq!(lits, ["after_tests", "lit_one", "lit_three", "lit_two"]);
 }
+
+/// Plain words for people (M2b.11): numbers rounded to 0.01 for display, paths cut to their
+/// file names, a message in the caller's terms told apart from one in plain words, and the
+/// cause chosen from them.
+#[test]
+fn messages_read_in_plain_words() {
+    use crate::explain::cause;
+    use crate::explain::display_text;
+    use crate::explain::is_plain;
+    use crate::explain::rounded;
+    // Numbers: 0.01, two significant digits below it, no trailing zeros, hostile ones kept.
+    assert_eq!(rounded(416.000_000_000_000_06), "416");
+    assert_eq!(rounded(9.002_500_000_000_001), "9");
+    assert_eq!(rounded(29.801), "29.8");
+    assert_eq!(rounded(-4.0), "-4");
+    assert_eq!(rounded(0.0025), "0.0025");
+    assert_eq!(rounded(-0.000_000_1), "0");
+    assert_eq!(rounded(f64::NAN), "NaN");
+    assert_eq!(
+        display_text(
+            "the cutter reaches 9.002500000000001 mm into the part over 416.00000000000006 mm² \
+             at (29.801, 29.801, -4)"
+        ),
+        "The cutter reaches 9 mm into the part over 416 mm² at (29.8, 29.8, -4)."
+    );
+    // Integers, short decimals, versions and digits in words stay.
+    assert_eq!(
+        display_text("T1 at 12.5 mm, 300 rpm, pathcraft.job/1, v1.2.3, E-ARC-RADIUS, x1.234"),
+        "T1 at 12.5 mm, 300 rpm, pathcraft.job/1, v1.2.3, E-ARC-RADIUS, x1.234."
+    );
+    assert_eq!(
+        display_text("1.2.3456 and 1.23456.7"),
+        "1.2.3456 and 1.23456.7."
+    );
+    // Paths of files become their names; pointers and short paths stay.
+    assert_eq!(
+        display_text("/tmp/x/files/broken.stl: 24 bytes is too short"),
+        "broken.stl: 24 bytes is too short."
+    );
+    assert_eq!(
+        display_text(r"cannot read (C:\parts\plate.dxf) here"),
+        "Cannot read (plate.dxf) here."
+    );
+    assert_eq!(display_text("/w: no"), "/w: no.");
+    assert_eq!(display_text(""), "");
+    assert_eq!(display_text("done?"), "Done?");
+    // The caller's terms.
+    for technical in [
+        "unknown variant `stp`, expected one of `stl`, `step`",
+        "the open job has unsaved edits; save it with job.save, or pass `discard: true`",
+        "the edit is rejected: the job would have 1 problem(s); nothing was changed",
+        "command.list failed: internal_panic: command.list broke",
+        "missing field path at line 1 column 2",
+        "max below min at /setups/0/stock/shape",
+    ] {
+        assert!(!is_plain(technical), "{technical}");
+    }
+    for plain in [
+        "the setup has no operations",
+        "/w/part.stl: 24 bytes is too short for binary STL",
+        "cannot read /w/job.json: no such file",
+        "the unsaved edits of the previously open job were discarded",
+        "must be above 0 and at most 1, is 1.5",
+    ] {
+        assert!(is_plain(plain), "{plain}");
+    }
+    // The cause: the message when it is plain, else the meaning of its code.
+    let x = explain("invalid_job");
+    assert_eq!(
+        cause(x, "the setup has no operations"),
+        "The setup has no operations."
+    );
+    assert_eq!(
+        cause(x, "the edit is rejected: the job would have 2 problem(s)"),
+        x.unwrap().meaning
+    );
+    assert_eq!(cause(x, " "), x.unwrap().meaning);
+    assert_eq!(cause(None, "`raw`"), "`raw`.");
+}
