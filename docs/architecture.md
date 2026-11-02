@@ -1529,24 +1529,42 @@ wizard.
   beside the tabs stays visible on every tab: the **setup selector** (every panel shows the
   selected setup), **Calculate all**, and the job status (operations out of date, the last
   result).
-* **Left panel**, two tabs, one visible at a time: **Setup** (machine and the axes it has,
-  workholding, stock, coordinate origin, clearance) and **Geometry & operations** (the source
-  geometry and the operations in run order, each with its status: verified or out of date).
+* **Left panel**: the **job tree** (D56), in the order work is done in the shop: Machine, Tools,
+  Parts, the setups (each with its stock, coordinate origin, workholding and clearance, its
+  operations in run order and its program), each node with its status (verified, out of date,
+  failed) and a placeholder row for what is still missing, the next one marked. Selecting a
+  node shows it in the inspector; a placeholder only navigates. The tree replaces the two tabs
+  the panel has until it is built (**Setup**: machine and axes, workholding, stock, coordinate
+  origin, clearance; **Geometry & operations**: the source geometry and the operations in run
+  order with their status), the tool library window and the strip's setup selector.
 * **3D view** in the middle: part, stock, toolpath coloured by move class, rapids, simulated
   stock as layers; standard views; the playback bar.
 * **Inspector** on the right: the properties of the selection.
-* **Bottom panel**, always visible, four tabs: **Verify** (findings by severity, click to
+* **Bottom panel**, always present, four tabs (it can be collapsed to its tab row and opened
+  again, to give the 3D view room; D55): **Verify** (findings by severity, click to
   locate), **G-code** (the posted text, in step with playback), **Commands** (every action as
-  its command with its parameters, copyable), **Messages** (the errors and warnings of the
+  its command with its parameters, copyable; it stays visible, with the command lines in the
+  tooltips, D60), **Messages** (the errors and warnings of the
   actions, each with an explanation of its code, its location and what to do; a count badge,
   a short toast for a new error).
+  The verdict never reads as a clean pass while warnings stand: a program that passed with
+  warnings (a leftover beyond the limit among them, `unexpected_leftover`) says "Passed with N
+  warnings" in the warning colour (D57). Export needs no acknowledgement for a warning: a
+  leftover is uncut material, which the next pass or the operator can see, not a gouge or a
+  collision, and blocking findings still lock export.
 * **Status bar**: units, the part's bounding box, machine, dialect, axes in use, and why
   export is locked when it is.
+* **Notices**: a part placed outside its setup's stock and a stock larger than the machine's
+  travel are shown as notices (in the 3D view and the Messages tab), not as validator errors
+  (D59): the job stays valid, and the oracle still judges what the program does.
 * **Look**: dark theme only. Lengths in mm by default; inch is a display setting.
 
 **Calculation is manual** (D42): an edit marks the operations it affects out of date; *Calculate*
 (one operation, or all) generates, posts and verifies, never one without the others, so the view
-and the report always agree. Whether automatic recalculation is fast enough for large jobs, and
+and the report always agree. Export of a setup whose program is out of date asks first
+("Program out of date – recalculate?"): *Recalculate* calculates the setup and then exports
+what the oracle passed, *Cancel* exports nothing; the user decides, and nothing is exported
+from a stale calculation (D61). Whether automatic recalculation is fast enough for large jobs, and
 how much simulation and verification productive use needs, are open (roadmap, "Open").
 
 **Built: the shell (M2.1).** `apps/pathcraft` opens an eframe window on wgpu and hands each
@@ -1793,6 +1811,16 @@ required, and the editor says so. A new setup asks for its material and its coor
 (no default in the format: a required choice, "choose one"); its stock starts as a box whose
 corners are typed, and its register as G54, the controllers' power-on work offset. A drawing's
 bottom has no source at all: required.
+
+**The tool library** (D58). Tools live in a persistent library in the user's configuration
+directory, beside the job: each tool with its feed presets (spindle speed, feeds, step down,
+stepover) per material. A tool added to a job is copied from the library into the job's tool
+list, so a job stays complete on its own; a tool's values edited in a job can be saved back to
+the library as its preset. A fresh installation starts with a few demo tools for testing. Their
+presets are not made up either: each comes from a cited public source (published chip-load
+and cutting-speed tables, worked through the stated formulas), recorded in `ATTRIBUTION.md`
+like any asset (rule 8, never a vendor's tool library), and each is marked as demo data to be
+checked against the tool maker's figures before cutting.
 
 **Invalid values marked before anything is sent.** Once every field reads as its type, the
 editor builds the job as the edit would leave it (the value at its place; a new operation
