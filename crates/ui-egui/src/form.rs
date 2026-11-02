@@ -26,7 +26,10 @@
 //! like any other; a collapsed "Advanced" section holding a marked field opens, whether the
 //! mark came from the validator or from a located message.
 
+use crate::corner_picker;
+use crate::corner_picker::Spot;
 use crate::icons::Icon;
+use crate::labels::Table;
 use crate::theme;
 use crate::theme::FieldRow;
 use egui::Ui;
@@ -51,8 +54,11 @@ pub(crate) enum Kind {
     Bool,
     /// One of these strings (a unit enum, or an id from the job).
     Choice(Vec<String>),
-    /// Indices: `0, 2, 5`.
-    IntList,
+    /// Indices: `0, 2, 5`, shown counted from `first` (contours from 1, M2b.15) and written
+    /// counted from 0.
+    IntList {
+        first: u32,
+    },
     /// `n` numbers in an array (a point). Not required: all empty leaves it out.
     Nums {
         n: usize,
@@ -149,6 +155,21 @@ pub(crate) struct Field {
     /// What an empty optional field stands for, shown in it: the format's default
     /// (`"0.4"`, `"stock top"`). Without it the field shows "default".
     pub placeholder: Option<String>,
+    /// The words a choice or variant shows for each of the format's values (M2b.15); the
+    /// value written stays the format's.
+    pub labels: Option<&'static Table>,
+    /// A drawn corner picker in place of a variant's side choices (the coordinate origin).
+    pub picker: Option<CornerPicker>,
+}
+
+/// A [`Kind::Variant`] whose `corner` variant has the body `{x, y, z}` of a box corner (`x`
+/// and `y` `min` or `max`, `z` `top` or `bottom`) is picked on a drawing of the box instead of
+/// three choices; with `top_center`, the unit variant of the middle of the top too
+/// ([`crate::corner_picker`]). The values written are the same.
+#[derive(Debug, Clone)]
+pub(crate) struct CornerPicker {
+    pub corner: String,
+    pub top_center: Option<String>,
 }
 
 impl Field {
@@ -160,6 +181,31 @@ impl Field {
             hint: None,
             tooltip: None,
             placeholder: None,
+            labels: None,
+            picker: None,
+        }
+    }
+
+    /// With words for the format's values of a choice or variant.
+    pub fn labels(mut self, table: &'static Table) -> Self {
+        self.labels = Some(table);
+        self
+    }
+
+    /// A variant picked on a drawing of the box ([`CornerPicker`]).
+    pub fn corner_picker(mut self, corner: &str, top_center: Option<&str>) -> Self {
+        self.picker = Some(CornerPicker {
+            corner: corner.to_owned(),
+            top_center: top_center.map(str::to_owned),
+        });
+        self
+    }
+
+    /// The words shown for value `v` of this field.
+    fn words<'a>(&self, v: &'a str) -> &'a str {
+        match self.labels {
+            Some(t) => t.text(v),
+            None => v,
         }
     }
 
@@ -295,10 +341,14 @@ impl Form {
                 let b = v.and_then(Value::as_bool).unwrap_or(false);
                 self.values.insert(key, b.to_string());
             }
-            Kind::IntList => {
+            Kind::IntList { first } => {
+                let shown = |n: &Value| match n.as_u64() {
+                    Some(i) => i.saturating_add(u64::from(*first)).to_string(),
+                    None => number_text(n),
+                };
                 let s = v
                     .and_then(Value::as_array)
-                    .map(|a| a.iter().map(number_text).collect::<Vec<_>>().join(", "))
+                    .map(|a| a.iter().map(shown).collect::<Vec<_>>().join(", "))
                     .unwrap_or_default();
                 self.values.insert(key, s);
             }
@@ -495,16 +545,16 @@ impl Form {
                     self.fail(&field.label, &key, "choose one");
                 }
             }
-            Kind::IntList => {
+            Kind::IntList { first } => {
                 let mut list = Vec::new();
                 for part in s.split([',', ' ']).filter(|p| !p.is_empty()) {
-                    match part.parse::<u32>() {
-                        Ok(n) => list.push(Value::from(n)),
-                        Err(_) => {
+                    match part.parse::<u32>().ok().and_then(|n| n.checked_sub(*first)) {
+                        Some(n) => list.push(Value::from(n)),
+                        None => {
                             return self.fail(
                                 &field.label,
                                 &key,
-                                &format!("not a whole number ≥ 0: {part}"),
+                                &format!("not a whole number ≥ {first}: {part}"),
                             );
                         }
                     }
@@ -768,6 +818,73 @@ impl Form {
         }
     }
 
+    /// The corner picker of variant field `field` at `key`, while the variant `chosen` is
+    /// nothing yet, its corner or its top centre: a click chooses the variant and, for a
+    /// corner, sets its three sides. Returns whether it stands in for the chosen variant's
+    /// fields (the corner's side choices, whose errors it shows under it).
+    fn picker_ui(
+        &mut self,
+        ui: &mut Ui,
+        salt: &str,
+        key: &str,
+        p: &CornerPicker,
+        chosen: &str,
+        variants: &[Variant],
+    ) -> bool {
+        let is_center = p.top_center.as_deref() == Some(chosen);
+        if !(chosen.is_empty() || chosen == p.corner || is_center) {
+            return false;
+        }
+        let vbase = format!("{key}/{}", escape(&p.corner));
+        let side = |f: &Form, axis: &str| f.text(&format!("{vbase}/{axis}")).to_owned();
+        let current = if is_center {
+            Some(Spot::TopCenter)
+        } else if chosen == p.corner {
+            Spot::corner(&side(self, "x"), &side(self, "y"), &side(self, "z"))
+        } else {
+            None
+        };
+        let id = egui::Id::new(format!("{salt}{key}/picker"));
+        let mut clicked = None;
+        let r = ui
+            .indent(format!("{salt}{key}/picker-indent"), |ui| {
+                let (r, c) = corner_picker::picker(ui, id, current, p.top_center.is_some());
+                clicked = c;
+                theme::hint(ui, corner_picker::picked_text(current));
+                r
+            })
+            .inner;
+        let ckey = format!("{key}#");
+        match clicked {
+            Some(Spot::Corner { x, y, z }) => {
+                self.values.insert(ckey, p.corner.clone());
+                for (axis, v) in [("x", x), ("y", y), ("z", z)] {
+                    self.values.insert(format!("{vbase}/{axis}"), v.to_owned());
+                }
+            }
+            Some(Spot::TopCenter) => {
+                if let Some(c) = &p.top_center {
+                    self.values.insert(ckey, c.clone());
+                }
+            }
+            None => {}
+        }
+        // The corner's fields are drawn by the picker: their errors go under it, and a field
+        // to focus there focuses the picture.
+        if let Some(var) = variants.iter().find(|v| v.name == p.corner) {
+            for sub in &var.fields {
+                let k = format!("{vbase}{}", sub.ptr);
+                if chosen == p.corner
+                    && let Some(e) = self.error_text(&k)
+                {
+                    ui.colored_label(theme::color::ERROR, e);
+                }
+                self.take_focus(&k, &r);
+            }
+        }
+        chosen == p.corner
+    }
+
     fn row<'a>(
         field: &'a Field,
         label: &'a str,
@@ -817,7 +934,7 @@ impl Form {
                 let default = field.placeholder.as_deref().unwrap_or("default");
                 let required = !options.iter().any(String::is_empty);
                 let shown = match (current.is_empty(), required) {
-                    (false, _) => current.as_str(),
+                    (false, _) => field.words(&current),
                     (true, true) => "choose one",
                     (true, false) => default,
                 };
@@ -826,7 +943,11 @@ impl Form {
                 let options: Vec<(String, &str)> = options
                     .iter()
                     .map(|o| {
-                        let text = if o.is_empty() { default } else { o.as_str() };
+                        let text = if o.is_empty() {
+                            default
+                        } else {
+                            field.words(o)
+                        };
                         (o.clone(), text)
                     })
                     .collect();
@@ -839,12 +960,16 @@ impl Form {
                     self.values.insert(key.clone(), chosen);
                 }
             }
-            Kind::IntList => {
+            Kind::IntList { first } => {
                 let error = self.error_text(&key);
                 let row = Self::row(field, &field.label, hint, error.as_deref());
                 let mut s = self.values.get(&key).cloned().unwrap_or_default();
+                let example: Vec<String> = (0..3u32)
+                    .map(|i| first.saturating_add(i).to_string())
+                    .collect();
+                let example = example.join(", ");
                 let r = theme::field_row(ui, row, |ui, w| {
-                    theme::text_edit(ui, &mut s, &field.label, "0, 1, 2", w)
+                    theme::text_edit(ui, &mut s, &field.label, &example, w)
                 });
                 self.take_focus(&key, &r);
                 self.values.insert(key, s);
@@ -904,14 +1029,14 @@ impl Form {
                 if !known {
                     // A value this editor does not offer (from a file): shown, kept as it is.
                     theme::field_row(ui, row, |ui, _| {
-                        ui.label(format!("{current} (not editable here)"));
+                        ui.label(format!("{} (not editable here)", field.words(&current)));
                     });
                     return;
                 }
                 let mut chosen = current.clone();
                 let none = field.placeholder.as_deref().unwrap_or("none");
                 let shown = match (current.is_empty(), absent) {
-                    (false, _) => current.as_str(),
+                    (false, _) => field.words(&current),
                     (true, Absent::Ask) => "choose one",
                     (true, _) => none,
                 };
@@ -919,14 +1044,23 @@ impl Form {
                 if *absent == Absent::Omit {
                     options.push((String::new(), none));
                 }
-                options.extend(variants.iter().map(|v| (v.name.clone(), v.name.as_str())));
+                options.extend(
+                    variants
+                        .iter()
+                        .map(|v| (v.name.clone(), field.words(&v.name))),
+                );
                 let r = theme::field_row(ui, row, |ui, w| {
                     let id = format!("{salt}{ckey}");
                     combo(ui, &id, &field.label, shown, w, &options, &mut chosen)
                 });
                 self.take_focus(&ckey, &r);
                 if chosen != current {
-                    self.values.insert(ckey, chosen.clone());
+                    self.values.insert(ckey.clone(), chosen.clone());
+                }
+                if let Some(p) = &field.picker
+                    && self.picker_ui(ui, salt, &key, p, &chosen, variants)
+                {
+                    return;
                 }
                 if let Some(var) = variants.iter().find(|v| v.name == chosen)
                     && !var.fields.is_empty()
@@ -947,11 +1081,12 @@ impl Form {
                 let row = Self::row(field, &field.label, hint, error.as_deref());
                 let options: Vec<(String, &str)> = variants
                     .iter()
-                    .map(|v| (v.name.clone(), v.name.as_str()))
+                    .map(|v| (v.name.clone(), field.words(&v.name)))
                     .collect();
                 let r = theme::field_row(ui, row, |ui, w| {
                     let id = format!("{salt}{ckey}");
-                    combo(ui, &id, &field.label, &current, w, &options, &mut chosen)
+                    let shown = field.words(&current);
+                    combo(ui, &id, &field.label, shown, w, &options, &mut chosen)
                 });
                 self.take_focus(&ckey, &r);
                 if chosen != current {

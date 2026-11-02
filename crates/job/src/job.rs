@@ -79,6 +79,16 @@ pub struct FeedPreset {
     pub step_down: f64,
     /// mm.
     pub step_over: f64,
+    /// Demo data: a preset PathCraft ships for trying it out, its numbers worked out from a
+    /// cited public source (`pathcraft.tools/1`, `demo_tools`), not from the tool maker. Check
+    /// them against the tool maker's figures before cutting. Default: false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub demo: bool,
+}
+
+/// For `skip_serializing_if`: leaves a default `false` out of the file.
+pub(crate) fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

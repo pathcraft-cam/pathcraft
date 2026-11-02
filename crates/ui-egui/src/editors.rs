@@ -72,19 +72,10 @@ pub(crate) fn kind_icon(kind: &str) -> Icon {
     }
 }
 
-/// The title of an operation kind's own group of fields: `pocket` gives "Pocket".
+/// The title of an operation kind's own group of fields: `pocket` gives "Pocket",
+/// `dropcutter` "Raster finishing" (the label table, [`crate::labels::OP_KIND`]).
 pub(crate) fn kind_title(kind: &str) -> String {
-    let mut c = kind.chars();
-    match c.next() {
-        _ if kind == "dropcutter" => "Raster finishing".to_owned(),
-        _ if kind == "zlevel" => "Z-level roughing".to_owned(),
-        Some(first) => first
-            .to_uppercase()
-            .chain(c)
-            .collect::<String>()
-            .replace('_', " "),
-        None => "Operation".to_owned(),
-    }
+    crate::labels::op_kind(kind)
 }
 
 /// Where an edit puts the value an editor edits, for checking the job as the edit would leave
@@ -186,9 +177,15 @@ pub(crate) fn preset_defaults(job: &Value, setup: usize, kind: &str, tool: &str)
     {
         values.insert(format!("/kind/{kind}/stepover"), mm(s / d));
     }
+    // A demo preset (M2b.25) says so wherever its values are shown.
+    let demo = if crate::tool_library::is_demo(p) {
+        format!(" ({})", crate::tool_library::DEMO_NOTE)
+    } else {
+        String::new()
+    };
     Defaults {
         values,
-        source: format!("from {tool}'s preset for {what}"),
+        source: format!("from {tool}'s preset for {what}{demo}"),
         missing: None,
     }
 }
@@ -549,18 +546,27 @@ impl Shell {
             return;
         };
         let kind = op_kind(&op);
-        selection_header(ui, kind_icon(&kind), &format!("Operation {id} · {kind}"));
+        selection_header(
+            ui,
+            kind_icon(&kind),
+            &format!("Operation {}", crate::labels::op_name(id, &kind)),
+        );
         if let Some(st) = self.op_status(id) {
             let (icon, color) = crate::left_panel::status_look(&st);
             theme::icon_text(ui, icon, color, format!("Status: {}", st.label()));
         }
+        // In words, display only (rule 7: the value is the operation's, never assumed).
         theme::hint(
             ui,
             format!(
                 "Tool axis: {}",
-                serde_json::to_string(&op["tool_axis"]).unwrap_or_default()
+                crate::labels::tool_axis(op.get("tool_axis"))
             ),
-        );
+        )
+        .on_hover_text(format!(
+            "The direction the tool points along, from the operation's tool_axis: {}",
+            serde_json::to_string(&op["tool_axis"]).unwrap_or_default()
+        ));
         ui.add_space(theme::space::XS);
         let ctx = self.op_context(s, op["tool"].as_str().unwrap_or_default());
         let fields = op_fields(&kind, &ctx);
@@ -601,7 +607,10 @@ impl Shell {
         selection_header(
             ui,
             kind_icon(kind),
-            &format!("New {kind} operation in setup {setup_id}"),
+            &format!(
+                "New operation · {} · setup {setup_id}",
+                crate::labels::op_kind(kind)
+            ),
         );
         if no_tools {
             theme::status(
@@ -670,14 +679,18 @@ impl Shell {
         };
         let part = j.job["parts"][i].clone();
         selection_header(ui, Icon::Part, &format!("Part {id}"));
+        // The file's name; its whole path on hovering it.
+        let path = part["source"]["path"].as_str().unwrap_or_default();
+        let format = part["source"]["format"].as_str().unwrap_or_default();
         theme::hint(
             ui,
             format!(
                 "{} · {}",
-                part["source"]["format"].as_str().unwrap_or_default(),
-                part["source"]["path"].as_str().unwrap_or_default()
+                crate::labels::PART_FORMAT.text(format),
+                crate::labels::file_name(path)
             ),
-        );
+        )
+        .on_hover_text(path);
         ui.add_space(theme::space::XS);
         let fields = part_fields();
         let key = format!("part:{id}");
@@ -744,11 +757,11 @@ impl Shell {
         }
         let mut open = true;
         // Over the 3D view, clear of the ribbon and the panels' editors.
-        let at = ctx.content_rect().center() - egui::vec2(190.0, 220.0);
+        let at = ctx.content_rect().center() - egui::vec2(360.0, 220.0);
         egui::Window::new("Tool library")
             .open(&mut open)
             .default_pos(at.max(egui::pos2(0.0, 120.0)))
-            .default_width(380.0)
+            .default_width(720.0)
             .vscroll(true)
             .show(ctx, |ui| self.tools_ui(ui));
         if !open {
@@ -756,25 +769,47 @@ impl Shell {
         }
     }
 
+    /// The window's content: the user's library and the job's tools, and what is selected in
+    /// them, side by side where the window is wide enough (M2b.25).
     fn tools_ui(&mut self, ui: &mut Ui) {
         let Some(j) = &self.ws.job else { return };
         let tools = j.job["tools"].as_array().cloned().unwrap_or_default();
+        if ui.available_width() >= 600.0 {
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(280.0);
+                    self.tool_lists_ui(ui, &tools);
+                });
+                ui.add_space(theme::space::M);
+                ui.vertical(|ui| self.tool_detail_ui(ui, &tools));
+            });
+        } else {
+            self.tool_lists_ui(ui, &tools);
+            ui.add_space(theme::space::S);
+            self.tool_detail_ui(ui, &tools);
+        }
+    }
+
+    /// The job's tools and the library's, each a row that selects it.
+    fn tool_lists_ui(&mut self, ui: &mut Ui, tools: &[Value]) {
         theme::group_with(ui, Some(Icon::Tool), "Tools of the job", |ui| {
             if tools.is_empty() {
-                theme::hint(ui, "No tools yet: fill in the new tool below and add it.");
+                theme::hint(
+                    ui,
+                    "No tools yet: add one from the tool library, or fill in a new tool.",
+                );
             }
-            for t in &tools {
+            for t in tools {
                 let id = t["id"].as_str().unwrap_or_default().to_owned();
                 let text = format!(
                     "T{} {id} · {}",
                     crate::form::number_text(&t["tool"]["number"]),
                     t["tool"]["name"].as_str().unwrap_or_default()
                 );
-                if ui
-                    .selectable_label(self.ws.tool_sel.as_deref() == Some(&id), text)
-                    .clicked()
-                {
+                let shown = self.ws.lib_sel.is_none() && self.ws.tool_sel.as_deref() == Some(&id);
+                if ui.selectable_label(shown, text).clicked() {
                     self.ws.tool_sel = Some(id);
+                    self.ws.lib_sel = None;
                 }
             }
             if ui
@@ -782,10 +817,20 @@ impl Shell {
                 .clicked()
             {
                 self.ws.tool_sel = None;
+                self.ws.lib_sel = None;
                 self.ws.forms.remove("new-tool");
             }
         });
         ui.add_space(theme::space::S);
+        self.library_list_ui(ui);
+    }
+
+    /// What is selected in the window: a library tool, a job tool's editor, or a new tool.
+    fn tool_detail_ui(&mut self, ui: &mut Ui, tools: &[Value]) {
+        if let Some(id) = self.ws.lib_sel.clone() {
+            self.library_tool_ui(ui, &id);
+            return;
+        }
         let fields = tool_fields();
         match self.ws.tool_sel.clone() {
             Some(id) => {
@@ -794,8 +839,12 @@ impl Shell {
                 };
                 let old = tools.get(i).cloned().unwrap_or_default();
                 selection_header(ui, Icon::Tool, &format!("Tool {id}"));
+                demo_presets_note(ui, &old);
+                self.save_back_ui(ui, &id, &old);
                 let key = format!("tool:{id}");
                 if let Some(new) = self.form_ui(ui, &key, &old, &fields, "Apply tool") {
+                    // A demo preset whose numbers the user changed is no longer demo data.
+                    let new = crate::tool_library::presets_changed_lose_demo(&old, &new);
                     let place = Place::At(format!("/tools/{i}"));
                     self.patch_checked(&key, &fields, &place, &old, &new, &format!("tool {id}"));
                     if let Some(new_id) = new["id"].as_str()
@@ -894,3 +943,6 @@ fn selection_header(ui: &mut Ui, icon: Icon, text: &str) {
 
 #[cfg(test)]
 mod tests;
+
+mod library_ui;
+use library_ui::demo_presets_note;

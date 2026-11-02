@@ -178,8 +178,10 @@ pub(crate) struct Workspace {
     pub import_inch: bool,
     // The tool library window.
     pub tools_open: bool,
-    /// The tool shown in the library: its id, or `None` for a new one.
+    /// The job's tool shown in the window: its id, or `None` for a new one.
     pub tool_sel: Option<String>,
+    /// The tool of the user's library shown in the window, in place of a job tool (M2b.25).
+    pub lib_sel: Option<String>,
 }
 
 pub(crate) fn location_text(l: &Location) -> String {

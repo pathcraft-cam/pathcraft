@@ -250,7 +250,7 @@ again against the review's 47 actions for the corpus 07 pocket.
 | M2b.12 | Readable verification (UX-5, D57): the verdict in words and colour ("Passed with N warnings" in the warning colour, never a clean pass while warnings stand), lengths and areas at 0.01, findings grouped by operation and kind with one sentence per kind; presentation only: no finding hidden, counts kept, no oracle path | 8 | ✓ #121 (4.0 h) |
 | M2b.13 | Failed verification in the view (UX-6): the failing program drawn dimmed with markers at its findings, *Locate* opens playback paused at the finding's step with the tool shown, and a path made stale by an edit drawn dimmed; the points come from what `sim.stock` already reads, the oracle stays independent | 12 | |
 | M2b.14 | The basics (UX-7): keyboard shortcuts (Ctrl+N/O/S/Shift+S/Z/Y, Delete, Enter, F, 1–4 for the views, Space for play), a Save / Don't save / Cancel prompt in place of the "Discard unsaved edits" checkbox, undo and redo that name what they undid in a toast, and the job's name and file in the window title; each runs the existing commands | 8 | |
-| M2b.15 | Choices in words (UX-8): a label table for every enum the editors show (`stock_corner`, `part_point`, min/max, the operation kinds such as `dropcutter` as "Raster finishing"), an origin corner picker, the tool axis in words, contours numbered from 1, the file name in place of the path; display only, the values written stay the format's | 8 | |
+| M2b.15 | Choices in words (UX-8): a label table for every enum the editors show (`stock_corner`, `part_point`, min/max, the operation kinds such as `dropcutter` as "Raster finishing"), an origin corner picker, the tool axis in words, contours numbered from 1, the file name in place of the path; display only, the values written stay the format's | 8 | ✓ #122 (3.0 h) |
 | M2b.16 | Placement (UX-9, D59): place-part presets (centre on the stock, on a stock corner, on the stock top) as one `job.edit` each in the setup's frame (rule 7), an origin triad in the 3D view, and notices for a part outside the stock and a stock larger than the machine's travel | 8 | |
 | M2b.17 | Job tree, step 1 (UX-10, D56): one tree in the left panel in shop order (Machine, Tools, Parts, the setups with stock, origin, operations and program) in place of the Setup and Geometry & operations tabs, the tool library window and the setup selector; the inspector edits any node; row icons PathCraft's own | 16 | |
 | M2b.18 | Job tree, step 2 (UX-11, D56): placeholder rows for what is missing, the next one marked, each node's status, failures shown on their operation; a placeholder only navigates (`actions::LOCAL`) | 8 | |
@@ -260,7 +260,7 @@ again against the review's 47 actions for the corpus 07 pocket.
 | M2b.22 | Simulation bar (UX-15): a timeline at the bottom of the canvas split by operation, a speed control, start at step 0, plain wording; the playback state machine stays | 8 | |
 | M2b.23 | Export feedback (UX-16, D61): a success toast with the files written and *Show folder* (a host action in `actions::LOCAL`), *Calculate* beside every lock reason, and the "Program out of date – recalculate?" dialog on Export | 6 | |
 | M2b.24 | Accessibility (UX-17): text on the accent and the hints to WCAG AA (4.5 : 1; the theme's contrast test raised to it), Regular weight for body text, a visible keyboard focus, keyboard traversal of the tree and the ribbon | 8 | |
-| M2b.25 | Tool library (D58): a persistent tool library in the user's configuration directory (its own small format, additive under D27), tools copied into a job from it and a job tool's values saved back as its preset, and demo tools on a fresh installation whose presets come from cited public sources recorded in `ATTRIBUTION.md` (never a vendor library, rule 8), each marked as demo data | 12 | |
+| M2b.25 | Tool library (D58): a persistent tool library in the user's configuration directory (its own small format, additive under D27), tools copied into a job from it and a job tool's values saved back as its preset, and demo tools on a fresh installation whose presets come from cited public sources recorded in `ATTRIBUTION.md` (never a vendor library, rule 8), each marked as demo data | 12 | ✓ #119 (2.5 h) |
 
 Exit criteria:
 - [ ] The owner's walkthrough, signed off in the pull request that closes M2b: open the DXF of
@@ -450,11 +450,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
   editing from the CLI (each `pathcraft-cli` call is a fresh session, so the edit commands are
   useful over MCP and in the desktop app only), wait until a front end needs them.
 - PR template: the clean-room statement from CONTRIBUTING.md as a checkbox.
-- Editors (M2b.4): the choices show the format's own words (`stock_corner`, `one_way`,
-  `keep_down`), which the tooltips explain; plain-language names for them, the format word kept
-  for the command log, if the owner's walkthrough finds them hard. The validator's verdict
-  comes on *Apply* (one `job.validate`); marking values while they are typed would need a check
-  per change.
+- Editors (M2b.4): the validator's verdict comes on *Apply* (one `job.validate`); marking
+  values while they are typed would need a check per change.
+- Contour numbers (M2b.15): the UI numbers contours and regions from 1, the job and the
+  engine's own messages from 0 (a strategy error such as "curves 0 and 1 cross"); the messages'
+  plain-language copy (M2b.11) could renumber them for display.
 - The D53 steep-and-shallow job on the hemisphere R25 (M3.11 takes it over; test
   `the_d53_job_on_the_hemisphere_r25`, ignored, 19 minutes): ball R3, raster at stepover 1.0 mm up
   to 45° (85 chains), waterline at step-down 1.0 mm from 45° (22 chains), together 0 gouges,

@@ -3,6 +3,7 @@
 
 use crate::Job;
 use crate::Machine;
+use crate::ToolLibrary;
 
 /// The JSON Schema of `pathcraft.job/1`, pretty-printed with a final newline.
 pub fn job() -> String {
@@ -12,6 +13,12 @@ pub fn job() -> String {
 /// The JSON Schema of `pathcraft.machine/1`, pretty-printed with a final newline.
 pub fn machine() -> String {
     pretty(&schemars::schema_for!(Machine))
+}
+
+/// The JSON Schema of `pathcraft.tools/1`, the user's tool library, pretty-printed with a final
+/// newline.
+pub fn tools() -> String {
+    pretty(&schemars::schema_for!(ToolLibrary))
 }
 
 fn pretty(s: &schemars::Schema) -> String {

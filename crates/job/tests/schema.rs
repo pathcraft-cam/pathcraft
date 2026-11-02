@@ -32,6 +32,11 @@ fn machine_schema_is_current() {
 }
 
 #[test]
+fn tools_schema_is_current() {
+    check("pathcraft.tools-1.json", pathcraft_job::schema::tools());
+}
+
+#[test]
 fn schemas_are_deterministic() {
     assert_eq!(pathcraft_job::schema::job(), pathcraft_job::schema::job());
 }

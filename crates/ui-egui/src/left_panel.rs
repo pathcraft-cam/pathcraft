@@ -9,6 +9,7 @@ use crate::editors::kind_icon;
 use crate::editors::op_kind;
 use crate::editors::setup_fields;
 use crate::icons::Icon;
+use crate::labels;
 use crate::theme;
 use crate::workspace::OpStatus;
 use crate::workspace::Selection;
@@ -238,13 +239,19 @@ impl Shell {
             }
             for p in &parts {
                 let id = p["id"].as_str().unwrap_or_default().to_owned();
+                // The format in words; the file's name and whole path on hovering it.
                 let text = format!(
                     "{id} · {} · {}",
-                    p["source"]["format"].as_str().unwrap_or_default(),
+                    labels::PART_FORMAT.text(p["source"]["format"].as_str().unwrap_or_default()),
                     p["units_in_file"].as_str().unwrap_or("mm")
                 );
+                let path = p["source"]["path"].as_str().unwrap_or_default();
                 let selected = selection == Selection::Part(id.clone());
-                if ui.selectable_label(selected, text).clicked() {
+                if ui
+                    .selectable_label(selected, text)
+                    .on_hover_text(format!("{}\n{path}", labels::file_name(path)))
+                    .clicked()
+                {
                     select = Some(Selection::Part(id.clone()));
                 }
                 if let Some(note) = self.picked_note_for_part(&id) {
@@ -278,7 +285,8 @@ impl Shell {
                 let id = op["id"].as_str().unwrap_or_default().to_owned();
                 let kind = op_kind(op);
                 let text = format!(
-                    "{id} · {kind} · {}",
+                    "{} · {}",
+                    labels::op_name(&id, &kind),
                     op["tool"].as_str().unwrap_or_default()
                 );
                 ui.horizontal(|ui| {

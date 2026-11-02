@@ -14,14 +14,19 @@
     clippy::unimplemented
 )]
 
+mod demo_tools;
 mod error;
 mod job;
+mod library;
 mod machine;
 pub mod schema;
 mod validate;
 
+pub use demo_tools::DEMO_NOTE;
+pub use demo_tools::demo_library;
 pub use error::DataError;
 pub use error::Location;
 pub use error::code;
 pub use job::*;
+pub use library::*;
 pub use machine::*;

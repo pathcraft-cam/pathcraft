@@ -166,3 +166,56 @@ fn recent_files_persist_in_the_config_directory() {
     drop(h);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// The tool library (M2b.25) is `tools.json` in the configuration directory: the demo tools
+/// before anything is stored, a tool saved from a job written there, and read again at the
+/// next start.
+#[test]
+fn the_tool_library_persists_in_the_config_directory() {
+    use pathcraft_ui_egui::harness::FakeDialog;
+    use pathcraft_ui_egui::tool_library::Origin;
+    let dir = std::env::temp_dir().join(format!("pathcraft-tools-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let job = std::fs::canonicalize(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../corpus/07-pocket-rect/job.json"
+    ))
+    .unwrap();
+    let machines = pathcraft_ui_egui::harness::library();
+    let config = dir.join("pathcraft");
+    let app = |dialog: &FakeDialog| {
+        let engine = GuardedEngine {
+            registry: Registry::new(),
+            ctx: Ctx::new(Box::new(host::DesktopHost), machines.clone()),
+        };
+        Shell::new(Box::new(engine))
+            .with_dialog(Box::new(dialog.clone()))
+            .with_settings(Box::new(settings::ConfigStore::new(config.clone())))
+    };
+    let dialog = FakeDialog::default();
+    let mut h =
+        pathcraft_ui_egui::harness::harness_sized(app(&dialog), pathcraft_ui_egui::harness::TALL);
+    assert_eq!(h.state().tool_library().origin, Origin::Demo);
+    dialog.pick(job.to_str().unwrap());
+    h.get_by_label("Open a job…").click();
+    h.run();
+    let mut s = pathcraft_ui_egui::harness::Script::new(&mut h);
+    s.click("Edit tools");
+    s.click("T1 flat6 · 6 mm flat");
+    s.click("Save to library");
+    let log: Vec<&str> = h.state().log().iter().map(|r| r.id.as_str()).collect();
+    let stored = std::fs::read_to_string(config.join("tools.json"))
+        .unwrap_or_else(|e| panic!("{e}: {log:?} {:?}", h.state().problem_lines()));
+    assert!(
+        stored.contains("\"schema\": \"pathcraft.tools/1\""),
+        "{stored}"
+    );
+    assert!(stored.contains("\"id\": \"flat6\""), "{stored}");
+    drop(h);
+
+    let h = harness(app(&dialog));
+    assert_eq!(h.state().tool_library().origin, Origin::Stored);
+    assert!(h.state().tool_library().tool("flat6").is_some());
+    drop(h);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
