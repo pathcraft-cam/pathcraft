@@ -17,6 +17,16 @@
 //! malformed request, not a file to correct ([`explain_at`]).
 //! The message that comes with a code says the particulars; the explanation says what the code
 //! means and what to do about it.
+//!
+//! **Plain words** (M2b.11). A front end for people shows a message as a headline (the
+//! explanation's `title`), its cause ([`cause`]) and what to do, and folds the code, the
+//! command, the location and the message as reported into details. The cause is the message
+//! itself when it is in plain words ([`is_plain`]: sizes, places and values, not command ids,
+//! parameters or the job format's internals), shown with [`display_text`] (numbers rounded to
+//! 0.01, paths cut to their file names); otherwise the explanation's `meaning`. The 25 codes
+//! met most often (chosen from the tests, the corpus runs and the UI review's walkthroughs,
+//! architecture §9.1) have copy written for people who run CNC machines, which a test keeps
+//! plain. Nothing is dropped: the details keep the message exactly as reported.
 
 use crate::Location;
 use serde::Serialize;
@@ -65,13 +75,199 @@ pub fn explain_at(code: &str, location: Option<&Location>) -> Option<&'static Ex
 /// `parse` in a command's params, for [`explain_at`].
 pub const PARSE_IN_PARAMS: Explanation = e(
     "parse",
-    "Request not readable",
-    "A value the command was given (an edit to the job, or a job passed inline) is not valid \
-     for the job format: an unknown field, a value not in its list or of the wrong type, at the \
-     parameter named. The request was refused and nothing was changed.",
-    "From the desktop app this is a PathCraft bug: report it with the command (Copy in the \
-     Commands tab). From an agent or a script, correct the parameter at the location.",
+    "PathCraft could not make the change",
+    "PathCraft put together a change to the job that the job format does not accept (an entry \
+     it does not know, or a value not in its list), so nothing was changed. In the desktop app \
+     this is a fault in PathCraft, not in your files.",
+    "Report it with the details, and meanwhile try another way (for a part, save it under \
+     another file ending). From a script or an agent, correct the value the details name.",
 );
+
+/// What a front end for people shows as the cause of a message (the module's "Plain words"):
+/// the message as [`display_text`] shows it when it is in plain words ([`is_plain`]),
+/// otherwise the meaning of its explanation `x`; a message without one is shown as it is.
+pub fn cause(x: Option<&Explanation>, message: &str) -> String {
+    match x {
+        Some(x) if message.trim().is_empty() || !is_plain(message) => x.meaning.to_owned(),
+        _ => display_text(message),
+    }
+}
+
+/// Words that mark a message as written for the caller of a command, not for people: the job
+/// format's and its reader's terms, a list of parameters, a count with `(s)`.
+const TECHNICAL: [&str; 13] = [
+    "`",
+    "(s)",
+    "params",
+    "pointer",
+    "schema",
+    "variant",
+    "expected one of",
+    "missing field",
+    "unknown field",
+    "invalid type",
+    "null",
+    "column",
+    "serde",
+];
+
+/// The first word of the registry's command ids (`job.save`, `part.import`, …).
+const COMMAND_AREAS: [&str; 10] = [
+    "job", "part", "op", "toolpath", "gcode", "sim", "view", "machine", "command", "ui",
+];
+
+/// File endings, which follow a dot as a command's verb does (`part.stl` is a file).
+const FILE_ENDINGS: [&str; 10] = [
+    "stl", "step", "stp", "dxf", "svg", "json", "nc", "ngc", "png", "txt",
+];
+
+/// Whether `message` is in plain words: no command id (`job.save`), no JSON pointer into the
+/// job (`/setups/0/stock`) and none of the format's or its reader's terms ([`TECHNICAL`]). A
+/// file's path is plain.
+pub fn is_plain(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    if TECHNICAL.iter().any(|t| lower.contains(t)) {
+        return false;
+    }
+    !lower.split_whitespace().any(|w| {
+        let w = w.trim_matches(|c: char| !c.is_alphanumeric() && c != '/' && c != '.');
+        is_command_id(w) || is_pointer(w)
+    })
+}
+
+fn is_command_id(word: &str) -> bool {
+    word.split_once('.').is_some_and(|(area, verb)| {
+        COMMAND_AREAS.contains(&area)
+            && !verb.is_empty()
+            && verb.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+            && !FILE_ENDINGS.contains(&verb)
+    })
+}
+
+/// A path into a value (`/setups/0/stock`): two or more steps and no file ending.
+fn is_pointer(word: &str) -> bool {
+    word.starts_with('/') && word.matches('/').count() >= 2 && file_ending(word).is_none()
+}
+
+/// The ending of the last step of a path (`stl` of `/w/part.stl:`), if it has one.
+fn file_ending(word: &str) -> Option<&str> {
+    let last = word.rsplit(['/', '\\']).next()?;
+    let (stem, ending) = last
+        .trim_end_matches([':', ',', ';', ')'])
+        .rsplit_once('.')?;
+    (!stem.is_empty() && !ending.is_empty() && ending.chars().all(char::is_alphanumeric))
+        .then_some(ending)
+}
+
+/// `message` for people to read: absolute paths of files cut to the file's name, decimal
+/// numbers rounded to 0.01 (a smaller one to two significant digits), the first word
+/// capitalised and a full stop at the end. The message as reported stays in the details.
+pub fn display_text(message: &str) -> String {
+    let words: Vec<String> = message.trim().split(' ').map(file_name_of).collect();
+    let text = round_numbers(&words.join(" "));
+    let mut out = String::with_capacity(text.len() + 1);
+    // A word, not a name such as `broken.stl:` or `T1`.
+    let first_is_word = text.split(' ').next().is_some_and(|w| {
+        let w = w.trim_end_matches([',', ':', ';', '?', '!', '.']);
+        !w.is_empty() && w.chars().all(char::is_alphabetic)
+    });
+    let mut chars = text.chars();
+    if let Some(c) = chars.next() {
+        if first_is_word {
+            out.extend(c.to_uppercase());
+        } else {
+            out.push(c);
+        }
+        out.extend(chars);
+    }
+    if !out.is_empty() && !out.ends_with(['.', '!', '?', '…']) {
+        out.push('.');
+    }
+    out
+}
+
+/// A word that is an absolute path of a file (`/w/plate.dxf:`, `C:\parts\plate.dxf`) as the
+/// file's name, with what came before and after it (`(plate.dxf:`); any other word as it is.
+fn file_name_of(word: &str) -> String {
+    let start = word
+        .find(|c: char| !matches!(c, '(' | '"' | '\''))
+        .unwrap_or(0);
+    let (lead, path) = word.split_at(start);
+    let drive = path.get(1..3) == Some(":\\") || path.get(1..3) == Some(":/");
+    let separators = path.matches(['/', '\\']).count();
+    if !(path.starts_with('/') || drive) || separators < 2 || file_ending(path).is_none() {
+        return word.to_owned();
+    }
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    format!("{lead}{name}")
+}
+
+/// Every decimal number of `text` with more than two decimals, rounded for display
+/// ([`rounded`]); digits that are part of a word, a version (`1.2.3`) or an integer stay.
+pub fn round_numbers(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let word = |c: Option<&char>| c.is_some_and(|c| c.is_alphanumeric() || *c == '_');
+    let digit = |c: Option<&char>| c.is_some_and(char::is_ascii_digit);
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while let Some(&c) = chars.get(i) {
+        let before = i.checked_sub(1).and_then(|p| chars.get(p));
+        if !c.is_ascii_digit() || word(before) || before == Some(&'.') {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while digit(chars.get(j)) {
+            j += 1;
+        }
+        let mut end = j;
+        if chars.get(j) == Some(&'.') && digit(chars.get(j + 1)) {
+            end = j + 1;
+            while digit(chars.get(end)) {
+                end += 1;
+            }
+        }
+        let run: String = chars.get(i..end).unwrap_or_default().iter().collect();
+        let after = chars.get(end);
+        let clean = !word(after) && !(after == Some(&'.') && digit(chars.get(end + 1)));
+        let decimals = end.saturating_sub(j + 1);
+        match run.parse::<f64>() {
+            Ok(x) if end > j && clean && decimals > 2 => out.push_str(&rounded(x)),
+            _ => out.push_str(&run),
+        }
+        i = end;
+    }
+    out
+}
+
+/// `x` to 0.01, or to two significant digits below 0.01 (0 below 0.000001), without trailing
+/// zeros: `416.00000000000006` is `416`, `29.801` is `29.8`, `0.0025` stays.
+pub fn rounded(x: f64) -> String {
+    if !x.is_finite() {
+        return x.to_string();
+    }
+    let a = x.abs();
+    if a != 0.0 && a < 1e-6 {
+        return "0".to_owned();
+    }
+    let mut decimals = 2usize;
+    let mut scaled = a * 100.0;
+    while a != 0.0 && scaled < 10.0 && decimals < 7 {
+        scaled *= 10.0;
+        decimals += 1;
+    }
+    if a >= 0.01 {
+        decimals = 2;
+    }
+    let s = format!("{x:.decimals$}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" {
+        "0".to_owned()
+    } else {
+        s.to_owned()
+    }
+}
 
 /// Every code with its explanation, grouped by where it is raised.
 pub const EXPLANATIONS: &[Explanation] = &[
@@ -86,34 +282,34 @@ pub const EXPLANATIONS: &[Explanation] = &[
     ),
     e(
         "invalid_params",
-        "Invalid command parameters",
-        "A parameter of the command is missing, has the wrong type or is out of range; the \
-         location names the parameter.",
-        "Correct the parameter named at the location. From the desktop app this is a PathCraft \
-         bug; report it with the command from the Commands tab.",
+        "Request refused",
+        "A value PathCraft was asked to work with is missing, of the wrong kind or out of range, \
+         so nothing was done. In the desktop app this is a fault in PathCraft, not in your job.",
+        "Report it with the details. From a script or an agent, correct the value the details \
+         name.",
     ),
     e(
         "invalid_job",
-        "The job is not valid",
-        "The job, or the edit to it, breaks a rule of the job format. Every problem is listed \
-         with the field it points to, and nothing was changed.",
-        "Locate each problem listed with it, correct the field, and apply again.",
+        "Problem in the job",
+        "The job, or the change to it, breaks one of the job's rules, so nothing was changed. Each \
+         problem is listed with the field it is about.",
+        "Go to each problem's field, correct it, and apply again.",
     ),
     e(
         "import_failed",
-        "The part file could not be read",
-        "The file is not a valid STL, STEP, 3MF, DXF or SVG file, or uses something the \
-         importer does not support; the message says what and where.",
-        "Check the file in the program that made it and export it again (a DXF as lines, arcs \
-         and polylines), then import it again.",
+        "Part file not readable",
+        "The file is not a valid STL, STEP, 3MF, DXF or SVG file, or uses something PathCraft \
+         cannot read yet; the message says what and where.",
+        "Open the file in the program that made it, export it again (a DXF with lines, arcs and \
+         polylines), and import it again.",
     ),
     e(
         "io",
-        "File not readable or writable",
-        "A file could not be read or written: it does not exist, the path is relative where an \
-         absolute one is needed, or the permissions forbid it.",
-        "Check the path (the desktop app takes absolute paths) and the permissions of the file \
-         and its folder.",
+        "File cannot be opened or saved",
+        "The file is not there, or the folder or its permissions do not allow reading or writing \
+         it.",
+        "Check the file's name and folder, and that you may write there; a typed path starts at \
+         the drive or at /.",
     ),
     e(
         "part_changed",
@@ -126,16 +322,15 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "bounding_box",
         "Part size",
-        "What the import read: the number of triangles or curves and the part's bounding box \
-         in mm.",
-        "Check that the size is what you expect. A part 25.4 times too small or too large was \
-         read in the wrong units: import it again with or without 'File in inches'.",
+        "What the import read: how many triangles or curves the part has, and its size in mm.",
+        "Check that the size is what you expect. A part 25.4 times too small or too large was read \
+         in the wrong units: import it again with or without 'File in inches'.",
     ),
     e(
         "import_warning",
-        "Something in the file was skipped or repaired",
-        "The importer read the file but left out or repaired something (an entity it does not \
-         support, a gap, a degenerate triangle); the message says what.",
+        "Part of the file was skipped or repaired",
+        "PathCraft read the file but left out or repaired something (an entity it cannot use, a \
+         gap, a triangle without area); the message says what.",
         "Check that what was left out does not matter for machining; otherwise fix the file and \
          import it again.",
     ),
@@ -156,11 +351,11 @@ pub const EXPLANATIONS: &[Explanation] = &[
     ),
     e(
         "verify_part",
-        "Shape the program is checked against",
-        "Which finished shape the oracle compares the cut stock with for this setup: the \
-         setup's verify part, or the part its operations machine.",
-        "Check that it is the part you mean to make; otherwise choose it under 'Verify against \
-         part' in the Setup tab.",
+        "Checked against this part",
+        "The finished shape PathCraft compares the cut stock with for this setup: the setup's \
+         verify part, or the part its operations machine.",
+        "Check that it is the part you want to make; otherwise choose it under 'Verify against \
+         part' in the setup.",
     ),
     e(
         "feed_limited",
@@ -181,7 +376,8 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "unsaved_changes",
         "Unsaved changes",
-        "Opening or creating a job would throw away edits of the open job that are not saved.",
+        "Opening or starting another job would lose the changes to the open job that are not saved \
+         yet.",
         "Save the job first, or tick 'Discard unsaved edits' and try again.",
     ),
     e(
@@ -229,11 +425,12 @@ pub const EXPLANATIONS: &[Explanation] = &[
     ),
     e(
         "verification_failed",
-        "Verification failed: nothing was written",
-        "The oracle found at least one blocking problem in the posted G-code (a gouge, a rapid \
-         into material, a machine limit, …), so no file was written.",
-        "Open the Verify tab: each blocking finding names its place. Fix the operation or setup \
-         it points to and Calculate again.",
+        "Program failed verification: nothing was written",
+        "PathCraft's check of the G-code found at least one problem that makes the program unsafe \
+         (a gouge, a rapid move into material, a move beyond the machine's travel), so no file \
+         was written.",
+        "Open the findings: each names its place. Fix the operation or setup it points to and \
+         calculate again.",
     ),
     e(
         "no_stock_model",
@@ -287,9 +484,10 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "parse",
         "File not readable",
-        "The job, machine or tool text is not valid for its format: a JSON syntax error, an \
-         unknown field or a value of the wrong type, at the line and column given.",
-        "Correct the file at that line and column, or make it again in PathCraft.",
+        "The job, machine or tool file is damaged or not a PathCraft file of its kind: a character \
+         out of place, an entry PathCraft does not know, or a value of the wrong kind, at the \
+         line given.",
+        "Correct the file at that line in a text editor, or make it again in PathCraft.",
     ),
     e(
         "schema_version",
@@ -301,9 +499,9 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "invalid_value",
         "Value out of range",
-        "A value breaks its rule: a negative or zero size, a bottom above the top, a feed of \
-         0, an angle out of range, …; the message names the rule.",
-        "Locate the field and enter a value within the range the message states.",
+        "A value breaks its rule: a size of zero or less, a bottom above the top, a feed of 0, an \
+         angle out of range; the message names the rule.",
+        "Go to the field and enter a value in the range the message gives.",
     ),
     e(
         "duplicate_id",
@@ -314,44 +512,41 @@ pub const EXPLANATIONS: &[Explanation] = &[
     ),
     e(
         "unknown_reference",
-        "Reference to something that does not exist",
-        "A field names an id that is not there: an operation's tool or part, a setup's verify \
-         part or stock part, the job's machine.",
-        "Choose an existing item, or add the missing tool, part or machine.",
+        "Something it names is missing",
+        "A field names a tool, part, setup or machine the job does not have: an operation's tool \
+         or part, a setup's verify part or stock part, the job's machine.",
+        "Choose one that exists, or add the missing tool, part or machine.",
     ),
     e(
         "unsupported_axis_mode",
         "Needs more than 3 axes",
-        "The job, toolpath or G-code needs a tool axis other than straight down (+Z), a rotary \
-         axis or rotary workholding, or an axis the machine does not have. The format allows \
-         it, but this version machines on 3 axes only.",
-        "Use table workholding and a vertical tool, or a machine with the axes the program \
-         uses.",
+        "The job or program tilts the tool, turns a rotary axis, or uses an axis the machine does \
+         not have. This version machines with a vertical tool on 3 axes only.",
+        "Use a vertical tool and table workholding, or a machine with the axes the program uses.",
     ),
     e(
         "unsupported",
         "Not supported yet",
-        "The value or construct is valid, but this version does not handle it yet (for example \
-         a cutter an operation cannot use yet, or a construct the oracle cannot judge). Nothing \
-         was skipped silently.",
-        "Choose a supported alternative (the message names what is supported, often a flat end \
-         mill), or wait for a version that handles it.",
+        "What was asked for is valid, but this version of PathCraft cannot do it yet (for example \
+         a cutter an operation cannot use yet). Nothing was left out without saying so.",
+        "Choose one of the supported options the message names (often a flat end mill), or wait \
+         for a version that handles it.",
     ),
     e(
         "too_large",
         "Too large",
-        "A count or size is above PathCraft's limit (triangles, curves, segments, cells, file \
-         size), which keeps memory and time in bounds.",
-        "Reduce it: a coarser mesh, fewer parts, a smaller stock or region, or a larger \
+        "A number of triangles, curves, moves or cells, or a file's size, is above PathCraft's \
+         limit, which keeps memory and time in bounds.",
+        "Make it smaller: a coarser mesh, fewer parts, a smaller stock or region, or a larger \
          tolerance.",
     ),
     // --- Strategies (`strategy::code`, `strategy::dropcutter`) ----------------------------------
     e(
         "nothing_to_cut",
         "Nothing to cut",
-        "The operation removes no material: its geometry is empty or outside the stock, or its \
-         depth range is empty.",
-        "Check the operation's geometry part and selection, and its top and bottom heights.",
+        "The operation removes no material: its shape is empty or outside the stock, or its top \
+         and bottom heights leave no depth to cut.",
+        "Check the operation's part and selection, and its top and bottom heights.",
     ),
     e(
         "not_drilled",
@@ -376,9 +571,9 @@ pub const EXPLANATIONS: &[Explanation] = &[
     ),
     e(
         "unreachable",
-        "Region the tool cannot reach",
-        "Part of the geometry is narrower than the tool (an inside corner, a slot), so material \
-         stays there; the location shows where.",
+        "Tool too large for a region",
+        "Part of the shape is narrower than the tool (an inside corner, a slot), so material stays \
+         there; the place is marked.",
         "Add an operation with a smaller tool for that region, or accept the leftover.",
     ),
     e(
@@ -424,9 +619,9 @@ pub const EXPLANATIONS: &[Explanation] = &[
     ),
     e(
         "envelope",
-        "Outside the machine's travel",
-        "A move reaches beyond an axis's travel with the setup's work offset: the machine would \
-         run into its limits.",
+        "Beyond the machine's travel",
+        "A move reaches past an axis's travel from the setup's work origin: the machine would run \
+         into its limits.",
         "Move the part or the work origin, use a smaller stock, or check the machine's travel.",
     ),
     e(
@@ -530,10 +725,10 @@ pub const EXPLANATIONS: &[Explanation] = &[
     ),
     e(
         "fixture_contact",
-        "Tool hits a fixture",
+        "Tool hits a clamp",
         "The cutter, or the shank above it, touches a clamp or another fixture.",
-        "Keep the toolpath away from the fixture (geometry, tabs, a smaller region) or move the \
-         fixture, and check where it is placed.",
+        "Keep the toolpath away from the fixture (a smaller region, tabs) or move the fixture, and \
+         check where it is placed.",
     ),
     e(
         "spindle_off_cut",
@@ -553,9 +748,9 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "gouge",
         "Gouge into the part",
-        "The cutter removes material of the finished part, deeper than the gouge tolerance \
-         (0.01 mm): the part would be damaged.",
-        "Locate it, then check the operation's bottom height and allowances, the tool's \
+        "The cutter removes material of the finished part, more than 0.01 mm deep: the part would \
+         be damaged.",
+        "Show the place, then check the operation's bottom height and allowances, the tool's \
          diameter, and where the part sits in the stock.",
     ),
     e(
@@ -568,10 +763,10 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "unexpected_leftover",
         "Material left over",
-        "Material stays above the target surface (the part plus its allowance) by more than \
-         the leftover tolerance; the location shows where.",
-        "Check for unreachable regions, the step-over and the selection; add an operation with \
-         a smaller tool if needed.",
+        "After the program, material stays above the finished part (plus its allowance) by more \
+         than the leftover tolerance; the place is marked.",
+        "Look for corners and slots the tool is too large for, and check the step-over and the \
+         selection; add an operation with a smaller tool if needed.",
     ),
     e(
         "grid_coarsened",
@@ -583,8 +778,8 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "ignored_leftover",
         "Leftover in an ignored region",
-        "Material is left inside a region the job declares as ignored; it is reported, not \
-         counted as a defect.",
+        "Material stays inside a region the job marks as ignored; it is listed, not counted as a \
+         problem.",
         "Nothing to do if the region is meant to be ignored.",
     ),
     // --- The G-code reader (`gcode::code`, in an oracle finding's `detail`) --------------------

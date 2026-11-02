@@ -8,7 +8,6 @@ use crate::form::Form;
 use crate::form::Kind;
 use crate::harness::Harness;
 use crate::harness::MemHost;
-use crate::harness::NodeT;
 use crate::harness::Queryable;
 use crate::harness::Script;
 use crate::harness::TALL;
@@ -156,8 +155,13 @@ fn errors_carry_their_problems_and_raise_a_toast() {
         child.line(),
         "invalid_value: max below min (at job /setups/0/stock/shape/box/max)"
     );
+    // The toast tells the root cause, in plain words (M2b.11).
     let t = m.toast().unwrap();
-    assert_eq!((t.seq, t.title.as_str()), (top.seq, "The job is not valid"));
+    assert_eq!(
+        (t.seq, t.title.as_str(), t.text.as_str(), t.more),
+        (top.seq, "Value out of range", "Max below min.", 0)
+    );
+    assert_eq!(m.root(top.seq).map(|r| r.seq), Some(child.seq));
     assert_eq!(m.tick_toast(10.0), Some(TOAST_SECONDS));
     assert!(m.tick_toast(10.0 + TOAST_SECONDS - 0.5).is_some());
     assert_eq!(m.tick_toast(10.0 + TOAST_SECONDS), None);
@@ -399,19 +403,29 @@ fn an_error_is_explained_counted_and_announced() {
         h.state().messages_counts_text(),
         "1 errors, 0 warnings, 0 notes"
     );
-    h.get_by_label("Error: File not readable or writable");
+    h.get_by_label("Error: File cannot be opened or saved");
     // The toast opens the tab, which shows the message, its explanation and what to do.
     click(&mut h, "Show messages");
     assert_eq!(h.state().bottom_tab(), BottomTab::Messages);
     assert!(h.state().messages().toast().is_none());
     assert!(h.query_by_label("Show messages").is_none());
-    h.get_by_label("File not readable or writable");
+    // The headline, the cause (the file's name, not its path) and what to do; the code and
+    // the message as reported are folded into the details (M2b.11).
+    h.get_by_label("File cannot be opened or saved");
     h.get_by_label("· job file");
-    h.get_by_label_contains("io: cannot read /w/missing.pcjob.json");
+    h.get_by_label_contains("Cannot read missing.pcjob.json");
     let x = explain("io").unwrap();
-    h.get_by_label(&format!("{} What to do: {}", x.meaning, x.action));
-    // It points at nothing the app can show.
-    assert!(h.get_by_label("Locate").accesskit_node().is_disabled());
+    h.get_by_label(&format!("What to do: {}", x.action));
+    assert!(
+        h.query_by_label_contains("io: cannot read /w/missing.pcjob.json")
+            .is_none()
+    );
+    crate::harness::open_message_details(&mut h);
+    h.get_by_label_contains("io: cannot read /w/missing.pcjob.json");
+    h.get_by_label("code io · command job.open · job file");
+    // It points at nothing the app can show: its button copies the details.
+    assert!(h.query_by_label(SHOW_FIELD).is_none());
+    click(&mut h, COPY_DETAILS);
     // The control channel's ui.state has it.
     let s = crate::control::ui_state(h.state_mut());
     assert_eq!(s["messages"]["counts"]["errors"], 1);
@@ -419,41 +433,258 @@ fn an_error_is_explained_counted_and_announced() {
     assert_eq!(s["messages"]["current"][0]["title"], x.title);
     assert_eq!(s["messages"]["current"][0]["action"], x.action);
     assert_eq!(s["messages"]["current"][0]["locatable"], false);
+    assert_eq!(s["messages"]["current"][0]["headline"], x.title);
+    assert!(
+        s["messages"]["current"][0]["cause"]
+            .as_str()
+            .unwrap()
+            .starts_with("Cannot read missing.pcjob.json")
+    );
     assert_eq!(s["messages"]["current"][0]["scope"], "job file");
 }
 
-/// A `parse` error at a command's params (here a `job.edit` patch whose part names the format
-/// `stp`, as the shell's import once did) is explained as a malformed request, a PathCraft bug
-/// from the app, not as a file to correct at a line and column.
+/// The owner's `.stp` case (#106 fixed the shell; the error is constructed here as the owner
+/// saw it): a `job.edit` whose part names the format `stp` is refused with `invalid_job` and,
+/// under it, `parse` at the params' patch ("unknown variant `stp`, expected one of …"). The
+/// root cause comes first, in plain words: no code, command id, pointer or serde words in the
+/// headline or the cause, nothing about a file's line and column, and the summary "the edit is
+/// rejected" folded with the code, command and pointer into the details, which keep all of it
+/// (M2b.11, findings M1 and M2 of the UI review).
 #[test]
-fn a_parse_error_in_params_is_explained_as_a_request() {
+fn the_stp_case_reads_as_its_root_cause_in_plain_words() {
     let mut h = ui();
     click(&mut h, "Start a new job");
-    let part = json!({
-        "id": "p",
-        "source": { "path": "/w/p.stp", "sha256": "0".repeat(64), "format": "stp" },
-    });
-    let shell = h.state_mut();
-    shell.begin(Scope::Import);
-    let r = shell.edit(
-        "job.edit",
-        json!({ "patch": [{ "op": "add", "path": "/parts/-", "value": part }] }),
-    );
-    assert!(r.is_none());
+    crate::harness::stp_params_error(h.state_mut());
     h.run();
+    // The toast already tells the root cause.
+    let t = h.state().messages().toast().cloned().unwrap();
+    let x = &pathcraft_engine::explain::PARSE_IN_PARAMS;
+    assert_eq!((t.title.as_str(), t.text.as_str()), (x.title, x.meaning));
+    h.get_by_label(&format!("Error: {}", x.title));
     click(&mut h, "Show messages");
+    let summary = current(&h, "invalid_job");
     let m = current(&h, "parse");
+    assert_eq!(m.part_of, Some(summary.seq));
     assert!(m.text.contains("unknown variant `stp`"), "{}", m.text);
-    let x = m.explanation().unwrap();
-    assert_eq!(x, &pathcraft_engine::explain::PARSE_IN_PARAMS);
+    assert_eq!(m.explanation(), Some(x));
     assert_ne!(Some(x), explain("parse"));
-    h.get_by_label("Request not readable");
-    h.get_by_label(&format!("{} What to do: {}", x.meaning, x.action));
+    // One card: the root cause's headline, cause and what to do; not the summary's.
+    h.get_by_label(x.title);
+    h.get_by_label(x.meaning);
+    h.get_by_label(&format!("What to do: {}", x.action));
+    assert!(h.query_by_label("Problem in the job").is_none());
+    assert_eq!(h.get_all_by_label(DETAILS).count(), 1);
+    for (what, text) in [("headline", m.headline()), ("cause", m.cause())] {
+        assert!(pathcraft_engine::explain::is_plain(&text), "{what}: {text}");
+        for word in [
+            "parse",
+            "params",
+            "/patch",
+            "variant",
+            "job.edit",
+            "line and column",
+        ] {
+            assert!(!text.contains(word), "{what} says {word:?}: {text}");
+        }
+    }
     assert!(
         h.query_by_label_contains("at the line and column given")
             .is_none(),
         "the file explanation is shown"
     );
+    // The details keep everything: the codes, the command, the pointer, both messages.
+    crate::harness::open_message_details(&mut h);
+    for line in [
+        m.line(),
+        "code parse · command job.edit · import".to_owned(),
+        summary.line(),
+        "code invalid_job · command job.edit · import".to_owned(),
+    ] {
+        h.get_by_label(&line);
+    }
+    assert!(m.line().contains("(at params /patch)"), "{}", m.line());
+    // Nothing to locate: the button copies the details.
+    click(&mut h, COPY_DETAILS);
+}
+
+/// A malformed request (`invalid_params`, here `part.import` without its path) is shown in
+/// plain words too, its serde message and the parameter in the details.
+#[test]
+fn a_params_error_is_shown_in_plain_words() {
+    let mut h = ui();
+    click(&mut h, "Start a new job");
+    let shell = h.state_mut();
+    shell.begin(Scope::Import);
+    assert!(
+        shell
+            .act("part.import", json!({ "units_in_file": "mm" }))
+            .is_none()
+    );
+    h.run();
+    click(&mut h, "Show messages");
+    let m = current(&h, "invalid_params");
+    assert!(m.text.contains("`path`"), "{}", m.text);
+    let x = explain("invalid_params").unwrap();
+    assert_eq!(
+        (m.headline(), m.cause()),
+        (x.title.to_owned(), x.meaning.to_owned())
+    );
+    h.get_by_label(x.title);
+    h.get_by_label(x.meaning);
+    assert!(h.query_by_label_contains("`path`").is_none());
+    crate::harness::open_message_details(&mut h);
+    h.get_by_label(&m.line());
+    h.get_by_label("code invalid_params · command part.import · import");
+}
+
+/// A part that cannot be read, dropped while no job is open, leaves no new empty job behind:
+/// the file is read before the job is started (finding M8 of the UI review). Its error names
+/// the file, and a part that reads starts the job as before.
+#[test]
+fn a_failed_import_leaves_no_new_job() {
+    let mut host = MemHost::default();
+    host.files.insert(PART_PATH.to_owned(), POCKET_DXF.to_vec());
+    host.files.insert(
+        "/w/broken.stl".to_owned(),
+        b"this is not an STL file\n".to_vec(),
+    );
+    let mut h = harness_sized(shell_with(host), TALL);
+    let from = h.state().log().len();
+    Script::new(&mut h).drop_files("Drop a part file", &["/w/broken.stl"]);
+    assert!(h.state().job().is_none(), "a job was left behind");
+    let ran: Vec<&str> = h.state().log()[from..]
+        .iter()
+        .map(|r| r.id.as_str())
+        .collect();
+    assert_eq!(ran, ["part.import"]);
+    let m = current(&h, "import_failed");
+    assert_eq!(m.scope, Scope::Drop);
+    assert!(m.cause().starts_with("broken.stl: "), "{}", m.cause());
+    // The start screen stays, with the error in the toast.
+    h.get_by_label("Start a new job");
+    h.get_by_label(&format!("Error: {}", m.headline()));
+    // A missing file is the same.
+    Script::new(&mut h).drop_files("Drop a part file", &["/w/missing.stl"]);
+    assert!(h.state().job().is_none());
+    current(&h, "io");
+    // A part that reads starts its job.
+    Script::new(&mut h).drop_files("Drop a part file", &[PART_PATH]);
+    assert_eq!(h.state().job().unwrap()["parts"][0]["id"], "plate");
+}
+
+/// An error with several problems listed under it: the toast tells the first and counts the
+/// others, the tab shows the summary and each problem as its own card.
+#[test]
+fn several_problems_are_each_shown_under_their_summary() {
+    let mut m = Messages::default();
+    m.begin(Scope::Edit("new-tool".into()));
+    let parent = m.push(
+        Severity::Error,
+        code::FIELDS_TO_FIX,
+        "2 required fields are empty; nothing was sent",
+        None,
+        None,
+    );
+    m.field(
+        "new-tool",
+        "/name",
+        "Tool name: required",
+        Some("Tool name"),
+        parent,
+    );
+    m.field(
+        "new-tool",
+        "/tool/d",
+        "Cutter diameter (mm): required",
+        Some("Cutter diameter (mm)"),
+        parent,
+    );
+    let t = m.toast().unwrap();
+    assert_eq!(
+        (t.title.as_str(), t.text.as_str(), t.more),
+        ("Required: Tool name", "Tool name: required.", 1)
+    );
+    let codes: Vec<(&str, Option<u64>)> = m
+        .current()
+        .iter()
+        .map(|x| (x.code.as_str(), x.part_of))
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            (code::FIELDS_TO_FIX, None),
+            (code::REQUIRED_FIELD, parent),
+            (code::REQUIRED_FIELD, parent),
+        ]
+    );
+}
+
+/// The 25 codes met most often have copy written for people who run CNC machines (M2b.11):
+/// a headline without a full stop, and a meaning and an action that end with one, all in plain
+/// words (no command ids, parameters, pointers or the job format's terms).
+///
+/// How they were chosen: the codes of the corpus runs (`pathcraft-cli run` on every corpus
+/// job: `bounding_box`, `verify_part`, `unreachable`, `ignored_leftover`), the codes the UI
+/// review's walkthroughs met (C02–C34: `invalid_job`, `parse` in params, `import_failed`,
+/// `unknown_file_type`, `invalid_field`, `invalid_value`, `verification_failed`, `gouge`,
+/// `unexpected_leftover`, `unsaved_changes`, `export_locked`, `io`, `import_warning`), then the
+/// codes the workspace's tests raise most often (`unsupported_axis_mode`, `unsupported`,
+/// `invalid_params`, `fixture_contact`, `nothing_to_cut`, `too_large`, `unknown_reference`,
+/// `envelope`), until 25.
+#[test]
+fn the_most_frequent_codes_are_written_for_people() {
+    const WRITTEN: [&str; 25] = [
+        "invalid_value",
+        "unsupported_axis_mode",
+        "unexpected_leftover",
+        "unsupported",
+        "gouge",
+        "invalid_params",
+        "parse",
+        "invalid_job",
+        "fixture_contact",
+        "unreachable",
+        "io",
+        "nothing_to_cut",
+        "verification_failed",
+        "import_failed",
+        "too_large",
+        "bounding_box",
+        "verify_part",
+        "unknown_reference",
+        "envelope",
+        "ignored_leftover",
+        "unsaved_changes",
+        "import_warning",
+        code::INVALID_FIELD,
+        code::EXPORT_LOCKED,
+        code::UNKNOWN_FILE_TYPE,
+    ];
+    let params = Location::Param {
+        pointer: "/patch".into(),
+    };
+    let mut copy: Vec<&Explanation> = WRITTEN.iter().filter_map(|c| explanation(c)).collect();
+    assert_eq!(copy.len(), WRITTEN.len());
+    copy.extend(explanation_at("parse", Some(&params)));
+    copy.extend([code::REQUIRED_FIELD, code::FIELDS_TO_FIX].map(|c| explanation(c).unwrap()));
+    for x in copy {
+        for text in [x.title, x.meaning, x.action] {
+            assert!(
+                pathcraft_engine::explain::is_plain(text),
+                "{}: {text}",
+                x.code
+            );
+            for word in ["PathCraft bug", "command", "Locate", "Commands tab"] {
+                assert!(!text.contains(word), "{}: {word:?} in {text}", x.code);
+            }
+        }
+        assert!(!x.title.ends_with('.'), "{}", x.code);
+        assert!(
+            x.meaning.ends_with('.') && x.action.ends_with('.'),
+            "{}",
+            x.code
+        );
+    }
 }
 
 /// A toast goes by itself after a few seconds of the UI's clock.
@@ -509,17 +740,14 @@ fn locate_focuses_the_field_a_message_points_to() {
     h.state_mut().ws.selection = Selection::None;
     h.run();
     click(&mut h, "Messages");
-    let row = h
-        .get_all_by_label("Locate")
-        .find(|n| !n.accesskit_node().is_disabled())
-        .unwrap();
-    row.click();
+    // The root cause's card (the summary folded into it) and its one button.
+    h.get_by_label(SHOW_FIELD).click();
     h.run();
     assert_eq!(h.state().selection(), &Selection::Op("pocket".into()));
     assert_eq!(h.state().left_tab(), LeftTab::GeometryOps);
     assert!(h.get_by_label("Step down (mm)").is_focused());
-    // The message in the tab, and beside the field.
-    assert_eq!(h.get_all_by_label_contains(&problem.line()).count(), 2);
+    // The message in the tab, and beside the field, in plain words.
+    assert_eq!(h.get_all_by_label_contains(&problem.cause()).count(), 2);
 
     // A field the form cannot read: the message points at it without a command.
     let n = h.state().log().len();
