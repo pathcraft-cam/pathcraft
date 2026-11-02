@@ -38,6 +38,7 @@ pub mod selection;
 mod simulation;
 pub mod status_bar;
 pub mod theme;
+pub mod tool_library;
 pub mod view3d;
 mod workspace;
 
@@ -191,6 +192,8 @@ pub struct Shell {
     files: files::Files,
     /// The Messages tab (M2b.3).
     msgs: messages::Messages,
+    /// The user's tool library (M2b.25).
+    library: tool_library::ToolLibrary,
     /// Where the 3D view was drawn last frame, for the toast over it.
     central: egui::Rect,
 }
@@ -217,6 +220,7 @@ impl Shell {
             panel: bottom_panel::Panel::default(),
             files: files::Files::default(),
             msgs: messages::Messages::default(),
+            library: tool_library::ToolLibrary::default(),
             central: egui::Rect::NOTHING,
         }
     }
@@ -323,6 +327,8 @@ impl Shell {
             self.ws.new_machine = first.to_owned();
         }
         self.load_recent();
+        // The user's tool library (M2b.25), or the demo tools of a fresh installation.
+        self.load_tool_library();
     }
 
     /// Draws the whole window into `ui` (the root `Ui` of the frame).

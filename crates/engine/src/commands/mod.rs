@@ -9,6 +9,7 @@ pub mod render;
 pub mod run;
 pub mod sim;
 pub mod toolpath;
+pub mod tools;
 pub mod view;
 
 use crate::Registry;
@@ -30,6 +31,8 @@ pub fn register(r: &mut Registry) {
     r.add::<edit::Undo>();
     r.add::<edit::Redo>();
     r.add::<machine::List>();
+    r.add::<tools::Load>();
+    r.add::<tools::Check>();
     r.add::<part::Import>();
     r.add::<toolpath::Generate>();
     r.add::<run::Run>();

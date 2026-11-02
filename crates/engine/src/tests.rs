@@ -172,6 +172,8 @@ fn command_list_and_describe() {
             "sim.render_png",
             "sim.stock",
             "toolpath.generate",
+            "tools.check",
+            "tools.load",
             "view.scene"
         ]
     );

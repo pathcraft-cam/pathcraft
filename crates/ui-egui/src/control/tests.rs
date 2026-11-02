@@ -52,7 +52,13 @@ fn a_command_runs_through_the_shell_and_is_logged() {
         .collect();
     assert_eq!(
         ids,
-        ["command.list", "machine.list", "job.new", "command.list"]
+        [
+            "command.list",
+            "machine.list",
+            "tools.load",
+            "job.new",
+            "command.list"
+        ]
     );
     h.get_by_label("Commands").click();
     h.run();
@@ -82,7 +88,11 @@ fn ui_state_reads_the_shell() {
     assert_eq!(s["log"][0]["error"], Value::Null);
     assert_eq!(s["open_job"], Value::Null);
     assert_eq!(s["open_job_error"], Value::Null);
-    assert_eq!(h.state().shell.log().len(), 2, "ui.state logs nothing");
+    assert_eq!(
+        h.state().shell.log().len(),
+        crate::actions::START.len(),
+        "ui.state logs nothing"
+    );
 }
 
 /// A screenshot asks the viewport for a capture and answers with the PNG once it arrives.

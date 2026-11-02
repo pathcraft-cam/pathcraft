@@ -103,12 +103,12 @@ fn commands_go_through_the_registry_and_are_shown() {
     let n = Registry::new().entries().count();
     assert_eq!(h.state().command_count(), Some(n));
     let started: Vec<&str> = h.state().log().iter().map(|r| r.id.as_str()).collect();
-    assert_eq!(started, ["command.list", "machine.list"], "on start");
+    assert_eq!(started, crate::actions::START, "on start");
     let err = h
         .state_mut()
         .call("job.validate", json!({ "path": "missing.json" }))
         .unwrap_err();
-    assert_eq!(h.state().log()[2].error.as_ref().unwrap().0, err.code);
+    assert_eq!(h.state().log()[3].error.as_ref().unwrap().0, err.code);
     h.get_by_label("Commands").click();
     h.run();
     h.get_by_label(&format!("{n} registry commands available"));
@@ -116,7 +116,7 @@ fn commands_go_through_the_registry_and_are_shown() {
     h.get_by_label(r#"pathcraft-cli call job.validate '{"path":"missing.json"}'"#);
     h.get_by_label_contains(&format!("{}: ", err.code));
     h.get_by_label("pathcraft-cli call machine.list '{}'");
-    assert_eq!(h.get_all_by_label("Copy").count(), 3);
+    assert_eq!(h.get_all_by_label("Copy").count(), 4);
 }
 
 use pathcraft_engine::Registry;

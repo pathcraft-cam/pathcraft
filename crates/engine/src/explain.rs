@@ -100,6 +100,26 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Locate each problem listed with it, correct the field, and apply again.",
     ),
     e(
+        "invalid_tool_library",
+        "The tool library is not valid",
+        "The tool library file, or the library as an edit would leave it, is not a \
+         pathcraft.tools/1 library: not JSON, another format, larger than 1 MiB, or a tool or \
+         preset that breaks a rule of the format. Every problem is listed with its place; \
+         nothing was stored.",
+        "In the desktop app the library starts empty and the file is kept beside it as \
+         tools-unreadable.json when a tool is next saved; correct or remove the file in the \
+         configuration directory to use it again. Otherwise correct the place named.",
+    ),
+    e(
+        "demo_tools",
+        "Demo tools",
+        "There is no tool library yet, so PathCraft offers the demo tools of a fresh \
+         installation. Their presets are worked out from public-domain machining handbooks \
+         and marked as demo values.",
+        "Check every demo value against your tool maker's figures before cutting; save your \
+         own tools to the library from a job.",
+    ),
+    e(
         "import_failed",
         "The part file could not be read",
         "The file is not a valid STL, STEP, 3MF, DXF or SVG file, or uses something the \

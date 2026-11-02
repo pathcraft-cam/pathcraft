@@ -43,6 +43,11 @@ pub mod code {
     pub const UNKNOWN_COMMAND: &str = "unknown_command";
     pub const INVALID_PARAMS: &str = "invalid_params";
     pub const INVALID_JOB: &str = "invalid_job";
+    /// A tool library (`pathcraft.tools/1`) that does not read or check (`tools.load`,
+    /// `tools.check`).
+    pub const INVALID_TOOL_LIBRARY: &str = "invalid_tool_library";
+    /// No tool library was given: the demo tools of a fresh installation (an info).
+    pub const DEMO_TOOLS: &str = "demo_tools";
     pub const IMPORT_FAILED: &str = "import_failed";
     pub const IO: &str = "io";
     pub const PART_CHANGED: &str = "part_changed";

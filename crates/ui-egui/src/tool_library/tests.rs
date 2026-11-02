@@ -1,0 +1,452 @@
+//! M2b.25: the user's tool library through the shell: the demo tools on a fresh installation,
+//! the library kept in the settings store and read back, unreadable libraries as notices
+//! (never a panic) and kept before they are replaced, a library tool copied into the job (the
+//! job validating and a new operation taking the tool's preset), and a job tool and its preset
+//! saved back.
+
+use super::*;
+use crate::harness::EngineDispatch;
+use crate::harness::Harness;
+use crate::harness::MemSettings;
+use crate::harness::NodeT;
+use crate::harness::Queryable;
+use crate::harness::Script;
+use crate::harness::SharedHost;
+use crate::harness::TALL;
+use crate::harness::harness_sized;
+use crate::harness::library;
+
+const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
+const POCKET_JOB: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/job.json");
+const JOB: &str = "/w/07/job.json";
+/// The demo flat end mill's row in the window.
+const FLAT: &str = "flat6.35 · 6.35 mm (1/4 in) flat end mill, 2 flutes (demo)";
+
+struct Fixture {
+    h: Harness<'static, Shell>,
+    settings: MemSettings,
+}
+
+impl Fixture {
+    /// The shell over the corpus 07 files and a settings store holding `stored` as the tool
+    /// library (or nothing); `None` for `settings` runs it without a store.
+    fn new(stored: Option<&[u8]>) -> Fixture {
+        let files = SharedHost::with(&[(JOB, POCKET_JOB), ("/w/07/part.dxf", POCKET_DXF)]);
+        let settings = MemSettings::over(&files);
+        if let Some(b) = stored {
+            settings
+                .store
+                .borrow_mut()
+                .insert(LIBRARY_NAME.into(), b.to_vec());
+        }
+        let engine = EngineDispatch::over(Box::new(files.clone()), library());
+        let shell = Shell::new(Box::new(engine)).with_settings(Box::new(settings.clone()));
+        let mut h = harness_sized(shell, TALL);
+        h.run();
+        Fixture { h, settings }
+    }
+
+    fn without_store() -> Harness<'static, Shell> {
+        let files = SharedHost::with(&[(JOB, POCKET_JOB)]);
+        let engine = EngineDispatch::over(Box::new(files), library());
+        let mut h = harness_sized(Shell::new(Box::new(engine)), TALL);
+        h.run();
+        h
+    }
+
+    fn click(&mut self, label: &str) {
+        Script::new(&mut self.h).click(label);
+    }
+
+    /// Opens the corpus pocket job (aluminium stock, tool flat6 T1) and the tool library
+    /// window.
+    fn open_job(&mut self) {
+        let r = self
+            .h
+            .state_mut()
+            .call("job.open", json!({ "path": JOB, "discard": true }));
+        assert!(r.is_ok(), "{r:?}");
+        self.h.state_mut().refresh();
+        self.h.run();
+        self.click("Job");
+        self.click("Edit tools");
+    }
+
+    fn lib(&self) -> &ToolLibrary {
+        self.h.state().tool_library()
+    }
+
+    fn stored(&self) -> Option<Value> {
+        let b = self.settings.store.borrow().get(LIBRARY_NAME).cloned()?;
+        serde_json::from_slice(&b).ok()
+    }
+
+    fn job(&self) -> Value {
+        self.h.state().job().cloned().unwrap_or_default()
+    }
+
+    fn ran(&self) -> Vec<String> {
+        self.h
+            .state()
+            .log()
+            .iter()
+            .map(|r| r.id.clone())
+            .filter(|id| id != "job.get" && id != "view.scene")
+            .collect()
+    }
+
+    fn codes(&self) -> Vec<String> {
+        self.h
+            .state()
+            .messages()
+            .current()
+            .iter()
+            .map(|m| m.code.clone())
+            .collect()
+    }
+}
+
+#[test]
+fn the_limit_is_the_formats() {
+    assert_eq!(MAX_LIBRARY_BYTES, pathcraft_job::MAX_LIBRARY_BYTES);
+    assert_eq!(TOOLS_SCHEMA, pathcraft_job::TOOLS_SCHEMA);
+    assert_eq!(DEMO_NOTE, pathcraft_job::DEMO_NOTE);
+}
+
+/// A missing library gives the demo tools, each marked as demo data in the window; nothing is
+/// stored until the user changes the library.
+#[test]
+fn a_fresh_installation_shows_the_demo_tools() {
+    let mut f = Fixture::new(None);
+    assert_eq!(f.lib().origin, Origin::Demo);
+    assert_eq!(f.lib().tools.len(), 4);
+    assert!(f.lib().tools.iter().all(is_demo));
+    assert!(f.stored().is_none());
+    assert!(f.h.state().problem_lines().is_empty());
+    f.open_job();
+    f.h.get_by_label_contains("Demo tools: demo values: check against your tool maker's figures");
+    f.click(FLAT);
+    f.h.get_by_label("Demo tool: demo values: check against your tool maker's figures");
+    f.h.get_by_label("aluminium (demo values)");
+    f.h.get_by_label("plastic (acrylic) (demo values)");
+    // The 3 mm end mill says why it has no presets.
+    f.click("flat3 · 3 mm flat end mill, 2 flutes (demo)");
+    f.h.get_by_label("None: the feeds are typed in each operation.");
+    f.h.get_by_label_contains("cover end mills from 1/4 in");
+}
+
+/// Without a settings store the demo tools still show; nothing can be saved, and the buttons
+/// say why.
+#[test]
+fn without_a_store_the_library_is_not_kept() {
+    let mut h = Fixture::without_store();
+    assert_eq!(h.state().tool_library().origin, Origin::Demo);
+    assert!(h.state().library_kept().is_err());
+    h.state_mut()
+        .call("job.open", json!({ "path": JOB }))
+        .unwrap();
+    h.state_mut().refresh();
+    h.run();
+    Script::new(&mut h).click("Job");
+    Script::new(&mut h).click("Edit tools");
+    h.get_by_label_contains("the tool library cannot be kept");
+    Script::new(&mut h).click(FLAT);
+    assert!(
+        h.get_by_label("Remove from library")
+            .accesskit_node()
+            .is_disabled()
+    );
+}
+
+/// The library round trip: a demo tool copied into the job, the job's copy changed and saved
+/// back; the store holds a pathcraft.tools/1 file, and a new shell over the same store reads
+/// the same library.
+#[test]
+fn the_library_is_kept_and_read_back() {
+    let mut f = Fixture::new(None);
+    f.open_job();
+    f.click(FLAT);
+    f.click("Add to job");
+    let job = f.job();
+    let added = &job["tools"][1];
+    assert_eq!(added["id"], "flat6.35");
+    // T2 is free in the job (flat6 is T1), so the tool keeps it.
+    assert_eq!(added["tool"]["number"], 2);
+    // The tool's own demo mark and notes stay in the library; its presets keep theirs.
+    assert!(added.get("demo").is_none() && added.get("notes").is_none());
+    assert!(added["presets"].as_array().unwrap().iter().all(is_demo));
+    assert_eq!(f.h.state().ws.tool_sel.as_deref(), Some("flat6.35"));
+    // Saving it back unchanged changes nothing and runs nothing.
+    let n = f.ran().len();
+    f.click("Save to library");
+    assert_eq!(f.ran().len(), n);
+    assert!(f.stored().is_none());
+    assert!(f.codes().contains(&"nothing_changed".to_owned()));
+
+    // Renamed in the job and saved: the library's tool is the user's now.
+    Script::new(&mut f.h).type_into("Tool name", "my 1/4 in end mill");
+    f.click("Apply tool");
+    f.click("Save to library");
+    assert_eq!(f.ran().last().map(String::as_str), Some("tools.check"));
+    assert!(
+        f.codes().contains(&code::LIBRARY_SAVED.to_owned()),
+        "{:?}",
+        f.codes()
+    );
+    assert_eq!(f.lib().origin, Origin::Stored);
+    let stored = f.stored().unwrap();
+    assert_eq!(stored["schema"], TOOLS_SCHEMA);
+    let saved = &stored["tools"][1];
+    assert_eq!(saved["tool"]["name"], "my 1/4 in end mill");
+    assert!(saved.get("demo").is_none() && saved.get("notes").is_none());
+    // The untouched presets keep their demo marks.
+    assert!(saved["presets"].as_array().unwrap().iter().all(is_demo));
+    // The other demo tools stay as they were.
+    assert!(is_demo(&stored["tools"][0]) && is_demo(&stored["tools"][2]));
+
+    // A new shell over the same store reads the same library.
+    let bytes = f
+        .settings
+        .store
+        .borrow()
+        .get(LIBRARY_NAME)
+        .cloned()
+        .unwrap();
+    let again = Fixture::new(Some(&bytes));
+    assert_eq!(again.lib().origin, Origin::Stored);
+    assert_eq!(again.lib().tools, f.lib().tools);
+    assert_eq!(again.ran(), crate::actions::START);
+}
+
+/// A library tool copied into the job keeps M2b.4's defaults working: the job validates, and a
+/// new pocket with the tool on aluminium stock takes its preset, saying it is demo data.
+#[test]
+fn a_copied_tool_feeds_new_operations() {
+    let mut f = Fixture::new(None);
+    f.open_job();
+    // Twice: the second copy gets a free id and T number.
+    f.click(FLAT);
+    f.click("Add to job");
+    f.click(FLAT);
+    f.click("Add to job");
+    let job = f.job();
+    assert_eq!(job["tools"][2]["id"], "flat6.35-2");
+    assert_eq!(job["tools"][2]["tool"]["number"], 3);
+    let v = f.h.state_mut().call("job.validate", json!({ "job": job }));
+    assert!(v.is_ok(), "{v:?}");
+
+    f.click("Edit tools");
+    f.click("Toolpaths");
+    f.click("Add pocket");
+    Script::new(&mut f.h).choose("Tool", "flat6.35");
+    let value = |h: &Harness<'_, Shell>, label: &str| h.get_by_label(label).value();
+    assert_eq!(value(&f.h, "Spindle (rpm)").as_deref(), Some("12223"));
+    assert_eq!(value(&f.h, "Cut feed (mm/min)").as_deref(), Some("1862"));
+    assert_eq!(value(&f.h, "Plunge feed (mm/min)").as_deref(), Some("582"));
+    assert_eq!(value(&f.h, "Step down (mm)").as_deref(), Some("1.587"));
+    assert_eq!(value(&f.h, "Stepover (× Ø)").as_deref(), Some("0.4"));
+    assert!(
+        f.h.get_all_by_label_contains(
+            "from flat6.35's preset for aluminium (demo values: check against your tool \
+             maker's figures)"
+        )
+        .count()
+            >= 5
+    );
+    Script::new(&mut f.h).type_into("Operation id", "demo-pocket");
+    Script::new(&mut f.h).type_into("Bottom (mm)", "-2");
+    f.click("Add the operation");
+    let op = &f.job()["setups"][0]["operations"][1];
+    assert_eq!(op["id"], "demo-pocket", "{:?}", f.h.state().problem_lines());
+    assert_eq!(
+        op["feeds"],
+        json!({ "rpm": 12223.0, "cut": 1862.0, "plunge": 582.0 })
+    );
+}
+
+/// *Save as preset for aluminium*: the job tool's preset, changed in the job (so no longer
+/// demo data), replaces the library tool's preset for aluminium; the acrylic one stays.
+#[test]
+fn a_preset_is_saved_back() {
+    let mut f = Fixture::new(None);
+    f.open_job();
+    f.click(FLAT);
+    f.click("Add to job");
+    // The job's flat6 has no preset: the button says why it is disabled.
+    f.click("T1 flat6 · 6 mm flat");
+    assert!(
+        f.h.get_by_label("Save as preset for aluminium")
+            .accesskit_node()
+            .is_disabled()
+    );
+    f.click("T2 flat6.35 · 6.35 mm (1/4 in) flat end mill, 2 flutes (demo)");
+    f.h.get_by_label_contains("Presets for aluminium, plastic (acrylic) are demo values");
+    // The preset changed in the job, as the editor applies it.
+    let job = f.job();
+    let old = job["tools"][1].clone();
+    let mut new = old.clone();
+    new["presets"][0]["rpm"] = json!(11000.0);
+    let new = presets_changed_lose_demo(&old, &new);
+    assert!(!is_demo(&new["presets"][0]) && is_demo(&new["presets"][1]));
+    f.h.state_mut()
+        .call(
+            "job.edit",
+            json!({ "patch": [{ "op": "replace", "path": "/tools/1", "value": new }] }),
+        )
+        .unwrap();
+    f.h.state_mut().refresh();
+    f.h.run();
+    f.click("Save as preset for aluminium");
+    let stored = f.stored().unwrap();
+    let presets = stored["tools"][1]["presets"].as_array().unwrap().clone();
+    assert_eq!(presets.len(), 2);
+    let al = presets
+        .iter()
+        .find(|p| p["material"] == "aluminium")
+        .unwrap();
+    assert_eq!(al["rpm"], json!(11000.0));
+    assert!(!is_demo(al));
+    let acrylic = presets
+        .iter()
+        .find(|p| p["material"] != "aluminium")
+        .unwrap();
+    assert!(is_demo(acrylic));
+    // The tool itself is still the demo one: only its preset was saved.
+    assert!(is_demo(&stored["tools"][1]));
+    // Again: nothing to save.
+    let n = f.ran().len();
+    f.click("Save as preset for aluminium");
+    assert_eq!(f.ran().len(), n);
+}
+
+/// A library that is not one (not text, too large, not JSON, another schema, a bad tool) is a
+/// start-up notice and the library starts empty; nothing panics. The first save keeps the
+/// unreadable file as tools-unreadable.json.
+#[test]
+fn unreadable_libraries_are_notices() {
+    let big = vec![b' '; MAX_LIBRARY_BYTES + 1];
+    let bad_tool = br#"{"schema": "pathcraft.tools/1", "tools": [{"id": "x", "tool": {}}]}"#;
+    let cases: [(&[u8], &str, bool); 6] = [
+        (&[0xff, 0xfe, 0x00], "it is not text", false),
+        (&big, "larger than", false),
+        (b"{ not json", "parse", true),
+        (b"", "parse", true),
+        (
+            br#"{"schema": "pathcraft.recent/1", "files": []}"#,
+            "schema_version",
+            true,
+        ),
+        (bad_tool, "parse", true),
+    ];
+    for (bytes, why, loaded) in cases {
+        let mut f = Fixture::new(Some(bytes));
+        assert_eq!(f.lib().origin, Origin::Unreadable, "{why}");
+        assert!(f.lib().tools.is_empty());
+        let notice = f.h.state().notices().join("\n");
+        assert!(
+            notice.contains("the tool library (tools.json) cannot be read"),
+            "{notice}"
+        );
+        assert!(notice.contains(why), "{why}: {notice}");
+        // Too large or not text: refused unread, no command.
+        assert_eq!(f.ran().contains(&"tools.load".to_owned()), loaded, "{why}");
+
+        // The first save keeps the unreadable file, then stores the new library.
+        f.open_job();
+        f.h.get_by_label_contains("The stored library could not be read");
+        f.click("T1 flat6 · 6 mm flat");
+        f.click("Save to library");
+        let store = f.settings.store.borrow().clone();
+        assert_eq!(
+            store.get(UNREADABLE_NAME).map(Vec::as_slice),
+            Some(bytes),
+            "{why}"
+        );
+        let stored = f.stored().unwrap();
+        assert_eq!(stored["tools"][0]["id"], "flat6");
+        assert_eq!(f.lib().origin, Origin::Stored);
+    }
+}
+
+/// A store that cannot be written is an error of the action; the library stays as it was.
+#[test]
+fn a_failing_store_keeps_the_library() {
+    let mut f = Fixture::new(None);
+    f.open_job();
+    *f.settings.fail.borrow_mut() = Some("disk full".into());
+    f.click("T1 flat6 · 6 mm flat");
+    f.click("Save to library");
+    assert!(f.codes().contains(&code::LIBRARY_NOT_SAVED.to_owned()));
+    assert!(f.h.state().problem_lines().join("\n").contains("disk full"));
+    assert_eq!(f.lib().origin, Origin::Demo);
+    assert!(f.lib().tool("flat6").is_none());
+}
+
+// ---------------------------------------------------------------------------------------------
+// The functions the window and the job tree call.
+
+#[test]
+fn copies_get_free_ids_and_numbers() {
+    let tool = json!({ "id": "t", "tool": { "number": 1 }, "demo": true, "notes": "n",
+                       "presets": [] });
+    let job = json!({ "tools": [] });
+    assert_eq!(
+        entry_for_job(&job, &tool),
+        json!({ "id": "t", "tool": { "number": 1 } })
+    );
+    let job = json!({ "tools": [
+        { "id": "t", "tool": { "number": 1 } },
+        { "id": "t-2", "tool": { "number": 4 } }
+    ] });
+    assert_eq!(
+        entry_for_job(&job, &tool),
+        json!({ "id": "t-3", "tool": { "number": 5 } })
+    );
+    // A long id stays within the format's 64 characters.
+    let long = json!({ "id": "x".repeat(64), "tool": { "number": 1 } });
+    let job = json!({ "tools": [{ "id": "x".repeat(64), "tool": { "number": 1 } }] });
+    let id = entry_for_job(&job, &long)["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(id.len() <= 64 && id.ends_with("-2"), "{id}");
+    // Nonsense in, no panic out.
+    let _ = entry_for_job(&json!(null), &json!(7));
+}
+
+#[test]
+fn saving_back_replaces_by_id() {
+    let lib = vec![
+        json!({ "id": "a", "tool": { "number": 1 }, "notes": "mine" }),
+        json!({ "id": "b", "tool": { "number": 2 }, "demo": true, "notes": "demo" }),
+    ];
+    // Unchanged: nothing to save.
+    assert_eq!(
+        with_tool_saved(&lib, &json!({ "id": "a", "tool": { "number": 1 } })),
+        None
+    );
+    // Changed: in place, the user's notes kept, a demo tool's dropped with its mark.
+    let out = with_tool_saved(&lib, &json!({ "id": "a", "tool": { "number": 9 } })).unwrap();
+    assert_eq!(
+        out[0],
+        json!({ "id": "a", "tool": { "number": 9 }, "notes": "mine" })
+    );
+    let out = with_tool_saved(&lib, &json!({ "id": "b", "tool": { "number": 9 } })).unwrap();
+    assert_eq!(out[1], json!({ "id": "b", "tool": { "number": 9 } }));
+    // New: at the end.
+    let out = with_tool_saved(&lib, &json!({ "id": "c", "tool": {} })).unwrap();
+    assert_eq!(out.len(), 3);
+
+    // A preset: only with one for the material.
+    let al = json!("aluminium");
+    let entry = json!({ "id": "c", "tool": {}, "presets": [
+        { "material": "aluminium", "rpm": 1 }, { "material": "pcb", "rpm": 2 }
+    ] });
+    let out = with_preset_saved(&lib, &entry, &al).unwrap().unwrap();
+    assert_eq!(
+        out[2]["presets"],
+        json!([{ "material": "aluminium", "rpm": 1 }])
+    );
+    assert!(with_preset_saved(&lib, &entry, &json!("wood")).is_err());
+    assert_eq!(with_preset_saved(&out, &entry, &al), Ok(None));
+}

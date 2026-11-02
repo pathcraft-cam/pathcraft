@@ -9,7 +9,8 @@
 //! The first form draws the start screen, the second one named screen; `--all` writes every
 //! screen into a directory as `<screen>.png`. The screens ([`SCREENS`]) are the empty start,
 //! the M1 pocket job (corpus 07) built through the UI with its operation editor, the Setup
-//! tab, the tool library, the job calculated, a calculation that fails verification, a form
+//! tab, the tool library (a job's tool, and a demo tool of the user's library), the job
+//! calculated, a calculation that fails verification, a form
 //! with values that cannot be read, the ribbon's Job, Geometry, Simulation and Export tabs
 //! over the calculated job, and the 3D view's selection (a picked contour, a picked toolpath
 //! segment with its G-code line). They are scripted through the headless harness
@@ -48,11 +49,13 @@ const PART_PATH: &str = "/w/plate.dxf";
 const BLOCK_PATH: &str = "/w/block.stl";
 
 /// The screens, by name.
-const SCREENS: [&str; 19] = [
+const SCREENS: [&str; 20] = [
     "start",
     "pocket-editor",
     "setup",
     "tool-library",
+    // The user's tool library (M2b.25): a demo tool with its presets and Add to job.
+    "library-tool",
     "calculated",
     "verification-failed",
     "invalid-input",
@@ -118,6 +121,11 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Job");
             s.click("Edit tools");
             s.click("T1 flat6 · 6 mm flat");
+        }
+        "library-tool" => {
+            s.click("Job");
+            s.click("Edit tools");
+            s.click("flat6.35 · 6.35 mm (1/4 in) flat end mill, 2 flutes (demo)");
         }
         "calculated" | "picked-segment" => s.click("Calculate all"),
         // Each ribbon tab of the calculated job.
@@ -215,7 +223,12 @@ fn render(name: &str, out: &str) -> Result<(), String> {
     let mut host = MemHost::default();
     host.files.insert(PART_PATH.to_owned(), POCKET_DXF.to_vec());
     host.files.insert(BLOCK_PATH.to_owned(), BLOCK_STL.to_vec());
-    let shell = pathcraft_ui_egui::harness::shell_with(host).with_gpu_view();
+    let mut shell = pathcraft_ui_egui::harness::shell_with(host).with_gpu_view();
+    // The tool library's screens with a settings store, as the app has, where the library is
+    // kept (M2b.25); empty, so the demo tools show.
+    if name.contains("tool") {
+        shell = shell.with_settings(Box::new(pathcraft_ui_egui::harness::MemSettings::default()));
+    }
     // Scripted in a tall window, as the UI tests are, so that long editors and their choices
     // fit; drawn at the harness's usual size.
     let mut h = Harness::builder()
