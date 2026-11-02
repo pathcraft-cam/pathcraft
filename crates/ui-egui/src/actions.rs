@@ -87,6 +87,10 @@ pub const ACTIONS: &[Action] = &[
     act("Reload view", &["view.scene"]),
     act("Simulate", &["sim.stock"]),
     act("Update stock", &["sim.stock"]),
+    // The 3D view's empty states (M2b.10): the same as the ribbon's Import part… and
+    // Calculate setup.
+    act(crate::empty_state::IMPORT, &["part.import", "job.edit"]),
+    calculate(crate::empty_state::CALCULATE),
 ];
 
 /// The rows of the start screen and the *Open recent* menu (M2b.5), by the prefix of their
@@ -130,6 +134,8 @@ pub const FOLLOW: &str = "sim.stock";
 /// Buttons that open an editor and run nothing themselves, with the action that applies it.
 pub const OPENERS: &[(&str, &str)] = &[
     ("Add setup", "Add the setup"),
+    // The 3D view's empty state for a job without a setup (M2b.10), as Add setup.
+    (crate::empty_state::ADD_SETUP, "Add the setup"),
     ("Add facing", "Add the operation"),
     ("Add profile", "Add the operation"),
     ("Add pocket", "Add the operation"),
@@ -182,6 +188,11 @@ pub const LOCAL: &[&str] = &[
     // Empties the 3D view's selection (M2b.6); picking itself is a click on the canvas, no
     // button, and runs nothing.
     crate::selection::CLEAR_PICKS,
+    // The 3D view's empty states (M2b.10): they show the Toolpaths tab, the Verify tab or the
+    // Messages tab.
+    crate::empty_state::CHOOSE_OPERATION,
+    crate::empty_state::FINDINGS,
+    crate::empty_state::ERROR,
 ];
 
 /// Buttons that run no command, by the start of their label: a list item's removal in a form

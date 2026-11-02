@@ -8,7 +8,8 @@
 //!
 //! The first form draws the start screen, the second one named screen; `--all` writes every
 //! screen into a directory as `<screen>.png`. The screens ([`SCREENS`]) are the empty start,
-//! the M1 pocket job (corpus 07) built through the UI with its operation editor, the Setup
+//! the 3D view's empty states (a new job, its part without a setup, a setup without an
+//! operation), the M1 pocket job (corpus 07) built through the UI with its operation editor, the Setup
 //! tab, the tool library, the job calculated, a calculation that fails verification, a form
 //! with values that cannot be read, the ribbon's Job, Geometry, Simulation and Export tabs
 //! over the calculated job, and the 3D view's selection (a picked contour, a picked toolpath
@@ -48,8 +49,13 @@ const PART_PATH: &str = "/w/plate.dxf";
 const BLOCK_PATH: &str = "/w/block.stl";
 
 /// The screens, by name.
-const SCREENS: [&str; 19] = [
+const SCREENS: [&str; 22] = [
     "start",
+    // The 3D view's empty states and what exists before a program (M2b.10): a new job, its
+    // part without a setup, the setup's stock and origin without an operation.
+    "new-job",
+    "part-no-setup",
+    "setup-no-ops",
     "pocket-editor",
     "setup",
     "tool-library",
@@ -108,10 +114,18 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
     if !SCREENS.contains(&name) {
         return Err(format!("no screen {name:?}; the screens: {SCREENS:?}"));
     }
-    if name == "start" {
-        return Ok(());
-    }
-    pathcraft_ui_egui::harness::build_pocket_job(s, PART_PATH)?;
+    use pathcraft_ui_egui::harness::PocketStage;
+    let stage = match name {
+        "start" => return Ok(()),
+        "new-job" => {
+            s.click("New job");
+            return Ok(());
+        }
+        "part-no-setup" => PocketStage::Part,
+        "setup-no-ops" => PocketStage::Setup,
+        _ => PocketStage::Operation,
+    };
+    pathcraft_ui_egui::harness::build_pocket_job_to(s, PART_PATH, stage)?;
     match name {
         "setup" => s.click("Setup"),
         "tool-library" => {
