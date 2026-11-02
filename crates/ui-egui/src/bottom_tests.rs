@@ -563,7 +563,8 @@ fn commands_are_copyable_as_cli_and_mcp_calls() {
     let all = h.state().panel.copied.clone().unwrap();
     assert_eq!(
         all,
-        "pathcraft-cli call command.list '{}'\npathcraft-cli call machine.list '{}'"
+        "pathcraft-cli call command.list '{}'\npathcraft-cli call machine.list '{}'\n\
+         pathcraft-cli call tools.load '{}'"
     );
 }
 

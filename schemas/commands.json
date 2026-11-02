@@ -9893,6 +9893,1363 @@
   },
   {
     "docs": {
+      "body": "A front end checks the library with this before it stores it: a tool saved from a job, a preset saved for a material, a tool removed. On success `text` is the file to write; otherwise `invalid_tool_library` lists every problem at its place under `/library`. Nothing is written.",
+      "examples": [
+        {
+          "expect": {
+            "ok": null
+          },
+          "params": {
+            "library": {
+              "schema": "pathcraft.tools/1",
+              "tools": [
+                {
+                  "id": "flat6",
+                  "presets": [
+                    {
+                      "cut": 1800,
+                      "material": "aluminium",
+                      "plunge": 500,
+                      "rpm": 12000,
+                      "step_down": 1.5,
+                      "step_over": 2.4
+                    }
+                  ],
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            }
+          },
+          "title": "A library with one tool"
+        },
+        {
+          "expect": {
+            "error": "invalid_tool_library"
+          },
+          "params": {
+            "library": {
+              "schema": "pathcraft.tools/1",
+              "tools": [
+                {
+                  "id": "flat6",
+                  "presets": [
+                    {
+                      "cut": 1800,
+                      "material": "aluminium",
+                      "plunge": 500,
+                      "rpm": 12000,
+                      "step_down": 1.5,
+                      "step_over": 2.4
+                    }
+                  ],
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                },
+                {
+                  "id": "flat6",
+                  "presets": [
+                    {
+                      "cut": 1800,
+                      "material": "aluminium",
+                      "plunge": 500,
+                      "rpm": 12000,
+                      "step_down": 1.5,
+                      "step_over": 2.4
+                    }
+                  ],
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            }
+          },
+          "title": "A tool id used twice"
+        }
+      ],
+      "read_only": true,
+      "summary": "Check an edited tool library (pathcraft.tools/1) and get the text to store."
+    },
+    "id": "tools.check",
+    "output_schema": {
+      "$defs": {
+        "Cutter": {
+          "description": "The cutting shape. Flat, ball and bull-nose end mills are defined; V-bit, drill, chamfer and\nengraver follow with the strategies and oracle checks that use them (roadmap M5). Which\noperations accept which shape is each strategy's decision (architecture §3, \"Tool\").",
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "description": "Flat end mill of diameter `d` (mm).",
+              "properties": {
+                "d": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "kind": {
+                  "const": "flat",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "d"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Ball end mill of diameter `d` (mm): a hemisphere of radius d/2 at the tip.",
+              "properties": {
+                "d": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "kind": {
+                  "const": "ball",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "d"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Bull-nose (corner-radius) end mill of diameter `d` (mm) with corner radius `r` (mm),\n0 < r < d/2: a flat bottom of diameter d − 2r rounding into the side. A corner radius of\nd/2 is written as `ball`, none as `flat`.",
+              "properties": {
+                "d": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "kind": {
+                  "const": "bull",
+                  "type": "string"
+                },
+                "r": {
+                  "description": "Corner radius (mm), above 0 and below d/2.",
+                  "format": "double",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "kind",
+                "d",
+                "r"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Diagnostic": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Location"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            }
+          },
+          "required": [
+            "severity",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "FeedPreset": {
+          "additionalProperties": false,
+          "properties": {
+            "cut": {
+              "description": "mm/min.",
+              "format": "double",
+              "type": "number"
+            },
+            "demo": {
+              "description": "Demo data: a preset PathCraft ships for trying it out, its numbers worked out from a\ncited public source (`pathcraft.tools/1`, `demo_tools`), not from the tool maker. Check\nthem against the tool maker's figures before cutting. Default: false.",
+              "type": "boolean"
+            },
+            "material": {
+              "$ref": "#/$defs/Material"
+            },
+            "plunge": {
+              "description": "mm/min.",
+              "format": "double",
+              "type": "number"
+            },
+            "rpm": {
+              "format": "double",
+              "type": "number"
+            },
+            "step_down": {
+              "description": "mm.",
+              "format": "double",
+              "type": "number"
+            },
+            "step_over": {
+              "description": "mm.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "material",
+            "rpm",
+            "cut",
+            "plunge",
+            "step_down",
+            "step_over"
+          ],
+          "type": "object"
+        },
+        "HolderSection": {
+          "additionalProperties": false,
+          "description": "One section of the holder stack: a cone frustum from `z0` (diameter `d0`) to `z1` (`d1`).",
+          "properties": {
+            "d0": {
+              "format": "double",
+              "type": "number"
+            },
+            "d1": {
+              "format": "double",
+              "type": "number"
+            },
+            "z0": {
+              "format": "double",
+              "type": "number"
+            },
+            "z1": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "z0",
+            "z1",
+            "d0",
+            "d1"
+          ],
+          "type": "object"
+        },
+        "LibraryOut": {
+          "description": "A library that passed every check.",
+          "properties": {
+            "demo": {
+              "description": "True for the demo tools of a fresh installation (`tools.load` without a library).",
+              "type": "boolean"
+            },
+            "library": {
+              "$ref": "#/$defs/ToolLibrary",
+              "description": "`pathcraft.tools/1`, as `schemas/pathcraft.tools-1.json` describes it."
+            },
+            "text": {
+              "description": "The library as a file: pretty JSON, keys in a fixed order, a final newline. A front end\nstores these bytes.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "library",
+            "text",
+            "demo"
+          ],
+          "type": "object"
+        },
+        "LibraryTool": {
+          "additionalProperties": false,
+          "description": "One tool of the library: a job's tool entry (`id`, `tool`, `presets`) with a demo mark and\nnotes.",
+          "properties": {
+            "demo": {
+              "description": "Demo data: a tool PathCraft ships for trying it out, not a product's data. Its\ndimensions are an example; measure your own tool. Default: false.",
+              "type": "boolean"
+            },
+            "id": {
+              "description": "Unique in the library; the tool keeps it in a job when no job tool has it yet.",
+              "type": "string"
+            },
+            "notes": {
+              "description": "Free text: where the data come from, what the tool is for. Default: empty.",
+              "type": "string"
+            },
+            "presets": {
+              "description": "Feeds and speeds per material. Default: none.",
+              "items": {
+                "$ref": "#/$defs/FeedPreset"
+              },
+              "type": "array"
+            },
+            "tool": {
+              "$ref": "#/$defs/Tool"
+            }
+          },
+          "required": [
+            "id",
+            "tool"
+          ],
+          "type": "object"
+        },
+        "Location": {
+          "description": "Where a diagnostic points.",
+          "oneOf": [
+            {
+              "description": "A JSON pointer into the command's params.",
+              "properties": {
+                "kind": {
+                  "const": "param",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A place in a file: a JSON pointer, or a line and column.",
+              "properties": {
+                "column": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "file",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An operation by id.",
+              "properties": {
+                "kind": {
+                  "const": "op",
+                  "type": "string"
+                },
+                "op_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "op_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A point in the workpiece frame (mm).",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "point",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A line of a G-code program (1-based).",
+              "properties": {
+                "kind": {
+                  "const": "gcode_line",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "line"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Material": {
+          "oneOf": [
+            {
+              "enum": [
+                "aluminium",
+                "pcb"
+              ],
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "plastic": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "plastic"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "wood": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "wood"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "other": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "other"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        },
+        "Tool": {
+          "additionalProperties": false,
+          "description": "A tool's physical data (architecture §3, \"Tool\"). The library entry around it (id, feed\npresets per material) belongs to the job model.",
+          "properties": {
+            "center_cutting": {
+              "description": "Whether the tool cuts at its centre (can plunge).",
+              "type": "boolean"
+            },
+            "cutter": {
+              "$ref": "#/$defs/Cutter",
+              "description": "Cutting shape: `flat`, `ball` or `bull`."
+            },
+            "flute_length": {
+              "description": "Length of the cutting flutes (mm).",
+              "format": "double",
+              "type": "number"
+            },
+            "flutes": {
+              "description": "Number of flutes.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "gauge_length": {
+              "description": "Length from the spindle nose to the tip (mm).",
+              "format": "double",
+              "type": "number"
+            },
+            "holder": {
+              "description": "Holder sections from the tip upwards, starting at or above `stickout`. Default: none.",
+              "items": {
+                "$ref": "#/$defs/HolderSection"
+              },
+              "type": "array"
+            },
+            "max_ramp_angle": {
+              "description": "Steepest ramp into material, degrees from the plane normal to the tool axis.\nDefault: 90 for centre-cutting tools, 0 otherwise.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "measured_d": {
+              "description": "Measured cutting diameter (mm); replaces the nominal one everywhere when set.\nDefault: none.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "number": {
+              "description": "The T word.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "shank_d": {
+              "description": "Shank diameter (mm).",
+              "format": "double",
+              "type": "number"
+            },
+            "stickout": {
+              "description": "Length from the holder face to the tip (mm).",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "number",
+            "name",
+            "cutter",
+            "flute_length",
+            "shank_d",
+            "stickout",
+            "gauge_length",
+            "flutes",
+            "center_cutting"
+          ],
+          "type": "object"
+        },
+        "ToolLibrary": {
+          "additionalProperties": false,
+          "description": "A tool library: the tools a user keeps from job to job.",
+          "properties": {
+            "$schema": {
+              "description": "Optional JSON Schema reference for editors.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "schema": {
+              "description": "Always `pathcraft.tools/1`.",
+              "type": "string"
+            },
+            "tools": {
+              "description": "The tools, in the order the user keeps them; ids are unique.",
+              "items": {
+                "$ref": "#/$defs/LibraryTool"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "schema",
+            "tools"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A command's result: the value plus every warning (warnings never vanish).",
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "type": "array"
+        },
+        "value": {
+          "$ref": "#/$defs/LibraryOut"
+        }
+      },
+      "required": [
+        "value",
+        "diagnostics"
+      ],
+      "title": "Output",
+      "type": "object"
+    },
+    "params_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "library": {
+          "description": "The library, as `tools.load` hands it out, edited."
+        }
+      },
+      "required": [
+        "library"
+      ],
+      "title": "CheckParams",
+      "type": "object"
+    }
+  },
+  {
+    "docs": {
+      "body": "Give the library file's `text` (with its `name` for the locations of its problems) or a `path` to read; with neither, the result is the demo tools a fresh installation starts with (`demo: true`, an info `demo_tools`). Every demo tool and preset is marked `demo`: their numbers are worked out from public-domain machining handbooks (US Army TC 9-524, US Navy NAVEDTRA 12204-A) and must be checked against the tool maker's figures before cutting. A file that is not a library (not JSON, another schema, larger than 1 MiB, a bad tool) is `invalid_tool_library` with every problem at its place. Add a tool to a job with `job.edit`, its entry being the library tool's `id`, `tool` and `presets`.",
+      "examples": [
+        {
+          "expect": {
+            "ok": null
+          },
+          "params": {},
+          "title": "The demo tools of a fresh installation"
+        },
+        {
+          "expect": {
+            "ok": null
+          },
+          "params": {
+            "name": "tools.json",
+            "text": "{\"schema\":\"pathcraft.tools/1\",\"tools\":[{\"id\":\"flat6\",\"presets\":[{\"cut\":1800,\"material\":\"aluminium\",\"plunge\":500,\"rpm\":12000,\"step_down\":1.5,\"step_over\":2.4}],\"tool\":{\"center_cutting\":true,\"cutter\":{\"d\":6,\"kind\":\"flat\"},\"flute_length\":20,\"flutes\":2,\"gauge_length\":70,\"name\":\"6 mm flat\",\"number\":1,\"shank_d\":6,\"stickout\":30}}]}"
+          },
+          "title": "A stored library"
+        },
+        {
+          "expect": {
+            "error": "invalid_tool_library"
+          },
+          "params": {
+            "name": "tools.json",
+            "text": "{\"schema\": \"pathcraft.recent/1\", \"files\": []}"
+          },
+          "title": "A file of another format"
+        },
+        {
+          "expect": {
+            "error": "invalid_params"
+          },
+          "params": {
+            "path": "tools.json",
+            "text": "{}"
+          },
+          "title": "Both text and a path"
+        }
+      ],
+      "read_only": true,
+      "summary": "Read and check a tool library (pathcraft.tools/1), or get the demo tools of a fresh installation."
+    },
+    "id": "tools.load",
+    "output_schema": {
+      "$defs": {
+        "Cutter": {
+          "description": "The cutting shape. Flat, ball and bull-nose end mills are defined; V-bit, drill, chamfer and\nengraver follow with the strategies and oracle checks that use them (roadmap M5). Which\noperations accept which shape is each strategy's decision (architecture §3, \"Tool\").",
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "description": "Flat end mill of diameter `d` (mm).",
+              "properties": {
+                "d": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "kind": {
+                  "const": "flat",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "d"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Ball end mill of diameter `d` (mm): a hemisphere of radius d/2 at the tip.",
+              "properties": {
+                "d": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "kind": {
+                  "const": "ball",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "d"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Bull-nose (corner-radius) end mill of diameter `d` (mm) with corner radius `r` (mm),\n0 < r < d/2: a flat bottom of diameter d − 2r rounding into the side. A corner radius of\nd/2 is written as `ball`, none as `flat`.",
+              "properties": {
+                "d": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "kind": {
+                  "const": "bull",
+                  "type": "string"
+                },
+                "r": {
+                  "description": "Corner radius (mm), above 0 and below d/2.",
+                  "format": "double",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "kind",
+                "d",
+                "r"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Diagnostic": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Location"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            }
+          },
+          "required": [
+            "severity",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "FeedPreset": {
+          "additionalProperties": false,
+          "properties": {
+            "cut": {
+              "description": "mm/min.",
+              "format": "double",
+              "type": "number"
+            },
+            "demo": {
+              "description": "Demo data: a preset PathCraft ships for trying it out, its numbers worked out from a\ncited public source (`pathcraft.tools/1`, `demo_tools`), not from the tool maker. Check\nthem against the tool maker's figures before cutting. Default: false.",
+              "type": "boolean"
+            },
+            "material": {
+              "$ref": "#/$defs/Material"
+            },
+            "plunge": {
+              "description": "mm/min.",
+              "format": "double",
+              "type": "number"
+            },
+            "rpm": {
+              "format": "double",
+              "type": "number"
+            },
+            "step_down": {
+              "description": "mm.",
+              "format": "double",
+              "type": "number"
+            },
+            "step_over": {
+              "description": "mm.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "material",
+            "rpm",
+            "cut",
+            "plunge",
+            "step_down",
+            "step_over"
+          ],
+          "type": "object"
+        },
+        "HolderSection": {
+          "additionalProperties": false,
+          "description": "One section of the holder stack: a cone frustum from `z0` (diameter `d0`) to `z1` (`d1`).",
+          "properties": {
+            "d0": {
+              "format": "double",
+              "type": "number"
+            },
+            "d1": {
+              "format": "double",
+              "type": "number"
+            },
+            "z0": {
+              "format": "double",
+              "type": "number"
+            },
+            "z1": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "z0",
+            "z1",
+            "d0",
+            "d1"
+          ],
+          "type": "object"
+        },
+        "LibraryOut": {
+          "description": "A library that passed every check.",
+          "properties": {
+            "demo": {
+              "description": "True for the demo tools of a fresh installation (`tools.load` without a library).",
+              "type": "boolean"
+            },
+            "library": {
+              "$ref": "#/$defs/ToolLibrary",
+              "description": "`pathcraft.tools/1`, as `schemas/pathcraft.tools-1.json` describes it."
+            },
+            "text": {
+              "description": "The library as a file: pretty JSON, keys in a fixed order, a final newline. A front end\nstores these bytes.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "library",
+            "text",
+            "demo"
+          ],
+          "type": "object"
+        },
+        "LibraryTool": {
+          "additionalProperties": false,
+          "description": "One tool of the library: a job's tool entry (`id`, `tool`, `presets`) with a demo mark and\nnotes.",
+          "properties": {
+            "demo": {
+              "description": "Demo data: a tool PathCraft ships for trying it out, not a product's data. Its\ndimensions are an example; measure your own tool. Default: false.",
+              "type": "boolean"
+            },
+            "id": {
+              "description": "Unique in the library; the tool keeps it in a job when no job tool has it yet.",
+              "type": "string"
+            },
+            "notes": {
+              "description": "Free text: where the data come from, what the tool is for. Default: empty.",
+              "type": "string"
+            },
+            "presets": {
+              "description": "Feeds and speeds per material. Default: none.",
+              "items": {
+                "$ref": "#/$defs/FeedPreset"
+              },
+              "type": "array"
+            },
+            "tool": {
+              "$ref": "#/$defs/Tool"
+            }
+          },
+          "required": [
+            "id",
+            "tool"
+          ],
+          "type": "object"
+        },
+        "Location": {
+          "description": "Where a diagnostic points.",
+          "oneOf": [
+            {
+              "description": "A JSON pointer into the command's params.",
+              "properties": {
+                "kind": {
+                  "const": "param",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A place in a file: a JSON pointer, or a line and column.",
+              "properties": {
+                "column": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "file",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An operation by id.",
+              "properties": {
+                "kind": {
+                  "const": "op",
+                  "type": "string"
+                },
+                "op_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "op_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A point in the workpiece frame (mm).",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "point",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A line of a G-code program (1-based).",
+              "properties": {
+                "kind": {
+                  "const": "gcode_line",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "line"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Material": {
+          "oneOf": [
+            {
+              "enum": [
+                "aluminium",
+                "pcb"
+              ],
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "plastic": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "plastic"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "wood": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "wood"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "other": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "other"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        },
+        "Tool": {
+          "additionalProperties": false,
+          "description": "A tool's physical data (architecture §3, \"Tool\"). The library entry around it (id, feed\npresets per material) belongs to the job model.",
+          "properties": {
+            "center_cutting": {
+              "description": "Whether the tool cuts at its centre (can plunge).",
+              "type": "boolean"
+            },
+            "cutter": {
+              "$ref": "#/$defs/Cutter",
+              "description": "Cutting shape: `flat`, `ball` or `bull`."
+            },
+            "flute_length": {
+              "description": "Length of the cutting flutes (mm).",
+              "format": "double",
+              "type": "number"
+            },
+            "flutes": {
+              "description": "Number of flutes.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "gauge_length": {
+              "description": "Length from the spindle nose to the tip (mm).",
+              "format": "double",
+              "type": "number"
+            },
+            "holder": {
+              "description": "Holder sections from the tip upwards, starting at or above `stickout`. Default: none.",
+              "items": {
+                "$ref": "#/$defs/HolderSection"
+              },
+              "type": "array"
+            },
+            "max_ramp_angle": {
+              "description": "Steepest ramp into material, degrees from the plane normal to the tool axis.\nDefault: 90 for centre-cutting tools, 0 otherwise.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "measured_d": {
+              "description": "Measured cutting diameter (mm); replaces the nominal one everywhere when set.\nDefault: none.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "number": {
+              "description": "The T word.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "shank_d": {
+              "description": "Shank diameter (mm).",
+              "format": "double",
+              "type": "number"
+            },
+            "stickout": {
+              "description": "Length from the holder face to the tip (mm).",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "number",
+            "name",
+            "cutter",
+            "flute_length",
+            "shank_d",
+            "stickout",
+            "gauge_length",
+            "flutes",
+            "center_cutting"
+          ],
+          "type": "object"
+        },
+        "ToolLibrary": {
+          "additionalProperties": false,
+          "description": "A tool library: the tools a user keeps from job to job.",
+          "properties": {
+            "$schema": {
+              "description": "Optional JSON Schema reference for editors.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "schema": {
+              "description": "Always `pathcraft.tools/1`.",
+              "type": "string"
+            },
+            "tools": {
+              "description": "The tools, in the order the user keeps them; ids are unique.",
+              "items": {
+                "$ref": "#/$defs/LibraryTool"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "schema",
+            "tools"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A command's result: the value plus every warning (warnings never vanish).",
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "type": "array"
+        },
+        "value": {
+          "$ref": "#/$defs/LibraryOut"
+        }
+      },
+      "required": [
+        "value",
+        "diagnostics"
+      ],
+      "title": "Output",
+      "type": "object"
+    },
+    "params_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "Where `tools.load` reads the library from: `text`, or a file at `path`; neither gives the\ndemo tools.",
+      "properties": {
+        "name": {
+          "default": null,
+          "description": "What `text` is, for the locations of its problems (the file's name). Default: `<text>`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "default": null,
+          "description": "A library file to read through the host.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "default": null,
+          "description": "The library file's contents, as stored.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "LoadParams",
+      "type": "object"
+    }
+  },
+  {
+    "docs": {
       "body": "Imports the job's parts (a changed file is an error) and resolves the setup's stock and WCS. The toolpath is the program the last `toolpath.generate` or `job.run` left in the session for the same job source (`path`, `session` or inline) and setup; it is not regenerated, so it is absent until one of them ran, and it is what that run produced even if the job changed since. Arcs become chords within `tolerance`, drill cycles their G81 path. Bulk arrays are base64 of little-endian numbers (see the output schema). A setup without operations has its stock and coordinate origin all the same: they come in its workpiece frame, without a toolpath. A job without a setup has its parts in the job frame, without stock (`setup` empty, the info `job_frame`). The preview is for looking at; only the oracle's verdict on the posted program counts (architecture §9.1).",
       "examples": [
         {

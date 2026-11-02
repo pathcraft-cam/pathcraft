@@ -85,13 +85,17 @@ pub mod code {
     pub const DROP_LEFT_OUT: &str = "drop_left_out";
     /// A dropped file came without a usable path.
     pub const DROPPED_PATH_UNUSABLE: &str = "dropped_path_unusable";
+    /// The tool library could not be stored (M2b.25).
+    pub const LIBRARY_NOT_SAVED: &str = "library_not_saved";
+    /// A tool or preset was saved to the tool library, or removed from it (M2b.25).
+    pub const LIBRARY_SAVED: &str = "library_saved";
     /// A required editor field is empty; nothing was sent (headline "Required: <field>").
     pub const REQUIRED_FIELD: &str = "required_field";
     /// One apply of an editor found several fields empty or not readable; each is listed
     /// under this one message.
     pub const FIELDS_TO_FIX: &str = "fields_to_fix";
 
-    pub const ALL: [&str; 20] = [
+    pub const ALL: [&str; 22] = [
         START_UP,
         INVALID_FIELD,
         NOTHING_CHANGED,
@@ -110,6 +114,8 @@ pub mod code {
         RECENT_NOT_SAVED,
         DROP_LEFT_OUT,
         DROPPED_PATH_UNUSABLE,
+        LIBRARY_NOT_SAVED,
+        LIBRARY_SAVED,
         REQUIRED_FIELD,
         FIELDS_TO_FIX,
     ];
@@ -257,6 +263,22 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
         "The dropped file came without an absolute path PathCraft can use (it is relative, \
          or not valid text).",
         "Open it with Open… or Import part…, or rename the file or its directory.",
+    ),
+    ui(
+        code::LIBRARY_NOT_SAVED,
+        "Tool library not saved",
+        "The tool library could not be written to PathCraft's settings (no configuration \
+         directory, or the file cannot be written), so it stays as it was. The job is not \
+         affected.",
+        "Check that the configuration directory (PATHCRAFT_CONFIG_DIR, else the platform's) \
+         exists and can be written, then save again.",
+    ),
+    ui(
+        code::LIBRARY_SAVED,
+        "Tool library saved",
+        "The tool library in PathCraft's settings was changed as the message says; jobs keep \
+         their own copies of their tools.",
+        "Nothing to do.",
     ),
     ui(
         code::REQUIRED_FIELD,

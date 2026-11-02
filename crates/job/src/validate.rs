@@ -6,6 +6,7 @@ use crate::error::code;
 use crate::error::ptr;
 use crate::job::*;
 use crate::machine::check_id;
+use pathcraft_tool::Tool;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
@@ -74,6 +75,44 @@ fn field_pointer(base: &str, field: &str) -> String {
     tokens.split('/').fold(base.to_owned(), |p, t| ptr(&p, t))
 }
 
+/// The problems of one tool entry at `at` (in a job or a tool library): its physical data, its
+/// T number and its feed presets. Ids and the uniqueness of T numbers are the caller's.
+pub(crate) fn tool_problems(at: &str, tool: &Tool, presets: &[FeedPreset]) -> Vec<DataError> {
+    let mut e = Errors(Vec::new());
+    let tool_at = ptr(at, "tool");
+    if let Err(te) = tool.validate() {
+        e.invalid(field_pointer(&tool_at, &te.field), te.message);
+    }
+    if tool.number == 0 {
+        e.invalid(ptr(&tool_at, "number"), "T numbers start at 1");
+    }
+    for (j, p) in presets.iter().enumerate() {
+        let pa = ptr(&ptr(at, "presets"), j);
+        for (f, v) in [
+            ("rpm", p.rpm),
+            ("cut", p.cut),
+            ("plunge", p.plunge),
+            ("step_down", p.step_down),
+            ("step_over", p.step_over),
+        ] {
+            e.positive(ptr(&pa, f), v);
+        }
+    }
+    e.0
+}
+
+/// Checks an id at `at`: its form, and that `seen` does not hold it yet.
+pub(crate) fn id_problem(
+    at: String,
+    id: &str,
+    seen: &mut BTreeSet<String>,
+    what: &str,
+) -> Option<DataError> {
+    let mut e = Errors(Vec::new());
+    e.id(at, id, seen, what);
+    e.0.pop()
+}
+
 impl Job {
     pub fn validate(&self, machines: &BTreeMap<String, Machine>) -> Vec<DataError> {
         let mut e = Errors(Vec::new());
@@ -107,30 +146,14 @@ impl Job {
         for (i, t) in self.tools.iter().enumerate() {
             let at = ptr("/tools", i);
             e.id(ptr(&at, "id"), &t.id, &mut tool_ids, "tool");
+            e.0.extend(tool_problems(&at, &t.tool, &t.presets));
             let tool_at = ptr(&at, "tool");
-            if let Err(te) = t.tool.validate() {
-                e.invalid(field_pointer(&tool_at, &te.field), te.message);
-            }
-            if t.tool.number == 0 {
-                e.invalid(ptr(&tool_at, "number"), "T numbers start at 1");
-            } else if !numbers.insert(t.tool.number) {
+            if t.tool.number != 0 && !numbers.insert(t.tool.number) {
                 e.push(
                     code::DUPLICATE_ID,
                     ptr(&tool_at, "number"),
                     format!("T{} is used twice", t.tool.number),
                 );
-            }
-            for (j, p) in t.presets.iter().enumerate() {
-                let pa = ptr(&ptr(&at, "presets"), j);
-                for (f, v) in [
-                    ("rpm", p.rpm),
-                    ("cut", p.cut),
-                    ("plunge", p.plunge),
-                    ("step_down", p.step_down),
-                    ("step_over", p.step_over),
-                ] {
-                    e.positive(ptr(&pa, f), v);
-                }
             }
         }
 

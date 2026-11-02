@@ -11,7 +11,7 @@
 //! screen into a directory as `<screen>.png`. The screens ([`SCREENS`]) are the empty start,
 //! the 3D view's empty states (a new job, its part without a setup, a setup without an
 //! operation), the M1 pocket job (corpus 07) built through the UI with its operation editor, the Setup
-//! tab, the tool library, the job calculated, a calculation that fails verification, a form
+//! tab, the tool library (a job's tool, and a demo tool of the user's library), the job calculated, a calculation that fails verification, a form
 //! with values that cannot be read, the ribbon's Job, Geometry, Simulation and Export tabs
 //! over the calculated job, and the 3D view's selection (a picked contour, a picked toolpath
 //! segment with its G-code line), a large STEP part with a setup and no operations (review C28)
@@ -57,7 +57,7 @@ const BROKEN_PATH: &str = "/w/broken.stl";
 const BROKEN_STL: &[u8] = b"this is not an STL file\n";
 
 /// The screens, by name.
-const SCREENS: [&str; 28] = [
+const SCREENS: [&str; 29] = [
     "start",
     // The 3D view's empty states and what exists before a program (M2b.10): a new job, its
     // part without a setup, the setup's stock and origin without an operation.
@@ -67,6 +67,8 @@ const SCREENS: [&str; 28] = [
     "pocket-editor",
     "setup",
     "tool-library",
+    // The user's tool library (M2b.25): a demo tool with its presets and Add to job.
+    "library-tool",
     "calculated",
     "verification-failed",
     "invalid-input",
@@ -165,6 +167,11 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Job");
             s.click("Edit tools");
             s.click("T1 flat6 · 6 mm flat");
+        }
+        "library-tool" => {
+            s.click("Job");
+            s.click("Edit tools");
+            s.click("flat6.35 · 6.35 mm (1/4 in) flat end mill, 2 flutes (demo)");
         }
         "calculated" | "picked-segment" => s.click("Calculate all"),
         "exported" => {
@@ -281,7 +288,12 @@ fn render(name: &str, out: &str, size: [f32; 2]) -> Result<(), String> {
     host.files.insert(STEP_PATH.to_owned(), step.into_bytes());
     host.files
         .insert(BROKEN_PATH.to_owned(), BROKEN_STL.to_vec());
-    let shell = pathcraft_ui_egui::harness::shell_with(host).with_gpu_view();
+    let mut shell = pathcraft_ui_egui::harness::shell_with(host).with_gpu_view();
+    // The tool library's screens with a settings store, as the app has, where the library is
+    // kept (M2b.25); empty, so the demo tools show.
+    if name.contains("tool") {
+        shell = shell.with_settings(Box::new(pathcraft_ui_egui::harness::MemSettings::default()));
+    }
     // Scripted in a tall window, as the UI tests are, so that long editors and their choices
     // fit; drawn at the harness's usual size.
     let mut h = Harness::builder()
