@@ -85,6 +85,11 @@ pub struct RenderResult {
     pub png_base64: Option<String>,
     /// The oracle's report (oracle.md §2).
     pub report: Value,
+    /// The lines each operation wrote in the setup's own program, in program order (as for
+    /// `job.run`), so a finding's `file` and `line` name its operation, for failing programs
+    /// too. Empty for `gcode` files, whose lines belong to no operation of the job.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ops: Vec<pipeline::OpLines>,
 }
 
 /// An RGB image, rows from the top (+Y) down.
@@ -240,7 +245,7 @@ impl Command for RenderPng {
                 session: p.session,
             },
         )?;
-        let (input, report, stock, diagnostics) = if p.gcode.is_empty() {
+        let (input, report, stock, diagnostics, ops) = if p.gcode.is_empty() {
             if !p.tools.is_empty() {
                 return Err(CommandError::new(
                     code::INVALID_PARAMS,
@@ -251,16 +256,17 @@ impl Command for RenderPng {
                 }));
             }
             let c = pipeline::check_setup(ctx, &loaded, p.setup.as_deref())?;
+            let ops = pipeline::op_lines(&c.generated.program, &c.lines);
             let mut d = c.generated.diagnostics;
             d.extend(pipeline::report_diagnostics(
                 c.judged.report(),
                 c.judged.names(),
             ));
             let (report, stock) = c.judged.into_report_and_stock();
-            (c.input, report, stock, d)
+            (c.input, report, stock, d, ops)
         } else {
             let c = pipeline::check_files(ctx, &loaded, p.setup.as_deref(), &p.gcode, &p.tools)?;
-            (c.input, c.report, c.stock, c.diagnostics)
+            (c.input, c.report, c.stock, c.diagnostics, Vec::new())
         };
         let Some(hm) = stock else {
             let mut e = CommandError::new(
@@ -303,6 +309,7 @@ impl Command for RenderPng {
                 png_base64: p.output.is_none().then(|| base64::encode(&bytes)),
                 path: p.output,
                 report: pipeline::report_value(&report),
+                ops,
             },
             diagnostics,
         })
