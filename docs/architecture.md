@@ -1366,7 +1366,11 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   clearance plane, the setup's largest allowances, and the owner's tolerances. Any `block`
   finding fails the command with `verification_failed` and every finding as a diagnostic, and no
   file is written; files are written only after every file of the setup has passed. Without
-  `output` the text comes back in the result. The oracle judges one part per setup: operations
+  `output` the text comes back in the result. The result's `ops` says which lines each
+  operation wrote (the post's line map: runs of `file`, `first` and `last` line, in program
+  order; a tool change, which with one file per tool writes the file's header and preamble too,
+  belongs to no operation), so a front end names the operation of a finding by its file and
+  line (the Verify tab, §9.1). The oracle judges one part per setup: operations
   on several parts, or on 3D parts and drawings together, need the setup's `verify_part`.
 * `gcode.verify` builds the same inputs for files given by path; a failed verification is a
   result (`pass: false`), not a command error.
@@ -1376,7 +1380,8 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   Lambertian light from the north-west at 45°, uncut stock sand-coloured, cut stock blue from
   the stock bottom to its top, no stock dark grey. The longer side has `size` pixels (default
   1024, at most 4096) and never more pixels than heightmap cells. It draws failing programs too,
-  so a gouge can be seen, and reports `pass` and the oracle's report. It writes no G-code. The
+  so a gouge can be seen, and reports `pass` and the oracle's report, and for the setup's own
+  program `job.run`'s `ops`, failing programs included. It writes no G-code. The
   PNG (RGB 8-bit, fixed filter and compression, no ancillary chunks) depends only on the
   inputs; without `output` it comes back as `png_base64`.
 * `view.scene` (M2.4) is what the 3D view draws, so the UI gets it the way the CLI and MCP

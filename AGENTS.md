@@ -47,7 +47,10 @@ binaries, files, schema ids).
    - Only permissive dependencies (MIT, Apache-2.0, BSD, ISC, Zlib, BSL-1.0, Unicode-3.0; no
      copyleft), preferably available under MIT. Verify the licence from its actual licence file,
      not memory or the `license` field, and record it in `ATTRIBUTION.md`; mark an Apache-2.0-only
-     dependency there, because it binds MIT recipients too.
+     dependency there, because it binds MIT recipients too. One exception: **MPL-2.0**, whose
+     copyleft covers only its own files, is allowed for a dependency used **unmodified** from
+     crates.io; `ATTRIBUTION.md` marks it, and a binary release names where its source is. A
+     change to an MPL file is never made here (it would have to be published under MPL).
 6. **Docs describe the present; git keeps the history.** Edit docs in place; there is no devlog
    and no revision history in the docs. The record of a change is its commit message: what landed
    and why, measured numbers (corpus coverage, runtimes, test counts), skipped checks, what is

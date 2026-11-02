@@ -3600,6 +3600,40 @@
             }
           ]
         },
+        "OpLines": {
+          "description": "The lines of the posted program one operation wrote: a run of lines of one file. The\noracle's findings name a file and a line; with these a front end names the operation a\nfinding is in (the Verify tab's groups, architecture §9.1, M2b.12).",
+          "properties": {
+            "file": {
+              "description": "An index into the posted files (the oracle's `file`).",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "first": {
+              "description": "The run's first line, 1-based.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "last": {
+              "description": "The run's last line, 1-based, included.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "description": "The operation's id.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "file",
+            "first",
+            "last"
+          ],
+          "type": "object"
+        },
         "RunFile": {
           "properties": {
             "lines": {
@@ -3648,6 +3682,13 @@
               },
               "type": "array"
             },
+            "ops": {
+              "description": "The lines each operation wrote in `files`, in program order: a finding's `file` and\n`line` name its operation. `sim.render_png` returns the same for a failing program.",
+              "items": {
+                "$ref": "#/$defs/OpLines"
+              },
+              "type": "array"
+            },
             "report": {
               "description": "The oracle's report (oracle.md §2); `pass` is true here, or the command fails."
             },
@@ -3659,7 +3700,8 @@
             "setup",
             "dialect",
             "files",
-            "report"
+            "report",
+            "ops"
           ],
           "type": "object"
         },
@@ -8233,6 +8275,40 @@
             }
           ]
         },
+        "OpLines": {
+          "description": "The lines of the posted program one operation wrote: a run of lines of one file. The\noracle's findings name a file and a line; with these a front end names the operation a\nfinding is in (the Verify tab's groups, architecture §9.1, M2b.12).",
+          "properties": {
+            "file": {
+              "description": "An index into the posted files (the oracle's `file`).",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "first": {
+              "description": "The run's first line, 1-based.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "last": {
+              "description": "The run's last line, 1-based, included.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "description": "The operation's id.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "file",
+            "first",
+            "last"
+          ],
+          "type": "object"
+        },
         "RenderResult": {
           "properties": {
             "cell_mm": {
@@ -8248,6 +8324,13 @@
               "format": "uint32",
               "minimum": 0,
               "type": "integer"
+            },
+            "ops": {
+              "description": "The lines each operation wrote in the setup's own program, in program order (as for\n`job.run`), so a finding's `file` and `line` name its operation, for failing programs\ntoo. Empty for `gcode` files, whose lines belong to no operation of the job.",
+              "items": {
+                "$ref": "#/$defs/OpLines"
+              },
+              "type": "array"
             },
             "pass": {
               "description": "Whether the oracle passed the program (the picture is drawn either way).",
@@ -8286,7 +8369,8 @@
             "cells_per_pixel",
             "pass",
             "sha256",
-            "report"
+            "report",
+            "ops"
           ],
           "type": "object"
         },
