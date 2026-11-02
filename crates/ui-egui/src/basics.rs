@@ -387,10 +387,15 @@ impl Shell {
         }
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(left.max(0.05)));
         let text = note.text.clone();
+        // At the top of the canvas, clear of the view's rows above it.
+        let at = match self.view.canvas() {
+            Some(c) if area.contains_rect(c) => c.center_top() + egui::vec2(0.0, 12.0),
+            _ => area.center_top() + egui::vec2(0.0, 40.0),
+        };
         egui::Area::new(egui::Id::new("history_note"))
             .order(egui::Order::Foreground)
             .pivot(egui::Align2::CENTER_TOP)
-            .fixed_pos(area.center_top() + egui::vec2(0.0, 40.0))
+            .fixed_pos(at)
             .interactable(false)
             .show(ctx, |ui| {
                 egui::Frame::new()
