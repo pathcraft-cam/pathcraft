@@ -1387,8 +1387,13 @@ pub enum Location { Param(JsonPointer), File { path, pointer | line, column }, O
   start height, the retract plane, the bottom, back up; pecks and dwells change only the
   timing). Bulk arrays are base64 of little-endian `f32`/`u32`/`u8`, so a million segments are
   about 33 MB of JSON rather than hundreds; more than `max_segments` (default 4 M, at most
-  16 M) is an error, never a shortened preview. A setup without operations has no resolved
-  workpiece frame, so its parts come in the job frame without stock (`frame: "job"`). The
+  16 M) is an error, never a shortened preview. A setup's stock and coordinate origin need no
+  operation (`strategy::setup_frame`, the resolution `Context::from_job` uses for each
+  operation), so a setup without operations comes in its workpiece frame with its stock, only
+  without a toolpath (M2b.10). A job without a setup has its parts in the job frame without
+  stock (`frame: "job"`, `setup` empty, the info `job_frame`); with several setups one must be
+  named. The workpiece frame's origin is the point (0, 0, 0), `wcs_origin` its place
+  in the job frame. The
   preview is only for looking: the oracle judges the posted program, never this. For picking
   in the 3D view (M2b.6) a drawing lists the chords of each curve (`curve_lines`, in the order
   of `geometry.select.curves`), and a program that `job.run` posted carries each segment's
