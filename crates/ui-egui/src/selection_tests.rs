@@ -232,8 +232,8 @@ fn a_segment_picked_during_playback_moves_the_playback_to_its_step() {
     assert!(s.shell().view().selection().segment.is_none());
 }
 
-/// Rule 3: no job, a job without a setup, and a scene that does not decode leave nothing to
-/// pick; clicks there never panic.
+/// Rule 3: no job, a job with nothing to draw, and a scene that does not decode leave nothing
+/// to pick; clicks there never panic.
 #[test]
 fn clicks_where_there_is_nothing_to_pick_never_panic() {
     let mut h = harness_sized(shell_with(MemHost::default()), TALL);
@@ -243,7 +243,10 @@ fn clicks_where_there_is_nothing_to_pick_never_panic() {
     assert!(s.shell().view().selection().is_empty());
     s.type_into("Job name", "empty");
     s.click("New job");
-    assert_eq!(s.shell().view().canvas(), None, "no setup, no canvas");
+    // Nothing to draw: an empty canvas, with the empty state on it (M2b.10), and nothing to
+    // pick.
+    assert!(s.shell().view().canvas().is_some(), "an empty canvas");
+    assert!(s.shell().view().pick_scene().is_none());
     s.click_at("3D view", egui::pos2(700.0, 400.0), Modifiers::COMMAND);
     // A scene that does not decode.
     s.h.state_mut()

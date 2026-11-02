@@ -1887,8 +1887,8 @@ action. When the window closes, the app closes the connections and joins every t
 its `Dispatch` like every action, so it is in the Commands tab. The shell runs it before
 drawing the view after the job changed (every edit reads the job again), after a Calculate,
 and when another setup is selected, and on the view's *Reload view* button; not on every
-frame. Without an open job, or with a job that has no setup yet, it is not run: the view
-shows "No job open" and no canvas, or asks for a setup. Any error, and a result that does not
+frame. Without an open job it is not run: the view shows "No job open" and no canvas; a job
+without a setup shows its parts (M2b.10, below). Any error, and a result that does not
 decode, is shown in the view. The work is split so that only drawing needs a
 GPU: `scene` decodes and checks the result (bad base64, wrong lengths, NaN or infinite
 coordinates, triangle indices past the vertices, unknown classes and counts beyond the caps
@@ -2254,6 +2254,54 @@ line and the status bar covered the window):
   800, 1099, 1100 and 1920 points, and that the export's result and the job status are cut,
   not wrapped; `status_bar` tests the slots. The app's least window size is 800 × 600, the size these tests
   start from.
+
+**Built: what exists, and what to do next (M2b.10).** The 3D view draws what the job has as
+soon as it has it: an imported part without a setup, in the job frame (`view.scene` returns
+the parts of a job without a setup), and a setup's stock with its coordinate origin before
+any operation, in the setup's workpiece frame (`view.scene` resolves both without an
+operation, §9). The shell runs `view.scene` whenever a job is open; a job with neither part
+nor setup has an empty canvas (`ViewState::Empty`). The origin is drawn at the workpiece
+frame's zero: a dot with the setup's WCS register (`G54`) and X, Y and Z arrows (red, green,
+blue) of a fixed length on screen along the frame's own axes, so nothing assumes the tool axis
+(rule 7); an axis seen end-on has no arrow (`View3d::origin_axes`). The status bar's part and
+stock come from the same scene, so the stock is there as soon as the setup has one, and a
+part without a setup is there in the job frame.
+
+While the canvas has no toolpath to show, an empty state on it (`empty_state`) says what to do
+next, with the button for it, in place of the lines above the canvas (`job_frame`,
+`no_toolpath`, the red `no_setup`, "No toolpath"). On an empty canvas it is a card a third
+of the way down; over a scene it is a strip along the canvas's bottom edge, so the part,
+stock and origin stay in view; a canvas smaller than 160 × 100 points has none. In order:
+
+* no part: *Import the part…*, the Geometry tab's *Import part…* (the file dialog,
+  `part.import`, `job.edit`);
+* no setup: *Add a setup*, the Job tab's *Add setup* (the new setup's editor);
+* no operation: *Choose an operation* (the Toolpaths tab);
+* not calculated, or changed since: *Calculate this setup*, the Toolpaths tab's *Calculate
+  setup* (`job.run`, and `sim.render_png` after `verification_failed`);
+* a calculation of the job as it is now that failed verification: *Show the findings* (the
+  Verify tab);
+* one that failed otherwise: *Show the error* (the Messages tab).
+
+Each button runs the same code as its ribbon counterpart and is in the table of actions
+(`actions.rs`). There is no empty state while a toolpath or a playback is shown. The view
+still lists the scene's other diagnostics above the canvas (a part's import warnings, for
+example).
+
+Tests (`empty_state_tests`):
+
+* a new job asks for the part. Importing it through the empty state runs what the ribbon
+  runs, and the part shows in the job frame with the status bar's part. The view then asks
+  for a setup, with no `no_setup` and no info line;
+* a setup without operations shows its 80 × 60 × 15 mm stock in the workpiece frame. Its
+  origin is on the stock's corner: X right and Y up from the top, Z up from the front. The
+  view asks for an operation;
+* an uncalculated pocket asks for a calculation. One that fails verification points to the
+  findings, an undo asks again, and a passing calculation ends the empty state;
+* the view's notes leave out exactly what the empty states say.
+
+The scripted action test clicks every empty-state button. The snapshot example has the
+screens `new-job`, `part-no-setup` and `setup-no-ops`.
 
 **Built: choices in words (M2b.15).** The editors and lists show the job format's values in
 words; the values written, the commands and their log stay the format's.
