@@ -946,4 +946,4 @@ mod tests;
 mod library_ui;
 mod nodes;
 use library_ui::demo_presets_note;
-pub(crate) use nodes::{SHOW_GCODE, SHOW_REPORT};
+pub(crate) use nodes::{CALCULATE_PROGRAM, EXPORT_PROGRAM, SHOW_GCODE, SHOW_REPORT};

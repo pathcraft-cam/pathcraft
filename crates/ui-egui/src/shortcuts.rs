@@ -7,7 +7,7 @@
 //! use for them) and *Enter* (it applies the editor of the field); *Ctrl+Z* and *Ctrl+Y* are
 //! the field's own undo there. The plain keys (*Delete*, *F*, *1*–*4*, *Space*) fire only while
 //! no widget has keyboard focus, so a focused button keeps *Space* and *Enter*. None fires
-//! while the unsaved edits prompt is open.
+//! while the unsaved edits prompt or the "Program out of date" prompt (D61) is open.
 
 use crate::Shell;
 use crate::actions::SHORTCUTS;
@@ -27,7 +27,8 @@ impl Shell {
     pub(crate) fn shortcuts(&mut self, ctx: &egui::Context) {
         self.basics.enter = None;
         ctx.data_mut(|d| d.insert_temp(history_id(), self.history_next()));
-        if self.basics.prompt.is_some() {
+        // Nor while Export asks to recalculate (D61, M2b.23).
+        if self.basics.prompt.is_some() || self.export_ui.ask.is_some() {
             return;
         }
         let typing = ctx.text_edit_focused();

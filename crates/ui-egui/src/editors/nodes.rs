@@ -23,6 +23,12 @@ use serde_json::json;
 pub const SHOW_GCODE: &str = "Open the G-code tab";
 /// The Program node's button that shows its findings in the bottom panel; it runs nothing.
 pub const SHOW_REPORT: &str = "Open the Verify tab";
+/// The Program node's *Calculate* beside its export state when a calculation clears it
+/// (M2b.23): what *Calculate setup* runs.
+pub const CALCULATE_PROGRAM: &str = "Calculate program";
+/// The Program node's export: the save dialog, then the Export tab's export, asking first
+/// while the program is out of date (D61, M2b.23).
+pub const EXPORT_PROGRAM: &str = "Export program…";
 
 /// The axes of a machine in words: "X (linear), Y (linear), Z (linear)".
 fn axes_text(axes: &Value) -> Vec<String> {
@@ -274,8 +280,8 @@ impl Shell {
                  generate, post and verify its program."
             }
             ProgramState::OutOfDate => {
-                "The job changed since the setup was calculated: calculate it again before \
-                 exporting."
+                "The job changed since the setup was calculated: calculate it again, or export \
+                 and let Export recalculate it first."
             }
             ProgramState::Judged(v) if v.passed() => {
                 "Generated, posted and verified by the oracle: the Verify tab lists its findings."
@@ -302,20 +308,56 @@ impl Shell {
                 theme::label(ui, format!("T{tool}: {lines} lines"));
             }
         });
-        let lock = self.export_lock();
+        let block = self.export_block();
+        let mut calculate = false;
+        let mut export = false;
+        let export_ready = match &block {
+            Some(crate::status_bar::ExportBlock::Locked { why, .. }) => {
+                Err(format!("Export locked: {why}"))
+            }
+            _ => self.dialog_ready().map_err(str::to_owned),
+        };
         theme::group_with(ui, Some(Icon::Export), "Export state", |ui| {
-            match &lock {
-                Some(why) => theme::status(
-                    ui,
-                    theme::Severity::Warning,
-                    format!("Export is locked: {why}"),
-                ),
-                None => theme::status(
-                    ui,
-                    theme::Severity::Ok,
-                    format!("Ready: setup {id} verified (Export tab)"),
-                ),
+            match &block {
+                Some(b) => {
+                    let text = match b {
+                        crate::status_bar::ExportBlock::Locked { why, .. } => {
+                            format!("Export is locked: {why}")
+                        }
+                        crate::status_bar::ExportBlock::OutOfDate(_) => b.text(),
+                    };
+                    theme::status(ui, theme::Severity::Warning, text);
+                    // *Calculate* beside a reason a calculation clears (M2b.23).
+                    if b.calculate() {
+                        calculate =
+                            crate::status_bar::calculate_button(ui, CALCULATE_PROGRAM, id);
+                    }
+                }
+                None => {
+                    theme::status(
+                        ui,
+                        theme::Severity::Ok,
+                        format!("Ready: setup {id} verified"),
+                    );
+                }
             };
+            let r = ui.add_enabled(
+                export_ready.is_ok(),
+                ActionButton::new(EXPORT_PROGRAM).icon(Icon::Export),
+            );
+            let r = match &export_ready {
+                Ok(()) if matches!(block, Some(crate::status_bar::ExportBlock::OutOfDate(_))) => r
+                    .on_hover_text(
+                        "Asks to recalculate the out-of-date program first, then writes it to a \
+                         file chosen in the file dialog if the verifier passes it",
+                    ),
+                Ok(()) => r.on_hover_text(
+                    "Writes the program to a file chosen in the file dialog (runs job.run, \
+                     which verifies it again)",
+                ),
+                Err(why) => r.on_disabled_hover_text(why),
+            };
+            export = r.clicked();
             match &self.panel.last_export {
                 Some(Ok(s)) => {
                     theme::status(ui, theme::Severity::Ok, s);
@@ -326,6 +368,13 @@ impl Shell {
                 None => {}
             }
         });
+        if calculate {
+            self.calculate(vec![id.to_owned()]);
+            self.repaint = true;
+        }
+        if export {
+            self.export_dialog();
+        }
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add(ActionButton::new(SHOW_GCODE).icon(Icon::Program))
