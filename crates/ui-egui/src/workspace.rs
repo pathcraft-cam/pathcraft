@@ -262,6 +262,9 @@ pub(crate) struct Workspace {
     pub selection: Selection,
     pub forms: BTreeMap<String, Form>,
     pub focus: Option<Focus>,
+    /// The places in the command log of the checks run on leaving an editor's field (M2b.20),
+    /// so that tests tell them from an apply's own check.
+    pub on_leave: Vec<usize>,
     // Ribbon inputs.
     pub file_path: String,
     pub discard: bool,
@@ -752,6 +755,12 @@ impl Shell {
 
     pub fn selection(&self) -> &Selection {
         &self.ws.selection
+    }
+
+    /// The places in [`Shell::log`] of the checks an editor ran when the user left one of its
+    /// fields (M2b.20): `job.validate`, sending no edit.
+    pub fn checks_on_leave(&self) -> &[usize] {
+        &self.ws.on_leave
     }
 
     /// The selected setup's id.

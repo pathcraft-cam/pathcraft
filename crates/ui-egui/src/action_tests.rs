@@ -12,6 +12,7 @@ use crate::actions::DROPS;
 use crate::actions::FOLLOW;
 use crate::actions::LOCAL;
 use crate::actions::LOCAL_PREFIXES;
+use crate::actions::ON_LEAVE;
 use crate::actions::OPENERS;
 use crate::actions::PLAYBACK;
 use crate::actions::READS;
@@ -636,8 +637,11 @@ fn check_session<'a>(
             if follow && action.is_none() {
                 follows += 1;
             }
+            // Leaving an editor's field checks its values (M2b.20): the validator on an inline
+            // job, which changes nothing.
+            let on_leave = id == ON_LEAVE && r.params.get("job").is_some();
             assert!(
-                READS.contains(&id) || named || follow,
+                READS.contains(&id) || named || follow || on_leave,
                 "step {:?} ran {id}",
                 step.label
             );
