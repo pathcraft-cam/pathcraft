@@ -167,12 +167,13 @@ is a documented divergence between controllers; a post that ignores one can cras
 - **Integer-valued words.** G, M, T, H, D, P-for-G10, L and N: values within 1e-4 of an integer
   are treated as integers [V] LC-OV. G and M take a single decimal digit (G91.1, G38.2, G59.3).
 - **Words.** A letter followed by a real value [V] NIST §3.3.2. Letters accepted: A B C D F G H
-  I J K L M N P Q R S T X Y Z, plus U V W as an unsupported-axis warning.
+  I J K L M N P Q R S T X Y Z, plus U V W: an `unsupported_axis_mode` error in the strict
+  profiles, and in lenient mode a `W-UVW` warning with the word ignored (§6).
 - **Unsupported constructs.** `#`, `[`, `O` (expressions, parameters, O-words) produce an
   **error "unsupported construct"** in v1. PathCraft never emits them, and silently mis-reading
   them is unsafe [J].
-- **Checksums.** A trailing `*<int>` (RepRap host protocol, [U]) is accepted and verified in a
-  "marlin" read mode. Otherwise it is an error [J].
+- **Checksums.** A trailing `*<int>` (RepRap host protocol, [U]) is an error "unsupported
+  construct" (`E-CONSTRUCT`) in every read profile; no profile verifies checksums [J].
 
 ## 4. Modal groups to model (NIST Table 4 [V], with LinuxCNC/GRBL additions [V] LC-OV, GR-CMD)
 
@@ -228,8 +229,8 @@ profile can mark a code "unsupported", which gives an error.
 
    Note that **G20/G21 on the same line as coordinates takes effect before the motion.**
 2. **Modal motion.** A line with axis words and no motion G uses the current motion mode [V]
-   NIST §3.3.7. Read this as a warning-free implicit G1/G0, but flag it in "marlin" mode [V]
-   MAR-G080.
+   NIST §3.3.7. Every read profile reads this as a warning-free implicit G1/G0. No read profile
+   flags it: there is no Marlin read profile (Marlin's modal motion: [V] MAR-G080).
 3. **Axis words while G80 is active** are an error, unless a group 0 axis-using code is present
    [V] LC-G, NIST.
 4. **Group 0 plus group 1** on one line, both using axis words, is an error [V] NIST §3.4.
@@ -242,8 +243,9 @@ profile can mark a code "unsupported", which gives an error.
      - both in-plane offsets missing;
      - an offset for an axis outside the plane (warning);
      - **radius mismatch above the profile tolerance**. Default 0.002 mm / 0.0002 in (NIST
-       [V]). LinuxCNC mode uses LC-G's "(.05 inch/.5 mm) OR ((.0005 inch/.005mm) AND .1% of
-       radius)" [V].
+       [V]). There is no LinuxCNC read profile: the `linuxcnc` dialect's output is read with
+       the RS274NGC profile at this tolerance (§1), stricter than LC-G's "(.05 inch/.5 mm) OR
+       ((.0005 inch/.005mm) AND .1% of radius)" [V].
    - Also error if G90.1 is active and an offset is missing [V] LC-G.
    - R format errors: both plane axes omitted, or end point equal to start point [V] NIST. Warn
      when the sweep is within 165–195° or above 345° [V] NIST.
