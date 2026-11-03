@@ -11,19 +11,33 @@ struct Uniforms {
     flags: vec4<u32>,
     // The simulated stock (playback): x its top, y its bottom (relative z), z 1 = drawn.
     stock: vec4<f32>,
+    // x: the operation slot in focus (0: none); y: 0 all shown, 1 the others dimmed, 2 the
+    // others hidden; z: bit n set = line class n is drawn dashed.
+    focus: vec4<u32>,
+    // x, y: the target's size in pixels; z: the dash period in pixels (0: none); w: the part
+    // of a period drawn.
+    dash: vec4<f32>,
+    // The view's background (rgb) and, in w, how much of its colour a dimmed line keeps.
+    background: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
 
+// A line vertex's code: the class number in the low 4 bits, the operation's slot above them
+// (buffers.rs, `line_code`). Flat values come from a segment's first vertex.
 struct LineOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) @interpolate(flat) cls: u32,
+    // The segment's first vertex in clip space: dashes are measured from it, in pixels, so
+    // they look the same at any zoom and along any direction.
+    @location(1) @interpolate(flat) start: vec4<f32>,
 };
 
 @vertex
 fn vs_line(@location(0) p: vec3<f32>, @location(1) cls: u32) -> LineOut {
     var o: LineOut;
     o.pos = u.view_proj * vec4<f32>(p, 1.0);
+    o.start = o.pos;
     // Lines lying on a face win over it.
     o.pos.z = max(o.pos.z - 2e-4 * o.pos.w, 0.0);
     o.cls = cls;
@@ -33,10 +47,31 @@ fn vs_line(@location(0) p: vec3<f32>, @location(1) cls: u32) -> LineOut {
 @fragment
 fn fs_line(i: LineOut) -> @location(0) vec4<f32> {
     let c = i.cls & 15u;
+    let slot = i.cls >> 4u;
     if ((u.flags.x >> c) & 1u) == 0u {
         discard;
     }
-    return u.palette[c];
+    // One operation in focus (buffers.rs, `shade`): the others dimmed or hidden; lines of no
+    // operation (drawings, stock, the playback) stay as they are.
+    var dimmed = false;
+    if u.focus.x != 0u && slot != 0u && slot != u.focus.x {
+        if u.focus.y == 2u {
+            discard;
+        }
+        dimmed = true;
+    }
+    if ((u.focus.z >> c) & 1u) == 1u && u.dash.z > 0.0 {
+        let ndc = i.start.xy / i.start.w;
+        let first = vec2<f32>((ndc.x * 0.5 + 0.5) * u.dash.x, (0.5 - ndc.y * 0.5) * u.dash.y);
+        if fract(distance(i.pos.xy, first) / u.dash.z) > u.dash.w {
+            discard;
+        }
+    }
+    var col = u.palette[c];
+    if dimmed {
+        col = vec4<f32>(mix(u.background.rgb, col.rgb, u.background.w), col.a);
+    }
+    return col;
 }
 
 struct MeshOut {

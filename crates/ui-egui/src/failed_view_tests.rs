@@ -188,7 +188,35 @@ fn locate_opens_playback_at_the_findings_step() {
     assert!(!v.dimmed());
     assert_eq!(h.state().next_step(), None);
     // The playback names the step's line.
-    h.get_by_label_contains(&format!("step {k} of "));
+    h.get_by_label_contains(&format!("Step {k} of "));
+    // The timeline marks the findings at the steps of their lines (M2b.22), the blocking ones
+    // among them.
+    let marks = &p.timeline.marks;
+    let report = h.state().verify_report().unwrap();
+    let lines: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|f| f.oracle && f.level != Level::Info)
+        .filter_map(|f| {
+            f.gcode
+                .map(|g| (p.data.step_of_line(g.file, g.line), f.level))
+        })
+        .collect();
+    assert_eq!(marks.len(), lines.len());
+    assert!(marks.iter().any(|m| m.blocking));
+    assert!(
+        marks
+            .iter()
+            .any(|m| m.at == k && m.blocking == (f.level == Level::Block))
+    );
+    for (at, level) in lines {
+        assert!(
+            marks
+                .iter()
+                .any(|m| m.at == at && m.blocking == (level == Level::Block)),
+            "{at}"
+        );
+    }
 
     // Closed, the failing program is drawn dimmed again.
     click(&mut h, "Close playback");

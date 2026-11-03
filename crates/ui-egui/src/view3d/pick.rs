@@ -18,8 +18,9 @@
 //!   wins; lines within half a pixel of each other there are a tie, which goes to the one
 //!   nearer to the eye, then to drawings before the toolpath, then to the lower index;
 //! * a line behind a part's surface (by more than the radius) is hidden by it and not picked;
-//! * only what is drawn is picked: solids while *Part* is on, toolpath classes the legend shows,
-//!   during playback the path run so far (instead of the preview).
+//! * only what is drawn is picked: solids while *Part* is on, toolpath classes the legend shows
+//!   (of the operation shown alone, when one is, M2b.21), during playback the path run so far
+//!   (instead of the preview).
 
 use super::camera::Camera;
 use super::playback::SimData;
@@ -199,6 +200,9 @@ fn near_lines<'a>(
 pub struct PickFilter<'a> {
     pub solids: bool,
     pub hidden: &'a [MoveClass],
+    /// Only this operation's preview segments are drawn (M2b.21: the others hidden); dimmed
+    /// ones are drawn and picked.
+    pub only_op: Option<&'a str>,
     /// The playback path and the segments run so far.
     pub playback: Option<(&'a SimData, usize)>,
 }
@@ -472,7 +476,7 @@ impl PickScene {
                         .filter(|&i| {
                             t.classes.get(i).is_some_and(|&c| {
                                 MoveClass::from_byte(c).is_some_and(|c| !filter.hidden.contains(&c))
-                            })
+                            }) && filter.only_op.is_none_or(|op| t.op_of(i) == Some(op))
                         })
                         .filter_map(|i| {
                             let a = t.points.get(i)?;

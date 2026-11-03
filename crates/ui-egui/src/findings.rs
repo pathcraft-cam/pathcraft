@@ -391,6 +391,9 @@ pub struct VerifyReport {
     pub unlisted: Vec<Unlisted>,
     /// The calculated job's operations in run order: id and label (`id · kind · tool`).
     pub ops: Vec<(String, String)>,
+    /// The lines each operation wrote (the result's `ops`), in program order: the playback's
+    /// timeline splits the steps by them (M2b.22).
+    pub runs: Vec<OpRun>,
     /// Indices into `findings` of acknowledged warnings. Acknowledged warnings stay listed.
     pub acknowledged: BTreeSet<usize>,
 }
@@ -424,6 +427,17 @@ impl VerifyReport {
             .enumerate()
             .filter(|(i, f)| f.level == Level::Warning && !self.acknowledged.contains(i))
             .count()
+    }
+
+    /// The operations a listed blocking finding is in (its line in their lines, or an error
+    /// pointing at them): where the job tree shows a failure (M2b.18). Findings of no single
+    /// operation, and those only counted, name none.
+    pub fn blocking_ops(&self) -> BTreeSet<&str> {
+        self.findings
+            .iter()
+            .filter(|f| f.level == Level::Block)
+            .filter_map(|f| f.op.as_deref())
+            .collect()
     }
 
     /// How operation `op` is named: its label, or its id when the job no longer has it.
@@ -547,12 +561,14 @@ fn op_at(job: &Value, pointer: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// A run of lines one operation wrote (`job.run`'s and `sim.render_png`'s `ops`).
-struct OpRun {
-    op: String,
-    file: usize,
-    first: usize,
-    last: usize,
+/// A run of lines one operation wrote (`job.run`'s and `sim.render_png`'s `ops`): its
+/// file (an index into the result's files) and its first and last line, 1-based.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpRun {
+    pub op: String,
+    pub file: usize,
+    pub first: usize,
+    pub last: usize,
 }
 
 /// The runs of `ops`; an entry that does not read as one names no operation (its findings
@@ -710,6 +726,7 @@ pub fn build(
         ..VerifyReport::default()
     };
     let runs = op_runs(ops);
+    out.runs = runs.clone();
     let mut from_report = BTreeSet::new();
     if let Some(r) = report.filter(|r| r.is_object()) {
         out.pass = r["pass"].as_bool();

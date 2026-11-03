@@ -76,23 +76,8 @@ impl CommandRecord {
 
 impl Shell {
     pub(crate) fn bottom_ui(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            for tab in BottomTab::ALL {
-                let badge = (tab == BottomTab::Messages)
-                    .then(|| self.messages_badge())
-                    .flatten();
-                let r = theme::tab(ui, self.bottom == tab, tab.label(), badge);
-                let r = if tab == BottomTab::Messages {
-                    r.on_hover_text(self.messages_counts_text())
-                } else {
-                    r
-                };
-                if r.clicked() {
-                    self.bottom = tab;
-                }
-            }
-        });
+        // The tabs, with the button that collapses the panel to them (M2b.9).
+        self.bottom_tabs(ui);
         ui.add_space(theme::space::XS);
         match self.bottom {
             BottomTab::Verify => {

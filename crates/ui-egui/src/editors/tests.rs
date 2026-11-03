@@ -78,6 +78,7 @@ fn every_editor() -> Vec<(String, Vec<Field>)> {
     assert_eq!(added, KINDS);
     let ctx = OpContext {
         tools: vec!["flat6".into()],
+        tool_texts: vec![],
         parts: vec!["plate".into()],
         tool_d: Some(6.0),
         stock_top: Some(0.0),
@@ -203,6 +204,7 @@ fn shown_defaults_come_from_the_tool_and_the_stock() {
     };
     let with = OpContext {
         tools: vec!["flat6".into()],
+        tool_texts: vec![],
         parts: vec![],
         tool_d: Some(6.0),
         stock_top: Some(0.0),

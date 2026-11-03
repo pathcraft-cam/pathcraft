@@ -5,10 +5,11 @@
 //! A key fires only where it cannot mean something else ([`crate::actions::When`]): while a
 //! text field has focus, only *Ctrl+N*, *Ctrl+O*, *Ctrl+S* and *Ctrl+Shift+S* (a field has no
 //! use for them) and *Enter* (it applies the editor of the field); *Ctrl+Z* and *Ctrl+Y* are
-//! the field's own undo there. The plain keys (*F*, *1*–*4*, *Space*) fire only while no widget
-//! has keyboard focus, so a focused button keeps *Space* and *Enter*; *Delete* also while a row
-//! of the job tree has it, whose arrow keys, Home, End and Enter are the tree's (M2b.24). None
-//! fires while the unsaved edits prompt or the "Program out of date" prompt (D61) is open.
+//! the field's own undo there. The plain keys (*F*, *1*–*4*, *Space*, and the left and right
+//! arrows, which step an open playback back and on) fire only while no widget has keyboard
+//! focus, so a focused button keeps *Space* and *Enter*; *Delete* also while a row of the job
+//! tree has it, whose arrow keys, Home, End and Enter are the tree's (M2b.24). None fires while
+//! the unsaved edits prompt or the "Program out of date" prompt (D61) is open.
 
 use crate::Shell;
 use crate::actions::SHORTCUTS;
@@ -88,11 +89,28 @@ impl Shell {
             "Front" => self.standard_view(StandardView::Front),
             "Right" => self.standard_view(StandardView::Right),
             "Iso" => self.standard_view(StandardView::Iso),
+            // A panel's key collapses it, or expands it when it is collapsed (M2b.9).
+            label if crate::panels::Pane::of_label(label).is_some() => {
+                if let Some((pane, _)) = crate::panels::Pane::of_label(label) {
+                    let collapsed = self.is_collapsed(pane);
+                    self.set_collapsed(pane, !collapsed);
+                }
+            }
             "Play" => {
                 if let Some(p) = self.view.playback_mut() {
                     p.player.toggle();
                 } else if self.view.has_path() {
                     self.start_playback();
+                }
+            }
+            "Back" => {
+                if let Some(p) = self.view.playback_mut() {
+                    p.player.step_back();
+                }
+            }
+            crate::view3d::playback::FORWARD => {
+                if let Some(p) = self.view.playback_mut() {
+                    p.player.step_forward();
                 }
             }
             _ => {}

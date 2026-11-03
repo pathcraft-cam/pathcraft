@@ -21,7 +21,11 @@ use crate::status_bar::mm;
 /// operation's tool and the stock it starts from, for the defaults its empty fields stand for.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct OpContext {
+    /// The Tool choice's values: the job's tool ids, then the tools of the user's library
+    /// (M2b.18, `tool_choice`).
     pub tools: Vec<String>,
+    /// The words of the library's tools in the Tool choice.
+    pub tool_texts: Vec<(String, String)>,
     pub parts: Vec<String>,
     /// The effective diameter of the operation's tool (its measured diameter, else its
     /// nominal one), mm.
@@ -96,12 +100,15 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         "Operation",
         vec![
             Field::new("Tool", "/tool", Kind::Choice(c.tools.to_vec()))
-                .hint("The cutter, from the job's tool library")
+                .texts(c.tool_texts.clone())
+                .hint("A tool of the job, or one from your tool library")
                 .tooltip(
                     "The tool this operation cuts with; its diameter, flutes and feed presets \
-                     come from the job's tool (under Tools in the job tree). Facing, profile, pocket \
-                     and drill take flat end mills; Z-level roughing, raster finishing and \
-                     waterline also ball and bull-nose end mills.",
+                     come from the job's tool (under Tools in the job tree). A tool from your \
+                     tool library is copied into the job when the operation is applied, in the \
+                     same undo step. Facing, profile, pocket and drill take flat end mills; \
+                     Z-level roughing, raster finishing and waterline also ball and bull-nose \
+                     end mills.",
                 ),
             Field::new("Operation name", "/name", Kind::Text { required: false })
                 .hint("Free text, shown in lists; it changes no cut")

@@ -1,12 +1,39 @@
 //! Simulation playback in the shell (architecture §9.1, M2.6): runs `sim.stock` for the 3D
 //! view's playback through the shell's `Dispatch`, so each request is in the Commands tab like
-//! every action, and tells the G-code tab where playback is ([`Shell::current_line`]).
+//! every action, and tells the G-code tab where playback is ([`Shell::current_line`]). It hands
+//! the view what the playback's timeline shows of the calculation (M2b.22,
+//! [`Shell::timeline_source`]).
 
 use crate::Shell;
+use crate::findings::Level;
 use crate::view3d::ViewAction;
 use crate::view3d::playback::PlaybackLine;
 use crate::view3d::playback::VIEW_MAX_CELLS;
+use crate::view3d::timeline::FindingLine;
+use crate::view3d::timeline::OpLines;
+use crate::view3d::timeline::TimelineSource;
+use serde_json::Value;
 use serde_json::json;
+
+/// Operation `id` of `job` as the timeline names it: its id and kind in words
+/// (`rough · Pocket`), after its name when it has one; the id alone when the job has no such
+/// operation.
+pub(crate) fn op_label(job: &Value, id: &str) -> String {
+    let op = job["setups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|s| s["operations"].as_array().into_iter().flatten())
+        .find(|o| o["id"] == id);
+    let Some(op) = op else {
+        return id.to_owned();
+    };
+    let named = crate::labels::op_name(id, &crate::editors::op_kind(op));
+    match op["name"].as_str().map(str::trim) {
+        Some(name) if !name.is_empty() && name != id => format!("{name} · {named}"),
+        _ => named,
+    }
+}
 
 impl Shell {
     /// The G-code line playback is at: the setup, the file (an index into the files of that
@@ -35,7 +62,6 @@ impl Shell {
     /// Runs what the 3D view asked for.
     pub(crate) fn view_action(&mut self, action: Option<ViewAction>) {
         match action {
-            Some(ViewAction::Reload) => self.refresh_view(),
             Some(ViewAction::Simulate) => self.start_playback(),
             Some(ViewAction::SimStock(at)) => self.playback_stocks(&at),
             None => {}
@@ -51,11 +77,51 @@ impl Shell {
     }
 
     /// Starts playback of the selected setup's last calculated program: `sim.stock` with the
-    /// path, at the oracle's final stock.
+    /// path, at step 0, the stock before the first move (M2b.22, review finding S1).
     pub fn start_playback(&mut self) {
-        let params = self.sim_params();
+        let mut params = self.sim_params();
+        params["at"] = json!(0);
         let result = self.call("sim.stock", params);
         self.view.load_playback(result);
+    }
+
+    /// What the playback's timeline shows of `setup`'s last calculation (M2b.22): the lines
+    /// each operation wrote (`job.run`'s `ops`, kept in the Verify tab's report), named by the
+    /// job as it was calculated (`rough · Pocket`), and the oracle's findings at lines other
+    /// than notes, as the Verify tab lists them. `None` before a calculation.
+    pub(crate) fn timeline_source(&self, setup: &str) -> Option<TimelineSource> {
+        let calc = self.ws.calcs.get(setup)?;
+        let ops = calc
+            .report
+            .runs
+            .iter()
+            .map(|r| OpLines {
+                label: op_label(&calc.snapshot, &r.op),
+                file: r.file,
+                first: r.first,
+                last: r.last,
+            })
+            .collect();
+        let findings = calc
+            .report
+            .findings
+            .iter()
+            .filter(|f| f.oracle && f.level != Level::Info)
+            .filter_map(|f| {
+                let g = f.gcode?;
+                Some(FindingLine {
+                    file: g.file,
+                    line: g.line,
+                    blocking: f.level == Level::Block,
+                    text: format!("{}: {}", crate::findings::kind_title(&f.code), f.display()),
+                })
+            })
+            .collect();
+        Some(TimelineSource {
+            setup: setup.to_owned(),
+            ops,
+            findings,
+        })
     }
 
     /// The oracle's stocks after each of `at` steps for the playback shown, in one

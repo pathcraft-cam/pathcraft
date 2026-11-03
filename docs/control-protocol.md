@@ -83,7 +83,11 @@ When a request could not be read far enough to find its `id`, the response's `id
   params mean; file paths are absolute (the desktop `Host`).
 * **`ui.state`** returns `ribbon_tab`, `left_tab`, `bottom_tab` (their labels; the left panel
   is the job tree, so `left_tab` is always `"Job tree"`), `selected_node` (the label of the job
-  tree's selected row, such as `"Operation pocket"`, or `null`), `setups` and
+  tree's selected row, such as `"Operation pocket"`, or a placeholder's, such as
+  `"To do: import a part"`; or `null`), `panels` (the job tree's, the
+  inspector's and the bottom panel's state: `{"tree": {"collapsed": false, "width": 290},
+  "inspector": {…}, "bottom": {"collapsed": true, "height": 200}}`, a size only once the user
+  set one; architecture §9.1, M2b.9), `setups` and
   `selected_setup` (the active setup), `notices` (start-up warnings, also in the Messages tab), `status_bar` (the
   status bar's items as shown: units, part and stock boxes, machine, dialect, axes, export
   state), `messages` (the Messages tab: `counts` of the current `errors`, `warnings` and

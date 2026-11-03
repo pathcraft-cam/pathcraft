@@ -161,7 +161,7 @@ impl Shell {
         let failed = ops
             .iter()
             .find_map(|op| match self.op_status(op["id"].as_str()?) {
-                Some(OpStatus::Failed(code)) => Some(code),
+                Some(OpStatus::Failed(code) | OpStatus::NotVerified(code)) => Some(code),
                 _ => None,
             });
         Some(match failed {
@@ -297,8 +297,8 @@ impl Shell {
                     self.calculate(vec![id]);
                 }
             }
-            Next::Findings => self.bottom = BottomTab::Verify,
-            Next::Error => self.bottom = BottomTab::Messages,
+            Next::Findings => self.show_tab(BottomTab::Verify),
+            Next::Error => self.show_tab(BottomTab::Messages),
         }
     }
 }

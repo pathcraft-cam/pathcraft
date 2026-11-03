@@ -720,6 +720,7 @@ impl Shell {
         }
         self.msgs.new_job();
         self.ws.calcs.clear();
+        self.ws.fit_pending.clear();
         self.ws.last_result = None;
         self.ws.selection = Selection::None;
 
@@ -775,6 +776,7 @@ impl Shell {
                 Err("Open a job first")
             };
             if ribbon_button(ui, "Show parts", Size::Large, any) {
+                self.expand(crate::panels::Pane::Tree);
                 self.select(Selection::Parts);
             }
             theme::ribbon_stack(ui, |ui| {
@@ -961,14 +963,14 @@ impl Shell {
                 self.start_playback();
             }
             theme::ribbon_stack(ui, |ui| {
-                theme::hint_line(ui, "The controls show under the 3D view:");
-                theme::hint_line(ui, "start, back, play, step, end, and the");
-                theme::hint_line(ui, "simulated stock at the step shown");
+                theme::hint_line(ui, "The bar at the foot of the 3D view:");
+                theme::hint_line(ui, "the program by operation, play, step,");
+                theme::hint_line(ui, "speed, and the simulated stock");
             });
         });
         theme::ribbon_group(ui, "Verification", |ui| {
             if ribbon_button(ui, crate::editors::SHOW_REPORT, Size::Large, Ok(())) {
-                self.bottom = crate::BottomTab::Verify;
+                self.show_tab(crate::BottomTab::Verify);
             }
             theme::ribbon_stack(ui, |ui| {
                 use theme::Severity;

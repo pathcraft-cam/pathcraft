@@ -1560,7 +1560,7 @@ wizard.
   node shows it in the inspector, and selecting a setup's node makes it the active setup; a
   placeholder only navigates. The tree takes the place of the panel's two former tabs (Setup;
   Geometry & operations), the tool library window and the strip's setup selector (M2b.17,
-  below; its placeholders and the next mark are M2b.18's).
+  below; its placeholders, the next mark and failures on their operation are M2b.18's).
 * **3D view** in the middle: part, stock, toolpath coloured by move class, rapids, simulated
   stock as layers; standard views; the playback bar.
 * **Inspector** on the right: the properties of the selection.
@@ -2040,9 +2040,9 @@ action. When the window closes, the app closes the connections and joins every t
 **Built: the 3D view (M2.4).** `pathcraft_ui_egui::view3d` draws the central region from
 `view.scene` (§9), which the shell runs with `session: true` for the selected setup through
 its `Dispatch` like every action, so it is in the Commands tab. The shell runs it before
-drawing the view after the job changed (every edit reads the job again), after a Calculate,
-and when another setup is selected, and on the view's *Reload view* button; not on every
-frame. Without an open job it is not run: the view shows "No job open" and no canvas; a job
+drawing the view after the job changed (every edit, undo and redo reads the job again,
+`view_stale`), after a Calculate, and when another setup is selected; not on every frame, and
+there is no button for it (M2b.21, below). Without an open job it is not run: the view shows "No job open" and no canvas; a job
 without a setup shows its parts (M2b.10, below). Any error, and a result that does not
 decode, is shown in the view. The work is split so that only drawing needs a
 GPU: `scene` decodes and checks the result (bad base64, wrong lengths, NaN or infinite
@@ -2125,10 +2125,11 @@ from what the engine returned for the selected setup's last Calculate; the UI ju
 
 **Built: simulation playback (M2.6).** The 3D view's *Simulate* button (enabled once the
 selected setup has a toolpath) runs `sim.stock` (§9) through the shell's `Dispatch`, with the
-path, for the selected setup, and the playback bar appears: *Start*, *Back*, *Play*/*Pause*,
-*Step*, *End*, a step slider, the speed (1 to 2000 steps per second), *Simulated stock* and
-*Close playback*, with the step, its file and line, and which step the shown stock is for. It
-starts at the oracle's final stock. While it is open the view draws, instead of the preview,
+path, for the selected setup, and the playback bar appears over the bottom of the canvas
+(M2b.22, below): a timeline split by operation, *Start*, *Back*, *Play*/*Pause*, *Forward*,
+*End*, the speed (1 to 2000 steps per second), *Simulated stock* and *Close playback*, with the
+step, its operation, file and line, and which step the shown stock is for. It starts at step 0,
+the stock before the first move. While it is open the view draws, instead of the preview,
 the program as the oracle read it up to the current step (rapids red, feeds blue), the tool's
 outline at the current pose about its own axis (rule 7), and the oracle's stock as a height
 field through the cell centres: uncut stock sand-coloured, cut stock blue from the bottom to
@@ -2139,13 +2140,13 @@ at most the result's `max_stocks`), and the view keeps the stocks it got (`Stock
 most 48, the farthest from the position dropped first) and shows the latest kept at or before
 the position, so stepping and playing show the oracle's stock without a request per step.
 Paused, once the position has rested 0.15 s on a step without a stock, it asks for that step
-and the steps around it, nearest first (Back and Step then find theirs); playing, once no
+and the steps around it, nearest first (Back and Forward then find theirs); playing, once no
 stock is kept for the next `gap` steps, it asks for every `gap`-th step ahead, `gap` chosen so
 that 16 stocks cover what playing moves on between two requests (at most every 0.25 s and
 never more often than four times what the last request took), so the shown stock changes
 every `gap` steps. A command runs on the UI thread and holds the frame (egui's clock measures
 it; no wall clock is read), so once a request has taken more than 1 s stocks are asked for
-only on *Update stock* (a batch around the position), the kept ones are still shown, and the
+only on *Refresh stock* (a batch around the position), the kept ones are still shown, and the
 bar says when the stock shown is for another step than the tool. The work is split as for
 the view: `view3d::playback` decodes and checks the results (bad base64, wrong lengths, NaN or
 infinite numbers, unknown classes, steps out of order, file indices past the files, line 0,
@@ -2308,6 +2309,102 @@ view* into playback at the finding's step with the tool and its stock, a passing
 warning located the same way, an edit dimming the path until it is calculated again; Calculate,
 *Locate* and *Show in 3D view* in `every_ui_action_maps_to_a_registry_id`.
 
+**Built: the simulation bar (M2b.22, UX-15, review findings S1 and S2).** The playback's
+controls sit in a bar over the bottom of the 3D view's canvas instead of the rows above it, so
+the canvas keeps its least size and the bar never wraps into the rows (`View3d::playback_bar`,
+`view3d::timeline`):
+
+* *Timeline*: the program's steps across the bar, split by operation in run order. The parts
+  are `job.run`'s `ops` (the lines each operation wrote, M2b.12), kept in the Verify tab's
+  report (`VerifyReport::runs`) and handed to the view with the operations' names as the job
+  was calculated (`rough · Pocket`, after the operation's name when it has one;
+  `Shell::timeline_source`, on every `view.scene`). A step belongs to the operation whose lines
+  hold its line; the post-processor's moves before, between and after the operations belong to
+  none and are drawn grey. Each operation's span carries its name inside it where it fits and
+  as its accessibility label; what has run is drawn in full colour, the rest dimmed, the step
+  shown as a line. The oracle's findings other than notes that name a line are marked at the
+  top edge at the step that runs that line (`SimData::step_of_line`, M2b.13), blocking ones in
+  the error colour, warnings in the warning colour; the tooltip names the span under the
+  pointer and up to five findings within 4 points of it. A click or a drag anywhere on it moves
+  the playback to the nearest step (`timeline::step_at`); playing goes on from there.
+* *Controls*: *Start*, *Back*, *Play*/*Pause*, *Forward* and *End* (icons with their names in
+  their tooltips; *Play* shows its icon alone below a bar width of 480 points), the *Speed*
+  choice in words (1 step/s to 2000 steps/s), *Simulated stock* and *Close playback* at the end
+  of the timeline. The step slider and its "Step" label are gone; the button one step on is
+  *Forward*. The Left and Right keys step back and on while no widget has focus (`SHORTCUTS`,
+  as Space plays and pauses).
+* *Status*, one line cut at the bar's width with the whole of it in its tooltip: "Step 167 of
+  181 · outline · Profile · T1 line 178 · Stock after step 167", "Stock after step 94
+  (updating)" in the warning colour while the stock shown is for another step, with *Refresh
+  stock* (was *Update stock*) when stocks wait for the user, and "This program failed
+  verification" for a failing program.
+* *Start at step 0*: *Simulate*, *Play back* and Space ask `sim.stock` for the stock at step 0
+  (`at: 0`), so playback opens on the stock before the first move, not on the final stock.
+  *Locate* still opens at the finding's step.
+
+The bar is laid out at the height it took the frame before (a frame that finds another height
+is laid out again, `request_discard`) and takes the pointer over its whole area, so the canvas
+neither orbits nor picks through it; the scene is painted under it but after it, so a step the
+bar moved is drawn in the same frame. The playback state machine (`Player`) and the stock
+policy are unchanged. Tests: `view3d/timeline/tests.rs` (spans follow the operations' lines in
+one and two files, another setup's source splits nothing, marks at their lines' steps,
+positions to the timeline and back), `playback_tests` (`the_timeline_splits_the_program_by_operation_and_seeks`
+on a job of two operations: one span per operation in run order holding exactly the steps on
+its lines, a click on the second operation's span goes to the step under the pointer;
+`the_speed_is_chosen_and_the_arrows_step`; playback opening at step 0), the findings' marks in
+`locate_opens_playback_at_the_findings_step`, and `layout_tests`; the snapshot screen
+`playback` shows a pocket and a profile played back to a step of the profile.
+
+**Built: preview readability (M2b.21, UX-14, review findings V1, V3, K3 and V5's fit).** The
+calculated toolpath reads at a glance, and every choice below is a mask in the view's uniforms:
+no buffer is rebuilt and no command runs.
+
+* *View buttons with their names*: *Fit*, *Top*, *Front*, *Right* and *Iso* show their icon
+  and their name where the row above the canvas is at least `view3d::VIEW_LABELS_MIN` (560
+  points) wide (from about 1200 points of window width up, the side panels at their default
+  widths); narrower, as at 800 × 600, the icon alone, the name its tooltip's first words and
+  its accessibility label (M2b.8's compact rule).
+  Each tooltip says what the view looks at in the setup's frame ("Front view: looking at the
+  X–Z plane from the front (−Y)") and its key.
+* *One operation in focus* (`view3d::OperationFocus`): the legend's *Operations* choice (shown
+  for a toolpath of two or more operations) picks *All operations* or one, then *Dim the
+  others* or *Hide the others*; an operation's row in the job tree has the same in its menu
+  (right-click: *Show only this operation*, *Dim the other operations*, *Show all
+  operations*). Each toolpath vertex carries, beside its move class, the slot of the operation
+  whose block of the preview made its segment (`buffers::line_code`: the class in the low 4
+  bits, the slot above; `SceneBuffers::ops` names the slots with their segment counts), and the
+  line shader hides or dims (to `failed::DIM` of its colour, towards the background) a
+  segment of another operation (`buffers::shade` is its rule, which the tests count with).
+  Lines of no operation (drawings, the stock, a playback or a failing program, which are drawn
+  whole; the playback's timeline splits them by operation) are never touched. The levels of
+  detail simplify within runs of one class and one operation, so the mask means the same at
+  every level. With the others hidden, their segments are not picked either. The focus stays
+  over an edit while the toolpath still has the operation, and goes with another setup.
+* *Dashed rapids* (K3: not by colour alone): the line shader drops the fragments of a rapid,
+  the preview's and the playback's (`buffers::dashed_mask`), in the off part of a 9-point
+  period (60 % drawn), measured on screen from the segment's first vertex (passed flat), so the
+  dashes look the same at any zoom along any segment, with no vertex added and on the software
+  renderer too. The legend draws a sample of each class's line before its checkbox, the rapids'
+  dashed; their checkbox hides them as before.
+* *Fit after the first calculation*: when a setup is calculated for the first time in the job
+  (`Workspace::fit_pending`), the view fits the part, the stock and the new toolpath once, as
+  the scene with the toolpath loads; later calculations and edits keep the camera where the
+  user put it.
+* *No Reload view*: the view reloads by itself after every change of the job, a calculation
+  and another setup (above). A placement that cannot work its part out says to try again once
+  the view shows the part.
+
+Tests (`view3d/readability_tests.rs`): the operations as a mask with each operation's segments
+counted shown, dimmed and hidden (with the legend's class mask too), the stock untouched; no
+simplified segment of a level of detail spanning two operations; a calculated two-operation job
+put in focus from the legend and from the tree's menu, counted, with no command run, the same
+buffers and no pick of a hidden operation; the rapids' checkbox hiding and showing them; the
+view buttons with their names at 1280 × 800 and icons alone at 800 × 600; the fit after the
+first calculation and none after the second; the view reloading after a calculation, an edit
+and an undo with no *Reload view*. `gpu` checks the uniform block's new fields;
+`every_ui_action_maps_to_a_registry_id` opens an operation's menu and works its three entries;
+the snapshot screens `operation-dimmed` and `operation-alone`.
+
 **Built: the scripted UI tests (M2.8).** `pathcraft_ui_egui::actions` lists every action that
 runs commands: the label of its button (or of the machine choice) and the registry ids it
 runs, `sim.render_png` and `sim.stock` after a failed verification marked as such (M2b.13). Beside them it lists the
@@ -2317,7 +2414,7 @@ the buttons that run nothing (list rows, the view's and the bottom panel's own b
 window controls; tabs are the `RibbonTab` and `BottomTab` lists, and the job tree's rows and
 fold buttons `job_tree::is_tree_label`). The ribbon's
 tooltips come from that table. The harness's `Script` drives the shell by label (click, type,
-choose, a button by role where a slider shares its label, frames for a playing playback) and
+choose, a button by role where another widget shares its label, frames for a playing playback) and
 records the commands each step ran; `harness::build_pocket_job` builds the M1 pocket job
 (corpus 07) from a new job with it. Two tests close the M2 exit criteria that need a script:
 
@@ -2351,7 +2448,7 @@ import (a new job for the part included) of the import scope, a drop of a scope 
 the messages of one drop stay together and the next drop replaces them. The shell's codes for
 files (`no_file_dialog`, `file_dialog_failed`, `unknown_file_type`, `wrong_file_type`,
 `job_file_extension`, `no_machine`, `recent_not_saved`, `drop_left_out`,
-`dropped_path_unusable`) are explained in `messages::UI_EXPLANATIONS`.
+`dropped_path_unusable`; the panel layout's `layout_not_saved`, M2b.9) are explained in `messages::UI_EXPLANATIONS`.
 
 * *Dialogs*: **Open…** (job files, `.json`; `job.open`), **Save as…** (`job.save`; a name
   without an extension gets `.pcjob.json`, another extension than `.json` is refused),
@@ -2482,9 +2579,10 @@ line and the status bar covered the window):
   least 320 × 240 points): the bottom panel and the side panels can be dragged no larger than
   leaves it (`PanelSizes`; the side panels share the width in the proportion of their default
   widths, 290 and 330 points, and the bottom panel starts at 200 points or a quarter of a lower
-  window). In the view, the rows above the canvas (its buttons, the playback bar, the legend,
-  notes) get what `theme::size::canvas_min` leaves, the view's least size less 16 × 80 points,
-  and scroll beyond it, so the canvas keeps that size.
+  window). In the view, the rows above the canvas (its buttons, the legend, notes) get what
+  `theme::size::canvas_min` leaves, the view's least size less 16 × 80 points, and scroll
+  beyond it, so the canvas keeps that size; the playback bar lies over the canvas's bottom
+  (M2b.22).
 * *Tests* (`layout_tests`): at 800 × 600, 1280 × 800 and 1920 × 1080, the state of review
   C28 (an 800 × 450 × 30 mm STEP box generated in code, a setup whose stock is its box grown by
   2 mm, no operations; `harness::build_part_setup`) and the walkthrough of the corpus 07 pocket
@@ -2494,12 +2592,59 @@ line and the status bar covered the window):
   and the status bar their fixed heights. The C28 test failed before: the status bar grew to
   103 points and the canvas fell to 632 × 218 at 1280 × 800. At 800 × 600 the view went from
   168 × 177 points to at least 320 × 287 and the canvas to at least 304 × 160; at 1280 × 800
-  the canvas is at least 632 × 270, at 1920 × 1080 at least 1272 × 573 (during playback, whose
-  bar takes rows above it). `ribbon_tests` check the ribbon's height, its groups in one row
+  the canvas is at least 632 × 270, at 1920 × 1080 at least 1272 × 573. `ribbon_tests` check the ribbon's height, its groups in one row
   inside the window and its buttons' texts or icons on every tab, with and without a job, at
   800, 1099, 1100 and 1920 points, and that the export's result and the job status are cut,
   not wrapped; `status_bar` tests the slots. The app's least window size is 800 × 600, the size these tests
   start from.
+
+**Built: collapsible panels (M2b.9, UX-2, D55).** `pathcraft_ui_egui::panels`; the 3D view
+takes the room a collapsed panel frees (review L1: about 21 % of a 1280 × 800 window with every
+panel open, 73 % with all three collapsed):
+
+* *Bottom panel*: it collapses to its row of tabs (38 points high; no tab is marked as shown)
+  with the button at the right end of that row, *Collapse bottom panel*, or Ctrl+J. It opens
+  again on *Expand bottom panel* there, Ctrl+J, a click on any of its tabs (which it then
+  shows), and a button that shows one of its tabs (*Show verify report*, the program node's
+  *Open the G-code tab* and *Open the Verify tab*, the 3D view's empty states, the toast's
+  *Show messages*, a message's button). It opens by itself, while collapsed, on a blocking
+  finding of the active setup's calculation (on the Verify tab) and on a new error (on the
+  Messages tab, whose list then takes the toast's place over the view); nothing else opens or
+  collapses it (D55: no results bar). A pick in the 3D view still selects the G-code tab
+  without opening it.
+* *Side panels*: the job tree and the inspector carry their heading with a collapse button
+  (*Collapse job tree*, *Collapse inspector*; Ctrl+B and Ctrl+I) and collapse to a 28-point
+  strip at the window's edge with a chevron, their icon (PathCraft's own, drawn in code) and
+  their title running down; the whole strip is the button that opens them again (*Expand job
+  tree*, *Expand inspector*; the same keys). A new item's editor (*Add setup*, *Add tool*, an
+  operation's Add button) and a message's field or machine open the inspector; *Show parts*
+  and *Show tool library* open the job tree. Selecting a node leaves a collapsed inspector
+  collapsed. The buttons and strips run no command (`actions::LOCAL`); the keys are in
+  `actions::SHORTCUTS` with the others and in the buttons' tooltips.
+* *Persistence*: the panels' collapsed states and the sizes the user gave them are kept in the
+  settings store (M2b.5) as `ui.json`, `{"schema": "pathcraft.ui/1", "panels": {"tree",
+  "inspector", "bottom"}}`, each `{"collapsed", "width"}` or, the bottom panel, `{"collapsed",
+  "height"}` (in points, a size only once the user set one). It is written when a panel
+  collapses or opens and when the pointer is released after a panel's edge was dragged;
+  a window that grows or shrinks changes no stored size. An open panel starts at its stored
+  size within the room `PanelSizes` leaves the view (M2b.8), so the guard rails hold in
+  every state. A file that cannot be read (not JSON, another schema, larger than 16 KiB,
+  `panels` not an object) is a start-up notice and the panels start as by default; a value
+  that is not what its key holds (a state that is not true or false, a size outside the
+  panel's least size to 8192 points) is a notice and its default, the rest is read; other keys
+  are ignored. A store that fails is a warning, `layout_not_saved`, once for each layout.
+* *`ui.state`* gives `panels`, the same object as the file (additive, control-protocol.md).
+* *Tests* (`panels::tests`): each panel collapsed and opened by its button, its strip, a tab
+  and its key (also in a text field), with the regions' sizes; the bottom panel opened by a new
+  error (on Messages, the toast dismissed) and by a blocking finding (on Verify), and left
+  collapsed by a calculation that passes, by edits and by an error already seen; the *Show*
+  buttons opening their panels; the layout written, read at the next start and applied (a
+  collapsed state, a remembered width, stored sizes); a dragged width stored on release and a
+  narrower window storing nothing; malformed files and values; a failing store; the view's
+  share of 1280 × 800 with every panel collapsed (at least the review's 55 %). `layout_tests`
+  script the panels collapsing and opening over the calculated pocket job (through the ribbon's
+  tabs and a playback) and the state of review C28 with every panel collapsed, at 800 × 600,
+  1280 × 800 and 1920 × 1080, and check a collapsed panel's size besides the guard rails.
 
 **Built: the basics (M2b.14, UX-7).** `pathcraft_ui_egui::shortcuts` and `basics`; each key and
 each answer of the prompt runs the code its button runs, so the same commands, and is listed
@@ -2512,7 +2657,8 @@ in `actions` (`SHORTCUTS`; *Save changes* and *Don't save* in `ACTIONS`, *Cancel
   nothing on any other node; Enter in a field of an
   editor applies that editor (the operation, part, setup and tool editors and the new ones);
   F fits the 3D view, 1–4 are its Top, Front, Right and Iso views; Space plays and pauses an
-  open playback, or opens one (Simulate). A key fires only where it cannot mean something
+  open playback, or opens one (Simulate), and Left and Right step it back and on (Back,
+  Forward; M2b.22). A key fires only where it cannot mean something
   else (`actions::When`): while a text field has focus only the Ctrl+N/O/S/Shift+S keys (no
   field uses them) and Enter; Ctrl+Z and Ctrl+Y are the field's own undo there; the plain keys
   fire only while no widget has keyboard focus, so a focused button keeps Space and Enter,
@@ -2520,7 +2666,7 @@ in `actions` (`SHORTCUTS`; *Save changes* and *Don't save* in `ACTIONS`, *Cancel
   prompt is open. A key does what its button would, where the button
   could (Ctrl+Z with nothing to undo does nothing). Each button's tooltip names its keys
   ("Shortcut: Ctrl+S"), the ribbon's, the editors' apply buttons, *Remove part*, the 3D view's
-  Fit and views and the playback's Play and Pause.
+  Fit and views and the playback's Play, Pause, Back and Forward.
 * *The unsaved edits prompt* replaces the "Discard unsaved edits" checkbox (review R1). When
   New job, Open (typed, Open…, Open recent, an example, a dropped job file) or the window's
   close button would replace a job with unsaved edits (`job.get`'s `modified`), a modal asks
@@ -2771,6 +2917,83 @@ Geometry & operations tabs, the tool library window and the strip's setup select
   tree; the byte-identical pocket script and `every_ui_action_maps_to_a_registry_id` (which
   now clicks every kind of node, the fold buttons and the program's buttons) pass. Snapshot
   screens `machine` and `program`.
+
+**Built: the job tree, step 2 (M2b.18, UX-11, D56).** What the job still needs shows in
+the tree, in the place it will be, and replaces the rejected step strip of M2b.7: no bar is
+added, and the tree already on screen carries it (`Shell::todos`, `job_tree::Todo`).
+
+* *Placeholders*, in the order of the work (the owner on #140): **Choose the machine** under
+  Machine while the job's machine is not in the machine library (and not inline; the Machine
+  row then reads "not in the library"); **Import a part** under Parts while it has none,
+  unless every operation is a facing, which needs none; **Add a setup** while it has none;
+  **Add an operation** under a setup without one (**Switch on an operation** when all of its
+  are switched off), before its program; and **Calculate** under a setup's program while it is
+  not calculated ("generate, post and verify") or out of date ("the job changed since"). A
+  tool is no step: a job without tools lacks nothing, because an operation's Tool choice
+  offers the tool library's tools beside the job's (below). The job format requires a setup's
+  stock, material and coordinate origin, so no job lacks them and no placeholder stands for
+  them. Each row is quieter than a node (its icon in the hint colour), with what it takes in
+  the hint colour ("Import a part, STL, 3MF, STEP, DXF or SVG"). A placeholder never blocks: a
+  setup can be added before a part, a tool by hand with *Add tool* at any time, and every
+  ribbon button stays where it is.
+* *The next step*: the first placeholder reads "Next: import a part" in the accent, its row
+  outlined. Where a fold hides it (a setup), the folded node's row carries the mark and the
+  hint; while the new setup's or operation's editor is open, that new item's row stands in
+  the placeholder's place and carries it. So exactly one row is the next step while anything
+  is missing, and none once the job is calculated as it is. A folded setup's
+  row shows its program's status.
+* *A placeholder only navigates* (`Selection::Todo`): it is a row of the flat list like any
+  node, selected by a click or the keyboard, labelled "To do: import a part", "To do: add an
+  operation to top", "To do: calculate top" (`job_tree::TODO`, in `actions::LOCAL_PREFIXES`).
+  The inspector shows where its step is done: the machine's choice, the parts with the
+  Geometry tab shown, the new setup's editor, the setup's operations with the Toolpaths tab
+  shown (its Add buttons open the new operation's editor), the program with the Toolpaths
+  tab shown (*Calculate program*, M2b.23). It runs no command; the editor it shows runs the commands it
+  always ran. Once its step is done the node in its place is selected (the program after a
+  calculation, the machine once it is in the library), and an added item selects itself.
+* *Tools from the library in the operation* (`editors::tool_choice`): an operation's Tool
+  choice lists the job's tools, then the tools of the user's tool library (M2b.25; the demo
+  tools of a fresh installation among them), each read "flat6.35 (from your tool library,
+  demo)". A library tool the job holds as it is (id, cutter and presets) is offered once, as
+  the job's. Applying the operation (*Add the operation*, *Apply operation*) with a library
+  tool sends one `job.edit` in place of `op.add` or `op.update` (the action table's
+  `with_library_tool`) that copies the tool into the job as *Add to job* does
+  (`tool_library::entry_for_job`) and adds or changes the operation, so one Undo takes back
+  both ("add pocket, with tool flat6.35 from the tool library"); the validator checks the job
+  with the copy in it, on leaving a field and on applying. Where the job uses the library
+  tool's id for another tool, the copy takes a free one and a free T number, never the job
+  tool's place, and the choice says so before the apply ("added as flat6.35-2"). A new
+  operation in a job without tools starts with no tool chosen: a library tool is the user's
+  choice, never taken for granted. "No tool to choose" shows only when the job and the
+  library both have none, pointing to *Add tool* and *Save to library*.
+* *Failures on their operation*: a failed calculation marks the operations whose lines hold
+  a listed blocking finding, or that the error points at, from M2b.12's grouping by
+  operation (the lines each operation wrote, `ops`): "failed: gouge into the part (20)", or
+  "failed: 2 kinds of blocking finding (25)". The setup's other operations read "not
+  verified" in the hint colour (`OpStatus::NotVerified`): they are not the failure, but
+  nothing of the program is verified; their inspector says why. The program carries the
+  verdict, and the strip counts them apart ("1 of 2 operations failed, 1 not verified"). A
+  failure that names no operation (findings of the whole program, findings only counted, an
+  error without a place) stays on every operation, as before.
+* *Tests* (`job_tree::todo_tests`): the placeholders of no job, a new job without tools (the
+  part first, no tool asked for), then with its tool, its part, its setup, its operation,
+  calculated and edited again, each in its place with exactly one next; a job without tools
+  whose next step is the calculation once it has a part, a setup and an operation with a
+  library tool; the machine missing from the library; the next mark on a folded node and on
+  the new setup's and new operation's rows; every placeholder selecting where its step is
+  done (inspector and ribbon tab), running no command and being the one selected row; a
+  profile that cuts into a block the pocket stays clear of, failed on the profile and not
+  verified on the pocket, with the strip's count; a failure of the whole program staying on
+  every operation.
+  `every_ui_action_maps_to_a_registry_id` clicks every kind of placeholder (a session of its
+  own on a new job) and adds and changes a facing with a library tool, and the pocket script
+  stays byte-identical. The Tool choice (`editors::tool_choice::tests`,
+  `tool_library::tests`): the job's tools then the library's,
+  labelled, a clash naming the copy's id; a new operation with a library tool taking its
+  preset and adding tool and operation in one undo step that one Undo removes; an operation
+  changed to a library tool whose id the job uses copied under a free id, the job's tool left
+  as it was. Snapshot screens `tree-placeholders` (a new job without tools),
+  `tree-calculate`, `tree-failed-operation` and `op-library-tool`.
 
 **Built: export feedback (M2b.23, UX-16, D61; review findings M5, X1, M8).**
 `pathcraft_ui_egui::export`, with the export state of `status_bar`:

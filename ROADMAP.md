@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-**Stage: pre-alpha (Phase 1)** since 2026-10-27 (D37): every M0 exit criterion passes in CI · next: alpha at the end of M1 ([stages](docs/roadmap.md#stages)) · M1 under way: 17 of 18 packages in · M2: all 8 packages in, its exit criteria wait for the full CI run on `main` (D46) and the reference-GPU frame rate · M2b: 20 of 24 packages in (UI usability, ahead of the open M3 packages) · M3 under way: 12 of 14 packages in
+**Stage: pre-alpha (Phase 1)** since 2026-10-27 (D37): every M0 exit criterion passes in CI · next: alpha at the end of M1 ([stages](docs/roadmap.md#stages)) · M1 under way: 17 of 18 packages in · M2: all 8 packages in, its exit criteria wait for the full CI run on `main` (D46) and the reference-GPU frame rate · M2b: 24 of 24 packages in (UI usability, ahead of the open M3 packages) · M3 under way: 12 of 14 packages in
 
 > **Last reviewed:** 2026-10-28 (M2 close)
 

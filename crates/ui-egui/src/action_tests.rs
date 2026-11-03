@@ -92,6 +92,10 @@ fn edit_feed(s: &mut Script<'_, '_>, feed: &str) {
 /// need no job open, so each runs in a session of its own ([`START_SCREEN`]).
 fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     crate::harness::build_pocket_job(s, PART_PATH).unwrap();
+    // The job tree's placeholder for the calculation (M2b.18): it shows the program and the
+    // Toolpaths tab, and runs nothing.
+    s.click("To do: calculate top");
+    s.click("Operation pocket");
 
     // 3D selection (M2b.6): the drawing's contour picked in the view (a click on the canvas,
     // which runs nothing) becomes the pocket's geometry selection; Clear picks runs nothing.
@@ -186,20 +190,35 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Add the setup");
     s.click("Remove setup");
 
-    // A facing pass: added, moved, changed and removed.
+    // A facing pass: added with a tool of the library (M2b.18: the tool copied with it in one
+    // job.edit) and undone; added with the job's tool, moved, changed, changed to the library
+    // tool and removed.
+    let facing_feeds = |s: &mut Script<'_, '_>| {
+        for (label, text) in [
+            ("Spindle (rpm)", "18000"),
+            ("Cut feed (mm/min)", "1200"),
+            ("Plunge feed (mm/min)", "300"),
+        ] {
+            s.type_into(label, text);
+        }
+    };
+    const FLAT3: &str = "flat3 (from your tool library, demo)";
     s.click("Toolpaths");
     s.click("Add facing");
-    for (label, text) in [
-        ("Spindle (rpm)", "18000"),
-        ("Cut feed (mm/min)", "1200"),
-        ("Plunge feed (mm/min)", "300"),
-    ] {
-        s.type_into(label, text);
-    }
+    s.choose("Tool", FLAT3);
+    facing_feeds(s);
+    s.click("Add the operation");
+    s.click("Job");
+    s.click("Undo");
+    s.click("Toolpaths");
+    s.click("Add facing");
+    facing_feeds(s);
     s.click("Add the operation");
     s.click("Move up");
     s.click("Move down");
     s.type_into("Cut feed (mm/min)", "1100");
+    s.click("Apply operation");
+    s.choose("Tool", FLAT3);
     s.click("Apply operation");
     s.click("Remove operation");
 
@@ -241,7 +260,9 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.choose("Verify against part", "block");
     s.click("Apply setup");
     // Nothing calculated yet: *Calculate* beside the status bar's lock reason (M2b.23)
-    // calculates the setup as the ribbon's Calculate setup does.
+    // calculates the setup as the ribbon's Calculate setup does. The Job tab is shown, so the
+    // Toolpaths tab's group of the same name is not on screen.
+    s.click("Job");
     s.click(crate::status_bar::CALCULATE);
     // An edit leaves the failing program out of date: the 3D view's empty state calculates
     // the setup again (M2b.10), then points to the findings.
@@ -301,7 +322,14 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
 
     // Passing calculations, the view, export.
     s.click("Calculate all");
-    s.click("Reload view");
+    // The view reloads by itself (no *Reload view*, M2b.21); an operation's row shows it alone
+    // in the 3D view, or all of them again: a mask, no command.
+    s.open_menu("Operation pocket");
+    s.click(crate::view3d::SHOW_ONLY_OP);
+    s.open_menu("Operation pocket");
+    s.click(crate::view3d::DIM_OTHER_OPS);
+    s.open_menu("Operation pocket");
+    s.click(crate::view3d::SHOW_ALL_OPS);
     // The setup's program node (M2b.17): its G-code and findings in the bottom panel.
     s.click("Program of top");
     s.click(crate::editors::SHOW_GCODE);
@@ -313,20 +341,22 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Close playback");
     s.click("Job");
 
-    // Playback (M2.6): Simulate, a step back and the stock following it once the position
-    // rests; then, as after a slow request, the stock waits for Update stock.
+    // Playback (M2.6): Simulate (at step 0, M2b.22), the end and the stock following it once
+    // the position rests, a step back; then, as after a slow request, the stock waits for
+    // Refresh stock.
     s.click("Simulate");
-    s.click("Back");
+    s.click("End");
     s.wait(3);
+    s.click("Back");
     if let Some(p) = s.h.state_mut().view_mut().playback_mut() {
         p.policy.cost = 5.0;
         p.policy.measuring = false;
-        // The steps around the last one came with the follow: forget them, so Step needs a
+        // The steps around the last one came with the follow: forget them, so Forward needs a
         // request.
         p.cache = Default::default();
     }
-    s.click_button("Step");
-    s.click("Update stock");
+    s.click(crate::view3d::playback::FORWARD);
+    s.click(crate::view3d::playback::REFRESH);
     s.click("Start");
     s.click_frames("Play", 3);
     s.click_frames("Pause", 2);
@@ -495,7 +525,7 @@ fn session(recent: &RecentFiles, script: impl FnOnce(&mut Script<'_, '_>, &FakeD
 /// the dialog (into a new job), an example, a part dropped without a job, a recent part, and the
 /// 3D view's empty states of a new job, which need one without a part (M2b.10).
 type StartScript = fn(&mut Script<'_, '_>, &FakeDialog);
-const START_SCREEN: [StartScript; 7] = [
+const START_SCREEN: [StartScript; 8] = [
     |s, _| s.click("Start a new job"),
     |s, d| {
         d.pick(EXAMPLE_JOB);
@@ -518,6 +548,23 @@ const START_SCREEN: [StartScript; 7] = [
         crate::harness::fill_new_setup(s, "top", [80, 60, 15]);
         s.click("Add the setup");
         s.click(crate::empty_state::CHOOSE_OPERATION);
+    },
+    // The job tree's placeholders of a new job (M2b.18): each shows where its step is done,
+    // and runs nothing; the machine's, with the machine library missing from the shell.
+    |s, _| {
+        s.click("Start a new job");
+        s.h.state_mut().ws.machines.clear();
+        s.h.run();
+        for todo in [
+            "To do: choose the machine",
+            "To do: import a part",
+            "To do: add a setup",
+        ] {
+            s.click(todo);
+        }
+        crate::harness::fill_new_setup(s, "top", [80, 60, 15]);
+        s.click("Add the setup");
+        s.click("To do: add an operation to top");
     },
 ];
 
@@ -587,7 +634,12 @@ fn every_ui_action_maps_to_a_registry_id() {
     }
     for a in ACTIONS.iter().chain(ROWS).chain(DROPS) {
         let got = ran.get(a.label).cloned().unwrap_or_default();
-        for id in a.commands.iter().chain(a.on_failure.iter()) {
+        let all = a
+            .commands
+            .iter()
+            .chain(a.on_failure)
+            .chain(a.with_library_tool);
+        for id in all {
             assert!(got.contains(id), "{} never ran {id}: {got:?}", a.label);
         }
     }
@@ -663,7 +715,12 @@ fn check_session<'a>(
 
     // The table names only registry commands.
     for a in ACTIONS {
-        for id in a.commands.iter().chain(a.on_failure.iter()) {
+        let all = a
+            .commands
+            .iter()
+            .chain(a.on_failure)
+            .chain(a.with_library_tool);
+        for id in all {
             assert!(
                 registry.contains(*id),
                 "{}: {id} is no registry id",
@@ -691,8 +748,11 @@ fn check_session<'a>(
         let records = &log[step.log.clone()];
         for r in records {
             let id = r.id.as_str();
-            let named =
-                action.is_some_and(|a| a.commands.contains(&id) || a.on_failure.contains(&id));
+            let named = action.is_some_and(|a| {
+                a.commands.contains(&id)
+                    || a.on_failure.contains(&id)
+                    || a.with_library_tool.contains(&id)
+            });
             let follow = id == FOLLOW && r.params["include_path"] == json!(false);
             if follow && action.is_none() {
                 follows += 1;

@@ -405,8 +405,7 @@ impl<'h, 'a> Script<'h, 'a> {
         self.record(label, from);
     }
 
-    /// Clicks the button labelled `label`, for a label another widget shares (the playback
-    /// bar's *Step* button and its step slider).
+    /// Clicks the button labelled `label`, for a label another widget shares.
     pub fn click_button(&mut self, label: &str) {
         self.reveal(label);
         let from = self.h.state().log().len();
@@ -414,6 +413,17 @@ impl<'h, 'a> Script<'h, 'a> {
         self.h.get_by_role_and_label(role, label).scroll_to_me();
         self.h.run();
         self.h.get_by_role_and_label(role, label).click();
+        self.h.run();
+        self.record(label, from);
+    }
+
+    /// Opens the menu of the widget labelled `label` with a secondary click (a job tree
+    /// operation row's, M2b.21).
+    pub fn open_menu(&mut self, label: &str) {
+        let from = self.h.state().log().len();
+        self.h.get_by_label(label).scroll_to_me();
+        self.h.run();
+        self.h.get_by_label(label).click_secondary();
         self.h.run();
         self.record(label, from);
     }

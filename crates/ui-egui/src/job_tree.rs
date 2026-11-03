@@ -15,8 +15,33 @@
 //!
 //! The rows are built as data first ([`Shell::tree_rows`]) and drawn after, one line each, so
 //! the tree can be tested without drawing it and walked row by row (keyboard traversal,
-//! M2b.24). Placeholder rows for what is missing (M2b.18) are further [`Row`]s of that list,
-//! built in [`Shell::tree_rows`] beside the nodes they stand for.
+//! M2b.24).
+//!
+//! **What is missing** (M2b.18, UX-11, D56) shows in the tree too, as placeholder rows in the
+//! place the thing will be, in the order of the work (the owner on #140): the machine to
+//! choose when the job's is not in the machine library, a part while the job has none (unless
+//! every operation is a facing, which needs none), a setup while it has none, an operation for
+//! a setup without an enabled one, and the calculation of a setup's program while it is not
+//! calculated or out of date ([`Todo`], [`Shell::todos`]). A tool is no step of its own: an
+//! operation's Tool choice offers the job's tools and those of the user's tool library, and
+//! applying the operation copies a library tool into the job, so a job without tools lacks
+//! nothing. The job format requires the rest (a setup's stock, material and coordinate
+//! origin), so a job never lacks them. The first placeholder is the **next** step: its row
+//! reads "Next: import a part" in the accent, outlined; where a fold or the editor of the new
+//! item hides it, the row standing for it (the folded node, the new item's row) is marked
+//! instead, so exactly one row is the next one while anything is missing. A placeholder never
+//! blocks: a setup can be added before a part. Its row only navigates ([`Selection::Todo`]):
+//! the inspector shows where the step is done (the new setup's editor, the machine's choice,
+//! the parts, the program) and the ribbon shows the tab for it (Geometry to import a part,
+//! Toolpaths for an operation and for Calculate). It runs no command
+//! (`actions::LOCAL_PREFIXES`).
+//!
+//! **Failures on their operation** (M2b.18): a calculation that failed marks the operations
+//! with blocking findings in their own lines (M2b.12's grouping by operation, through the
+//! lines each operation wrote), "failed: gouge into the part (20)"; the setup's other
+//! operations read "not verified", and the program carries the verdict. A failure that names
+//! no operation (findings of the whole program, an error with no operation) stays on all of
+//! them. A folded setup's row shows its program's status.
 //!
 //! Each row's accessibility label names its node ("Setup top", "Operation pocket",
 //! "Library tool flat6.35"; [`Row::label`]), which tests and agents click; its text shows the
@@ -57,11 +82,126 @@ pub const NEW_OPERATION: &str = "New operation";
 /// The start of the label of a row's fold button: "Fold Tool library", "Unfold Setup top".
 pub const FOLD: &str = "Fold ";
 pub const UNFOLD: &str = "Unfold ";
+/// The start of a placeholder row's label (M2b.18): "To do: import a part".
+pub const TODO: &str = "To do: ";
+
+/// Something the job still needs, shown as a placeholder row where it will be (M2b.18).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Todo {
+    /// The job's machine is not in the machine library (and not inline).
+    Machine,
+    /// The job has no part, and an operation may need one.
+    Part,
+    /// The job has no setup.
+    Setup,
+    /// The setup has no enabled operation.
+    Operation(String),
+    /// The setup's program is not calculated, or out of date.
+    Calculate(String),
+}
+
+impl Todo {
+    /// Its row's label: "To do: add an operation to top".
+    pub fn label(&self) -> String {
+        match self {
+            Todo::Machine => format!("{TODO}choose the machine"),
+            Todo::Part => format!("{TODO}import a part"),
+            Todo::Setup => format!("{TODO}add a setup"),
+            Todo::Operation(s) => format!("{TODO}add an operation to {s}"),
+            Todo::Calculate(s) => format!("{TODO}calculate {s}"),
+        }
+    }
+
+    /// The setup it belongs to, which selecting it makes the active one.
+    pub fn setup(&self) -> Option<&str> {
+        match self {
+            Todo::Operation(s) | Todo::Calculate(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// The ribbon tab where its step is done, which selecting it shows.
+    pub fn tab(&self) -> Option<crate::RibbonTab> {
+        match self {
+            Todo::Part => Some(crate::RibbonTab::Geometry),
+            Todo::Operation(_) | Todo::Calculate(_) => Some(crate::RibbonTab::Toolpaths),
+            Todo::Machine | Todo::Setup => None,
+        }
+    }
+
+    /// The node selected in its place once its step is done.
+    pub fn done(&self) -> Selection {
+        match self {
+            Todo::Machine => Selection::Machine,
+            Todo::Part => Selection::Parts,
+            Todo::Setup => Selection::None,
+            Todo::Operation(s) => Selection::Setup(s.clone()),
+            Todo::Calculate(s) => Selection::Program(s.clone()),
+        }
+    }
+
+    /// Whether `selection` is the new item whose row stands in its place while that item's
+    /// editor is open (`active` is the active setup).
+    fn new_item(&self, selection: &Selection, active: Option<&str>) -> bool {
+        match (self, selection) {
+            (Todo::Setup, Selection::NewSetup) => true,
+            (Todo::Operation(s), Selection::NewOp(_)) => active == Some(s.as_str()),
+            _ => false,
+        }
+    }
+
+    /// The row that stands for it while it is folded away: the node it is under.
+    fn folded_under(&self) -> Option<Selection> {
+        match self {
+            Todo::Operation(s) | Todo::Calculate(s) => Some(Selection::Setup(s.clone())),
+            Todo::Machine | Todo::Part | Todo::Setup => None,
+        }
+    }
+}
+
+/// A placeholder as the tree shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TodoItem {
+    pub todo: Todo,
+    /// What to do, to follow "Next: ": "import a part".
+    pub what: String,
+    /// Why, or what it takes, in the hint colour: "the operations need one".
+    pub why: String,
+    /// Where it is done, on hovering it and in the inspector.
+    pub place: String,
+}
+
+impl TodoItem {
+    /// The hint of the next step: "Next: import a part".
+    pub fn hint(&self) -> String {
+        format!("Next: {}", self.what)
+    }
+
+    /// Its row's name while it is not the next step: "Import a part".
+    pub fn name(&self) -> String {
+        let mut c = self.what.chars();
+        match c.next() {
+            Some(f) => f.to_uppercase().chain(c).collect(),
+            None => String::new(),
+        }
+    }
+
+    fn icon(&self) -> Icon {
+        match self.todo {
+            Todo::Machine => Icon::Machine,
+            Todo::Operation(_) => Icon::Add,
+            Todo::Part => Icon::Import,
+            Todo::Setup => Icon::AddSetup,
+            Todo::Calculate(_) => Icon::Calculate,
+        }
+    }
+}
 
 /// The start of each row's label, by the node it stands for. A row's label is the start and
 /// the node's id ("Setup top"), or the start alone for a group.
 pub const ROW_LABELS: &[&str] = &[
     MACHINE,
+    TODO,
     TOOLS,
     "Tool ",
     NEW_TOOL,
@@ -106,6 +246,7 @@ pub fn label(node: &Selection) -> Option<String> {
         Selection::Op(id) => format!("Operation {id}"),
         Selection::NewOp(_) => NEW_OPERATION.to_owned(),
         Selection::Program(id) => format!("Program of {id}"),
+        Selection::Todo(t) => t.label(),
     })
 }
 
@@ -139,6 +280,9 @@ pub struct Row {
     pub tooltip: Option<String>,
     /// What the 3D view picked of it (M2b.6), shown under the row.
     pub picked: Option<String>,
+    /// The next step (M2b.18), "Next: import a part": on its placeholder row, or on the row that
+    /// stands for it while a fold or its new item's editor hides the placeholder.
+    pub next: Option<String>,
 }
 
 impl Row {
@@ -155,7 +299,26 @@ impl Row {
             active: false,
             tooltip: None,
             picked: None,
+            next: None,
         }
+    }
+
+    /// A placeholder row (M2b.18).
+    fn todo(depth: u8, item: &TodoItem) -> Row {
+        let mut r = Row::new(
+            depth,
+            Selection::Todo(item.todo.clone()),
+            item.icon(),
+            item.name(),
+        )
+        .value(&item.why);
+        r.tooltip = Some(item.place.clone());
+        r
+    }
+
+    /// Whether it is a placeholder row (M2b.18).
+    pub fn is_todo(&self) -> bool {
+        matches!(self.node, Selection::Todo(_))
     }
 
     fn value(mut self, value: impl Into<String>) -> Row {
@@ -163,13 +326,19 @@ impl Row {
         self
     }
 
-    /// What the row shows, as one text: "pocket, to -4 mm · T1, out of date".
+    /// What the row shows, as one text: "pocket, to -4 mm · T1, out of date"; the next step's
+    /// hint where its name does not say it ("Setup top, not calculated, Next: calculate").
     pub fn text(&self) -> String {
         let mut t = self.name.clone();
-        for part in [Some(&self.value), self.status.as_ref().map(|s| &s.text)]
-            .into_iter()
-            .flatten()
-            .filter(|p| !p.is_empty())
+        let next = self.next.as_ref().filter(|n| **n != self.name);
+        for part in [
+            Some(&self.value),
+            self.status.as_ref().map(|s| &s.text),
+            next,
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|p| !p.is_empty())
         {
             t.push_str(", ");
             t.push_str(part);
@@ -183,6 +352,8 @@ pub(crate) fn status_look(status: &OpStatus) -> (Icon, Color32) {
     match status {
         OpStatus::Verified => (Icon::Verified, theme::color::OK),
         OpStatus::Failed(_) => (Icon::Error, theme::color::ERROR),
+        // Not the failure: the program's row carries it (M2b.18).
+        OpStatus::NotVerified(_) => (Icon::Info, theme::color::HINT),
         OpStatus::OutOfDate => (Icon::OutOfDate, theme::color::WARNING),
         OpStatus::Disabled => (Icon::Disabled, theme::color::HINT),
     }
@@ -382,6 +553,140 @@ impl Shell {
         ProgramState::Judged(crate::findings::Verdict::of(outcome, &calc.report))
     }
 
+    /// What the open job still needs, in shop order (M2b.18): the first is the next step.
+    /// Empty without a job, and for a job that has everything (calculated, as it is now).
+    pub fn todos(&self) -> Vec<TodoItem> {
+        let mut out = Vec::new();
+        let Some(j) = &self.ws.job else {
+            return out;
+        };
+        let job = &j.job;
+        let item = |todo, what: &str, why: String, place: &str| TodoItem {
+            todo,
+            what: what.to_owned(),
+            why,
+            place: place.to_owned(),
+        };
+        // The machine: one the library knows, or an inline one.
+        if let Some(id) = j.machine_id()
+            && job["machine"].get("inline").is_none()
+            && !self.ws.machines.iter().any(|m| m["id"] == id)
+        {
+            out.push(item(
+                Todo::Machine,
+                "choose the machine",
+                format!("{id} is not in the machine library"),
+                "The inspector shows the machine's choice: one machine of your library for the \
+                 whole job.",
+            ));
+        }
+        // Facing works on the stock alone: a job whose operations are all facings needs no
+        // part.
+        let ops: Vec<&Value> = (0..j.setups().len()).flat_map(|s| j.ops(s)).collect();
+        let only_facing = !ops.is_empty() && ops.iter().all(|o| op_kind(o) == "facing");
+        if j.ids("parts").is_empty() && !only_facing {
+            out.push(item(
+                Todo::Part,
+                "import a part",
+                "STL, 3MF, STEP, DXF or SVG".to_owned(),
+                "The Geometry tab imports it (Import part…); a file dropped on the window is \
+                 imported too.",
+            ));
+        }
+        if j.setups().is_empty() {
+            out.push(item(
+                Todo::Setup,
+                "add a setup",
+                "its stock, material and origin".to_owned(),
+                "The inspector shows the new setup's editor: the stock, its material and the \
+                 coordinate origin.",
+            ));
+        }
+        for (s, setup) in j.setups().iter().enumerate() {
+            let id = setup["id"].as_str().unwrap_or_default().to_owned();
+            let all = j.ops(s).len();
+            let enabled = j.ops(s).iter().filter(|o| o["enabled"] != false).count();
+            if enabled == 0 {
+                out.push(if all == 0 {
+                    item(
+                        Todo::Operation(id.clone()),
+                        "add an operation",
+                        "Toolpaths tab".to_owned(),
+                        "The Toolpaths tab adds one to this setup: choose its kind there, and its \
+                         tool from the job's or from your tool library.",
+                    )
+                } else {
+                    item(
+                        Todo::Operation(id.clone()),
+                        "switch on an operation",
+                        format!("all {all} are switched off"),
+                        "Select one of the setup's operations and switch it on in its editor, \
+                         or add one in the Toolpaths tab.",
+                    )
+                });
+                continue;
+            }
+            let why = match self.program_state(&id) {
+                ProgramState::NotCalculated => "generate, post and verify",
+                ProgramState::OutOfDate => "the job changed since",
+                ProgramState::NoOperations | ProgramState::Judged(_) => continue,
+            };
+            out.push(item(
+                Todo::Calculate(id),
+                "calculate",
+                why.to_owned(),
+                "Calculate program in the inspector, or Calculate all beside the tabs, \
+                 generates, posts and verifies the program.",
+            ));
+        }
+        out
+    }
+
+    /// A selected placeholder whose step is done gives way to the node in its place.
+    pub(crate) fn settle_todo(&mut self) {
+        let Selection::Todo(t) = &self.ws.selection else {
+            return;
+        };
+        if !self.todos().iter().any(|i| i.todo == *t) {
+            let done = t.done();
+            self.ws.selection = done;
+        }
+    }
+
+    /// An operation's status as its row and its inspector show it: a failed one names its
+    /// blocking findings (M2b.18), "failed: gouge into the part (20)", or "failed: 3 kinds of
+    /// blocking finding (25)".
+    pub(crate) fn op_status_view(&self, id: &str) -> Option<Status> {
+        let st = self.op_status(id)?;
+        let (icon, color) = status_look(&st);
+        let blocking = self.op_blocking(id);
+        let total = blocking.iter().fold(0u64, |n, (_, k)| n.saturating_add(*k));
+        let text = match (blocking.as_slice(), &st) {
+            ([(code, n)], _) => {
+                let title = crate::findings::kind_title(code);
+                let mut c = title.chars();
+                let title: String = match c.next() {
+                    Some(f) => f.to_lowercase().chain(c).collect(),
+                    None => title,
+                };
+                format!("failed: {title} ({n})")
+            }
+            ([], _) => st.label(),
+            (kinds, _) => format!(
+                "failed: {} kinds of blocking finding ({total})",
+                kinds.len()
+            ),
+        };
+        Some(Status { icon, color, text })
+    }
+
+    /// The tool library's node unfolded (it starts folded).
+    pub(crate) fn unfold_library(&mut self) {
+        if self.folded(LIBRARY) && !self.ws.fold_toggled.remove(LIBRARY) {
+            self.ws.fold_toggled.insert(LIBRARY.to_owned());
+        }
+    }
+
     /// Whether the row labelled `label` is folded; the tool library starts folded.
     fn folded(&self, label: &str) -> bool {
         (label == LIBRARY) != self.ws.fold_toggled.contains(label)
@@ -395,6 +700,14 @@ impl Shell {
             return rows;
         };
         let job = &j.job;
+        // What is missing (M2b.18), each shown in its place unless the new item's editor
+        // stands there.
+        let todos = self.todos();
+        let todo = |t: &dyn Fn(&Todo) -> bool| -> Option<&TodoItem> {
+            todos
+                .iter()
+                .find(|i| t(&i.todo) && !i.todo.new_item(&self.ws.selection, self.setup.as_deref()))
+        };
         // A node with rows under it: folded or not, and whether to add them.
         let fold = |row: &mut Row, has: bool| -> bool {
             if !has {
@@ -412,7 +725,18 @@ impl Shell {
         if inline {
             m.tooltip = Some(format!("{machine} (inline in the job)"));
         }
+        let choose = todo(&|t| *t == Todo::Machine);
+        if choose.is_some() {
+            m.status = Some(Status {
+                icon: Icon::Warning,
+                color: theme::color::WARNING,
+                text: "not in the library".to_owned(),
+            });
+        }
         rows.push(m);
+        if let Some(i) = choose {
+            rows.push(Row::todo(1, i));
+        }
 
         // The tools, and the user's library.
         let tools = job["tools"].as_array().cloned().unwrap_or_default();
@@ -466,6 +790,9 @@ impl Shell {
             Row::new(0, Selection::Parts, Icon::Part, "Parts").value(count(parts.len(), "part"));
         let open = fold(&mut p, !parts.is_empty());
         rows.push(p);
+        if let Some(i) = todo(&|t| *t == Todo::Part) {
+            rows.push(Row::todo(1, i));
+        }
         if open {
             for part in &parts {
                 let id = part["id"].as_str().unwrap_or_default();
@@ -501,6 +828,10 @@ impl Shell {
                 ));
             }
             let open = fold(&mut r, true);
+            if !open {
+                // Folded, it shows what its program shows.
+                r.status = Some(self.program_state(&id).status());
+            }
             rows.push(r);
             if !open {
                 continue;
@@ -527,15 +858,11 @@ impl Shell {
                 let kind = op_kind(op);
                 let mut r = Row::new(1, Selection::Op(op_id.to_owned()), kind_icon(&kind), op_id)
                     .value(op_value(job, op, op_id, &kind));
-                r.status = self.op_status(op_id).map(|st| {
-                    let (icon, color) = status_look(&st);
-                    Status {
-                        icon,
-                        color,
-                        text: st.label(),
-                    }
-                });
-                r.tooltip = Some(labels::op_name(op_id, &kind));
+                r.status = self.op_status_view(op_id);
+                r.tooltip = Some(format!(
+                    "{}\nRight-click: show it alone or dim the others in the 3D view",
+                    labels::op_name(op_id, &kind)
+                ));
                 r.picked = self.picked_note_for_op(op_id);
                 rows.push(r);
             }
@@ -548,6 +875,9 @@ impl Shell {
                     kind_icon(kind),
                     format!("New {}…", labels::op_kind(kind).to_lowercase()),
                 ));
+            }
+            if let Some(i) = todo(&|t| *t == Todo::Operation(id.clone())) {
+                rows.push(Row::todo(1, i));
             }
             let lines: usize = self
                 .program_files(&id)
@@ -563,6 +893,9 @@ impl Shell {
                 Row::new(1, Selection::Program(id.clone()), Icon::Program, "Program").value(value);
             r.status = Some(state.status());
             rows.push(r);
+            if let Some(i) = todo(&|t| *t == Todo::Calculate(id.clone())) {
+                rows.push(Row::todo(2, i));
+            }
         }
         if self.ws.selection == Selection::NewSetup {
             rows.push(Row::new(
@@ -572,17 +905,41 @@ impl Shell {
                 "New setup…",
             ));
         }
+        if let Some(i) = todo(&|t| *t == Todo::Setup) {
+            rows.push(Row::todo(0, i));
+        }
+        // The next step: its placeholder, or the row standing for it (M2b.18).
+        if let Some(first) = todos.first() {
+            let stand_in = |r: &Row| {
+                r.node == Selection::Todo(first.todo.clone())
+                    || first.todo.new_item(&r.node, self.setup.as_deref())
+            };
+            let folded = |r: &Row| {
+                r.folded == Some(true) && first.todo.folded_under().as_ref() == Some(&r.node)
+            };
+            let at = rows
+                .iter()
+                .position(stand_in)
+                .or_else(|| rows.iter().position(folded));
+            if let Some(r) = at.and_then(|k| rows.get_mut(k)) {
+                if r.is_todo() {
+                    r.name = first.hint();
+                }
+                r.next = Some(first.hint());
+            }
+        }
         rows
     }
 
     /// The left panel: the job tree.
     pub(crate) fn left_ui(&mut self, ui: &mut Ui) {
-        theme::heading(ui, "Job tree");
-        ui.add_space(theme::space::XS);
+        // The heading and its collapse button are the panel's (`Shell::side_header`, M2b.9).
         if self.ws.job.is_none() {
             theme::label(ui, "No job open: create or open one in the Job tab");
             return;
         }
+        // A placeholder whose step was done gives way to the node in its place (M2b.18).
+        self.settle_todo();
         let rows = self.tree_rows();
         // One Tab stop (M2b.24): the selected row takes the keyboard focus, or the first row
         // while none is selected; the arrow keys move from there.
@@ -591,6 +948,16 @@ impl Shell {
         self.ws.tree_focus = focus_id;
         let mut select = None;
         let mut toggle = None;
+        // The operations the 3D view draws (the selected setup's calculated toolpath): their
+        // rows' menu shows one alone or dims the others (M2b.21).
+        let view_ops: Vec<String> = self
+            .view
+            .operations()
+            .iter()
+            .map(|o| o.op.clone())
+            .collect();
+        let focused = self.view.focus().cloned();
+        let mut focus = None;
         // A node selected from elsewhere (Locate, a pick in the 3D view, a ribbon button) is
         // scrolled into view once.
         let reveal = self.ws.tree_shown != self.ws.selection;
@@ -602,7 +969,10 @@ impl Shell {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 for (i, row) in rows.iter().enumerate() {
                     let selected = self.row_selected(row);
-                    let (clicked, folded) = row_ui(ui, row, selected, i == focus_at);
+                    let (clicked, folded, response) = row_ui(ui, row, selected, i == focus_at);
+                    if let Selection::Op(op) = &row.node {
+                        op_menu(&response, op, &view_ops, focused.as_ref(), &mut focus);
+                    }
                     if selected && reveal {
                         let top = ui.cursor().top() - ROW_HEIGHT - 1.0;
                         let at = egui::pos2(ui.min_rect().left(), top);
@@ -658,6 +1028,9 @@ impl Shell {
         {
             self.select(node);
         }
+        if let Some(f) = focus {
+            self.view.set_focus(f);
+        }
     }
 
     /// The row labelled `label`, if the tree shows it.
@@ -667,9 +1040,8 @@ impl Shell {
 
     /// *Show tool library*: the library's node selected and unfolded.
     pub(crate) fn show_library(&mut self) {
-        if self.folded(LIBRARY) && !self.ws.fold_toggled.remove(LIBRARY) {
-            self.ws.fold_toggled.insert(LIBRARY.to_owned());
-        }
+        self.unfold_library();
+        self.expand(crate::panels::Pane::Tree);
         self.select(Selection::Library);
     }
 
@@ -683,6 +1055,48 @@ impl Shell {
     fn row_selected(&self, row: &Row) -> bool {
         row.node == self.ws.selection
     }
+}
+
+/// The menu of an operation's row (a secondary click): the 3D view shows the operation alone,
+/// dims the others, or shows all (M2b.21). Only for an operation the view draws; what is
+/// chosen goes to `focus`.
+fn op_menu(
+    response: &egui::Response,
+    op: &str,
+    view_ops: &[String],
+    focused: Option<&crate::view3d::OperationFocus>,
+    focus: &mut Option<Option<crate::view3d::OperationFocus>>,
+) {
+    use crate::view3d::OperationFocus;
+    let drawn = view_ops.iter().any(|o| o == op);
+    response.context_menu(|ui| {
+        let why = "Calculate the setup first: the 3D view has no toolpath of this operation";
+        for (label, only) in [
+            (crate::view3d::SHOW_ONLY_OP, true),
+            (crate::view3d::DIM_OTHER_OPS, false),
+        ] {
+            let r = ui
+                .add_enabled(drawn, egui::Button::new(label))
+                .on_disabled_hover_text(why);
+            if r.clicked() {
+                *focus = Some(Some(OperationFocus {
+                    op: op.to_owned(),
+                    only,
+                }));
+                ui.close();
+            }
+        }
+        if ui
+            .add_enabled(
+                focused.is_some(),
+                egui::Button::new(crate::view3d::SHOW_ALL_OPS),
+            )
+            .clicked()
+        {
+            *focus = Some(None);
+            ui.close();
+        }
+    });
 }
 
 /// The widget id of the row labelled `label`: the same in every frame, so that the keyboard
@@ -788,10 +1202,10 @@ fn tree_key(ui: &Ui, id: egui::Id) -> Option<TreeKey> {
 }
 
 /// Draws one row: the fold chevron, the icon, the name and value cut to the room left, the
-/// status at the right end. Returns whether the row was clicked and whether its chevron was.
-/// Only the row that takes the keyboard focus (`focusable`) is in the Tab order; its chevron
-/// never is (Left and Right fold).
-fn row_ui(ui: &mut Ui, row: &Row, selected: bool, focusable: bool) -> (bool, bool) {
+/// status at the right end. Returns whether the row was clicked, whether its chevron was, and
+/// the row's response (an operation's row has a menu, M2b.21). Only the row that takes the
+/// keyboard focus (`focusable`) is in the Tab order; its chevron never is (Left and Right fold).
+fn row_ui(ui: &mut Ui, row: &Row, selected: bool, focusable: bool) -> (bool, bool, egui::Response) {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, ROW_HEIGHT), egui::Sense::hover());
     let sense = if focusable {
@@ -838,7 +1252,7 @@ fn row_ui(ui: &mut Ui, row: &Row, selected: bool, focusable: bool) -> (bool, boo
     }
     let clicked = response.clicked() && !folded_clicked;
     if !ui.is_rect_visible(rect) {
-        return (clicked, folded_clicked);
+        return (clicked, folded_clicked, response);
     }
     let painter = ui.painter();
     let fill = if selected {
@@ -859,6 +1273,15 @@ fn row_ui(ui: &mut Ui, row: &Row, selected: bool, focusable: bool) -> (bool, boo
             egui::StrokeKind::Inside,
         );
     }
+    if row.next.is_some() {
+        // The next step (M2b.18): outlined in the accent.
+        painter.rect_stroke(
+            rect.shrink(0.5),
+            egui::CornerRadius::same(theme::RADIUS),
+            egui::Stroke::new(1.0, theme::color::ACCENT_STROKE),
+            egui::StrokeKind::Inside,
+        );
+    }
     if row.active {
         // The active setup: an accent bar along the row's left edge.
         let bar = egui::Rect::from_min_size(rect.min, egui::vec2(3.0, ROW_HEIGHT));
@@ -873,8 +1296,12 @@ fn row_ui(ui: &mut Ui, row: &Row, selected: bool, focusable: bool) -> (bool, boo
         egui::pos2(icon_at + theme::size::ICON / 2.0, rect.center().y),
         egui::Vec2::splat(theme::size::ICON),
     );
-    let icon_color = if row.active || selected {
+    // A placeholder is quieter than a node, the next one in the accent (M2b.18).
+    let todo = row.is_todo();
+    let icon_color = if row.active || selected || (todo && row.next.is_some()) {
         theme::color::ACCENT_HIGHLIGHT
+    } else if todo {
+        theme::color::HINT
     } else {
         theme::color::LABEL
     };
@@ -904,7 +1331,11 @@ fn row_ui(ui: &mut Ui, row: &Row, selected: bool, focusable: bool) -> (bool, boo
         text_right = icon.left() - theme::space::S;
     }
     // The name, then the value in the hint colour, cut together to the room left.
-    let name_color = if selected || row.active {
+    let name_color = if todo && row.next.is_some() {
+        theme::color::ACCENT_HIGHLIGHT
+    } else if todo {
+        theme::color::LABEL
+    } else if selected || row.active {
         theme::color::HEADING
     } else {
         theme::color::TEXT
@@ -941,13 +1372,18 @@ fn row_ui(ui: &mut Ui, row: &Row, selected: bool, focusable: bool) -> (bool, boo
     if let Some(st) = &row.status {
         tip.push(format!("Status: {}", st.text));
     }
+    if let Some(n) = row.next.as_ref().filter(|n| **n != row.name) {
+        tip.push(n.clone());
+    }
     if let Some(t) = &row.tooltip {
         tip.push(t.clone());
     }
-    if !tip.is_empty() {
-        response.on_hover_text(tip.join("\n"));
-    }
-    (clicked, folded_clicked)
+    let response = if tip.is_empty() {
+        response
+    } else {
+        response.on_hover_text(tip.join("\n"))
+    };
+    (clicked, folded_clicked, response)
 }
 
 /// One line of text in `color`, cut to `width` with an ellipsis.
@@ -973,3 +1409,5 @@ fn picked_note(ui: &mut Ui, depth: u8, note: &str) {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod todo_tests;

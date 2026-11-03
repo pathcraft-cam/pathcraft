@@ -51,8 +51,8 @@ impl Shell {
                 theme::label(ui, format!("{} tools", lib.tools.len()));
                 theme::hint(
                     ui,
-                    "Select one under Tool library in the job tree: Add to job copies it into \
-                     the job.",
+                    "Choose one as an operation's tool, or select it under Tool library in the \
+                     job tree: Add to job copies it into the job.",
                 );
             }
             if lib.tools.iter().any(is_demo) {
