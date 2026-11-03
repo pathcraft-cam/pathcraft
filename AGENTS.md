@@ -1,7 +1,7 @@
 # AGENTS.md — working on PathCraft
 
 PathCraft is an MIT OR Apache-2.0, pure-Rust, multi-axis CAM program for CNC mills and routers. It
-turns parts (STL, STEP, DXF/SVG) into **verified** G-code, and runs as a desktop app, a CLI and an
+turns parts (STL, 3MF, STEP, DXF/SVG) into **verified** G-code, and runs as a desktop app, a CLI and an
 MCP server. v1.0 machines in 3 axes; the 4th axis follows in M6 and M7. Read this file fully before
 your first change. The design is in [docs/architecture.md](docs/architecture.md), the status in
 [ROADMAP.md](ROADMAP.md), and the procedures this file only names (owner questions, the companion

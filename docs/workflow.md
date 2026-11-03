@@ -69,11 +69,12 @@ git clone git@github.com:p3rd1x/pathcraft-corpus.git local/corpus
   AP242, exported by several CAD programs; NIST: "can be used without any restrictions", with an
   acknowledgement in its README). HTC and MTC are not included: NIST publishes no STEP files for
   them.
-- PathCraft pins a commit of it and checks every file against its `SHA256SUMS` before use. Files
-  are only added, never changed or removed, so old pins keep working.
+- PathCraft uses it at a pinned commit and checks every file against its `SHA256SUMS` before use
+  (the `xtask` fetch is roadmap package M3.12). Files are only added, never changed or removed,
+  so old pins keep working.
 - Its `ATTRIBUTION.md` has a row per source, under golden rule 8: no vendor sample files.
-- The simple corpus parts are generated in code (`crates/engine/src/corpus_tests.rs`, rewritten
-  by `cargo xtask golden --bless`) and live in `corpus/`.
+- The parts that can be generated in code live in `corpus/`
+  ([corpus/README.md](../corpus/README.md)).
 
 ## Worktrees
 
@@ -89,8 +90,10 @@ Bring in the latest `main` before you finish.
 
 - it allows the read-only and gate commands (`cargo xtask`, `cargo test`, `git log`, …) without
   a prompt;
-- it asks before any edit to the oracle's paths, so an owner-assigned oracle session still works
-  but no other session changes them unnoticed (AGENTS.md, "Parallel agents");
+- it asks before any edit to the oracle's paths, `.github/CODEOWNERS` or the `owner-paths`
+  workflow, so an owner-assigned oracle session still works but no other session changes them
+  unnoticed (AGENTS.md, "Parallel agents"), and before a force-push, a push to `main` and
+  `cargo xtask golden --bless`;
 - a hook runs `cargo fmt` after every edit of a `.rs` file (`.claude/hooks/fmt.sh`).
 
 Personal additions go in `.claude/settings.local.json` (gitignored by Claude Code).
