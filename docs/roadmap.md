@@ -333,15 +333,45 @@ Exit criteria:
 - [ ] Rest machining after a 6 mm rough with a 2 mm tool: coverage ≥ 99.5 % and removed volume = the analytic remaining volume ±2 %.
 - [ ] Cycle-time estimate within ±10 % of the times measured on two real machines (owner-provided logs).
 
-## M5 — v1.0 release (≈ 192 h)
+## M5 — v1.0 release (≈ 218 h)
 
 Blocked by: —
 
 Scope: the committed v1 controllers (GRBL 1.1, Smoothieware, LinuxCNC) with goldens, plus each
 conditional one (grblHAL, Mach3/4, FluidNC) that the owner signs off; machine library (≥ 8 popular desktop
 machines); engraving (single-line font from the `PATHCRAFT_FONTS_DIR` build input, V-carve basic); PCB stock workflow (PCB blank material, isolation and engraving from SVG or DXF; Gerber import follows in v1.x); docs site;
-installers for Windows, macOS and Linux; MCP tool docs and an agent tutorial. Oracle (owner
+installers for Windows, macOS and Linux (the release packaging below); MCP tool docs and an agent tutorial. Oracle (owner
 approval): V-bit, chamfer and engraver sweep on the 0.01 mm tiles ([oracle.md](oracle.md) §3).
+
+Added by the owner (2026-11-03), part of v1.0: **release packaging** (≈ 26 h). Today the two
+executables (`pathcraft`, and `pathcraft-cli`, which is also the MCP server) find the machine
+library and the start screen's examples only in the directory they are started from
+(`./machines`, `./corpus`), so they work from a checkout but not from a shortcut.
+
+1. **Start anywhere** (≈ 8 h; may be done before M5 as a `chore:` pull request): the built-in
+   machine library and the examples are compiled into the binaries, the user's own machines
+   and tools live in the configuration directory (beside the settings and the tool library),
+   and `--machines` and the `PATHCRAFT_*` variables stay for development. On Windows the
+   C runtime is linked statically (`+crt-static`) or shipped, checked on a clean Windows. A
+   portable zip is usable from here on.
+2. **Installers** (≈ 12 h) with `cargo-packager` (a build tool, not shipped; its licence read
+   before use), one configuration for all platforms: Windows, a per-user NSIS setup (no
+   administrator rights) with Start menu entry, uninstall entry and `pathcraft-cli` on the
+   PATH as an option, plus a portable zip; Linux, an AppImage and a `.deb` with `.desktop`
+   file, icon and file type; macOS, an `.app` in a `.dmg` for Intel and Apple Silicon. The
+   icon in every size a platform needs, from the one drawn in code. Every package carries the
+   licence texts (`ATTRIBUTION.md`, the egui font licences, the MPL-2.0 note naming where
+   jagua-rs's source is).
+3. **Release workflow** (≈ 6 h), on version tags only: builds every platform, attaches the
+   packages and their SHA-256 checksums to a GitHub release, and checks the reproducible
+   build. A new installer installs over the old version; a notify-only update check, and
+   winget, Homebrew and Flathub, may follow in v1.x.
+
+**Unsigned** (owner decision, 2026-11-03): v1.0 ships without code signing. Integrity comes
+from the published checksums and the reproducible build; the docs show the first start per
+platform (Windows: "More info" → "Run anyway"; macOS: allowing the app once under Privacy &
+Security, or building from source). Signing is taken up only if users ask for it or someone
+sponsors it (roadmap, "Open").
 
 Added by the owner (2026-11-02), part of v1.0:
 
@@ -386,6 +416,7 @@ Exit criteria:
 - [ ] Each v1 dialect's output is accepted by the real controller or its official simulator, *in the owner's lab* (owner signs off; ≥ 3 test parts cut per dialect family).
 - [ ] Fuzzing: 24 h `cargo fuzz` on the gcode parser and importers with no panics (corpus checked in).
 - [ ] Clean `cargo deny`, complete ATTRIBUTION.md, reproducible release builds (two builders, same hash).
+- [ ] Release packaging: a test starts the app and the CLI in an empty directory with no `PATHCRAFT_*` variables, and both find the built-in machine library and examples; on a clean Windows, Linux and macOS machine the package installs, starts from the menu, runs the corpus pocket job to a verified program, and uninstalls without leftovers outside the configuration directory; every release asset has its published checksum.
 - [ ] V-carving on corpus text and a drawing with sharp inside corners, with and without flat bottom: 0 gouges; wall depth within `tol.gouge` of the analytic V depth; every place neither tool reaches is a warning with its location (a test removes the corner cleanup and checks the warnings appear).
 - [ ] Nesting a corpus sheet of mixed DXF, SVG and mesh parts: the oracle finds 0 gouges in any neighbouring part, every gap is at least the set separation, and the same stored job gives byte-identical G-code on every platform.
 - [ ] Laser: injected faults (beam on during a rapid, power above the machine's range, a program ending with the beam on) are each caught at their line; the laser corpus part passes the oracle.
@@ -520,8 +551,14 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - GRBL 1.1 sign-off path: the owner has no GRBL hardware yet and GRBL has no official simulator.
   Decide before M5 (for example an Arduino Uno with a CNC shield running GRBL 1.1, ~€20–30, for
   acceptance; a real GRBL machine for the "parts cut" criterion).
-- Release signing (Apple developer account, Windows code-signing certificate) costs money: owner
-  decision before M5.
+- Release signing: v1.0 ships unsigned (owner, 2026-11-03; M5, "release packaging"). If users
+  ask for it or a sponsor pays: macOS needs the Apple Developer Program (99 USD a year,
+  notarisation included); Windows options are SignPath Foundation (free, needs a public
+  repository, a verifiable reputation, an OSI licence for all components, which may question
+  the Ubuntu Font Licence of egui's bundled font, and names "SignPath Foundation" as the
+  publisher), a Certum open-source certificate (about €30–70 a year plus a smart card, signed
+  by hand, not in CI) or a commercial OV certificate (about €100–400 a year). Azure Artifact
+  Signing is not open to individuals outside the USA and Canada.
 - Files (M2b.5): winit 0.30 passes dropped files on from X11, Windows and macOS but not from
   its Wayland backend, so drag-and-drop does nothing in a native Wayland session (the start
   screen says so); it comes with a winit that supports it, or the app could offer X11 there.
