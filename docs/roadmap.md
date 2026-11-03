@@ -296,9 +296,9 @@ Goal: the committed v1 controllers (GRBL 1.1, Smoothieware, LinuxCNC) with golde
 conditional one (grblHAL, Mach3/4, FluidNC) the owner signs off; a machine library (≥ 8 desktop
 machines); single-line engraving (font from the `PATHCRAFT_FONTS_DIR` build input); a PCB stock
 workflow (isolation and engraving from SVG or DXF; Gerber in v1.x); a docs site; installers for
-Windows, macOS and Linux (release packaging, below); MCP tool docs and an agent tutorial. The oracle (owner approval) gains
-the V-bit, chamfer and engraver sweep ([oracle.md](oracle.md) §3). Added by the owner
-(2026-11-02):
+Windows, macOS and Linux (release packaging, below); MCP tool docs and an agent tutorial. The oracle
+(owner approval) gains the V-bit, chamfer and engraver sweep ([oracle.md](oracle.md) §3). Added by
+the owner (2026-11-02):
 
 * **V-carving** (≈ 24 h, after M4's rest machining): V-bit walls from the region's medial axis
   (depth from the bit angle and local width, limited by the bit's depth), and a **flat-bottom
