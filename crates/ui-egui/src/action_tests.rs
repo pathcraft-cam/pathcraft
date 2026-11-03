@@ -241,7 +241,9 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.choose("Verify against part", "block");
     s.click("Apply setup");
     // Nothing calculated yet: *Calculate* beside the status bar's lock reason (M2b.23)
-    // calculates the setup as the ribbon's Calculate setup does.
+    // calculates the setup as the ribbon's Calculate setup does. The Job tab is shown, so the
+    // Toolpaths tab's group of the same name is not on screen.
+    s.click("Job");
     s.click(crate::status_bar::CALCULATE);
     // An edit leaves the failing program out of date: the 3D view's empty state calculates
     // the setup again (M2b.10), then points to the findings.
