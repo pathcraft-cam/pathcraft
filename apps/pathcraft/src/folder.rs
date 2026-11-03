@@ -62,7 +62,11 @@ mod tests {
     /// A relative path or a folder that is not there is refused before anything starts.
     #[test]
     fn only_an_existing_absolute_folder_is_shown() {
-        assert!(check("relative/dir").unwrap_err().contains("not an absolute path"));
+        assert!(
+            check("relative/dir")
+                .unwrap_err()
+                .contains("not an absolute path")
+        );
         let gone = std::env::temp_dir().join(format!("pathcraft-gone-{}", std::process::id()));
         let gone = gone.to_str().unwrap();
         assert!(check(gone).unwrap_err().contains("is not a folder"));

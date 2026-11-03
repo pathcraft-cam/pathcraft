@@ -2715,7 +2715,7 @@ Geometry & operations tabs, the tool library window and the strip's setup select
   is `job.run` on the job as it is, written only when the oracle passes it, and its sha256 is
   checked against the program shown. No keyboard shortcut exports; none fires while the
   prompt is open.
-* *The toast* (M5). An export that wrote its files shows a toast over the 3D view's top right
+* *The toast* (M5). An export that wrote its files shows a toast in the 3D canvas's top right
   corner: "Exported setup top: 1 file" (or "N files, one per tool"), each file as "block.T1.nc:
   T1, 169 lines" with its whole path on hovering, the folder ("in /out"), *Show folder* and
   *Dismiss*. It stays 12 seconds, longer while the pointer is on it, and gives way to an

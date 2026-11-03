@@ -88,7 +88,11 @@ fn commands(h: &Harness<'_, Shell>, from: usize) -> Vec<String> {
 }
 
 fn has_message(h: &Harness<'_, Shell>, code: &str) -> bool {
-    h.state().messages().current().iter().any(|m| m.code == code)
+    h.state()
+        .messages()
+        .current()
+        .iter()
+        .any(|m| m.code == code)
 }
 
 /// The toast after an export names every file written (one per tool for a split job) and the
@@ -102,7 +106,12 @@ fn the_toast_names_the_files_written_and_shows_their_folder() {
     let mut h = ui_with(&files, Some(&folders), None);
     open(&mut h, two_tool_job());
     click(&mut h, "Calculate all");
-    assert_eq!(h.state().export_block(), None, "{:?}", h.state().problem_lines());
+    assert_eq!(
+        h.state().export_block(),
+        None,
+        "{:?}",
+        h.state().problem_lines()
+    );
     click(&mut h, "Export");
     type_into(&mut h, "Output file", "/out/block.nc");
     assert!(h.state().export_toast().is_none());
@@ -117,7 +126,11 @@ fn the_toast_names_the_files_written_and_shows_their_folder() {
         assert_eq!(f.tool, tool);
         let text = String::from_utf8(files.get(&f.path).unwrap()).unwrap();
         assert_eq!(f.lines, text.lines().count() as u64);
-        let line = format!("{}: T{tool}, {} lines", crate::files::file_name(&f.path), f.lines);
+        let line = format!(
+            "{}: T{tool}, {} lines",
+            crate::files::file_name(&f.path),
+            f.lines
+        );
         assert_eq!(f.line(), line);
         h.get_by_label(&line);
     }
@@ -161,11 +174,7 @@ fn the_toast_names_the_files_written_and_shows_their_folder() {
     type_into(&mut h, "Output file", "/out/one.nc");
     click(&mut h, "Export G-code");
     h.get_by_label("Exported setup top: 1 file");
-    assert!(
-        h.get_by_label(SHOW_FOLDER)
-            .accesskit_node()
-            .is_disabled()
-    );
+    assert!(h.get_by_label(SHOW_FOLDER).accesskit_node().is_disabled());
 }
 
 /// *Calculate* sits beside every export reason a calculation clears (not calculated yet, out
@@ -324,7 +333,10 @@ fn exporting_a_program_out_of_date_asks_to_recalculate() {
         h.state().recalculate_prompt().map(|a| a.via.clone()),
         Some(crate::export::Via::Dialog)
     );
-    assert!(dialog.asked.borrow().is_empty(), "no dialog before the answer");
+    assert!(
+        dialog.asked.borrow().is_empty(),
+        "no dialog before the answer"
+    );
     dialog.pick("/out/node.nc");
     click(&mut h, RECALCULATE);
     assert_eq!(dialog.asked.borrow().len(), 1);

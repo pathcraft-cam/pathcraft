@@ -167,8 +167,13 @@ impl Shell {
                 "Export of setup {} stopped: another setup is active now; nothing was exported",
                 ask.setup
             );
-            self.msgs
-                .push(Severity::Error, code::EXPORT_LOCKED, text.clone(), None, None);
+            self.msgs.push(
+                Severity::Error,
+                code::EXPORT_LOCKED,
+                text.clone(),
+                None,
+                None,
+            );
             self.panel.last_export = Some(Err(text));
             return;
         }
@@ -184,8 +189,13 @@ impl Shell {
                     "Export locked after recalculating: {}; nothing was exported",
                     b.why()
                 );
-                self.msgs
-                    .push(Severity::Error, code::EXPORT_LOCKED, text.clone(), None, None);
+                self.msgs.push(
+                    Severity::Error,
+                    code::EXPORT_LOCKED,
+                    text.clone(),
+                    None,
+                    None,
+                );
                 self.panel.last_export = Some(Err(text));
             }
         }
@@ -195,9 +205,7 @@ impl Shell {
     fn folder_ready(&self, folder: Option<&str>) -> Result<(), String> {
         match (folder, &self.files.folders) {
             (None, _) => Err("The files were written without a folder in their path".to_owned()),
-            (Some(dir), None) => Err(format!(
-                "No file manager here: the files are in {dir}"
-            )),
+            (Some(dir), None) => Err(format!("No file manager here: the files are in {dir}")),
             (Some(_), Some(_)) => Ok(()),
         }
     }

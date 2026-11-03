@@ -329,8 +329,7 @@ impl Shell {
                     theme::status(ui, theme::Severity::Warning, text);
                     // *Calculate* beside a reason a calculation clears (M2b.23).
                     if b.calculate() {
-                        calculate =
-                            crate::status_bar::calculate_button(ui, CALCULATE_PROGRAM, id);
+                        calculate = crate::status_bar::calculate_button(ui, CALCULATE_PROGRAM, id);
                     }
                 }
                 None => {
