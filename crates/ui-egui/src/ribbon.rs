@@ -6,22 +6,33 @@
 //! button with its icon above the text, the rest are small buttons stacked beside it. The
 //! leftmost large button of a tab is its entry point ([`entry_point`]): the action a user
 //! starts the tab with. Every button runs registry commands or runs none; its tooltip names
-//! the action, says what it does ([`what`]) and names its commands (from [`crate::actions`],
-//! the table the UI tests check every action against), and a disabled one says why.
+//! the action and says in plain words what it does ([`what`]), why it is disabled (when it
+//! is), its keys, and last, dimmed, its commands (from [`crate::actions`], the table the UI
+//! tests check every action against; D60 keeps them visible).
+//!
+//! The ribbon is slim (M2b.19): its file buttons are the dialog ones (Open…, Save as…,
+//! Import part…, Export G-code…); a typed path is a field in a popover behind
+//! *Type a path…* ([`path_popover`]) beside them, with the button that uses it, so agents and
+//! tests still type into "Job file", "Part file" and "Output file". One action has one name
+//! (the 3D view's Simulate, the program node's "Open the Verify tab"), and one button is in the
+//! accent at a time, the next step of the job's state ([`Shell::ribbon_primary`]).
 //!
 //! The groups ([`groups`]; each name is a label of its own):
 //!
-//! * Job: New (New job, the machine and name for it), File (Open… with the file dialog; the
-//!   job file's path with Open, Open recent, Save, Save as, Save as…), History (Undo, Redo),
-//!   Setups (Add setup, Remove setup), Tools (Add tool, Show tool library);
-//! * Geometry: Import (Import part… with the file dialog; the part file's path with Import
-//!   part), Parts (where a part is moved, rotated, scaled and mirrored);
+//! * Job: New (New job, the machine and name for it), File (Open… with the file dialog, Save,
+//!   Save as…, Open recent, and *Type a path…* with the job file's path, Open and Save as),
+//!   History (Undo, Redo), Setups (Add setup, Remove setup), Tools (Add tool, Show tool
+//!   library);
+//! * Geometry: Import (Import part… with the file dialog, and *Type a path…* with the part
+//!   file's path and Import part), Parts (where a part is moved, rotated, scaled and mirrored);
 //! * Toolpaths: Add 2D, and Add 3D once the job format has 3D operations (one button per
-//!   operation kind), Order (Move up, Move down, Remove operation), Calculate (Calculate
-//!   setup);
-//! * Simulation: Playback (Play back), Verification (the report and the setup's state);
-//! * Export: Output (Export G-code… with the file dialog; the program's path with Export
-//!   G-code), Verify a file.
+//!   operation kind), Order (Move up, Move down, Remove operation), and Calculate (Calculate
+//!   setup) while the job has more than one setup: with one, the strip's Calculate all is the
+//!   same action;
+//! * Simulation: Playback (Simulate), Verification (Open the Verify tab, and the setup's state);
+//! * Export: Output (Export G-code… with the file dialog, and *Type a path…* with the
+//!   program's path and Export G-code). Verifying a program from elsewhere is a CLI command
+//!   (`pathcraft-cli verify`); the ribbon offers it once the app has it.
 
 use crate::RibbonTab;
 use crate::Shell;
@@ -58,6 +69,29 @@ pub const OP_KINDS: [(&str, &str); 7] = [
 /// The operation kinds of the Add 3D group (M3.10); the others are in Add 2D.
 pub const KINDS_3D: [&str; 3] = ["zlevel", "dropcutter", "waterline"];
 
+/// The button beside a dialog button that opens the popover with a typed path's field
+/// ([`path_popover`], M2b.19).
+pub const TYPE_PATH: &str = "Type a path…";
+
+/// The fields and buttons inside the popovers of [`TYPE_PATH`], with their tab: shown only
+/// while the popover is open (the UI harness opens it to reach them).
+pub const IN_POPOVER: [(RibbonTab, &str); 7] = [
+    (RibbonTab::Job, "Job file"),
+    (RibbonTab::Job, "Open"),
+    (RibbonTab::Job, "Save as"),
+    (RibbonTab::Geometry, "Part file"),
+    (RibbonTab::Geometry, "Import part"),
+    (RibbonTab::Export, "Output file"),
+    (RibbonTab::Export, "Export G-code"),
+];
+
+/// The Simulation tab's playback: the 3D view's Simulate, under the same name (M2b.19).
+pub const SIMULATE: &str = "Simulate";
+
+/// The ribbon's buttons that may be on screen twice, one action under one name in two
+/// places: Simulate (the 3D view's) and "Open the Verify tab" (the program node's).
+pub const SHOWN_TWICE: [&str; 2] = [SIMULATE, crate::editors::SHOW_REPORT];
+
 /// The entry point of a tab: its leftmost large button, the action a user starts it with (the
 /// UI tests check that it is).
 #[cfg(test)]
@@ -66,13 +100,15 @@ pub fn entry_point(tab: RibbonTab) -> &'static str {
         RibbonTab::Job => "New job",
         RibbonTab::Geometry => "Import part…",
         RibbonTab::Toolpaths => "Add facing",
-        RibbonTab::Simulation => "Play back",
+        RibbonTab::Simulation => SIMULATE,
         RibbonTab::Export => "Export G-code…",
     }
 }
 
-/// The names of a tab's groups, left to right (Add 3D only while there are 3D kinds).
-pub fn groups(tab: RibbonTab) -> Vec<&'static str> {
+/// The names of a tab's groups, left to right, for a job of `setups` setups: Add 3D only
+/// while there are 3D kinds, Calculate only with more than one setup (with one, the strip's
+/// Calculate all calculates it: one action, one name).
+pub fn groups(tab: RibbonTab, setups: usize) -> Vec<&'static str> {
     match tab {
         RibbonTab::Job => vec!["New", "File", "History", "Setups", "Tools"],
         RibbonTab::Geometry => vec!["Import", "Parts"],
@@ -81,11 +117,14 @@ pub fn groups(tab: RibbonTab) -> Vec<&'static str> {
             if OP_KINDS.iter().any(|(k, _)| KINDS_3D.contains(k)) {
                 g.push("Add 3D");
             }
-            g.extend(["Order", "Calculate"]);
+            g.push("Order");
+            if setups > 1 {
+                g.push("Calculate");
+            }
             g
         }
         RibbonTab::Simulation => vec!["Playback", "Verification"],
-        RibbonTab::Export => vec!["Output", "Verify a file"],
+        RibbonTab::Export => vec!["Output"],
     }
 }
 
@@ -115,23 +154,25 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         "Move down" => Icon::MoveDown,
         "Remove operation" => Icon::Remove,
         "Calculate setup" | "Calculate all" => Icon::Calculate,
-        "Play back" => Icon::Simulate,
-        "Show verify report" => Icon::Report,
+        SIMULATE => Icon::Simulate,
+        crate::editors::SHOW_REPORT => Icon::Report,
         "Export G-code" | "Export G-code…" => Icon::Export,
         _ => return None,
     })
 }
 
-/// What a ribbon or strip button does, in one sentence, for its tooltip.
+/// What a ribbon or strip button does, in plain words, for its tooltip (the start screen's
+/// buttons too).
 pub fn what(label: &str) -> Option<&'static str> {
     Some(match label {
         "New job" => "Starts an empty job for the machine chosen beside it",
         "Open…" => "Opens a job file chosen in the file dialog",
-        "Open" => "Opens the job file at the path typed beside it",
+        "Open" => "Opens the job file at the path typed above",
         "Open recent" => "Opens a job or imports a part from the files used last",
         "Save" => "Saves the job to its file",
         "Save as" => "Saves the job to the path typed above",
         "Save as…" => "Saves the job to a file chosen in the file dialog",
+        TYPE_PATH => "Shows a field to type or paste a file's path, instead of the file dialog",
         "Undo" => "Takes back the last edit of the job",
         "Redo" => "Makes the last edit taken back again",
         "Add setup" => "Opens the editor of a new setup in the inspector",
@@ -141,7 +182,7 @@ pub fn what(label: &str) -> Option<&'static str> {
             "Shows your tool library in the job tree: select a tool there to copy it into the job"
         }
         "Import part…" => "Reads a part file chosen in the file dialog and adds it to the job",
-        "Import part" => "Reads the part file at the path typed beside it and adds it to the job",
+        "Import part" => "Reads the part file at the path typed above and adds it to the job",
         "Show parts" => {
             "Selects the job's parts in the job tree: select one to move, rotate, scale or \
              mirror it in the inspector"
@@ -167,37 +208,67 @@ pub fn what(label: &str) -> Option<&'static str> {
         "Move up" => "Runs the selected operation one place earlier",
         "Move down" => "Runs the selected operation one place later",
         "Remove operation" => "Removes the selected operation",
-        "Calculate setup" => "Generates, posts and verifies the selected setup's program",
-        "Calculate all" => "Generates, posts and verifies the program of every setup",
-        "Play back" => {
-            "Plays the selected setup's program back in the 3D view, on the oracle's stock model"
+        "Calculate setup" => {
+            "Makes the active setup's toolpaths and G-code and checks them in the verifier"
         }
-        "Show verify report" => {
-            "Shows the selected setup's findings in the bottom panel's Verify tab"
+        "Calculate all" => {
+            "Makes every setup's toolpaths and G-code and checks them in the verifier"
+        }
+        SIMULATE => {
+            "Plays the active setup's program back in the 3D view, cutting the stock as the \
+             verifier does"
+        }
+        crate::editors::SHOW_REPORT => {
+            "Shows the active setup's findings in the bottom panel's Verify tab"
         }
         "Export G-code…" => {
-            "Calculates the selected setup again and writes its program to a file chosen in \
-             the file dialog, only if the oracle passes it"
+            "Writes the active setup's G-code to a file chosen in the file dialog, only if the \
+             verifier passes it"
         }
         "Export G-code" => {
-            "Calculates the selected setup again and writes its program to the path typed \
-             beside it, only if the oracle passes it"
+            "Writes the active setup's G-code to the path typed above, only if the verifier \
+             passes it"
         }
+        // The start screen (M2b.5).
+        "Start a new job" => "Starts an empty job for the machine chosen in the Job tab",
+        "Open a job…" => "Opens a job file chosen in the file dialog",
+        "Import a part…" => "Starts a new job with a part file chosen in the file dialog",
         _ => return None,
     })
 }
 
-/// The primary action of its part of the ribbon: drawn in the accent colour.
-fn tone(label: &str) -> Tone {
-    match label {
-        "Calculate all" | "Calculate setup" | "Export G-code…" | "Play back" => Tone::Primary,
-        _ => Tone::Normal,
+/// Where the ribbon keeps the accent button of this frame's state ([`Shell::ribbon_primary`]).
+fn primary_id() -> egui::Id {
+    egui::Id::new("pathcraft_ribbon_primary")
+}
+
+/// Where the ribbon notes the buttons it drew in the accent this frame.
+fn drawn_primary_id() -> egui::Id {
+    egui::Id::new("pathcraft_ribbon_drawn_primary")
+}
+
+/// The buttons the ribbon and the strip drew in the accent in the last frame, by label: at
+/// most one (M2b.19; the UI tests check it).
+#[cfg(test)]
+pub fn drawn_primaries(ctx: &egui::Context) -> Vec<String> {
+    ctx.data(|d| d.get_temp(drawn_primary_id()))
+        .unwrap_or_default()
+}
+
+/// The tone of the ribbon button `label` this frame: the accent for the state's next step
+/// ([`Shell::ribbon_primary`]).
+fn tone(ui: &Ui, label: &str) -> Tone {
+    let primary: Option<&'static str> = ui.data(|d| d.get_temp(primary_id())).flatten();
+    if primary == Some(label) {
+        Tone::Primary
+    } else {
+        Tone::Normal
     }
 }
 
-/// The button of a ribbon or strip action: its icon, in the accent colour for the primary one.
+/// The button of a ribbon or strip action, with its icon.
 pub(crate) fn action_button(label: &str) -> ActionButton<'_> {
-    let b = ActionButton::new(label).tone(tone(label));
+    let b = ActionButton::new(label);
     match action_icon(label) {
         Some(i) => b.icon(i),
         None => b,
@@ -213,10 +284,13 @@ pub(crate) enum Size {
     Small,
     /// A button of the strip: the icon before the text, at the size of the tabs beside it.
     Strip,
+    /// A button in a [`path_popover`]: small, with its text at every window width.
+    Popover,
 }
 
-/// The tooltip of a ribbon button: the action's name, what it does, why it is disabled (when
-/// it is), and the commands it runs, or that it runs none.
+/// The tooltip of a ribbon button: the action's name, what it does in plain words, why it is
+/// disabled (when it is), its keys, and last, smaller and dimmed, the commands it runs or that
+/// it runs none (D60 keeps them visible).
 pub(crate) fn hover_ui(ui: &mut Ui, label: &str, disabled: Option<&str>) {
     ui.set_max_width(340.0);
     ui.label(
@@ -234,7 +308,8 @@ pub(crate) fn hover_ui(ui: &mut Ui, label: &str, disabled: Option<&str>) {
     ui.label(
         egui::RichText::new(runs(label))
             .monospace()
-            .color(theme::color::LABEL),
+            .size(theme::size::SMALL)
+            .color(theme::color::HINT),
     );
 }
 
@@ -243,8 +318,9 @@ pub fn runs(label: &str) -> String {
     crate::actions::tooltip(label).unwrap_or_else(|| "Runs no command".to_owned())
 }
 
-/// A ribbon button in its own tone (the Job tab's New job while no job is open), disabled with
-/// a reason, its tooltip from [`hover_ui`]. True when clicked.
+/// A ribbon button, disabled with a reason, its tooltip from [`hover_ui`]; in the accent when
+/// `tone` says so and it is enabled (a disabled button is never in the accent, review R4).
+/// True when clicked.
 pub(crate) fn ribbon_button_tone(
     ui: &mut Ui,
     label: &str,
@@ -252,15 +328,24 @@ pub(crate) fn ribbon_button_tone(
     tone: Tone,
     enabled: Result<(), &str>,
 ) -> bool {
+    let tone = if enabled.is_ok() { tone } else { Tone::Normal };
+    if tone == Tone::Primary {
+        ui.data_mut(|d| {
+            d.get_temp_mut_or_default::<Vec<String>>(drawn_primary_id())
+                .push(label.to_owned());
+        });
+    }
     // Below 1100 px the ribbon shows icons alone; the tooltip names the action (M2b.8).
     let b = match action_icon(label) {
-        Some(icon) if theme::ribbon_compact(ui.ctx()) => ActionButton::icon_only(icon, label),
+        Some(icon) if size != Size::Popover && theme::ribbon_compact(ui.ctx()) => {
+            ActionButton::icon_only(icon, label)
+        }
         _ => action_button(label),
     }
     .tone(tone);
     let b = match size {
         Size::Large => b.large().min_height(theme::size::RIBBON),
-        Size::Small => b.small(),
+        Size::Small | Size::Popover => b.small(),
         Size::Strip => b,
     };
     let r = ui.add_enabled(enabled.is_ok(), b);
@@ -271,20 +356,15 @@ pub(crate) fn ribbon_button_tone(
     r.clicked()
 }
 
-/// A ribbon button in its usual tone ([`ribbon_button_tone`]).
+/// A ribbon button, in the accent when it is the state's next step ([`ribbon_button_tone`]).
 pub(crate) fn ribbon_button(
     ui: &mut Ui,
     label: &str,
     size: Size,
     enabled: Result<(), &str>,
 ) -> bool {
-    ribbon_button_tone(ui, label, size, tone(label), enabled)
-}
-
-/// A text field with a visible label that is also its accessibility label; below 1100 px
-/// ([`theme::ribbon_compact`]) narrower, as the ribbon's buttons are.
-pub(crate) fn labelled_text(ui: &mut Ui, label: &str, text: &mut String, width: f32) {
-    theme::labelled_text_edit(ui, label, text, compact_width(ui, width));
+    let tone = tone(ui, label);
+    ribbon_button_tone(ui, label, size, tone, enabled)
 }
 
 /// A width in the ribbon: three fifths of it below 1100 px.
@@ -296,9 +376,50 @@ pub(crate) fn compact_width(ui: &Ui, width: f32) -> f32 {
     }
 }
 
-/// A labelled text field on a line of its own, in a column of a ribbon group.
+/// A labelled text field on a line of its own, in a column of a ribbon group; below 1100 px
+/// ([`theme::ribbon_compact`]) narrower, as the ribbon's buttons are.
 pub(crate) fn field_line(ui: &mut Ui, label: &str, text: &mut String, width: f32) {
-    ui.horizontal(|ui| labelled_text(ui, label, text, width));
+    ui.horizontal(|ui| {
+        theme::labelled_text_edit(ui, label, text, compact_width(ui, width));
+    });
+}
+
+/// The width of a typed path's field in its popover.
+const PATH_FIELD: f32 = 320.0;
+
+/// *Type a path…* (M2b.19): a small button beside a dialog button, and the popover it opens
+/// under itself with a hint, the field labelled `label` for the path in `path`, and under it
+/// the buttons `add` draws, which use the path (trimmed). The popover stays open while the
+/// user types in it; it closes on a click outside it, on Escape, and once one of its buttons
+/// ran (`add` returned true).
+pub(crate) fn path_popover(
+    ui: &mut Ui,
+    label: &str,
+    path: &mut String,
+    add: impl FnOnce(&mut Ui, &str) -> bool,
+) {
+    let r = ui
+        .add(ActionButton::new(TYPE_PATH).small())
+        .on_hover_ui(|ui| hover_ui(ui, TYPE_PATH, None));
+    egui::Popup::menu(&r)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.spacing_mut().item_spacing.y = theme::space::S;
+            theme::hint_line(ui, "Type or paste the file's whole path");
+            ui.horizontal(|ui| {
+                theme::labelled_text_edit(ui, label, path, PATH_FIELD);
+            });
+            let typed = path.trim().to_owned();
+            let ran = ui
+                .horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = theme::space::XS;
+                    add(ui, &typed)
+                })
+                .inner;
+            if ran {
+                ui.close();
+            }
+        });
 }
 
 impl Shell {
@@ -307,6 +428,13 @@ impl Shell {
     /// 1100 px the buttons show icons alone; a row still too wide for the window scrolls
     /// sideways rather than growing.
     pub(crate) fn ribbon_ui(&mut self, ui: &mut Ui) {
+        // The one button in the accent this frame (M2b.19), and none drawn so far (the frame
+        // may draw the ribbon twice, the second time with icons alone).
+        let primary = self.ribbon_primary();
+        ui.data_mut(|d| {
+            d.insert_temp(primary_id(), primary);
+            d.insert_temp(drawn_primary_id(), Vec::<String>::new());
+        });
         let width = ui.available_width();
         // Icons alone below 1100 px, and where the tab's groups with their texts were found
         // too wide for the window (their width is remembered from the last frame that drew
@@ -358,6 +486,30 @@ impl Shell {
                     .request_discard("the ribbon's groups do not fit with their texts");
             }
         }
+    }
+
+    /// The ribbon's one button in the accent (M2b.19, review R4): the next step of the job's
+    /// state. New job while no job is open; Import part… while the job has no part; the
+    /// strip's Calculate all while an enabled operation is out of date (or not calculated) and
+    /// a calculation could change that (not one that failed with nothing changed since);
+    /// Export G-code… once the active setup's program passed verification and nothing is out
+    /// of date. None in between (a job without a setup or an operation: the 3D view's empty
+    /// state names the step). The button is drawn in the accent only while it is enabled.
+    pub fn ribbon_primary(&self) -> Option<&'static str> {
+        let Some(job) = &self.ws.job else {
+            return Some("New job");
+        };
+        if job.ids("parts").is_empty() {
+            return Some("Import part…");
+        }
+        let (stale, _) = self.out_of_date();
+        if stale > self.failed_ops() {
+            return Some("Calculate all");
+        }
+        if stale == 0 && self.export_lock().is_none() {
+            return Some("Export G-code…");
+        }
+        None
     }
 
     /// The strip beside the tabs (§9.1), visible on every tab, at the right end of the tab
@@ -430,18 +582,12 @@ impl Shell {
             Err("Open a job first")
         };
         theme::ribbon_group(ui, "New", |ui| {
-            // While no job is open, New job is the way in: in the accent colour.
-            let tone = if self.ws.job.is_none() {
-                Tone::Primary
-            } else {
-                Tone::Normal
-            };
             let machine = if self.ws.new_machine.is_empty() {
                 Err("The machine library is empty")
             } else {
                 Ok(())
             };
-            if ribbon_button_tone(ui, "New job", Size::Large, tone, machine) {
+            if ribbon_button(ui, "New job", Size::Large, machine) {
                 self.new_job();
             }
             theme::ribbon_stack(ui, |ui| {
@@ -472,43 +618,44 @@ impl Shell {
             });
         });
         theme::ribbon_group(ui, "File", |ui| {
-            // The native dialogs (M2b.5) beside the typed path, which stays.
+            // The native dialogs (M2b.5); a typed path is behind Type a path… (M2b.19).
             let dialog = self.dialog_ready();
             if ribbon_button(ui, "Open…", Size::Large, dialog) {
                 self.open_dialog();
             }
-            let path_given = if self.ws.file_path.trim().is_empty() {
-                Err("Type the job file's path first")
-            } else {
-                Ok(())
-            };
             let has_path = match &self.ws.job {
                 Some(j) if j.path.is_some() => Ok(()),
-                Some(_) => Err("The job has no file yet: use Save as"),
+                Some(_) => Err("The job has no file yet: use Save as…"),
                 None => Err("Open a job first"),
             };
             theme::ribbon_stack(ui, |ui| {
-                ui.horizontal(|ui| {
-                    labelled_text(ui, "Job file", &mut self.ws.file_path, 150.0);
-                    if ribbon_button(ui, "Open", Size::Small, path_given) {
-                        let path = self.ws.file_path.trim().to_owned();
-                        self.open_job_file(&path);
+                if ribbon_button(ui, "Save", Size::Small, has_path) {
+                    self.save_job();
+                }
+                if ribbon_button(ui, "Save as…", Size::Small, has_job.and(dialog)) {
+                    self.save_as_dialog();
+                }
+            });
+            theme::ribbon_stack(ui, |ui| {
+                self.recent_menu(ui);
+                let mut path = std::mem::take(&mut self.ws.file_path);
+                path_popover(ui, "Job file", &mut path, |ui, typed| {
+                    let given = if typed.is_empty() {
+                        Err("Type the job file's path first")
+                    } else {
+                        Ok(())
+                    };
+                    if ribbon_button(ui, "Open", Size::Popover, given) {
+                        self.open_job_file(typed);
+                        return true;
                     }
-                    self.recent_menu(ui);
+                    if ribbon_button(ui, "Save as", Size::Popover, has_job.and(given)) {
+                        self.save_job_to(typed);
+                        return true;
+                    }
+                    false
                 });
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = theme::space::XS;
-                    if ribbon_button(ui, "Save", Size::Small, has_path) {
-                        self.save_job();
-                    }
-                    if ribbon_button(ui, "Save as", Size::Small, has_job.and(path_given)) {
-                        let path = self.ws.file_path.trim().to_owned();
-                        self.save_job_to(&path);
-                    }
-                    if ribbon_button(ui, "Save as…", Size::Small, has_job.and(dialog)) {
-                        self.save_as_dialog();
-                    }
-                });
+                self.ws.file_path = path;
             });
         });
         theme::ribbon_group(ui, "History", |ui| {
@@ -588,35 +735,29 @@ impl Shell {
             } else {
                 Err("Open a job first")
             };
-            // With a job open, importing a part is the way in: in the accent colour.
-            let tone = if self.ws.job.is_some() {
-                Tone::Primary
-            } else {
-                Tone::Normal
-            };
-            // The native dialog (M2b.5); the typed path beside it stays.
+            // The native dialog (M2b.5); a typed path is behind Type a path… (M2b.19).
             let dialog = has_job.and(self.dialog_ready());
-            if ribbon_button_tone(ui, "Import part…", Size::Large, tone, dialog) {
+            if ribbon_button(ui, "Import part…", Size::Large, dialog) {
                 self.import_dialog();
             }
-            let ok = match (&self.ws.job, self.ws.import_path.trim().is_empty()) {
-                (None, _) => Err("Open a job first"),
-                (_, true) => Err("Type the part file's path first"),
-                _ => Ok(()),
-            };
             theme::ribbon_stack(ui, |ui| {
-                ui.horizontal(|ui| {
-                    labelled_text(ui, "Part file", &mut self.ws.import_path, 220.0);
-                    if ribbon_button(ui, "Import part", Size::Small, ok) {
-                        let path = self.ws.import_path.trim().to_owned();
-                        self.import_into_job(&path);
+                let mut path = std::mem::take(&mut self.ws.import_path);
+                path_popover(ui, "Part file", &mut path, |ui, typed| {
+                    let ok = match (&self.ws.job, typed.is_empty()) {
+                        (None, _) => Err("Open a job first"),
+                        (_, true) => Err("Type the part file's path first"),
+                        _ => Ok(()),
+                    };
+                    let clicked = ribbon_button(ui, "Import part", Size::Popover, ok);
+                    if clicked {
+                        self.import_into_job(typed);
                     }
+                    clicked
                 });
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut self.ws.import_inch, "File in inches")
-                        .on_hover_text("The file's lengths are inches (DXF and SVG often are)");
-                    theme::hint_line(ui, "STL, 3MF, STEP, DXF, SVG");
-                });
+                self.ws.import_path = path;
+                ui.checkbox(&mut self.ws.import_inch, "File in inches")
+                    .on_hover_text("The file's lengths are inches (DXF and SVG often are)");
+                theme::hint_line(ui, "STL, 3MF, STEP, DXF, SVG");
             });
         });
         theme::ribbon_group(ui, "Parts", |ui| {
@@ -747,7 +888,8 @@ impl Shell {
             }
         };
         theme::ribbon_group(ui, "Add 2D", |ui| add(ui, self, false));
-        if groups(RibbonTab::Toolpaths).contains(&"Add 3D") {
+        let setups = self.setups.len();
+        if groups(RibbonTab::Toolpaths, setups).contains(&"Add 3D") {
             theme::ribbon_group(ui, "Add 3D", |ui| add(ui, self, true));
         }
         let selected = match (&self.ws.selection, &self.ws.job) {
@@ -794,17 +936,21 @@ impl Shell {
                 }
             });
         });
-        theme::ribbon_group(ui, "Calculate", |ui| {
-            if ribbon_button(ui, "Calculate setup", Size::Large, setup)
-                && let Some(id) = self.setup.clone()
-            {
-                self.calculate(vec![id]);
-            }
-        });
+        // With one setup the strip's Calculate all is this action: one name for it (M2b.19).
+        if groups(RibbonTab::Toolpaths, setups).contains(&"Calculate") {
+            theme::ribbon_group(ui, "Calculate", |ui| {
+                if ribbon_button(ui, "Calculate setup", Size::Large, setup)
+                    && let Some(id) = self.setup.clone()
+                {
+                    self.calculate(vec![id]);
+                }
+            });
+        }
     }
 
-    /// The Simulation tab: playback of the selected setup's program (the same as the 3D
-    /// view's Simulate) and where its verification report is.
+    /// The Simulation tab: playback of the selected setup's program (the 3D view's Simulate,
+    /// under its name) and where its verification report is (the program node's "Open the
+    /// Verify tab", M2b.19).
     fn simulation_tab(&mut self, ui: &mut Ui) {
         theme::ribbon_group(ui, "Playback", |ui| {
             let ready = if self.view.has_path() {
@@ -812,7 +958,7 @@ impl Shell {
             } else {
                 Err("Calculate the setup first")
             };
-            if ribbon_button(ui, "Play back", Size::Large, ready) {
+            if ribbon_button(ui, SIMULATE, Size::Large, ready) {
                 self.start_playback();
             }
             theme::ribbon_stack(ui, |ui| {
@@ -822,7 +968,7 @@ impl Shell {
             });
         });
         theme::ribbon_group(ui, "Verification", |ui| {
-            if ribbon_button(ui, "Show verify report", Size::Large, Ok(())) {
+            if ribbon_button(ui, crate::editors::SHOW_REPORT, Size::Large, Ok(())) {
                 self.show_tab(crate::BottomTab::Verify);
             }
             theme::ribbon_stack(ui, |ui| {

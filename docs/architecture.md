@@ -1631,8 +1631,8 @@ commands they run (the tooltip of each button names its commands, from the table
   **Toolpaths**: Add facing, profile, pocket or drill, Add Z-level roughing, raster finishing
   (`dropcutter`) or waterline, Move up and Move down (`op.move`), Remove
   operation (`op.remove`), Calculate setup. **Export**: Export G-code (M2.5, below).
-  **Simulation**: Play back, the 3D view's Simulate (`sim.stock`, playback, M2.6), and a button
-  that shows the Verify tab. Their grouping is M2b.2's (below). The strip: **Calculate all**,
+  **Simulation**: Simulate, the 3D view's button under the same name (`sim.stock`, playback,
+  M2.6), and "Open the Verify tab", the program node's button under the same name. Their grouping is M2b.2's (below). The strip: **Calculate all**,
   and the job status (operations out of date of all enabled ones, the last result, unsaved).
 * *Left panel*: the job tree (M2b.17, below); the active setup is chosen there, and new
   operations go into it.
@@ -1741,37 +1741,63 @@ rest are small buttons stacked beside it (`ribbon_stack`), with the fields they 
 name is under it, a thin line after it. The groups, left to right:
 
 * **Job**: New (New job, the machine and name for it), File (Open… with the file dialog as its
-  large button; the job file's path with Open beside it, Open recent, Save, Save as, Save
-  as…), History (Undo, Redo), Setups (Add setup, Remove setup), Tools (Add tool, the new
-  tool's editor, and Show tool library, the library's node in the job tree, M2b.17);
-* **Geometry**: Import (Import part… with the file dialog as its large button; the part file's
-  path with Import part beside it, "File in inches"), Parts (Show parts, which
-  selects the job tree's parts, the number of parts, and where a part is
-  moved, rotated, scaled and mirrored);
+  large button, Save, Save as…, Open recent, and *Type a path…*, M2b.19 below), History (Undo,
+  Redo), Setups (Add setup, Remove setup), Tools (Add tool, the new tool's editor, and Show tool
+  library, the library's node in the job tree, M2b.17);
+* **Geometry**: Import (Import part… with the file dialog as its large button, *Type a path…*,
+  "File in inches"), Parts (Show parts, which selects the job tree's parts, the number of parts,
+  and where a part is moved, rotated, scaled and mirrored);
 * **Toolpaths**: Add 2D (facing, profile, pocket, drill), Add 3D (Z-level roughing, raster
   finishing, waterline, once the job format has them, M3.10; the group shows only then), Order
-  (Move up, Move down, Remove operation), Calculate (Calculate setup);
-* **Simulation**: Playback (Play back, the 3D view's Simulate), Verification (Show verify report,
-  which shows the Verify tab, and whether the selected setup is verified);
-* **Export**: Output (Export G-code… with the save dialog as its large button; the output file
-  with Export G-code beside it, whether export is locked and why, what the last export wrote),
-  Verify a file (the CLI command for a program from elsewhere).
+  (Move up, Move down, Remove operation), Calculate (Calculate setup, only while the job has
+  more than one setup, M2b.19 below);
+* **Simulation**: Playback (Simulate, the 3D view's button under its name), Verification ("Open
+  the Verify tab", the program node's button under its name, and whether the selected setup is
+  verified);
+* **Export**: Output (Export G-code… with the save dialog as its large button, *Type a path…*,
+  whether export is locked and why, what the last export wrote).
 
 The leftmost large button of a tab is its entry point, the action a user starts the tab with:
-New job (in the accent colour while no job is open), Import part… (in the accent once a job is
-open), Add facing, Play back, Export G-code… (in the accent). The dialog buttons are those of
-the files (M2b.5, below), disabled with the reason where no file dialog is; the typed paths
-stay as small buttons beside their fields. Every button's tooltip names the action, says in a
-sentence what it does (`ribbon::what`), says why it is disabled when it is, and names the
-commands it runs from the table of actions, or that it runs none. Show parts and Show verify
-report run none; Play back runs `sim.stock`, as Simulate does. The strip sits at the right end
+New job, Import part…, Add facing, Simulate, Export G-code…. The dialog buttons are those of
+the files (M2b.5, below), disabled with the reason where no file dialog is. Every button's
+tooltip names the action, says in a sentence what it does (`ribbon::what`), says why it is
+disabled when it is, and names the commands it runs from the table of actions, or that it runs
+none. Show parts and "Open the Verify tab" run none; Simulate runs `sim.stock`. The strip sits at the right end
 of the tab row in a frame of its own: Calculate all and the job status with its icon. Every group of a tab is equally high, so the names line up; the groups stand in one
 row of a fixed height, never wrapped, with icon-only buttons below 1100 px (M2b.8, below).
 Tests (`ribbon_tests`): every tab shows its groups in order with their names in one line and
 its entry point leftmost and large, with and without a job; every ribbon button says what it
 does and its commands match the table; the tooltip shows them and the reason a button is
-disabled; Show parts, Show verify report and Play back do what they say; the ribbon keeps its
+disabled; Show parts, "Open the Verify tab" and Simulate do what they say; the ribbon keeps its
 height and its groups fit in one row from 800 px up (M2b.8).
+
+**Built: ribbon slimming (M2b.19, UX-12, review R2–R5 and X2).** The ribbon holds the dialog
+buttons only (Open…, Save as…, Import part…, Export G-code…). A typed path is behind the small
+*Type a path…* beside them (`ribbon::path_popover`): a popover under the button with a hint,
+the labelled field ("Job file", "Part file", "Output file") and the buttons that use the path
+(Open and Save as, Import part, Export G-code; the same commands as their dialog buttons). It
+stays open while the user types, and closes on a click outside, on Escape, and once its button
+ran; the ribbon keeps its height. The UI harness opens it when a script types into one of those
+fields or clicks one of those buttons (`ribbon::IN_POPOVER`), a step of its own, so the scripts,
+agents and the byte-identical pocket script keep their labels. One action has one name: the
+Simulation tab's playback is Simulate, as the 3D view's button; its report button is "Open the
+Verify tab", as the program node's; the Toolpaths tab's Calculate setup shows only while the
+job has more than one setup (with one, the strip's Calculate all is the same action). Both
+places of Simulate and "Open the Verify tab" may be on screen at once; the harness clicks the
+ribbon's (`ribbon::SHOWN_TWICE`). One button is in the accent at a time
+(`Shell::ribbon_primary`), the next step of the job's state: New job while no job is open,
+Import part… while the job has no part, Calculate all while an operation is out of date or not
+calculated (not one whose calculation failed with nothing changed since), Export G-code… once
+the active setup's program passed and nothing is out of date, none in between; a disabled
+button is never in the accent. Tooltips, the start screen's too, say in plain words what the
+action does first, then why it is disabled, its keys, and last, smaller and dimmed, the
+commands it runs (D60 keeps them). "Verify a file", which only named the CLI command
+`pathcraft-cli verify`, is gone from the Export tab until the app has the feature. Tests
+(`ribbon_tests`): one accent button per state on every tab, none for a disabled one; each typed
+path closed in the ribbon, reachable by its label in its popover, closed on Escape and after
+its button ran; Calculate setup only with two setups; the tooltip's plain words above its
+command; no "Verify a file"; the action test clicks every action (Calculate setup with a second
+setup, Simulate on the Simulation tab).
 
 **Built: the editors (M2b.4).** Each editor (`editors::fields`) shows its essential fields first,
 in titled groups, and the rest under one collapsed "Advanced" section, last, whose header has an
@@ -2534,7 +2560,7 @@ in `actions` (`SHORTCUTS`; *Save changes* and *Don't save* in `ACTIONS`, *Cancel
   nothing on any other node; Enter in a field of an
   editor applies that editor (the operation, part, setup and tool editors and the new ones);
   F fits the 3D view, 1–4 are its Top, Front, Right and Iso views; Space plays and pauses an
-  open playback, or opens one (Play back). A key fires only where it cannot mean something
+  open playback, or opens one (Simulate). A key fires only where it cannot mean something
   else (`actions::When`): while a text field has focus only the Ctrl+N/O/S/Shift+S keys (no
   field uses them) and Enter; Ctrl+Z and Ctrl+Y are the field's own undo there; the plain keys
   fire only while no widget has keyboard focus, so a focused button keeps Space and Enter,

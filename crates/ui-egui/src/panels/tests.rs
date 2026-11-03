@@ -211,7 +211,7 @@ fn show_buttons_open_their_panel() {
         s.click(label);
     }
     s.click("Simulation");
-    s.click("Show verify report");
+    s.click(crate::editors::SHOW_REPORT);
     assert!(!s.shell().is_collapsed(Pane::Bottom));
     assert_eq!(s.shell().bottom_tab(), BottomTab::Verify);
     s.click("Job");

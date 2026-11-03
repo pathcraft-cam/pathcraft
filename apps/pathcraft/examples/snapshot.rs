@@ -54,7 +54,7 @@ const BROKEN_PATH: &str = "/w/broken.stl";
 const BROKEN_STL: &[u8] = b"this is not an STL file\n";
 
 /// The screens, by name.
-const SCREENS: [&str; 49] = [
+const SCREENS: [&str; 52] = [
     "start",
     // The 3D view's empty states and what exists before a program (M2b.10): a new job, its
     // part without a setup, the setup's stock and origin without an operation.
@@ -135,6 +135,11 @@ const SCREENS: [&str; 49] = [
     // and the "Program out of date – recalculate?" prompt (D61).
     "export-locked",
     "recalculate",
+    // The slim ribbon (M2b.19): the Toolpaths tab of the calculated job (no Calculate group
+    // with one setup), and the popovers of Type a path… on the Job and Export tabs.
+    "toolpaths-tab",
+    "job-typed-path",
+    "export-typed-path",
     // Collapsible panels (M2b.9): the calculated job with the bottom panel collapsed to its
     // tabs, and with every panel collapsed.
     "bottom-collapsed",
@@ -285,15 +290,26 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Export G-code");
         }
         // Each ribbon tab of the calculated job.
-        "job-tab" | "geometry-tab" | "simulation-tab" | "export-tab" => {
+        "job-tab" | "geometry-tab" | "toolpaths-tab" | "simulation-tab" | "export-tab" => {
             s.click("Calculate all");
             let tab = match name {
                 "job-tab" => "Job",
                 "geometry-tab" => "Geometry",
+                "toolpaths-tab" => "Toolpaths",
                 "simulation-tab" => "Simulation",
                 _ => "Export",
             };
             s.click(tab);
+        }
+        // A typed path in its popover (M2b.19), the pointer on the field.
+        "job-typed-path" | "export-typed-path" => {
+            s.click("Calculate all");
+            let (tab, field, path) = match name {
+                "job-typed-path" => ("Job", "Job file", "/w/jobs/07-pocket-rect.pcjob.json"),
+                _ => ("Export", "Output file", "/w/out/07-pocket-rect.nc"),
+            };
+            s.click(tab);
+            s.type_into(field, path);
         }
         "verification-failed"
         | "verification-failed-messages"

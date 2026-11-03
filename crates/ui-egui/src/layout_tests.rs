@@ -140,7 +140,7 @@ fn pocket_walkthrough(s: &mut Script<'_, '_>) {
         s.shell().panel.last_export
     );
     s.click("Simulation");
-    s.click_frames("Play back", 5);
+    s.click_frames(crate::ribbon::SIMULATE, 5);
     for tab in ["Messages", "Commands", "G-code", "Verify"] {
         s.click(tab);
     }
