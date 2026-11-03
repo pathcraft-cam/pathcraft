@@ -309,8 +309,12 @@ pub enum When {
     /// *Ctrl+Z* and *Ctrl+Y*.
     NotTyping,
     /// While no widget has keyboard focus: a focused field or button takes the key itself
-    /// (*Delete*, *Space*, *F*, the digits).
+    /// (*Space*, *F*, the digits). The job tree's arrow keys, Home, End and Enter are no
+    /// shortcuts: they are the tree's while one of its rows has the focus (M2b.24).
     Unfocused,
+    /// While no widget has keyboard focus, or a row of the job tree has it (*Delete*: it
+    /// removes the selected node, which is the focused row, M2b.24).
+    UnfocusedOrTree,
     /// Only in a text field of an editor: *Enter* applies that editor.
     InEditorField,
 }
@@ -356,7 +360,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
             "Remove tool",
             "Remove setup",
         ],
-        When::Unfocused,
+        When::UnfocusedOrTree,
     ),
     key(
         PLAIN,
