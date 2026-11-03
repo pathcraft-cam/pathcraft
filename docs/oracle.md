@@ -21,13 +21,14 @@ rebuilds each profile tab, which the oracle excuses as intended leftover (§2 st
 alone it may call `geom`'s offsetting (D47), so a shared offsetting bug could at worst excuse
 leftover inside a tab-sized band, never a `block` finding.
 
-The oracle uses `pathcraft-mesh` for the mesh type and STL reading only. Since M3 that crate also
-holds generator code, its BVH queries and drop-cutter (`for_each_in_xy`, `triangles_in_xy`,
+The oracle uses `pathcraft-mesh` for the mesh type and STL reading only. That crate also holds
+generator code: its BVH queries and drop-cutter (`for_each_in_xy`, `triangles_in_xy`,
 `ray_hit`, `drop_at`, `drop_many`), which the oracle may never call: they are on its
-`deny_calls`, which `cargo xtask layers` enforces, and the oracle has its own BVH (#78).
+`deny_calls`, which `cargo xtask layers` enforces, and the oracle has its own BVH.
 
 **Enforcement.** `.github/CODEOWNERS` names the owner for `oracle/`, this file,
-`crates/gcode/` and `crates/reference/`, and branch protection on `main` requires the owner's review for them. While the
+`crates/gcode/`, `crates/reference/`, `.github/CODEOWNERS` and
+`.github/workflows/owner-paths.yml`, and branch protection on `main` requires the owner's review for them. While the
 repository is private on GitHub's free plan neither is enforced. Until it is public, the rules
 in AGENTS.md guard these paths: agents write them only when the owner assigns the work, from a
 session that writes no generator code in that milestone, and the owner reviews every such change
@@ -224,7 +225,7 @@ pub trait HeightField: StockModel {
    independent gouge finder next to the heightmap comparison in step 4; a gouge either one finds
    fails the program.
 
-   **Opening at one XY** (`ExactPart::opening`, #78). The same exact geometry answers, for a flat,
+   **Opening at one XY** (`ExactPart::opening`). The same exact geometry answers, for a flat,
    ball or bull-nose cutter with its axis +Z through one XY, the lowest tip height at which it
    touches the part surface without entering it (the cutter continued upward without end). Per
    triangle within the radius, bisection to 1e-9 mm on the tip height of "the cutter meets the
@@ -262,7 +263,7 @@ pub trait HeightField: StockModel {
      `stock_h[q]`, and halfway up to `part_h[q]`) lies within `tol.gouge` of the part surface:
      that is no gouge by the definition in step 3b, and walls are judged by the exact check.
      Without this, a sub-micron overcut from post rounding beside a wall that does not run along
-     the grid read as a full-depth gouge wherever a cell centre fell into it (#13). The report
+     the grid would read as a full-depth gouge wherever a cell centre fell into it. The report
      gives location, depth, and the line of the move that caused it (the move that produced the
      cell's final height, step 3).
    * **Unexpected leftover**: `(stock_h[q] − max(target[q], ach[q]))·cos θ[q] > scallop_max + tol.leftover`
@@ -274,11 +275,10 @@ pub trait HeightField: StockModel {
      for a layer parallel to a plane and follows the scallop height of the literature (Choi
      and Jerard). Coverage and `scallop_mm` use the same measure; gouges and every safety check
      keep the heights along Z. The excess a finding reports (its value, `max_leftover_mm`)
-     stays the height along Z above its target (proposed to the owner in M3.14's pull
-     request). On a slope the achievable surface, widened by `h` per cell (above), stands
-     `h·tan θ` above a plane target, so it excuses up to `h·sin θ` normal to the surface beyond
-     the limit (0.031 mm at 60°, at most `h` = 0.035 mm); this held along Z before D54 too
-     (test `a_layer_just_past_the_limit_normal_to_the_surface_is_still_leftover`).
+     stays the height along Z above its target (proposed to the owner). On a slope the
+     achievable surface, widened by `h` per cell (above), stands `h·tan θ` above a plane target,
+     so it excuses up to `h·sin θ` normal to the surface beyond the limit (0.031 mm at 60°, at
+     most `h` = 0.035 mm) (test `a_layer_just_past_the_limit_normal_to_the_surface_is_still_leftover`).
    * **Ignore regions** (`IgnoreRegion { shape, top }`): leftover the job declares intended,
      such as a profile's holding tab. The shape is a `Polygon` in the XY plane (even-odd) or a
      `Tab { span, radius }`: the points within `radius` of the tool-centre path `span` that lie
@@ -329,7 +329,7 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 | `scallop_max` | from the operation (declared), default 0.01 mm for finishing | Scallops are expected. Their declared height is checked against the analytic formula. |
 | `tol.rapid_contact` | **0** removed cells (any contact is an error) | Rapids must never touch stock. |
 | Fixture contact | **0 mm**: any overlap of the tool column with a `KeepOut` box below its top, decided exactly (no grid, no noise allowance) | A clamp hit is a crash. Tool data and fixtures are exact numbers, so no f32 noise arises. |
-| Height noise (`height_noise_mm`) | **0.0005 mm**: stock reaching at most this into a rapid is no contact, and a descent may stop this much short of the standoff | Half the post resolution: two programs closer than that cannot be told apart in the G-code, so they must not be judged apart. Far above the f32 rounding of stock heights (≈ 1e-5 mm at 100 mm), which made a retract from a floor at −6.667 "touch" it (#12). |
+| Height noise (`height_noise_mm`) | **0.0005 mm**: stock reaching at most this into a rapid is no contact, and a descent may stop this much short of the standoff | Half the post resolution: two programs closer than that cannot be told apart in the G-code, so they must not be judged apart. Far above the f32 rounding of stock heights (≈ 1e-5 mm at 100 mm), which would make a retract from a floor at −6.667 "touch" it. |
 | Rapid clearance | Rapids across the part stay on or outside the clearance surface (`z ≥ safe_z` for a plane, `r ≥ safe_r` for a cylinder). Vertical G0 descents must stop ≥ **1.0 mm** above the simulated stock under the full tool footprint | "Rapid below safe Z" is an error, not a warning. A keep-down rapid policy is a later, opt-in mode (`rapid_policy = clearance(2.0 mm)`). |
 | Feed limits | exact (relative tolerance 1e-9 after unit conversion) | Hard machine limits. |
 | Ramp angle | exact, against the tool's `max_ramp_angle` | A tool data limit, like the feed limits. |
@@ -337,7 +337,7 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 | Envelope | exact (0 mm margin), tool tip position | Holder or stick-out envelope comes later with holder geometry. |
 | Post arc rounding | radius mismatch ≤ **0.001 mm** after rounding; IJK only, never R-format; ≤ 180° per block | Beats the strictest *documented* controller limit (NIST RS274NGC / Mach3: 0.002 mm). GRBL's limit is not documented. See [gcode.md](gcode.md) §1. |
 | Analytic: volume | `|V_sim − V_true| ≤ √2·P·cell·d` (P = boundary length, d = depth) and ≤ 1 % | Derived from boundary-cell count. Typical observed error is far smaller. |
-| Analytic: scallop | `h_true − m·cell/2 − e − 1e-4 ≤ h_meas ≤ h_true + 1e-4` (`m` = slope of the stock above the surface at the cusp; `e` = how far the program's chords sag below its curved passes, 0 for straight passes; the `e` term is proposed to the owner in M3.3's pull request, #65) | A cusp between samples is under-measured by at most slope × half cell. Chords lie inside a convex pass, so they cut lower and under-measure the cusp by at most their sag. Hemisphere R25, ball R3, stepover 1.0: `h_true` = 0.0376 mm at the top (test `ball_raster_on_the_hemisphere_matches_the_closed_form_cell_by_cell`). Measured normal to the surface (D54) the band is the same, scaled by `cos θ`; a raster at 0°, 30°, 60° and 75° with the passes 1.0 mm apart along the surface measures the same normal cusp, 0.0420 mm, within it (test `a_ball_raster_leaves_the_same_normal_cusp_on_every_slope_and_covers_it`). |
+| Analytic: scallop | `h_true − m·cell/2 − e − 1e-4 ≤ h_meas ≤ h_true + 1e-4` (`m` = slope of the stock above the surface at the cusp; `e` = how far the program's chords sag below its curved passes, 0 for straight passes; the `e` term is proposed to the owner) | A cusp between samples is under-measured by at most slope × half cell. Chords lie inside a convex pass, so they cut lower and under-measure the cusp by at most their sag. Hemisphere R25, ball R3, stepover 1.0: `h_true` = 0.0376 mm at the top (test `ball_raster_on_the_hemisphere_matches_the_closed_form_cell_by_cell`). Measured normal to the surface (D54) the band is the same, scaled by `cos θ`; a raster at 0°, 30°, 60° and 75° with the passes 1.0 mm apart along the surface measures the same normal cusp, 0.0420 mm, within it (test `a_ball_raster_leaves_the_same_normal_cusp_on_every_slope_and_covers_it`). |
 | Analytic: hole position | centroid of removed cells within **0.25 × cell** of nominal | Digitised-disk centroid error is a small fraction of a cell. |
 
 Rationale for "slow and simple": with a 6 mm tool at 0.05 mm, a 1 mm move touches ~3 k cells
@@ -373,8 +373,7 @@ branch and bound: offsets nearest first, a maximum (minimum) stopping once the f
 cannot beat it; `drop` is shared between cells. Every skipped term is no better in floating point
 (rounding is monotone), so it agrees with the loops bit for bit too (test
 `the_profile_closing_is_the_brute_force_bit_for_bit`). Its work is capped at
-`PROFILE_WORK_CAP` offset evaluations (2·10⁹, about seconds: a value proposed to the owner in
-M3.3's pull request, #65);
+`PROFILE_WORK_CAP` offset evaluations (2·10⁹, about seconds: a value proposed to the owner);
 cells past the cap are judged against the target alone, which never excuses leftover, and the
 report counts them (`achievable_skipped_cells`).
 
@@ -413,8 +412,8 @@ report counts them (`achievable_skipped_cells`).
 ## 5. Reference corpus (`corpus/`)
 
 Each part directory holds `job.json`, the part (`part.stl`, `part.dxf` or `part.svg`; STEP
-files are not committed here: the NIST STEP corpus lives in `p3rd1x/pathcraft-corpus`, fetched
-at a pinned commit by `xtask`, D50), `expect.json` and `README.md` (what it tests). `expect.json` names the job
+files are not committed here: the NIST STEP corpus lives in `p3rd1x/pathcraft-corpus` (D50); fetching
+it at a pinned commit by `xtask` is planned in roadmap package M3.12 and not built yet), `expect.json` and `README.md` (what it tests). `expect.json` names the job
 and the applicable operations, and holds the part's **floors**: `min_coverage_pct`,
 `max_gouge_mm`, `max_leftover_mm` (the largest height of unexpected leftover above its target,
 not an area) and `max_warnings` (the report's `warn` findings). Planned, not built yet: a
@@ -423,7 +422,7 @@ runtime floor (max runtime ×) and a floor on the area of declared `ignore_regio
 The parts: 01-block, 02-wide-plate, 03-inch-block, 04-offset-wcs and 05-two-tools (facing, STL);
 06-profile-plate, 07-pocket-rect, 08-pocket-island, 09-drill-grid, 10-svg-bracket, 11-inch-dxf,
 12-nested-pockets, 13-slot-inside, 14-star-pocket, 15-plate-two-tools and 16-linuxcnc-plate
-(profile, pocket and drill on DXF and SVG drawings). Planned: hemisphere R25, stepped bosses and
+(profile, pocket and drill on DXF and SVG drawings; 15-plate-two-tools also faces). Planned: hemisphere R25, stepped bosses and
 a thin wall of 0.8 mm (M3); a chamfered block, engraved text (single-line font) and a PCB
 isolation board (M5).
 
