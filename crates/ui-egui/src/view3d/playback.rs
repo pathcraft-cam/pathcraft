@@ -22,6 +22,8 @@ use super::scene::count;
 use super::scene::field;
 use super::scene::floats;
 use super::scene::text;
+use super::timeline::Timeline;
+use super::timeline::TimelineSource;
 use egui::Ui;
 use pathcraft_engine::CommandError;
 use pathcraft_engine::base64;
@@ -45,6 +47,49 @@ pub const CLASS_HIDDEN: u32 = 15;
 pub const SPEEDS: [f64; 6] = [1.0, 5.0, 20.0, 100.0, 500.0, 2000.0];
 /// The speed playback starts with.
 pub const DEFAULT_SPEED: f64 = 20.0;
+
+/// The playback bar's labels (M2b.22): the button one step on, the speed's choice and the
+/// button that asks for the stock at the step shown.
+pub const FORWARD: &str = "Forward";
+pub const SPEED: &str = "Speed";
+pub const REFRESH: &str = "Refresh stock";
+
+/// Below this width of the bar, *Play* and *Pause* show their icons alone.
+const NARROW: f32 = 480.0;
+/// The playback bar's height before it was first laid out: the timeline and two rows.
+const BAR_HEIGHT: f32 = 84.0;
+/// The bar's background over the canvas: the app's, nearly opaque.
+const BAR_FILL: egui::Color32 = egui::Color32::from_rgba_premultiplied(22, 25, 29, 235);
+
+/// A speed as the speed's choice names it: `1 step/s`, `20 steps/s`.
+pub fn speed_text(speed: f64) -> String {
+    if speed == 1.0 {
+        "1 step/s".to_owned()
+    } else {
+        format!("{speed} steps/s")
+    }
+}
+
+/// Where playback is, in words: the step of the steps, the operation it belongs to and its
+/// file and line (`Step 12 of 340 · rough · Pocket · T1 line 25`).
+pub fn step_text(p: &Playback, k: usize) -> String {
+    let steps = p.player.steps();
+    let Some((f, l)) = p.data.line_at(k) else {
+        return format!("Step {k} of {steps} · before the first move");
+    };
+    let mut parts = vec![format!("Step {k} of {steps}")];
+    if !p.timeline.labels.is_empty() {
+        parts.push(
+            p.timeline
+                .op_at(k)
+                .unwrap_or("between the operations")
+                .to_owned(),
+        );
+    }
+    let name = p.data.files.get(f).map_or("?", |f| f.name.as_str());
+    parts.push(format!("{name} line {l}"));
+    parts.join(" · ")
+}
 
 /// Most cells the view asks for: enough for a picture, small enough to rebuild on each step.
 pub const VIEW_MAX_CELLS: usize = 1 << 18;
@@ -921,6 +966,10 @@ pub struct Playback {
     /// The last stock request that failed, with its error.
     pub error: Option<String>,
     pub show_field: bool,
+    /// The steps split by operation, with the findings marked (M2b.22).
+    pub timeline: Timeline,
+    /// The bar's height as laid out last frame, points; 0 before the first.
+    pub bar_height: f32,
 }
 
 impl Playback {
@@ -1063,6 +1112,7 @@ impl View3d {
         let player = Player::new(data.steps(), stock.at);
         let mut cache = StockCache::default();
         cache.insert(stock.clone(), player.position());
+        let timeline = Timeline::build(&data, self.timeline_source.as_deref());
         self.playback = Some(Box::new(Playback {
             cache,
             data,
@@ -1079,6 +1129,8 @@ impl View3d {
             generation: self.generation,
             error: None,
             show_field: true,
+            timeline,
+            bar_height: 0.0,
         }));
         if let (Some(pick), Some(p)) = (self.pick.as_mut(), self.playback.as_deref()) {
             pick.set_playback(Some(&p.data));
@@ -1189,14 +1241,35 @@ impl View3d {
         }
     }
 
-    /// The playback bar: start, back, play or pause, step, end, the step slider and the speed.
-    /// Advances playing by the frame's time and returns the step whose stock to ask for.
-    pub(super) fn playback_bar(&mut self, ui: &mut Ui) -> Option<ViewAction> {
-        let (now, dt) = ui.input(|i| (i.time, f64::from(i.stable_dt)));
-        self.now = now;
+    /// Why the last *Simulate* did not open a playback, in the rows above the canvas.
+    pub(super) fn playback_error_ui(&self, ui: &mut Ui) {
         if let Some(e) = &self.sim_error {
             ui.colored_label(ui.visuals().error_fg_color, e.clone());
         }
+    }
+
+    /// What the shell knows of the selected setup's last calculation for the playback's
+    /// timeline (M2b.22): the lines each operation wrote and the findings at lines. An open
+    /// playback's timeline follows it.
+    pub fn set_timeline_source(&mut self, source: Option<TimelineSource>) {
+        if self.timeline_source.as_deref() == source.as_ref() {
+            return;
+        }
+        self.timeline_source = source.map(Arc::new);
+        if let Some(p) = self.playback.as_deref_mut() {
+            p.timeline = Timeline::build(&p.data, self.timeline_source.as_deref());
+        }
+    }
+
+    /// The playback bar over the bottom of the canvas `canvas` (M2b.22, review findings S1 and
+    /// S2): the timeline split by operation, the controls (start, back, play or pause, forward,
+    /// end, the speed, the simulated stock, close), and the step and the stock shown. Advances
+    /// playing by the frame's time and returns the steps whose stocks to ask for.
+    pub(super) fn playback_bar(&mut self, ui: &mut Ui, canvas: egui::Rect) -> Option<ViewAction> {
+        use crate::icons::Icon;
+        use crate::theme::ActionButton;
+        let (now, dt) = ui.input(|i| (i.time, f64::from(i.stable_dt)));
+        self.now = now;
         let p = self.playback.as_deref_mut()?;
         if p.policy.measuring {
             p.policy.measuring = false;
@@ -1206,139 +1279,193 @@ impl View3d {
         let before = p.player.position();
         // A frame held up by a stock request does not jump playback ahead.
         p.player.advance(dt.min(0.25));
+        // Laid out at the height it took last frame; a frame that finds another height is laid
+        // out again (`request_discard`).
+        let height = if p.bar_height > 0.0 {
+            p.bar_height
+        } else {
+            BAR_HEIGHT
+        };
+        let bar = egui::Rect::from_min_max(
+            egui::pos2(canvas.left(), canvas.bottom() - height.min(canvas.height())),
+            canvas.max,
+        );
+        // The bar takes the pointer over all of it: the canvas below neither orbits nor picks
+        // through it.
+        ui.interact(
+            bar,
+            ui.id().with("playback_bar"),
+            egui::Sense::click_and_drag(),
+        );
+        ui.painter()
+            .with_clip_rect(canvas)
+            .rect_filled(bar, 0.0, BAR_FILL);
+        let margin = egui::vec2(crate::theme::space::M, crate::theme::space::S);
+        let mut bar_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("playback_bar")
+                .max_rect(bar.shrink2(margin))
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        bar_ui.set_clip_rect(canvas);
+        let ui = &mut bar_ui;
         let mut close = false;
-        ui.horizontal_wrapped(|ui| {
-            use crate::icons::Icon;
-            use crate::theme::ActionButton;
-            ui.label(crate::theme::colored(
-                "Playback",
-                crate::theme::color::HEADING,
-            ));
+        // The timeline across the bar, *Close playback* at its end.
+        let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+        let rtl = egui::Layout::right_to_left(egui::Align::Center);
+        ui.allocate_ui_with_layout(row, rtl, |ui| {
             if ui
-                .add(ActionButton::new("Start").icon(Icon::Start))
-                .on_hover_text("To the stock before the first move")
+                .add(ActionButton::icon_only(Icon::Close, "Close playback"))
+                .on_hover_text("Close the playback: the view shows the toolpath again")
+                .clicked()
+            {
+                close = true;
+            }
+            if let Some(k) = super::timeline::timeline_ui(ui, &p.timeline, p.player.position()) {
+                p.player.seek(k);
+            }
+        });
+        // Below a width that holds them in a row, *Play* shows its icon alone.
+        let narrow = ui.available_width() < NARROW;
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add(ActionButton::icon_only(Icon::Start, "Start"))
+                .on_hover_text("Go to the start: the stock before the first move")
                 .clicked()
             {
                 p.player.to_start();
             }
             if ui
-                .add(ActionButton::new("Back").icon(Icon::Back))
-                .on_hover_text("One step back")
+                .add(ActionButton::icon_only(Icon::Back, "Back"))
+                .on_hover_text(crate::actions::with_shortcut(
+                    ui.ctx(),
+                    "Back one step",
+                    "Back",
+                ))
                 .clicked()
             {
                 p.player.step_back();
             }
-            let (play, icon) = if p.player.playing() {
-                ("Pause", Icon::Pause)
+            let (play, icon, hover) = if p.player.playing() {
+                ("Pause", Icon::Pause, "Pause the playback")
             } else {
-                ("Play", Icon::Play)
+                ("Play", Icon::Play, "Play the program from the step shown")
             };
-            let hover = if p.player.playing() {
-                "Pauses the playback"
+            let button = if narrow {
+                ActionButton::icon_only(icon, play)
             } else {
-                "Plays the program back from the step shown"
+                ActionButton::new(play).icon(icon)
             };
             if ui
-                .add(ActionButton::new(play).icon(icon).primary())
+                .add(button.primary())
                 .on_hover_text(crate::actions::with_shortcut(ui.ctx(), hover, play))
                 .clicked()
             {
                 p.player.toggle();
             }
             if ui
-                .add(ActionButton::new("Step").icon(Icon::Step))
-                .on_hover_text("One step on")
+                .add(ActionButton::icon_only(Icon::Step, FORWARD))
+                .on_hover_text(crate::actions::with_shortcut(
+                    ui.ctx(),
+                    "Forward one step",
+                    FORWARD,
+                ))
                 .clicked()
             {
                 p.player.step_forward();
             }
             if ui
-                .add(ActionButton::new("End").icon(Icon::End))
-                .on_hover_text("To the oracle's final stock")
+                .add(ActionButton::icon_only(Icon::End, "End"))
+                .on_hover_text("Go to the end: the stock after the last move")
                 .clicked()
             {
                 p.player.to_end();
             }
-            let mut k = p.player.position();
-            let steps = p.player.steps();
-            let slider = ui.add(
-                egui::Slider::new(&mut k, 0..=steps)
-                    .text("Step")
-                    .clamping(egui::SliderClamping::Always),
-            );
-            if slider.changed() {
-                p.player.seek(k);
-            }
+            crate::theme::divider(ui);
             let mut speed = p.player.speed();
-            egui::ComboBox::from_label("Steps/s")
-                .selected_text(format!("{speed}"))
+            let r = egui::ComboBox::from_id_salt("playback_speed")
+                .selected_text(speed_text(speed))
                 .show_ui(ui, |ui| {
                     for s in SPEEDS {
-                        ui.selectable_value(&mut speed, s, format!("{s}"));
+                        ui.selectable_value(&mut speed, s, speed_text(s));
                     }
-                });
+                })
+                .response
+                .on_hover_text("Speed: how many steps of the program play in a second");
+            let shown = speed_text(speed);
+            r.widget_info(move || {
+                let mut info = egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, SPEED);
+                info.current_text_value = Some(shown.clone());
+                info
+            });
             p.player.set_speed(speed);
-            ui.checkbox(&mut p.show_field, "Simulated stock");
-            if ui
-                .add(ActionButton::new("Close playback").icon(Icon::Close))
-                .clicked()
-            {
-                close = true;
-            }
+            ui.checkbox(&mut p.show_field, "Simulated stock")
+                .on_hover_text("Show the stock as the verifier simulated it after the step shown");
         });
-        if close {
-            self.clear_playback();
-            return None;
-        }
-        let p = self.playback.as_deref_mut()?;
         let k = p.player.position();
         if k != before {
             p.policy.changed = now;
         }
         p.show_kept(&mut self.generation);
+        // One line: where playback is, which step the stock is for, and the verdict on a
+        // failing program, cut at the bar's width with the whole of it in its tooltip.
         let mut update = false;
-        ui.horizontal_wrapped(|ui| {
-            let at = match p.data.line_at(k) {
-                Some((f, l)) => {
-                    let name = p.data.files.get(f).map_or("?", |f| f.name.as_str());
-                    format!("step {k} of {}: {name} line {l}", p.player.steps())
-                }
-                None => format!("step 0 of {}: before the first move", p.player.steps()),
-            };
-            ui.label(at);
-            ui.separator();
+        ui.horizontal(|ui| {
+            let mut parts = vec![(step_text(p, k), crate::theme::color::TEXT)];
             if p.stock.at == k {
-                ui.label(format!("stock: the oracle's after step {k}"));
+                parts.push((format!("Stock after step {k}"), crate::theme::color::LABEL));
             } else {
                 let note = if p.policy.automatic() {
                     "updating"
                 } else {
                     "not this step"
                 };
-                let n = p.batch_size();
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
-                    format!("stock: the oracle's after step {} ({note})", p.stock.at),
-                );
-                let r = ui.add(crate::theme::ActionButton::new("Update stock").icon(crate::icons::Icon::Reload)).on_hover_text(format!(
-                    "Runs sim.stock: the oracle's stocks for step {k} and up to {} steps around or ahead of it, in one pass; the last request took {:.1} s",
-                    n - 1,
-                    p.policy.cost
+                parts.push((
+                    format!("Stock after step {} ({note})", p.stock.at),
+                    crate::theme::color::WARNING,
                 ));
+                let n = p.batch_size();
+                let r = ui
+                    .add(ActionButton::new(REFRESH).icon(Icon::Reload))
+                    .on_hover_text(format!(
+                        "Ask the verifier for the stock after step {k} and up to {} steps around or ahead of it, in one pass (sim.stock); the last request took {:.1} s",
+                        n - 1,
+                        p.policy.cost
+                    ));
                 if r.clicked() {
                     update = true;
                 }
             }
             if !p.data.pass {
-                ui.separator();
-                ui.colored_label(
-                    ui.visuals().error_fg_color,
-                    "the oracle failed this program",
-                );
+                parts.push((
+                    "This program failed verification".to_owned(),
+                    crate::theme::color::ERROR,
+                ));
             }
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let mut job = egui::text::LayoutJob::default();
+            for (i, (text, color)) in parts.iter().enumerate() {
+                if i > 0 {
+                    job.append(" · ", 0.0, egui::TextFormat::simple(font.clone(), crate::theme::color::HINT));
+                }
+                job.append(text, 0.0, egui::TextFormat::simple(font.clone(), *color));
+            }
+            let whole = job.text.clone();
+            ui.add(egui::Label::new(job).truncate())
+                .on_hover_text(whole);
         });
         if let Some(e) = &p.error {
             ui.colored_label(ui.visuals().error_fg_color, e.clone());
+        }
+        let used = ui.min_rect().height() + 2.0 * margin.y;
+        if (used - p.bar_height).abs() > 0.5 {
+            p.bar_height = used;
+            ui.ctx()
+                .request_discard("the playback bar's height changed");
+        }
+        if close {
+            self.clear_playback();
+            return None;
         }
         if p.player.playing() {
             ui.ctx().request_repaint();

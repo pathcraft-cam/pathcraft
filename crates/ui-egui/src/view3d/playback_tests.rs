@@ -5,6 +5,7 @@
 use super::playback::*;
 use super::scene::Bounds;
 use super::scene::PathPoint;
+use super::timeline;
 use super::*;
 use crate::Shell;
 use crate::harness::EngineDispatch;
@@ -571,9 +572,10 @@ fn sim_calls(h: &Harness<'_, Shell>) -> Vec<Value> {
         .collect()
 }
 
-/// M2.6 through the harness: Simulate shows the playback at the oracle's final stock;
-/// stepping, scrubbing and playing change the step shown and the line the G-code tab follows,
-/// and once the position settles the view asks the oracle's stock for it with `sim.stock`.
+/// M2.6 and M2b.22 through the harness: Simulate shows the playback at step 0, the stock before
+/// the first move; going to the end, stepping, scrubbing and playing change the step shown and
+/// the line the G-code tab follows, and once the position settles the view asks the oracle's
+/// stock for it with `sim.stock`.
 #[test]
 fn playback_shows_and_scrubbing_changes_the_step() {
     let mut h = shell_with_job();
@@ -586,22 +588,39 @@ fn playback_shows_and_scrubbing_changes_the_step() {
     h.run();
     assert_eq!(
         sim_calls(&h),
-        [json!({ "session": true, "setup": "top", "max_cells": VIEW_MAX_CELLS })]
+        [json!({ "session": true, "setup": "top", "max_cells": VIEW_MAX_CELLS, "at": 0 })]
     );
     let p = h.state().view().playback().expect("the playback").clone();
     let steps = p.player.steps();
     assert!(steps > 20, "{steps}");
-    assert_eq!(p.player.position(), steps);
-    assert_eq!(p.stock.at, steps, "the oracle's final stock");
+    // Playback starts at step 0 (review finding S1), paused, on the stock before the first move.
+    assert_eq!((p.player.position(), p.stock.at), (0, 0));
+    assert!(!p.player.playing());
     assert!(p.data.pass);
-    h.get_by_label("Playback");
+    h.get_by_label(timeline::TIMELINE);
+    h.get_by_label_contains(&format!("Step 0 of {steps} · before the first move · "));
+    h.get_by_label_contains(" · Stock after step 0");
+    assert_eq!(h.state().current_line(), None);
+
+    // To the end: the last line, and once settled the final stock and the steps before it.
+    h.get_by_label("End").click();
+    h.run();
     let last = h.state().current_line().unwrap();
     assert_eq!(
         (last.setup.as_str(), last.file, last.name.as_str()),
         ("top", 0, "T1")
     );
+    h.run_steps(2);
+    let calls = sim_calls(&h);
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1]["at"], json!(steps));
+    let before: Vec<usize> = (1..BATCH).map(|d| steps - d).collect();
+    assert_eq!(calls[1]["at_many"], json!(before));
+    assert_eq!(calls[1]["include_path"], json!(false));
+    assert_eq!(h.state().view().playback().unwrap().stock.at, steps);
+    h.get_by_label_contains(&format!(" · Stock after step {steps}"));
 
-    // One step back: the line moves up, and once settled the stock for it is asked.
+    // One step back: the line moves up, and its stock is kept already.
     h.get_by_label("Back").click();
     h.run();
     let back = h.state().current_line().unwrap();
@@ -609,24 +628,17 @@ fn playback_shows_and_scrubbing_changes_the_step() {
     // The G-code tab (M2.5) follows the step shown.
     assert_eq!(h.state().gcode_line(), (back.file, Some(back.line)));
     h.run_steps(2);
-    let calls = sim_calls(&h);
-    assert_eq!(calls.len(), 2);
-    // One call for the step and the steps around it (the final stock is kept already).
-    assert_eq!(calls[1]["at"], json!(steps - 1));
-    let around: Vec<usize> = (2..=BATCH).map(|d| steps - d).collect();
-    assert_eq!(calls[1]["at_many"], json!(around));
-    assert_eq!(calls[1]["include_path"], json!(false));
     let p = h.state().view().playback().unwrap();
     assert_eq!(p.stock.at, steps - 1);
     assert_eq!(p.cache.len(), BATCH + 1);
     assert!(p.error.is_none(), "{:?}", p.error);
-    // Back and Step within the kept stocks show the oracle's stock at once, without a request.
+    // Back and Forward within the kept stocks show the oracle's stock at once, without a
+    // request.
     for _ in 0..3 {
         h.get_by_label("Back").click();
         h.run_steps(2);
     }
-    h.get_by_role_and_label(egui::accesskit::Role::Button, "Step")
-        .click();
+    h.get_by_label(FORWARD).click();
     h.run_steps(2);
     assert_eq!(sim_calls(&h).len(), 2);
     let p = h.state().view().playback().unwrap();
@@ -642,7 +654,7 @@ fn playback_shows_and_scrubbing_changes_the_step() {
     h.run_steps(3);
     assert_eq!(h.state().current_line(), None);
     assert_eq!(h.state().view().playback().unwrap().stock.at, 0);
-    h.get_by_label(&format!("step 0 of {steps}: before the first move"));
+    h.get_by_label_contains(&format!("Step 0 of {steps} · before the first move · "));
 
     // Play: the step advances frame by frame, and the line follows; the stocks ahead come in
     // one call, and the stock shown follows the step from them.
@@ -658,15 +670,14 @@ fn playback_shows_and_scrubbing_changes_the_step() {
     );
     let calls = sim_calls(&h);
     assert!(calls.len() > before_play);
-    // The steps ahead not kept yet (those around the start came with the stock at step 0), in
-    // order.
+    // The steps ahead, in order.
     let c = &calls[before_play];
     let asked: Vec<u64> = std::iter::once(&c["at"])
         .chain(c["at_many"].as_array().into_iter().flatten())
         .map(|v| v.as_u64().unwrap())
         .collect();
     assert!(
-        asked[0] >= BATCH as u64 && asked.windows(2).all(|w| w[0] < w[1]),
+        asked[0] > 0 && asked.windows(2).all(|w| w[0] < w[1]),
         "{asked:?}"
     );
     let playing = h.state().current_line().unwrap();
@@ -679,7 +690,7 @@ fn playback_shows_and_scrubbing_changes_the_step() {
     h.run_steps(2);
     assert!(!h.state().view().playback().unwrap().player.playing());
 
-    // After a slow request (a long program) the stock waits for Update stock.
+    // After a slow request (a long program) the stock waits for Refresh stock.
     let calls = sim_calls(&h).len();
     {
         let p = h.state_mut().view_mut().playback_mut().unwrap();
@@ -690,15 +701,15 @@ fn playback_shows_and_scrubbing_changes_the_step() {
     }
     h.run_steps(3);
     assert_eq!(sim_calls(&h).len(), calls, "nothing asked by itself");
-    h.get_by_label("Update stock").click();
+    h.get_by_label_contains("(not this step)");
+    h.get_by_label(REFRESH).click();
     h.run_steps(2);
     let all = sim_calls(&h);
     assert_eq!(all.len(), calls + 1);
     assert_eq!(all[calls]["at"], json!(5));
     assert_eq!(h.state().view().playback().unwrap().stock.at, 5);
     // The stocks around it came with it: a step on shows its stock without a request.
-    h.get_by_role_and_label(egui::accesskit::Role::Button, "Step")
-        .click();
+    h.get_by_label(FORWARD).click();
     h.run_steps(2);
     assert_eq!(sim_calls(&h).len(), calls + 1);
     assert_eq!(h.state().view().playback().unwrap().stock.at, 6);
@@ -710,7 +721,7 @@ fn playback_shows_and_scrubbing_changes_the_step() {
     h.get_by_label("Close playback").click();
     h.run();
     assert!(h.state().view().playback().is_none());
-    assert!(h.query_by_label("Playback").is_none());
+    assert!(h.query_by_label(timeline::TIMELINE).is_none());
     assert!(h.state().log().iter().all(|r| r.error.is_none()));
 
     // A new calculation ends a playback, which showed the program before it.
@@ -720,4 +731,157 @@ fn playback_shows_and_scrubbing_changes_the_step() {
     h.get_by_label("Calculate all").click();
     h.run();
     assert!(h.state().view().playback().is_none());
+}
+
+/// The facing job with a second facing pass, named, after the first: two operations in one
+/// program.
+fn two_ops_job() -> Value {
+    let stl = crate::tests::box_stl();
+    let mut job = crate::tests::facing_job(&stl);
+    let mut second = job["setups"][0]["operations"][0].clone();
+    second["id"] = json!("op-2");
+    second["name"] = json!("second pass");
+    job["setups"][0]["operations"]
+        .as_array_mut()
+        .unwrap()
+        .push(second);
+    job
+}
+
+fn shell_with<'a>(job: Value) -> Harness<'a, Shell> {
+    let stl = crate::tests::box_stl();
+    let mut host = MemHost::default();
+    host.files.insert("part.stl".into(), stl);
+    let mut h = harness(Shell::new(Box::new(EngineDispatch::new(host))));
+    h.state_mut()
+        .call("job.open", json!({ "job": job }))
+        .unwrap();
+    h.state_mut().refresh();
+    h.run();
+    h
+}
+
+/// M2b.22: the timeline has one span per operation in run order, named after it, holding the
+/// steps that run the lines `job.run` says the operation wrote; the step shown names its
+/// operation; a click on the timeline goes to the step under the pointer.
+#[test]
+fn the_timeline_splits_the_program_by_operation_and_seeks() {
+    let mut h = shell_with(two_ops_job());
+    h.get_by_label("Calculate all").click();
+    h.run();
+    let runs = h.state().verify_report().unwrap().runs.clone();
+    assert_eq!(
+        runs.iter().map(|r| r.op.as_str()).collect::<Vec<_>>(),
+        ["op-1", "op-2"]
+    );
+    h.get_by_label("Simulate").click();
+    h.run();
+    let p = h.state().view().playback().unwrap().clone();
+    let t = &p.timeline;
+    assert_eq!(t.steps, p.data.steps());
+    assert_eq!(t.labels, ["op-1 · Facing", "second pass · op-2 · Facing"]);
+    // The spans cover the steps in order; the operations' come in run order.
+    assert_eq!(t.spans.first().map(|s| s.from), Some(0));
+    assert_eq!(t.spans.last().map(|s| s.to), Some(t.steps));
+    assert!(t.spans.windows(2).all(|w| w[0].to == w[1].from));
+    let ops: Vec<usize> = t.spans.iter().filter_map(|s| s.op).collect();
+    assert_eq!(ops, [0, 1], "{:?}", t.spans);
+    // Each operation's steps run its lines, and every step on its lines is in its span.
+    for s in &t.spans {
+        for i in 0..t.steps {
+            let (file, line) = (p.data.step_files[i] as usize, p.data.step_lines[i] as usize);
+            let inside = s.from <= i && i < s.to;
+            if let Some(o) = s.op {
+                let r = &runs[o];
+                let on_its_lines = file == r.file && r.first <= line && line <= r.last;
+                assert_eq!(inside, on_its_lines, "step {i} {s:?}");
+            }
+        }
+    }
+    // The spans are on screen by their operations' names.
+    let first = h.get_by_label("op-1 · Facing").rect();
+    let second = h.get_by_label("second pass · op-2 · Facing").rect();
+    assert!(first.right() <= second.left() + 0.5, "{first:?} {second:?}");
+
+    // A click on the second operation's span goes to the step under the pointer: the step
+    // shown is the second operation's.
+    let bar = h.get_by_label(timeline::TIMELINE).rect();
+    let at = second.center();
+    click_at(&mut h, at);
+    let p = h.state().view().playback().unwrap();
+    let k = p.player.position();
+    assert_eq!(
+        k,
+        timeline::step_at(bar.left(), bar.width(), p.timeline.steps, at.x)
+    );
+    assert_eq!(p.timeline.op_at(k), Some("second pass · op-2 · Facing"));
+    h.get_by_label_contains(&format!(
+        "Step {k} of {} · second pass · op-2 · Facing · T1 line ",
+        p.timeline.steps
+    ));
+    // A click near the start goes back to the first steps.
+    click_at(&mut h, egui::pos2(bar.left() + 1.0, bar.center().y));
+    assert!(h.state().view().playback().unwrap().player.position() <= 1);
+    // Clicks ran nothing but the stock policy's follow.
+    assert!(h.state().log().iter().all(|r| r.error.is_none()));
+}
+
+/// Presses and releases the primary button at `pos`.
+fn click_at(h: &mut Harness<'_, Shell>, pos: egui::Pos2) {
+    h.hover_at(pos);
+    h.run();
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    h.run();
+}
+
+/// M2b.22: the speed is chosen from the bar in steps per second, in words; the keys step the
+/// playback back and on while nothing has focus.
+#[test]
+fn the_speed_is_chosen_and_the_arrows_step() {
+    let mut h = shell_with_job();
+    h.get_by_label("Calculate all").click();
+    h.run();
+    h.get_by_label("Simulate").click();
+    h.run();
+    assert_eq!(
+        h.get_by_role_and_label(egui::accesskit::Role::ComboBox, SPEED)
+            .accesskit_node()
+            .value()
+            .as_deref(),
+        Some("20 steps/s")
+    );
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, SPEED)
+        .click();
+    h.run();
+    h.get_by_label("100 steps/s").click();
+    h.run();
+    let p = h.state().view().playback().unwrap();
+    assert_eq!(p.player.speed(), 100.0);
+    assert_eq!(
+        h.get_by_role_and_label(egui::accesskit::Role::ComboBox, SPEED)
+            .accesskit_node()
+            .value()
+            .as_deref(),
+        Some("100 steps/s")
+    );
+    assert_eq!(speed_text(1.0), "1 step/s");
+    assert_eq!(speed_text(2000.0), "2000 steps/s");
+
+    // Right steps on, Left back, while no widget has focus.
+    h.key_press(egui::Key::ArrowRight);
+    h.run();
+    h.key_press(egui::Key::ArrowRight);
+    h.run();
+    assert_eq!(h.state().view().playback().unwrap().player.position(), 2);
+    h.key_press(egui::Key::ArrowLeft);
+    h.run();
+    assert_eq!(h.state().view().playback().unwrap().player.position(), 1);
+    assert!(!h.state().view().playback().unwrap().player.playing());
 }

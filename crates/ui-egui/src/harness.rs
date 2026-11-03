@@ -405,8 +405,7 @@ impl<'h, 'a> Script<'h, 'a> {
         self.record(label, from);
     }
 
-    /// Clicks the button labelled `label`, for a label another widget shares (the playback
-    /// bar's *Step* button and its step slider).
+    /// Clicks the button labelled `label`, for a label another widget shares.
     pub fn click_button(&mut self, label: &str) {
         self.reveal(label);
         let from = self.h.state().log().len();
