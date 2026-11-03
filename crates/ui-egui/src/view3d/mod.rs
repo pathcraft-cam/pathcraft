@@ -11,7 +11,9 @@
 //! [`pick`] (M2b.6) finds the part, contour or toolpath segment under the pointer; hovering
 //! highlights it and clicking selects it ([`ViewSelection`], pure view state the shell shows).
 //! [`failed`] (M2b.13) draws a program the oracle failed dimmed, with its findings marked, and
-//! a toolpath an edit made stale dimmed.
+//! a toolpath an edit made stale dimmed. M2b.21 makes the preview readable: the view buttons
+//! carry their names, one operation can be shown alone or with the others dimmed
+//! ([`OperationFocus`], a mask like the legend's), and rapids are drawn dashed.
 
 pub mod buffers;
 pub mod camera;
@@ -28,6 +30,8 @@ use pick::PickScene;
 use pick::Picked;
 use pick::SegmentPick;
 
+use buffers::OpFocus;
+use buffers::OpSegments;
 use buffers::SceneBuffers;
 use camera::Camera;
 use camera::StandardView;
@@ -42,11 +46,11 @@ use scene::Scene;
 use serde_json::Value;
 use std::sync::Arc;
 
-/// What the user asked the view for that needs a command.
+/// What the user asked the view for that needs a command. The view never asks to be reloaded:
+/// the shell runs `view.scene` again whenever the job, a calculation or the selected setup
+/// changed (M2b.21 removed *Reload view*).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ViewAction {
-    /// Run `view.scene` again.
-    Reload,
     /// Start playback: `sim.stock` with the path.
     Simulate,
     /// The oracle's stocks after these step counts, in one pass: `sim.stock` without the path,
@@ -69,6 +73,32 @@ pub const ORIGIN_COLORS: [egui::Color32; 3] = [
     egui::Color32::from_rgb(112, 200, 104),
     egui::Color32::from_rgb(96, 150, 240),
 ];
+
+/// The view's buttons with their names shown from this width of the row up, points; below it
+/// they show their icons alone, their names in their tooltips and accessibility labels (as the
+/// ribbon does in a narrow window, M2b.8).
+pub const VIEW_LABELS_MIN: f32 = 560.0;
+
+/// The legend's choice of the operations shown (M2b.21), and its first entry.
+pub const OPERATIONS: &str = "Operations shown";
+pub const ALL_OPERATIONS: &str = "All operations";
+/// With one operation chosen: the others dimmed, or hidden.
+pub const DIM_OTHERS: &str = "Dim the others";
+pub const HIDE_OTHERS: &str = "Hide the others";
+/// The job tree's menu on an operation's row (M2b.21).
+pub const SHOW_ONLY_OP: &str = "Show only this operation";
+pub const DIM_OTHER_OPS: &str = "Dim the other operations";
+pub const SHOW_ALL_OPS: &str = "Show all operations";
+
+/// One operation's toolpath in focus (M2b.21): the others dimmed, or hidden with `only`. It is
+/// a mask in the uniforms ([`OpFocus`]); no buffer is rebuilt. The preview's segments carry
+/// their operation (its blocks), so it applies to the calculated toolpath; a playback and a
+/// failing program are drawn whole (the playback's timeline splits them by operation).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OperationFocus {
+    pub op: String,
+    pub only: bool,
+}
 
 /// The label of a move class in the legend.
 pub fn class_label(c: MoveClass) -> &'static str {
@@ -190,6 +220,7 @@ struct HoverKey {
     hidden: Vec<MoveClass>,
     show_part: bool,
     upto: Option<usize>,
+    focus: OpFocus,
 }
 
 /// What the view shows.
@@ -256,6 +287,12 @@ pub struct View3d {
     out_of_date: bool,
     /// The shell's notices on the scene (M2b.16, D59), outlined on the canvas.
     notices: Vec<ViewNotice>,
+    /// One operation's toolpath shown alone or with the others dimmed (M2b.21).
+    focus: Option<OperationFocus>,
+    /// The operations' names as the job names them (`rough · pocket · flat6`), by id.
+    op_labels: Vec<(String, String)>,
+    /// Fit the camera to the next scene loaded (the first calculation of a setup, M2b.21).
+    fit_next: bool,
 }
 
 impl Default for View3d {
@@ -295,6 +332,9 @@ impl View3d {
             marks: Vec::new(),
             out_of_date: false,
             notices: Vec::new(),
+            focus: None,
+            op_labels: Vec::new(),
+            fit_next: false,
         }
     }
 
@@ -349,6 +389,8 @@ impl View3d {
     /// a result that does not decode, is shown in the view.
     pub fn load(&mut self, result: Result<Value, CommandError>) {
         self.notes.clear();
+        // Asked for this scene only, whether it loads or not.
+        let fit = std::mem::take(&mut self.fit_next);
         // The shell works them out again from the new scene.
         self.notices.clear();
         self.marker = None;
@@ -413,14 +455,25 @@ impl View3d {
                 return;
             }
         };
-        let refit = match &self.state {
+        let other_setup = match &self.state {
             ViewState::Ready(old) => old.setup != scene.setup || old.frame != scene.frame,
             _ => true,
         };
-        if refit {
+        if other_setup || fit {
             self.camera.fit(&buffers.bounds, self.aspect);
+        }
+        if other_setup {
             // Playback shows one setup's program.
             self.clear_playback();
+            self.focus = None;
+        }
+        // An operation in focus that the new toolpath no longer has is let go.
+        if self
+            .focus
+            .as_ref()
+            .is_some_and(|f| scene.toolpath.is_some() && !buffers.ops.iter().any(|o| o.op == f.op))
+        {
+            self.focus = None;
         }
         self.camera.cover(&buffers.bounds);
         self.generation = self.generation.wrapping_add(1);
@@ -506,9 +559,15 @@ impl View3d {
     /// scene (solids while *Part* is on, the toolpath classes shown, during playback the path
     /// run so far).
     pub fn pick(&mut self, ndc: [f64; 2], tol: f64) -> Option<Picked> {
+        let focus = self.op_focus();
+        let only = match (&self.focus, focus.only && focus.slot != 0) {
+            (Some(f), true) => Some(f.op.as_str()),
+            _ => None,
+        };
         let filter = PickFilter {
             solids: self.show_part,
             hidden: &self.hidden,
+            only_op: only,
             playback: self
                 .playback
                 .as_deref()
@@ -557,6 +616,70 @@ impl View3d {
     /// `None` before the first frame or for a point that does not project.
     pub fn screen_pos(&self, p: [f64; 3]) -> Option<egui::Pos2> {
         self.to_canvas(self.rect?, p)
+    }
+
+    /// Fits the camera to the scene [`View3d::load`] takes next, once: the shell asks for it
+    /// after a setup's first calculation, so its toolpath is in view (M2b.21); later
+    /// calculations keep the camera where the user put it.
+    pub fn fit_next_load(&mut self) {
+        self.fit_next = true;
+    }
+
+    /// Whether the next scene loaded will be fitted ([`View3d::fit_next_load`]).
+    pub fn fits_next_load(&self) -> bool {
+        self.fit_next
+    }
+
+    /// The operations of the loaded toolpath, in the order they first appear, with their
+    /// segment counts (the preview's blocks).
+    pub fn operations(&self) -> &[OpSegments] {
+        match &self.state {
+            ViewState::Ready(l) => &l.buffers.ops,
+            _ => &[],
+        }
+    }
+
+    /// The operation in focus, as the user chose it.
+    pub fn focus(&self) -> Option<&OperationFocus> {
+        self.focus.as_ref()
+    }
+
+    /// Shows one operation's toolpath alone (`only`) or with the others dimmed, or all of
+    /// them (`None`). A mask: nothing is rebuilt.
+    pub fn set_focus(&mut self, focus: Option<OperationFocus>) {
+        self.focus = focus;
+    }
+
+    /// The names the legend gives the operations, by id (the shell's, from the job); an
+    /// operation without one is named by its id.
+    pub fn set_op_labels(&mut self, labels: Vec<(String, String)>) {
+        self.op_labels = labels;
+    }
+
+    /// The name of operation `op`.
+    pub fn op_label(&self, op: &str) -> String {
+        self.op_labels
+            .iter()
+            .find(|(id, _)| id == op)
+            .map_or_else(|| op.to_owned(), |(_, l)| l.clone())
+    }
+
+    /// The focus as the shader takes it: the slot of the operation in focus, while the
+    /// preview is drawn and has it; otherwise none.
+    pub fn op_focus(&self) -> OpFocus {
+        if self.playback.is_some() || self.failed.is_some() {
+            return OpFocus::default();
+        }
+        let Some(f) = &self.focus else {
+            return OpFocus::default();
+        };
+        match self.operations().iter().position(|o| o.op == f.op) {
+            Some(i) => OpFocus {
+                slot: u32::try_from(i + 1).unwrap_or(0),
+                only: f.only,
+            },
+            None => OpFocus::default(),
+        }
     }
 
     /// Fits the camera to the scene.
@@ -653,15 +776,26 @@ impl View3d {
         let mut action = None;
         use crate::icons::Icon;
         use crate::theme::ActionButton;
+        // The view's buttons carry their names where the row has room for them (M2b.21, review
+        // V1), else their icons alone with the names in their tooltips.
+        let labelled = ui.available_width() >= VIEW_LABELS_MIN;
         ui.horizontal_wrapped(|ui| {
             crate::theme::heading(ui, "3D view");
             crate::theme::divider(ui);
             let ready = matches!(self.state, ViewState::Ready(_));
+            let button = |icon: Icon, label: &'static str| {
+                if labelled {
+                    ActionButton::new(label).icon(icon)
+                } else {
+                    ActionButton::icon_only(icon, label)
+                }
+            };
             if ui
-                .add_enabled(ready, ActionButton::icon_only(Icon::Fit, "Fit"))
+                .add_enabled(ready, button(Icon::Fit, "Fit"))
                 .on_hover_text(crate::actions::with_shortcut(
                     ui.ctx(),
-                    "Fit the part, stock and toolpath into the view (double-click)",
+                    "Fit: the part, the stock and the toolpath fill the view (or double-click \
+                     the view)",
                     "Fit",
                 ))
                 .clicked()
@@ -676,10 +810,10 @@ impl View3d {
                     StandardView::Iso => Icon::ViewIso,
                 };
                 if ui
-                    .add_enabled(ready, ActionButton::icon_only(icon, v.label()))
+                    .add_enabled(ready, button(icon, v.label()))
                     .on_hover_text(crate::actions::with_shortcut(
                         ui.ctx(),
-                        &format!("{} view", v.label()),
+                        v.tooltip(),
                         v.label(),
                     ))
                     .clicked()
@@ -692,13 +826,6 @@ impl View3d {
             ui.add_enabled(ready, egui::Checkbox::new(&mut self.show_part, "Part"));
             ui.add_enabled(ready, egui::Checkbox::new(&mut self.show_stock, "Stock"));
             crate::theme::divider(ui);
-            if ui
-                .add(ActionButton::new("Reload view").icon(Icon::Reload))
-                .on_hover_text("Run view.scene for the open job")
-                .clicked()
-            {
-                action = Some(ViewAction::Reload);
-            }
             let has_path = self.has_path();
             let r = ui.add_enabled(has_path, ActionButton::new("Simulate").icon(Icon::Simulate));
             let r = if has_path {
@@ -753,16 +880,73 @@ impl View3d {
             ui.label(format!("{} segments", l.segments));
             for t in l.totals.iter().filter(|t| t.segments > 0) {
                 let [r, g, b, _] = buffers::class_color(t.class).map(|x| (x * 255.0) as u8);
+                let color = egui::Color32::from_rgb(r, g, b);
                 let mut shown = !self.is_hidden(t.class);
+                // A sample of the line as drawn: rapids dashed, so they differ by more than
+                // their colour (review K3).
+                line_sample(ui, color, t.class == MoveClass::Rapid);
                 let text =
                     egui::RichText::new(format!("{} ({})", class_label(t.class), t.segments))
-                        .color(egui::Color32::from_rgb(r, g, b));
-                if ui
-                    .checkbox(&mut shown, text)
-                    .on_hover_text(format!("{:.1} mm", t.length))
-                    .changed()
-                {
+                        .color(color);
+                let tip = match t.class {
+                    MoveClass::Rapid => format!(
+                        "{:.1} mm of rapid moves, drawn dashed; untick to hide them",
+                        t.length
+                    ),
+                    _ => format!("{:.1} mm", t.length),
+                };
+                if ui.checkbox(&mut shown, text).on_hover_text(tip).changed() {
                     self.set_hidden(t.class, !shown);
+                }
+            }
+        });
+        self.operations_ui(ui, l);
+    }
+
+    /// The choice of the operations shown (M2b.21, review V3): all, or one with the others
+    /// dimmed or hidden. Only for a preview of more than one operation, and not while a
+    /// playback or a failing program is drawn (they are drawn whole).
+    fn operations_ui(&mut self, ui: &mut Ui, l: &Loaded) {
+        let ops = &l.buffers.ops;
+        if ops.len() < 2 || self.playback.is_some() || self.failed.is_some() {
+            return;
+        }
+        ui.horizontal_wrapped(|ui| {
+            let mut chosen = self.focus.as_ref().map(|f| f.op.clone());
+            let shown = chosen
+                .as_deref()
+                .map_or_else(|| ALL_OPERATIONS.to_owned(), |op| self.op_label(op));
+            crate::theme::label(ui, "Operations");
+            let r = egui::ComboBox::from_id_salt("view_operations")
+                .selected_text(shown.clone())
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut chosen, None, ALL_OPERATIONS);
+                    for o in ops {
+                        let text = format!("{} ({} segments)", self.op_label(&o.op), o.segments);
+                        ui.selectable_value(&mut chosen, Some(o.op.clone()), text);
+                    }
+                })
+                .response
+                .on_hover_text(
+                    "Show one operation's toolpath with the others dimmed or hidden, or all of \
+                     them",
+                );
+            r.widget_info(move || {
+                let mut info =
+                    egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, OPERATIONS);
+                info.current_text_value = Some(shown.clone());
+                info
+            });
+            let only = self.focus.as_ref().is_some_and(|f| f.only);
+            match chosen {
+                None => self.focus = None,
+                Some(op) => {
+                    let mut only = only;
+                    ui.radio_value(&mut only, false, DIM_OTHERS)
+                        .on_hover_text("The other operations' toolpaths drawn faint");
+                    ui.radio_value(&mut only, true, HIDE_OTHERS)
+                        .on_hover_text("Only this operation's toolpath is drawn");
+                    self.focus = Some(OperationFocus { op, only });
                 }
             }
         });
@@ -805,6 +989,9 @@ impl View3d {
                 background: buffers::BACKGROUND,
                 visible: self.visible_mask(),
                 show_mesh: self.show_part,
+                focus: self.op_focus(),
+                dashed: buffers::dashed_mask(),
+                dash_px: buffers::DASH_PERIOD * ui.ctx().pixels_per_point(),
                 lod: l.buffers.pick_lod(
                     2.0 * self.camera.half_height
                         / f64::from(rect.height() * ui.ctx().pixels_per_point()).max(1.0),
@@ -869,6 +1056,7 @@ impl View3d {
                         .playback
                         .as_deref()
                         .map(|p| p.data.segments_at(p.player.position())),
+                    focus: self.op_focus(),
                 };
                 if self.hover_key.as_ref() != Some(&key) {
                     let tol = self.pick_tolerance(rect.height());
@@ -1070,6 +1258,26 @@ impl View3d {
     }
 }
 
+/// A short sample of a legend line in `color`, dashed or solid.
+fn line_sample(ui: &mut Ui, color: egui::Color32, dashed: bool) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 12.0), egui::Sense::hover());
+    let y = rect.center().y;
+    let a = egui::pos2(rect.left(), y);
+    let b = egui::pos2(rect.right(), y);
+    let stroke = egui::Stroke::new(2.0, color);
+    if dashed {
+        let on = buffers::DASH_PERIOD * buffers::DASH_ON;
+        ui.painter().add(egui::Shape::dashed_line(
+            &[a, b],
+            stroke,
+            on,
+            buffers::DASH_PERIOD - on,
+        ));
+    } else {
+        ui.painter().line_segment([a, b], stroke);
+    }
+}
+
 mod overlay;
 pub use overlay::ViewNotice;
 
@@ -1081,3 +1289,6 @@ mod playback_tests;
 
 #[cfg(test)]
 mod pick_tests;
+
+#[cfg(test)]
+mod readability_tests;

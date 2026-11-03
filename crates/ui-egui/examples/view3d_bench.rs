@@ -225,6 +225,9 @@ fn main() -> Result<(), String> {
                 background: buffers::BACKGROUND,
                 visible: buffers::visible_mask(&[], true, true),
                 show_mesh: true,
+                focus: buffers::OpFocus::default(),
+                dashed: buffers::dashed_mask(),
+                dash_px: buffers::DASH_PERIOD,
                 // As the view picks it at fit-to-part, or the full detail.
                 lod: if detail {
                     None

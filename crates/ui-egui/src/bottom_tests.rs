@@ -333,7 +333,7 @@ fn a_warning_stays_visible_until_the_job_changes() {
     for tab in ["G-code", "Commands", "Verify", "Toolpaths", "Export", "Job"] {
         click(&mut h, tab);
     }
-    click(&mut h, "Reload view");
+    h.state_mut().refresh_view();
     h.state_mut()
         .call("job.validate", json!({ "session": true }))
         .unwrap();

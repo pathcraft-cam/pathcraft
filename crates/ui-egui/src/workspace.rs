@@ -246,6 +246,9 @@ pub(crate) struct Workspace {
     /// `machine.list`.
     pub machines: Vec<Value>,
     pub calcs: BTreeMap<String, Calc>,
+    /// Setups calculated for the first time whose scene the 3D view has not shown yet: it is
+    /// fitted to it once, so the new toolpath is in view (M2b.21).
+    pub fit_pending: std::collections::BTreeSet<String>,
     pub last_result: Option<String>,
     pub selection: Selection,
     pub forms: BTreeMap<String, Form>,
@@ -546,7 +549,9 @@ impl Shell {
             };
             // The Verify tab's words for the same state (D57).
             self.ws.last_result = Some(format!("setup {id} {}", calc.verdict().words()));
-            self.ws.calcs.insert(id, calc);
+            if self.ws.calcs.insert(id.clone(), calc).is_none() {
+                self.ws.fit_pending.insert(id);
+            }
         }
         self.view_stale = true;
         // The playback showed the program before this calculation.

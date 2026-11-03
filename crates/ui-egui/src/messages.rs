@@ -332,7 +332,7 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
         "Part not placed",
         "A placement preset could not work out where to put the part (the message says why), \
          so nothing was sent.",
-        "Reload the 3D view and try again, or type the part's move in its editor.",
+        "Try again once the 3D view shows the part, or type the part's move in its editor.",
     ),
     ui(
         code::SHOW_FOLDER_FAILED,
