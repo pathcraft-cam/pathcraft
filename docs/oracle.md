@@ -21,7 +21,7 @@ rebuilds each profile tab, which the oracle excuses as intended leftover (§2 st
 alone it may call `geom`'s offsetting (D47), so a shared offsetting bug could at worst excuse
 leftover inside a tab-sized band, never a `block` finding.
 
-The oracle uses `pathcraft-mesh` for the mesh type and STL reading only. That crate also holds
+The oracle uses `pathcraft-mesh` for the mesh type only. That crate also holds
 generator code: its BVH queries and drop-cutter (`for_each_in_xy`, `triangles_in_xy`,
 `ray_hit`, `drop_at`, `drop_many`), which the oracle may never call: they are on its
 `deny_calls`, which `cargo xtask layers` enforces, and the oracle has its own BVH.
@@ -43,10 +43,10 @@ not chosen (D15).
 verify(gcode_text, VerifyInput {
     part: Mesh (in WCS),           stock: StockShape (in WCS),
     dialect: gcode::Profile,       # the target controller's parser profile
-    fixtures: [KeepOut { name, box (min, max), frame: Workpiece | Machine }],
-    tools: BTreeMap<u32, tool::Tool>,      # by T number; data only (cutter, flute_length, shank_d, max_ramp_angle)
+    fixtures: [KeepOut { name, min, max, frame: Workpiece | Machine }],
+    tools: BTreeMap<u32, tool::Tool>,      # by T number; data only (cutter, measured_d, flute_length, shank_d, max_ramp_angle, center_cutting)
     kinematics: kin::Chain,        # data only; the oracle has its own forward kinematics
-    limits: Limits { axes: [min,max,max_feed] (linear and rotary), max_cut_feed, rpm: [min,max], wcs_origin: Option<Vec3> },
+    limits: Limits { axes: [AxisLimit { name, min: Option, max: Option, max_feed }] (linear and rotary), max_cut_feed, rpm_min, rpm_max, wcs_origin: Option<Vec3> },
     expect: Expectations { allowance_xy, allowance_z, scallop_max, rapid_policy, ignore_regions: [],
                            clearance: Plane { z } | Cylinder { point, axis, radius } },
     resolution: Resolution { cell: 0.05 mm },   # from tolerances.json
@@ -61,15 +61,18 @@ plain inputs. Because the oracle cannot see `Job`, it cannot share its bugs.
 **Tools** are read as data, without `pathcraft-tool`'s helpers: a flat, ball or bull-nose end
 mill becomes the oracle's own cutter shape, its measured diameter (`measured_d`) replacing the
 nominal one; a bull-nose keeps its corner radius as written, and the oracle checks it
-(`0 < r < d/2`, finite) itself, else `invalid_input`. Other cutter kinds are `unsupported`.
+(`0 < r < d/2`, finite) itself, else `invalid_input`. Any other cutter kind would be the `block`
+finding `invalid_input` too; `pathcraft-tool` has no other kind.
 
-**The part** is exactly the mesh the job used, so strategies and oracle never judge different
+**The part** is exactly the mesh the job used (for a 2D job without `verify_part`, the mesh
+`pathcraft-reference` derives, above), so strategies and oracle never judge different
 geometry. How closely that mesh follows a CAD model (STEP or 3MF tessellation) is the importer's
 job; the report states the import's tessellation tolerance when it is known, so a pass is never
 read as "within `tol.gouge` of the CAD model" when the mesh is coarser. The oracle checks on its
-own, without trusting the importer, that the mesh is closed and manifold, because the exact part
-check (§2, step 3b) needs a well-defined inside. An open or non-manifold mesh is the `block`
-finding `part_not_closed`, located at the first bad edge.
+own, without trusting the importer, that the mesh is closed and edge-manifold (every edge used
+by exactly two triangles, no triangle repeating a vertex), because the exact part
+check (§2, step 3b) needs a well-defined inside. Any other mesh is the `block`
+finding `part_not_closed`, located at the first bad edge in triangle order.
 
 A split job (one file per tool, architecture §5) is verified as **one sequence**: the files run in
 order on one stock model, so rapid, gouge and coverage checks of each file see the stock the
