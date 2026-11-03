@@ -624,7 +624,7 @@ impl View3d {
             .auto_shrink([false, true])
             .show(ui, |ui| self.rows_ui(ui))
             .inner;
-        let action = match loaded {
+        match loaded {
             Some(l) => self.canvas_ui(ui, &l).or(action),
             None if matches!(self.state, ViewState::Empty) => {
                 self.empty_canvas_ui(ui);
@@ -634,8 +634,7 @@ impl View3d {
                 self.rect = None;
                 action
             }
-        };
-        action
+        }
     }
 
     /// The canvas without a scene, for the shell's empty state (M2b.10): the background colour
