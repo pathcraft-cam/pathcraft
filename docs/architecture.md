@@ -2448,7 +2448,7 @@ import (a new job for the part included) of the import scope, a drop of a scope 
 the messages of one drop stay together and the next drop replaces them. The shell's codes for
 files (`no_file_dialog`, `file_dialog_failed`, `unknown_file_type`, `wrong_file_type`,
 `job_file_extension`, `no_machine`, `recent_not_saved`, `drop_left_out`,
-`dropped_path_unusable`) are explained in `messages::UI_EXPLANATIONS`.
+`dropped_path_unusable`; the panel layout's `layout_not_saved`, M2b.9) are explained in `messages::UI_EXPLANATIONS`.
 
 * *Dialogs*: **Open…** (job files, `.json`; `job.open`), **Save as…** (`job.save`; a name
   without an extension gets `.pcjob.json`, another extension than `.json` is refused),
@@ -2597,6 +2597,54 @@ line and the status bar covered the window):
   800, 1099, 1100 and 1920 points, and that the export's result and the job status are cut,
   not wrapped; `status_bar` tests the slots. The app's least window size is 800 × 600, the size these tests
   start from.
+
+**Built: collapsible panels (M2b.9, UX-2, D55).** `pathcraft_ui_egui::panels`; the 3D view
+takes the room a collapsed panel frees (review L1: about 21 % of a 1280 × 800 window with every
+panel open, 73 % with all three collapsed):
+
+* *Bottom panel*: it collapses to its row of tabs (38 points high; no tab is marked as shown)
+  with the button at the right end of that row, *Collapse bottom panel*, or Ctrl+J. It opens
+  again on *Expand bottom panel* there, Ctrl+J, a click on any of its tabs (which it then
+  shows), and a button that shows one of its tabs (*Show verify report*, the program node's
+  *Open the G-code tab* and *Open the Verify tab*, the 3D view's empty states, the toast's
+  *Show messages*, a message's button). It opens by itself, while collapsed, on a blocking
+  finding of the active setup's calculation (on the Verify tab) and on a new error (on the
+  Messages tab, whose list then takes the toast's place over the view); nothing else opens or
+  collapses it (D55: no results bar). A pick in the 3D view still selects the G-code tab
+  without opening it.
+* *Side panels*: the job tree and the inspector carry their heading with a collapse button
+  (*Collapse job tree*, *Collapse inspector*; Ctrl+B and Ctrl+I) and collapse to a 28-point
+  strip at the window's edge with a chevron, their icon (PathCraft's own, drawn in code) and
+  their title running down; the whole strip is the button that opens them again (*Expand job
+  tree*, *Expand inspector*; the same keys). A new item's editor (*Add setup*, *Add tool*, an
+  operation's Add button) and a message's field or machine open the inspector; *Show parts*
+  and *Show tool library* open the job tree. Selecting a node leaves a collapsed inspector
+  collapsed. The buttons and strips run no command (`actions::LOCAL`); the keys are in
+  `actions::SHORTCUTS` with the others and in the buttons' tooltips.
+* *Persistence*: the panels' collapsed states and the sizes the user gave them are kept in the
+  settings store (M2b.5) as `ui.json`, `{"schema": "pathcraft.ui/1", "panels": {"tree",
+  "inspector", "bottom"}}`, each `{"collapsed", "width"}` or, the bottom panel, `{"collapsed",
+  "height"}` (in points, a size only once the user set one). It is written when a panel
+  collapses or opens and when the pointer is released after a panel's edge was dragged;
+  a window that grows or shrinks changes no stored size. An open panel starts at its stored
+  size within the room `PanelSizes` leaves the view (M2b.8), so the guard rails hold in
+  every state. A file that cannot be read (not JSON, another schema, larger than 16 KiB,
+  `panels` not an object) is a start-up notice and the panels start as by default; a value
+  that is not what its key holds (a state that is not true or false, a size outside the
+  panel's least size to 8192 points) is a notice and its default, the rest is read; other keys
+  are ignored. A store that fails is a warning, `layout_not_saved`, once for each layout.
+* *`ui.state`* gives `panels`, the same object as the file (additive, control-protocol.md).
+* *Tests* (`panels::tests`): each panel collapsed and opened by its button, its strip, a tab
+  and its key (also in a text field), with the regions' sizes; the bottom panel opened by a new
+  error (on Messages, the toast dismissed) and by a blocking finding (on Verify), and left
+  collapsed by a calculation that passes, by edits and by an error already seen; the *Show*
+  buttons opening their panels; the layout written, read at the next start and applied (a
+  collapsed state, a remembered width, stored sizes); a dragged width stored on release and a
+  narrower window storing nothing; malformed files and values; a failing store; the view's
+  share of 1280 × 800 with every panel collapsed (at least the review's 55 %). `layout_tests`
+  script the panels collapsing and opening over the calculated pocket job (through the ribbon's
+  tabs and a playback) and the state of review C28 with every panel collapsed, at 800 × 600,
+  1280 × 800 and 1920 × 1080, and check a collapsed panel's size besides the guard rails.
 
 **Built: the basics (M2b.14, UX-7).** `pathcraft_ui_egui::shortcuts` and `basics`; each key and
 each answer of the prompt runs the code its button runs, so the same commands, and is listed

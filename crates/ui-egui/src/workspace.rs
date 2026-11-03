@@ -457,6 +457,13 @@ impl Shell {
                 reveal: true,
             });
         }
+        // A new item's editor opens the inspector it is shown in (M2b.9).
+        if matches!(
+            sel,
+            Selection::NewSetup | Selection::NewOp(_) | Selection::NewTool
+        ) {
+            self.expand(crate::panels::Pane::Inspector);
+        }
         self.ws.selection = sel;
         self.repaint = true;
     }
@@ -541,6 +548,11 @@ impl Shell {
                 &diagnostics,
                 error.as_ref(),
             );
+            // A blocking finding of the active setup opens the collapsed bottom panel on the
+            // Verify tab (M2b.9, D55).
+            if report.count(crate::findings::Level::Block) > 0 && self.setup.as_ref() == Some(&id) {
+                self.panes.open_on = Some(crate::BottomTab::Verify);
+            }
             let calc = Calc {
                 snapshot,
                 outcome,

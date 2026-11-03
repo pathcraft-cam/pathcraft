@@ -280,6 +280,14 @@ pub const LOCAL: &[&str] = &[
     crate::empty_state::CHOOSE_OPERATION,
     crate::empty_state::FINDINGS,
     crate::empty_state::ERROR,
+    // The panels' collapse and expand buttons, and the strips of the collapsed side panels
+    // (M2b.9): they change the layout and the settings store only.
+    crate::panels::COLLAPSE_TREE,
+    crate::panels::EXPAND_TREE,
+    crate::panels::COLLAPSE_INSPECTOR,
+    crate::panels::EXPAND_INSPECTOR,
+    crate::panels::COLLAPSE_BOTTOM,
+    crate::panels::EXPAND_BOTTOM,
 ];
 
 /// Buttons that run no command, by the start of their label: a list item's removal in a form
@@ -413,6 +421,28 @@ pub const SHORTCUTS: &[Shortcut] = &[
         &[crate::view3d::playback::FORWARD],
         When::Unfocused,
     ),
+    // Collapse or expand a panel (M2b.9); no text field uses these keys.
+    key(
+        CTRL,
+        egui::Key::B,
+        &[crate::panels::COLLAPSE_TREE, crate::panels::EXPAND_TREE],
+        When::Always,
+    ),
+    key(
+        CTRL,
+        egui::Key::I,
+        &[
+            crate::panels::COLLAPSE_INSPECTOR,
+            crate::panels::EXPAND_INSPECTOR,
+        ],
+        When::Always,
+    ),
+    key(
+        CTRL,
+        egui::Key::J,
+        &[crate::panels::COLLAPSE_BOTTOM, crate::panels::EXPAND_BOTTOM],
+        When::Always,
+    ),
 ];
 
 /// The keys that run the action labelled `label`, as its tooltip names them (`Ctrl+Shift+Z or
@@ -534,5 +564,16 @@ mod tests {
             with_shortcut(&ctx, "Fit the view", "Fit"),
             "Fit the view\nShortcut: F"
         );
+        // The panels' keys (M2b.9) name both of their buttons.
+        for (label, key) in [
+            (crate::panels::COLLAPSE_TREE, "Ctrl+B"),
+            (crate::panels::EXPAND_TREE, "Ctrl+B"),
+            (crate::panels::COLLAPSE_INSPECTOR, "Ctrl+I"),
+            (crate::panels::EXPAND_INSPECTOR, "Ctrl+I"),
+            (crate::panels::COLLAPSE_BOTTOM, "Ctrl+J"),
+            (crate::panels::EXPAND_BOTTOM, "Ctrl+J"),
+        ] {
+            assert_eq!(text(label).as_deref(), Some(key), "{label}");
+        }
     }
 }

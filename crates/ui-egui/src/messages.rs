@@ -102,10 +102,12 @@ pub mod code {
     pub const STOCK_OVER_TRAVEL: &str = "stock_over_travel";
     /// A placement preset could not work out the part's new place (M2b.16).
     pub const CANNOT_PLACE: &str = "cannot_place";
+    /// The panel layout could not be stored (M2b.9).
+    pub const LAYOUT_NOT_SAVED: &str = "layout_not_saved";
     /// The file manager could not show the folder of exported files (M2b.23).
     pub const SHOW_FOLDER_FAILED: &str = "show_folder_failed";
 
-    pub const ALL: [&str; 26] = [
+    pub const ALL: [&str; 27] = [
         START_UP,
         INVALID_FIELD,
         NOTHING_CHANGED,
@@ -131,6 +133,7 @@ pub mod code {
         PART_OUTSIDE_STOCK,
         STOCK_OVER_TRAVEL,
         CANNOT_PLACE,
+        LAYOUT_NOT_SAVED,
         SHOW_FOLDER_FAILED,
     ];
 }
@@ -333,6 +336,13 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
         "A placement preset could not work out where to put the part (the message says why), \
          so nothing was sent.",
         "Try again once the 3D view shows the part, or type the part's move in its editor.",
+    ),
+    ui(
+        code::LAYOUT_NOT_SAVED,
+        "Panel layout not saved",
+        "A panel was collapsed, expanded or resized, but the panel layout could not be \
+         written to the settings; the panels stay as they are until PathCraft closes.",
+        "Check that PathCraft's settings directory (in the user's configuration directory) can be written.",
     ),
     ui(
         code::SHOW_FOLDER_FAILED,
@@ -734,6 +744,16 @@ impl Messages {
         }
     }
 
+    /// The newest error of the current messages that is listed under no other (the one a
+    /// toast announces), by its `seq`.
+    pub fn newest_error(&self) -> Option<u64> {
+        self.current
+            .iter()
+            .filter(|m| m.severity == Severity::Error && m.part_of.is_none())
+            .map(|m| m.seq)
+            .max()
+    }
+
     /// The current messages listed under error `seq`, in order.
     pub fn children(&self, seq: u64) -> impl Iterator<Item = &Message> {
         self.current.iter().filter(move |m| m.part_of == Some(seq))
@@ -1053,8 +1073,13 @@ impl Shell {
         };
         let note = self.msgs.find(seq).map(Message::cause).unwrap_or_default();
         match target {
-            Target::Field { editor, pointer } => self.open_editor(&editor, &pointer, note),
+            // The field's editor, in the inspector opened for it (M2b.9).
+            Target::Field { editor, pointer } => {
+                self.expand(crate::panels::Pane::Inspector);
+                self.open_editor(&editor, &pointer, note)
+            }
             Target::Machine => {
+                self.expand(crate::panels::Pane::Inspector);
                 self.select(Selection::Machine);
                 true
             }
@@ -1066,7 +1091,7 @@ impl Shell {
                     return false;
                 }
                 self.set_gcode_line(file, line);
-                self.bottom = BottomTab::Gcode;
+                self.show_tab(BottomTab::Gcode);
                 true
             }
             Target::Point(p) => {
@@ -1092,7 +1117,7 @@ impl Shell {
                 }
                 // The setup's program in the job tree, its findings in the Verify tab.
                 self.select(Selection::Program(s));
-                self.bottom = BottomTab::Verify;
+                self.show_tab(BottomTab::Verify);
                 true
             }
         }
@@ -1413,7 +1438,7 @@ impl Shell {
                     });
             });
         if show {
-            self.bottom = BottomTab::Messages;
+            self.show_tab(BottomTab::Messages);
             self.msgs.dismiss_toast();
         }
     }
