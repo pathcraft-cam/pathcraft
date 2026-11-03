@@ -191,7 +191,8 @@ pub const OPENERS: &[(&str, &str)] = &[
 /// are egui's window controls. Tabs ([`crate::RibbonTab`], [`crate::BottomTab`]), the rows of
 /// the job tree and their fold buttons ([`crate::job_tree::is_tree_label`], M2b.17: a row only
 /// selects its node) and the rows of lists (G-code lines and files, which select) run none
-/// either. The job tree's placeholder rows (M2b.18) only navigate, and belong here.
+/// either. The job tree's placeholder rows (M2b.18) only navigate: they are in
+/// [`LOCAL_PREFIXES`].
 pub const LOCAL: &[&str] = &[
     "Cancel new operation",
     "Cancel new setup",
@@ -251,8 +252,10 @@ pub const LOCAL: &[&str] = &[
 ];
 
 /// Buttons that run no command, by the start of their label: a list item's removal in a form
-/// (`Remove preset 2`), which *Apply tool* sends.
-pub const LOCAL_PREFIXES: &[&str] = &["Remove preset "];
+/// (`Remove preset 2`), which *Apply tool* sends, and the job tree's placeholder rows (M2b.18,
+/// `To do: add a tool`): they select where their step is done (an editor in the inspector, a
+/// ribbon tab) and run nothing.
+pub const LOCAL_PREFIXES: &[&str] = &["Remove preset ", crate::job_tree::TODO];
 
 /// What the shell reads back after an action changed what it shows: the job (`job.get`) and
 /// the 3D view (`view.scene`). They change nothing.

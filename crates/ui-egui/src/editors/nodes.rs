@@ -206,6 +206,44 @@ impl Shell {
         }
     }
 
+    /// A placeholder row of the job tree (M2b.18): where its step is done. The new tool's and
+    /// the new setup's editors, the machine's choice, the parts (the Geometry tab imports
+    /// one) and the program (the Toolpaths tab calculates it) are those of their nodes; an
+    /// operation to add says where its kind is chosen. Nothing here runs a command that the
+    /// editor shown would not run.
+    pub(super) fn todo_inspector(&mut self, ui: &mut Ui, todo: &crate::job_tree::Todo) {
+        use crate::job_tree::Todo;
+        let item = self.todos().into_iter().find(|i| i.todo == *todo);
+        if let Some(i) = &item
+            && !matches!(todo, Todo::Tool | Todo::Setup)
+        {
+            theme::icon_text(
+                ui,
+                Icon::Info,
+                theme::color::ACCENT_HIGHLIGHT,
+                format!("To do: {} ({})", i.what, i.why),
+            );
+            theme::hint(ui, &i.place);
+            ui.add_space(theme::space::XS);
+        }
+        match todo {
+            Todo::Machine => self.machine_editor(ui),
+            Todo::Tool => self.new_tool_editor(ui),
+            Todo::Part => self.parts_overview(ui),
+            Todo::Setup => self.new_setup_editor(ui),
+            Todo::Operation(s) => {
+                selection_header(ui, Icon::Operation, &format!("Operations of setup {s}"));
+                theme::hint(
+                    ui,
+                    "Facing, Profile, Pocket and Drill for drawings and flat work, Z-level \
+                     roughing, Raster finishing and Waterline for 3D parts: each Add button of \
+                     the Toolpaths tab opens the new operation's editor here.",
+                );
+            }
+            Todo::Calculate(s) => self.program_inspector(ui, s),
+        }
+    }
+
     /// The job's tools as a group: what they are, and where a tool is added.
     pub(super) fn tools_overview(&mut self, ui: &mut Ui) {
         let Some(j) = &self.ws.job else { return };

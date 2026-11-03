@@ -83,6 +83,10 @@ fn input_files() -> SharedHost {
 /// need no job open, so each runs in a session of its own ([`START_SCREEN`]).
 fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     crate::harness::build_pocket_job(s, PART_PATH).unwrap();
+    // The job tree's placeholder for the calculation (M2b.18): it shows the program and the
+    // Toolpaths tab, and runs nothing.
+    s.click("To do: calculate top");
+    s.click("Operation pocket");
 
     // 3D selection (M2b.6): the drawing's contour picked in the view (a click on the canvas,
     // which runs nothing) becomes the pocket's geometry selection; Clear picks runs nothing.
@@ -419,7 +423,7 @@ fn session(recent: &RecentFiles, script: impl FnOnce(&mut Script<'_, '_>, &FakeD
 /// the dialog (into a new job), an example, a part dropped without a job, a recent part, and the
 /// 3D view's empty states of a new job, which need one without a part (M2b.10).
 type StartScript = fn(&mut Script<'_, '_>, &FakeDialog);
-const START_SCREEN: [StartScript; 7] = [
+const START_SCREEN: [StartScript; 8] = [
     |s, _| s.click("Start a new job"),
     |s, d| {
         d.pick(EXAMPLE_JOB);
@@ -442,6 +446,24 @@ const START_SCREEN: [StartScript; 7] = [
         crate::harness::fill_new_setup(s, "top", [80, 60, 15]);
         s.click("Add the setup");
         s.click(crate::empty_state::CHOOSE_OPERATION);
+    },
+    // The job tree's placeholders of a new job (M2b.18): each shows where its step is done,
+    // and runs nothing; the machine's, with the machine library missing from the shell.
+    |s, _| {
+        s.click("Start a new job");
+        s.h.state_mut().ws.machines.clear();
+        s.h.run();
+        for todo in [
+            "To do: choose the machine",
+            "To do: add a tool",
+            "To do: import a part",
+            "To do: add a setup",
+        ] {
+            s.click(todo);
+        }
+        crate::harness::fill_new_setup(s, "top", [80, 60, 15]);
+        s.click("Add the setup");
+        s.click("To do: add an operation to top");
     },
 ];
 

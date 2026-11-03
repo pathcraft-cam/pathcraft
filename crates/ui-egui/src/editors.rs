@@ -532,6 +532,8 @@ impl Shell {
                     Selection::Op(id) => self.op_editor(ui, &id),
                     Selection::NewOp(kind) => self.new_op_editor(ui, &kind),
                     Selection::Program(id) => self.program_inspector(ui, &id),
+                    // A placeholder of the tree (M2b.18): where its step is done.
+                    Selection::Todo(t) => self.todo_inspector(ui, &t),
                 }
             });
     }
@@ -579,9 +581,14 @@ impl Shell {
             kind_icon(&kind),
             &format!("Operation {}", crate::labels::op_name(id, &kind)),
         );
-        if let Some(st) = self.op_status(id) {
-            let (icon, color) = crate::job_tree::status_look(&st);
-            theme::icon_text(ui, icon, color, format!("Status: {}", st.label()));
+        if let Some(st) = self.op_status_view(id) {
+            theme::icon_text(ui, st.icon, st.color, format!("Status: {}", st.text));
+            if matches!(self.op_status(id), Some(crate::OpStatus::NotVerified(_))) {
+                theme::hint(
+                    ui,
+                    "The setup's program failed verification; no blocking finding listed is in                      this operation's lines. The Verify tab lists them by operation.",
+                );
+            }
         }
         // In words, display only (rule 7: the value is the operation's, never assumed).
         theme::hint(

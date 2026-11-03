@@ -21,7 +21,8 @@
 //! undo's note (M2b.14), placement: the part's presets before and after one, a part outside
 //! its stock and a stock larger than the machine's travel (M2b.16), *Locate* into the
 //! playback of a program that failed verification and a toolpath an edit made stale
-//! (M2b.13), and the job tree's machine and program nodes (M2b.17). They are scripted
+//! (M2b.13), the job tree's machine and program nodes (M2b.17), and its placeholders and a
+//! failure on its operation (M2b.18). They are scripted
 //! through the headless harness
 //! (`pathcraft_ui_egui::harness`), the way the UI tests drive the shell. `--size WxH` draws them
 //! in a window of that size (1280x800 when it is not given), to look at the layout's guard
@@ -64,7 +65,7 @@ const BROKEN_PATH: &str = "/w/broken.stl";
 const BROKEN_STL: &[u8] = b"this is not an STL file\n";
 
 /// The screens, by name.
-const SCREENS: [&str; 42] = [
+const SCREENS: [&str; 45] = [
     "start",
     // The 3D view's empty states and what exists before a program (M2b.10): a new job, its
     // part without a setup, the setup's stock and origin without an operation.
@@ -133,6 +134,13 @@ const SCREENS: [&str; 42] = [
     // the library unfolded.
     "machine",
     "program",
+    // The job tree, step 2 (M2b.18): a job with a tool and nothing else, its placeholder for
+    // the part (the next step) selected, which shows the Geometry tab; the pocket job before
+    // its calculation, the placeholder for it selected; a calculation that fails in one of
+    // two operations, marked on that operation.
+    "tree-placeholders",
+    "tree-calculate",
+    "tree-failed-operation",
 ];
 
 /// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
@@ -210,6 +218,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             return Ok(());
         }
         "placement" | "placed" | "part-outside" => PocketStage::Setup,
+        "tree-placeholders" => PocketStage::Job,
         _ => PocketStage::Operation,
     };
     pathcraft_ui_egui::harness::build_pocket_job_to(s, PART_PATH, stage)?;
@@ -222,6 +231,39 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Library tool flat6.35");
         }
         "machine" => s.click("Machine of the job"),
+        "tree-placeholders" => s.click("To do: import a part"),
+        "tree-calculate" => s.click("To do: calculate top"),
+        "tree-failed-operation" => {
+            // A profile around the drawing's outside, whose cutter reaches x 76 mm, and the
+            // pocket inside it; verified against the block moved to start at x 75 mm, which
+            // only the profile cuts into.
+            s.choose("Geometry part", "plate");
+            s.click("Apply operation");
+            s.click("Add profile");
+            for (label, text) in [
+                ("Operation id", "outline"),
+                ("Spindle (rpm)", "18000"),
+                ("Cut feed (mm/min)", "1000"),
+                ("Plunge feed (mm/min)", "300"),
+                ("Bottom (mm)", "-4"),
+            ] {
+                s.type_into(label, text);
+            }
+            s.choose("Side", "Outside");
+            s.choose("Geometry part", "plate");
+            s.click("Add the operation");
+            s.click("Geometry");
+            s.type_into("Part file", BLOCK_PATH);
+            s.click("Import part");
+            s.type_into("Move (mm) x", "75");
+            s.click("Apply part");
+            s.click("Setup top");
+            s.click("Advanced setup fields");
+            s.choose("Verify against part", "block");
+            s.click("Apply setup");
+            s.click("Calculate all");
+            s.click("Operation outline");
+        }
         "program" => {
             s.click("Calculate all");
             s.click("Job");

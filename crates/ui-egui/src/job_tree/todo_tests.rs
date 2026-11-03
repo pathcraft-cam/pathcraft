@@ -1,0 +1,464 @@
+//! The job tree, step 2 (M2b.18): placeholder rows for what the job still needs, in shop
+//! order, the next one marked, rows that only navigate, and a failed calculation shown on the
+//! operations whose lines hold its blocking findings.
+
+use super::*;
+use crate::RibbonTab;
+use crate::Shell;
+use crate::harness::Harness;
+use crate::harness::MemHost;
+use crate::harness::NodeT;
+use crate::harness::PocketStage;
+use crate::harness::Queryable;
+use crate::harness::Script;
+use crate::harness::TALL;
+use crate::harness::build_pocket_job_to;
+use crate::harness::harness_sized;
+use crate::harness::shell_with;
+use crate::workspace::OpStatus;
+
+const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
+const BLOCK_STL: &[u8] = include_bytes!("../../../../corpus/01-block/part.stl");
+const PART_PATH: &str = "/w/plate.dxf";
+const BLOCK_PATH: &str = "/w/block.stl";
+
+fn host() -> MemHost {
+    let mut host = MemHost::default();
+    host.files.insert(PART_PATH.to_owned(), POCKET_DXF.to_vec());
+    host.files.insert(BLOCK_PATH.to_owned(), BLOCK_STL.to_vec());
+    host
+}
+
+/// The corpus 07 pocket job built through the UI up to `stage`.
+fn job_at(stage: PocketStage) -> Harness<'static, Shell> {
+    let mut h = harness_sized(shell_with(host()), TALL);
+    build_pocket_job_to(&mut Script::new(&mut h), PART_PATH, stage).unwrap();
+    h
+}
+
+fn new_job() -> Harness<'static, Shell> {
+    let mut h = harness_sized(shell_with(host()), TALL);
+    Script::new(&mut h).click("New job");
+    h
+}
+
+fn click(h: &mut Harness<'_, Shell>, label: &str) {
+    Script::new(h).click(label);
+}
+
+fn labels(h: &Harness<'_, Shell>) -> Vec<String> {
+    h.state().tree_rows().into_iter().map(|r| r.label).collect()
+}
+
+fn todos(h: &Harness<'_, Shell>) -> Vec<String> {
+    h.state().todos().iter().map(|i| i.todo.label()).collect()
+}
+
+/// The rows marked as the next step.
+fn next(h: &Harness<'_, Shell>) -> Vec<String> {
+    h.state()
+        .tree_rows()
+        .into_iter()
+        .filter(|r| r.next.is_some())
+        .map(|r| r.label)
+        .collect()
+}
+
+fn row(h: &Harness<'_, Shell>, label: &str) -> Row {
+    h.state()
+        .tree_row(label)
+        .unwrap_or_else(|| panic!("no row {label}: {:?}", labels(h)))
+}
+
+/// What the shell ran since `n`, other than reading the job and the view back.
+fn ran_since(h: &Harness<'_, Shell>, n: usize) -> Vec<String> {
+    h.state()
+        .log()
+        .get(n..)
+        .unwrap_or_default()
+        .iter()
+        .map(|r| r.id.clone())
+        .filter(|id| !crate::actions::READS.contains(&id.as_str()))
+        .collect()
+}
+
+/// Every placeholder is in the tree where its thing will be, and the first is the next step,
+/// marked on its row and nowhere else.
+fn check_next(h: &Harness<'_, Shell>) {
+    let items = h.state().todos();
+    let rows = h.state().tree_rows();
+    for i in &items {
+        let r = row(h, &i.todo.label());
+        assert!(r.is_todo() && is_tree_label(&r.label), "{}", r.label);
+    }
+    match items.first() {
+        Some(first) => {
+            assert_eq!(next(h), [first.todo.label()]);
+            let r = row(h, &first.todo.label());
+            assert_eq!(r.name, first.hint());
+            assert_eq!(r.next.as_deref(), Some(first.hint().as_str()));
+            assert!(r.name.starts_with("Next: "), "{}", r.name);
+            // Its accessibility value says it too.
+            assert_eq!(h.get_by_label(&r.label).value(), Some(r.text()));
+        }
+        None => assert!(next(h).is_empty(), "{:?}", next(h)),
+    }
+    // The others read as what to do, not as the next step.
+    for r in rows.iter().filter(|r| r.is_todo() && r.next.is_none()) {
+        assert!(!r.name.starts_with("Next"), "{}", r.name);
+    }
+}
+
+/// The placeholders come and go as the job fills, in shop order: none without a job; a new
+/// job asks for a tool (the next step), a part and a setup; then a part and a setup, a setup,
+/// an operation, the calculation; a calculated job has none.
+#[test]
+fn placeholders_come_and_go_as_the_job_fills() {
+    let h = harness_sized(shell_with(host()), TALL);
+    assert!(h.state().todos().is_empty() && h.state().tree_rows().is_empty());
+
+    let h = new_job();
+    assert_eq!(
+        todos(&h),
+        [
+            "To do: add a tool",
+            "To do: import a part",
+            "To do: add a setup"
+        ]
+    );
+    // Each in its place: the tool under Tools before the library, the part under Parts, the
+    // setup where the setups go.
+    assert_eq!(
+        labels(&h),
+        [
+            MACHINE,
+            TOOLS,
+            "To do: add a tool",
+            LIBRARY,
+            PARTS,
+            "To do: import a part",
+            "To do: add a setup",
+        ]
+    );
+    let depths: Vec<u8> = h.state().tree_rows().iter().map(|r| r.depth).collect();
+    assert_eq!(depths, [0, 0, 1, 1, 0, 1, 0]);
+    assert_eq!(
+        row(&h, "To do: add a tool").text(),
+        "Next: add a tool, the operations need one"
+    );
+    assert_eq!(
+        row(&h, "To do: import a part").text(),
+        "Import a part, STL, 3MF, STEP, DXF or SVG"
+    );
+    assert_eq!(
+        row(&h, "To do: add a setup").text(),
+        "Add a setup, its stock, material and origin"
+    );
+    check_next(&h);
+
+    for (stage, want) in [
+        (
+            PocketStage::Job,
+            &["To do: import a part", "To do: add a setup"][..],
+        ),
+        (PocketStage::Part, &["To do: add a setup"][..]),
+        (PocketStage::Setup, &["To do: add an operation to top"][..]),
+        (PocketStage::Operation, &["To do: calculate top"][..]),
+    ] {
+        let h = job_at(stage);
+        assert_eq!(todos(&h), want, "{stage:?}");
+        check_next(&h);
+        if stage == PocketStage::Setup {
+            // Under the setup, before its program.
+            let rows = labels(&h);
+            let at = rows
+                .iter()
+                .position(|l| l == "To do: add an operation to top")
+                .unwrap();
+            assert_eq!(rows[at + 1], "Program of top");
+            assert_eq!(row(&h, &rows[at]).depth, 1);
+        }
+        if stage == PocketStage::Operation {
+            // Under the program, which says why.
+            let rows = labels(&h);
+            assert_eq!(
+                rows.last().map(String::as_str),
+                Some("To do: calculate top")
+            );
+            let r = row(&h, "To do: calculate top");
+            assert_eq!(r.depth, 2);
+            assert_eq!(r.text(), "Next: calculate, generate, post and verify");
+            let mut h = h;
+            click(&mut h, "Calculate all");
+            assert!(todos(&h).is_empty(), "{:?}", todos(&h));
+            check_next(&h);
+            // An edit puts the calculation back, out of date.
+            click(&mut h, "Clearance of top");
+            Script::new(&mut h).type_into("Safe Z (mm)", "30");
+            click(&mut h, "Apply setup");
+            assert_eq!(todos(&h), ["To do: calculate top"]);
+            assert_eq!(
+                row(&h, "To do: calculate top").text(),
+                "Next: calculate, the job changed since"
+            );
+            check_next(&h);
+        }
+    }
+}
+
+/// A job whose machine the machine library lacks asks for one first; its node says so.
+#[test]
+fn a_machine_not_in_the_library_is_asked_for_first() {
+    let mut h = new_job();
+    h.state_mut().ws.machines.clear();
+    h.run();
+    assert_eq!(todos(&h)[0], "To do: choose the machine");
+    let rows = labels(&h);
+    assert_eq!(rows[..2], [MACHINE, "To do: choose the machine"]);
+    assert_eq!(
+        row(&h, MACHINE).status.map(|s| s.text),
+        Some("not in the library".to_owned())
+    );
+    assert_eq!(
+        row(&h, "To do: choose the machine").text(),
+        "Next: choose the machine, generic-grbl-300x300 is not in the machine library"
+    );
+    check_next(&h);
+    // It shows the machine's choice.
+    click(&mut h, "To do: choose the machine");
+    h.get_by_label("Inspector: Machine and controller");
+    h.get_by_label("Machine");
+}
+
+/// Exactly one row is the next step: where a fold hides the placeholder, the folded node
+/// carries the mark; where the new item's editor is open, the new item's row does.
+#[test]
+fn exactly_one_row_is_the_next_step() {
+    let mut h = new_job();
+    click(&mut h, &format!("{FOLD}{TOOLS}"));
+    assert!(!labels(&h).contains(&"To do: add a tool".to_owned()));
+    assert_eq!(next(&h), [TOOLS]);
+    assert_eq!(row(&h, TOOLS).text(), "Tools, 0 tools, Next: add a tool");
+    click(&mut h, &format!("{UNFOLD}{TOOLS}"));
+    assert_eq!(next(&h), ["To do: add a tool"]);
+    // The ribbon's Add tool opens the new tool's editor: its row stands in the
+    // placeholder's place, and is the next step.
+    click(&mut h, "Add tool");
+    let rows = labels(&h);
+    assert!(!rows.contains(&"To do: add a tool".to_owned()), "{rows:?}");
+    assert_eq!(rows[2], NEW_TOOL);
+    assert_eq!(next(&h), [NEW_TOOL]);
+    click(&mut h, crate::editors::CANCEL_NEW_TOOL);
+    assert_eq!(next(&h), ["To do: add a tool"]);
+
+    // A folded setup: its row carries its program's status and the next step.
+    let mut h = job_at(PocketStage::Operation);
+    click(&mut h, &format!("{FOLD}Setup top"));
+    let r = row(&h, "Setup top");
+    assert_eq!(next(&h), ["Setup top"]);
+    assert_eq!(r.status.map(|s| s.text), Some("not calculated".to_owned()));
+    assert_eq!(r.next.as_deref(), Some("Next: calculate"));
+}
+
+/// A placeholder only navigates: it selects where its step is done (an editor in the
+/// inspector, the ribbon tab for it) and runs no command; it is one selectable row of the
+/// tree, as the keyboard walks it. Once its step is done the node in its place is selected.
+#[test]
+fn a_placeholder_only_navigates() {
+    let mut h = new_job();
+    let n = h.state().log().len();
+    click(&mut h, "To do: import a part");
+    assert_eq!(h.state().ribbon_tab(), RibbonTab::Geometry);
+    assert_eq!(h.state().selection(), &Selection::Todo(Todo::Part));
+    h.get_by_label("Inspector: Parts of the job");
+    h.get_by_label("Import part…");
+    click(&mut h, "To do: add a tool");
+    h.get_by_label("Inspector: New tool");
+    h.get_by_label("Add the tool");
+    // The library's tools show under the tools, to be copied in.
+    assert!(labels(&h).iter().any(|l| l.starts_with("Library tool ")));
+    click(&mut h, "To do: add a setup");
+    h.get_by_label("Inspector: New setup");
+    // One selected row each time: the placeholder's.
+    let sel = h.state().selection().clone();
+    let selected: Vec<String> = h
+        .state()
+        .tree_rows()
+        .into_iter()
+        .filter(|r| r.node == sel)
+        .map(|r| r.label)
+        .collect();
+    assert_eq!(selected, ["To do: add a setup"]);
+    assert_eq!(
+        h.get_by_label("To do: add a setup")
+            .accesskit_node()
+            .toggled(),
+        Some(egui::accesskit::Toggled::True)
+    );
+    assert!(ran_since(&h, n).is_empty(), "{:?}", ran_since(&h, n));
+    // The setup added from its editor is selected in its place.
+    crate::harness::fill_new_setup(&mut Script::new(&mut h), "top", [80, 60, 15]);
+    click(&mut h, "Add the setup");
+    assert_eq!(h.state().selection(), &Selection::Setup("top".into()));
+
+    let mut h = job_at(PocketStage::Setup);
+    click(&mut h, "Job");
+    let n = h.state().log().len();
+    click(&mut h, "To do: add an operation to top");
+    assert_eq!(h.state().ribbon_tab(), RibbonTab::Toolpaths);
+    assert_eq!(h.state().selected_setup(), Some("top"));
+    h.get_by_label("Inspector: Operations of setup top");
+    h.get_by_label("Add pocket");
+    assert!(ran_since(&h, n).is_empty(), "{:?}", ran_since(&h, n));
+
+    let mut h = job_at(PocketStage::Operation);
+    click(&mut h, "Job");
+    let n = h.state().log().len();
+    click(&mut h, "To do: calculate top");
+    assert_eq!(h.state().ribbon_tab(), RibbonTab::Toolpaths);
+    h.get_by_label("Inspector: Program of setup top");
+    h.get_by_label("Calculate setup");
+    assert!(ran_since(&h, n).is_empty(), "{:?}", ran_since(&h, n));
+    // Calculated, the program is selected in its place.
+    click(&mut h, "Calculate setup");
+    assert_eq!(h.state().selection(), &Selection::Program("top".into()));
+}
+
+/// A failed calculation shows on the operation whose lines hold its blocking findings: a
+/// profile cutting into a block that the pocket stays clear of fails, the pocket is not
+/// verified, the program has the verdict and the strip counts them apart.
+#[test]
+fn a_failed_calculation_marks_the_failing_operation() {
+    let mut h = job_at(PocketStage::Operation);
+    {
+        let mut s = Script::new(&mut h);
+        s.choose("Geometry part", "plate");
+        s.click("Apply operation");
+        // A profile around the outside of the drawing (x 10 to 70 mm): its 6 mm cutter
+        // reaches x 76 mm.
+        s.click("Add profile");
+        for (label, text) in [
+            ("Operation id", "outline"),
+            ("Spindle (rpm)", "18000"),
+            ("Cut feed (mm/min)", "1000"),
+            ("Plunge feed (mm/min)", "300"),
+            ("Bottom (mm)", "-4"),
+        ] {
+            s.type_into(label, text);
+        }
+        s.choose("Side", "Outside");
+        s.choose("Geometry part", "plate");
+        s.click("Add the operation");
+        // The finished part: the 100 mm block, moved to start at x 75 mm, where only the
+        // profile reaches.
+        s.click("Geometry");
+        s.type_into("Part file", BLOCK_PATH);
+        s.click("Import part");
+        s.type_into("Move (mm) x", "75");
+        s.click("Apply part");
+        s.click("Setup top");
+        s.click("Advanced setup fields");
+        s.choose("Verify against part", "block");
+        s.click("Apply setup");
+        s.click("Calculate all");
+    }
+    let state = h.state();
+    let failed = state.verdict("top");
+    assert!(
+        matches!(failed, Some(crate::findings::Verdict::Failed(n)) if n > 0),
+        "{failed:?}"
+    );
+    assert!(
+        matches!(state.op_status("outline"), Some(OpStatus::Failed(_))),
+        "{:?}",
+        state.op_status("outline")
+    );
+    assert!(
+        matches!(state.op_status("pocket"), Some(OpStatus::NotVerified(_))),
+        "{:?}",
+        state.op_status("pocket")
+    );
+    // The row names its findings by kind, as the Verify tab groups them.
+    let blocking = state.op_blocking("outline");
+    assert!(!blocking.is_empty());
+    let outline = row(&h, "Operation outline").status.unwrap();
+    assert!(outline.text.starts_with("failed: "), "{}", outline.text);
+    assert_eq!(outline.color, theme::color::ERROR);
+    if let [(code, n)] = blocking.as_slice() {
+        let title = crate::findings::kind_title(code).to_lowercase();
+        assert_eq!(outline.text, format!("failed: {title} ({n})"));
+    }
+    let pocket = row(&h, "Operation pocket").status.unwrap();
+    assert_eq!(pocket.text, "not verified");
+    assert_eq!(pocket.color, theme::color::HINT);
+    assert_eq!(
+        row(&h, "Program of top").status.map(|s| s.text),
+        failed.map(|v| v.words())
+    );
+    assert!(
+        h.state()
+            .job_status()
+            .starts_with("Job status: 1 of 2 operations failed, 1 not verified"),
+        "{}",
+        h.state().job_status()
+    );
+    // The inspector says the same, and why the pocket is not verified.
+    click(&mut h, "Operation pocket");
+    h.get_by_label("Status: not verified");
+    h.get_by_label_contains("The setup's program failed verification");
+    // The 3D view's empty state still points to the findings.
+    assert_eq!(
+        h.state().next_step(),
+        Some(crate::empty_state::Next::Findings)
+    );
+}
+
+/// The marking reads the findings' operations: a failure that names no operation stays on
+/// every operation, one that names some marks only those.
+#[test]
+fn a_failure_naming_no_operation_stays_on_all() {
+    use crate::findings::Finding;
+    use crate::findings::Level;
+    let mut h = job_at(PocketStage::Operation);
+    click(&mut h, "Calculate all");
+    let finding = |op: Option<&str>| Finding {
+        level: Level::Block,
+        code: "gouge".into(),
+        message: "the cutter reaches into the part".into(),
+        oracle: true,
+        op: op.map(str::to_owned),
+        point: None,
+        gcode: None,
+        place: None,
+    };
+    let fail = |h: &mut Harness<'_, Shell>, f: Finding| {
+        let calc = h.state_mut().ws.calcs.get_mut("top").unwrap();
+        calc.outcome = Err((
+            pathcraft_engine::commands::run::VERIFICATION_FAILED.into(),
+            "verification failed".into(),
+        ));
+        calc.report.findings = vec![f];
+    };
+    // Of the whole program: on the pocket, as before.
+    fail(&mut h, finding(None));
+    assert!(matches!(
+        h.state().op_status("pocket"),
+        Some(OpStatus::Failed(_))
+    ));
+    assert_eq!(
+        row(&h, "Operation pocket").status.map(|s| s.text),
+        Some("failed: verification_failed".to_owned())
+    );
+    // Of another operation: the pocket is not the failure.
+    fail(&mut h, finding(Some("other")));
+    assert!(matches!(
+        h.state().op_status("pocket"),
+        Some(OpStatus::NotVerified(_))
+    ));
+    // Of the pocket: by its kind.
+    fail(&mut h, finding(Some("pocket")));
+    assert_eq!(
+        row(&h, "Operation pocket").status.map(|s| s.text),
+        Some("failed: gouge into the part (1)".to_owned())
+    );
+}
