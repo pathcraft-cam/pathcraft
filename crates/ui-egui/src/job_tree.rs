@@ -635,7 +635,7 @@ impl Shell {
                 Todo::Calculate(id),
                 "calculate",
                 why.to_owned(),
-                "Calculate setup in the Toolpaths tab, or Calculate all beside the tabs, \
+                "Calculate program in the inspector, or Calculate all beside the tabs, \
                  generates, posts and verifies the program.",
             ));
         }

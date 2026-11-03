@@ -2850,7 +2850,7 @@ added, and the tree already on screen carries it (`Shell::todos`, `job_tree::Tod
   The inspector shows where its step is done: the machine's choice, the parts with the
   Geometry tab shown, the new setup's editor, the setup's operations with the Toolpaths tab
   shown (its Add buttons open the new operation's editor), the program with the Toolpaths
-  tab shown (*Calculate setup*). It runs no command; the editor it shows runs the commands it
+  tab shown (*Calculate program*, M2b.23). It runs no command; the editor it shows runs the commands it
   always ran. Once its step is done the node in its place is selected (the program after a
   calculation, the machine once it is in the library), and an added item selects itself.
 * *Tools from the library in the operation* (`editors::tool_choice`): an operation's Tool
