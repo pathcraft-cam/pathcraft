@@ -618,8 +618,9 @@ Rules:
   arcs, Béziers, ellipses and skewed arcs become chords within 0.001 mm (with a warning).
   `text`, `image`, `display: none` and shapes inside `defs` and other undrawn containers are
   ignored with a warning; `use`, nested `svg` and units on shape attributes are errors. XML is
-  read with `roxmltree` (no DTDs), after a linear scan rejects element nesting deeper than 64,
-  because its parser recurses per level.
+  read with `roxmltree` (no DTDs), after a linear scan rejects element nesting deeper than 64:
+  our own bound on hostile input, kept although the parser no longer recurses per level
+  (roxmltree 0.21.2).
 * **Built: 3MF** (`import::threemf`, 3MF Core Specification 1.4). The package is a ZIP, read by
   a bounded reader of PathCraft's own on `miniz_oxide`: stored and Deflate entries, Zip64, the
   CRC-32 checked, at most 10 000 entries, 512 MiB per entry and 1 GiB in all uncompressed, and
