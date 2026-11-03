@@ -197,8 +197,13 @@ fn a_segment_picked_during_playback_moves_the_playback_to_its_step() {
     h.run();
     h.get_by_label("Simulate").click();
     h.run();
+    // Playback starts at step 0 (M2b.22), with no path run yet: to the end, the whole path.
+    h.get_by_label("End").click();
+    h.run();
     let data = h.state().view().playback().unwrap().data.clone();
     let steps = data.steps();
+    // The playback bar over the bottom of the canvas takes the clicks there.
+    let bar = h.get_by_label(crate::view3d::timeline::TIMELINE).rect();
     // A feed segment about a third of the way in, picked where it lies.
     let mut found = None;
     for i in (data.classes.len() / 3)..data.classes.len() {
@@ -210,6 +215,9 @@ fn a_segment_picked_during_playback_moves_the_playback_to_its_step() {
         let Some(pos) = h.state().view().screen_pos(mid) else {
             continue;
         };
+        if pos.y >= bar.top() - 8.0 {
+            continue;
+        }
         if let Some(Picked::Segment(s)) = h.state_mut().view_mut().pick_at(pos)
             && s.index == i
         {

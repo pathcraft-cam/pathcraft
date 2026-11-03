@@ -102,7 +102,7 @@ pub const ACTIONS: &[Action] = &[
     // 3D view, and its playback bar (M2.6).
     act("Reload view", &["view.scene"]),
     act("Simulate", &["sim.stock"]),
-    act("Update stock", &["sim.stock"]),
+    act(crate::view3d::playback::REFRESH, &["sim.stock"]),
     // Locate on an oracle finding, in the Verify tab or as a message's *Show in 3D view*:
     // playback paused at the finding's step (M2b.13), started as Simulate starts it for a
     // passing program (a failing one plays from what Calculate read), with the stocks there.
@@ -151,15 +151,16 @@ pub const DROPS: &[Action] = &[
     act("Drop a part file", &["part.import", "job.new", "job.edit"]),
 ];
 
-/// The playback bar's controls (M2.6) other than *Update stock*: they move the step shown or
-/// change what is drawn, and run nothing themselves. While a playback is open the shell follows
-/// the step shown with [`FOLLOW`] once the position rests, whichever control moved it.
+/// The playback bar's controls (M2.6, M2b.22) other than *Refresh stock*: they move the step
+/// shown or change what is drawn, and run nothing themselves. While a playback is open the shell
+/// follows the step shown with [`FOLLOW`] once the position rests, whichever control moved it.
+/// The bar's timeline and its speed are no buttons; they run nothing either.
 pub const PLAYBACK: &[&str] = &[
     "Start",
     "Back",
     "Play",
     "Pause",
-    "Step",
+    crate::view3d::playback::FORWARD,
     "End",
     "Simulated stock",
     "Close playback",
@@ -167,7 +168,7 @@ pub const PLAYBACK: &[&str] = &[
 
 /// The stocks for the step a playback shows and the steps around or ahead of it, in one pass:
 /// `sim.stock` without the path (`include_path: false`, `at` and `at_many`), run by the
-/// shell's stock policy while a playback is open and by *Update stock*. It changes nothing.
+/// shell's stock policy while a playback is open and by *Refresh stock*. It changes nothing.
 pub const FOLLOW: &str = "sim.stock";
 
 /// Buttons that open an editor and run nothing themselves, with the action that applies it.
@@ -288,7 +289,7 @@ pub enum When {
     /// *Ctrl+Z* and *Ctrl+Y*.
     NotTyping,
     /// While no widget has keyboard focus: a focused field or button takes the key itself
-    /// (*Delete*, *Space*, *F*, the digits).
+    /// (*Delete*, *Space*, *F*, the digits, the arrows).
     Unfocused,
     /// Only in a text field of an editor: *Enter* applies that editor.
     InEditorField,
@@ -361,6 +362,14 @@ pub const SHORTCUTS: &[Shortcut] = &[
         PLAIN,
         egui::Key::Space,
         &["Play", "Pause", "Play back"],
+        When::Unfocused,
+    ),
+    // One step back or on in an open playback (M2b.22).
+    key(PLAIN, egui::Key::ArrowLeft, &["Back"], When::Unfocused),
+    key(
+        PLAIN,
+        egui::Key::ArrowRight,
+        &[crate::view3d::playback::FORWARD],
         When::Unfocused,
     ),
 ];
@@ -473,6 +482,8 @@ mod tests {
         assert_eq!(text("Top").as_deref(), Some("1"));
         assert_eq!(text("Remove part").as_deref(), Some("Delete"));
         assert_eq!(text("Pause").as_deref(), Some("Space"));
+        assert_eq!(text("Back").as_deref(), Some("Left"));
+        assert_eq!(text("Forward").as_deref(), Some("Right"));
         assert_eq!(
             text("Apply part").as_deref(),
             Some("Enter in one of its fields")

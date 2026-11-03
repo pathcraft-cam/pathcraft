@@ -259,20 +259,22 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Play back");
     s.click("Close playback");
 
-    // Playback (M2.6): Simulate, a step back and the stock following it once the position
-    // rests; then, as after a slow request, the stock waits for Update stock.
+    // Playback (M2.6): Simulate (at step 0, M2b.22), the end and the stock following it once
+    // the position rests, a step back; then, as after a slow request, the stock waits for
+    // Refresh stock.
     s.click("Simulate");
-    s.click("Back");
+    s.click("End");
     s.wait(3);
+    s.click("Back");
     if let Some(p) = s.h.state_mut().view_mut().playback_mut() {
         p.policy.cost = 5.0;
         p.policy.measuring = false;
-        // The steps around the last one came with the follow: forget them, so Step needs a
+        // The steps around the last one came with the follow: forget them, so Forward needs a
         // request.
         p.cache = Default::default();
     }
-    s.click_button("Step");
-    s.click("Update stock");
+    s.click(crate::view3d::playback::FORWARD);
+    s.click(crate::view3d::playback::REFRESH);
     s.click("Start");
     s.click_frames("Play", 3);
     s.click_frames("Pause", 2);
