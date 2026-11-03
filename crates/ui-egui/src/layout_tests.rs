@@ -174,7 +174,7 @@ fn collapsing(s: &mut Script<'_, '_>) {
         s.click(tab);
     }
     s.click("Simulation");
-    s.click_frames("Play back", 5);
+    s.click_frames(crate::ribbon::SIMULATE, 5);
     s.click("Messages");
     s.click(COLLAPSE_BOTTOM);
     s.click(EXPAND_INSPECTOR);
