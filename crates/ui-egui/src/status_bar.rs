@@ -440,11 +440,7 @@ impl Shell {
                             )
                             .on_hover_text(text)
                             .widget_info(|| {
-                                egui::WidgetInfo::labeled(
-                                    egui::WidgetType::Label,
-                                    true,
-                                    whole.clone(),
-                                )
+                                egui::WidgetInfo::labeled(egui::Role::Label, true, whole.clone())
                             });
                         }
                     },

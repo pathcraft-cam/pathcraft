@@ -103,19 +103,18 @@ fn a_screenshot_is_answered_from_the_captured_frame() {
     let rx = outbox.submit(UiRequest::Screenshot).unwrap();
     h.step();
     let cmds = &h.output().viewport_output[&ViewportId::ROOT].commands;
-    assert!(
-        cmds.iter()
-            .any(|c| matches!(c, ViewportCommand::Screenshot(_))),
-        "{cmds:?}"
-    );
+    let callback = cmds
+        .iter()
+        .find_map(|c| match c {
+            ViewportCommand::Screenshot(cb) => Some(cb.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no screenshot command in {cmds:?}"));
     assert_eq!(h.state().inbox.as_ref().unwrap().screenshots_waiting(), 1);
     let mut img = ColorImage::filled([4, 3], Color32::from_rgb(10, 20, 30));
     img.pixels[0] = Color32::RED;
-    h.event(Event::Screenshot {
-        viewport_id: ViewportId::ROOT,
-        user_data: UserData::new(Ticket(0)),
-        image: Arc::new(img),
-    });
+    // What a renderer does once it has read the frame back.
+    callback.complete(Arc::new(img));
     h.step();
     let shot = answer(&rx).unwrap();
     assert_eq!(shot["width"], 4);

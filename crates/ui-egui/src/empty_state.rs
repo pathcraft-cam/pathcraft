@@ -191,7 +191,7 @@ impl Shell {
         let empty = matches!(self.view.state(), ViewState::Empty);
         let margin = theme::space::L;
         let inner = canvas.shrink(margin);
-        let height_id = egui::Id::new("empty_state_strip_height");
+        let height_id = egui::Id::unique("empty_state_strip_height");
         let strip_height = ui
             .ctx()
             .data(|d| d.get_temp::<f32>(height_id))

@@ -319,7 +319,7 @@ impl Shell {
             }
         };
         let mut answer = None;
-        let modal = egui::Modal::new(egui::Id::new("unsaved_prompt"))
+        let modal = egui::Modal::new(egui::Id::unique("unsaved_prompt"))
             .frame(
                 egui::Frame::new()
                     .fill(theme::color::PANEL)
@@ -408,7 +408,7 @@ impl Shell {
             Some(c) if area.contains_rect(c) => c.center_top() + egui::vec2(0.0, 12.0),
             _ => area.center_top() + egui::vec2(0.0, 40.0),
         };
-        egui::Area::new(egui::Id::new("history_note"))
+        egui::Area::new(egui::Id::unique("history_note"))
             .order(egui::Order::Foreground)
             .pivot(egui::Align2::CENTER_TOP)
             .fixed_pos(at)

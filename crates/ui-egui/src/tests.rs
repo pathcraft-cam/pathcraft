@@ -194,7 +194,7 @@ fn supplied_fonts_come_before_the_bundled_ones() {
     let hack = bundled
         .font_data
         .get("Hack")
-        .map(|d| d.font.to_vec())
+        .map(|d| (*d.font).as_ref().to_vec())
         .unwrap_or_default();
     let (defs, problems) = fonts::definitions(
         Vec::new(),

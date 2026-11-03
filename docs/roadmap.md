@@ -428,12 +428,8 @@ Exit criteria:
 
 Items that belong to no work package yet. Remove an item when a package takes it or it lands.
 
-- Dependency updates held back (owner, 2026-11-03): the egui family (egui, eframe, egui-wgpu,
-  egui-winit, egui_kittest, with skrifa and wgpu) moves to 0.37 in one `chore:` pull request
-  after the open M2b pull requests land: the paint callback's types changed, and the new
-  transitive crates (`vello_cpu` 0.2, `glifo`, `unicode-properties`) need their licences read
-  and rows in `ATTRIBUTION.md`; Dependabot groups the family (`.github/dependabot.yml`).
-  `miniz_oxide` 0.9 waits until `png` and `flate2` use it (one version in the graph).
+- Dependency updates held back: `miniz_oxide` 0.9 waits until `png` and `flate2` use it (one
+  version in the graph).
 - truck on the STEP path (D51, accepted for v1): its `std` transcendentals (since M3.13 only in
   its conversion of the file, whose float results do not reach the mesh) and the unmaintained
   `cgmath` and `proc-macro-error` are to be evaluated again later (the owner's words), at the

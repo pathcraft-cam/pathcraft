@@ -932,8 +932,7 @@ impl View3d {
                      them",
                 );
             r.widget_info(move || {
-                let mut info =
-                    egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, OPERATIONS);
+                let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, OPERATIONS);
                 info.current_text_value = Some(shown.clone());
                 info
             });

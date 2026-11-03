@@ -21,7 +21,7 @@ use egui::Key;
 /// Where the next undo and redo steps are kept for the ribbon's tooltips (in the context's
 /// temporary data, written every frame).
 fn history_id() -> egui::Id {
-    egui::Id::new("pathcraft_history_next")
+    egui::Id::unique("pathcraft_history_next")
 }
 
 impl Shell {

@@ -214,7 +214,7 @@ pub(crate) fn picker(
         let selected = current == Some(spot);
         let label = spot.label();
         r.widget_info(|| {
-            egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, selected, &label)
+            egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, &label)
         });
         let r = r.on_hover_text(match spot {
             Spot::Corner { x, y, z } => format!(

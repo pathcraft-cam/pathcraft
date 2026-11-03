@@ -35,6 +35,7 @@ use egui::InnerResponse;
 use egui::Margin;
 use egui::Response;
 use egui::RichText;
+use egui::Role;
 use egui::Sense;
 use egui::Shape;
 use egui::Stroke;
@@ -44,7 +45,6 @@ use egui::Vec2;
 use egui::Widget;
 use egui::WidgetInfo;
 use egui::WidgetText;
-use egui::WidgetType;
 use egui::vec2;
 
 /// The palette. Backgrounds go from the darkest (fields) to the lightest (buttons).
@@ -171,7 +171,7 @@ pub fn narrow(ctx: &egui::Context) -> bool {
 }
 
 fn compact_id() -> egui::Id {
-    egui::Id::new("pathcraft_ribbon_compact")
+    egui::Id::unique("pathcraft_ribbon_compact")
 }
 
 /// Whether the ribbon shows its buttons as icons alone this frame: in a [`narrow`] window, or
@@ -623,9 +623,8 @@ pub fn advanced_labelled<R>(
     };
     let r = header.show(ui, add);
     let label = label.to_owned();
-    r.header_response.widget_info(move || {
-        WidgetInfo::labeled(WidgetType::CollapsingHeader, true, label.clone())
-    });
+    r.header_response
+        .widget_info(move || WidgetInfo::labeled(Role::DisclosureTriangle, true, label.clone()));
     r.body_returned
 }
 
@@ -709,7 +708,7 @@ pub fn badge(ui: &mut Ui, b: Badge) -> Response {
         p.rect_filled(rect, CornerRadius::same(8), b.severity.color());
         p.galley(rect.center() - galley.size() / 2.0, galley, color::FIELD);
     }
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, text.clone()));
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text.clone()));
     response
 }
 
@@ -773,7 +772,7 @@ pub fn tab(ui: &mut Ui, selected: bool, text: &str, badge_: Option<Badge>) -> Re
     }
     let label = text.to_owned();
     response.widget_info(|| {
-        WidgetInfo::selected(WidgetType::Button, ui.is_enabled(), selected, label.clone())
+        WidgetInfo::selected(Role::Button, ui.is_enabled(), selected, label.clone())
     });
     response
 }
@@ -799,7 +798,7 @@ pub fn tabs<T: Copy + PartialEq>(
 // Keyboard focus.
 
 fn focus_visible_id() -> egui::Id {
-    egui::Id::new("pathcraft_focus_visible")
+    egui::Id::unique("pathcraft_focus_visible")
 }
 
 /// Whether the focus ring shows: the keyboard was used after the last pointer press, as a
@@ -853,7 +852,7 @@ pub fn focus_ring(ctx: &egui::Context) -> Option<egui::Rect> {
 /// focus (the inspector's first field or button, for Enter on a row of the job tree): egui's
 /// Tab from an anchor here, in this frame.
 pub fn focus_next_here(ui: &mut Ui) {
-    let id = ui.id().with("pathcraft_focus_anchor");
+    let id = ui.scope_id().with("pathcraft_focus_anchor");
     let rect = egui::Rect::from_min_size(ui.cursor().min, Vec2::ZERO);
     ui.memory_mut(|m| {
         m.request_focus(id);
@@ -1105,8 +1104,7 @@ impl Widget for ActionButton<'_> {
             }
         }
         let text = self.text.to_owned();
-        response
-            .widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), text.clone()));
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), text.clone()));
         response
     }
 }
@@ -1258,7 +1256,7 @@ pub fn fits(ui: &Ui, text: &str, width: f32) -> bool {
 
 /// Where the texts drawn cut short are kept for the tests ([`take_cuts`]).
 fn cuts_id() -> egui::Id {
-    egui::Id::new("pathcraft_cut_texts")
+    egui::Id::unique("pathcraft_cut_texts")
 }
 
 /// Notes that `text` was drawn cut short. Kept once each, at most 64, until [`take_cuts`].
@@ -1410,7 +1408,7 @@ pub fn text_edit(
     );
     inset(ui, r.rect);
     let label = label.to_owned();
-    r.widget_info(move || WidgetInfo::labeled(WidgetType::TextEdit, true, label.clone()));
+    r.widget_info(move || WidgetInfo::labeled(Role::TextInput, true, label.clone()));
     r
 }
 

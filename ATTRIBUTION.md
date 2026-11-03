@@ -146,8 +146,8 @@ Notes:
 
 ### Desktop UI (L6 and L7 only)
 
-The desktop app and its UI crate (M2.1): egui 0.36.2, eframe 0.36.2 on wgpu 30.0.1, winit
-0.30.13, egui_kittest 0.36.2 for the headless test harness, skrifa 0.44.0 (egui's font
+The desktop app and its UI crate (M2.1): egui 0.37.0, eframe 0.37.0 on wgpu 30.0.1, winit
+0.30.13, egui_kittest 0.37.0 for the headless test harness, skrifa 0.44.0 (egui's font
 parser, used directly to check font files), and rfd 0.17.2 for the native file dialogs (M2b.5,
 `apps/pathcraft` only). Every crate below is reached only from
 `crates/ui-egui` and `apps/pathcraft`; `cargo xtask layers` keeps them out of L0–L5 and the
@@ -157,16 +157,18 @@ files read in the crate source (`~/.cargo/registry/src`); where a crate ships no
 the files at the repository commit it was published from (`.cargo_vcs_info.json`) were read.
 "Used by" names the dependency that pulls the crate in and the Tier 1 desktops it is built for.
 Crates that appear in `Cargo.lock` but are built for no target with the features in use
-(egui_glow, glutin, glow and their helpers) are not listed.
+(egui_glow, glutin, glow and their helpers; glifo, for vello_cpu's unused `text` feature) are
+not listed.
 
 Notes:
 
-* **egui's bundled fonts are used (D45).** egui is built with `default_fonts`, which embeds the
-  four fonts of `epaint_default_fonts` (read from `fonts/` in the crate): Ubuntu Light (Ubuntu
-  Font Licence 1.0, `UFL.txt`), Noto Emoji (SIL OFL 1.1, `OFL.txt`), Hack (MIT, Source Foundry
-  Authors, with the Bitstream Vera licence of the Vera glyphs it derives from,
-  `Hack-Regular.txt`) and emoji-icon-font (MIT, John Slegers,
-  `emoji-icon-font-mit-license.txt`). The owner allowed OFL-1.1 and the Ubuntu Font Licence for
+* **egui's bundled fonts are used (D45).** egui is built with `default_fonts` and
+  `monochrome_emoji_fonts`, which embed the four fonts of `epaint_default_fonts` (read from `fonts/`
+  in the crate): Ubuntu Light (Ubuntu Font Licence 1.0, `UFL.txt`), Noto Emoji (SIL OFL 1.1,
+  `OFL.txt`), Hack (MIT, Source Foundry Authors, with the Bitstream Vera licence of the Vera glyphs
+  it derives from, `Hack-Regular.txt`) and emoji-icon-font (MIT, John Slegers,
+  `emoji-icon-font-mit-license.txt`), plus `egui-icons.ttf`, a five-glyph subset of emoji-icon-font
+  under its licence (`egui-icons.txt`). The owner allowed OFL-1.1 and the Ubuntu Font Licence for
   this crate only (`deny.toml` exceptions). These licences cover the font files, not the program
   that embeds them or anything it outputs; a binary release must ship the four licence texts
   (docs/roadmap.md, "Open"). Fonts from `PATHCRAFT_FONTS_DIR` come before them (rule 8).
@@ -192,21 +194,28 @@ Notes:
   `LICENSE` (Bilal Elmoussaoui, from ashpd), read with rfd's. On Windows and macOS rfd uses
   the system dialogs through `windows-sys` and the objc2 crates already listed, and dispatch2
   (macOS).
+* **The clipboard on Wayland** (eframe's `clipboard` feature, through arboard's Wayland
+  data-control backend, Linux only) adds wl-clipboard-rs and tree_magic_mini with its
+  helpers (petgraph, fixedbitset, hashbrown 0.15.5, foldhash 0.1.5, nom 8.0.0, os_pipe).
+  tree_magic_mini is built without `with-gpl-data`, so it embeds no MIME database; it reads
+  the system's shared-mime-info files (GPL) at run time from the XDG data directories, if
+  present, and neither links nor ships them.
 * **Build-time C**: `wayland-backend` (Linux) compiles a small C file with `cc` in its build
   script; the app links libwayland at run time (`wayland-dlopen`), so no system library is
   needed to build. L0–L5 stay free of C build dependencies (§11).
 * **Held back** to versions at least two weeks old: arboard 3.6.1, cc 1.8.0, combine 4.6.8,
-  find-msvc-tools 0.1.14, font-types 0.12.6, libc 0.2.190, memmap2 0.9.11, ordered-float
-  5.5.0, redox_syscall 0.9.4, rustix 1.1.5, smallvec 1.16.3, tokio 1.53.3 (web target only),
-  unicode-width 0.2.2, uuid 1.28.0. **clipboard-win 5.4.3** (Windows clipboard) is five days
-  old: every earlier version is yanked, which `cargo deny` refuses.
+  find-msvc-tools 0.1.14, libc 0.2.190, memmap2 0.9.11, ordered-float 5.5.0, redox_syscall 0.9.4,
+  rustix 1.1.5, smallvec 1.16.3, tokio 1.53.3 (web target only), unicode-width 0.2.2, uuid 1.28.0,
+  and with egui 0.37: accesskit 0.25.1, accesskit_consumer 0.39.1, unicode-properties 0.1.4,
+  wl-clipboard-rs 0.9.4. **clipboard-win 5.4.3** (Windows clipboard) is five days old: every earlier
+  version is yanked, which `cargo deny` refuses.
 * tokio (1.53.3, features `rt` and `time`, no `net`) and getrandom reach the build only through
   wgpu's and winit's web support and ahash's hash seeds; no network crate is added.
 
 | Crate | Version read | Licence | Licence files read | MIT terms | Used by | Output |
 |---|---|---|---|---|---|---|
-| `accesskit` | 0.24.1 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `AccessKit/accesskit@a55d3e1a18` (its published commit) | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
-| `accesskit_consumer` | 0.35.0 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `AccessKit/accesskit@1bbcf10094` (its published commit) | yes | egui_kittest (tests and the `harness` feature only); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `accesskit` | 0.25.1 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `AccessKit/accesskit@ce8164ba92` (its published commit) | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `accesskit_consumer` | 0.39.1 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `AccessKit/accesskit@ce8164ba92` (its published commit) | yes | egui_kittest (tests and the `harness` feature only); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `ahash` | 0.8.12 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; winit; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `allocator-api2` | 0.2.21 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe; Linux/Windows | UI only (L6/L7); does not reach G-code or any command output |
 | `android-activity` | 0.6.1 | MIT OR Apache-2.0 | `LICENSE`, `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
@@ -253,16 +262,16 @@ Notes:
 | `document-features` | 0.2.12 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `downcast-rs` | 1.2.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; Linux | UI only (L6/L7); does not reach G-code or any command output |
 | `dpi` | 0.1.2 | Apache-2.0 AND MIT | `LICENSE`, `LICENSE-LIBM-MIT` | **Apache-2.0 and MIT** (both apply) | winit; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
-| `ecolor` | 0.36.2 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@49682f8baa` (its published commit) | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
-| `eframe` | 0.36.2 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@49682f8baa` (its published commit) | yes | app (window and event loop); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
-| `egui` | 0.36.2 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@49682f8baa` (its published commit) | yes | ui-egui, app (GUI toolkit); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
-| `egui-wgpu` | 0.36.2 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@49682f8baa` (its published commit) | yes | eframe; ui-egui (the 3D view's paint callback, feature `wgpu`); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
-| `egui-winit` | 0.36.2 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@49682f8baa` (its published commit) | yes | eframe; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
-| `egui_kittest` | 0.36.2 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@49682f8baa` (its published commit) | yes | ui-egui (dev, `harness` feature: headless test harness); pathcraft (feature `snapshot`, with its `wgpu` feature: the offscreen snapshot example); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `ecolor` | 0.37.0 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@841a328ba2` (the `0.37.0` tag; its published commit 7c0b404022 is not on GitHub) | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `eframe` | 0.37.0 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@3c6eb8261c` (its published commit) | yes | app (window and event loop); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `egui` | 0.37.0 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@841a328ba2` (the `0.37.0` tag; its published commit 7c0b404022 is not on GitHub) | yes | ui-egui, app (GUI toolkit); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `egui-wgpu` | 0.37.0 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@841a328ba2` (the `0.37.0` tag; its published commit 7c0b404022 is not on GitHub) | yes | eframe; ui-egui (the 3D view's paint callback, feature `wgpu`); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `egui-winit` | 0.37.0 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@841a328ba2` (the `0.37.0` tag; its published commit 7c0b404022 is not on GitHub) | yes | eframe; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `egui_kittest` | 0.37.0 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@9d317be94f` (its published commit) | yes | ui-egui (dev, `harness` feature: headless test harness); pathcraft (feature `snapshot`, with its `wgpu` feature: the offscreen snapshot example); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `either` | 1.19.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
-| `emath` | 0.36.2 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@49682f8baa` (its published commit) | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
-| `epaint` | 0.36.2 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@49682f8baa` (its published commit) | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
-| `epaint_default_fonts` | 0.36.2 | (MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0 | none for the code in the crate; `fonts/UFL.txt`, `fonts/OFL.txt`, `fonts/Hack-Regular.txt` (MIT and Bitstream Vera), `fonts/emoji-icon-font-mit-license.txt` | no (fonts: OFL-1.1, Ubuntu Font Licence; D45, this crate only) | epaint (`default_fonts`, the bundled UI fonts); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `emath` | 0.37.0 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@841a328ba2` (the `0.37.0` tag; its published commit 7c0b404022 is not on GitHub) | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `epaint` | 0.37.0 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@841a328ba2` (the `0.37.0` tag; its published commit 7c0b404022 is not on GitHub) | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `epaint_default_fonts` | 0.37.0 | (MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0 | none for the code in the crate; `fonts/UFL.txt`, `fonts/OFL.txt`, `fonts/Hack-Regular.txt` (MIT and Bitstream Vera), `fonts/emoji-icon-font-mit-license.txt`, `fonts/egui-icons.txt` (a subset of emoji-icon-font, its MIT licence) | no (fonts: OFL-1.1, Ubuntu Font Licence; D45, this crate only) | epaint (`default_fonts` and `monochrome_emoji_fonts`, the bundled UI fonts); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `equivalent` | 1.0.3 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `errno` | 0.3.14 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
 | `error-code` | 3.4.0 | BSL-1.0 | `LICENSE` | no MIT option: BSL-1.0 (allowed; notice condition) | eframe; Windows | UI only (L6/L7); does not reach G-code or any command output |
@@ -270,8 +279,10 @@ Notes:
 | `fax` | 0.2.7 | MIT | `LICENSE` | yes | eframe; macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `fearless_simd` | 0.4.1 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `find-msvc-tools` | 0.1.14 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; Linux | build time only |
+| `fixedbitset` | 0.5.7 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe (clipboard, through tree_magic_mini); Linux | UI only (L6/L7); does not reach G-code or any command output |
+| `foldhash` | 0.1.5 | Zlib | `LICENSE` | no MIT option: Zlib (allowed; notice condition) | eframe (clipboard, through tree_magic_mini); Linux | UI only (L6/L7); does not reach G-code or any command output |
 | `foldhash` | 0.2.0 | Zlib | `LICENSE` | no MIT option: Zlib (allowed; notice condition) | egui; winit; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
-| `font-types` | 0.12.6 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `font-types` | 0.12.7 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `foreign-types` | 0.5.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `foreign-types-macros` | 0.2.4 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `foreign-types-shared` | 0.3.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; macOS | UI only (L6/L7); does not reach G-code or any command output |
@@ -288,6 +299,7 @@ Notes:
 | `guillotiere` | 0.7.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `half` | 2.7.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `harfrust` | 0.12.0 | MIT | `LICENSE` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `hashbrown` | 0.15.5 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe (clipboard, through tree_magic_mini); Linux | UI only (L6/L7); does not reach G-code or any command output |
 | `hashbrown` | 0.16.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `hashbrown` | 0.17.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; winit; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `hermit-abi` | 0.5.3 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
@@ -303,7 +315,7 @@ Notes:
 | `js-sys` | 0.3.106 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
 | `khronos-egl` | 6.0.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe; Linux/Windows | UI only (L6/L7); does not reach G-code or any command output |
 | `khronos_api` | 3.1.0 | Apache-2.0 | none in the crate; `LICENSE` at `brendanzab/gl-rs@f150967b1c` (its published commit) | **Apache-2.0 only** | eframe; Windows | build time only |
-| `kittest` | 0.4.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui_kittest (tests and the `harness` feature only); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `kittest` | 0.5.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui_kittest (tests and the `harness` feature only); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `kurbo` | 0.13.1 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `libc` | 0.2.190 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; winit; rfd; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `libloading` | 0.8.9 | ISC | `LICENSE` | no MIT option: ISC (allowed; notice condition) | winit; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
@@ -322,6 +334,7 @@ Notes:
 | `ndk-context` | 0.1.1 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `rust-windowing/android-ndk-rs@10f2ba388f` (its published commit) | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
 | `ndk-sys` | 0.6.0+11769913 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `rust-mobile/ndk@49bbbba16c` (its published commit) | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
 | `nohash-hasher` | 0.2.0 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `nom` | 8.0.0 | MIT | `LICENSE` | yes | eframe (clipboard, through tree_magic_mini); Linux | UI only (L6/L7); does not reach G-code or any command output |
 | `num-traits` | 0.2.19 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `num_enum` | 0.7.6 | BSD-3-Clause OR MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-BSD`, `LICENSE-MIT` | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
 | `num_enum_derive` | 0.7.6 | BSD-3-Clause OR MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-BSD`, `LICENSE-MIT` | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
@@ -342,10 +355,12 @@ Notes:
 | `once_cell` | 1.21.4 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; winit; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `orbclient` | 0.3.55 | MIT | `LICENSE` | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
 | `ordered-float` | 5.5.0 | MIT | `LICENSE-MIT` | yes | eframe; Linux/Windows | UI only (L6/L7); does not reach G-code or any command output |
+| `os_pipe` | 1.2.3 | MIT | `LICENSE` | yes | eframe (clipboard, through wl-clipboard-rs); Linux | UI only (L6/L7); does not reach G-code or any command output |
 | `parking_lot` | 0.12.5 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `parking_lot_core` | 0.9.12 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `peniko` | 0.6.1 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `percent-encoding` | 2.3.2 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; rfd; Linux | UI only (L6/L7); does not reach G-code or any command output |
+| `petgraph` | 0.8.3 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe (clipboard, through tree_magic_mini); Linux | UI only (L6/L7); does not reach G-code or any command output |
 | `pin-project` | 1.1.13 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
 | `pin-project-internal` | 1.1.13 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
 | `pin-project-lite` | 0.2.17 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; winit; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
@@ -386,6 +401,7 @@ Notes:
 | `sctk-adwaita` | 0.10.1 | MIT | `LICENSE` | yes | winit; Linux | UI only (L6/L7); does not reach G-code or any command output |
 | `self_cell` | 1.3.0 | Apache-2.0 OR GPL-2.0-only | `LICENSE-APACHE`, `LICENSE-GPLv2` | **Apache-2.0 only** | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `semver` | 1.0.28 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | build time only |
+| `send_wrapper` | 0.6.0 | MIT OR Apache-2.0 | `LICENSE-APACHE.txt`, `LICENSE-MIT.txt` | yes | eframe; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
 | `serde_spanned` | 1.1.2 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui_kittest (tests and the `harness` feature only); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `shlex` | 2.0.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; Linux | build time only |
 | `simd_cesu8` | 1.2.0 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
@@ -416,13 +432,15 @@ Notes:
 | `toml_parser` | 1.1.5+spec-1.1.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `tracing` | 0.1.44 | MIT | `LICENSE` | yes | winit; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `tracing-core` | 0.1.36 | MIT | `LICENSE` | yes | winit; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `tree_magic_mini` | 3.2.2 | MIT | `LICENSE` | yes | eframe (clipboard, through wl-clipboard-rs; MIME detection); Linux | UI only (L6/L7); does not reach G-code or any command output |
 | `type-map` | 0.5.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `unicode-general-category` | 1.1.0 | Apache-2.0 | `LICENSE` | **Apache-2.0 only** | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `unicode-properties` | 0.1.4 | MIT OR Apache-2.0 | `COPYRIGHT`, `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `unicode-segmentation` | 1.13.3 | MIT OR Apache-2.0 | `COPYRIGHT`, `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; winit; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `unicode-width` | 0.2.2 | MIT OR Apache-2.0 | `COPYRIGHT`, `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `uuid` | 1.28.0 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
-| `vello_common` | 0.1.0 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
-| `vello_cpu` | 0.1.0 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `vello_common` | 0.2.0 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `vello_cpu` | 0.2.0 | Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `version_check` | 0.9.5 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; winit; Linux/Windows/macOS | build time only |
 | `walkdir` | 2.5.0 | Unlicense OR MIT | `COPYING`, `LICENSE-MIT`, `UNLICENSE` | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | build time only |
 | `wasip2` | 1.0.4+wasi-0.2.12 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-Apache-2.0_WITH_LLVM-exception`, `LICENSE-MIT` | yes | egui; winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
@@ -481,6 +499,7 @@ Notes:
 | `winit` | 0.30.13 | Apache-2.0 | `LICENSE` | **Apache-2.0 only** | app (window and event loop); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `winnow` | 1.0.4 | MIT | `LICENSE-MIT` | yes | winit; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `wit-bindgen` | 0.57.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | `LICENSE-APACHE`, `LICENSE-Apache-2.0_WITH_LLVM-exception`, `LICENSE-MIT` | yes | egui; winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
+| `wl-clipboard-rs` | 0.9.4 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | eframe (clipboard, through arboard's Wayland data-control backend); Linux | UI only (L6/L7); does not reach G-code or any command output |
 | `x11-dl` | 2.21.0 | MIT | `LICENSE-MIT` | yes | winit; Linux | UI only (L6/L7); does not reach G-code or any command output |
 | `x11rb` | 0.13.2 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; Linux | UI only (L6/L7); does not reach G-code or any command output |
 | `x11rb-protocol` | 0.13.2 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; Linux | UI only (L6/L7); does not reach G-code or any command output |
