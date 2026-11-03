@@ -1,7 +1,8 @@
 # Reference corpus
 
 The parts that every PathCraft change is checked against: each job runs through engine, post
-and oracle, and must meet its floors. The rules are in [oracle.md §5](../docs/oracle.md#5-reference-corpus-corpus).
+and oracle, and must meet its floors. The rules are in
+[oracle.md §5](../docs/oracle.md#5-reference-corpus-corpus).
 
 ## What lives here, and what does not
 
@@ -11,11 +12,12 @@ and oracle, and must meet its floors. The rules are in [oracle.md §5](../docs/o
 | Changes with the code, in the same commit | Files only added, never changed; used at a pinned commit, checked against its `SHA256SUMS` |
 | Licence: PathCraft's own (`ATTRIBUTION.md`, "Assets") | Licence per source in that repository's `ATTRIBUTION.md` |
 
-Both stay where they are on purpose ([workflow.md, "Corpus files (D50)"](../docs/workflow.md#corpus-files-d50)):
-the generator, its parts, their floors and the goldens in [`tests/golden`](../tests/golden)
-change together, and the floor check reads the floors' history from this repository's git.
-A real-world file (a user's part, another CAD program's export) never goes here: it goes to
-the companion repository, with its source and licence (golden rule 8).
+Both stay where they are on purpose
+([workflow.md, "Corpus files (D50)"](../docs/workflow.md#corpus-files-d50)): the generator, its
+parts, their floors and the goldens in [`tests/golden`](../tests/golden) change together, and
+the floor check reads the floors' history from this repository's git. A real-world file (a
+user's part, another CAD program's export) never goes here: it goes to the companion
+repository, with its source and licence (golden rule 8).
 
 ## A part directory
 
