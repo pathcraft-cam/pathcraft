@@ -54,11 +54,15 @@ fn choose(h: &mut Harness<'_, Shell>, label: &str, option: &str) {
     Script::new(h).choose(label, option);
 }
 
+/// The commands the shell ran but the reads and the checks on leaving a field (M2b.20).
 fn ids(shell: &Shell) -> Vec<&str> {
+    let on_leave = shell.checks_on_leave();
     shell
         .log()
         .iter()
-        .map(|r| r.id.as_str())
+        .enumerate()
+        .filter(|(i, _)| !on_leave.contains(i))
+        .map(|(_, r)| r.id.as_str())
         .filter(|id| !matches!(*id, "job.get" | "view.scene"))
         .collect()
 }

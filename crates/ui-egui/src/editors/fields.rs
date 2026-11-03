@@ -182,15 +182,22 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
              backlash).",
         )
     };
+    // A stepover in both units (M2b.20, review E5): a fraction of the diameter also in mm, a
+    // length also as a fraction, from the operation's tool.
+    let diameter = c.tool_d.filter(|d| d.is_finite() && *d > 0.0);
     let stepover = |default: &str, most: &str| {
-        Field::num("Stepover (× Ø)", &format!("{k}/stepover"))
+        let f = Field::num("Stepover (× Ø)", &format!("{k}/stepover"))
             .default_text(default)
             .hint("Distance between passes, as a fraction of the tool diameter")
             .tooltip(&format!(
                 "Above 0 and at most {most}: 0.4 puts the passes 40 % of the tool diameter \
                  apart. Smaller values cut less per pass and leave a finer floor; a feed preset \
                  of the tool fills it in for its material."
-            ))
+            ));
+        match diameter {
+            Some(d) => f.also(d, "mm"),
+            None => f,
+        }
     };
     let angle = |label: &str| {
         Field::num(label, &format!("{k}/angle"))
@@ -376,13 +383,18 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         ),
         "dropcutter" => (
             vec![
-                Field::req("Stepover (mm)", &format!("{k}/stepover"))
-                    .hint("Distance between passes, in mm (not a fraction of the diameter)")
-                    .tooltip(
-                        "Above 0 and at most the tool diameter. A finishing stepover sets the \
+                match diameter {
+                    Some(d) => {
+                        Field::req("Stepover (mm)", &format!("{k}/stepover")).also(1.0 / d, "× Ø")
+                    }
+                    None => Field::req("Stepover (mm)", &format!("{k}/stepover")),
+                }
+                .hint("Distance between passes, in mm (not a fraction of the diameter)")
+                .tooltip(
+                    "Above 0 and at most the tool diameter. A finishing stepover sets the \
                          scallop it leaves, R − √(R² − (s/2)²) for a ball of radius R, so it is \
                          a length; the format gives it no default.",
-                    ),
+                ),
                 slope_field(&k, "raster up to 45°, beside a waterline from 45°"),
             ],
             vec![
