@@ -3,6 +3,9 @@
 //! button of the ribbon says in its tooltip what it does and which commands it runs (or that it
 //! runs none), from the same table the action test checks (`crate::actions`). M2b.8: the
 //! ribbon keeps one height, its groups in one row; below 1100 px its buttons show icons alone.
+//! M2b.19: the ribbon is slim: dialog buttons only, a typed path in the popover of *Type a
+//! path…* (still reachable by its label), one name per action, one button in the accent per
+//! state, tooltips in plain words first, and no "Verify a file" until the app has it.
 
 use crate::BottomTab;
 
@@ -53,6 +56,14 @@ fn calculated() -> Harness<'static, Shell> {
     h
 }
 
+/// The number of setups of the open job.
+fn setups(h: &Harness<'_, Shell>) -> usize {
+    h.state()
+        .job()
+        .and_then(|j| j["setups"].as_array())
+        .map_or(0, Vec::len)
+}
+
 /// The ribbon's band: under the row of tabs, above the panels.
 fn band(h: &Harness<'_, Shell>) -> Rect {
     let tabs = h.get_by_role_and_label(Role::Button, "Job").rect();
@@ -94,7 +105,7 @@ fn check_groups(h: &mut Harness<'_, Shell>) {
     for tab in RibbonTab::ALL {
         open_tab(h, tab);
         let band = band(h);
-        let names = groups(tab);
+        let names = groups(tab, setups(h));
         let rects: Vec<Rect> = names
             .iter()
             .map(|name| {
@@ -142,7 +153,12 @@ fn each_tab_shows_its_groups_with_its_entry_point_first() {
     check_groups(&mut h);
     // Add 3D is there exactly when the job format has 3D operation kinds.
     let three_d = OP_KINDS.iter().any(|(k, _)| KINDS_3D.contains(k));
-    assert_eq!(groups(RibbonTab::Toolpaths).contains(&"Add 3D"), three_d);
+    assert_eq!(groups(RibbonTab::Toolpaths, 2).contains(&"Add 3D"), three_d);
+    // Verifying a file from elsewhere is a CLI command until the app has it (M2b.19).
+    assert_eq!(groups(RibbonTab::Export, 1), ["Output"]);
+    open_tab(&mut h, RibbonTab::Export);
+    assert!(h.query_by_label("Verify a file").is_none());
+    assert!(h.query_by_label_contains("pathcraft-cli verify").is_none());
 }
 
 /// Every ribbon button, on every tab, without a job and with a calculated one: it says what it
@@ -168,6 +184,25 @@ fn check_help(h: &mut Harness<'_, Shell>, seen: &mut std::collections::BTreeSet<
             }
             seen.insert(label);
         }
+        // The buttons in the popover of a typed path (M2b.19), with the same tooltips.
+        if h.query_by_label(crate::ribbon::TYPE_PATH).is_some() {
+            h.get_by_label(crate::ribbon::TYPE_PATH).click();
+            h.run();
+            for (t, label) in crate::ribbon::IN_POPOVER {
+                if t != tab || h.query_by_role_and_label(Role::Button, label).is_none() {
+                    continue;
+                }
+                assert!(what(label).is_some(), "{label} does not say what it does");
+                let a = actions::action(label).unwrap_or_else(|| panic!("{label}"));
+                assert!(runs(label).contains(&a.commands.join(", then ")));
+                seen.insert(label.to_owned());
+            }
+            h.key_press(egui::Key::Escape);
+            h.run();
+            for (t, label) in crate::ribbon::IN_POPOVER {
+                assert!(t != tab || h.query_by_label(label).is_none(), "{label}: open");
+            }
+        }
     }
 }
 
@@ -186,6 +221,7 @@ fn every_ribbon_button_says_what_it_does_and_which_commands_it_runs() {
         "Save",
         "Save as",
         "Save as…",
+        crate::ribbon::TYPE_PATH,
         "Undo",
         "Redo",
         "Add setup",
@@ -202,9 +238,8 @@ fn every_ribbon_button_says_what_it_does_and_which_commands_it_runs() {
         "Move up",
         "Move down",
         "Remove operation",
-        "Calculate setup",
-        "Play back",
-        "Show verify report",
+        crate::ribbon::SIMULATE,
+        crate::editors::SHOW_REPORT,
         "Export G-code…",
         "Export G-code",
     ] {
@@ -212,24 +247,45 @@ fn every_ribbon_button_says_what_it_does_and_which_commands_it_runs() {
     }
 }
 
-/// The tooltip names the action, says what it does and which command it runs; a disabled
-/// button's also says why it is disabled.
+/// The tooltip names the action, says what it does in plain words first and the command it
+/// runs last (M2b.19, review R5; D60 keeps it); a disabled button's also says why it is
+/// disabled. The start screen's buttons have the same tooltips.
 #[test]
 fn the_tooltip_names_the_action_its_command_and_why_it_is_disabled() {
     let mut h = harness(shell());
+    // Top to bottom: the words, then the command.
+    let order = |h: &Harness<'_, Shell>, words: &str, command: &str| {
+        let w = h.get_by_label_contains(words).rect();
+        let c = h.get_by_label(command).rect();
+        assert!(w.bottom() <= c.top() + 0.5, "{words} {w:?} {command} {c:?}");
+    };
     h.get_by_label("New job").hover();
     h.run();
-    h.get_by_label("Runs job.new");
-    h.get_by_label_contains("Starts an empty job");
+    order(&h, "Starts an empty job for the machine chosen beside", "Runs job.new");
 
     h.get_by_label("Save").hover();
     h.run();
-    h.get_by_label("Runs job.save");
     h.get_by_label("Open a job first");
+    order(&h, "Saves the job to its file", "Runs job.save");
+    order(&h, "Open a job first", "Runs job.save");
+
+    h.get_by_label("Start a new job").hover();
+    h.run();
+    order(&h, "Starts an empty job for the machine chosen in", "Runs job.new");
+}
+
+/// The ribbon's button labelled `label`: in the ribbon's region, where the same name may also
+/// be on a panel (one action, one name: Simulate, "Open the Verify tab").
+fn in_ribbon<'a>(h: &'a Harness<'_, Shell>, label: &str) -> crate::harness::egui_kittest::Node<'a> {
+    let ribbon = h.state().regions().ribbon;
+    h.query_all_by_label(label)
+        .find(|n| ribbon.contains_rect(n.rect()))
+        .unwrap_or_else(|| panic!("no {label} in the ribbon"))
 }
 
 /// The buttons that run no command show a panel's tab or select a node of the job tree (the
-/// parts, the tool library); Play back is the 3D view's Simulate.
+/// parts, the tool library); Simulate is the 3D view's, under its name, and "Open the Verify
+/// tab" the program node's (M2b.19).
 #[test]
 fn the_ribbon_shows_parts_the_report_and_plays_back() {
     let mut h = calculated();
@@ -251,14 +307,14 @@ fn the_ribbon_shows_parts_the_report_and_plays_back() {
     open_tab(&mut h, RibbonTab::Simulation);
     h.get_by_role_and_label(Role::Button, "G-code").click();
     h.run();
-    h.get_by_label("Show verify report").click();
+    in_ribbon(&h, crate::editors::SHOW_REPORT).click();
     h.run();
     assert_eq!(h.state().bottom_tab(), BottomTab::Verify);
     assert_eq!(h.state().log().len(), before, "a button ran a command");
     h.get_by_label("Setup top verified");
 
     assert!(h.state().view().playback().is_none());
-    h.get_by_label("Play back").click();
+    in_ribbon(&h, crate::ribbon::SIMULATE).click();
     h.run();
     let ran: Vec<&str> = h.state().log()[before..]
         .iter()
@@ -306,7 +362,7 @@ fn the_ribbon_keeps_its_height_and_shows_icons_alone_below_1100_px() {
                     (ribbon.height() - theme::size::RIBBON_PANEL).abs() < 0.5,
                     "{at}: {ribbon:?}"
                 );
-                let names: Vec<Rect> = groups(tab)
+                let names: Vec<Rect> = groups(tab, setups(&h))
                     .iter()
                     .map(|name| {
                         h.query_all_by_label(name)
@@ -399,14 +455,151 @@ fn long_texts_in_the_ribbon_are_cut_not_wrapped() {
     );
 }
 
-/// Before a calculation there is nothing to play back, and Play back says so.
+/// Before a calculation there is nothing to play back, and Simulate says so.
 #[test]
-fn play_back_waits_for_a_calculation() {
+fn simulate_waits_for_a_calculation() {
     let mut h = harness(shell());
     open_tab(&mut h, RibbonTab::Simulation);
-    let node = h.get_by_label("Play back");
+    let node = in_ribbon(&h, crate::ribbon::SIMULATE);
     assert!(node.accesskit_node().is_disabled());
     node.hover();
     h.run();
     h.get_by_label("Calculate the setup first");
+}
+
+/// M2b.19 (review R4): one button in the accent per state, the state's next step, on the tab
+/// it is on (the strip's Calculate all on every tab), none on the others: New job while no job
+/// is open, Import part… while the job has no part, Calculate all while something is out of
+/// date, Export G-code… once the program is verified. A disabled button is never the accent.
+#[test]
+fn one_primary_button_per_state() {
+    // Every tab of `h`: the buttons drawn in the accent, `primary` on `on` (every tab: None).
+    let check = |h: &mut Harness<'_, Shell>, primary: &str, on: Option<RibbonTab>| {
+        for tab in RibbonTab::ALL {
+            open_tab(h, tab);
+            let drawn = crate::ribbon::drawn_primaries(&h.ctx);
+            let want: Vec<&str> = if on.is_none_or(|t| t == tab) {
+                vec![primary]
+            } else {
+                vec![]
+            };
+            assert_eq!(drawn, want, "{tab:?}");
+            assert_eq!(h.state().ribbon_primary(), Some(primary), "{tab:?}");
+        }
+    };
+    let mut h = harness(shell());
+    check(&mut h, "New job", Some(RibbonTab::Job));
+
+    let mut s = Script::new(&mut h);
+    s.click("Job");
+    s.click("New job");
+    check(&mut h, "Import part…", Some(RibbonTab::Geometry));
+
+    let mut host = MemHost::default();
+    host.files.insert(PART_PATH.to_owned(), POCKET_DXF.to_vec());
+    let mut h = harness_sized(shell_with(host), TALL);
+    let mut s = Script::new(&mut h);
+    crate::harness::build_pocket_job(&mut s, PART_PATH).unwrap();
+    check(&mut h, "Calculate all", None);
+
+    let mut s = Script::new(&mut h);
+    s.click("Calculate all");
+    check(&mut h, "Export G-code…", Some(RibbonTab::Export));
+
+    // An edit makes the program out of date: Calculate all again.
+    let mut s = Script::new(&mut h);
+    s.click("Operation pocket");
+    s.type_into("Cut feed (mm/min)", "900");
+    s.click("Apply operation");
+    check(&mut h, "Calculate all", None);
+
+    // Without a machine library New job is disabled, and no button is in the accent.
+    let dispatch = crate::harness::EngineDispatch::over(
+        Box::new(MemHost::default()),
+        std::collections::BTreeMap::new(),
+    );
+    let mut h = harness(Shell::new(Box::new(dispatch)));
+    assert_eq!(h.state().ribbon_primary(), Some("New job"));
+    assert!(h.get_by_label("New job").accesskit_node().is_disabled());
+    for tab in RibbonTab::ALL {
+        open_tab(&mut h, tab);
+        assert!(crate::ribbon::drawn_primaries(&h.ctx).is_empty(), "{tab:?}");
+    }
+}
+
+/// M2b.19 (review R2): the ribbon has only the dialog buttons; each typed path is a labelled
+/// field in the popover of *Type a path…* beside them, with the buttons that use it, still
+/// reachable by its label (the harness and agents type into "Job file", "Part file" and
+/// "Output file"). The popover closes on Escape and once its button ran.
+#[test]
+fn the_typed_paths_are_in_popovers_reachable_by_label() {
+    let mut h = calculated();
+    for tab in [RibbonTab::Job, RibbonTab::Geometry, RibbonTab::Export] {
+        open_tab(&mut h, tab);
+        let labels: Vec<&str> = crate::ribbon::IN_POPOVER
+            .iter()
+            .filter(|(t, _)| *t == tab)
+            .map(|(_, l)| *l)
+            .collect();
+        for l in &labels {
+            assert!(h.query_by_label(l).is_none(), "{tab:?}: {l} is in the ribbon");
+        }
+        h.get_by_label(crate::ribbon::TYPE_PATH).click();
+        h.run();
+        let field = h.get_by_role_and_label(Role::TextInput, labels[0]).rect();
+        // Under its button, over the panels: the ribbon keeps its height.
+        let ribbon = h.state().regions().ribbon;
+        assert!(field.top() >= ribbon.top(), "{tab:?}: {field:?}");
+        assert!(
+            (ribbon.height() - theme::size::RIBBON_PANEL).abs() < 0.5,
+            "{tab:?}: {ribbon:?}"
+        );
+        for l in &labels[1..] {
+            h.get_by_role_and_label(Role::Button, l);
+        }
+        h.key_press(egui::Key::Escape);
+        h.run();
+        assert!(h.query_by_label(labels[0]).is_none(), "{tab:?}: still open");
+    }
+    // Typed by label, as the scripts do: the popover opens, and closes once its button ran.
+    let mut s = Script::new(&mut h);
+    s.click("Export");
+    s.type_into("Output file", "/w/typed.nc");
+    s.click("Export G-code");
+    assert!(
+        matches!(&s.shell().panel.last_export, Some(Ok(t)) if t.contains("/w/typed.nc")),
+        "{:?}",
+        s.shell().panel.last_export
+    );
+    assert!(s.h.query_by_label("Output file").is_none(), "still open");
+    let steps: Vec<&str> = s.steps.iter().map(|st| st.label.as_str()).collect();
+    assert_eq!(
+        steps,
+        [
+            "Export",
+            crate::ribbon::TYPE_PATH,
+            "Output file",
+            "Export G-code"
+        ]
+    );
+}
+
+/// M2b.19 (review R3): with one setup the strip's Calculate all is the Toolpaths tab's
+/// Calculate setup, so the tab has no Calculate group; with two it has, for the active setup.
+#[test]
+fn calculate_setup_shows_with_more_than_one_setup() {
+    let mut h = calculated();
+    open_tab(&mut h, RibbonTab::Toolpaths);
+    assert!(h.query_by_label("Calculate setup").is_none());
+    assert!(!groups(RibbonTab::Toolpaths, 1).contains(&"Calculate"));
+    let mut s = Script::new(&mut h);
+    s.click("Job");
+    s.click("Add setup");
+    crate::harness::fill_new_setup(&mut s, "second", [10, 10, 10]);
+    s.click("Add the setup");
+    s.click("Toolpaths");
+    assert_eq!(setups(&h), 2);
+    let node = h.get_by_label("Calculate setup");
+    assert!(!node.accesskit_node().is_disabled());
+    check_groups(&mut h);
 }

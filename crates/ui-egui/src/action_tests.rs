@@ -202,6 +202,23 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Geometry");
     s.type_into("Part file", BLOCK_PATH);
     s.click("Import part");
+    // A second setup with a facing pass: the Toolpaths tab's Calculate setup shows only while
+    // the job has more than one setup (M2b.19; with one, Calculate all is the same action).
+    s.click("Job");
+    s.click("Add setup");
+    crate::harness::fill_new_setup(s, "second", [20, 20, 10]);
+    s.click("Add the setup");
+    s.click("Toolpaths");
+    s.click("Add facing");
+    for (label, text) in [
+        ("Operation id", "face2"),
+        ("Spindle (rpm)", "18000"),
+        ("Cut feed (mm/min)", "1200"),
+        ("Plunge feed (mm/min)", "300"),
+    ] {
+        s.type_into(label, text);
+    }
+    s.click("Add the operation");
     s.click("Setup top");
     s.choose("Verify against part", "block");
     s.click("Apply setup");
@@ -243,21 +260,22 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Undo");
     s.click("Part block");
     s.click("Remove part");
+    s.click("Setup second");
+    s.click("Remove setup");
 
     // Passing calculations, the view, export.
     s.click("Calculate all");
-    s.click("Toolpaths");
-    s.click("Calculate setup");
     s.click("Reload view");
     // The setup's program node (M2b.17): its G-code and findings in the bottom panel.
     s.click("Program of top");
     s.click(crate::editors::SHOW_GCODE);
     s.click(crate::editors::SHOW_REPORT);
 
-    // The ribbon's Play back (M2b.2) is the 3D view's Simulate.
+    // The ribbon's Simulate (M2b.2) is the 3D view's, under its name (M2b.19).
     s.click("Simulation");
-    s.click("Play back");
+    s.click(crate::ribbon::SIMULATE);
     s.click("Close playback");
+    s.click("Job");
 
     // Playback (M2.6): Simulate, a step back and the stock following it once the position
     // rests; then, as after a slow request, the stock waits for Update stock.
