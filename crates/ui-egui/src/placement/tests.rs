@@ -487,8 +487,10 @@ fn notices_come_and_go_with_their_condition() {
     // The job is valid as it is.
     let job = s.shell().job().unwrap().clone();
     assert!(pathcraft_job::Job::from_json(&job.to_string(), &crate::harness::library()).is_ok());
-    // Another action keeps it while it stands, and once more nothing is added.
-    s.click("Reload view");
+    // Another action keeps it while it stands, and once more nothing is added: the view
+    // loaded again, as after any change of the job.
+    s.h.state_mut().refresh_view();
+    s.h.run();
     assert_eq!(notices(s.shell()).len(), 1);
     let earlier = s.shell().msgs.earlier().len();
     // Its button shows the part's move.

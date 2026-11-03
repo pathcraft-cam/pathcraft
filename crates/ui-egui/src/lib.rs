@@ -278,6 +278,12 @@ impl Shell {
             params["setup"] = json!(s);
         }
         let result = self.call("view.scene", params);
+        // The first calculation of the setup shown: fit the view to it, once (M2b.21).
+        if let Some(s) = &self.setup
+            && self.ws.fit_pending.remove(s)
+        {
+            self.view.fit_next_load();
+        }
         // With the last calculation's program, failing or out of date (M2b.13).
         self.load_scene(result);
         // The coordinate origin is named after the setup's work offset register.

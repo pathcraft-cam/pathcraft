@@ -46,6 +46,17 @@ impl StandardView {
         }
     }
 
+    /// What the view shows, for its button's tooltip (M2b.21): the axes of the frame the view
+    /// draws in (the setup's workpiece frame), not the tool's.
+    pub fn tooltip(self) -> &'static str {
+        match self {
+            StandardView::Top => "Top view: looking down on the X–Y plane",
+            StandardView::Front => "Front view: looking at the X–Z plane from the front (−Y)",
+            StandardView::Right => "Right view: looking at the Y–Z plane from the right (+X)",
+            StandardView::Iso => "Iso view: from above, the front and the right at once",
+        }
+    }
+
     /// (yaw, pitch) in degrees.
     fn angles(self) -> (f64, f64) {
         match self {

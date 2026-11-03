@@ -18,7 +18,7 @@ use serde_json::json;
 /// Operation `id` of `job` as the timeline names it: its id and kind in words
 /// (`rough · Pocket`), after its name when it has one; the id alone when the job has no such
 /// operation.
-fn op_label(job: &Value, id: &str) -> String {
+pub(crate) fn op_label(job: &Value, id: &str) -> String {
     let op = job["setups"]
         .as_array()
         .into_iter()
@@ -62,7 +62,6 @@ impl Shell {
     /// Runs what the 3D view asked for.
     pub(crate) fn view_action(&mut self, action: Option<ViewAction>) {
         match action {
-            Some(ViewAction::Reload) => self.refresh_view(),
             Some(ViewAction::Simulate) => self.start_playback(),
             Some(ViewAction::SimStock(at)) => self.playback_stocks(&at),
             None => {}
