@@ -222,17 +222,15 @@ pub const OPENERS: &[(&str, &str)] = &[
 /// either. The job tree's placeholder rows (M2b.18) only navigate: they are in
 /// [`LOCAL_PREFIXES`].
 pub const LOCAL: &[&str] = &[
+    // A new item's Cancel closes its editor; an existing item's (M2c.2, *Revert* before it)
+    // loads the form again from the job. Nothing is sent.
     "Cancel new operation",
     "Cancel new setup",
-    // An editor's Revert (M2b.20): the form loaded again from the job, nothing sent.
-    "Revert operation",
-    "Revert setup",
-    "Revert part",
-    "Revert tool",
-    "Revert new operation",
-    "Revert new setup",
-    "Revert new tool",
     crate::editors::CANCEL_NEW_TOOL,
+    "Cancel operation",
+    "Cancel setup",
+    "Cancel part",
+    "Cancel tool",
     "Fit",
     "Top",
     "Front",
