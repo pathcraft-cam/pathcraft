@@ -182,6 +182,7 @@ fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         "editor-changed" => {
             s.h.get_by_label("Stepover (× Ø)").scroll_to_me();
             s.h.run();
+        }
         // Playback at a step of the second operation, at the drawing size.
         "playback" => {
             s.click("Play back");
