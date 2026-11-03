@@ -8,22 +8,9 @@
 //! ```
 //!
 //! The first form draws the start screen, the second one named screen; `--all` writes every
-//! screen into a directory as `<screen>.png`. The screens ([`SCREENS`]) are the empty start,
-//! the 3D view's empty states (a new job, its part without a setup, a setup without an
-//! operation), the M1 pocket job (corpus 07) built through the UI with its operation editor, the
-//! setup's node, the tool library (a job's tool, and a demo tool of the user's library), the job
-//! calculated, a calculation that fails verification, a form
-//! with values that cannot be read, the ribbon's Job, Geometry, Simulation and Export tabs
-//! over the calculated job, and the 3D view's selection (a picked contour, a picked toolpath
-//! segment with its G-code line), a large STEP part with a setup and no operations (review C28)
-//! and the Export tab after an export (M2b.8), a pass with warnings (M2b.12), the origin's
-//! corner picker on the setup and on a new setup (M2b.15), the unsaved edits prompt and an
-//! undo's note (M2b.14), placement: the part's presets before and after one, a part outside
-//! its stock and a stock larger than the machine's travel (M2b.16), *Locate* into the
-//! playback of a program that failed verification and a toolpath an edit made stale
-//! (M2b.13), the job tree's machine and program nodes (M2b.17), and an editor with unsaved
-//! changes and a value marked on leaving its field (M2b.20). They are scripted
-//! through the headless harness
+//! screen into a directory as `<screen>.png`. The screens are [`SCREENS`], each group with a
+//! comment naming what it shows and the package that added it. They are scripted through the
+//! headless harness
 //! (`pathcraft_ui_egui::harness`), the way the UI tests drive the shell. `--size WxH` draws them
 //! in a window of that size (1280x800 when it is not given), to look at the layout's guard
 //! rails at 800x600 and 1920x1080.
@@ -43,6 +30,8 @@
     clippy::unimplemented
 )]
 
+use eframe::egui::Key;
+use eframe::egui::Modifiers;
 use eframe::egui_wgpu;
 use egui_kittest::Harness;
 use pathcraft_engine::commands::render::Image;
@@ -65,7 +54,7 @@ const BROKEN_PATH: &str = "/w/broken.stl";
 const BROKEN_STL: &[u8] = b"this is not an STL file\n";
 
 /// The screens, by name.
-const SCREENS: [&str; 43] = [
+const SCREENS: [&str; 45] = [
     "start",
     // The 3D view's empty states and what exists before a program (M2b.10): a new job, its
     // part without a setup, the setup's stock and origin without an operation.
@@ -137,16 +126,37 @@ const SCREENS: [&str; 43] = [
     // Editor ergonomics (M2b.20): the pocket's editor with unsaved changes, a stepover left at
     // 1.5 marked by the check on leaving it, both units shown, the footer in view.
     "editor-changed",
+    // The keyboard (M2b.24): the job tree's row reached with Tab and moved to with the arrow
+    // keys, its focus ring; a button of the ribbon reached with Tab.
+    "keyboard-tree",
+    "keyboard-ribbon",
 ];
 
 /// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
-/// where it is drawn. `picked-contour`: the drawing's contour picked while the pocket is
+/// where it is drawn, and the keyboard's screens (M2b.24), whose focus is scrolled into view
+/// there. `picked-contour`: the drawing's contour picked while the pocket is
 /// edited, the pointer over it; `picked-segment`: a cut segment of the calculated job picked,
 /// its line in the G-code tab, the pointer over it. The setup screens scroll the origin's
 /// corner picker into view.
 fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
-    use eframe::egui::Modifiers;
     match name {
+        "keyboard-tree" => {
+            s.click("Operation pocket");
+            let row = pathcraft_ui_egui::job_tree::row_id("Operation pocket");
+            tab_until(s, |s| s.h.ctx.memory(|m| m.has_focus(row)))?;
+            s.key("Up", Modifiers::NONE, Key::ArrowUp);
+        }
+        "keyboard-ribbon" => {
+            let ribbon = s.shell().regions().ribbon;
+            let row_top = ribbon.top() + pathcraft_ui_egui::theme::size::TAB_ROW;
+            tab_until(s, |s| {
+                let focused = s.h.ctx.memory(|m| m.focused());
+                focused
+                    .and_then(|id| s.h.ctx.read_response(id))
+                    .is_some_and(|r| ribbon.contains_rect(r.rect) && r.rect.top() > row_top)
+            })?;
+            s.key("Tab", Modifiers::NONE, Key::Tab);
+        }
         "picked-contour" => {
             s.click("Operation pocket");
             let pos = pathcraft_ui_egui::harness::contour_pos(s.shell(), "plate", 0)
@@ -354,6 +364,17 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         _ => {}
     }
     Ok(())
+}
+
+/// Presses Tab until `done` holds, at most 200 times.
+fn tab_until(s: &mut Script<'_, '_>, done: impl Fn(&Script<'_, '_>) -> bool) -> Result<(), String> {
+    for _ in 0..200 {
+        if done(s) {
+            return Ok(());
+        }
+        s.key("Tab", Modifiers::NONE, Key::Tab);
+    }
+    Err("Tab never reached the widget".to_owned())
 }
 
 /// A fresh render state with the 3D view's renderer installed.

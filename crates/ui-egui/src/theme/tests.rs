@@ -22,6 +22,121 @@ fn contrast(a: Color32, b: Color32) -> f32 {
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }
 
+/// The pairs of `pairs` under WCAG AA for text (4.5 : 1), with their ratios.
+fn text_contrast_failures(pairs: &[(String, Color32, Color32)]) -> Vec<String> {
+    pairs
+        .iter()
+        .filter(|(_, fg, bg)| contrast(*fg, *bg) < 4.5)
+        .map(|(what, fg, bg)| format!("{what}: {:.2}", contrast(*fg, *bg)))
+        .collect()
+}
+
+/// WCAG 2.2 AA (M2b.24, review K2): every text colour the theme defines reads at 4.5 : 1 or
+/// more on every background it is drawn on, in every state; the table covers the hierarchy on
+/// every surface, the severities, the badges, the notices' tints, the buttons' states and the
+/// selected and hovered rows and tabs.
+#[test]
+fn every_text_reads_at_wcag_aa() {
+    let pairs = text_pairs();
+    assert!(pairs.len() > 100, "{}", pairs.len());
+    assert_eq!(text_contrast_failures(&pairs), Vec::<String>::new());
+    // Each colour of the palette that text is drawn in is in the table, on every surface.
+    for fg in [
+        color::HEADING,
+        color::TEXT,
+        color::LABEL,
+        color::HINT,
+        color::ERROR,
+        color::WARNING,
+        color::INFO,
+        color::OK,
+    ] {
+        for bg in [
+            color::APP,
+            color::PANEL,
+            color::RIBBON,
+            color::GROUP,
+            color::SELECTION,
+        ] {
+            assert!(
+                pairs.iter().any(|(_, f, b)| *f == fg && *b == bg),
+                "{fg:?} on {bg:?}"
+            );
+        }
+    }
+    // The hierarchy stays ordered: heading, text, label, hint from the lightest.
+    let l = [color::HEADING, color::TEXT, color::LABEL, color::HINT].map(luminance);
+    assert!(l.windows(2).all(|w| w[0] > w[1]), "{l:?}");
+}
+
+/// The palette before M2b.24 fails the same test where the review measured it (K2): the text
+/// on a hovered primary button, the hints on a group and on the ribbon, any text on the old
+/// selection's teal; ordinary text on the old accent is the review's 3.5 : 1.
+#[test]
+fn the_old_palette_fails_at_wcag_aa() {
+    let old_accent = Color32::from_rgb(22, 128, 116);
+    let old_accent_hover = Color32::from_rgb(28, 148, 134);
+    let old_hint = Color32::from_rgb(128, 138, 152);
+    let old_error = Color32::from_rgb(240, 98, 88);
+    let old_selection = Color32::from_rgb(28, 82, 78);
+    let old = [
+        ("white on hovered accent", Color32::WHITE, old_accent_hover),
+        ("text on accent", color::TEXT, old_accent),
+        ("hint on group", old_hint, color::GROUP),
+        ("hint on ribbon", old_hint, color::RIBBON),
+        ("error on group", old_error, color::GROUP),
+        ("hint on selection", old_hint, old_selection),
+        ("error on selection", old_error, old_selection),
+    ]
+    .map(|(w, f, b)| (w.to_owned(), f, b));
+    assert_eq!(text_contrast_failures(&old).len(), old.len());
+    assert!((contrast(color::TEXT, old_accent) - 3.45).abs() < 0.05);
+}
+
+/// The focus ring stands out of every surface and fill it is drawn around (WCAG 2.2, 3 : 1),
+/// and differs from the selection.
+#[test]
+fn the_focus_ring_stands_out() {
+    for (what, bg) in focus_neighbours() {
+        assert!(contrast(color::FOCUS, bg) >= 3.0, "{what}");
+    }
+    assert!(contrast(color::FOCUS, color::SELECTION_STROKE) >= 3.0);
+}
+
+/// Body text is drawn heavier than egui's default for the light bundled face (review K2): a
+/// glyph's edge pixels (half covered or less, most of a thin stroke at 11 to 13 points) are
+/// more opaque, and so is its mean pixel.
+#[test]
+fn text_is_drawn_heavier_than_egui_draws_it() {
+    let ctx = egui::Context::default();
+    apply(&ctx);
+    let style = ctx.style_of(egui::Theme::Dark);
+    let f = style.visuals.text_options.color_transfer_function;
+    assert_eq!(f, TEXT_COVERAGE);
+    let default = egui::epaint::FontColorTransferFunction::DARK_MODE_DEFAULT;
+    for i in 1..=5 {
+        let c = i as f32 / 10.0;
+        assert!(
+            f.alpha_from_coverage(c) > default.alpha_from_coverage(c),
+            "{c}"
+        );
+    }
+    let mean = |f: egui::epaint::FontColorTransferFunction| {
+        (0..100)
+            .map(|i| f.alpha_from_coverage((i as f32 + 0.5) / 100.0))
+            .sum::<f32>()
+            / 100.0
+    };
+    assert!(
+        mean(f) > mean(default) + 0.04,
+        "{} {}",
+        mean(f),
+        mean(default)
+    );
+    assert_eq!(f.alpha_from_coverage(1.0), 1.0);
+    assert_eq!(f.alpha_from_coverage(0.0), 0.0);
+}
+
 #[test]
 fn units_are_split_off_labels() {
     assert_eq!(
@@ -83,22 +198,8 @@ fn buttons_fields_and_text_are_told_apart() {
         contrast(color::ACCENT, button) > 1.2,
         "the accent differs from a button"
     );
-    // Readable: text on every surface, white on the accent, hints on panels.
-    for bg in [
-        color::APP,
-        color::PANEL,
-        color::GROUP,
-        color::FIELD,
-        color::BUTTON,
-    ] {
-        assert!(contrast(color::TEXT, bg) >= 4.5, "text on {bg:?}");
-    }
-    assert!(contrast(Color32::WHITE, color::ACCENT) >= 4.5);
-    assert!(contrast(color::HINT, color::PANEL) >= 4.0);
-    assert!(contrast(color::LABEL, color::GROUP) >= 4.5);
-    for s in Severity::ALL {
-        assert!(contrast(s.color(), color::PANEL) >= 4.5, "{s:?}");
-    }
+    // Readable: every text colour on every background it is drawn on (M2b.24).
+    assert_eq!(text_contrast_failures(&text_pairs()), Vec::<String>::new());
     // The hierarchy: heading > title > body > small.
     const {
         assert!(
@@ -174,9 +275,13 @@ fn demo(show_error: bool) -> Harness<'static, Demo> {
         advanced_open: false,
         show_error,
     };
-    let mut h = Harness::builder()
-        .with_size([360.0, 520.0])
-        .build_ui_state(demo_ui, d);
+    let mut h = Harness::builder().with_size([360.0, 520.0]).build_ui_state(
+        |ui: &mut Ui, d: &mut Demo| {
+            demo_ui(ui, d);
+            focus_ring(ui.ctx());
+        },
+        d,
+    );
     apply(&h.ctx);
     h.run();
     h
@@ -244,4 +349,78 @@ fn a_field_row_lines_up_label_field_and_unit() {
         large.height() > small.height() + 10.0,
         "{large:?} {small:?}"
     );
+}
+
+/// The rectangles of the focus rings drawn last frame.
+fn focus_rings(h: &Harness<'_, Demo>) -> Vec<egui::Rect> {
+    fn walk(s: &Shape, out: &mut Vec<egui::Rect>) {
+        match s {
+            Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            Shape::Rect(r) if r.stroke.color == color::FOCUS && r.stroke.width >= 2.0 => {
+                out.push(r.rect);
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for c in &h.output().shapes {
+        walk(&c.shape, &mut out);
+    }
+    out
+}
+
+/// The label of the widget with the keyboard focus.
+fn focused_label(h: &Harness<'_, Demo>) -> Option<String> {
+    h.query_all(crate::harness::egui_kittest::kittest::by().predicate(|n| n.is_focused()))
+        .next()
+        .and_then(|n| n.accesskit_node().label())
+}
+
+/// A visible keyboard focus (M2b.24, review K4): Tab moves the focus through the field, the
+/// buttons (not the disabled one), the Advanced header and the tab, and each one has the ring
+/// drawn around it; a click with the pointer hides the ring until a key is pressed again.
+#[test]
+fn the_keyboard_focus_is_visible_on_every_kind_of_widget() {
+    let mut h = demo(false);
+    assert!(focus_rings(&h).is_empty());
+    let mut seen = Vec::new();
+    for _ in 0..7 {
+        h.key_press(egui::Key::Tab);
+        h.run();
+        let label = focused_label(&h).expect("a widget has the focus");
+        let widget = h.get_by_label(&label).rect();
+        let rings = focus_rings(&h);
+        assert_eq!(rings.len(), 1, "{label}: {rings:?}");
+        assert!(
+            rings[0].contains_rect(widget),
+            "{label}: {rings:?} {widget:?}"
+        );
+        seen.push(label);
+    }
+    assert_eq!(
+        seen,
+        [
+            "Cut feed (mm/min)",
+            "Apply",
+            "Fit",
+            "Calculate",
+            "Advanced",
+            "Messages",
+            "Cut feed (mm/min)"
+        ]
+    );
+    // Space on the focused button presses it.
+    h.key_press(egui::Key::Tab);
+    h.run();
+    assert_eq!(focused_label(&h).as_deref(), Some("Apply"));
+    h.key_press(egui::Key::Space);
+    h.run();
+    assert_eq!(h.state().clicked, ["Apply"]);
+    // A pointer click: no ring, until the keyboard is used again.
+    h.get_by_label("Fit").click();
+    h.run();
+    assert!(focus_rings(&h).is_empty());
+    h.key_press(egui::Key::Tab);
+    h.run();
+    assert_eq!(focus_rings(&h).len(), 1);
 }
