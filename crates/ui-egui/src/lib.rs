@@ -416,7 +416,14 @@ impl Shell {
             .resizable(true)
             .default_size(layout.inspector.0)
             .size_range(SIDE_MIN..=layout.inspector.1)
-            .show(ui, |ui| self.inspector_ui(ui))
+            .show(ui, |ui| {
+                // Enter on a row of the job tree (M2b.24): the inspector's first field or
+                // button takes the keyboard focus.
+                if std::mem::take(&mut self.ws.focus_inspector) {
+                    theme::focus_next_here(ui);
+                }
+                self.inspector_ui(ui)
+            })
             .response
             .rect;
         let central = egui::CentralPanel::default()
@@ -469,6 +476,8 @@ impl Shell {
         self.note_ui(ui.ctx(), central);
         self.prompt_ui(ui.ctx());
         self.title_ui(ui.ctx());
+        // The keyboard focus, visible on whatever widget has it (M2b.24).
+        theme::focus_ring(ui.ctx());
         if std::mem::take(&mut self.repaint) {
             ui.ctx().request_repaint();
         }
@@ -516,6 +525,8 @@ pub fn apply_style(ctx: &egui::Context) {
     theme::apply(ctx);
 }
 
+#[cfg(test)]
+mod a11y_tests;
 #[cfg(test)]
 mod action_tests;
 #[cfg(test)]
