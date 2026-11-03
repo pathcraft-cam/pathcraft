@@ -324,6 +324,8 @@ pub fn ui_state(shell: &mut Shell) -> Value {
         "left_tab": "Job tree",
         "selected_node": shell.selected_node(),
         "bottom_tab": shell.bottom.label(),
+        // The panels' collapsed states and the sizes the user gave them (M2b.9).
+        "panels": shell.panel_layout().panels_value(),
         "setups": shell.setups,
         "selected_setup": shell.setup,
         "notices": shell.notices,

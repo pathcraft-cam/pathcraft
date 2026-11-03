@@ -933,8 +933,7 @@ impl Shell {
 
     /// The left panel: the job tree.
     pub(crate) fn left_ui(&mut self, ui: &mut Ui) {
-        theme::heading(ui, "Job tree");
-        ui.add_space(theme::space::XS);
+        // The heading and its collapse button are the panel's (`Shell::side_header`, M2b.9).
         if self.ws.job.is_none() {
             theme::label(ui, "No job open: create or open one in the Job tab");
             return;
@@ -1042,6 +1041,7 @@ impl Shell {
     /// *Show tool library*: the library's node selected and unfolded.
     pub(crate) fn show_library(&mut self) {
         self.unfold_library();
+        self.expand(crate::panels::Pane::Tree);
         self.select(Selection::Library);
     }
 

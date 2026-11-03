@@ -508,3 +508,17 @@ fn a_job_without_tools_starts_with_the_part() {
     check_next(&h);
     assert!(seen.iter().all(|t| !t.contains("tool")), "{seen:?}");
 }
+
+/// A placeholder shows where its step is done in the inspector, so a collapsed inspector opens
+/// (as for a new item's editor, M2b.9).
+#[test]
+fn a_placeholder_opens_a_collapsed_inspector() {
+    use crate::panels::Pane;
+    let mut h = job_at(PocketStage::Setup);
+    click(&mut h, "Job");
+    click(&mut h, crate::panels::COLLAPSE_INSPECTOR);
+    assert!(h.state().is_collapsed(Pane::Inspector));
+    click(&mut h, "To do: add an operation to top");
+    assert!(!h.state().is_collapsed(Pane::Inspector));
+    h.get_by_label("Inspector: Operations of setup top");
+}
