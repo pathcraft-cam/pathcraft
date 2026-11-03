@@ -210,8 +210,8 @@ impl Shell {
         }
     }
 
-    /// A placeholder row of the job tree (M2b.18): where its step is done. The new tool's and
-    /// the new setup's editors, the machine's choice, the parts (the Geometry tab imports
+    /// A placeholder row of the job tree (M2b.18): where its step is done. The new setup's
+    /// editor, the machine's choice, the parts (the Geometry tab imports
     /// one) and the program (the Toolpaths tab calculates it) are those of their nodes; an
     /// operation to add says where its kind is chosen. Nothing here runs a command that the
     /// editor shown would not run.
@@ -219,7 +219,7 @@ impl Shell {
         use crate::job_tree::Todo;
         let item = self.todos().into_iter().find(|i| i.todo == *todo);
         if let Some(i) = &item
-            && !matches!(todo, Todo::Tool | Todo::Setup)
+            && !matches!(todo, Todo::Setup)
         {
             theme::icon_text(
                 ui,
@@ -232,7 +232,6 @@ impl Shell {
         }
         match todo {
             Todo::Machine => self.machine_editor(ui),
-            Todo::Tool => self.new_tool_editor(ui),
             Todo::Part => self.parts_overview(ui),
             Todo::Setup => self.new_setup_editor(ui),
             Todo::Operation(s) => {
@@ -256,7 +255,9 @@ impl Shell {
         theme::hint(
             ui,
             "The job keeps its own copy of every tool it uses, so it stays complete on its own. \
-             Add tool (Job tab) adds a new one; Add to job copies one from your tool library.",
+             An operation's Tool choice offers the tools of your tool library too, and copies \
+             the one chosen into the job; Add to job copies one beforehand, Add tool (Job tab) \
+             makes a new one.",
         );
         if tools.is_empty() {
             theme::label(ui, "No tools yet");

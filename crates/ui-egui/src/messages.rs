@@ -1112,9 +1112,6 @@ impl Shell {
             }
             "part" if j.position("parts", id).is_some() => Selection::Part(id.to_owned()),
             "tool" if j.position("tools", id).is_some() => Selection::Tool(id.to_owned()),
-            "new-tool" if self.ws.selection == Selection::Todo(crate::job_tree::Todo::Tool) => {
-                self.ws.selection.clone()
-            }
             "new-tool" => Selection::NewTool,
             _ => return false,
         };

@@ -462,13 +462,10 @@ impl Shell {
             });
         }
         if let Selection::Todo(t) = &sel {
-            // A placeholder shows where its step is done: the ribbon tab for it, and the tool
-            // library's tools under the tools (M2b.18). It runs nothing.
+            // A placeholder shows where its step is done: the ribbon tab for it (M2b.18). It
+            // runs nothing.
             if let Some(tab) = t.tab() {
                 self.ribbon = tab;
-            }
-            if *t == crate::job_tree::Todo::Tool {
-                self.unfold_library();
             }
         }
         self.ws.selection = sel;

@@ -52,7 +52,7 @@ const BROKEN_PATH: &str = "/w/broken.stl";
 const BROKEN_STL: &[u8] = b"this is not an STL file\n";
 
 /// The screens, by name.
-const SCREENS: [&str; 46] = [
+const SCREENS: [&str; 47] = [
     "start",
     // The 3D view's empty states and what exists before a program (M2b.10): a new job, its
     // part without a setup, the setup's stock and origin without an operation.
@@ -124,13 +124,15 @@ const SCREENS: [&str; 46] = [
     // Editor ergonomics (M2b.20): the pocket's editor with unsaved changes, a stepover left at
     // 1.5 marked by the check on leaving it, both units shown, the footer in view.
     "editor-changed",
-    // The job tree, step 2 (M2b.18): a job with a tool and nothing else, its placeholder for
-    // the part (the next step) selected, which shows the Geometry tab; the pocket job before
-    // its calculation, the placeholder for it selected; a calculation that fails in one of
-    // two operations, marked on that operation.
+    // The job tree, step 2 (M2b.18): a new job, without tools, its placeholder for the part
+    // (the next step) selected, which shows the Geometry tab; the pocket job before its
+    // calculation, the placeholder for it selected; a calculation that fails in one of two
+    // operations, marked on that operation; a new pocket's Tool choice open, the job's tool
+    // and then those of the tool library (the owner on #140).
     "tree-placeholders",
     "tree-calculate",
     "tree-failed-operation",
+    "op-library-tool",
 ];
 
 /// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
@@ -212,8 +214,12 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Messages");
             return Ok(());
         }
-        "placement" | "placed" | "part-outside" => PocketStage::Setup,
-        "tree-placeholders" => PocketStage::Job,
+        "placement" | "placed" | "part-outside" | "op-library-tool" => PocketStage::Setup,
+        "tree-placeholders" => {
+            s.click("New job");
+            s.click("To do: import a part");
+            return Ok(());
+        }
         _ => PocketStage::Operation,
     };
     pathcraft_ui_egui::harness::build_pocket_job_to(s, PART_PATH, stage)?;
@@ -226,7 +232,11 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Library tool flat6.35");
         }
         "machine" => s.click("Machine of the job"),
-        "tree-placeholders" => s.click("To do: import a part"),
+        "op-library-tool" => {
+            s.click("Toolpaths");
+            s.click("Add pocket");
+            s.click("Tool");
+        }
         "tree-calculate" => s.click("To do: calculate top"),
         "tree-failed-operation" => {
             // A profile around the drawing's outside, whose cutter reaches x 76 mm, and the

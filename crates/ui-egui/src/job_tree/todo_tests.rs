@@ -1,6 +1,7 @@
-//! The job tree, step 2 (M2b.18): placeholder rows for what the job still needs, in shop
-//! order, the next one marked, rows that only navigate, and a failed calculation shown on the
-//! operations whose lines hold its blocking findings.
+//! The job tree, step 2 (M2b.18): placeholder rows for what the job still needs, in the order
+//! of the work (the part first; a tool is no step, the owner on #140), the next one marked,
+//! rows that only navigate, and a failed calculation shown on the operations whose lines hold
+//! its blocking findings.
 
 use super::*;
 use crate::RibbonTab;
@@ -109,31 +110,30 @@ fn check_next(h: &Harness<'_, Shell>) {
     }
 }
 
-/// The placeholders come and go as the job fills, in shop order: none without a job; a new
-/// job asks for a tool (the next step), a part and a setup; then a part and a setup, a setup,
-/// an operation, the calculation; a calculated job has none.
+/// The placeholders come and go as the job fills, in the order of the work: none without a
+/// job; a new job, without tools, asks for a part (the next step) and a setup, and for no
+/// tool; with its tool the same; then a setup, an operation, the calculation; a calculated job
+/// has none.
 #[test]
 fn placeholders_come_and_go_as_the_job_fills() {
     let h = harness_sized(shell_with(host()), TALL);
     assert!(h.state().todos().is_empty() && h.state().tree_rows().is_empty());
 
     let h = new_job();
-    assert_eq!(
-        todos(&h),
-        [
-            "To do: add a tool",
-            "To do: import a part",
-            "To do: add a setup"
-        ]
+    assert!(
+        h.state().job().unwrap()["tools"]
+            .as_array()
+            .unwrap()
+            .is_empty()
     );
-    // Each in its place: the tool under Tools before the library, the part under Parts, the
-    // setup where the setups go.
+    assert_eq!(todos(&h), ["To do: import a part", "To do: add a setup"]);
+    // Each in its place: the part under Parts, the setup where the setups go; nothing under
+    // Tools but the library.
     assert_eq!(
         labels(&h),
         [
             MACHINE,
             TOOLS,
-            "To do: add a tool",
             LIBRARY,
             PARTS,
             "To do: import a part",
@@ -141,14 +141,10 @@ fn placeholders_come_and_go_as_the_job_fills() {
         ]
     );
     let depths: Vec<u8> = h.state().tree_rows().iter().map(|r| r.depth).collect();
-    assert_eq!(depths, [0, 0, 1, 1, 0, 1, 0]);
-    assert_eq!(
-        row(&h, "To do: add a tool").text(),
-        "Next: add a tool, the operations need one"
-    );
+    assert_eq!(depths, [0, 0, 1, 0, 1, 0]);
     assert_eq!(
         row(&h, "To do: import a part").text(),
-        "Import a part, STL, 3MF, STEP, DXF or SVG"
+        "Next: import a part, STL, 3MF, STEP, DXF or SVG"
     );
     assert_eq!(
         row(&h, "To do: add a setup").text(),
@@ -234,22 +230,27 @@ fn a_machine_not_in_the_library_is_asked_for_first() {
 /// carries the mark; where the new item's editor is open, the new item's row does.
 #[test]
 fn exactly_one_row_is_the_next_step() {
-    let mut h = new_job();
-    click(&mut h, &format!("{FOLD}{TOOLS}"));
-    assert!(!labels(&h).contains(&"To do: add a tool".to_owned()));
-    assert_eq!(next(&h), [TOOLS]);
-    assert_eq!(row(&h, TOOLS).text(), "Tools, 0 tools, Next: add a tool");
-    click(&mut h, &format!("{UNFOLD}{TOOLS}"));
-    assert_eq!(next(&h), ["To do: add a tool"]);
-    // The ribbon's Add tool opens the new tool's editor: its row stands in the
+    // The ribbon's Add setup opens the new setup's editor: its row stands in the
     // placeholder's place, and is the next step.
-    click(&mut h, "Add tool");
+    let mut h = job_at(PocketStage::Part);
+    assert_eq!(next(&h), ["To do: add a setup"]);
+    click(&mut h, "Job");
+    click(&mut h, "Add setup");
     let rows = labels(&h);
-    assert!(!rows.contains(&"To do: add a tool".to_owned()), "{rows:?}");
-    assert_eq!(rows[2], NEW_TOOL);
-    assert_eq!(next(&h), [NEW_TOOL]);
-    click(&mut h, crate::editors::CANCEL_NEW_TOOL);
-    assert_eq!(next(&h), ["To do: add a tool"]);
+    assert!(!rows.contains(&"To do: add a setup".to_owned()), "{rows:?}");
+    assert_eq!(rows.last().map(String::as_str), Some(NEW_SETUP));
+    assert_eq!(next(&h), [NEW_SETUP]);
+    click(&mut h, "Cancel new setup");
+    assert_eq!(next(&h), ["To do: add a setup"]);
+    // A new tool's editor stands for nothing: a tool is no step.
+    click(&mut h, "Add tool");
+    assert_eq!(next(&h), ["To do: add a setup"]);
+
+    // The new operation's row, under its setup.
+    let mut h = job_at(PocketStage::Setup);
+    click(&mut h, "Toolpaths");
+    click(&mut h, "Add pocket");
+    assert_eq!(next(&h), [NEW_OPERATION]);
 
     // A folded setup: its row carries its program's status and the next step.
     let mut h = job_at(PocketStage::Operation);
@@ -272,11 +273,6 @@ fn a_placeholder_only_navigates() {
     assert_eq!(h.state().selection(), &Selection::Todo(Todo::Part));
     h.get_by_label("Inspector: Parts of the job");
     h.get_by_label("Import part…");
-    click(&mut h, "To do: add a tool");
-    h.get_by_label("Inspector: New tool");
-    h.get_by_label("Add the tool");
-    // The library's tools show under the tools, to be copied in.
-    assert!(labels(&h).iter().any(|l| l.starts_with("Library tool ")));
     click(&mut h, "To do: add a setup");
     h.get_by_label("Inspector: New setup");
     // One selected row each time: the placeholder's.
@@ -461,4 +457,54 @@ fn a_failure_naming_no_operation_stays_on_all() {
         row(&h, "Operation pocket").status.map(|s| s.text),
         Some("failed: gouge into the part (1)".to_owned())
     );
+}
+
+/// A job without tools lacks nothing but its work (the owner on #140): its next step is the
+/// part; with the part, a setup and an operation whose tool comes from the tool library, the
+/// next step is the calculation, and no placeholder ever asked for a tool.
+#[test]
+fn a_job_without_tools_starts_with_the_part() {
+    let mut h = new_job();
+    assert_eq!(next(&h), ["To do: import a part"]);
+    assert_eq!(
+        row(&h, "To do: import a part").text(),
+        "Next: import a part, STL, 3MF, STEP, DXF or SVG"
+    );
+    check_next(&h);
+    let mut seen = Vec::new();
+    {
+        let mut s = Script::new(&mut h);
+        s.click("Geometry");
+        s.type_into("Part file", PART_PATH);
+        s.click("Import part");
+        seen.extend(todos(s.h));
+        s.click("Job");
+        s.click("Add setup");
+        crate::harness::fill_new_setup(&mut s, "top", [80, 60, 15]);
+        s.click("Add the setup");
+        seen.extend(todos(s.h));
+        s.click("Toolpaths");
+        s.click("Add pocket");
+        s.choose("Tool", "flat3 (from your tool library, demo)");
+        for (label, text) in [
+            ("Operation id", "pocket"),
+            ("Spindle (rpm)", "18000"),
+            ("Cut feed (mm/min)", "600"),
+            ("Plunge feed (mm/min)", "200"),
+            ("Bottom (mm)", "-2"),
+        ] {
+            s.type_into(label, text);
+        }
+        s.click("Add the operation");
+    }
+    assert_eq!(
+        h.state().job().unwrap()["tools"][0]["id"],
+        "flat3",
+        "{:?}",
+        h.state().problem_lines()
+    );
+    assert_eq!(todos(&h), ["To do: calculate top"]);
+    assert_eq!(next(&h), ["To do: calculate top"]);
+    check_next(&h);
+    assert!(seen.iter().all(|t| !t.contains("tool")), "{seen:?}");
 }

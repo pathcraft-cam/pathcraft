@@ -18,6 +18,10 @@ pub struct Action {
     /// no report of a failing program, `sim.render_png` reports on it (§9.1, M2.5), and
     /// `sim.stock` reads the failing program for the 3D view (M2b.13).
     pub on_failure: &'static [&'static str],
+    /// Run in place of the last of `commands` when the operation applied has a tool of the
+    /// user's tool library (M2b.18): one `job.edit` copies the tool into the job and adds or
+    /// changes the operation, one undo step.
+    pub with_library_tool: &'static [&'static str],
 }
 
 const fn act(label: &'static str, commands: &'static [&'static str]) -> Action {
@@ -25,6 +29,18 @@ const fn act(label: &'static str, commands: &'static [&'static str]) -> Action {
         label,
         commands,
         on_failure: &[],
+        with_library_tool: &[],
+    }
+}
+
+/// An editor's apply of an operation (M2b.18): `job.edit` in place of `command` with a tool
+/// of the user's library.
+const fn op_apply(label: &'static str, commands: &'static [&'static str]) -> Action {
+    Action {
+        label,
+        commands,
+        on_failure: &[],
+        with_library_tool: &["job.edit"],
     }
 }
 
@@ -33,6 +49,7 @@ const fn calculate(label: &'static str) -> Action {
         label,
         commands: &["job.run"],
         on_failure: &["sim.render_png", "sim.stock"],
+        with_library_tool: &[],
     }
 }
 
@@ -74,8 +91,8 @@ pub const ACTIONS: &[Action] = &[
     act("Machine", &["job.edit"]),
     act("Add the setup", &["job.validate", "job.edit"]),
     act("Apply setup", &["job.validate", "job.edit"]),
-    act("Add the operation", &["job.validate", "op.add"]),
-    act("Apply operation", &["job.validate", "op.update"]),
+    op_apply("Add the operation", &["job.validate", "op.add"]),
+    op_apply("Apply operation", &["job.validate", "op.update"]),
     act("Apply part", &["job.validate", "job.edit"]),
     act("Remove part", &["job.edit"]),
     // The part's placement presets (M2b.16): each one `job.edit` of its transform.
@@ -261,7 +278,7 @@ pub const LOCAL: &[&str] = &[
 
 /// Buttons that run no command, by the start of their label: a list item's removal in a form
 /// (`Remove preset 2`), which *Apply tool* sends, and the job tree's placeholder rows (M2b.18,
-/// `To do: add a tool`): they select where their step is done (an editor in the inspector, a
+/// `To do: import a part`): they select where their step is done (an editor in the inspector, a
 /// ribbon tab) and run nothing.
 pub const LOCAL_PREFIXES: &[&str] = &["Remove preset ", crate::job_tree::TODO];
 
@@ -428,6 +445,12 @@ pub fn tooltip(label: &str) -> Option<String> {
             a.on_failure.join(", then ")
         ));
     }
+    if !a.with_library_tool.is_empty() {
+        s.push_str(&format!(
+            " ({} in place of the last with a tool from your tool library)",
+            a.with_library_tool.join(", then ")
+        ));
+    }
     Some(s)
 }
 
@@ -451,7 +474,10 @@ mod tests {
         }
         assert_eq!(
             tooltip("Add pocket").as_deref(),
-            Some("Runs job.validate, then op.add")
+            Some(
+                "Runs job.validate, then op.add (job.edit in place of the last with a tool \
+                 from your tool library)"
+            )
         );
         assert_eq!(
             tooltip("Import part").as_deref(),

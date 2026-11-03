@@ -18,20 +18,23 @@
 //! M2b.24).
 //!
 //! **What is missing** (M2b.18, UX-11, D56) shows in the tree too, as placeholder rows in the
-//! place the thing will be, in shop order ([`Todo`], [`Shell::todos`]): the machine to choose
-//! when the job's is not in the machine library, a tool while the job has none, a part while
-//! it has none (unless every operation is a facing, which needs none), a setup while it has
-//! none, an operation for a setup without an enabled one, and the calculation of a setup's
-//! program while it is not calculated or out of date. The job format requires the rest (a
-//! setup's stock, material and coordinate origin), so a job never lacks them. The first
-//! placeholder is the **next** step: its row reads "Next: import a part" in the accent,
-//! outlined; where a fold or the editor of the new item hides it, the row standing for it
-//! (the folded node, the new item's row) is marked instead, so exactly one row is the next
-//! one while anything is missing. A placeholder never blocks: a tool can be added before a
-//! part. Its row only navigates ([`Selection::Todo`]): the inspector shows where the step is
-//! done (the new tool's or setup's editor, the machine's choice, the parts, the program) and
-//! the ribbon shows the tab for it (Geometry to import a part, Toolpaths for an operation and
-//! for Calculate). It runs no command (`actions::LOCAL_PREFIXES`).
+//! place the thing will be, in the order of the work (the owner on #140): the machine to
+//! choose when the job's is not in the machine library, a part while the job has none (unless
+//! every operation is a facing, which needs none), a setup while it has none, an operation for
+//! a setup without an enabled one, and the calculation of a setup's program while it is not
+//! calculated or out of date ([`Todo`], [`Shell::todos`]). A tool is no step of its own: an
+//! operation's Tool choice offers the job's tools and those of the user's tool library, and
+//! applying the operation copies a library tool into the job, so a job without tools lacks
+//! nothing. The job format requires the rest (a setup's stock, material and coordinate
+//! origin), so a job never lacks them. The first placeholder is the **next** step: its row
+//! reads "Next: import a part" in the accent, outlined; where a fold or the editor of the new
+//! item hides it, the row standing for it (the folded node, the new item's row) is marked
+//! instead, so exactly one row is the next one while anything is missing. A placeholder never
+//! blocks: a setup can be added before a part. Its row only navigates ([`Selection::Todo`]):
+//! the inspector shows where the step is done (the new setup's editor, the machine's choice,
+//! the parts, the program) and the ribbon shows the tab for it (Geometry to import a part,
+//! Toolpaths for an operation and for Calculate). It runs no command
+//! (`actions::LOCAL_PREFIXES`).
 //!
 //! **Failures on their operation** (M2b.18): a calculation that failed marks the operations
 //! with blocking findings in their own lines (M2b.12's grouping by operation, through the
@@ -79,7 +82,7 @@ pub const NEW_OPERATION: &str = "New operation";
 /// The start of the label of a row's fold button: "Fold Tool library", "Unfold Setup top".
 pub const FOLD: &str = "Fold ";
 pub const UNFOLD: &str = "Unfold ";
-/// The start of a placeholder row's label (M2b.18): "To do: add a tool".
+/// The start of a placeholder row's label (M2b.18): "To do: import a part".
 pub const TODO: &str = "To do: ";
 
 /// Something the job still needs, shown as a placeholder row where it will be (M2b.18).
@@ -87,8 +90,6 @@ pub const TODO: &str = "To do: ";
 pub enum Todo {
     /// The job's machine is not in the machine library (and not inline).
     Machine,
-    /// The job has no tool.
-    Tool,
     /// The job has no part, and an operation may need one.
     Part,
     /// The job has no setup.
@@ -104,7 +105,6 @@ impl Todo {
     pub fn label(&self) -> String {
         match self {
             Todo::Machine => format!("{TODO}choose the machine"),
-            Todo::Tool => format!("{TODO}add a tool"),
             Todo::Part => format!("{TODO}import a part"),
             Todo::Setup => format!("{TODO}add a setup"),
             Todo::Operation(s) => format!("{TODO}add an operation to {s}"),
@@ -125,7 +125,7 @@ impl Todo {
         match self {
             Todo::Part => Some(crate::RibbonTab::Geometry),
             Todo::Operation(_) | Todo::Calculate(_) => Some(crate::RibbonTab::Toolpaths),
-            Todo::Machine | Todo::Tool | Todo::Setup => None,
+            Todo::Machine | Todo::Setup => None,
         }
     }
 
@@ -133,7 +133,6 @@ impl Todo {
     pub fn done(&self) -> Selection {
         match self {
             Todo::Machine => Selection::Machine,
-            Todo::Tool => Selection::Tools,
             Todo::Part => Selection::Parts,
             Todo::Setup => Selection::None,
             Todo::Operation(s) => Selection::Setup(s.clone()),
@@ -145,7 +144,7 @@ impl Todo {
     /// editor is open (`active` is the active setup).
     fn new_item(&self, selection: &Selection, active: Option<&str>) -> bool {
         match (self, selection) {
-            (Todo::Tool, Selection::NewTool) | (Todo::Setup, Selection::NewSetup) => true,
+            (Todo::Setup, Selection::NewSetup) => true,
             (Todo::Operation(s), Selection::NewOp(_)) => active == Some(s.as_str()),
             _ => false,
         }
@@ -154,7 +153,6 @@ impl Todo {
     /// The row that stands for it while it is folded away: the node it is under.
     fn folded_under(&self) -> Option<Selection> {
         match self {
-            Todo::Tool => Some(Selection::Tools),
             Todo::Operation(s) | Todo::Calculate(s) => Some(Selection::Setup(s.clone())),
             Todo::Machine | Todo::Part | Todo::Setup => None,
         }
@@ -165,7 +163,7 @@ impl Todo {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TodoItem {
     pub todo: Todo,
-    /// What to do, to follow "Next: ": "add a tool".
+    /// What to do, to follow "Next: ": "import a part".
     pub what: String,
     /// Why, or what it takes, in the hint colour: "the operations need one".
     pub why: String,
@@ -174,12 +172,12 @@ pub struct TodoItem {
 }
 
 impl TodoItem {
-    /// The hint of the next step: "Next: add a tool".
+    /// The hint of the next step: "Next: import a part".
     pub fn hint(&self) -> String {
         format!("Next: {}", self.what)
     }
 
-    /// Its row's name while it is not the next step: "Add a tool".
+    /// Its row's name while it is not the next step: "Import a part".
     pub fn name(&self) -> String {
         let mut c = self.what.chars();
         match c.next() {
@@ -191,7 +189,7 @@ impl TodoItem {
     fn icon(&self) -> Icon {
         match self.todo {
             Todo::Machine => Icon::Machine,
-            Todo::Tool | Todo::Operation(_) => Icon::Add,
+            Todo::Operation(_) => Icon::Add,
             Todo::Part => Icon::Import,
             Todo::Setup => Icon::AddSetup,
             Todo::Calculate(_) => Icon::Calculate,
@@ -282,7 +280,7 @@ pub struct Row {
     pub tooltip: Option<String>,
     /// What the 3D view picked of it (M2b.6), shown under the row.
     pub picked: Option<String>,
-    /// The next step (M2b.18), "Next: add a tool": on its placeholder row, or on the row that
+    /// The next step (M2b.18), "Next: import a part": on its placeholder row, or on the row that
     /// stands for it while a fold or its new item's editor hides the placeholder.
     pub next: Option<String>,
 }
@@ -329,7 +327,7 @@ impl Row {
     }
 
     /// What the row shows, as one text: "pocket, to -4 mm · T1, out of date"; the next step's
-    /// hint where its name does not say it ("Tools, 0 tools, Next: add a tool").
+    /// hint where its name does not say it ("Setup top, not calculated, Next: calculate").
     pub fn text(&self) -> String {
         let mut t = self.name.clone();
         let next = self.next.as_ref().filter(|n| **n != self.name);
@@ -582,15 +580,6 @@ impl Shell {
                  whole job.",
             ));
         }
-        if j.ids("tools").is_empty() {
-            out.push(item(
-                Todo::Tool,
-                "add a tool",
-                "the operations need one".to_owned(),
-                "The inspector shows the new tool's editor; the tools of your library, \
-                 unfolded under Tools, are copied into the job with Add to job.",
-            ));
-        }
         // Facing works on the stock alone: a job whose operations are all facings needs no
         // part.
         let ops: Vec<&Value> = (0..j.setups().len()).flat_map(|s| j.ops(s)).collect();
@@ -623,7 +612,8 @@ impl Shell {
                         Todo::Operation(id.clone()),
                         "add an operation",
                         "Toolpaths tab".to_owned(),
-                        "The Toolpaths tab adds one to this setup: choose its kind there.",
+                        "The Toolpaths tab adds one to this setup: choose its kind there, and its \
+                         tool from the job's or from your tool library.",
                     )
                 } else {
                     item(
@@ -767,9 +757,6 @@ impl Shell {
             }
             if self.ws.selection == Selection::NewTool {
                 rows.push(Row::new(1, Selection::NewTool, Icon::Add, "New tool…"));
-            }
-            if let Some(i) = todo(&|t| *t == Todo::Tool) {
-                rows.push(Row::todo(1, i));
             }
             let lib = &self.library;
             let mut l = Row::new(1, Selection::Library, Icon::Library, "Tool library")

@@ -182,20 +182,35 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Add the setup");
     s.click("Remove setup");
 
-    // A facing pass: added, moved, changed and removed.
+    // A facing pass: added with a tool of the library (M2b.18: the tool copied with it in one
+    // job.edit) and undone; added with the job's tool, moved, changed, changed to the library
+    // tool and removed.
+    let facing_feeds = |s: &mut Script<'_, '_>| {
+        for (label, text) in [
+            ("Spindle (rpm)", "18000"),
+            ("Cut feed (mm/min)", "1200"),
+            ("Plunge feed (mm/min)", "300"),
+        ] {
+            s.type_into(label, text);
+        }
+    };
+    const FLAT3: &str = "flat3 (from your tool library, demo)";
     s.click("Toolpaths");
     s.click("Add facing");
-    for (label, text) in [
-        ("Spindle (rpm)", "18000"),
-        ("Cut feed (mm/min)", "1200"),
-        ("Plunge feed (mm/min)", "300"),
-    ] {
-        s.type_into(label, text);
-    }
+    s.choose("Tool", FLAT3);
+    facing_feeds(s);
+    s.click("Add the operation");
+    s.click("Job");
+    s.click("Undo");
+    s.click("Toolpaths");
+    s.click("Add facing");
+    facing_feeds(s);
     s.click("Add the operation");
     s.click("Move up");
     s.click("Move down");
     s.type_into("Cut feed (mm/min)", "1100");
+    s.click("Apply operation");
+    s.choose("Tool", FLAT3);
     s.click("Apply operation");
     s.click("Remove operation");
 
@@ -456,7 +471,6 @@ const START_SCREEN: [StartScript; 8] = [
         s.h.run();
         for todo in [
             "To do: choose the machine",
-            "To do: add a tool",
             "To do: import a part",
             "To do: add a setup",
         ] {
@@ -534,7 +548,12 @@ fn every_ui_action_maps_to_a_registry_id() {
     }
     for a in ACTIONS.iter().chain(ROWS).chain(DROPS) {
         let got = ran.get(a.label).cloned().unwrap_or_default();
-        for id in a.commands.iter().chain(a.on_failure.iter()) {
+        let all = a
+            .commands
+            .iter()
+            .chain(a.on_failure)
+            .chain(a.with_library_tool);
+        for id in all {
             assert!(got.contains(id), "{} never ran {id}: {got:?}", a.label);
         }
     }
@@ -603,7 +622,12 @@ fn check_session<'a>(
 
     // The table names only registry commands.
     for a in ACTIONS {
-        for id in a.commands.iter().chain(a.on_failure.iter()) {
+        let all = a
+            .commands
+            .iter()
+            .chain(a.on_failure)
+            .chain(a.with_library_tool);
+        for id in all {
             assert!(
                 registry.contains(*id),
                 "{}: {id} is no registry id",
@@ -631,8 +655,11 @@ fn check_session<'a>(
         let records = &log[step.log.clone()];
         for r in records {
             let id = r.id.as_str();
-            let named =
-                action.is_some_and(|a| a.commands.contains(&id) || a.on_failure.contains(&id));
+            let named = action.is_some_and(|a| {
+                a.commands.contains(&id)
+                    || a.on_failure.contains(&id)
+                    || a.with_library_tool.contains(&id)
+            });
             let follow = id == FOLLOW && r.params["include_path"] == json!(false);
             if follow && action.is_none() {
                 follows += 1;
