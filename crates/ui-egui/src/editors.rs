@@ -1,7 +1,9 @@
 //! The editors (architecture §9.1): operations (facing, profile, pocket, drill, zlevel,
 //! dropcutter, waterline), setup, part and tool library. Each is a [`Form`] over a value of the
 //! open job; applying it sends one command (`op.update`, `op.add` or `job.edit`), so each apply
-//! is one undo step.
+//! is one undo step. An operation applied with a tool of the user's library sends one
+//! `job.edit` that copies the tool into the job and adds or changes the operation
+//! ([`tool_choice`], M2b.18), one undo step too.
 //!
 //! Before an edit is sent, the editor checks the job as the edit would leave it with
 //! `job.validate`, the job validator the engine runs on every edit, and marks each problem
@@ -128,22 +130,37 @@ pub(crate) struct Defaults {
 }
 
 /// The defaults for a new operation of `kind` with tool `tool` in setup `setup` of `job`.
+#[cfg(test)]
 pub(crate) fn preset_defaults(job: &Value, setup: usize, kind: &str, tool: &str) -> Defaults {
+    tool_defaults(job, &[], setup, kind, tool)
+}
+
+/// [`preset_defaults`] for a tool choice (M2b.18): a tool of the job, or of the user's tool
+/// `library` as the job would hold its copy.
+pub(crate) fn tool_defaults(
+    job: &Value,
+    library: &[Value],
+    setup: usize,
+    kind: &str,
+    tool: &str,
+) -> Defaults {
     let material = &job["setups"][setup]["stock"]["material"];
-    let Some(entry) = job["tools"]
-        .as_array()
-        .and_then(|t| t.iter().find(|t| t["id"] == tool))
-    else {
+    let Some(entry) = tool_choice::chosen_tool(job, library, tool) else {
         return Defaults::default();
     };
     let what = material_text(material);
+    // A library tool by its name, not its choice value.
+    let (tool, title) = match tool_choice::library_id(tool) {
+        Some(id) => (format!("library tool {id}"), format!("Library tool {id}")),
+        None => (tool.to_owned(), format!("Tool {tool}")),
+    };
     let Some(p) = entry["presets"]
         .as_array()
         .and_then(|p| p.iter().find(|p| p["material"] == *material))
     else {
         return Defaults {
             missing: Some(format!(
-                "Tool {tool} has no feed preset for {what}: type the feeds, or add a preset \
+                "{title} has no feed preset for {what}: type the feeds, or add a preset \
                  to the tool (tool library, Advanced) to have them filled in"
             )),
             ..Defaults::default()
@@ -196,9 +213,15 @@ pub(crate) fn preset_defaults(job: &Value, setup: usize, kind: &str, tool: &str)
 /// Fills a new operation's form from the preset of the tool chosen in it, again whenever the
 /// user picks another tool: a field still empty or still holding the previous tool's value
 /// takes the new one (or is emptied when the new tool has none); a value the user typed stays.
-pub(crate) fn follow_tool(form: &mut Form, job: &Value, setup: usize, kind: &str) -> Defaults {
+pub(crate) fn follow_tool(
+    form: &mut Form,
+    job: &Value,
+    library: &[Value],
+    setup: usize,
+    kind: &str,
+) -> Defaults {
     let tool = form.values.get("/tool").cloned().unwrap_or_default();
-    let new = preset_defaults(job, setup, kind, &tool);
+    let new = tool_defaults(job, library, setup, kind, &tool);
     if form.sources_for.as_deref() == Some(tool.as_str()) {
         return new;
     }
@@ -386,6 +409,26 @@ impl Shell {
     /// in it.
     fn edited_job(&self, place: &Place, value: &Value) -> Option<(Value, String)> {
         let mut job = self.ws.job.as_ref().map(|j| j.job.clone())?;
+        // An operation with a tool of the library (M2b.18): its copy is in the job too, as the
+        // edit will add it.
+        let resolved = match place {
+            Place::NewOp(_) | Place::At(_) => {
+                tool_choice::with_library_tool(&job, &self.library.tools, value)
+                    .ok()
+                    .flatten()
+            }
+            Place::Append(_) => None,
+        };
+        let value = match resolved {
+            Some((op, entry)) => {
+                if let Some(tools) = job.get_mut("tools").and_then(Value::as_array_mut) {
+                    tools.push(entry);
+                }
+                op
+            }
+            None => value.clone(),
+        };
+        let value = &value;
         let base = match place {
             Place::At(ptr) => {
                 if let Some(slot) = job.pointer_mut(ptr) {
@@ -405,14 +448,8 @@ impl Shell {
                 if op.get("id").is_none()
                     && let Some(m) = op.as_object_mut()
                 {
-                    // Any id the job does not use checks the same as the one the engine picks.
-                    let used = self.ws.job.as_ref().map(|j| all_op_ids(&j.job));
-                    let used = used.unwrap_or_default();
-                    let id = (1..=used.len().saturating_add(1))
-                        .map(|n| format!("op-{n}"))
-                        .find(|id| !used.contains(id))
-                        .unwrap_or_default();
-                    m.insert("id".into(), Value::String(id));
+                    // The id the engine picks.
+                    m.insert("id".into(), Value::String(free_op_id(&job)));
                 }
                 let ptr = format!("/setups/{s}/operations");
                 match job.pointer_mut(&ptr).and_then(Value::as_array_mut) {
@@ -597,19 +634,21 @@ impl Shell {
                     Selection::Op(id) => self.op_editor(ui, &id),
                     Selection::NewOp(kind) => self.new_op_editor(ui, &kind),
                     Selection::Program(id) => self.program_inspector(ui, &id),
+                    // A placeholder of the tree (M2b.18): where its step is done.
+                    Selection::Todo(t) => self.todo_inspector(ui, &t),
                 }
             });
     }
 
-    /// What an operation of setup `s` with tool `tool` shows besides itself.
+    /// What an operation of setup `s` with tool `tool` (a tool choice: the job's, or one of
+    /// the user's library, M2b.18) shows besides itself.
     fn op_context(&self, s: usize, tool: &str) -> OpContext {
         let Some(j) = &self.ws.job else {
             return OpContext::default();
         };
-        let entry = j.job["tools"]
-            .as_array()
-            .and_then(|t| t.iter().find(|t| t["id"] == tool));
-        let tool_d = entry.and_then(|t| {
+        let library = &self.library.tools;
+        let entry = tool_choice::chosen_tool(&j.job, library, tool);
+        let tool_d = entry.as_ref().and_then(|t| {
             t["tool"]["measured_d"]
                 .as_f64()
                 .or_else(|| t["tool"]["cutter"]["d"].as_f64())
@@ -624,8 +663,10 @@ impl Shell {
             }
             _ => None,
         };
+        let (tools, tool_texts) = tool_choice::tool_choices(&j.job, library);
         OpContext {
-            tools: j.ids("tools"),
+            tools,
+            tool_texts,
             parts: j.ids("parts"),
             tool_d,
             stock_top,
@@ -646,9 +687,14 @@ impl Shell {
             &format!("Operation {}", crate::labels::op_name(id, &kind)),
             self.form_changed(&key),
         );
-        if let Some(st) = self.op_status(id) {
-            let (icon, color) = crate::job_tree::status_look(&st);
-            theme::icon_text(ui, icon, color, format!("Status: {}", st.label()));
+        if let Some(st) = self.op_status_view(id) {
+            theme::icon_text(ui, st.icon, st.color, format!("Status: {}", st.text));
+            if matches!(self.op_status(id), Some(crate::OpStatus::NotVerified(_))) {
+                theme::hint(
+                    ui,
+                    "The setup's program failed verification; no blocking finding listed is in                      this operation's lines. The Verify tab lists them by operation.",
+                );
+            }
         }
         // In words, display only (rule 7: the value is the operation's, never assumed).
         theme::hint(
@@ -669,6 +715,21 @@ impl Shell {
         let Some(new) = self.form_ui(ui, &key, &op, &fields, &place, "Apply operation") else {
             return;
         };
+        // A tool of the library: copied into the job with the change, in one edit (M2b.18).
+        if tool_choice::library_id(new["tool"].as_str().unwrap_or_default()).is_some() {
+            if !self.validated(&key, &fields, &place, &new) {
+                return;
+            }
+            let Some((changed, entry, copied)) = self.library_tool_of(&new) else {
+                return;
+            };
+            let ptr = format!("/setups/{s}/operations/{o}");
+            let mut patch = vec![json!({ "op": "add", "path": "/tools/-", "value": entry })];
+            patch.extend(json_patch(&ptr, &op, &changed));
+            let summary = format!("change {id}, with {copied}");
+            self.edit("job.edit", json!({ "patch": patch, "summary": summary }));
+            return;
+        }
         match merge_diff(&op, &new) {
             Some(changes) => {
                 if self.validated(&key, &fields, &place, &new) {
@@ -681,7 +742,8 @@ impl Shell {
 
     /// A new operation: its form starts from the kind's defaults, the job's first tool and that
     /// tool's preset for the stock's material, if it has one ([`follow_tool`]); feeds are
-    /// never made up.
+    /// never made up. A job without tools starts with none chosen: a tool of the user's library
+    /// is the user's choice, never taken for granted (M2b.18).
     fn new_op_editor(&mut self, ui: &mut Ui, kind: &str) {
         let Some(j) = &self.ws.job else { return };
         let Some(s) = self.setup_index() else {
@@ -690,7 +752,8 @@ impl Shell {
         };
         let setup_id = self.setup.clone().unwrap_or_default();
         let job = j.job.clone();
-        let no_tools = j.ids("tools").is_empty();
+        // A tool comes from the job or from the user's library (M2b.18).
+        let no_tools = j.ids("tools").is_empty() && self.library.tools.is_empty();
         let tool = job["tools"].get(0).map_or(Value::Null, |t| t["id"].clone());
         let template = json!({
             "enabled": true,
@@ -711,8 +774,9 @@ impl Shell {
             theme::status(
                 ui,
                 theme::Severity::Warning,
-                "The job has no tools: Add tool (Job tab), or copy one from the tool library \
-                 in the job tree",
+                "No tool to choose: the job has none and your tool library (under Tools in the \
+                 job tree) is empty. Add tool (Job tab) makes one; Save to library keeps it \
+                 there for other jobs.",
             );
         }
         // The operation's tool, as chosen in the form so far.
@@ -736,8 +800,9 @@ impl Shell {
             Some(Kind::Section { fields: first, .. }) => first.insert(0, id_field),
             _ => fields.insert(0, id_field),
         }
+        let library = self.library.tools.clone();
         let form = self.form_mut("new-op", &template, &fields);
-        let defaults = follow_tool(form, &job, s, kind);
+        let defaults = follow_tool(form, &job, &library, s, kind);
         if let Some(why) = &defaults.missing {
             theme::status(ui, theme::Severity::Info, why);
         }
@@ -760,12 +825,63 @@ impl Shell {
         if !self.validated("new-op", &fields, &Place::NewOp(s), &op) {
             return;
         }
+        // A tool of the library: copied into the job with the operation, in one edit (M2b.18).
+        if tool_choice::library_id(op["tool"].as_str().unwrap_or_default()).is_some() {
+            let Some((mut op, entry, copied)) = self.library_tool_of(&op) else {
+                return;
+            };
+            // The id the engine would give it (`op.add`), which the selection follows.
+            let id = match op["id"].as_str() {
+                Some(id) => id.to_owned(),
+                None => free_op_id(&job),
+            };
+            op["id"] = json!(id);
+            let patch = json!([
+                { "op": "add", "path": "/tools/-", "value": entry },
+                { "op": "add", "path": format!("/setups/{s}/operations/-"), "value": op },
+            ]);
+            let summary = format!("add {id}, with {copied}");
+            if self
+                .edit("job.edit", json!({ "patch": patch, "summary": summary }))
+                .is_some()
+            {
+                self.ws.forms.remove("new-op");
+                self.ws.selection = Selection::Op(id);
+            }
+            return;
+        }
         if let Some(v) = self.edit("op.add", json!({ "setup": setup_id, "op": op })) {
             self.ws.forms.remove("new-op");
             self.ws.selection = match v["value"]["op_id"].as_str() {
                 Some(id) => Selection::Op(id.to_owned()),
                 None => Selection::None,
             };
+        }
+    }
+
+    /// An operation applied with a tool of the user's library (M2b.18): the operation naming
+    /// the tool's copy, the copy for the job's tools (a free id where the job uses the
+    /// library's, [`tool_choice::with_library_tool`]) and the words for it. `None` for a tool
+    /// of the job, and for a library tool gone from the library, which the Messages tab says.
+    fn library_tool_of(&mut self, op: &Value) -> Option<(Value, Value, String)> {
+        let job = self.ws.job.as_ref().map(|j| j.job.clone())?;
+        let choice = op["tool"].as_str().unwrap_or_default().to_owned();
+        match tool_choice::with_library_tool(&job, &self.library.tools, op) {
+            Ok(Some((op, entry))) => {
+                let copied = tool_choice::copied_text(&choice, &entry);
+                Some((op, entry, copied))
+            }
+            Ok(None) => None,
+            Err(why) => {
+                self.msgs.push(
+                    Severity::Error,
+                    code::INVALID_FIELD,
+                    format!("Tool: {why}; nothing was sent"),
+                    None,
+                    None,
+                );
+                None
+            }
         }
     }
 
@@ -994,6 +1110,16 @@ impl Shell {
 
 /// The new tool editor's cancel button; it runs nothing.
 pub const CANCEL_NEW_TOOL: &str = "Cancel new tool";
+
+/// The first `op-<n>` that `job` does not use, as `op.add` picks it for an operation without
+/// an id.
+fn free_op_id(job: &Value) -> String {
+    let used = all_op_ids(job);
+    (1..=used.len().saturating_add(1))
+        .map(|n| format!("op-{n}"))
+        .find(|id| !used.contains(id))
+        .unwrap_or_default()
+}
 
 /// Every operation id of the job.
 fn all_op_ids(job: &Value) -> std::collections::BTreeSet<String> {
@@ -1261,5 +1387,6 @@ mod tests;
 
 mod library_ui;
 mod nodes;
+mod tool_choice;
 use library_ui::demo_presets_note;
 pub(crate) use nodes::{CALCULATE_PROGRAM, EXPORT_PROGRAM, SHOW_GCODE, SHOW_REPORT};

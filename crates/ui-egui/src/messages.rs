@@ -1137,7 +1137,15 @@ impl Shell {
                 self.ws.selection.clone()
             }
             "setup" if j.setup_index(id).is_some() => Selection::Setup(id.to_owned()),
-            "new-setup" if self.ws.selection == Selection::NewSetup => Selection::NewSetup,
+            // Or the placeholder row that shows it (M2b.18).
+            "new-setup"
+                if matches!(
+                    self.ws.selection,
+                    Selection::NewSetup | Selection::Todo(crate::job_tree::Todo::Setup)
+                ) =>
+            {
+                self.ws.selection.clone()
+            }
             "part" if j.position("parts", id).is_some() => Selection::Part(id.to_owned()),
             "tool" if j.position("tools", id).is_some() => Selection::Tool(id.to_owned()),
             "new-tool" => Selection::NewTool,

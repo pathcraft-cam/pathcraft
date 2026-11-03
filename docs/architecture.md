@@ -1560,7 +1560,7 @@ wizard.
   node shows it in the inspector, and selecting a setup's node makes it the active setup; a
   placeholder only navigates. The tree takes the place of the panel's two former tabs (Setup;
   Geometry & operations), the tool library window and the strip's setup selector (M2b.17,
-  below; its placeholders and the next mark are M2b.18's).
+  below; its placeholders, the next mark and failures on their operation are M2b.18's).
 * **3D view** in the middle: part, stock, toolpath coloured by move class, rapids, simulated
   stock as layers; standard views; the playback bar.
 * **Inspector** on the right: the properties of the selection.
@@ -2917,6 +2917,83 @@ Geometry & operations tabs, the tool library window and the strip's setup select
   tree; the byte-identical pocket script and `every_ui_action_maps_to_a_registry_id` (which
   now clicks every kind of node, the fold buttons and the program's buttons) pass. Snapshot
   screens `machine` and `program`.
+
+**Built: the job tree, step 2 (M2b.18, UX-11, D56).** What the job still needs shows in
+the tree, in the place it will be, and replaces the rejected step strip of M2b.7: no bar is
+added, and the tree already on screen carries it (`Shell::todos`, `job_tree::Todo`).
+
+* *Placeholders*, in the order of the work (the owner on #140): **Choose the machine** under
+  Machine while the job's machine is not in the machine library (and not inline; the Machine
+  row then reads "not in the library"); **Import a part** under Parts while it has none,
+  unless every operation is a facing, which needs none; **Add a setup** while it has none;
+  **Add an operation** under a setup without one (**Switch on an operation** when all of its
+  are switched off), before its program; and **Calculate** under a setup's program while it is
+  not calculated ("generate, post and verify") or out of date ("the job changed since"). A
+  tool is no step: a job without tools lacks nothing, because an operation's Tool choice
+  offers the tool library's tools beside the job's (below). The job format requires a setup's
+  stock, material and coordinate origin, so no job lacks them and no placeholder stands for
+  them. Each row is quieter than a node (its icon in the hint colour), with what it takes in
+  the hint colour ("Import a part, STL, 3MF, STEP, DXF or SVG"). A placeholder never blocks: a
+  setup can be added before a part, a tool by hand with *Add tool* at any time, and every
+  ribbon button stays where it is.
+* *The next step*: the first placeholder reads "Next: import a part" in the accent, its row
+  outlined. Where a fold hides it (a setup), the folded node's row carries the mark and the
+  hint; while the new setup's or operation's editor is open, that new item's row stands in
+  the placeholder's place and carries it. So exactly one row is the next step while anything
+  is missing, and none once the job is calculated as it is. A folded setup's
+  row shows its program's status.
+* *A placeholder only navigates* (`Selection::Todo`): it is a row of the flat list like any
+  node, selected by a click or the keyboard, labelled "To do: import a part", "To do: add an
+  operation to top", "To do: calculate top" (`job_tree::TODO`, in `actions::LOCAL_PREFIXES`).
+  The inspector shows where its step is done: the machine's choice, the parts with the
+  Geometry tab shown, the new setup's editor, the setup's operations with the Toolpaths tab
+  shown (its Add buttons open the new operation's editor), the program with the Toolpaths
+  tab shown (*Calculate program*, M2b.23). It runs no command; the editor it shows runs the commands it
+  always ran. Once its step is done the node in its place is selected (the program after a
+  calculation, the machine once it is in the library), and an added item selects itself.
+* *Tools from the library in the operation* (`editors::tool_choice`): an operation's Tool
+  choice lists the job's tools, then the tools of the user's tool library (M2b.25; the demo
+  tools of a fresh installation among them), each read "flat6.35 (from your tool library,
+  demo)". A library tool the job holds as it is (id, cutter and presets) is offered once, as
+  the job's. Applying the operation (*Add the operation*, *Apply operation*) with a library
+  tool sends one `job.edit` in place of `op.add` or `op.update` (the action table's
+  `with_library_tool`) that copies the tool into the job as *Add to job* does
+  (`tool_library::entry_for_job`) and adds or changes the operation, so one Undo takes back
+  both ("add pocket, with tool flat6.35 from the tool library"); the validator checks the job
+  with the copy in it, on leaving a field and on applying. Where the job uses the library
+  tool's id for another tool, the copy takes a free one and a free T number, never the job
+  tool's place, and the choice says so before the apply ("added as flat6.35-2"). A new
+  operation in a job without tools starts with no tool chosen: a library tool is the user's
+  choice, never taken for granted. "No tool to choose" shows only when the job and the
+  library both have none, pointing to *Add tool* and *Save to library*.
+* *Failures on their operation*: a failed calculation marks the operations whose lines hold
+  a listed blocking finding, or that the error points at, from M2b.12's grouping by
+  operation (the lines each operation wrote, `ops`): "failed: gouge into the part (20)", or
+  "failed: 2 kinds of blocking finding (25)". The setup's other operations read "not
+  verified" in the hint colour (`OpStatus::NotVerified`): they are not the failure, but
+  nothing of the program is verified; their inspector says why. The program carries the
+  verdict, and the strip counts them apart ("1 of 2 operations failed, 1 not verified"). A
+  failure that names no operation (findings of the whole program, findings only counted, an
+  error without a place) stays on every operation, as before.
+* *Tests* (`job_tree::todo_tests`): the placeholders of no job, a new job without tools (the
+  part first, no tool asked for), then with its tool, its part, its setup, its operation,
+  calculated and edited again, each in its place with exactly one next; a job without tools
+  whose next step is the calculation once it has a part, a setup and an operation with a
+  library tool; the machine missing from the library; the next mark on a folded node and on
+  the new setup's and new operation's rows; every placeholder selecting where its step is
+  done (inspector and ribbon tab), running no command and being the one selected row; a
+  profile that cuts into a block the pocket stays clear of, failed on the profile and not
+  verified on the pocket, with the strip's count; a failure of the whole program staying on
+  every operation.
+  `every_ui_action_maps_to_a_registry_id` clicks every kind of placeholder (a session of its
+  own on a new job) and adds and changes a facing with a library tool, and the pocket script
+  stays byte-identical. The Tool choice (`editors::tool_choice::tests`,
+  `tool_library::tests`): the job's tools then the library's,
+  labelled, a clash naming the copy's id; a new operation with a library tool taking its
+  preset and adding tool and operation in one undo step that one Undo removes; an operation
+  changed to a library tool whose id the job uses copied under a free id, the job's tool left
+  as it was. Snapshot screens `tree-placeholders` (a new job without tools),
+  `tree-calculate`, `tree-failed-operation` and `op-library-tool`.
 
 **Built: export feedback (M2b.23, UX-16, D61; review findings M5, X1, M8).**
 `pathcraft_ui_egui::export`, with the export state of `status_bar`:

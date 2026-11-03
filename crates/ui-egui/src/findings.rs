@@ -429,6 +429,17 @@ impl VerifyReport {
             .count()
     }
 
+    /// The operations a listed blocking finding is in (its line in their lines, or an error
+    /// pointing at them): where the job tree shows a failure (M2b.18). Findings of no single
+    /// operation, and those only counted, name none.
+    pub fn blocking_ops(&self) -> BTreeSet<&str> {
+        self.findings
+            .iter()
+            .filter(|f| f.level == Level::Block)
+            .filter_map(|f| f.op.as_deref())
+            .collect()
+    }
+
     /// How operation `op` is named: its label, or its id when the job no longer has it.
     pub fn op_label(&self, op: &str) -> String {
         self.ops

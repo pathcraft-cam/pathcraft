@@ -158,6 +158,10 @@ pub(crate) struct Field {
     /// The words a choice or variant shows for each of the format's values (M2b.15); the
     /// value written stays the format's.
     pub labels: Option<&'static Table>,
+    /// Words for values known only while the editor runs (an operation's Tool choice: a tool
+    /// of the user's library, M2b.18); they come before `labels`. The value written stays the
+    /// value.
+    pub texts: Vec<(String, String)>,
     /// A drawn corner picker in place of a variant's side choices (the coordinate origin).
     pub picker: Option<CornerPicker>,
     /// The number in a second unit, shown live on the line under it (M2b.20).
@@ -212,6 +216,7 @@ impl Field {
             tooltip: None,
             placeholder: None,
             labels: None,
+            texts: Vec::new(),
             picker: None,
             also: None,
         }
@@ -229,6 +234,12 @@ impl Field {
         self
     }
 
+    /// With words for values known only while the editor runs ([`Field::texts`]).
+    pub fn texts(mut self, texts: Vec<(String, String)>) -> Self {
+        self.texts = texts;
+        self
+    }
+
     /// A variant picked on a drawing of the box ([`CornerPicker`]).
     pub fn corner_picker(mut self, corner: &str, top_center: Option<&str>) -> Self {
         self.picker = Some(CornerPicker {
@@ -239,7 +250,10 @@ impl Field {
     }
 
     /// The words shown for value `v` of this field.
-    fn words<'a>(&self, v: &'a str) -> &'a str {
+    fn words<'a>(&'a self, v: &'a str) -> &'a str {
+        if let Some((_, t)) = self.texts.iter().find(|(k, _)| k == v) {
+            return t;
+        }
         match self.labels {
             Some(t) => t.text(v),
             None => v,

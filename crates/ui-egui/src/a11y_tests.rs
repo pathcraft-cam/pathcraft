@@ -145,7 +145,13 @@ fn the_keyboard_walks_the_tree() {
     assert_eq!(focused_label(&h), MACHINE);
     assert_eq!(h.state().selection(), &Selection::Machine);
     key(&mut h, Key::End);
-    assert_eq!(focused_label(&h), "Program of top");
+    // The last row: the placeholder for the calculation under the program (M2b.18), a row
+    // of the tree like any node.
+    assert_eq!(focused_label(&h), "To do: calculate top");
+    assert_eq!(
+        h.state().selection(),
+        &Selection::Todo(crate::job_tree::Todo::Calculate("top".into()))
+    );
     // The library: Right unfolds it.
     while focused_label(&h) != LIBRARY {
         key(&mut h, Key::ArrowUp);

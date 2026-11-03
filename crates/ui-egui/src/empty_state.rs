@@ -161,7 +161,7 @@ impl Shell {
         let failed = ops
             .iter()
             .find_map(|op| match self.op_status(op["id"].as_str()?) {
-                Some(OpStatus::Failed(code)) => Some(code),
+                Some(OpStatus::Failed(code) | OpStatus::NotVerified(code)) => Some(code),
                 _ => None,
             });
         Some(match failed {

@@ -454,3 +454,142 @@ fn saving_back_replaces_by_id() {
     assert!(with_preset_saved(&lib, &entry, &json!("wood")).is_err());
     assert_eq!(with_preset_saved(&out, &entry, &al), Ok(None));
 }
+
+/// The library flat end mill as the Tool choice offers it (M2b.18).
+const FLAT_CHOICE: &str = "flat6.35 (from your tool library, demo)";
+
+impl Fixture {
+    /// The undo steps of the open job.
+    fn undo_steps(&self) -> usize {
+        self.h.state().ws.job.as_ref().map_or(0, |j| j.undo.len())
+    }
+
+    fn tool_ids(&self) -> Vec<String> {
+        self.job()["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["id"].as_str().unwrap().to_owned())
+            .collect()
+    }
+}
+
+/// A new operation with a tool of the library (M2b.18, the owner on #140): the choice offers
+/// it beside the job's, its preset fills the feeds, and *Add the operation* copies the tool
+/// into the job and adds the operation in one `job.edit`, one undo step: one Undo removes
+/// both.
+#[test]
+fn a_library_tool_comes_with_its_new_operation_in_one_undo_step() {
+    let mut f = Fixture::new(None);
+    f.open_job();
+    assert_eq!(f.tool_ids(), ["flat6"]);
+    let steps = f.undo_steps();
+    f.click("Toolpaths");
+    f.click("Add pocket");
+    Script::new(&mut f.h).choose("Tool", FLAT_CHOICE);
+    // The library tool's preset for aluminium, by the tool's name.
+    let value = |h: &Harness<'_, Shell>, label: &str| h.get_by_label(label).value();
+    assert_eq!(value(&f.h, "Spindle (rpm)").as_deref(), Some("12223"));
+    assert!(
+        f.h.get_all_by_label_contains("from library tool flat6.35's preset for aluminium")
+            .count()
+            >= 3
+    );
+    Script::new(&mut f.h).type_into("Operation id", "lib-pocket");
+    Script::new(&mut f.h).type_into("Bottom (mm)", "-2");
+    let n = f.ran().len();
+    f.click("Add the operation");
+    assert_eq!(
+        f.ran()[n..],
+        ["job.validate", "job.edit"],
+        "{:?}",
+        f.h.state().problem_lines()
+    );
+    assert_eq!(f.tool_ids(), ["flat6", "flat6.35"]);
+    let job = f.job();
+    let op = &job["setups"][0]["operations"][1];
+    assert_eq!(
+        (&op["id"], &op["tool"]),
+        (&json!("lib-pocket"), &json!("flat6.35"))
+    );
+    // The copy is the library's, as Add to job makes it.
+    let lib = f.lib().tool("flat6.35").unwrap().clone();
+    assert_eq!(
+        job["tools"][1],
+        entry_for_job(&json!({ "tools": [job["tools"][0]] }), &lib)
+    );
+    assert_eq!(
+        f.h.state().selection(),
+        &crate::workspace::Selection::Op("lib-pocket".into())
+    );
+    assert_eq!(f.undo_steps(), steps + 1);
+    assert_eq!(
+        f.h.state()
+            .ws
+            .job
+            .as_ref()
+            .unwrap()
+            .undo
+            .first()
+            .map(String::as_str),
+        Some("add lib-pocket, with tool flat6.35 from the tool library")
+    );
+    let v = f.h.state_mut().call("job.validate", json!({ "job": job }));
+    assert!(v.is_ok(), "{v:?}");
+
+    f.click("Job");
+    f.click("Undo");
+    assert_eq!(f.tool_ids(), ["flat6"]);
+    let ops = f.job()["setups"][0]["operations"].as_array().unwrap().len();
+    assert_eq!(ops, 1);
+    assert_eq!(f.undo_steps(), steps);
+}
+
+/// An operation changed to a tool of the library whose id the job uses for another tool:
+/// the choice says the copy's id, the job's tool stays as it is (never overwritten, golden
+/// rule 2), and the copy and the change are one undo step.
+#[test]
+fn a_library_tool_whose_id_the_job_uses_is_copied_under_a_free_id() {
+    let mut f = Fixture::new(None);
+    f.open_job();
+    f.click(FLAT);
+    f.click("Add to job");
+    // The job's flat6.35, changed in the job: no longer the library's.
+    let mine = json!("my own 1/4 in end mill");
+    f.h.state_mut()
+        .call(
+            "job.edit",
+            json!({ "patch": [{ "op": "replace", "path": "/tools/1/tool/name", "value": mine }] }),
+        )
+        .unwrap();
+    f.h.state_mut().refresh();
+    f.h.run();
+    let steps = f.undo_steps();
+    f.click("Operation pocket");
+    Script::new(&mut f.h).choose(
+        "Tool",
+        "flat6.35 (from your tool library, demo, added as flat6.35-2)",
+    );
+    f.click("Apply operation");
+    assert_eq!(f.tool_ids(), ["flat6", "flat6.35", "flat6.35-2"]);
+    let job = f.job();
+    assert_eq!(job["tools"][1]["tool"]["name"], mine);
+    assert_eq!(job["tools"][2]["tool"]["number"], 3);
+    assert_eq!(job["setups"][0]["operations"][0]["tool"], "flat6.35-2");
+    assert_eq!(f.undo_steps(), steps + 1);
+    assert_eq!(
+        f.h.state()
+            .ws
+            .job
+            .as_ref()
+            .unwrap()
+            .undo
+            .first()
+            .map(String::as_str),
+        Some("change pocket, with tool flat6.35 from the tool library as flat6.35-2")
+    );
+    f.click("Job");
+    f.click("Undo");
+    assert_eq!(f.tool_ids(), ["flat6", "flat6.35"]);
+    assert_eq!(f.job()["setups"][0]["operations"][0]["tool"], "flat6");
+}
