@@ -136,14 +136,15 @@ How to file and apply them: [docs/workflow.md](docs/workflow.md#owner-questions)
 ## Parallel agents
 
 - **The oracle stays independent** (D33). Its paths are `oracle/` (with `tolerances.json`),
-  `docs/oracle.md`, `crates/gcode/` (its reader) and `crates/reference/` (the part it judges 2D
-  jobs against, D36). An agent writes them only when the owner assigns the work, and then: its
-  session writes no strategy, linking or post code in that milestone, before or after; the change
-  goes in an oracle-only pull request (the `owner-paths` job fails a mixed one unless the owner
-  labels it `oracle-mixed`, D35); a change that relaxes a check or tolerance ships with a test
-  that a defect just past the new limit is still reported; the owner approves it and decides
-  every tolerance value. Why: the generator's author must not loosen the checks its own output
-  has to pass, even with good reasons. Oracle packages land before the generators they judge.
+  `docs/oracle.md`, `crates/gcode/` (its reader) and `crates/reference/` (the part it judges 2D jobs
+  against, D36), and their guards `.github/CODEOWNERS` and `.github/workflows/owner-paths.yml`. An
+  agent writes them only when the owner assigns the work, and then: its session writes no strategy,
+  linking or post code in that milestone, before or after; the change goes in an oracle-only pull
+  request (the `owner-paths` job fails a mixed one unless the owner labels it `oracle-mixed`, D35);
+  a change that relaxes a check or tolerance ships with a test that a defect just past the new limit
+  is still reported; the owner approves it and decides every tolerance value. Why: the generator's
+  author must not loosen the checks its own output has to pass, even with good reasons. Oracle
+  packages land before the generators they judge.
 - Never move a corpus floor downward without owner approval; raising one is encouraged.
 - Do not regenerate goldens you did not intend to change. If `xtask golden` shows unrelated
   diffs, stop and investigate.
