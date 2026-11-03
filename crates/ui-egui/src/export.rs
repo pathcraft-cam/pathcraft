@@ -250,10 +250,15 @@ impl Shell {
         let folder = t.folder();
         let ready = self.folder_ready(folder.as_deref());
         let (mut show, mut dismiss) = (false, false);
+        // In the canvas's top right corner, clear of the view's rows above it.
+        let at = match self.view.canvas() {
+            Some(c) if area.contains_rect(c) => c.right_top() + egui::vec2(-8.0, 8.0),
+            _ => area.right_top() + egui::vec2(-8.0, 40.0),
+        };
         let shown = egui::Area::new(egui::Id::new("export_toast"))
             .order(egui::Order::Foreground)
             .pivot(egui::Align2::RIGHT_TOP)
-            .fixed_pos(area.right_top() + egui::vec2(-8.0, 40.0))
+            .fixed_pos(at)
             .show(ctx, |ui| {
                 // Opaque under the notice's tint: the toast sits over the 3D view.
                 egui::Frame::new()
