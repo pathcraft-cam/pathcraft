@@ -22,7 +22,8 @@
 //! its stock and a stock larger than the machine's travel (M2b.16), *Locate* into the
 //! playback of a program that failed verification and a toolpath an edit made stale
 //! (M2b.13), the job tree's machine and program nodes (M2b.17), and the simulation bar with
-//! its timeline split by operation, a pocket and a profile (M2b.22). They are scripted
+//! its timeline split by operation, a pocket and a profile (M2b.22), and the same two
+//! operations with the profile in focus, the pocket dimmed or hidden (M2b.21). They are scripted
 //! through the headless harness
 //! (`pathcraft_ui_egui::harness`), the way the UI tests drive the shell. `--size WxH` draws them
 //! in a window of that size (1280x800 when it is not given), to look at the layout's guard
@@ -65,7 +66,7 @@ const BROKEN_PATH: &str = "/w/broken.stl";
 const BROKEN_STL: &[u8] = b"this is not an STL file\n";
 
 /// The screens, by name.
-const SCREENS: [&str; 43] = [
+const SCREENS: [&str; 45] = [
     "start",
     // The 3D view's empty states and what exists before a program (M2b.10): a new job, its
     // part without a setup, the setup's stock and origin without an operation.
@@ -137,6 +138,10 @@ const SCREENS: [&str; 43] = [
     // The simulation bar (M2b.22): the pocket and a profile around the plate, played back to a
     // step of the profile, the timeline split by the two operations.
     "playback",
+    // Preview readability (M2b.21): the same two operations calculated, the profile in focus
+    // with the pocket dimmed, and the profile alone (chosen from its row in the job tree).
+    "operation-dimmed",
+    "operation-alone",
 ];
 
 /// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
@@ -319,7 +324,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             // The fields that cannot be read are listed in the Messages tab (M2b.3).
             s.click("Messages");
         }
-        "playback" => {
+        "playback" | "operation-dimmed" | "operation-alone" => {
             s.click("Add profile");
             for (label, text) in [
                 ("Operation id", "outline"),
@@ -337,7 +342,17 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
                 return Err(format!("Add the operation: {problems:?}"));
             }
             s.click("Calculate all");
-            s.click("Simulation");
+            match name {
+                "playback" => s.click("Simulation"),
+                "operation-dimmed" => {
+                    s.open_menu("Operation outline");
+                    s.click(pathcraft_ui_egui::view3d::DIM_OTHER_OPS);
+                }
+                _ => {
+                    s.open_menu("Operation outline");
+                    s.click(pathcraft_ui_egui::view3d::SHOW_ONLY_OP);
+                }
+            }
         }
         "facing-editor" | "profile-editor" | "drill-editor" => {
             let kind = name.trim_end_matches("-editor");

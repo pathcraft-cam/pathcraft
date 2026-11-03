@@ -369,6 +369,17 @@ impl<'h, 'a> Script<'h, 'a> {
         self.record(label, from);
     }
 
+    /// Opens the menu of the widget labelled `label` with a secondary click (a job tree
+    /// operation row's, M2b.21).
+    pub fn open_menu(&mut self, label: &str) {
+        let from = self.h.state().log().len();
+        self.h.get_by_label(label).scroll_to_me();
+        self.h.run();
+        self.h.get_by_label(label).click_secondary();
+        self.h.run();
+        self.record(label, from);
+    }
+
     /// Clicks the first of the widgets labelled `label`, for a button every row of a list has
     /// (the Verify tab's *Locate*).
     pub fn click_first(&mut self, label: &str) {

@@ -1956,9 +1956,9 @@ action. When the window closes, the app closes the connections and joins every t
 **Built: the 3D view (M2.4).** `pathcraft_ui_egui::view3d` draws the central region from
 `view.scene` (§9), which the shell runs with `session: true` for the selected setup through
 its `Dispatch` like every action, so it is in the Commands tab. The shell runs it before
-drawing the view after the job changed (every edit reads the job again), after a Calculate,
-and when another setup is selected, and on the view's *Reload view* button; not on every
-frame. Without an open job it is not run: the view shows "No job open" and no canvas; a job
+drawing the view after the job changed (every edit, undo and redo reads the job again,
+`view_stale`), after a Calculate, and when another setup is selected; not on every frame, and
+there is no button for it (M2b.21, below). Without an open job it is not run: the view shows "No job open" and no canvas; a job
 without a setup shows its parts (M2b.10, below). Any error, and a result that does not
 decode, is shown in the view. The work is split so that only drawing needs a
 GPU: `scene` decodes and checks the result (bad base64, wrong lengths, NaN or infinite
@@ -2269,6 +2269,55 @@ its lines, a click on the second operation's span goes to the step under the poi
 `the_speed_is_chosen_and_the_arrows_step`; playback opening at step 0), the findings' marks in
 `locate_opens_playback_at_the_findings_step`, and `layout_tests`; the snapshot screen
 `playback` shows a pocket and a profile played back to a step of the profile.
+
+**Built: preview readability (M2b.21, UX-14, review findings V1, V3, K3 and V5's fit).** The
+calculated toolpath reads at a glance, and every choice below is a mask in the view's uniforms:
+no buffer is rebuilt and no command runs.
+
+* *View buttons with their names*: *Fit*, *Top*, *Front*, *Right* and *Iso* show their icon
+  and their name where the row above the canvas is at least `view3d::VIEW_LABELS_MIN` (560
+  points) wide (from about 1100 points of window width up); narrower, as at 800 × 600, the icon
+  alone, the name its tooltip's first words and its accessibility label (M2b.8's compact rule).
+  Each tooltip says what the view looks at in the setup's frame ("Front view: looking at the
+  X–Z plane from the front (−Y)") and its key.
+* *One operation in focus* (`view3d::OperationFocus`): the legend's *Operations* choice (shown
+  for a toolpath of two or more operations) picks *All operations* or one, then *Dim the
+  others* or *Hide the others*; an operation's row in the job tree has the same in its menu
+  (right-click: *Show only this operation*, *Dim the other operations*, *Show all
+  operations*). Each toolpath vertex carries, beside its move class, the slot of the operation
+  whose block of the preview made its segment (`buffers::line_code`: the class in the low 4
+  bits, the slot above; `SceneBuffers::ops` names the slots with their segment counts), and the
+  line shader hides or dims (to `failed::DIM` of its colour, towards the background) a
+  segment of another operation (`buffers::shade` is its rule, which the tests count with).
+  Lines of no operation (drawings, the stock, a playback or a failing program, which are drawn
+  whole; the playback's timeline splits them by operation) are never touched. The levels of
+  detail simplify within runs of one class and one operation, so the mask means the same at
+  every level. With the others hidden, their segments are not picked either. The focus stays
+  over an edit while the toolpath still has the operation, and goes with another setup.
+* *Dashed rapids* (K3: not by colour alone): the line shader drops the fragments of a rapid,
+  the preview's and the playback's (`buffers::dashed_mask`), in the off part of a 9-point
+  period (60 % drawn), measured on screen from the segment's first vertex (passed flat), so the
+  dashes look the same at any zoom along any segment, with no vertex added and on the software
+  renderer too. The legend draws a sample of each class's line before its checkbox, the rapids'
+  dashed; their checkbox hides them as before.
+* *Fit after the first calculation*: when a setup is calculated for the first time in the job
+  (`Workspace::fit_pending`), the view fits the part, the stock and the new toolpath once, as
+  the scene with the toolpath loads; later calculations and edits keep the camera where the
+  user put it.
+* *No Reload view*: the view reloads by itself after every change of the job, a calculation
+  and another setup (above). A placement that cannot work its part out says to try again once
+  the view shows the part.
+
+Tests (`view3d/readability_tests.rs`): the operations as a mask with each operation's segments
+counted shown, dimmed and hidden (with the legend's class mask too), the stock untouched; no
+simplified segment of a level of detail spanning two operations; a calculated two-operation job
+put in focus from the legend and from the tree's menu, counted, with no command run, the same
+buffers and no pick of a hidden operation; the rapids' checkbox hiding and showing them; the
+view buttons with their names at 1280 × 800 and icons alone at 800 × 600; the fit after the
+first calculation and none after the second; the view reloading after a calculation, an edit
+and an undo with no *Reload view*. `gpu` checks the uniform block's new fields;
+`every_ui_action_maps_to_a_registry_id` opens an operation's menu and works its three entries;
+the snapshot screens `operation-dimmed` and `operation-alone`.
 
 **Built: the scripted UI tests (M2.8).** `pathcraft_ui_egui::actions` lists every action that
 runs commands: the label of its button (or of the machine choice) and the registry ids it

@@ -11,6 +11,7 @@
 
 use super::buffers::LINE_VERTEX_BYTES;
 use super::buffers::MESH_VERTEX_BYTES;
+use super::buffers::OpFocus;
 use super::buffers::PALETTE_LEN;
 use super::buffers::SceneBuffers;
 use super::playback::PlaybackBuffers;
@@ -24,7 +25,7 @@ use std::sync::Mutex;
 /// The offscreen colour format; the colours in it are sRGB-encoded.
 pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-const UNIFORM_BYTES: usize = 64 + 16 + 16 + PALETTE_LEN * 16 + 16 + 16;
+const UNIFORM_BYTES: usize = 64 + 16 + 16 + PALETTE_LEN * 16 + 16 + 16 + 16 + 16 + 16;
 
 /// What one frame of the view draws with.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -38,19 +39,27 @@ pub struct Uniforms {
     /// Bit `n`: line class `n` is drawn.
     pub visible: u32,
     pub show_mesh: bool,
+    /// The operation in focus and whether the others are hidden or dimmed (M2b.21).
+    pub focus: OpFocus,
+    /// Bit `n`: line class `n` is drawn dashed (rapids, M2b.21).
+    pub dashed: u32,
+    /// The dash period in pixels (`buffers::DASH_PERIOD` points at the screen's scale); 0
+    /// draws no dashes.
+    pub dash_px: f32,
     /// The level of detail to draw (`SceneBuffers::pick_lod`); not part of the uniform block.
     pub lod: Option<usize>,
 }
 
 impl Uniforms {
-    /// The uniform block as `view3d.wgsl` declares it, without simulated stock.
-    pub fn bytes(&self) -> Vec<u8> {
-        self.bytes_with_stock(None)
+    /// The uniform block as `view3d.wgsl` declares it, without simulated stock, for a target
+    /// of `size` pixels.
+    pub fn bytes(&self, size: [u32; 2]) -> Vec<u8> {
+        self.bytes_with_stock(None, size)
     }
 
     /// The uniform block with the simulated stock's top and bottom (relative z) when it is
-    /// drawn.
-    pub fn bytes_with_stock(&self, stock: Option<[f32; 2]>) -> Vec<u8> {
+    /// drawn, for a target of `size` pixels (the dashes are measured in them).
+    pub fn bytes_with_stock(&self, stock: Option<[f32; 2]>, size: [u32; 2]) -> Vec<u8> {
         let mut out = Vec::with_capacity(UNIFORM_BYTES);
         let mut f = |v: f32| out.extend_from_slice(&v.to_le_bytes());
         for col in self.view_proj {
@@ -67,6 +76,31 @@ impl Uniforms {
         }
         let [top, bottom] = stock.unwrap_or([0.0, 0.0]);
         for v in [top, bottom, if stock.is_some() { 1.0 } else { 0.0 }, 0.0] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        let mode = match (self.focus.slot, self.focus.only) {
+            (0, _) => 0u32,
+            (_, false) => 1,
+            (_, true) => 2,
+        };
+        for v in [self.focus.slot, mode, self.dashed, 0] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        let dash = if self.dash_px.is_finite() && self.dash_px > 0.0 {
+            self.dash_px
+        } else {
+            0.0
+        };
+        for v in [
+            size[0] as f32,
+            size[1] as f32,
+            dash,
+            super::buffers::DASH_ON,
+        ] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        let [r, g, b, _] = self.background;
+        for v in [r, g, b, super::failed::DIM] {
             out.extend_from_slice(&v.to_le_bytes());
         }
         out
@@ -583,7 +617,7 @@ impl ViewRenderer {
             self.target = Some(self.make_target(device, size));
         }
         let stock_z = playback.filter(|p| p.show_field).map(|p| p.buffers.stock_z);
-        queue.write_buffer(&self.uniforms, 0, &u.bytes_with_stock(stock_z));
+        queue.write_buffer(&self.uniforms, 0, &u.bytes_with_stock(stock_z, size));
         let tool_vertices = playback.map_or(0, |p| {
             let n = p.tool.len().min(TOOL_VERTICES * LINE_VERTEX_BYTES);
             if let Some(bytes) = p.tool.get(..n)
@@ -858,17 +892,42 @@ mod tests {
             background: [0.0; 4],
             visible: 0,
             show_mesh: true,
+            focus: super::OpFocus {
+                slot: 2,
+                only: true,
+            },
+            dashed: 1,
+            dash_px: 18.0,
             lod: None,
         };
-        // mat4 + 2 × vec4 + 16 × vec4 + vec4<u32> + vec4 (the simulated stock).
-        assert_eq!(u.bytes().len(), 64 + 32 + 256 + 16 + 16);
-        assert_eq!(u.bytes().len(), super::UNIFORM_BYTES);
-        let with = u.bytes_with_stock(Some([1.0, -2.0]));
+        // mat4 + 2 × vec4 + 16 × vec4 + vec4<u32> + vec4 (the simulated stock) + vec4<u32>
+        // (the focus and the dashed classes) + vec4 (the target and the dashes) + vec4 (the
+        // background and the dimming).
+        assert_eq!(
+            u.bytes([8, 6]).len(),
+            64 + 32 + 256 + 16 + 16 + 16 + 16 + 16
+        );
+        assert_eq!(u.bytes([8, 6]).len(), super::UNIFORM_BYTES);
+        let with = u.bytes_with_stock(Some([1.0, -2.0]), [640, 480]);
         assert_eq!(with.len(), super::UNIFORM_BYTES);
-        let tail: Vec<f32> = with[with.len() - 16..]
+        let f32s = |at: usize| -> Vec<f32> {
+            with[at..at + 16]
+                .chunks(4)
+                .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+                .collect()
+        };
+        let stock = super::UNIFORM_BYTES - 64;
+        assert_eq!(f32s(stock), [1.0, -2.0, 1.0, 0.0]);
+        let focus: Vec<u32> = with[stock + 16..stock + 32]
             .chunks(4)
-            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+            .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
             .collect();
-        assert_eq!(tail, [1.0, -2.0, 1.0, 0.0]);
+        // Slot 2 alone (mode 2), rapids (class 0) dashed.
+        assert_eq!(focus, [2, 2, 1, 0]);
+        assert_eq!(
+            f32s(stock + 32),
+            [640.0, 480.0, 18.0, super::super::buffers::DASH_ON]
+        );
+        assert_eq!(f32s(stock + 48)[3], super::super::failed::DIM);
     }
 }

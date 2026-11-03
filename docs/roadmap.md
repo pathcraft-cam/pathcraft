@@ -256,7 +256,7 @@ again against the review's 47 actions for the corpus 07 pocket.
 | M2b.18 | Job tree, step 2 (UX-11, D56): placeholder rows for what is missing, the next one marked, each node's status, failures shown on their operation; a placeholder only navigates (`actions::LOCAL`) | 8 | |
 | M2b.19 | Ribbon slimming (UX-12): dialog buttons in the ribbon and the typed paths in a File menu field, one name per action, one primary button per state, tooltips in plain words first and the command after (D60: it stays), "Verify a file" hidden until the app has it | 8 | |
 | M2b.20 | Editor ergonomics (UX-13): Apply and Revert that stay in view, a mark on a changed editor, Enter applies, values checked on leaving a field (`job.validate`), the stepover shown in both units, no truncated labels or units | 8 | |
-| M2b.21 | Preview readability (UX-14): labelled view buttons, isolate or dim by operation, dashed rapids that can be hidden, fit to the part after the first calculation, *Reload* removed; mask-based like the legend, no buffers rebuilt | 8 | |
+| M2b.21 | Preview readability (UX-14): labelled view buttons, isolate or dim by operation, dashed rapids that can be hidden, fit to the part after the first calculation, *Reload* removed; mask-based like the legend, no buffers rebuilt | 8 | ✓ #144 (0.8 h) |
 | M2b.22 | Simulation bar (UX-15): a timeline at the bottom of the canvas split by operation, a speed control, start at step 0, plain wording; the playback state machine stays | 8 | ✓ #142 (1.5 h) |
 | M2b.23 | Export feedback (UX-16, D61): a success toast with the files written and *Show folder* (a host action in `actions::LOCAL`), *Calculate* beside every lock reason, and the "Program out of date – recalculate?" dialog on Export | 6 | |
 | M2b.24 | Accessibility (UX-17): text on the accent and the hints to WCAG AA (4.5 : 1; the theme's contrast test raised to it), Regular weight for body text, a visible keyboard focus, keyboard traversal of the tree and the ribbon | 8 | |
@@ -427,6 +427,10 @@ Exit criteria:
 ## Open
 
 Items that belong to no work package yet. Remove an item when a package takes it or it lands.
+
+- The 3D view's operation focus (M2b.21) applies to the calculated preview only: a playback and
+  a failing program are drawn whole, their timeline split by operation. Their segments could
+  carry the operation too, from `job.run`'s lines (`ops`), as the timeline's spans do.
 
 - truck on the STEP path (D51, accepted for v1): its `std` transcendentals (since M3.13 only in
   its conversion of the file, whose float results do not reach the mesh) and the unmaintained

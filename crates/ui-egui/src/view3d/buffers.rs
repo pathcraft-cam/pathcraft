@@ -1,6 +1,9 @@
 //! Vertex and index data of the 3D view, ready to upload: built once per scene, independent of
 //! the renderer, so it is tested without a GPU. Colours come from a palette indexed by a class
 //! number in each line vertex; hiding a class changes only the palette mask, never the buffers.
+//! A toolpath vertex also carries the slot of the operation that made its segment (the
+//! preview's blocks, M2b.21), so showing one operation alone or dimming the others is a mask
+//! in the uniforms too ([`OpFocus`], [`shade`]).
 //!
 //! Zoomed out, a long toolpath has many segments per pixel. Coarser index lists (levels of
 //! detail) then stand in for the full one: Douglas–Peucker simplification within runs of one
@@ -22,8 +25,77 @@ pub const CLASS_STOCK: u32 = 14;
 /// Number of palette entries.
 pub const PALETTE_LEN: usize = 16;
 
-/// Bytes of one line vertex: position (3 × f32) and class (u32).
+/// Bytes of one line vertex: position (3 × f32) and its code (u32): the class number in the
+/// low [`CLASS_BITS`] bits, the operation's slot above them ([`line_code`]).
 pub const LINE_VERTEX_BYTES: usize = 16;
+/// Bits of a line vertex's code that hold its class number.
+pub const CLASS_BITS: u32 = 4;
+/// Most operations a scene tells apart (far more than a setup has); the segments of any
+/// further ones get no slot and are never dimmed or hidden by [`OpFocus`].
+pub const MAX_OP_SLOTS: usize = 1 << 16;
+
+/// A line vertex's code: class number `class` and operation slot `slot` (0: no operation).
+pub fn line_code(class: u32, slot: u32) -> u32 {
+    (class & ((1 << CLASS_BITS) - 1)) | slot << CLASS_BITS
+}
+
+/// The class number and the operation slot of a line vertex's code.
+pub fn split_code(code: u32) -> (u32, u32) {
+    (code & ((1 << CLASS_BITS) - 1), code >> CLASS_BITS)
+}
+
+/// How the toolpath's operations are shown (M2b.21): all of them, or one in focus with the
+/// others dimmed or hidden. A mask in the uniforms; the buffers stay as they are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct OpFocus {
+    /// The slot in focus (an index into [`SceneBuffers::ops`] plus one); 0 shows all.
+    pub slot: u32,
+    /// The others hidden (true) or dimmed (false).
+    pub only: bool,
+}
+
+/// What the line shader does with a segment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shade {
+    Full,
+    Dimmed,
+    Hidden,
+}
+
+/// The line shader's rule (`fs_line` in `view3d.wgsl`), for a segment whose first vertex has
+/// `code`: hidden when its class is not in `visible`; with an operation in focus, a segment of
+/// another operation is hidden or dimmed. Lines of no operation (drawings, stock, the playback
+/// path) are never dimmed or hidden by the focus.
+pub fn shade(code: u32, visible: u32, focus: OpFocus) -> Shade {
+    let (class, slot) = split_code(code);
+    if visible >> class & 1 == 0 {
+        return Shade::Hidden;
+    }
+    if focus.slot == 0 || slot == 0 || slot == focus.slot {
+        Shade::Full
+    } else if focus.only {
+        Shade::Hidden
+    } else {
+        Shade::Dimmed
+    }
+}
+
+/// The classes drawn dashed: rapids, of the preview and of the playback (M2b.21; not by colour
+/// alone, review K3).
+pub fn dashed_mask() -> u32 {
+    1 << MoveClass::Rapid.id() | 1 << super::playback::CLASS_SIM_RAPID
+}
+
+/// The dash pattern of a dashed line, in points: its period and the part of it drawn.
+pub const DASH_PERIOD: f32 = 9.0;
+pub const DASH_ON: f32 = 0.6;
+
+/// One operation of the toolpath: its id and how many segments it made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpSegments {
+    pub op: String,
+    pub segments: usize,
+}
 /// Bytes of one mesh vertex: position and normal (6 × f32).
 pub const MESH_VERTEX_BYTES: usize = 24;
 
@@ -101,6 +173,8 @@ pub struct SceneBuffers {
     pub line_index_count: u32,
     /// Toolpath segments per class number.
     pub segments_by_class: [u64; PALETTE_LEN],
+    /// The toolpath's operations in the order they first appear; slot `i + 1` is `ops[i]`.
+    pub ops: Vec<OpSegments>,
     /// Coarser index lists, coarsest first; each ends with the same drawing and stock pairs.
     pub lods: Vec<Lod>,
 }
@@ -145,9 +219,10 @@ fn dist2_to_segment(p: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {
     d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
 }
 
-/// Index pairs of the chain `points` (segment `i` from point `i` to `i + 1`, class
-/// `classes[i]`), simplified within `tol`; returns the number of indices written.
-fn simplify(points: &[[f64; 3]], classes: &[u8], tol: f64, out: &mut Vec<u8>) -> usize {
+/// Index pairs of the chain `points` (segment `i` from point `i` to `i + 1`, vertex code
+/// `codes[i]`: class and operation), simplified within `tol` inside runs of one code;
+/// returns the number of indices written.
+fn simplify(points: &[[f64; 3]], codes: &[u32], tol: f64, out: &mut Vec<u8>) -> usize {
     let tol2 = tol * tol;
     let mut written = 0;
     let mut emit = |a: usize, b: usize| {
@@ -155,13 +230,13 @@ fn simplify(points: &[[f64; 3]], classes: &[u8], tol: f64, out: &mut Vec<u8>) ->
         out.extend_from_slice(&(b as u32).to_le_bytes());
         written += 2;
     };
-    let class = |i: usize| classes.get(i).map(|&b| line_class(b));
+    let class = |i: usize| codes.get(i).copied();
     let mut stack: Vec<(usize, usize)> = Vec::new();
     let mut i = 0;
-    while i < classes.len() {
+    while i < codes.len() {
         let c = class(i);
         let mut j = i + 1;
-        while j < classes.len() && j - i < LOD_CHUNK && class(j) == c {
+        while j < codes.len() && j - i < LOD_CHUNK && class(j) == c {
             j += 1;
         }
         // Segments i..j, points i..=j.
@@ -274,19 +349,23 @@ pub fn build(scene: &Scene) -> Result<SceneBuffers, String> {
     let mut segments_by_class = [0u64; PALETTE_LEN];
     let mut next: u32 = 0;
     let mut path_tips: Vec<[f64; 3]> = Vec::new();
+    let mut ops: Vec<OpSegments> = Vec::new();
+    // Each segment's vertex code: its class and its operation's slot.
+    let mut codes: Vec<u32> = Vec::new();
     let pair = |idx: &mut Vec<u8>, a: u32, b: u32| {
         idx.extend_from_slice(&a.to_le_bytes());
         idx.extend_from_slice(&b.to_le_bytes());
     };
     if let Some(t) = &scene.toolpath {
-        let last = t.classes.last().copied().unwrap_or(0);
+        codes = op_codes(t, &mut ops);
+        let last = codes.last().copied().unwrap_or(0);
         if t.segments() >= LOD_MIN_SEGMENTS {
             path_tips.reserve(t.points.len());
         }
         for (i, p) in t.points.iter().enumerate() {
-            let class = line_class(t.classes.get(i).copied().unwrap_or(last));
+            let code = codes.get(i).copied().unwrap_or(last);
             let q = rel(p.tip, origin);
-            push_line_vertex(&mut lines, q, class);
+            push_line_vertex(&mut lines, q, code);
             if t.segments() >= LOD_MIN_SEGMENTS {
                 path_tips.push(q);
             }
@@ -330,12 +409,12 @@ pub fn build(scene: &Scene) -> Result<SceneBuffers, String> {
     }
     // The levels of detail: simplified toolpath pairs, then the same drawing and stock pairs.
     let mut lods = Vec::new();
-    if let Some(t) = scene.toolpath.as_ref().filter(|_| !path_tips.is_empty()) {
+    if !path_tips.is_empty() {
         let tail = idx.get(path_segments * 8..).unwrap_or(&[]);
         for f in LOD_FRACTIONS {
             let tolerance = bounds.radius() * f;
             let mut indices = Vec::new();
-            let n = simplify(&path_tips, &t.classes, tolerance, &mut indices);
+            let n = simplify(&path_tips, &codes, tolerance, &mut indices);
             // A level that saves little is not worth its memory.
             if n * 10 > path_segments * 2 * 7 {
                 continue;
@@ -359,6 +438,44 @@ pub fn build(scene: &Scene) -> Result<SceneBuffers, String> {
         line_indices: idx,
         line_index_count: index_count,
         segments_by_class,
+        ops,
         lods,
     })
+}
+
+/// The vertex code of each segment of `t` (its class and its operation's slot, from the
+/// preview's blocks), and the operations by slot with their segment counts in `ops`. A segment
+/// no block holds, or past [`MAX_OP_SLOTS`] operations, has slot 0.
+fn op_codes(t: &super::scene::Toolpath, ops: &mut Vec<OpSegments>) -> Vec<u32> {
+    let mut slots = vec![0u32; t.segments()];
+    let mut by_id: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+    for b in &t.blocks {
+        let slot = match by_id.get(b.op.as_str()) {
+            Some(&s) => s,
+            None if ops.len() < MAX_OP_SLOTS => {
+                ops.push(OpSegments {
+                    op: b.op.clone(),
+                    segments: 0,
+                });
+                by_id.insert(&b.op, ops.len());
+                ops.len()
+            }
+            None => continue,
+        };
+        let end = b.first.saturating_add(b.count).min(slots.len());
+        let Some(range) = slots.get_mut(b.first.min(end)..end) else {
+            continue;
+        };
+        for s in range.iter_mut() {
+            *s = slot as u32;
+        }
+        if let Some(o) = ops.get_mut(slot - 1) {
+            o.segments = o.segments.saturating_add(range.len());
+        }
+    }
+    t.classes
+        .iter()
+        .zip(slots)
+        .map(|(&b, slot)| line_code(line_class(b), slot))
+        .collect()
 }

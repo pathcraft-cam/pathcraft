@@ -573,6 +573,7 @@ impl Shell {
         }
         self.msgs.new_job();
         self.ws.calcs.clear();
+        self.ws.fit_pending.clear();
         self.ws.last_result = None;
         self.ws.selection = Selection::None;
 

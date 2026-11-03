@@ -308,11 +308,12 @@ fn the_3d_view_shows_the_job_and_hides_without_one() {
     assert!(h.get_by_label("Fit").accesskit_node().is_disabled());
     assert!(matches!(h.state().view().state(), ViewState::NoJob));
 
-    // Reloading without a job keeps it hidden (`no_open_job` is not an error to show).
-    h.get_by_label("Reload view").click();
+    // Without a job there is nothing to ask the engine for, and no *Reload view* to ask with
+    // (M2b.21: the view reloads by itself when the job changes).
     h.run();
     h.get_by_label("No job open");
-    assert_eq!(h.state().log().last().unwrap().id, "view.scene");
+    assert!(h.query_by_label("Reload view").is_none());
+    assert!(h.state().log().iter().all(|c| c.id != "view.scene"));
 
     // Open the job: the part and stock show, no toolpath yet.
     h.state_mut()
@@ -367,10 +368,10 @@ fn the_3d_view_shows_the_job_and_hides_without_one() {
     // Commands tab: the view's command as the CLI call.
     h.get_by_label("Commands").click();
     h.run();
-    // One per reload: the button, after opening, after generating.
+    // One per reload: after opening, after generating.
     assert_eq!(
         h.get_all_by_label(r#"pathcraft-cli call view.scene '{"session":true}'"#)
             .count(),
-        3
+        2
     );
 }

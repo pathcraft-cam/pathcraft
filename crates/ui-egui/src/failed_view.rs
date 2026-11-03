@@ -75,6 +75,20 @@ impl Shell {
         self.view.set_marks(marks);
         self.view.set_out_of_date(stale);
         self.view.set_timeline_source(self.timeline_source(&setup));
+        // The legend's choice of the operations shown names them as the timeline does.
+        let labels = self
+            .ws
+            .job
+            .as_ref()
+            .map(|j| {
+                self.view
+                    .operations()
+                    .iter()
+                    .map(|o| (o.op.clone(), crate::simulation::op_label(&j.job, &o.op)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.view.set_op_labels(labels);
     }
 
     /// *Locate* into playback: opens the selected setup's program paused at the step of oracle

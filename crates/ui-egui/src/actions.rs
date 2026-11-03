@@ -100,7 +100,6 @@ pub const ACTIONS: &[Action] = &[
     act("Save to library", &["tools.check"]),
     act("Remove from library", &["tools.check"]),
     // 3D view, and its playback bar (M2.6).
-    act("Reload view", &["view.scene"]),
     act("Simulate", &["sim.stock"]),
     act(crate::view3d::playback::REFRESH, &["sim.stock"]),
     // Locate on an oracle finding, in the Verify tab or as a message's *Show in 3D view*:
@@ -202,6 +201,12 @@ pub const LOCAL: &[&str] = &[
     "Front",
     "Right",
     "Iso",
+    // The job tree's menu on an operation's row (M2b.21): the 3D view shows that operation
+    // alone, dims the others, or shows all; a mask in the view, no command. (The legend's
+    // choice of the same is a combo box and radio buttons, no button.)
+    crate::view3d::SHOW_ONLY_OP,
+    crate::view3d::DIM_OTHER_OPS,
+    crate::view3d::SHOW_ALL_OPS,
     "Acknowledge",
     "Copy",
     "Copy MCP",
