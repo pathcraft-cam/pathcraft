@@ -81,8 +81,10 @@ When a request could not be read far enough to find its `id`, the response's `id
   inside the last-resort panic guard (`internal_panic` clears the session as for MCP), logged
   in the Commands tab as `pathcraft-cli call <id> '<params>'`. The registry decides what the
   params mean; file paths are absolute (the desktop `Host`).
-* **`ui.state`** returns `ribbon_tab`, `left_tab`, `bottom_tab` (their labels), `setups` and
-  `selected_setup`, `notices` (start-up warnings, also in the Messages tab), `status_bar` (the
+* **`ui.state`** returns `ribbon_tab`, `left_tab`, `bottom_tab` (their labels; the left panel
+  is the job tree, so `left_tab` is always `"Job tree"`), `selected_node` (the label of the job
+  tree's selected row, such as `"Operation pocket"`, or `null`), `setups` and
+  `selected_setup` (the active setup), `notices` (start-up warnings, also in the Messages tab), `status_bar` (the
   status bar's items as shown: units, part and stock boxes, machine, dialect, axes, export
   state), `messages` (the Messages tab: `counts` of the current `errors`, `warnings` and
   `info`; `current` and `earlier`, each message with `seq`, `severity`, `code`, `message`,

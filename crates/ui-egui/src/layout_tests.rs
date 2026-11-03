@@ -122,9 +122,15 @@ fn pocket_walkthrough(s: &mut Script<'_, '_>) {
     for tab in ["Messages", "Commands", "G-code", "Verify"] {
         s.click(tab);
     }
+    // The job tree's nodes, each with its editor in the inspector (M2b.17).
     s.click("Job");
-    s.click("Edit tools");
-    s.click("Edit tools");
+    s.click(crate::ribbon::SHOW_LIBRARY);
+    s.click("Library tool flat6.35");
+    s.click("Tool flat6");
+    s.click(crate::job_tree::MACHINE);
+    s.click("Stock of top");
+    s.click("Clearance of top");
+    s.click("Program of top");
 }
 
 /// Runs `script` in a window of `size` with [`guard`] after every step; every failure is

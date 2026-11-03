@@ -1549,17 +1549,17 @@ wizard.
 * **Ribbon** at the top, in tabs: Job (file, setups, tool and machine libraries), Geometry
   (import, move, rotate, scale, mirror), Toolpaths (operations by kind, their order),
   Simulation (playback, the verify report), Export (G-code, verify a foreign file). A strip
-  beside the tabs stays visible on every tab: the **setup selector** (every panel shows the
-  selected setup), **Calculate all**, and the job status (operations out of date, the last
-  result).
+  beside the tabs stays visible on every tab: **Calculate all** and the job status (operations
+  out of date, the last result). The active setup, which every panel shows, is chosen in the
+  job tree.
 * **Left panel**: the **job tree** (D56), in the order work is done in the shop: Machine, Tools,
   Parts, the setups (each with its stock, coordinate origin, workholding and clearance, its
   operations in run order and its program), each node with its status (verified, out of date,
   failed) and a placeholder row for what is still missing, the next one marked. Selecting a
-  node shows it in the inspector; a placeholder only navigates. The tree replaces the two tabs
-  the panel has until it is built (**Setup**: machine and axes, workholding, stock, coordinate
-  origin, clearance; **Geometry & operations**: the source geometry and the operations in run
-  order with their status), the tool library window and the strip's setup selector.
+  node shows it in the inspector, and selecting a setup's node makes it the active setup; a
+  placeholder only navigates. The tree takes the place of the panel's two former tabs (Setup;
+  Geometry & operations), the tool library window and the strip's setup selector (M2b.17,
+  below; its placeholders and the next mark are M2b.18's).
 * **3D view** in the middle: part, stock, toolpath coloured by move class, rapids, simulated
   stock as layers; standard views; the playback bar.
 * **Inspector** on the right: the properties of the selection.
@@ -1579,7 +1579,8 @@ wizard.
   in use, units, and the stock's and the part's bounding boxes.
 * **Notices**: a part placed outside its setup's stock and a stock larger than the machine's
   travel are shown as notices (in the 3D view and the Messages tab), not as validator errors
-  (D59): the job stays valid, and the oracle still judges what the program does.
+  (D59): the job stays valid, and the oracle still judges what the program does (M2b.16,
+  below).
 * **Look**: dark theme only. Lengths in mm by default; inch is a display setting.
 
 **Calculation is manual** (D42): an edit marks the operations it affects out of date; *Calculate*
@@ -1630,25 +1631,24 @@ commands they run (the tooltip of each button names its commands, from the table
   (`dropcutter`) or waterline, Move up and Move down (`op.move`), Remove
   operation (`op.remove`), Calculate setup. **Export**: Export G-code (M2.5, below).
   **Simulation**: Play back, the 3D view's Simulate (`sim.stock`, playback, M2.6), and a button
-  that shows the Verify tab. Their grouping is M2b.2's (below). The strip: the setup selector (the left panel and new operations
-  follow it), **Calculate all**, and the job status (operations out of date of all enabled
-  ones, the last result, unsaved).
-* *Left panel.* **Setup**: the job's machine (a choice from the library, one `job.edit` of
-  `/machine`) with its axes and controller dialect; for the selected setup: name, workholding,
-  stock (box, from a part, cylinder) and material, work offset (WCS register) and coordinate origin,
-  clearance, the part to verify against. Fixtures are kept and counted, not edited yet.
-  **Geometry & operations**: the parts, and the operations of the selected setup in run order,
-  each with its status (verified, failed with the error code, out of date, disabled).
-* *Inspector*: the editor of the selection: an operation (facing, profile, pocket, drill,
+  that shows the Verify tab. Their grouping is M2b.2's (below). The strip: **Calculate all**,
+  and the job status (operations out of date of all enabled ones, the last result, unsaved).
+* *Left panel*: the job tree (M2b.17, below); the active setup is chosen there, and new
+  operations go into it.
+* *Inspector*: the editor of the node selected in the job tree: the job's machine (a choice
+  from the library, one `job.edit` of `/machine`) with its axes and controller dialect; a setup
+  (name, workholding, stock (box, from a part, cylinder) and material, work offset (WCS
+  register) and coordinate origin, clearance, the part to verify against; fixtures are kept and
+  counted, not edited yet); an operation (facing, profile, pocket, drill,
   zlevel, dropcutter, waterline: tool, geometry part and selection, the kind's own fields, with
   the stepover's unit in its label and the slope limit of a raster or waterline as an optional
   group, feeds, and the heights, entry, leads and retract its strategy reads (M2b.4, below);
   `op.update` with a JSON Merge Patch of what changed), a new operation (`op.add`; its feeds
   start from the tool's preset for the stock's material, else empty, never made up), or a part
-  (units, its move and the rest of its 3 × 4 transform; `job.edit`). The **tool library** window
-  edits the job's tools and their feed presets (`job.edit`; a new tool is a flat end mill until
-  the user picks ball or bull-nose, whose corner radius is then a field of its own, and is not
-  centre cutting until the user says so), beside the user's library (M2b.25, below).
+  (units, its move and the rest of its 3 × 4 transform; `job.edit`); a tool of the job, with
+  its feed presets (`job.edit`; a new tool is a flat end mill until the user picks ball or
+  bull-nose, whose corner radius is then a field of its own, and is not centre cutting until
+  the user says so); and a tool of the user's library (M2b.25, below).
 
 An editor is a form over a value of the job: it knows which field is a number, a choice or an
 enum, not what the values mean. Applying sends one command (one undo step) with only what
@@ -1681,13 +1681,14 @@ egui_kittest's `wgpu` feature and a GPU or software adapter, and are not part of
 the example `cargo run -p pathcraft --example snapshot --features snapshot -- shell.png` renders the shell offscreen
 that way (it ends with an error when there is no adapter). Given a screen name, or `--all <dir>`
 for every one, it scripts the shell there first: the empty start, the pocket job of corpus 07
-built through the UI with its operation editor, the Setup tab, the tool library, the job
+built through the UI with its operation editor, the setup's node, a tool of the job and one of
+the library, the job tree's machine and program nodes (M2b.17), the job
 calculated, a calculation that fails verification, a form with values that cannot be read, the
 ribbon's Job, Geometry, Simulation and Export tabs over the calculated job, the editors of a new
 facing, profile and drill and of the part, the pocket's Advanced section, values the job
 validator marks, the 3D view's selection (a picked contour, a picked toolpath segment with
-its G-code line), a large STEP part with a setup and no operations (review C28) and the Export
-tab after an export, and an editor with unsaved changes and a value marked on leaving its field (M2b.20). `--size WxH` draws them in a window of that size (1280x800 by default).
+its G-code line), a large STEP part with a setup and no operations (review C28), the Export
+tab after an export, the placement screens (M2b.16), and an editor with unsaved changes and a value marked on leaving its field (M2b.20). `--size WxH` draws them in a window of that size (1280x800 by default).
 
 **Built: the visual style (M2b.1).** `pathcraft_ui_egui::theme` holds the look in one place,
 PathCraft's own design: the palette (a dark slate background, the panels a step lighter, the
@@ -1728,10 +1729,9 @@ copies or redrawings of another program's icons (AGENTS.md rule 8; `ATTRIBUTION.
 
 Editors group their fields with the form's `Section` (a title, or "Advanced"; it adds no level
 to the value, so grouping never changes what a form reads or writes; the groups are M2b.4's,
-below). The left panel shows the machine in its own group and the parts and the operations
-(each with its kind's icon and its status as an icon and a colour) in theirs; the inspector and
-the tool library put a title with the selection's icon above the editor. The ribbon's buttons
-and the strip carry icons.
+below). The job tree's rows carry their nodes' icons and statuses (M2b.17); the inspector puts
+a title with the selection's icon above the editor. The ribbon's buttons and the strip carry
+icons.
 
 **Built: the ribbon (M2b.2).** Each ribbon tab is a row of labelled groups
 (`theme::ribbon_group`), the general pattern of a grouped ribbon in PathCraft's own look: a
@@ -1741,11 +1741,11 @@ name is under it, a thin line after it. The groups, left to right:
 
 * **Job**: New (New job, the machine and name for it), File (Open… with the file dialog as its
   large button; the job file's path with Open beside it, Open recent, Save, Save as, Save
-  as…), History (Undo, Redo), Setups (Add setup, Remove setup),
-  Libraries (the tool library);
+  as…), History (Undo, Redo), Setups (Add setup, Remove setup), Tools (Add tool, the new
+  tool's editor, and Show tool library, the library's node in the job tree, M2b.17);
 * **Geometry**: Import (Import part… with the file dialog as its large button; the part file's
   path with Import part beside it, "File in inches"), Parts (Show parts, which
-  shows the left panel's Geometry & operations tab, the number of parts, and where a part is
+  selects the job tree's parts, the number of parts, and where a part is
   moved, rotated, scaled and mirrored);
 * **Toolpaths**: Add 2D (facing, profile, pocket, drill), Add 3D (Z-level roughing, raster
   finishing, waterline, once the job format has them, M3.10; the group shows only then), Order
@@ -1764,8 +1764,7 @@ stay as small buttons beside their fields. Every button's tooltip names the acti
 sentence what it does (`ribbon::what`), says why it is disabled when it is, and names the
 commands it runs from the table of actions, or that it runs none. Show parts and Show verify
 report run none; Play back runs `sim.stock`, as Simulate does. The strip sits at the right end
-of the tab row in a frame of its own: the setup selector, Calculate all and the job status with
-its icon. Every group of a tab is equally high, so the names line up; the groups stand in one
+of the tab row in a frame of its own: Calculate all and the job status with its icon. Every group of a tab is equally high, so the names line up; the groups stand in one
 row of a fixed height, never wrapped, with icon-only buttons below 1100 px (M2b.8, below).
 Tests (`ribbon_tests`): every tab shows its groups in order with their names in one line and
 its entry point leftmost and large, with and without a job; every ribbon button says what it
@@ -1858,8 +1857,8 @@ at its pointer. The engine reads it (`tools.load`, from the stored text or a pat
 one the demo tools, `pathcraft_job::demo_library`) and checks an edited one (`tools.check`, the
 text to store), so the CLI and MCP use the same parser; the desktop app keeps it as
 `tools.json` in the settings store of the recent files (M2b.5, `$PATHCRAFT_CONFIG_DIR`). The
-logic is `pathcraft_ui_egui::tool_library`, apart from the window, so the job tree (M2b.17) calls
-the same functions:
+logic is `pathcraft_ui_egui::tool_library`, apart from the inspector that shows it from the job
+tree (M2b.17):
 
 * *Start*: the stored library, or with none stored (or no settings store) the demo tools,
   stored with the first change. A library that is not text, larger than 1 MiB, not JSON, of
@@ -1880,11 +1879,11 @@ the same functions:
   material as the library tool's, or adds the tool with that preset alone; *Remove from
   library* removes one. Each runs `tools.check` and then stores the text; one that would change
   nothing says so and runs nothing.
-* *The window* shows the job's tools and the library side by side with the selected tool beside
-  them (one column below 600 px): a library tool with its cutter, lengths, presets (each marked
-  "demo values" where it is) and notes, *Add to job* and *Remove from library*; a job tool with
-  *Save to library* and *Save as preset for <material>* above its editor, each disabled with the
-  reason where it cannot run.
+* *In the job tree* (M2b.17) the library is a node under Tools with its tools under it: a
+  library tool's inspector shows its cutter, lengths, presets (each marked "demo values" where
+  it is) and notes, *Add to job* and *Remove from library*; a job tool's shows *Save to
+  library* and *Save as preset for <material>* above its editor, each disabled with the reason
+  where it cannot run.
 * *The demo tools* (`crates/job/src/demo_tools.rs`, `ATTRIBUTION.md`): a 3 mm flat end mill
   without presets and 6.35 mm (1/4 in) two-flute carbide flat, ball and bull-nose R1 end mills
   with presets for aluminium and acrylic, from two public-domain US government manuals,
@@ -1943,10 +1942,13 @@ for the 3D operations (stepovers in both units, slope limits, their allowances a
 and a table of every operation kind names the shared fields its editor shows, essential and
 under Advanced.
 
-**Built: editor ergonomics (M2b.20, UX-13).** Every editor (`Shell::form_ui_with`, so the
-operation, part, tool and setup editors alike, wherever a panel puts them) ends in a footer:
-a line that says whether the form has unsaved changes, then *Apply* (or *Add*), *Revert* and
-the cancel button of a new item. The footer keeps its room after the form; while that place
+**Built: editor ergonomics (M2b.20, UX-13).** Every editor (`Shell::form_ui_with`: the
+inspector's editors of the job tree's operation, part, tool and setup nodes, a setup's stock,
+origin, workholding and clearance nodes included, and those of a new operation, setup and
+tool) ends in a footer: a line that says whether the form has unsaved changes, then *Apply*
+(or *Add*), *Revert* and the cancel button of a new item. The inspectors that hold no form
+(the machine, whose choice applies at once; a library tool; the groups of tools and parts; a
+program) have the same heading and nothing unsaved, so no footer. The footer keeps its room after the form; while that place
 lies below the view of the scroll area the editor is in, it is drawn at the bottom of the view
 instead, over the fields, with a line and a shadow along its top and no click through it, so
 the buttons stay in view however long the editor is (the last frame's height is kept for the
@@ -1983,7 +1985,7 @@ long for its field wraps in it, a default too long for a field is shown whole un
 
 Tests (`editors::tests::ergonomics`): *Apply* and *Revert* stay in view in the pocket's editor
 with its Advanced section open at 800 × 600, at the form's top (with fields below them) and
-its end, and *Apply setup* in the left panel; the mark and *Revert* (no command; the value
+its end, and *Apply setup* in the setup's inspector; the mark and *Revert* (no command; the value
 back), an apply clearing the mark, an unchanged value ("1.50" for 1.5) too; Enter applies a
 field at the form's end at 800 × 600; leaving a field marks a stepover of 1.5 beside it with
 one `job.validate` on the inline job, none more on leaving again or on frames, no edit sent and
@@ -2047,20 +2049,22 @@ yet (roadmap, "Open").
 **Built: the bottom panel, the status bar and export (M2.5).** The four rules below are kept
 from what the engine returned for the selected setup's last Calculate; the UI judges nothing:
 
-* *Verify tab* (`bottom_panel`, `findings`): the findings of the last calculation grouped as blocking, warnings and info (collapsed), each with its code,
-  message and place, and a heading with the verdict, the coverage and the counts. They come
+* *Verify tab* (`bottom_panel`, `findings`): the findings of the last calculation grouped as
+  blocking, warnings and info (collapsed), then by operation and kind (M2b.12, below), and a
+  heading with the verdict, the coverage and the counts. They come
   from the oracle's report (each finding with its file, line and point in the setup's WCS) and
   from the pipeline's diagnostics (generation warnings such as `unreachable`, which point into
   the job); a diagnostic that repeats a report finding is listed once, from the report, and
-  one that does not decode is listed with its raw text. Codes with more findings than the
-  report lists (it keeps the worst 20 of each) say how many there are. `job.run` hands out
+  one that does not decode is listed with its raw text. Kinds with more findings than the
+  report lists (it keeps the worst 20 of each) say how many more it counts. `job.run` hands out
   neither the text nor the report of a program the oracle failed (`verified.rs`), so after
   `verification_failed` Calculate runs `sim.render_png` (`size: 1`) on the same setup, which
   reports on failing programs too, for the findings' points; it is in the Commands tab like
-  every command. *Locate* selects the finding's operation (Geometry & operations tab), centres
+  every command. *Locate* selects the finding's operation in the job tree, centres
   the 3D view on its point and marks it with a ring (`View3d::look_at`; the view keeps its
-  orientation and zooms in to at most a quarter of the scene), and makes its line the G-code
-  tab's current line, opening that tab when the line is all it has. *Acknowledge* marks a
+  orientation and zooms in to at most a quarter of the scene), opens playback paused at the
+  finding's step (M2b.13, below), and makes its line the G-code tab's current line, opening
+  that tab when the line is all it has. *Acknowledge* marks a
   warning; it stays listed, dimmed. The findings stay while the job is, for that setup, the job
   that was calculated (machine, parts, the setup with its operations, their tools); after any
   other change the tab says that the job changed and how many findings that calculation had,
@@ -2155,7 +2159,7 @@ of the pointer, the choice of a variant there, the first number of a point, or t
 above, the lookup the validator's marks use; a section adds no pointer level, and a collapsed
 "Advanced" section holding the field opens, by the rule that opens it for a validator problem,
 M2b.4); an item the current job lacks, in a rejected edit's job, is the new one of the editor
-the message came from; `/machine` is the Setup tab's machine; a file that is a part's source
+the message came from; `/machine` is the job tree's machine node; a file that is a part's source
 selects the part; an operation, a G-code line (the G-code tab, `Shell::set_gcode_line`) and a
 point (`View3d::look_at`) as their names say. **What clears a message** (`messages` module
 docs, tested): the next action moves the notes (`info`) of earlier actions to *Earlier*; the
@@ -2189,13 +2193,101 @@ job is started (`job.new`, then `job.edit`), so a file that cannot be read leave
 behind (finding M8, listed under UX-16 but done here with the import messages). `ui.state` gives
 each message's `headline` and `cause` and the toast's `more`.
 
+**Built: readable verification (M2b.12, UX-5, D57).** The Verify tab's heading is the verdict
+in words and colour (`findings::Verdict`):
+* "passed", green, only when nothing warns;
+* "passed with N warnings" in the warning colour while any warning stands, a leftover
+  (`unexpected_leftover`) among them, acknowledged or not;
+* "failed with N blocking findings", red;
+* "not verified (code)" when the calculation stopped before the oracle.
+
+N is the report's count (`counts`: every finding, listed or not), not the 20 per kind it lists.
+Under the heading are the coverage and the counts per severity. The findings are grouped by
+severity, then by operation in run order, then by kind. Each group heading names the kind's
+title, the operation (`id · kind · tool`) and the count: "Gouge into the part · pocket · flat6
+(20)". Some findings belong to no single operation, such as material left after the whole
+program or a finding at the program's start; their groups say "whole program". A kind's
+findings that the report counts without listing them say "not listed", as their operation is
+not known. Under each heading are:
+* one sentence on what the kind means for the part (`findings::PART_EFFECTS`: the oracle's
+  codes, tested to cover `oracle::report::code`, and `unreachable`; other codes use their
+  explanation's meaning);
+* the findings, worst first as the report orders them, each with *Locate* and, for a warning,
+  *Acknowledge*;
+* how many more the report counts.
+
+An oracle finding's operation is the one whose lines hold its line: `job.run` and
+`sim.render_png` return the lines each operation wrote (`ops`, §9), for a failing program too.
+Each finding shows its message with numbers at 0.01 (`explain::display_text`, M2b.11:
+`416.00000000000006 mm²` is `416 mm²`) and where it is (X, Y, Z at 0.01, the line of its
+file). Its tooltip keeps the finding as reported, unrounded, with its code's explanation.
+
+This is presentation only:
+* no finding is hidden;
+* the groups' counts add up to the report's (tested);
+* acknowledged warnings stay listed, dimmed;
+* *Locate* works as before, and for an oracle finding it now also selects the operation;
+* the oracle's report is unchanged.
+
+Export needs no acknowledgement for a warning (D57) and stays locked by a blocking finding. The
+strip and the status bar use the same words for the same state:
+* the strip: "all N operations up to date · last result: setup top passed with 42 warnings",
+  its icon and colour following the job's verdicts;
+* the status bar: "Export: setup top passed with 42 warnings" in the warning colour, or
+  "Export locked: setup top failed with 202 blocking findings";
+* the Export tab: "Ready: setup top passed with 42 warnings".
+
+`job.run`'s `verification_failed` message counts the blocking findings the same way.
+
+**Built: failed verification in the view (M2b.13, UX-6, review findings M4 and V4).** A
+calculation that fails leaves no preview in the session: `job.run` keeps the program before
+it, so `view.scene` returns an older program for that setup. The view never draws it: for a
+setup whose last calculation failed, the shell drops the toolpath from `view.scene`'s result
+before the view loads it (`failed_view`), so no stale passing path stands beside a failure.
+What is drawn instead comes from what the engine already keeps (no new command):
+* *The failing program.* `job.run` keeps a failing program for playback, so after
+  `verification_failed` Calculate runs, after `sim.render_png`, `sim.stock` on it once (with the
+  path, at the view's `max_cells`), as Simulate would, and keeps the result with the
+  calculation. The view draws its path, as the oracle read it, dimmed towards the background
+  (`view3d::failed::dim`, 35 % of the colour; in the palette, so no buffer is rebuilt) and
+  over the part and the stock (a line pipeline without the depth test: a gouge lies inside the
+  part, which would hide it; a failing program's playback draws its path and tool so too), and a
+  diamond at each blocking (red) or warning (amber) finding's point while the job is the one
+  calculated, the marks the Verify tab lists. A row above the canvas says what it is ("Program
+  that failed verification, drawn dimmed: N segments · M findings marked"), and the canvas's
+  strip says that it failed and that *Locate* plays it back (M2b.10's empty state). Simulate
+  plays it. A `sim.stock` that fails, or a result that does not decode, is said above the
+  canvas, never drawn. The strip counts the failed operations apart from those out of date
+  ("1 of 1 operations failed", in the error colour).
+* *Locate* on an oracle finding (the Verify tab's, and a message's *Show in 3D view* at a
+  finding's point) opens playback paused at the finding's step with the tool shown: the step
+  that runs its line (`SimData::step_of_line`; for a line without a move, the step before it),
+  or the last step for a finding of the whole program. A failing program plays from the result
+  Calculate kept, a passing one as Simulate starts it (`sim.stock`); the oracle's stocks at and
+  around the step are asked for at once (one `sim.stock` without the path), so the stock shown
+  is the one at the tool. The view still centres on the point and rings it, the G-code tab
+  shows the finding's line, and closing the playback shows the dimmed program again.
+* *Out of date.* While the job differs from the one a setup was calculated with (the
+  out-of-date marking, `calc_current`), its toolpath, a failing program's too, is drawn
+  dimmed, without the findings' marks, and the canvas's strip says "Out of date: the job
+  changed since this calculation" with *Calculate this setup*. An undo back to the calculated
+  job, or calculating again, draws it in its colours.
+
+The oracle's paths and findings are unchanged: the view shows what `sim.stock` read and where
+the report put each finding. Tests (`failed_view_tests`, `view3d/failed/tests.rs`): a failing
+calculation drawn dimmed with its marks and no older passing path, *Locate* and *Show in 3D
+view* into playback at the finding's step with the tool and its stock, a passing program's
+warning located the same way, an edit dimming the path until it is calculated again; Calculate,
+*Locate* and *Show in 3D view* in `every_ui_action_maps_to_a_registry_id`.
+
 **Built: the scripted UI tests (M2.8).** `pathcraft_ui_egui::actions` lists every action that
 runs commands: the label of its button (or of the machine choice) and the registry ids it
-runs, `sim.render_png` after a failed verification marked as such. Beside them it lists the
+runs, `sim.render_png` and `sim.stock` after a failed verification marked as such (M2b.13). Beside them it lists the
 buttons that only open an editor, the playback bar's controls (they move the step shown; while
 a playback is open the shell follows it with `sim.stock` without the path, the "follow"), and
 the buttons that run nothing (list rows, the view's and the bottom panel's own buttons, egui's
-window controls; tabs are the `RibbonTab`, `LeftTab` and `BottomTab` lists). The ribbon's
+window controls; tabs are the `RibbonTab` and `BottomTab` lists, and the job tree's rows and
+fold buttons `job_tree::is_tree_label`). The ribbon's
 tooltips come from that table. The harness's `Script` drives the shell by label (click, type,
 choose, a button by role where a slider shares its label, frames for a playing playback) and
 records the commands each step ran; `harness::build_pocket_job` builds the M1 pocket job
@@ -2317,8 +2409,8 @@ view state, never sent anywhere:
   empty space clears the selection. The shell shows a click (`crate::selection`): a part
   selects it in the inspector; a contour selects its drawing, unless an operation is being
   edited, which stays so the contour can be used for it; a segment selects its operation and
-  makes its line the G-code tab's current line, opening that tab. Each switches the left panel
-  to Geometry & operations, which marks the picked contours under their drawing and the
+  makes its line the G-code tab's current line, opening that tab. Each selects its node in the
+  job tree (M2b.17), which marks the picked contours under their drawing and the
   picked segment under its operation. During playback a picked segment moves the playback to
   its step (paused), and the G-code tab follows it as it follows playback.
 * *Inspector.* Above the editor, *Picked in the 3D view* lists the selection. With contours
@@ -2387,8 +2479,9 @@ in `actions` (`SHORTCUTS`; *Save changes* and *Don't save* in `ACTIONS`, *Cancel
 
 * *Keyboard shortcuts*: Ctrl+N New job, Ctrl+O Open…, Ctrl+S Save (Save as… for a job without
   a file), Ctrl+Shift+S Save as…, Ctrl+Z Undo, Ctrl+Y and Ctrl+Shift+Z Redo (⌘ for Ctrl on a
-  Mac); Delete removes what the inspector shows (Remove operation, Remove part) or, with
-  nothing selected, the setup the Setup tab shows (Remove setup); Enter in a field of an
+  Mac); Delete removes the node selected in the job tree (M2b.17): an operation, a part, a
+  tool of the job or a setup (Remove operation, Remove part, Remove tool, Remove setup), and
+  nothing on any other node; Enter in a field of an
   editor applies that editor (the operation, part, setup and tool editors and the new ones);
   F fits the 3D view, 1–4 are its Top, Front, Right and Iso views; Space plays and pauses an
   open playback, or opens one (Play back). A key fires only where it cannot mean something
@@ -2449,13 +2542,15 @@ stock and origin stay in view; a canvas smaller than 160 × 100 points has none.
 * no setup: *Add a setup*, the Job tab's *Add setup* (the new setup's editor);
 * no operation: *Choose an operation* (the Toolpaths tab);
 * not calculated, or changed since: *Calculate this setup*, the Toolpaths tab's *Calculate
-  setup* (`job.run`, and `sim.render_png` after `verification_failed`);
+  setup* (`job.run`, and `sim.render_png` and `sim.stock` after `verification_failed`);
 * a calculation of the job as it is now that failed verification: *Show the findings* (the
   Verify tab);
 * one that failed otherwise: *Show the error* (the Messages tab).
 
 Each button runs the same code as its ribbon counterpart and is in the table of actions
-(`actions.rs`). There is no empty state while a toolpath or a playback is shown. The view
+(`actions.rs`). There is no empty state while a playback, or a toolpath of the job as it is,
+is shown; over a toolpath that is out of date, or a program that failed verification, the
+strip says so (M2b.13, above). The view
 still lists the scene's other diagnostics above the canvas (a part's import warnings, for
 example).
 
@@ -2506,12 +2601,13 @@ parts) excepted.
   value itself is on hovering it. It is display only and reads the operation's own value
   (rule 7).
 * *Contours from 1*: the 3D view's pick label ("Contour 1 of plate"), the inspector's and the
-  left panel's picks ("Contours 1, 4"), and the selection's Contours and Regions fields number
+  job tree's picks ("Contours 1, 4"), and the selection's Contours and Regions fields number
   from 1, as people count; the job still counts from 0 (`Kind::IntList { first: 1 }` adds and
   subtracts one, and 0 is an error beside the field).
-* *Names*: the inspector's heading and the left panel's rows name an operation as its id and
-  its kind in words ("finish · Raster finishing"); a part's row shows its format in words
-  ("plate · DXF drawing · mm") with its file's name and path on hovering it, and the part
+* *Names*: the inspector's heading names an operation as its id and its kind in words
+  ("finish · Raster finishing"), the job tree's row the kind only where the id does not say it
+  (M2b.17); a part's row shows its format in words ("plate", "DXF drawing · mm") with its
+  file's name and path on hovering it, and the part
   editor its format and file name ("DXF drawing · plate.dxf"), the whole path in the tooltip.
 
 Tests: `labels::tests` (one per enum against the schema, the tool axis in words, contours from
@@ -2519,6 +2615,133 @@ Tests: `labels::tests` (one per enum against the schema, the tool axis in words,
 `words_tests` (the picker writes the format's values on an existing and a new setup, choices
 show words and send the format's values, contours are written from 0, the part's file name).
 The pocket script picks its origin on the drawing and stays byte-identical to the CLI.
+
+**Built: placement (M2b.16, UX-9, D59).** `pathcraft_ui_egui::placement` places a part on the
+stock and says when it or the stock does not fit, from what the shell already has: the 3D
+view's scene of the selected setup (each part's box and the stock box in the workpiece frame,
+and `wcs_origin`, the frame's zero in the job frame), the open job and `machine.list` (each
+linear axis with its direction and travel, §9). No command runs for a notice.
+
+* *Presets*: the part's inspector shows "Place on the stock of <setup>" above its editor:
+  *Centre on the stock top* (in the accent), *Centre on the stock* (X and Y; the height
+  stays), *Top on the stock top*, *Bottom on the stock bottom* (X and Y stay), the four corners
+  in X and Y as they lie seen from above (*Back left corner* … *Front right corner*; left is
+  X min and front Y min, as the origin corner picker says; the height stays) and *Part zero on
+  the origin* (the file's 0, 0, 0 on the setup's coordinate origin). Each is one `job.edit` of
+  `/parts/<i>/transform` (one undo step, "place part plate: centre on the stock top of setup
+  top"); one that changes nothing sends nothing and says so. The move is worked out in the
+  workpiece frame, whose +Z side of the stock is its top, and goes back to the job frame
+  through the setup's orientation (a move `d` there is `Rᵀ d` in the job frame, rule 7); the
+  part's rotation, scale and mirror stay, and only the coordinates that move change, rounded to
+  0.0001 mm (the scene's points are `f32`; a drawing's arcs come as chords within 0.01 mm). A
+  drawing is flat: its top and bottom are its plane, and its depth comes from its operations,
+  which the group's hint says. With several setups the presets use the selected one's stock,
+  and the hint says the part moves for every setup. They are disabled, with the reason in the
+  group and in their tooltips, without a setup, while the view has no scene of the setup, when
+  the stock is made from this part (it moves with it), and while the part's editor holds
+  values not applied (a preset would replace them). The review's case (W2): corpus 07's
+  drawing lands on the stock's bottom corner; *Centre on the stock top* puts it at
+  (10, 10, 15), the corpus job's transform.
+* *Notices* (D59): a used part of the selected setup (its operations' parts, the part its stock
+  is made from and the one it is verified against; every part while it names none) lying
+  more than 0.001 mm outside the stock, `part_outside_stock` ("Part plate sticks out of the
+  stock of setup top: 30 mm past its right side (X max)"), and a stock longer along a linear
+  machine axis than the axis travels, `stock_over_travel` (the box projected on the axis's
+  direction, the workpiece frame's axes taken as the machine's at all rotary joints 0; a
+  machine with a rotary axis gets no travel notice until M6). They are warnings of the
+  Messages tab's scope *placement notice* (`Messages::set_notices`), worked out again whenever
+  the view loads: a notice stays while its condition does and moves to *Earlier* when it goes,
+  never shows a toast, and its button shows the part's move or the setup's stock (a pointer
+  into the job). In the 3D view each outlines its box in the warning colour with a short label
+  (`ViewNotice`). The job stays valid, and the oracle still judges what the program does.
+* *Triad*: the canvas's top left corner shows the frame's X, Y and Z (red, green, blue) as the
+  camera sees them, foreshortened, an axis seen end-on without an arrow, in the job frame too
+  (`View3d::corner_triad`; review finding V5); the coordinate origin at the frame's zero is
+  M2b.10's. Showing the origin while the corner picker is hovered was left out: the picker is
+  a form field, and the stock it would show is the one being edited.
+
+Tests (`placement::tests`): every preset's move on a box, back through a turned workpiece
+frame, the rotation kept, rounding and non-finite values; on corpus 07's drawing every preset
+as one `job.edit` and one undo step (undone and redone), nothing sent when it changes nothing,
+and *Centre on the stock top* giving the corpus job's transform; on the corpus 01 block turned
+90° about Z the box centred on the stock top and its rotation kept, and the presets waiting
+while the editor holds values; two setups (the selected one's stock) and the reasons; the
+notices' wording, the travel of a rotary or incomplete machine, and in the shell both notices
+appearing, outlined, not toasting, located and going with their condition (an edit, an undo,
+the setup removed); the triad seen from the top and the front. The presets are in
+`every_ui_action_maps_to_a_registry_id`, and the snapshot example has the screens `placement`,
+`placed`, `part-outside` and `stock-over-travel`.
+
+**Built: the job tree, step 1 (M2b.17, UX-10, D56).** The left panel is one tree
+(`pathcraft_ui_egui::job_tree`) in the order work is done in the shop: **Machine**; **Tools**,
+the job's tools and under them the user's **Tool library** (M2b.25) with its tools, folded at
+first; **Parts**; then each **setup** with its **Stock**, **Origin**, **Workholding** and
+**Clearance**, its operations in run order, and its **Program**. It replaces the Setup and
+Geometry & operations tabs, the tool library window and the strip's setup selector:
+
+* *Rows.* Each row is one line: a fold chevron where the node has rows under it, the node's
+  icon (PathCraft's own, drawn in code: machine, tool, library, part, setup, stock, origin,
+  workholding, clearance, each operation kind, program; `icons.rs`), its name and one key
+  value in the hint colour ("pocket · to -4 mm · T1", "Aluminium · box 80 × 60 × 15 mm",
+  "top front left corner · G54"; finding E9: no repeated id and kind), and for an operation
+  and a program its status at the right end (an operation: verified, out of date, failed with
+  its code, disabled; a program: not calculated, without operations, out of date, or the
+  calculation's verdict in the Verify tab's words, `findings::Verdict` of M2b.12: passed,
+  passed with N warnings in the warning colour, D57, failed with N blocking findings). Texts are cut to the panel's width with the whole text on hovering,
+  never wrapped. The active setup's row carries an accent bar. The rows are built as data
+  first (`Shell::tree_rows`, one flat list) and drawn after, so the tree is tested without
+  drawing it and a row can be walked to with the keyboard (M2b.24); M2b.18's placeholder rows
+  are further rows of that list.
+* *Labels.* Each row's accessibility label names its node, which tests and agents click:
+  "Machine of the job", "Tools of the job", "Tool flat6", "Tool library", "Library tool
+  flat6.35", "Parts of the job", "Part plate", "Setup top", "Stock of top", "Origin of top",
+  "Workholding of top", "Clearance of top", "Operation pocket", "Program of top"; its value is
+  the row's text with its status ("pocket, to -4 mm · T1, out of date"), and a selected
+  row is toggled on. A fold button is "Fold Tool library" or "Unfold Setup top". An item being
+  added shows as a row while its editor is open ("New tool", "New setup", "New operation",
+  under the active setup). The inspector's heading of a node is labelled "Inspector: …", apart
+  from its row.
+* *Selection.* A row only selects its node (`Selection`; it runs no command, `actions::LOCAL`
+  says so through `job_tree::is_tree_label`). A setup's node, one of its four items, its
+  program or one of its operations makes that setup the active one: the tree is the setup
+  selector (D56), and the 3D view, the bottom panel, the export and new operations follow it.
+  Folding changes nothing else; the library starts folded, the rest unfolded. A node
+  selected from elsewhere (*Locate*, a pick, a ribbon button) is scrolled into view.
+* *The inspector edits every node* with the editors that were in the tabs and the window: the
+  machine (its choice, *Machine*, one `job.edit` of `/machine`, its axes and dialect), the tools
+  and parts as groups (what they hold, where one is added), a job tool (*Save to library*,
+  *Save as preset for <material>*, its editor, *Remove tool*), a new tool (*Add the tool*,
+  *Cancel new tool*), the library and a library tool (*Add to job*, *Remove from library*), a
+  part (M2b.16's placement presets above its editor, on the stock of the setup the tree made
+  active), a setup and a new setup, an operation and a new one, and a program: its state, its
+  files with their lines, whether it can be exported and why not, the last export, and *Open
+  the G-code tab* and *Open the Verify tab*. A setup's stock, origin, workholding and
+  clearance nodes show the setup's editor scrolled to that field (`Form::reveal`), opening
+  its Advanced section for workholding and clearance, without marking or focusing it.
+* *Ribbon.* The Job tab's Tools group has *Add tool* (the new tool's editor) and *Show tool
+  library* (the library's node, unfolded); *Add setup* selects the new setup's node, *Show
+  parts* the parts' node, and the Toolpaths tab's Add buttons the new operation's. The strip
+  holds Calculate all and the job status.
+* *What points somewhere selects a node*: *Locate* and a message's button (a field of an
+  operation, setup, part or tool; `/machine` the machine's node; a calculation's findings the
+  setup's program), the Verify tab's *Locate* (the finding's operation), and a pick in the 3D
+  view (a part, the drawing of a contour, a segment's operation), whose picks the tree marks
+  under the part's or the operation's row. Delete (M2b.14) removes the selected operation,
+  part, tool of the job or setup; on any other node it removes nothing.
+* *`ui.state`* says `"left_tab": "Job tree"` and gives `selected_node`, the selected row's
+  label (additive, control-protocol.md).
+* *Tests* (`job_tree::tests`): the pocket job's rows in shop order with their texts, depths and
+  labels, each in the accessibility tree; statuses after a calculation, an edit and a failed
+  verification; every node selected by its label with its editor in the inspector and no
+  command run; a setup item revealing its field; any of a setup's nodes making it active and
+  a new operation going there; the rows of new items; folding; a removed node leaving the
+  tree; rows one line high inside the panel at 800 × 600 with a long name, and a node
+  selected from elsewhere scrolled into view there (it was not before); the texts of
+  every stock shape, origin, workholding and clearance. The harness's helpers
+  (`build_pocket_job`, `build_part_setup`, `fill_new_setup`) and every UI test go through the
+  tree; the byte-identical pocket script and `every_ui_action_maps_to_a_registry_id` (which
+  now clicks every kind of node, the fold buttons and the program's buttons) pass. Snapshot
+  screens `machine` and `program`.
 
 Four rules make verification visible:
 

@@ -133,9 +133,10 @@ fn the_editors_build_the_same_job_as_the_commands() {
 fn calculate_marks_operations_and_edits_make_them_out_of_date() {
     let mut h = ui(shell_with(files()));
     build_pocket_job(&mut h);
-    click(&mut h, "Geometry & operations");
     assert_eq!(h.state().op_status("pocket"), Some(OpStatus::OutOfDate));
-    h.get_by_label("out of date");
+    // The job tree's row shows the status (its accessibility value is the row's text).
+    let row = |h: &Harness<'_, Shell>| h.get_by_label("Operation pocket").value();
+    assert!(row(&h).unwrap().ends_with(", out of date"), "{:?}", row(&h));
     h.get_by_label("Job status: 1 of 1 operations out of date · unsaved");
 
     click(&mut h, "Calculate all");
@@ -148,9 +149,9 @@ fn calculate_marks_operations_and_edits_make_them_out_of_date() {
     // The calculation, then the 3D view reloading what it generated.
     let ids: Vec<&str> = h.state().log().iter().map(|r| r.id.as_str()).collect();
     assert_eq!(ids[ids.len() - 2..], ["job.run", "view.scene"]);
-    h.get_by_label("verified");
+    assert!(row(&h).unwrap().ends_with(", verified"), "{:?}", row(&h));
     h.get_by_label(
-        "Job status: all 1 operations verified · last result: setup top: verified · unsaved",
+        "Job status: all 1 operations up to date · last result: setup top passed · unsaved",
     );
     let run = h.state().calculation("top").unwrap().as_ref().unwrap();
     assert_eq!(run["files"].as_array().unwrap().len(), 1);
@@ -178,13 +179,13 @@ fn calculate_marks_operations_and_edits_make_them_out_of_date() {
     click(&mut h, "Redo");
     assert_eq!(h.state().op_status("pocket"), Some(OpStatus::OutOfDate));
     click(&mut h, "Undo");
-    click(&mut h, "Setup");
-    click(&mut h, "Advanced setup fields");
+    click(&mut h, "Clearance of top");
     type_into(&mut h, "Safe Z (mm)", "30");
     click(&mut h, "Apply setup");
     assert_eq!(h.state().op_status("pocket"), Some(OpStatus::OutOfDate));
 
     // A disabled operation is not calculated.
+    click(&mut h, "Operation pocket");
     click(&mut h, "Enabled");
     click(&mut h, "Apply operation");
     assert_eq!(h.state().op_status("pocket"), Some(OpStatus::Disabled));
@@ -209,11 +210,11 @@ fn a_failed_calculation_is_shown() {
     let m = h.state().messages().current()[0].clone();
     assert_eq!(m.severity, pathcraft_engine::Severity::Error, "{m:?}");
     assert_eq!(m.scope, crate::messages::Scope::Calc("top".into()));
-    // The job status and the Verify tab's heading name the setup, and so does the message.
-    assert_eq!(h.get_all_by_label_contains("setup top: ").count(), 2);
+    // The job status and the Verify tab's heading name the setup in the same words, and so
+    // does the message.
     h.get_by_label_contains("Verification of setup top: not verified (");
     h.get_by_label_contains(
-        "Job status: 1 of 1 operations out of date · last result: setup top: failed",
+        "Job status: 1 of 1 operations failed · last result: setup top not verified (",
     );
     click(&mut h, "Messages");
     h.get_by_label("· calculation of setup top");
@@ -231,7 +232,7 @@ fn a_failed_calculation_is_shown() {
 fn bad_field_input_is_shown_and_nothing_is_sent() {
     let mut h = ui(shell_with(files()));
     click(&mut h, "New job");
-    click(&mut h, "Edit tools");
+    click(&mut h, "Add tool");
     let before = h.state().log().len();
     type_into(&mut h, "Tool id", "flat6");
     type_into(&mut h, "Cutter diameter (mm)", "abc");
@@ -309,7 +310,7 @@ fn bad_field_input_is_shown_and_nothing_is_sent() {
 fn the_tool_library_edits_ball_and_bull_nose_cutters() {
     let mut h = ui(shell_with(files()));
     click(&mut h, "New job");
-    click(&mut h, "Edit tools");
+    click(&mut h, "Add tool");
     for (label, text) in [
         ("Tool id", "ball6"),
         ("Tool name", "6 mm ball"),
@@ -389,7 +390,7 @@ fn a_rejected_edit_is_shown_with_its_location() {
     };
     let edits = sent(&h);
     // A stock with max below min.
-    click(&mut h, "Setup");
+    click(&mut h, "Stock of top");
     type_into(&mut h, "Stock max (mm) z", "-5");
     click(&mut h, "Apply setup");
     assert_eq!(h.state().job().cloned(), before);
@@ -423,9 +424,7 @@ fn a_rejected_edit_is_shown_with_its_location() {
 
     // A tool renamed while an operation still uses it: the problem lies outside the tool's
     // editor, so it is listed with its place in the job.
-    click(&mut h, "Job");
-    click(&mut h, "Edit tools");
-    click(&mut h, "T1 flat6 · 6 mm flat");
+    click(&mut h, "Tool flat6");
     type_into(&mut h, "Tool id", "flat7");
     click(&mut h, "Apply tool");
     assert_eq!(h.state().job().cloned(), before);
@@ -438,14 +437,19 @@ fn a_rejected_edit_is_shown_with_its_location() {
     );
 }
 
-/// The Setup tab shows the machine's axes and dialect, and changing it is one `job.edit`.
+/// The machine's node shows the machine's axes and dialect, and changing it is one
+/// `job.edit`.
 #[test]
-fn the_setup_tab_shows_and_changes_the_machine() {
+fn the_machine_node_shows_and_changes_the_machine() {
     let mut h = ui(shell_with(files()));
     click(&mut h, "New job");
+    assert_eq!(
+        h.get_by_label(crate::job_tree::MACHINE).value().as_deref(),
+        Some("Machine, generic-grbl-300x300")
+    );
+    click(&mut h, crate::job_tree::MACHINE);
     h.get_by_label("Axes: X (linear), Y (linear), Z (linear)");
     h.get_by_label("Controller dialect: grbl-1.1");
-    h.get_by_label("The job has no setup yet: Add setup (Job tab)");
     choose(&mut h, "Machine", "generic-linuxcnc-400x300");
     let job = h.state().job().unwrap();
     assert_eq!(
@@ -538,9 +542,9 @@ fn file_actions_report_their_errors() {
     assert_eq!(h.state().setups, ["s"], "{:?}", h.state().problem_lines());
 }
 
-/// The strip's setup selector chooses what the left panel shows.
+/// The job tree chooses the active setup (D56): there is no other setup selector.
 #[test]
-fn the_setup_selector_picks_the_setup_shown() {
+fn the_job_tree_picks_the_active_setup() {
     let mut h = ui(shell_with(files()));
     click(&mut h, "New job");
     for id in ["first", "second"] {
@@ -548,12 +552,22 @@ fn the_setup_selector_picks_the_setup_shown() {
         crate::harness::fill_new_setup(&mut Script::new(&mut h), id, [10, 10, 10]);
         click(&mut h, "Add the setup");
     }
-    h.get_by_label("Setup second");
-    choose(&mut h, "Active setup", "first");
-    h.get_by_label("Setup first");
+    // The setup added last is the active one; selecting another setup's node in the job
+    // tree makes it active (D56: the tree is the setup selector).
+    assert_eq!(h.state().selected_setup(), Some("second"));
+    assert!(h.state().tree_row("Setup second").unwrap().active);
+    click(&mut h, "Setup first");
+    assert_eq!(h.state().selected_setup(), Some("first"));
+    assert!(h.state().tree_row("Setup first").unwrap().active);
+    assert!(!h.state().tree_row("Setup second").unwrap().active);
+    // Its stock's node, its program's, too.
+    click(&mut h, "Program of second");
+    assert_eq!(h.state().selected_setup(), Some("second"));
+    click(&mut h, "Stock of first");
+    assert_eq!(h.state().selected_setup(), Some("first"));
     click(&mut h, "Remove setup");
     assert_eq!(h.state().setups, ["second"]);
-    h.get_by_label("Setup second");
+    assert_eq!(h.state().selected_setup(), Some("second"));
 }
 
 /// Profile and drill editors write every field they show; a multi-axis value the build cannot
@@ -620,8 +634,7 @@ fn profile_drill_and_rotary_values_go_through_the_engine() {
 
     // Rotary workholding is in the format (golden rule 7) but not machinable in v1.
     let before = h.state().job().cloned();
-    click(&mut h, "Setup");
-    click(&mut h, "Advanced setup fields");
+    click(&mut h, "Workholding of top");
     choose(&mut h, "Workholding", "On a rotary axis");
     type_into(&mut h, "Rotary joint", "A");
     click(&mut h, "Apply setup");

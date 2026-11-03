@@ -94,8 +94,15 @@ pub mod code {
     /// One apply of an editor found several fields empty or not readable; each is listed
     /// under this one message.
     pub const FIELDS_TO_FIX: &str = "fields_to_fix";
+    /// A part lies (partly) outside its setup's stock: a notice, the job stays valid (D59,
+    /// M2b.16).
+    pub const PART_OUTSIDE_STOCK: &str = "part_outside_stock";
+    /// A setup's stock is larger than the machine's travel: a notice (D59, M2b.16).
+    pub const STOCK_OVER_TRAVEL: &str = "stock_over_travel";
+    /// A placement preset could not work out the part's new place (M2b.16).
+    pub const CANNOT_PLACE: &str = "cannot_place";
 
-    pub const ALL: [&str; 22] = [
+    pub const ALL: [&str; 25] = [
         START_UP,
         INVALID_FIELD,
         NOTHING_CHANGED,
@@ -118,6 +125,9 @@ pub mod code {
         LIBRARY_SAVED,
         REQUIRED_FIELD,
         FIELDS_TO_FIX,
+        PART_OUTSIDE_STOCK,
+        STOCK_OVER_TRAVEL,
+        CANNOT_PLACE,
     ];
 }
 
@@ -294,6 +304,32 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
          was sent; each is listed below and marked beside its field.",
         "Fill in or correct the marked fields and apply again.",
     ),
+    ui(
+        code::PART_OUTSIDE_STOCK,
+        "Part outside the stock",
+        "The part, as it is placed, does not lie wholly inside the stock of the selected setup, \
+         so the program cuts air or the part is not where the material is. This is a notice: \
+         the job stays valid, and verification still judges what the program does.",
+        "Place the part on the stock: select it and use a preset (Centre on the stock top, a \
+         corner), or check its move and the stock's size.",
+    ),
+    ui(
+        code::STOCK_OVER_TRAVEL,
+        "Stock larger than the machine's travel",
+        "The stock of the selected setup is longer along one of the machine's axes than that \
+         axis can travel, so the tool cannot reach all of it in one setup. This is a notice: \
+         the job stays valid, and verification still checks every move against the machine's \
+         limits.",
+        "Check the stock's size and the machine; cut the part in several setups or on a larger \
+         machine.",
+    ),
+    ui(
+        code::CANNOT_PLACE,
+        "Part not placed",
+        "A placement preset could not work out where to put the part (the message says why), \
+         so nothing was sent.",
+        "Reload the 3D view and try again, or type the part's move in its editor.",
+    ),
 ];
 
 /// The explanation of an engine code or of one of the shell's own.
@@ -327,6 +363,9 @@ pub enum Scope {
     Calc(String),
     /// The export of a setup.
     Export(String),
+    /// The notices of the selected setup (D59, M2b.16): no action's; worked out again
+    /// whenever the 3D view loads, they stay while their condition stands.
+    Notice,
 }
 
 impl Scope {
@@ -340,6 +379,7 @@ impl Scope {
             Scope::Drop => "dropped files".to_owned(),
             Scope::Calc(s) => format!("calculation of setup {s}"),
             Scope::Export(s) => format!("export of setup {s}"),
+            Scope::Notice => "placement notice".to_owned(),
             Scope::Edit(key) => match key.split_once(':') {
                 Some(("op", id)) => format!("operation {id}"),
                 Some(("setup", id)) => format!("setup {id}"),
@@ -467,7 +507,7 @@ pub enum Target {
     /// An editor (its key, as in [`Scope::Edit`]) and a field in it (a pointer into the value
     /// it edits; empty for the editor itself).
     Field { editor: String, pointer: String },
-    /// The machine choice in the Setup tab.
+    /// The machine choice, in the inspector of the job tree's machine node.
     Machine,
     /// A line (1-based) of a file (an index into the selected setup's files) in the G-code tab.
     Gcode { file: usize, line: usize },
@@ -516,9 +556,48 @@ impl Messages {
         let start = self.action_start;
         let (keep, go): (Vec<Message>, Vec<Message>) = std::mem::take(&mut self.current)
             .into_iter()
-            .partition(|m| m.seq >= start || m.scope == Scope::Start);
+            .partition(|m| m.seq >= start || matches!(m.scope, Scope::Start | Scope::Notice));
         self.current = keep;
         self.retire(go);
+    }
+
+    /// The notices that stand now (D59, M2b.16), each a warning of [`Scope::Notice`] with its
+    /// code, text and place: they replace the notices shown, which move to *Earlier* unless
+    /// they are the same. They belong to no action: the action under way keeps its count, and
+    /// a notice never shows a toast.
+    pub fn set_notices(&mut self, notices: Vec<(&str, String, Location)>) {
+        let shown: Vec<(&str, &str, Option<&Location>)> = self
+            .current
+            .iter()
+            .filter(|m| m.scope == Scope::Notice)
+            .map(|m| (m.code.as_str(), m.text.as_str(), m.location.as_ref()))
+            .collect();
+        let wanted: Vec<(&str, &str, Option<&Location>)> = notices
+            .iter()
+            .map(|(c, t, l)| (*c, t.as_str(), Some(l)))
+            .collect();
+        if shown == wanted {
+            return;
+        }
+        let (go, keep): (Vec<Message>, Vec<Message>) = std::mem::take(&mut self.current)
+            .into_iter()
+            .partition(|m| m.scope == Scope::Notice);
+        self.current = keep;
+        self.retire(go);
+        for (code, text, location) in notices {
+            self.add(Message {
+                seq: 0,
+                severity: Severity::Warning,
+                code: code.to_owned(),
+                text,
+                location: Some(location),
+                field: None,
+                scope: Scope::Notice,
+                command: None,
+                part_of: None,
+                headline: None,
+            });
+        }
     }
 
     /// Every current message moves to *Earlier* (the user's *Clear messages*).
@@ -965,8 +1044,7 @@ impl Shell {
         match target {
             Target::Field { editor, pointer } => self.open_editor(&editor, &pointer, note),
             Target::Machine => {
-                self.ws.new_setup = false;
-                self.left = crate::LeftTab::Setup;
+                self.select(Selection::Machine);
                 true
             }
             Target::Gcode { file, line } => {
@@ -981,6 +1059,14 @@ impl Shell {
                 true
             }
             Target::Point(p) => {
+                // A finding of the setup's calculation at that point: located as the Verify
+                // tab's *Locate* does, into playback (M2b.13).
+                let finding = self
+                    .verify_report()
+                    .and_then(|r| r.findings.iter().position(|f| f.point == Some(p)));
+                if let Some(i) = finding {
+                    return self.locate(i);
+                }
                 if self.ws.job.is_some()
                     && self.setup.is_some()
                     && (self.view_stale || self.view_setup != self.setup)
@@ -993,77 +1079,40 @@ impl Shell {
                 if !self.setups.contains(&s) {
                     return false;
                 }
-                self.setup = Some(s);
+                // The setup's program in the job tree, its findings in the Verify tab.
+                self.select(Selection::Program(s));
                 self.bottom = BottomTab::Verify;
                 true
             }
         }
     }
 
-    /// Selects the item of `editor`, shows its editor and asks it to focus the field at
-    /// `pointer`, marked with `note`.
+    /// Selects the node of `editor` in the job tree, so the inspector shows its editor, and
+    /// asks the editor to focus the field at `pointer`, marked with `note`.
     fn open_editor(&mut self, editor: &str, pointer: &str, note: String) -> bool {
         let Some(j) = self.ws.job.as_ref() else {
             return false;
         };
         let (kind, id) = editor.split_once(':').unwrap_or((editor, ""));
-        match kind {
-            "op" => {
-                let Some((s, _)) = j.find_op(id) else {
-                    return false;
-                };
-                self.setup = j
-                    .setups()
-                    .get(s)
-                    .and_then(|x| x["id"].as_str())
-                    .map(str::to_owned);
-                self.ws.selection = Selection::Op(id.to_owned());
-                self.left = crate::LeftTab::GeometryOps;
+        let node = match kind {
+            "op" if j.find_op(id).is_some() => Selection::Op(id.to_owned()),
+            // The editor of a new item is shown only while it is open.
+            "new-op" if matches!(self.ws.selection, Selection::NewOp(_)) => {
+                self.ws.selection.clone()
             }
-            "new-op" => {
-                if !matches!(self.ws.selection, Selection::NewOp(_)) {
-                    return false;
-                }
-                self.left = crate::LeftTab::GeometryOps;
-            }
-            "setup" => {
-                if j.setup_index(id).is_none() {
-                    return false;
-                }
-                self.setup = Some(id.to_owned());
-                self.ws.new_setup = false;
-                self.left = crate::LeftTab::Setup;
-            }
-            "new-setup" => {
-                if !self.ws.new_setup {
-                    return false;
-                }
-                self.left = crate::LeftTab::Setup;
-            }
-            "part" => {
-                if j.position("parts", id).is_none() {
-                    return false;
-                }
-                self.ws.selection = Selection::Part(id.to_owned());
-                self.left = crate::LeftTab::GeometryOps;
-            }
-            "tool" => {
-                if j.position("tools", id).is_none() {
-                    return false;
-                }
-                self.ws.tools_open = true;
-                self.ws.tool_sel = Some(id.to_owned());
-            }
-            "new-tool" => {
-                self.ws.tools_open = true;
-                self.ws.tool_sel = None;
-            }
+            "setup" if j.setup_index(id).is_some() => Selection::Setup(id.to_owned()),
+            "new-setup" if self.ws.selection == Selection::NewSetup => Selection::NewSetup,
+            "part" if j.position("parts", id).is_some() => Selection::Part(id.to_owned()),
+            "tool" if j.position("tools", id).is_some() => Selection::Tool(id.to_owned()),
+            "new-tool" => Selection::NewTool,
             _ => return false,
-        }
+        };
+        self.select(node);
         self.ws.focus = (!pointer.is_empty()).then(|| crate::workspace::Focus {
             editor: editor.to_owned(),
             pointer: pointer.to_owned(),
             note,
+            reveal: false,
         });
         true
     }
@@ -1458,7 +1507,7 @@ pub fn button_for(target: Option<&Target>) -> (&'static str, Icon, &'static str)
         Some(Target::Machine) => (
             SHOW_MACHINE,
             Icon::Locate,
-            "Show the machine in the Setup tab",
+            "Show the machine in the job tree",
         ),
         Some(Target::Gcode { .. }) => (SHOW_LINE, Icon::Locate, "Show its line in the G-code tab"),
         Some(Target::Point(_)) => (SHOW_PLACE, Icon::Locate, "Centre the 3D view on its place"),

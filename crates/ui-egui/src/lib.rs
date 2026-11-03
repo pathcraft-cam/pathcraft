@@ -27,6 +27,7 @@ pub mod control;
 mod corner_picker;
 mod editors;
 pub mod empty_state;
+mod failed_view;
 pub mod files;
 pub mod findings;
 pub mod fonts;
@@ -34,9 +35,10 @@ mod form;
 #[cfg(any(test, feature = "harness"))]
 pub mod harness;
 pub mod icons;
+pub mod job_tree;
 mod labels;
-mod left_panel;
 pub mod messages;
+pub mod placement;
 mod ribbon;
 pub mod selection;
 mod shortcuts;
@@ -97,24 +99,6 @@ impl RibbonTab {
     }
 }
 
-/// The left panel's tabs; one is visible at a time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LeftTab {
-    Setup,
-    GeometryOps,
-}
-
-impl LeftTab {
-    pub const ALL: [LeftTab; 2] = [LeftTab::Setup, LeftTab::GeometryOps];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            LeftTab::Setup => "Setup",
-            LeftTab::GeometryOps => "Geometry & operations",
-        }
-    }
-}
-
 /// The bottom panel's tabs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BottomTab {
@@ -167,7 +151,7 @@ impl CommandRecord {
 pub struct Shell {
     dispatch: Box<dyn Dispatch>,
     ribbon: RibbonTab,
-    left: LeftTab,
+
     bottom: BottomTab,
     /// The setups of the open job and the selected one (filled from M2.3 on).
     setups: Vec<String>,
@@ -238,7 +222,7 @@ impl Shell {
         Shell {
             dispatch,
             ribbon: RibbonTab::Job,
-            left: LeftTab::Setup,
+
             bottom: BottomTab::Verify,
             setups: Vec::new(),
             setup: None,
@@ -286,7 +270,8 @@ impl Shell {
             params["setup"] = json!(s);
         }
         let result = self.call("view.scene", params);
-        self.view.load(result);
+        // With the last calculation's program, failing or out of date (M2b.13).
+        self.load_scene(result);
         // The coordinate origin is named after the setup's work offset register.
         let register = self
             .ws
@@ -301,6 +286,8 @@ impl Shell {
         self.view.set_origin_label(register);
         self.view_stale = false;
         self.view_setup = self.setup.clone();
+        // The placement notices of the new scene (M2b.16, D59).
+        self.update_notices();
         // The status bar, drawn before the view, shows the scene's bounding boxes.
         self.repaint = true;
     }
@@ -324,10 +311,6 @@ impl Shell {
 
     pub fn ribbon_tab(&self) -> RibbonTab {
         self.ribbon
-    }
-
-    pub fn left_tab(&self) -> LeftTab {
-        self.left
     }
 
     pub fn bottom_tab(&self) -> BottomTab {
@@ -372,7 +355,7 @@ impl Shell {
             }
             Err(e) => self.notice(format!("command.list failed: {}: {}", e.code, e.message)),
         }
-        // The machine library, for new jobs and the Setup tab.
+        // The machine library, for new jobs and the machine node.
         match self.call("machine.list", json!({})) {
             Ok(v) => self.ws.machines = v["value"].as_array().cloned().unwrap_or_default(),
             Err(e) => self.notice(format!("machine.list failed: {}: {}", e.code, e.message)),
@@ -454,6 +437,7 @@ impl Shell {
                         self.view.load(Err(e));
                         self.view_stale = false;
                         self.view_setup = None;
+                        self.update_notices();
                     }
                 }
                 self.central = ui.max_rect();
@@ -478,7 +462,7 @@ impl Shell {
         self.view_action(action);
         self.view_clicks();
         self.follow_playback();
-        self.tools_window(ui.ctx());
+
         self.drop_hint(ui.ctx());
         let central = self.central;
         self.toast_ui(ui.ctx(), central);
@@ -542,6 +526,8 @@ mod bottom_tests;
 mod editor_tests;
 #[cfg(test)]
 mod empty_state_tests;
+#[cfg(test)]
+mod failed_view_tests;
 #[cfg(test)]
 mod file_tests;
 #[cfg(test)]

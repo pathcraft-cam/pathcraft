@@ -1,9 +1,11 @@
 //! The bottom panel (architecture §9.1, D42, M2.5), always visible, four tabs:
 //!
-//! * **Verify**: the findings of the selected setup's last calculation, grouped by severity,
-//!   each with where it points; *Locate* selects its operation, centres the 3D view on its point
-//!   and puts its G-code line in the G-code tab. Warnings stay listed until the job changes;
-//!   *Acknowledge* marks them, it never hides them.
+//! * **Verify**: the verdict on the selected setup's last calculation in words and colour,
+//!   and its findings grouped by severity, operation and kind, each kind with what it means for
+//!   the part, each finding with where it points, its numbers at 0.01 ([`crate::findings`],
+//!   M2b.12); *Locate* selects its operation, centres the 3D view on its point, opens playback
+//!   paused at its step (M2b.13) and puts its G-code line in the G-code tab. Warnings stay listed until the job changes; *Acknowledge*
+//!   marks them, it never hides them.
 //! * **G-code**: the posted programs of the selected setup's last calculation (one per tool
 //!   file), read-only, with the current line highlighted ([`Shell::set_gcode_line`], the hook
 //!   playback uses, M2.6).
@@ -18,8 +20,11 @@
 use crate::BottomTab;
 use crate::CommandRecord;
 use crate::Shell;
-use crate::findings::Finding;
+use crate::findings::Group;
 use crate::findings::Level;
+use crate::findings::VerifyReport;
+use crate::findings::count_of;
+use crate::findings::part_effect;
 use crate::icons::Icon;
 use crate::theme;
 use crate::theme::ActionButton;
@@ -127,8 +132,9 @@ impl Shell {
     }
 
     /// Click-to-locate: finding `index` of the selected setup. Selects its operation, centres
-    /// the 3D view on its point and makes its line the G-code tab's current line (switching to
-    /// that tab when the line is all there is). Returns whether anything was located.
+    /// the 3D view on its point, opens playback paused at its step for an oracle finding
+    /// (M2b.13) and makes its line the G-code tab's current line (switching to that tab when
+    /// the line is all there is). Returns whether anything was located.
     pub fn locate(&mut self, index: usize) -> bool {
         let Some(setup) = self.setup.clone() else {
             return false;
@@ -144,8 +150,7 @@ impl Shell {
         if let Some(op) = &f.op
             && self.ws.job.as_ref().and_then(|j| j.find_op(op)).is_some()
         {
-            self.ws.selection = Selection::Op(op.clone());
-            self.left = crate::LeftTab::GeometryOps;
+            self.select(Selection::Op(op.clone()));
             found = true;
         }
         if let Some(p) = f.point {
@@ -155,6 +160,8 @@ impl Shell {
             }
             found |= self.view.look_at(p);
         }
+        // Playback paused at the finding's step, with the tool shown (M2b.13).
+        found |= self.play_to_finding(&f);
         if let Some(g) = f.gcode
             && g.file < self.program_files(&setup).len()
         {
@@ -219,105 +226,64 @@ impl Shell {
             return;
         }
         let r = &calc.report;
-        let verdict = match (&calc.outcome, r.pass) {
-            (Ok(_), _) => "passed".to_owned(),
-            (Err(_), Some(false)) => "failed".to_owned(),
-            (Err((code, _)), _) => format!("not verified ({code})"),
-        };
-        let mut head = format!("Verification of setup {setup}: {verdict}");
+        // The verdict in words and its colour (D57): never a clean pass while warnings stand.
+        let verdict = calc.verdict();
+        theme::status(
+            ui,
+            verdict.severity(),
+            format!("Verification of setup {setup}: {}", verdict.words()),
+        );
+        // The counts are the report's: every finding, listed or not.
+        let mut counts = Vec::new();
         if let Some(c) = r.coverage_pct {
-            head.push_str(&format!(" · coverage {c:.1} %"));
+            counts.push(format!("Coverage {c:.1} %"));
         }
-        let warnings = r.count(Level::Warning);
-        head.push_str(&format!(
-            " · {} blocking, {warnings} warnings ({} acknowledged), {} info",
-            r.count(Level::Block),
-            warnings.saturating_sub(r.open_warnings()),
-            r.count(Level::Info),
-        ));
-        let verdict_severity = match (&calc.outcome, r.count(Level::Block)) {
-            (Ok(_), 0) => theme::Severity::Ok,
-            _ => theme::Severity::Error,
-        };
-        theme::status(ui, verdict_severity, head);
-        for (code, total) in &r.unlisted {
-            ui.weak(format!(
-                "{code}: {total} findings in all; the report lists the worst of them"
-            ));
-        }
-        let findings: Vec<(usize, Finding, bool)> = r
-            .findings
-            .iter()
-            .enumerate()
-            .map(|(i, f)| (i, f.clone(), r.acknowledged.contains(&i)))
-            .collect();
+        counts.push(format!("{} blocking", r.total(Level::Block)));
+        let warnings = r.total(Level::Warning);
+        let acknowledged = r.count(Level::Warning).saturating_sub(r.open_warnings());
+        counts.push(if acknowledged > 0 {
+            format!(
+                "{} ({acknowledged} acknowledged)",
+                count_of(warnings, "warning")
+            )
+        } else {
+            count_of(warnings, "warning")
+        });
+        counts.push(format!("{} info", r.total(Level::Info)));
+        theme::hint(ui, counts.join(" · "));
+        let groups = r.groups();
         let mut locate = None;
         let mut ack = None;
         for level in Level::ALL {
-            let group: Vec<&(usize, Finding, bool)> = findings
-                .iter()
-                .filter(|(_, f, _)| f.level == level)
-                .collect();
-            if group.is_empty() {
+            let in_level: Vec<&Group> = groups.iter().filter(|g| g.level == level).collect();
+            if in_level.is_empty() {
                 continue;
             }
             let color = match level {
-                Level::Block => ui.visuals().error_fg_color,
-                Level::Warning => ui.visuals().warn_fg_color,
-                Level::Info => ui.visuals().text_color(),
+                Level::Block => theme::color::ERROR,
+                Level::Warning => theme::color::WARNING,
+                Level::Info => theme::color::TEXT,
             };
-            let mut rows = |ui: &mut Ui| {
-                for (i, f, acked) in &group {
-                    ui.horizontal(|ui| {
-                        let locate_button = ActionButton::new("Locate").icon(Icon::Locate).small();
-                        if ui
-                            .add_enabled(f.locatable(), locate_button)
-                            .on_hover_text(
-                                "Select its operation, centre the 3D view on its point, show \
-                                 its G-code line",
-                            )
-                            .clicked()
-                        {
-                            locate = Some(*i);
-                        }
-                        if f.level == Level::Warning {
-                            if *acked {
-                                ui.weak("acknowledged");
-                            } else if ui.add(ActionButton::new("Acknowledge").small()).clicked() {
-                                ack = Some(*i);
-                            }
-                        }
-                        let c = if *acked {
-                            ui.visuals().weak_text_color()
-                        } else {
-                            color
-                        };
-                        let r = ui.colored_label(c, f.text());
-                        // The code's plain-language explanation (the Messages tab's table).
-                        if let Some(x) = crate::messages::explanation(&f.code) {
-                            r.on_hover_text(format!(
-                                "{}. {} What to do: {}",
-                                x.title, x.meaning, x.action
-                            ));
-                        }
-                    });
+            let mut show = |ui: &mut Ui| {
+                for g in &in_level {
+                    group_ui(ui, r, g, color, &mut locate, &mut ack);
                 }
             };
-            let heading = format!("{} ({})", level.heading(), group.len());
+            let heading = format!("{} ({})", level.heading(), r.total(level));
             if level == Level::Info {
                 egui::CollapsingHeader::new(heading)
                     .id_salt("verify_info")
-                    .show(ui, rows);
+                    .show(ui, show);
             } else {
                 let icon = match level {
                     Level::Block => Icon::Error,
                     _ => Icon::Warning,
                 };
                 theme::icon_text(ui, icon, color, heading);
-                rows(ui);
+                show(ui);
             }
         }
-        if findings.is_empty() {
+        if groups.is_empty() {
             ui.label("No findings");
         }
         if let Some(i) = ack {
@@ -531,6 +497,77 @@ impl Shell {
             self.panel.copied = Some(text);
         }
     }
+}
+
+/// One group of the Verify tab: its kind and operation with the count (listed or not), the
+/// kind's sentence on what it means for the part, its findings worst first, each with *Locate*
+/// and (a warning) *Acknowledge*, and how many more the report counts without listing them.
+/// An acknowledged warning stays listed, dimmed.
+fn group_ui(
+    ui: &mut Ui,
+    r: &VerifyReport,
+    g: &Group,
+    color: egui::Color32,
+    locate: &mut Option<usize>,
+    ack: &mut Option<usize>,
+) {
+    let heading = r.group_heading(g);
+    let op_salt = g.op.clone().unwrap_or_default();
+    egui::CollapsingHeader::new(egui::RichText::new(heading).color(color))
+        .id_salt(("verify_group", g.level, op_salt, g.code.as_str()))
+        .default_open(true)
+        .show(ui, |ui| {
+            if let Some(s) = part_effect(&g.code) {
+                theme::hint(ui, s);
+            }
+            for &i in &g.listed {
+                let Some(f) = r.findings.get(i) else {
+                    continue;
+                };
+                let acked = r.acknowledged.contains(&i);
+                ui.horizontal(|ui| {
+                    let locate_button = ActionButton::new("Locate").icon(Icon::Locate).small();
+                    if ui
+                        .add_enabled(f.locatable(), locate_button)
+                        .on_hover_text(
+                            "Select its operation, centre the 3D view on its point, show its \
+                             G-code line",
+                        )
+                        .clicked()
+                    {
+                        *locate = Some(i);
+                    }
+                    if f.level == Level::Warning {
+                        if acked {
+                            ui.weak("acknowledged");
+                        } else if ui.add(ActionButton::new("Acknowledge").small()).clicked() {
+                            *ack = Some(i);
+                        }
+                    }
+                    let c = if acked {
+                        ui.visuals().weak_text_color()
+                    } else {
+                        color
+                    };
+                    // Numbers at 0.01; the finding as reported, and its code's explanation, in
+                    // the tooltip.
+                    let mut tip = f.text();
+                    if let Some(x) = crate::messages::explanation(&f.code) {
+                        tip.push_str(&format!(
+                            "\n\n{}. {} What to do: {}",
+                            x.title, x.meaning, x.action
+                        ));
+                    }
+                    ui.colored_label(c, f.display()).on_hover_text(tip);
+                });
+            }
+            if g.unlisted > 0 {
+                ui.weak(format!(
+                    "{} more counted but not listed: the report lists only the worst of each kind",
+                    g.unlisted
+                ));
+            }
+        });
 }
 
 #[cfg(test)]

@@ -75,7 +75,8 @@ fn ui_state_reads_the_shell() {
     h.step();
     let s = answer(&rx).unwrap();
     assert_eq!(s["ribbon_tab"], "Job");
-    assert_eq!(s["left_tab"], "Setup");
+    assert_eq!(s["left_tab"], "Job tree");
+    assert_eq!(s["selected_node"], Value::Null);
     assert_eq!(s["bottom_tab"], "Commands");
     assert_eq!(s["setups"], json!([]));
     assert_eq!(s["selected_setup"], Value::Null);

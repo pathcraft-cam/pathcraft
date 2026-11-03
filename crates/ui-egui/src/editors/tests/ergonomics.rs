@@ -74,18 +74,19 @@ fn the_buttons_stay_in_view_in_a_long_editor_at_800x600() {
     let apply = h.get_by_label("Apply operation").rect();
     let retract = h.get_by_role_and_label(role, "Retract").rect();
     assert!(retract.top() > apply.bottom(), "{retract:?} {apply:?}");
-    // The same in the setup's editor in the left panel.
-    click(&mut h, "Setup");
-    click(&mut h, "Advanced setup fields");
+    // The same in the setup's editor, opened from its node in the job tree (M2b.17).
+    click(&mut h, "Setup top");
+    open_advanced(&mut h, "Advanced setup fields");
     h.get_by_label("Setup name").scroll_to_me();
     h.run();
-    let apply = h.get_by_label("Apply setup").rect();
-    let left_top = h.get_by_label("Setup").rect().bottom();
-    let left_bottom = h.get_by_label("Verify").rect().top();
-    assert!(
-        apply.top() > left_top && apply.bottom() < left_bottom,
-        "{apply:?}"
-    );
+    let view = inspector_view(&h);
+    for button in ["Apply setup", "Revert setup"] {
+        let r = h.get_by_label(button).rect();
+        assert!(
+            view.expand(1.0).contains_rect(r),
+            "{button}: {r:?} not in {view:?}"
+        );
+    }
 }
 
 /// A changed editor is marked on its heading and in its footer; *Revert* drops the edits
@@ -142,6 +143,163 @@ fn a_changed_editor_is_marked_and_revert_drops_the_edits() {
         assert_eq!(revert_label(apply), revert);
         assert!(crate::actions::LOCAL.contains(&revert), "{revert}");
     }
+}
+
+/// Every editor the job tree opens in the inspector (M2b.17) has the footer, the mark and the
+/// on-leave check: an operation, the part, a tool, the setup (from its node and from its
+/// origin's), and a new operation, setup and tool. A value that does not read is marked on
+/// leaving its field; the heading ("Inspector: …") carries the mark; *Revert*, the editor's
+/// own, drops the edits without a command; in an editor of the job, leaving a changed field
+/// runs one `job.validate`. The machine's node, whose choice applies at once, has neither.
+#[test]
+fn every_editor_of_the_job_tree_has_the_footer_mark_and_checks() {
+    let mut h = pocket_job();
+    // (how it is opened, its heading, a number field, another field, a valid other value,
+    // its Revert, how it is closed)
+    type Case<'a> = (
+        &'a [&'a str],
+        &'a str,
+        &'a str,
+        &'a str,
+        Option<&'a str>,
+        &'a str,
+        Option<&'a str>,
+    );
+    let cases: [Case<'_>; 8] = [
+        (
+            &["Operation pocket"],
+            "Operation pocket",
+            "Step down (mm)",
+            "Cut feed (mm/min)",
+            Some("1.5"),
+            "Revert operation",
+            None,
+        ),
+        (
+            &["Part plate"],
+            "Part plate",
+            "Move (mm) x",
+            "Move (mm) y",
+            Some("1"),
+            "Revert part",
+            None,
+        ),
+        (
+            &["Tool flat6"],
+            "Tool flat6",
+            "Cutter diameter (mm)",
+            "Tool name",
+            Some("6.5"),
+            "Revert tool",
+            None,
+        ),
+        (
+            &["Setup top"],
+            "Setup top",
+            "Stock max (mm) x",
+            "Setup name",
+            Some("81"),
+            "Revert setup",
+            None,
+        ),
+        (
+            &["Origin of top"],
+            "Setup top",
+            "Stock max (mm) x",
+            "Setup name",
+            Some("82"),
+            "Revert setup",
+            None,
+        ),
+        (
+            &["Toolpaths", "Add pocket"],
+            "New operation",
+            "Step down (mm)",
+            "Operation id",
+            None,
+            "Revert new operation",
+            Some("Cancel new operation"),
+        ),
+        (
+            &["Job", "Add setup"],
+            "New setup",
+            "Stock max (mm) x",
+            "Setup id",
+            None,
+            "Revert new setup",
+            Some("Cancel new setup"),
+        ),
+        (
+            &["Job", "Add tool"],
+            "New tool",
+            "Cutter diameter (mm)",
+            "Tool name",
+            None,
+            "Revert new tool",
+            Some(crate::editors::CANCEL_NEW_TOOL),
+        ),
+    ];
+    let mark = format!("● {MARK}");
+    for (open, heading, field, other, valid, revert, close) in cases {
+        for label in open {
+            click(&mut h, label);
+        }
+        assert!(
+            h.query_by_label_contains(&format!("Inspector: {heading}"))
+                .is_some(),
+            "{open:?}: no heading {heading}"
+        );
+        assert!(!shown(&h, &mark), "{heading}: marked before a change");
+        h.get_by_label(SAVED);
+        assert!(
+            h.get_by_label(revert).accesskit_node().is_disabled(),
+            "{revert}"
+        );
+
+        // A value that does not read: marked on leaving it, without a command.
+        let n = h.state().log().len();
+        type_into(&mut h, field, "abc");
+        click(&mut h, other);
+        h.get_by_label_contains("not a number: abc");
+        assert_eq!(
+            h.state().log().len(),
+            n,
+            "{heading}: a check that cannot read ran"
+        );
+        h.get_by_label(&mark);
+        h.get_by_label(UNSAVED);
+        assert!(
+            !h.get_by_label(revert).accesskit_node().is_disabled(),
+            "{revert}"
+        );
+
+        // Revert: the edits and their marks gone, no command.
+        click(&mut h, revert);
+        assert_eq!(h.state().log().len(), n, "{revert} runs no command");
+        assert!(!shown(&h, &mark), "{heading}: marked after {revert}");
+        assert!(h.query_by_label_contains("not a number: abc").is_none());
+        h.get_by_label(SAVED);
+
+        // In an editor of the job, a changed value that reads is checked on leaving it.
+        if let Some(v) = valid {
+            let (checks, sent) = (on_leave(&h), edits_sent(&h));
+            type_into(&mut h, field, v);
+            click(&mut h, other);
+            assert_eq!(on_leave(&h), checks + 1, "{heading}: no check on leaving");
+            assert_eq!(edits_sent(&h), sent);
+            click(&mut h, revert);
+        }
+        if let Some(c) = close {
+            click(&mut h, c);
+        }
+    }
+
+    // The machine's choice applies at once: nothing unsaved, no footer.
+    click(&mut h, crate::job_tree::MACHINE);
+    assert!(h.query_by_label_contains("Inspector: Machine").is_some());
+    assert!(h.query_by_label_contains("Revert").is_none());
+    assert!(!shown(&h, SAVED));
+    assert!(!shown(&h, &mark));
 }
 
 /// Enter in a field applies the editor (M2b.14), also at 800 × 600 where the footer sits over
@@ -243,12 +401,11 @@ fn the_stepover_shows_in_both_units() {
     h.get_by_label_contains("default 0.4 × Ø = 2.4 mm");
 
     let mut h = solid_job();
-    click(&mut h, "Geometry & operations");
-    click(&mut h, "shallow · Raster finishing · ball6");
+    click(&mut h, "Operation shallow");
     h.get_by_label_contains("1 mm = 0.167 × Ø");
     type_into(&mut h, "Stepover (mm)", "1.2");
     h.get_by_label_contains("1.2 mm = 0.2 × Ø");
-    click(&mut h, "rough · Z-level roughing · ball6");
+    click(&mut h, "Operation rough");
     h.get_by_label_contains("0.3 × Ø = 1.8 mm");
 
     // Without a tool diameter there is no second value.
@@ -276,8 +433,7 @@ fn no_label_unit_or_default_is_cut_in_the_editors() {
             }
         };
         theme::take_cuts(&h.ctx);
-        click(&mut h, "Geometry & operations");
-        click(&mut h, "pocket · Pocket · flat6");
+        click(&mut h, "Operation pocket");
         open_advanced(&mut h, "Advanced operation fields");
         look(&mut h, "pocket");
         click(&mut h, "Toolpaths");
@@ -290,7 +446,7 @@ fn no_label_unit_or_default_is_cut_in_the_editors() {
             look(&mut h, kind);
         }
         click(&mut h, "Cancel new operation");
-        click(&mut h, "Setup");
+        click(&mut h, "Setup top");
         open_advanced(&mut h, "Advanced setup fields");
         look(&mut h, "setup");
         click(&mut h, "Job");
@@ -298,16 +454,19 @@ fn no_label_unit_or_default_is_cut_in_the_editors() {
         open_advanced(&mut h, "Advanced setup fields");
         look(&mut h, "new setup");
         click(&mut h, "Cancel new setup");
-        click(&mut h, "Geometry & operations");
-        click(&mut h, "plate · DXF drawing · mm");
+        click(&mut h, "Part plate");
         open_advanced(&mut h, "Advanced part fields");
         look(&mut h, "part");
-        click(&mut h, "Job");
-        click(&mut h, "Edit tools");
-        click(&mut h, "T1 flat6 · 6 mm flat");
+        click(&mut h, "Tool flat6");
         open_advanced(&mut h, "Advanced tool fields");
         look(&mut h, "tool");
-        click(&mut h, "Close window");
+        click(&mut h, "Job");
+        click(&mut h, "Add tool");
+        open_advanced(&mut h, "Advanced tool fields");
+        look(&mut h, "new tool");
+        click(&mut h, crate::editors::CANCEL_NEW_TOOL);
+        click(&mut h, crate::job_tree::MACHINE);
+        look(&mut h, "machine");
     }
     assert!(cut.is_empty(), "{cut:#?}");
 }

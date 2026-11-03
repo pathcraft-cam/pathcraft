@@ -180,25 +180,51 @@ impl Toolpath {
 pub struct Scene {
     pub setup: String,
     pub frame: Frame,
+    /// Where the workpiece frame's zero is in the job frame (`wcs_origin`; zero in the job
+    /// frame). `None` when the result does not say.
+    pub wcs_origin: Option<[f64; 3]>,
     pub stock: Option<Bounds>,
     pub solids: Vec<Solid>,
     pub drawings: Vec<Drawing>,
     pub toolpath: Option<Toolpath>,
 }
 
+/// One part's bounding box in the scene's frame (M2b.16: placement and its notices).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PartBox {
+    pub id: String,
+    pub bounds: Bounds,
+    /// A 2D drawing: flat, its top and bottom are its plane.
+    pub drawing: bool,
+}
+
 impl Scene {
     /// The bounds of the parts (solids and drawings), `None` without parts.
     pub fn part_bounds(&self) -> Option<Bounds> {
+        self.part_boxes()
+            .into_iter()
+            .map(|p| p.bounds)
+            .reduce(Bounds::union)
+    }
+
+    /// Each part's bounds, solids first; a part without a point has none.
+    pub fn part_boxes(&self) -> Vec<PartBox> {
         let f = |p: &[f32; 3]| p.map(f64::from);
-        let solids = self
-            .solids
-            .iter()
-            .filter_map(|s| Bounds::of(s.vertices.iter().map(f)));
-        let drawings = self
-            .drawings
-            .iter()
-            .filter_map(|d| Bounds::of(d.lines.iter().flatten().map(f)));
-        solids.chain(drawings).reduce(Bounds::union)
+        let solids = self.solids.iter().filter_map(|s| {
+            Some(PartBox {
+                id: s.id.clone(),
+                bounds: Bounds::of(s.vertices.iter().map(f))?,
+                drawing: false,
+            })
+        });
+        let drawings = self.drawings.iter().filter_map(|d| {
+            Some(PartBox {
+                id: d.id.clone(),
+                bounds: Bounds::of(d.lines.iter().flatten().map(f))?,
+                drawing: true,
+            })
+        });
+        solids.chain(drawings).collect()
     }
 
     /// The bounds of everything in the scene, `None` for an empty one.
@@ -276,24 +302,26 @@ fn triples(v: &Value, path: &str, key: &str, max: usize) -> Result<Vec<[f32; 3]>
     Ok(floats(&bytes, &at)?.as_chunks::<3>().0.to_vec())
 }
 
+/// The point `v[key]`: three finite numbers.
+fn point(v: &Value, path: &str, key: &str) -> Result<[f64; 3], String> {
+    let a = field(v, path, key)?
+        .as_array()
+        .filter(|a| a.len() == 3)
+        .ok_or_else(|| format!("{path}/{key} is not a point"))?;
+    let mut p = [0.0; 3];
+    for (x, q) in a.iter().zip(p.iter_mut()) {
+        *q = x
+            .as_f64()
+            .filter(|x| x.is_finite())
+            .ok_or_else(|| format!("{path}/{key} holds a non-finite number"))?;
+    }
+    Ok(p)
+}
+
 fn bounds(v: &Value, path: &str) -> Result<Bounds, String> {
-    let corner = |key: &str| -> Result<[f64; 3], String> {
-        let a = field(v, path, key)?
-            .as_array()
-            .filter(|a| a.len() == 3)
-            .ok_or_else(|| format!("{path}/{key} is not a point"))?;
-        let mut p = [0.0; 3];
-        for (x, q) in a.iter().zip(p.iter_mut()) {
-            *q = x
-                .as_f64()
-                .filter(|x| x.is_finite())
-                .ok_or_else(|| format!("{path}/{key} holds a non-finite number"))?;
-        }
-        Ok(p)
-    };
     let b = Bounds {
-        min: corner("min")?,
-        max: corner("max")?,
+        min: point(v, path, "min")?,
+        max: point(v, path, "max")?,
     };
     if (0..3).any(|i| b.min[i] > b.max[i]) {
         return Err(format!("{path}: min is above max"));
@@ -500,6 +528,10 @@ impl Scene {
             Some(s) => Some(bounds(s, "/stock")?),
             None => None,
         };
+        let wcs_origin = match v.get("wcs_origin") {
+            Some(_) => Some(point(v, "", "wcs_origin")?),
+            None => None,
+        };
         let mut solids = Vec::new();
         let mut drawings = Vec::new();
         let mut triangle_budget = MAX_TRIANGLES;
@@ -534,6 +566,7 @@ impl Scene {
         Ok(Scene {
             setup: text(v, "", "setup")?.to_owned(),
             frame,
+            wcs_origin,
             stock,
             solids,
             drawings,

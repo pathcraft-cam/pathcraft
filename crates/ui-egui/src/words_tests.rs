@@ -66,7 +66,12 @@ fn marked(h: &Harness<'_, Shell>, label: &str) -> bool {
 #[test]
 fn the_origin_corner_picker_writes_the_formats_values() {
     let mut h = pocket_job();
-    click(&mut h, "Setup");
+    // The origin's node shows it in words, and opens the setup's editor.
+    assert_eq!(
+        h.get_by_label("Origin of top").value().as_deref(),
+        Some("Origin, top front left corner · G54")
+    );
+    click(&mut h, "Origin of top");
     // The pocket job's origin, the top front left corner, is marked; the choices are gone.
     assert_eq!(
         value(&h, "Coordinate origin").as_deref(),
@@ -149,9 +154,11 @@ fn a_new_setup_picks_its_origin_on_the_drawing() {
 #[test]
 fn choices_show_words_and_write_the_formats_values() {
     let mut h = pocket_job();
-    click(&mut h, "Geometry & operations");
-    click(&mut h, "pocket · Pocket · flat6");
-    assert!(h.query_by_label("Operation pocket · Pocket").is_some());
+    click(&mut h, "Operation pocket");
+    assert!(
+        h.query_by_label("Inspector: Operation pocket · Pocket")
+            .is_some()
+    );
     assert!(h.query_by_label("Tool axis: Vertical (+Z)").is_some());
     assert!(h.query_by_label_contains("\"fixed\"").is_none());
     assert_eq!(value(&h, "Entry").as_deref(), Some("Helix"));
@@ -177,8 +184,7 @@ fn choices_show_words_and_write_the_formats_values() {
 #[test]
 fn contours_are_numbered_from_one_and_written_from_zero() {
     let mut h = pocket_job();
-    click(&mut h, "Geometry & operations");
-    click(&mut h, "pocket · Pocket · flat6");
+    click(&mut h, "Operation pocket");
     choose(&mut h, "Selection", "Contours");
     type_into(&mut h, "Contours", "1");
     click(&mut h, "Apply operation");
@@ -206,8 +212,12 @@ fn contours_are_numbered_from_one_and_written_from_zero() {
 #[test]
 fn a_part_shows_its_file_name_not_its_path() {
     let mut h = pocket_job();
-    click(&mut h, "Geometry & operations");
-    click(&mut h, "plate · DXF drawing · mm");
+    // The tree's row: the format in words, the file's name and path on hovering it.
+    assert_eq!(
+        h.get_by_label("Part plate").value().as_deref(),
+        Some("plate, DXF drawing · mm")
+    );
+    click(&mut h, "Part plate");
     assert!(h.query_by_label("DXF drawing · plate.dxf").is_some());
     assert!(h.query_by_label_contains(PART_PATH).is_none());
     assert_eq!(

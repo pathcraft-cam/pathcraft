@@ -370,6 +370,21 @@ impl<'h, 'a> Script<'h, 'a> {
         self.record(label, from);
     }
 
+    /// Clicks the first of the widgets labelled `label`, for a button every row of a list has
+    /// (the Verify tab's *Locate*).
+    pub fn click_first(&mut self, label: &str) {
+        let from = self.h.state().log().len();
+        if let Some(n) = self.h.get_all_by_label(label).next() {
+            n.scroll_to_me();
+        }
+        self.h.run();
+        if let Some(n) = self.h.get_all_by_label(label).next() {
+            n.click();
+        }
+        self.h.run();
+        self.record(label, from);
+    }
+
     /// Clicks the widget labelled `label` and runs `frames` frames, for what keeps repainting
     /// (playback while it plays), where running until the UI settles would never end.
     pub fn click_frames(&mut self, label: &str, frames: usize) {
@@ -600,7 +615,7 @@ pub fn build_part_setup(s: &mut Script<'_, '_>, part_path: &str) -> Result<(), S
 }
 
 /// Builds the M1 pocket job (`corpus/07-pocket-rect/job.json`) from nothing through the ribbon,
-/// the tool library and the part, setup and operation editors, with the drawing at
+/// the job tree and the tool, part, setup and operation editors, with the drawing at
 /// `part_path`: a new job named `07-pocket-rect` for the first machine of the library, the
 /// 6 mm flat end mill, the drawing moved by (10, 10, 15), the 80 × 60 × 15 mm aluminium stock,
 /// and the pocket 4 mm deep in steps of 2 mm with a helical entry. An error names the step
@@ -636,8 +651,9 @@ pub fn build_pocket_job_to(
         return Err(format!("New job: no job is open: {}", message(s)));
     }
 
-    // The tool library.
-    s.click("Edit tools");
+    // The tool: Add tool (Job tab) opens its editor in the inspector, and the tool is a node
+    // of the job tree once added (M2b.17).
+    s.click("Add tool");
     for (label, text) in [
         ("Tool id", "flat6"),
         ("Tool name", "6 mm flat"),
@@ -655,7 +671,12 @@ pub fn build_pocket_job_to(
     if !s.shell().problem_lines().is_empty() {
         return Err(format!("Add the tool: {}", message(s)));
     }
-    s.click("Edit tools");
+    if s.shell().selection() != &Selection::Tool("flat6".into()) {
+        return Err(format!(
+            "Add the tool: flat6 is not selected: {}",
+            message(s)
+        ));
+    }
     if stage == PocketStage::Job {
         return Ok(());
     }
@@ -685,7 +706,7 @@ pub fn build_pocket_job_to(
         return Ok(());
     }
 
-    // Job tab: a setup, edited in the Setup tab.
+    // Job tab: a setup, edited in the inspector; it becomes the active setup.
     s.click("Job");
     s.click("Add setup");
     fill_new_setup(s, "top", [80, 60, 15]);

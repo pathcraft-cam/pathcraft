@@ -16,7 +16,6 @@
 //!
 //! Each of them runs the code its button runs; there is no command of the prompt's own.
 
-use crate::LeftTab;
 use crate::Shell;
 use crate::icons::Icon;
 use crate::messages::Scope;
@@ -239,17 +238,32 @@ impl Shell {
         );
     }
 
-    /// Delete: removes what the inspector shows (an operation or a part); with nothing
-    /// selected, the setup the Setup tab shows. Anything else (a new operation's editor, a new
-    /// setup's) removes nothing.
+    /// Delete: removes the node selected in the job tree (M2b.17): an operation, a part, a
+    /// tool of the job, or a setup (the setup's own node; one of its stock, origin,
+    /// workholding or clearance nodes, or its program, removes nothing). Anything else (the
+    /// machine, a group, a library tool, the editor of a new item) removes nothing.
     pub(crate) fn delete_selected(&mut self) {
         match self.ws.selection.clone() {
             Selection::Op(id) => self.remove_operation(&id),
             Selection::Part(id) => self.remove_part(&id),
-            Selection::None if self.left == LeftTab::Setup && !self.ws.new_setup => {
-                self.remove_setup();
+            Selection::Tool(id) => self.remove_tool(&id),
+            Selection::Setup(id) => {
+                // The selected setup is the active one, which Remove setup removes.
+                if self.setup.as_deref() == Some(id.as_str()) {
+                    self.remove_setup();
+                }
             }
-            Selection::None | Selection::NewOp(_) => {}
+            Selection::None
+            | Selection::Machine
+            | Selection::Tools
+            | Selection::NewTool
+            | Selection::Library
+            | Selection::LibraryTool(_)
+            | Selection::Parts
+            | Selection::SetupItem(..)
+            | Selection::NewSetup
+            | Selection::NewOp(_)
+            | Selection::Program(_) => {}
         }
     }
 

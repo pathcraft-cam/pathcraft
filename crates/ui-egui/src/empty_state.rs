@@ -53,6 +53,9 @@ pub enum Next {
     Findings,
     /// The last calculation failed otherwise and nothing changed since.
     Error,
+    /// The toolpath drawn (a failing program's too) is out of date: the job changed since it
+    /// was calculated. It is drawn dimmed (M2b.13).
+    OutOfDate,
 }
 
 impl Next {
@@ -64,6 +67,7 @@ impl Next {
             Next::Calculate => "Calculate the toolpath",
             Next::Findings => "The program did not pass verification",
             Next::Error => "The calculation failed",
+            Next::OutOfDate => "Out of date: the job changed since this calculation",
         }
     }
 
@@ -87,9 +91,11 @@ impl Next {
             }
             Next::Findings => {
                 "Nothing was written. The Verify tab lists what the verifier found and where; \
-                 change what it points to and calculate again."
+                 Locate plays the program back to a finding. Change what it points to and \
+                 calculate again."
             }
             Next::Error => "The Messages tab says what went wrong and what to do about it.",
+            Next::OutOfDate => "The toolpath is drawn dimmed until the setup is calculated again.",
         }
     }
 
@@ -101,6 +107,7 @@ impl Next {
             Next::Calculate => CALCULATE,
             Next::Findings => FINDINGS,
             Next::Error => ERROR,
+            Next::OutOfDate => CALCULATE,
         }
     }
 
@@ -112,22 +119,33 @@ impl Next {
             Next::Calculate => Icon::Calculate,
             Next::Findings => Icon::Report,
             Next::Error => Icon::Error,
+            Next::OutOfDate => Icon::OutOfDate,
         }
     }
 }
 
 impl Shell {
     /// What the canvas asks for next: `None` without a job, while the view has no scene (it
-    /// shows why), or while it shows a toolpath or a playback.
+    /// shows why), while it plays back, or while it shows a toolpath that is the job's. Over
+    /// a toolpath it says that the toolpath is out of date, or that the program it draws
+    /// failed verification (M2b.13).
     pub fn next_step(&self) -> Option<Next> {
         let j = self.ws.job.as_ref()?;
-        match self.view.state() {
-            ViewState::Ready(l) if l.segments == 0 => {}
-            ViewState::Empty => {}
-            _ => return None,
-        }
         if self.view.playback().is_some() {
             return None;
+        }
+        match self.view.state() {
+            ViewState::Ready(_) if self.view.has_path() => {
+                return if self.view.out_of_date() {
+                    Some(Next::OutOfDate)
+                } else if self.view.failed().is_some() {
+                    Some(Next::Findings)
+                } else {
+                    None
+                };
+            }
+            ViewState::Ready(_) | ViewState::Empty => {}
+            _ => return None,
         }
         if j.ids("parts").is_empty() {
             return Some(Next::ImportPart);
@@ -270,11 +288,11 @@ impl Shell {
         match next {
             Next::ImportPart => self.import_dialog(),
             Next::AddSetup => {
-                self.ws.new_setup = true;
-                self.left = crate::LeftTab::Setup;
+                self.ws.forms.remove("new-setup");
+                self.select(crate::Selection::NewSetup);
             }
             Next::AddOperation => self.ribbon = RibbonTab::Toolpaths,
-            Next::Calculate => {
+            Next::Calculate | Next::OutOfDate => {
                 if let Some(id) = self.setup.clone() {
                     self.calculate(vec![id]);
                 }

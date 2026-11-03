@@ -1,0 +1,350 @@
+//! The inspector of the job tree's nodes besides operations, parts and tools (M2b.17): the
+//! machine, a setup (and a new one), the groups of tools and parts, and a setup's program.
+//! Each edits with the commands its editor ran before the tree: the machine with one
+//! `job.edit` of `/machine`, a setup with `job.validate` and `job.edit`.
+
+use super::Place;
+use super::editor_heading;
+use super::selection_header;
+use super::setup_fields;
+use crate::BottomTab;
+use crate::Shell;
+use crate::icons::Icon;
+use crate::job_tree::ProgramState;
+use crate::labels;
+use crate::messages::Scope;
+use crate::theme;
+use crate::theme::ActionButton;
+use crate::workspace::Selection;
+use egui::Ui;
+use serde_json::Value;
+use serde_json::json;
+
+/// The Program node's button that shows its G-code in the bottom panel; it runs nothing.
+pub const SHOW_GCODE: &str = "Open the G-code tab";
+/// The Program node's button that shows its findings in the bottom panel; it runs nothing.
+pub const SHOW_REPORT: &str = "Open the Verify tab";
+
+/// The axes of a machine in words: "X (linear), Y (linear), Z (linear)".
+fn axes_text(axes: &Value) -> Vec<String> {
+    axes.as_array()
+        .map(|a| {
+            a.iter()
+                .map(|x| {
+                    format!(
+                        "{} ({})",
+                        x["name"].as_str().unwrap_or_default(),
+                        x["kind"].as_str().unwrap_or_default()
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+impl Shell {
+    /// The job's machine (one per job, for every setup) and the axes it has: a choice from
+    /// the library, one `job.edit` of `/machine`.
+    pub(super) fn machine_editor(&mut self, ui: &mut Ui) {
+        let Some(j) = &self.ws.job else { return };
+        selection_header(ui, Icon::Machine, "Machine and controller");
+        theme::hint(
+            ui,
+            "One machine for the whole job: every setup is cut on it, and its controller's \
+             dialect writes the G-code.",
+        );
+        ui.add_space(theme::space::XS);
+        let current = j.machine_id().unwrap_or_default().to_owned();
+        let inline = j.job["machine"].get("inline").is_some();
+        let ids: Vec<String> = self
+            .ws
+            .machines
+            .iter()
+            .filter_map(|m| m["id"].as_str().map(str::to_owned))
+            .collect();
+        let mut chosen = current.clone();
+        if inline {
+            theme::label(ui, format!("Machine: {current} (inline in the job)"));
+        } else {
+            theme::field_row(ui, theme::FieldRow::new("Machine"), |ui, w| {
+                let r = egui::ComboBox::from_id_salt("machine_choice")
+                    .selected_text(&current)
+                    .width(w)
+                    .truncate()
+                    .show_ui(ui, |ui| {
+                        for id in &ids {
+                            ui.selectable_value(&mut chosen, id.clone(), id);
+                        }
+                    });
+                let shown = current.clone();
+                r.response.widget_info(move || {
+                    let mut info =
+                        egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, "Machine");
+                    info.current_text_value = Some(shown.clone());
+                    info
+                });
+            });
+        }
+        // The axes and dialect: from the library, or from the inline machine itself.
+        let info = self
+            .ws
+            .machines
+            .iter()
+            .find(|m| m["id"] == current.as_str())
+            .cloned();
+        let (dialect, axes) = match (&info, inline) {
+            (Some(m), false) => (
+                m["dialect"].as_str().unwrap_or_default().to_owned(),
+                axes_text(&m["axes"]),
+            ),
+            _ => {
+                let m = &j.job["machine"]["inline"];
+                (
+                    m["controller"]["dialect"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned(),
+                    axes_text(&m["axes"]),
+                )
+            }
+        };
+        if axes.is_empty() {
+            theme::status(
+                ui,
+                theme::Severity::Warning,
+                format!("Machine {current} is not in the machine library"),
+            );
+        } else {
+            theme::label(ui, format!("Axes: {}", axes.join(", ")));
+            theme::label(ui, format!("Controller dialect: {dialect}"));
+        }
+        if chosen != current {
+            self.begin(Scope::Edit("machine".to_owned()));
+            self.edit(
+                "job.edit",
+                json!({
+                    "patch": [{ "op": "replace", "path": "/machine", "value": { "ref": { "id": chosen } } }],
+                    "summary": format!("machine {chosen}"),
+                }),
+            );
+        }
+    }
+
+    /// A setup: its workholding, stock, coordinate origin and clearance, edited together
+    /// (`job.validate`, then `job.edit` with what changed). Its stock, origin, workholding and
+    /// clearance nodes show the same editor, scrolled to their field.
+    pub(super) fn setup_editor(&mut self, ui: &mut Ui, id: &str) {
+        let Some(j) = &self.ws.job else { return };
+        let parts = j.ids("parts");
+        let Some(i) = j.setup_index(id) else { return };
+        let Some(setup) = j.setups().get(i).cloned() else {
+            return;
+        };
+        let key = format!("setup:{id}");
+        let changed = self.form_changed(&key);
+        editor_heading(ui, Icon::Setup, &format!("Setup {id}"), changed);
+        theme::hint(
+            ui,
+            "One clamping of the stock: its workholding, stock, coordinate origin and \
+             clearance, and the operations cut in it. It is the active setup: the 3D view and \
+             the bottom panel show it.",
+        );
+        if let Some(n) = setup["fixtures"].as_array().map(Vec::len) {
+            theme::hint(ui, format!("Fixtures: {n} (kept; edited with job.edit)"));
+        }
+        ui.add_space(theme::space::XS);
+        let fields = setup_fields(&parts, false);
+        let place = Place::At(format!("/setups/{i}"));
+        if let Some(new) = self.form_ui(ui, &key, &setup, &fields, &place, "Apply setup") {
+            let summary = format!("setup {id}");
+            self.patch_checked(&key, &fields, &place, &setup, &new, &summary);
+        }
+    }
+
+    /// A new setup: the stock's size, its material and the coordinate origin must be given;
+    /// nothing is assumed. G54 is the controllers' power-on work offset.
+    pub(super) fn new_setup_editor(&mut self, ui: &mut Ui) {
+        let Some(j) = &self.ws.job else { return };
+        let parts = j.ids("parts");
+        let taken = j.ids("setups");
+        let mut n = taken.len().saturating_add(1);
+        while taken.contains(&format!("setup-{n}")) {
+            n = n.saturating_add(1);
+        }
+        let template = json!({
+            "id": format!("setup-{n}"),
+            "stock": { "shape": { "box": {} } },
+            "wcs": { "register": "G54" },
+            "operations": [],
+        });
+        let changed = self.form_changed("new-setup");
+        editor_heading(ui, Icon::AddSetup, "New setup", changed);
+        let fields = setup_fields(&parts, true);
+        let place = Place::Append("/setups".to_owned());
+        let (built, cancel) = self.form_ui_with(
+            ui,
+            "new-setup",
+            &template,
+            &fields,
+            &place,
+            "Add the setup",
+            Some("Cancel new setup"),
+        );
+        if cancel {
+            self.ws.forms.remove("new-setup");
+            self.select(Selection::None);
+            return;
+        }
+        let Some(setup) = built else { return };
+        if !self.validated("new-setup", &fields, &place, &setup) {
+            return;
+        }
+        let id = setup["id"].as_str().unwrap_or_default().to_owned();
+        let p = json!({
+            "patch": [{ "op": "add", "path": "/setups/-", "value": setup }],
+            "summary": format!("add setup {id}"),
+        });
+        if self.edit("job.edit", p).is_some() {
+            self.ws.forms.remove("new-setup");
+            self.select(Selection::Setup(id));
+        }
+    }
+
+    /// The job's tools as a group: what they are, and where a tool is added.
+    pub(super) fn tools_overview(&mut self, ui: &mut Ui) {
+        let Some(j) = &self.ws.job else { return };
+        selection_header(ui, Icon::Tool, "Tools of the job");
+        let tools = j.job["tools"].as_array().cloned().unwrap_or_default();
+        theme::hint(
+            ui,
+            "The job keeps its own copy of every tool it uses, so it stays complete on its own. \
+             Add tool (Job tab) adds a new one; Add to job copies one from your tool library.",
+        );
+        if tools.is_empty() {
+            theme::label(ui, "No tools yet");
+        }
+        for t in &tools {
+            theme::label(
+                ui,
+                format!(
+                    "T{} {} · {}",
+                    crate::form::number_text(&t["tool"]["number"]),
+                    t["id"].as_str().unwrap_or_default(),
+                    t["tool"]["name"].as_str().unwrap_or_default()
+                ),
+            );
+        }
+    }
+
+    /// The job's parts as a group: what they are, and where one is imported and moved.
+    pub(super) fn parts_overview(&mut self, ui: &mut Ui) {
+        let Some(j) = &self.ws.job else { return };
+        selection_header(ui, Icon::Part, "Parts of the job");
+        let parts = j.job["parts"].as_array().cloned().unwrap_or_default();
+        theme::hint(
+            ui,
+            "Import part (Geometry tab) adds one; select a part to move, rotate, scale or \
+             mirror it.",
+        );
+        if parts.is_empty() {
+            theme::label(ui, "No parts yet");
+        }
+        for p in &parts {
+            let path = p["source"]["path"].as_str().unwrap_or_default();
+            theme::label(
+                ui,
+                format!(
+                    "{} · {} · {}",
+                    p["id"].as_str().unwrap_or_default(),
+                    labels::PART_FORMAT.text(p["source"]["format"].as_str().unwrap_or_default()),
+                    labels::file_name(path)
+                ),
+            )
+            .on_hover_text(path);
+        }
+    }
+
+    /// A setup's program: the state of its calculation, its files, and whether it can be
+    /// exported, with the bottom panel's G-code and Verify tabs a click away.
+    pub(super) fn program_inspector(&mut self, ui: &mut Ui, id: &str) {
+        selection_header(ui, Icon::Program, &format!("Program of setup {id}"));
+        let state = self.program_state(id);
+        let st = state.status();
+        theme::icon_text(ui, st.icon, st.color, format!("Status: {}", st.text));
+        let what = match &state {
+            ProgramState::NoOperations => "Add an operation to the setup (Toolpaths tab) first.",
+            ProgramState::NotCalculated => {
+                "Calculate the setup (Calculate setup, Toolpaths tab, or Calculate all) to \
+                 generate, post and verify its program."
+            }
+            ProgramState::OutOfDate => {
+                "The job changed since the setup was calculated: calculate it again before \
+                 exporting."
+            }
+            ProgramState::Judged(v) if v.passed() => {
+                "Generated, posted and verified by the oracle: the Verify tab lists its findings."
+            }
+            ProgramState::Judged(_) => {
+                "The last calculation failed: the Verify tab and the Messages tab say why."
+            }
+        };
+        theme::hint(ui, what);
+        ui.add_space(theme::space::XS);
+        let files: Vec<(u64, usize)> = self
+            .program_files(id)
+            .iter()
+            .map(|(tool, text)| (*tool, text.lines().count()))
+            .collect();
+        theme::group_with(ui, Some(Icon::Program), "G-code", |ui| {
+            if files.is_empty() {
+                theme::hint(
+                    ui,
+                    "No program: nothing calculated, or the calculation failed.",
+                );
+            }
+            for (tool, lines) in &files {
+                theme::label(ui, format!("T{tool}: {lines} lines"));
+            }
+        });
+        let lock = self.export_lock();
+        theme::group_with(ui, Some(Icon::Export), "Export state", |ui| {
+            match &lock {
+                Some(why) => theme::status(
+                    ui,
+                    theme::Severity::Warning,
+                    format!("Export is locked: {why}"),
+                ),
+                None => theme::status(
+                    ui,
+                    theme::Severity::Ok,
+                    format!("Ready: setup {id} verified (Export tab)"),
+                ),
+            };
+            match &self.panel.last_export {
+                Some(Ok(s)) => {
+                    theme::status(ui, theme::Severity::Ok, s);
+                }
+                Some(Err(e)) => {
+                    theme::status(ui, theme::Severity::Error, e);
+                }
+                None => {}
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add(ActionButton::new(SHOW_GCODE).icon(Icon::Program))
+                .on_hover_text("Shows the program's text in the bottom panel (runs no command)")
+                .clicked()
+            {
+                self.bottom = BottomTab::Gcode;
+            }
+            if ui
+                .add(ActionButton::new(SHOW_REPORT).icon(Icon::Report))
+                .on_hover_text("Shows the program's findings in the bottom panel (runs no command)")
+                .clicked()
+            {
+                self.bottom = BottomTab::Verify;
+            }
+        });
+    }
+}

@@ -98,6 +98,20 @@ pub(crate) struct Calc {
     /// What the Verify tab shows of it (M2.5): the oracle's findings and the pipeline's
     /// diagnostics, with the acknowledged warnings.
     pub report: crate::findings::VerifyReport,
+    /// A program the oracle failed, as `sim.stock` read it for the 3D view (M2b.13), or why
+    /// it could not be read; `None` when the oracle did not fail one.
+    pub failed: Option<Result<std::sync::Arc<crate::view3d::failed::FailedProgram>, String>>,
+}
+
+impl Calc {
+    /// Its verdict in words and colour (M2b.12, D57).
+    pub fn verdict(&self) -> crate::findings::Verdict {
+        let outcome = match &self.outcome {
+            Ok(_) => Ok(()),
+            Err((code, _)) => Err(code.as_str()),
+        };
+        crate::findings::Verdict::of(outcome, &self.report)
+    }
 }
 
 /// An operation's state in the list (§9.1: verified or out of date).
@@ -124,25 +138,105 @@ impl OpStatus {
     }
 }
 
-/// What the inspector edits.
+/// What the inspector edits: a node of the job tree (M2b.17, [`crate::job_tree`]), or an item
+/// not added yet.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Selection {
     #[default]
     None,
-    Op(String),
+    /// The job's machine.
+    Machine,
+    /// The job's tool list.
+    Tools,
+    /// A tool of the job, by id.
+    Tool(String),
+    /// A new tool of the job, not yet added.
+    NewTool,
+    /// The user's tool library (M2b.25).
+    Library,
+    /// A tool of the user's library, by id.
+    LibraryTool(String),
+    /// The job's parts.
+    Parts,
     Part(String),
+    /// A setup, by id; selecting it makes it the active setup.
+    Setup(String),
+    /// One aspect of a setup (its stock, origin, workholding or clearance): the setup's
+    /// editor, scrolled to it.
+    SetupItem(String, SetupItem),
+    /// A new setup, not yet added.
+    NewSetup,
+    Op(String),
     /// A new operation of this kind (`facing`, `profile`, `pocket`, `drill`), not yet added.
     NewOp(String),
+    /// The calculated program of a setup (its G-code and its export state).
+    Program(String),
+}
+
+/// What a setup holds besides its operations, each a node under it in the job tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SetupItem {
+    Stock,
+    Origin,
+    Workholding,
+    Clearance,
+}
+
+impl SetupItem {
+    pub const ALL: [SetupItem; 4] = [
+        SetupItem::Stock,
+        SetupItem::Origin,
+        SetupItem::Workholding,
+        SetupItem::Clearance,
+    ];
+
+    /// Its name in the tree and in its row's label ("Stock of top").
+    pub fn label(self) -> &'static str {
+        match self {
+            SetupItem::Stock => "Stock",
+            SetupItem::Origin => "Origin",
+            SetupItem::Workholding => "Workholding",
+            SetupItem::Clearance => "Clearance",
+        }
+    }
+
+    /// The setup editor's field that shows it, by its pointer in the setup.
+    pub fn pointer(self) -> &'static str {
+        match self {
+            SetupItem::Stock => "/stock/shape",
+            SetupItem::Origin => "/wcs/origin",
+            SetupItem::Workholding => "/workholding",
+            SetupItem::Clearance => "/clearance",
+        }
+    }
+}
+
+impl Selection {
+    /// The setup the selection belongs to, which becomes the active one: a setup, an item of
+    /// it, its program, or one of its operations (looked up in `job`).
+    pub(crate) fn setup<'a>(&'a self, job: Option<&'a JobState>) -> Option<&'a str> {
+        match self {
+            Selection::Setup(s) | Selection::SetupItem(s, _) | Selection::Program(s) => Some(s),
+            Selection::Op(id) => {
+                let j = job?;
+                let (s, _) = j.find_op(id)?;
+                j.setups().get(s)?["id"].as_str()
+            }
+            _ => None,
+        }
+    }
 }
 
 /// A field an editor focuses when it is next drawn (click-to-locate from the Messages tab):
 /// the editor's key, the field's pointer in the value it edits, and the message, shown beside
-/// the field.
+/// the field. A node of the job tree under a setup only reveals its field (`reveal`): the
+/// editor scrolls to it without marking or focusing it (M2b.17).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Focus {
     pub editor: String,
     pub pointer: String,
     pub note: String,
+    pub reveal: bool,
 }
 
 /// The shell's editing state.
@@ -159,8 +253,6 @@ pub(crate) struct Workspace {
     /// The places in the command log of the checks run on leaving an editor's field (M2b.20),
     /// so that tests tell them from an apply's own check.
     pub on_leave: Vec<usize>,
-    /// The Setup tab shows a new setup instead of the selected one.
-    pub new_setup: bool,
     // Ribbon inputs.
     pub file_path: String,
     pub discard: bool,
@@ -168,12 +260,11 @@ pub(crate) struct Workspace {
     pub new_name: String,
     pub import_path: String,
     pub import_inch: bool,
-    // The tool library window.
-    pub tools_open: bool,
-    /// The job's tool shown in the window: its id, or `None` for a new one.
-    pub tool_sel: Option<String>,
-    /// The tool of the user's library shown in the window, in place of a job tool (M2b.25).
-    pub lib_sel: Option<String>,
+    /// The job tree's nodes the user folded or unfolded from how they start (M2b.17: the tool
+    /// library starts folded, the rest unfolded), by their row labels.
+    pub fold_toggled: std::collections::BTreeSet<String>,
+    /// The selection the job tree showed last frame: a new one is scrolled into view.
+    pub tree_shown: Selection,
 }
 
 pub(crate) fn location_text(l: &Location) -> String {
@@ -315,18 +406,48 @@ impl Shell {
         let gone = match (&self.ws.selection, &self.ws.job) {
             (Selection::Op(id), Some(j)) => j.find_op(id).is_none(),
             (Selection::Part(id), Some(j)) => j.position("parts", id).is_none(),
-            (Selection::NewOp(_), Some(_)) => false,
+            (Selection::Tool(id), Some(j)) => j.position("tools", id).is_none(),
+            (
+                Selection::Setup(id) | Selection::SetupItem(id, _) | Selection::Program(id),
+                Some(j),
+            ) => j.setup_index(id).is_none(),
+            (Selection::LibraryTool(id), Some(_)) => self.library.tool(id).is_none(),
+            (
+                Selection::NewOp(_)
+                | Selection::NewSetup
+                | Selection::NewTool
+                | Selection::Machine
+                | Selection::Tools
+                | Selection::Library
+                | Selection::Parts,
+                Some(_),
+            ) => false,
             (Selection::None, _) => false,
             (_, None) => true,
         };
         if gone {
             self.ws.selection = Selection::None;
         }
-        if let (Some(t), Some(j)) = (&self.ws.tool_sel, &self.ws.job)
-            && j.position("tools", t).is_none()
-        {
-            self.ws.tool_sel = None;
+    }
+
+    /// Selects `sel` (a node of the job tree, or an item to add): the inspector shows it, and
+    /// a setup, an item of it, its program or an operation of it makes that setup the active
+    /// one (D56: the tree is the setup selector).
+    pub(crate) fn select(&mut self, sel: Selection) {
+        if let Some(s) = sel.setup(self.ws.job.as_ref()) {
+            self.setup = Some(s.to_owned());
         }
+        if let Selection::SetupItem(s, item) = &sel {
+            // The setup's editor scrolls to the item's field (and opens Advanced for it).
+            self.ws.focus = Some(Focus {
+                editor: format!("setup:{s}"),
+                pointer: item.pointer().to_owned(),
+                note: String::new(),
+                reveal: true,
+            });
+        }
+        self.ws.selection = sel;
+        self.repaint = true;
     }
 
     /// The selected setup's index in the open job.
@@ -344,17 +465,19 @@ impl Shell {
                 return;
             };
             let mut report = None;
+            // The lines each operation wrote, which name the operation of a finding.
+            let mut ops = None;
             let mut diagnostics: Vec<Value>;
             let mut error = None;
+            let mut failed = None;
             let outcome = match self.call("job.run", json!({ "session": true, "setup": id })) {
                 Ok(v) => {
-                    self.ws.last_result = Some(format!("setup {id}: verified"));
                     report = Some(v["value"]["report"].clone());
+                    ops = Some(v["value"]["ops"].clone());
                     diagnostics = v["diagnostics"].as_array().cloned().unwrap_or_default();
                     Ok(v["value"].clone())
                 }
                 Err(e) => {
-                    self.ws.last_result = Some(format!("setup {id}: failed ({})", e.code));
                     if e.code == VERIFICATION_FAILED {
                         // The findings are the Verify tab's; the message points there.
                         let summary = CommandError::new(&e.code, e.message.clone());
@@ -374,8 +497,22 @@ impl Shell {
                         let p = json!({ "session": true, "setup": id, "size": 1 });
                         if let Ok(r) = self.call("sim.render_png", p) {
                             report = Some(r["value"]["report"].clone());
+                            ops = Some(r["value"]["ops"].clone());
                             diagnostics = r["diagnostics"].as_array().cloned().unwrap_or_default();
                         }
+                        // The failing program for the 3D view (M2b.13): job.run kept it for
+                        // playback, sim.stock reads it, the path as the oracle read it and its
+                        // final stock, as Simulate would.
+                        let p = json!({
+                            "session": true,
+                            "setup": id,
+                            "max_cells": crate::view3d::playback::VIEW_MAX_CELLS,
+                        });
+                        let r = self.call("sim.stock", p);
+                        failed = Some(
+                            crate::view3d::failed::FailedProgram::from_result(&r)
+                                .map(std::sync::Arc::new),
+                        );
                     } else {
                         error = Some(json!({
                             "code": e.code,
@@ -386,20 +523,57 @@ impl Shell {
                     Err((e.code, e.message))
                 }
             };
-            let report =
-                crate::findings::build(&snapshot, report.as_ref(), &diagnostics, error.as_ref());
-            self.ws.calcs.insert(
-                id,
-                Calc {
-                    snapshot,
-                    outcome,
-                    report,
-                },
+            let report = crate::findings::build(
+                &snapshot,
+                report.as_ref(),
+                ops.as_ref(),
+                &diagnostics,
+                error.as_ref(),
             );
+            let calc = Calc {
+                snapshot,
+                outcome,
+                report,
+                failed,
+            };
+            // The Verify tab's words for the same state (D57).
+            self.ws.last_result = Some(format!("setup {id} {}", calc.verdict().words()));
+            self.ws.calcs.insert(id, calc);
         }
         self.view_stale = true;
         // The playback showed the program before this calculation.
         self.view.clear_playback();
+    }
+
+    /// The verdict on `setup`'s last calculation while the job is, for that setup, the one it
+    /// calculated; `None` otherwise.
+    pub fn verdict(&self, setup: &str) -> Option<crate::findings::Verdict> {
+        if !self.calc_current(setup) {
+            return None;
+        }
+        self.ws.calcs.get(setup).map(Calc::verdict)
+    }
+
+    /// The colour of the job's verdicts: the worst over its setups whose calculation is
+    /// current, `Ok` when there is none.
+    pub(crate) fn job_verdict(&self) -> crate::theme::Severity {
+        use crate::theme::Severity;
+        let worst = self
+            .setups
+            .iter()
+            .filter_map(|s| self.verdict(s))
+            .map(|v| match v.severity() {
+                Severity::Error => 2,
+                Severity::Warning => 1,
+                _ => 0,
+            })
+            .max()
+            .unwrap_or(0);
+        match worst {
+            2 => Severity::Error,
+            1 => Severity::Warning,
+            _ => Severity::Ok,
+        }
     }
 
     /// The status of operation `id` of the open job; `None` when there is no such operation.
@@ -448,18 +622,37 @@ impl Shell {
         (stale, all)
     }
 
-    /// The job status of the strip (§9.1).
+    /// Enabled operations whose last calculation failed, nothing changed since (M2b.13: the
+    /// strip names them failed, not out of date).
+    pub fn failed_ops(&self) -> usize {
+        let Some(j) = &self.ws.job else {
+            return 0;
+        };
+        (0..j.setups().len())
+            .flat_map(|s| j.ops(s))
+            .filter_map(|op| op["id"].as_str())
+            .filter(|id| matches!(self.op_status(id), Some(OpStatus::Failed(_))))
+            .count()
+    }
+
+    /// The job status of the strip (§9.1): operations that failed and operations out of date
+    /// are counted apart.
     pub fn job_status(&self) -> String {
         let Some(j) = &self.ws.job else {
             return "Job status: no job open".to_owned();
         };
         let (stale, all) = self.out_of_date();
+        let failed = self.failed_ops().min(stale);
         let mut s = if all == 0 {
             "Job status: no operations".to_owned()
         } else if stale == 0 {
-            format!("Job status: all {all} operations verified")
+            format!("Job status: all {all} operations up to date")
         } else {
-            format!("Job status: {stale} of {all} operations out of date")
+            match (failed, stale - failed) {
+                (0, n) => format!("Job status: {n} of {all} operations out of date"),
+                (f, 0) => format!("Job status: {f} of {all} operations failed"),
+                (f, n) => format!("Job status: {f} of {all} operations failed, {n} out of date"),
+            }
         };
         if let Some(r) = &self.ws.last_result {
             s.push_str(&format!(" · last result: {r}"));

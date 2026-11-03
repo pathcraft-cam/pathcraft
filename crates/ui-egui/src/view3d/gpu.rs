@@ -85,6 +85,9 @@ pub struct PlaybackFrame {
     pub show_field: bool,
     /// The tool's outline: line vertices, at most [`TOOL_VERTICES`].
     pub tool: Vec<u8>,
+    /// Draw the path and the tool over the part and the stock (a program the oracle failed,
+    /// M2b.13: a gouge lies inside the part).
+    pub on_top: bool,
 }
 
 /// The playback's buffers on the GPU.
@@ -113,6 +116,7 @@ struct Target {
 /// Pipelines, buffers and the offscreen target; lives in egui_wgpu's callback resources.
 pub struct ViewRenderer {
     line: wgpu::RenderPipeline,
+    line_on_top: wgpu::RenderPipeline,
     mesh: wgpu::RenderPipeline,
     stock: wgpu::RenderPipeline,
     blit: wgpu::RenderPipeline,
@@ -234,7 +238,8 @@ impl ViewRenderer {
                         vs: &str,
                         fs: &str,
                         buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
-                        topology: wgpu::PrimitiveTopology| {
+                        topology: wgpu::PrimitiveTopology,
+                        depth_stencil: Option<wgpu::DepthStencilState>| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&layout),
@@ -254,7 +259,7 @@ impl ViewRenderer {
                     topology,
                     ..Default::default()
                 },
-                depth_stencil: depth(true),
+                depth_stencil,
                 multisample: wgpu::MultisampleState::default(),
                 multiview_mask: None,
                 cache: None,
@@ -266,6 +271,20 @@ impl ViewRenderer {
             "fs_line",
             &[Some(vertex_layout(LINE_VERTEX_BYTES, &line_attrs))],
             wgpu::PrimitiveTopology::LineList,
+            depth(true),
+        );
+        // A failing program's path and tool over everything (M2b.13): a gouge lies inside the
+        // part, which would hide it.
+        let line_on_top = pipeline(
+            "pathcraft view3d lines on top",
+            "vs_line",
+            "fs_line",
+            &[Some(vertex_layout(LINE_VERTEX_BYTES, &line_attrs))],
+            wgpu::PrimitiveTopology::LineList,
+            depth(false).map(|d| wgpu::DepthStencilState {
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                ..d
+            }),
         );
         let mesh = pipeline(
             "pathcraft view3d mesh",
@@ -273,6 +292,7 @@ impl ViewRenderer {
             "fs_mesh",
             &[Some(vertex_layout(MESH_VERTEX_BYTES, &mesh_attrs))],
             wgpu::PrimitiveTopology::TriangleList,
+            depth(true),
         );
         let stock = pipeline(
             "pathcraft view3d stock",
@@ -280,6 +300,7 @@ impl ViewRenderer {
             "fs_stock",
             &[Some(vertex_layout(STOCK_VERTEX_BYTES, &stock_attrs))],
             wgpu::PrimitiveTopology::TriangleList,
+            depth(true),
         );
         let tool = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("pathcraft view3d tool"),
@@ -350,6 +371,7 @@ impl ViewRenderer {
         let limits = device.limits();
         ViewRenderer {
             line,
+            line_on_top,
             mesh,
             stock,
             blit,
@@ -630,7 +652,11 @@ impl ViewRenderer {
             pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..*n, 0, 0..1);
         }
-        pass.set_pipeline(&self.line);
+        pass.set_pipeline(if frame.on_top {
+            &self.line_on_top
+        } else {
+            &self.line
+        });
         if let Some((vb, ib)) = &up.path {
             let n = frame
                 .path_segments
