@@ -8,21 +8,9 @@
 //! ```
 //!
 //! The first form draws the start screen, the second one named screen; `--all` writes every
-//! screen into a directory as `<screen>.png`. The screens ([`SCREENS`]) are the empty start,
-//! the 3D view's empty states (a new job, its part without a setup, a setup without an
-//! operation), the M1 pocket job (corpus 07) built through the UI with its operation editor, the
-//! setup's node, the tool library (a job's tool, and a demo tool of the user's library), the job
-//! calculated, a calculation that fails verification, a form
-//! with values that cannot be read, the ribbon's Job, Geometry, Simulation and Export tabs
-//! over the calculated job, and the 3D view's selection (a picked contour, a picked toolpath
-//! segment with its G-code line), a large STEP part with a setup and no operations (review C28)
-//! and the Export tab after an export (M2b.8), a pass with warnings (M2b.12), the origin's
-//! corner picker on the setup and on a new setup (M2b.15), the unsaved edits prompt and an
-//! undo's note (M2b.14), placement: the part's presets before and after one, a part outside
-//! its stock and a stock larger than the machine's travel (M2b.16), *Locate* into the
-//! playback of a program that failed verification and a toolpath an edit made stale
-//! (M2b.13), and the job tree's machine and program nodes (M2b.17). They are scripted
-//! through the headless harness
+//! screen into a directory as `<screen>.png`. The screens are [`SCREENS`], each group with a
+//! comment naming what it shows and the package that added it. They are scripted through the
+//! headless harness
 //! (`pathcraft_ui_egui::harness`), the way the UI tests drive the shell. `--size WxH` draws them
 //! in a window of that size (1280x800 when it is not given), to look at the layout's guard
 //! rails at 800x600 and 1920x1080.
@@ -64,7 +52,7 @@ const BROKEN_PATH: &str = "/w/broken.stl";
 const BROKEN_STL: &[u8] = b"this is not an STL file\n";
 
 /// The screens, by name.
-const SCREENS: [&str; 44] = [
+const SCREENS: [&str; 45] = [
     "start",
     // The 3D view's empty states and what exists before a program (M2b.10): a new job, its
     // part without a setup, the setup's stock and origin without an operation.
@@ -133,6 +121,9 @@ const SCREENS: [&str; 44] = [
     // the library unfolded.
     "machine",
     "program",
+    // Editor ergonomics (M2b.20): the pocket's editor with unsaved changes, a stepover left at
+    // 1.5 marked by the check on leaving it, both units shown, the footer in view.
+    "editor-changed",
     // Export feedback (M2b.23; `exported` shows the toast): the uncalculated job with
     // Calculate beside the lock reason in the status bar, the Export tab and the program node,
     // and the "Program out of date – recalculate?" prompt (D61).
@@ -165,6 +156,11 @@ fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             let (_, pos) = pathcraft_ui_egui::harness::pickable_segment(s.h, cut)
                 .ok_or("no cut segment to pick")?;
             s.hover_at("3D view", pos);
+        }
+        // The marked stepover in view, the footer below it.
+        "editor-changed" => {
+            s.h.get_by_label("Stepover (× Ø)").scroll_to_me();
+            s.h.run();
         }
         // Locate on the first finding, on the canvas at its drawing size.
         "failed-locate" => {
@@ -345,6 +341,11 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         "new-setup" => {
             s.click("Job");
             s.click("Add setup");
+        }
+        "editor-changed" => {
+            s.type_into("Stepover (× Ø)", "1.5");
+            s.type_into("Step down (mm)", "1.5");
+            s.click("Cut feed (mm/min)");
         }
         "invalid-values" => {
             s.type_into("Stepover (× Ø)", "1.5");

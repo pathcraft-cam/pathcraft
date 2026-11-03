@@ -1034,81 +1034,171 @@ pub fn label_width(available: f32) -> f32 {
     (available * 0.44).clamp(84.0, 180.0)
 }
 
-/// The width a unit takes after a field.
-const UNIT_WIDTH: f32 = 46.0;
+/// Below this width a field row puts its label on a line of its own above the field, so that
+/// neither the label nor the field is cut short in a narrow panel (M2b.20).
+pub const STACK_BELOW: f32 = 260.0;
+
+/// Whether a field row `available` points wide puts its label above the field.
+pub fn stacked(available: f32) -> bool {
+    available < STACK_BELOW
+}
+
+/// The font of a field's unit.
+fn unit_font() -> FontId {
+    FontId::proportional(size::SMALL + 1.0)
+}
+
+/// The width a unit takes after a field: the widest of [`UNITS`] and a gap, so that units line
+/// up and none is cut short (the review found "mm/…", M2b.20).
+fn unit_width(ui: &Ui) -> f32 {
+    let gap = ui.spacing().item_spacing.x;
+    let widest = UNITS
+        .iter()
+        .map(|u| {
+            ui.painter()
+                .layout_no_wrap((*u).to_owned(), unit_font(), color::HINT)
+                .size()
+                .x
+        })
+        .fold(0.0_f32, f32::max);
+    widest.ceil() + gap + 2.0
+}
+
+/// The width [`field_row`] gives a field in `ui` (with a unit after it or not), for a field
+/// that chooses what to show before it is drawn (a default too long for it, M2b.20).
+pub fn field_width(ui: &Ui, unit: bool) -> f32 {
+    let available = ui.available_width();
+    let gap = ui.spacing().item_spacing.x;
+    let unit_w = if unit { unit_width(ui) } else { 0.0 };
+    let label = if stacked(available) {
+        0.0
+    } else {
+        label_width(available) + gap
+    };
+    (available - label - gap - unit_w).max(40.0)
+}
+
+/// Whether `text` fits on one line in `width` points, in the body font.
+pub fn fits(ui: &Ui, text: &str, width: f32) -> bool {
+    let galley = ui.painter().layout_no_wrap(
+        text.to_owned(),
+        FontId::proportional(size::BODY),
+        color::TEXT,
+    );
+    galley.size().x <= width
+}
+
+/// Where the texts drawn cut short are kept for the tests ([`take_cuts`]).
+fn cuts_id() -> egui::Id {
+    egui::Id::new("pathcraft_cut_texts")
+}
+
+/// Notes that `text` was drawn cut short. Kept once each, at most 64, until [`take_cuts`].
+pub fn note_cut(ctx: &egui::Context, text: &str) {
+    ctx.data_mut(|d| {
+        let cuts = d.get_temp_mut_or_default::<Vec<String>>(cuts_id());
+        if cuts.len() < 64 && !cuts.iter().any(|c| c == text) {
+            cuts.push(text.to_owned());
+        }
+    });
+}
+
+/// The texts drawn cut short since the last call (M2b.20: an editor cuts none).
+pub fn take_cuts(ctx: &egui::Context) -> Vec<String> {
+    ctx.data_mut(|d| d.remove_temp::<Vec<String>>(cuts_id()))
+        .unwrap_or_default()
+}
 
 /// Lays out one field: its label in the left column (painted; the field carries the label for
 /// accessibility), then `add` with the width the field may take, the unit, and the hint or the
 /// error underneath. Combo boxes inside `add` look like fields (sunk), not like buttons.
+///
+/// Nothing is cut short (M2b.20): a label too long for its column wraps in it, and in a panel
+/// narrower than [`STACK_BELOW`] the label stands on a line of its own above the field, which
+/// then takes the panel's width; the unit column fits the widest unit.
 pub fn field_row<R>(ui: &mut Ui, row: FieldRow<'_>, add: impl FnOnce(&mut Ui, f32) -> R) -> R {
-    let lw = label_width(ui.available_width());
-    let mut elided = false;
-    let inner = ui
-        .horizontal(|ui| {
-            let h = ui.spacing().interact_size.y;
-            let (rect, label_resp) = ui.allocate_exact_size(vec2(lw, h), Sense::hover());
-            if ui.is_rect_visible(rect) {
-                let mut job = egui::text::LayoutJob::simple_singleline(
-                    row.label.to_owned(),
-                    FontId::proportional(size::BODY),
-                    color::LABEL,
+    let available = ui.available_width();
+    let stack = stacked(available);
+    let lw = if stack {
+        available
+    } else {
+        label_width(available)
+    };
+    let unit_w = if row.unit.is_some() {
+        unit_width(ui)
+    } else {
+        0.0
+    };
+    // The label, wrapped in its column; its response carries the tooltip.
+    let label = |ui: &mut Ui| {
+        let h = ui.spacing().interact_size.y;
+        let job = egui::text::LayoutJob::simple(
+            row.label.to_owned(),
+            FontId::proportional(size::BODY),
+            color::LABEL,
+            lw - 8.0,
+        );
+        let galley = ui.painter().layout_job(job);
+        let height = galley.size().y.max(if stack { 0.0 } else { h });
+        let (rect, label_resp) = ui.allocate_exact_size(vec2(lw, height), Sense::hover());
+        if ui.is_rect_visible(rect) {
+            let pos = egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
+            let last = galley.rows.last().map(|r| r.rect());
+            let end = last.map_or(pos, |r| pos + vec2(r.right(), r.center().y));
+            ui.painter().galley(pos, galley, color::LABEL);
+            if row.required {
+                ui.painter().circle_filled(
+                    egui::pos2(end.x + 4.0, end.y - 3.0),
+                    1.8,
+                    color::ACCENT_STROKE,
                 );
-                job.wrap.max_width = lw - 8.0;
-                job.wrap.max_rows = 1;
-                job.wrap.break_anywhere = true;
-                let galley = ui.painter().layout_job(job);
-                let pos = egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
-                let end = pos.x + galley.size().x;
-                elided = galley.elided;
-                ui.painter().galley(pos, galley, color::LABEL);
-                if row.required {
-                    ui.painter().circle_filled(
-                        egui::pos2(end + 4.0, rect.center().y - 3.0),
-                        1.8,
-                        color::ACCENT_STROKE,
-                    );
-                }
             }
-            // A label cut short shows whole on hovering it.
-            match (row.tooltip, elided) {
-                (Some(t), true) => {
-                    label_resp.on_hover_text(format!("{}\n\n{t}", row.label));
+        }
+        if let Some(t) = row.tooltip {
+            label_resp.on_hover_text(t);
+        }
+    };
+    // The field, then the unit in a column of its own width, so that units line up and never
+    // push the row wider than its panel.
+    let field = |ui: &mut Ui| {
+        let gap = ui.spacing().item_spacing.x;
+        let width = (ui.available_width() - gap - unit_w).max(40.0);
+        let inner = ui
+            .scope(|ui| {
+                let w = &mut ui.visuals_mut().widgets;
+                w.inactive.weak_bg_fill = color::FIELD;
+                w.hovered.weak_bg_fill = color::FIELD_HOVER;
+                w.active.weak_bg_fill = color::FIELD;
+                w.open.weak_bg_fill = color::FIELD;
+                add(ui, width)
+            })
+            .inner;
+        if let Some(u) = row.unit {
+            let size = vec2(unit_w - gap, ui.spacing().interact_size.y);
+            let layout = egui::Layout::left_to_right(egui::Align::Center);
+            ui.allocate_ui_with_layout(size, layout, |ui| {
+                let text = RichText::new(u).font(unit_font()).color(color::HINT);
+                let galley = ui
+                    .painter()
+                    .layout_no_wrap(u.to_owned(), unit_font(), color::HINT);
+                if galley.size().x > size.x + 0.5 {
+                    note_cut(ui.ctx(), u);
                 }
-                (Some(t), false) => {
-                    label_resp.on_hover_text(t);
-                }
-                (None, true) => {
-                    label_resp.on_hover_text(row.label);
-                }
-                (None, false) => {}
-            }
-            // The field starts one item spacing after the label column.
-            let unit_w = if row.unit.is_some() { UNIT_WIDTH } else { 0.0 };
-            let gap = ui.spacing().item_spacing.x;
-            let width = (ui.available_width() - gap - unit_w).max(40.0);
-            let inner = ui
-                .scope(|ui| {
-                    let w = &mut ui.visuals_mut().widgets;
-                    w.inactive.weak_bg_fill = color::FIELD;
-                    w.hovered.weak_bg_fill = color::FIELD_HOVER;
-                    w.active.weak_bg_fill = color::FIELD;
-                    w.open.weak_bg_fill = color::FIELD;
-                    add(ui, width)
-                })
-                .inner;
-            if let Some(u) = row.unit {
-                // In a column of its own width, so that units line up and never push the row
-                // wider than its panel.
-                let size = vec2(UNIT_WIDTH - gap, ui.spacing().interact_size.y);
-                let layout = egui::Layout::left_to_right(egui::Align::Center);
-                ui.allocate_ui_with_layout(size, layout, |ui| {
-                    let text = RichText::new(u).size(size::SMALL + 1.0).color(color::HINT);
-                    ui.add(egui::Label::new(text).truncate());
-                });
-            }
-            inner
+                ui.add(egui::Label::new(text).truncate());
+            });
+        }
+        inner
+    };
+    let inner = if stack {
+        label(ui);
+        ui.horizontal(field).inner
+    } else {
+        ui.horizontal(|ui| {
+            label(ui);
+            field(ui)
         })
-        .inner;
+        .inner
+    };
     let under = match (row.error, row.hint) {
         (Some(e), _) => Some((e, color::ERROR)),
         (None, Some(h)) => Some((h, color::HINT)),
@@ -1117,7 +1207,7 @@ pub fn field_row<R>(ui: &mut Ui, row: FieldRow<'_>, add: impl FnOnce(&mut Ui, f3
     if let Some((text, c)) = under {
         // Under the field where its column leaves room for a line of hint; in a narrow panel
         // from the label column, so that a one-line hint stays one line (M2b.4).
-        let indent = if ui.available_width() - lw >= 240.0 {
+        let indent = if !stack && ui.available_width() - lw >= 240.0 {
             lw + ui.spacing().item_spacing.x
         } else {
             space::M
@@ -1139,6 +1229,11 @@ pub fn text_edit(
     placeholder: &str,
     width: f32,
 ) -> Response {
+    // The default shown in an empty field is cut where it is wider than the field: noted for
+    // the tests (an editor shows a long one under the field instead, M2b.20).
+    if value.is_empty() && !fits(ui, placeholder, width - 10.0) {
+        note_cut(ui.ctx(), placeholder);
+    }
     let r = ui.add(
         egui::TextEdit::singleline(value)
             .hint_text(RichText::new(placeholder).color(color::HINT))
