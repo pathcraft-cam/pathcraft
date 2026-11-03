@@ -137,6 +137,24 @@ impl crate::files::FileDialog for FakeDialog {
     }
 }
 
+/// A file manager for tests (M2b.23): it records every folder it was asked to show, and fails
+/// with `fail` when that is set. The test keeps a clone.
+#[derive(Debug, Default, Clone)]
+pub struct FakeFolders {
+    pub shown: Rc<RefCell<Vec<String>>>,
+    pub fail: Rc<RefCell<Option<String>>>,
+}
+
+impl crate::files::FileManager for FakeFolders {
+    fn show_folder(&mut self, dir: &str) -> Result<(), String> {
+        if let Some(e) = self.fail.borrow().clone() {
+            return Err(e);
+        }
+        self.shown.borrow_mut().push(dir.to_owned());
+        Ok(())
+    }
+}
+
 /// A settings store in memory for tests (M2b.5); a file "exists" when `files` has it, so the
 /// recent files see what the engine's host sees. `fail` makes every store fail.
 #[derive(Debug, Default, Clone)]

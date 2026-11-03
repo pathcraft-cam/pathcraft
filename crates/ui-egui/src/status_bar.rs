@@ -1,4 +1,4 @@
-//! The status bar and the export action (architecture §9.1, M2.5).
+//! The status bar and the export action (architecture §9.1, M2.5, M2b.23).
 //!
 //! The status bar always shows the display units, the bounding boxes of the part and the
 //! stock, the machine, its controller dialect and its axes, and whether export is locked and
@@ -7,10 +7,15 @@
 //! **Export** writes the selected setup's program with `job.run` and an `output` path, the
 //! engine's one write path for G-code: it generates, posts and verifies again and writes only
 //! files the oracle passed (golden rule 1). The UI never writes G-code itself. The action is
-//! locked while the setup is not calculated, any operation of it is out of date, or its last
-//! calculation has a `block` finding or failed; since the job is then the job that was
-//! calculated, and the pipeline is deterministic, the files written are the program the Verify
-//! and G-code tabs show, which the export checks by its sha256.
+//! locked while the setup is not calculated, or its last calculation has a `block` finding or
+//! failed; since the job is then the job that was calculated, and the pipeline is
+//! deterministic, the files written are the program the Verify and G-code tabs show, which the
+//! export checks by its sha256.
+//!
+//! A program out of date (an operation or the setup changed since it was calculated) does not
+//! lock export: Export asks first, "Program out of date – recalculate?" (D61, M2b.23,
+//! [`crate::export`]). Wherever a reason that a calculation clears is shown (not calculated, out
+//! of date), a *Calculate* button beside it calculates the setup as *Calculate setup* does.
 
 use crate::Shell;
 use crate::messages::Scope;
@@ -39,6 +44,47 @@ const SLOTS: [(usize, f32); 7] = [
     (2, 0.14),
     (1, 0.14),
 ];
+
+/// The status bar's *Calculate*, beside the export state when a calculation would clear its
+/// reason (M2b.23). The Export tab has the ribbon's *Calculate setup* there, the program node
+/// [`crate::editors::CALCULATE_PROGRAM`]; all three run what *Calculate setup* runs.
+pub const CALCULATE: &str = "Calculate";
+
+/// Why the selected setup's program is not simply exported (M2b.23).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExportBlock {
+    /// Nothing is exported until this is fixed. `calculate`: a calculation clears it (the setup
+    /// is not calculated yet), so *Calculate* is offered beside it.
+    Locked { why: String, calculate: bool },
+    /// The program is out of date: Export asks to recalculate first (D61), and *Calculate* is
+    /// offered beside it.
+    OutOfDate(String),
+}
+
+impl ExportBlock {
+    /// The reason, in words.
+    pub fn why(&self) -> &str {
+        match self {
+            ExportBlock::Locked { why, .. } | ExportBlock::OutOfDate(why) => why,
+        }
+    }
+
+    /// Whether *Calculate* clears it.
+    pub fn calculate(&self) -> bool {
+        match self {
+            ExportBlock::Locked { calculate, .. } => *calculate,
+            ExportBlock::OutOfDate(_) => true,
+        }
+    }
+
+    /// The export state as the status bar, the Export tab and the program node say it.
+    pub fn text(&self) -> String {
+        match self {
+            ExportBlock::Locked { why, .. } => format!("Export locked: {why}"),
+            ExportBlock::OutOfDate(why) => format!("Export asks to recalculate: {why}"),
+        }
+    }
+}
 
 /// The least width of the export state's slot, in points (or half of a narrower bar).
 const EXPORT_MIN: f32 = 340.0;
@@ -144,16 +190,23 @@ impl Shell {
         }
     }
 
-    /// Why the selected setup's program cannot be exported; `None` when it can.
-    pub fn export_lock(&self) -> Option<String> {
+    /// Why the selected setup's program is not simply exported: locked, or out of date (D61);
+    /// `None` when Export writes it at once.
+    pub fn export_block(&self) -> Option<ExportBlock> {
+        let locked = |why: String| {
+            Some(ExportBlock::Locked {
+                why,
+                calculate: false,
+            })
+        };
         let Some(j) = &self.ws.job else {
-            return Some("no job open".to_owned());
+            return locked("no job open".to_owned());
         };
         let Some(setup) = self.setup.as_deref() else {
-            return Some("the job has no setup".to_owned());
+            return locked("the job has no setup".to_owned());
         };
         let Some(i) = j.setup_index(setup) else {
-            return Some(format!("no setup {setup}"));
+            return locked(format!("no setup {setup}"));
         };
         let ops: Vec<String> = j
             .ops(i)
@@ -166,32 +219,45 @@ impl Shell {
             .filter(|s| **s != OpStatus::Disabled)
             .count();
         if enabled == 0 {
-            return Some(format!("setup {setup} has no enabled operations"));
+            return locked(format!("setup {setup} has no enabled operations"));
         }
         let Some(calc) = self.ws.calcs.get(setup) else {
-            return Some(format!("setup {setup} is not calculated yet"));
+            return Some(ExportBlock::Locked {
+                why: format!("setup {setup} is not calculated yet"),
+                calculate: true,
+            });
         };
         let stale = statuses
             .iter()
             .filter(|s| **s == OpStatus::OutOfDate)
             .count();
         if stale > 0 {
-            return Some(format!(
+            return Some(ExportBlock::OutOfDate(format!(
                 "{stale} of {enabled} operations of setup {setup} are out of date"
-            ));
+            )));
         }
         if !self.calc_current(setup) {
-            return Some(format!(
+            return Some(ExportBlock::OutOfDate(format!(
                 "the job changed since setup {setup} was calculated"
-            ));
+            )));
         }
         // In the Verify tab's words (D57): a program that passed, with warnings or without,
-        // can be exported; one that failed or was not verified cannot.
+        // can be exported; one that failed or was not verified cannot (blocking findings lock,
+        // and calculating the same job again does not change that).
         let verdict = calc.verdict();
         if verdict.passed() {
             None
         } else {
-            Some(format!("setup {setup} {}", verdict.words()))
+            locked(format!("setup {setup} {}", verdict.words()))
+        }
+    }
+
+    /// Why the selected setup's program cannot be exported; `None` when it can, at once or
+    /// after the recalculation Export asks for while it is out of date (D61).
+    pub fn export_lock(&self) -> Option<String> {
+        match self.export_block()? {
+            ExportBlock::Locked { why, .. } => Some(why),
+            ExportBlock::OutOfDate(_) => None,
         }
     }
 
@@ -199,7 +265,7 @@ impl Shell {
     /// verdict's (a pass with warnings in the warning colour, D57).
     pub fn export_severity(&self) -> crate::theme::Severity {
         let verdict = self.setup.as_deref().and_then(|s| self.verdict(s));
-        match (self.export_lock(), verdict) {
+        match (self.export_block(), verdict) {
             (None, Some(v)) => v.severity(),
             _ => crate::theme::Severity::Warning,
         }
@@ -208,8 +274,8 @@ impl Shell {
     /// The export state: why export is locked, or the verdict of what it would write.
     fn export_text(&self) -> String {
         let setup = self.setup.as_deref().unwrap_or_default();
-        match (self.export_lock(), self.verdict(setup)) {
-            (Some(why), _) => format!("Export locked: {why}"),
+        match (self.export_block(), self.verdict(setup)) {
+            (Some(b), _) => b.text(),
             (None, Some(v)) => format!("Export: setup {setup} {}", v.words()),
             (None, None) => format!("Export: setup {setup}"),
         }
@@ -312,6 +378,12 @@ impl Shell {
         let gap = theme::space::L;
         let widths = slots(ui.available_width(), gap);
         let compact = theme::narrow(ui.ctx());
+        // *Calculate* beside a reason a calculation clears (M2b.23), at the slot's right end.
+        let calculate = self
+            .export_block()
+            .filter(ExportBlock::calculate)
+            .and(self.setup.clone());
+        let mut clicked = false;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             for (k, (&(item, _), width)) in SLOTS.iter().zip(widths).enumerate() {
@@ -323,7 +395,34 @@ impl Shell {
                         ui.set_width(width);
                         if item == EXPORT {
                             let severity = export_severity;
-                            theme::status_fit(ui, severity.icon(), severity.color(), text, width);
+                            match &calculate {
+                                Some(setup) => {
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            clicked = calculate_button(ui, CALCULATE, setup);
+                                            ui.add_space(theme::space::XS);
+                                            let rest = ui.available_width();
+                                            theme::status_fit(
+                                                ui,
+                                                severity.icon(),
+                                                severity.color(),
+                                                text,
+                                                rest,
+                                            );
+                                        },
+                                    );
+                                }
+                                None => {
+                                    theme::status_fit(
+                                        ui,
+                                        severity.icon(),
+                                        severity.color(),
+                                        text,
+                                        width,
+                                    );
+                                }
+                            }
                         } else {
                             // Below 1100 px the values alone ("grbl-1.1" for "Dialect:
                             // grbl-1.1"); the whole item is the tooltip and the label.
@@ -362,15 +461,21 @@ impl Shell {
                 }
             }
         });
+        if clicked && let Some(setup) = calculate {
+            self.calculate(vec![setup]);
+            self.repaint = true;
+        }
     }
 
     /// The ribbon's Export tab: Export G-code… (the save dialog picks the file), *Type a
     /// path…* with the output path and Export G-code in its popover (both locked with their
-    /// reason), and what the last export wrote.
+    /// reason; a program out of date asks first, D61), the export state with *Calculate setup*
+    /// beside a reason a calculation clears (M2b.23), and what the last export wrote.
     pub(crate) fn export_tab(&mut self, ui: &mut Ui) {
         use crate::ribbon::Size;
         use crate::theme::Severity;
         crate::theme::ribbon_group(ui, "Output", |ui| {
+            let block = self.export_block();
             let lock = self.export_lock();
             let enabled = match (&lock, self.panel.export_path.trim().is_empty()) {
                 (Some(why), _) => Err(format!("Export locked: {why}")),
@@ -400,13 +505,32 @@ impl Shell {
                     clicked
                 });
                 self.panel.export_path = path;
-                match lock {
-                    Some(why) => {
-                        crate::theme::status_line(
-                            ui,
-                            Severity::Warning,
-                            format!("Export locked: {why}"),
-                        );
+                match &block {
+                    Some(b) if b.calculate() => {
+                        // *Calculate setup* beside the reason it clears (M2b.23): the Toolpaths
+                        // tab's button, never on screen with it.
+                        let clicked = ui
+                            .horizontal(|ui| {
+                                let w = crate::theme::ribbon_text_width(ui.ctx());
+                                let text = egui::RichText::new(b.text())
+                                    .size(crate::theme::size::SMALL + 1.0);
+                                let warn = Severity::Warning;
+                                crate::theme::status_fit(ui, warn.icon(), warn.color(), text, w);
+                                crate::ribbon::ribbon_button_tone(
+                                    ui,
+                                    "Calculate setup",
+                                    Size::Small,
+                                    crate::theme::Tone::Normal,
+                                    Ok(()),
+                                )
+                            })
+                            .inner;
+                        if clicked && let Some(id) = self.setup.clone() {
+                            self.calculate(vec![id]);
+                        }
+                    }
+                    Some(b) => {
+                        crate::theme::status_line(ui, Severity::Warning, b.text());
                     }
                     None => {
                         let setup = self.setup.as_deref().unwrap_or_default();
@@ -433,20 +557,12 @@ impl Shell {
         // offers it once the app has it (M2b.19).
     }
 
-    /// Writes the selected setup's verified program to the Export tab's path through
-    /// `job.run` with `output`; the engine writes only files the oracle passed.
+    /// *Export G-code*: writes the selected setup's verified program to the Export tab's path
+    /// through `job.run` with `output`; the engine writes only files the oracle passed. A
+    /// program out of date asks first (D61, [`crate::export`]); a locked one is refused.
     pub fn export(&mut self) {
         self.begin(Scope::Export(self.setup.clone().unwrap_or_default()));
-        if let Some(why) = self.export_lock() {
-            let text = format!("Export locked: {why}");
-            self.msgs.push(
-                Severity::Error,
-                code::EXPORT_LOCKED,
-                text.clone(),
-                None,
-                None,
-            );
-            self.panel.last_export = Some(Err(text));
+        if !self.export_allowed() {
             return;
         }
         let (Some(setup), path) = (self.setup.clone(), self.panel.export_path.trim().to_owned())
@@ -465,7 +581,37 @@ impl Shell {
             self.panel.last_export = Some(Err(text));
             return;
         }
-        let shown: Vec<String> = match self.calculation(&setup) {
+        if let Some(ExportBlock::OutOfDate(why)) = self.export_block() {
+            self.ask_recalculate(setup, why, crate::export::Via::Path(path));
+            return;
+        }
+        self.write_export(&setup, &path);
+    }
+
+    /// False, with the reason in the Messages tab and the Export tab, while export is locked;
+    /// a program out of date is allowed (Export asks first, D61).
+    pub(crate) fn export_allowed(&mut self) -> bool {
+        let Some(why) = self.export_lock() else {
+            return true;
+        };
+        let text = format!("Export locked: {why}");
+        self.msgs.push(
+            Severity::Error,
+            code::EXPORT_LOCKED,
+            text.clone(),
+            None,
+            None,
+        );
+        self.panel.last_export = Some(Err(text));
+        false
+    }
+
+    /// `job.run` with `output` for `setup`, whose program is current and passed: the engine
+    /// generates, posts and verifies it again and writes what the oracle passed. The files
+    /// written must be the program the G-code tab shows (their sha256); the toast names them
+    /// (M2b.23).
+    pub(crate) fn write_export(&mut self, setup: &str, path: &str) {
+        let shown: Vec<String> = match self.calculation(setup) {
             Some(Ok(v)) => v["files"]
                 .as_array()
                 .map(|a| {
@@ -497,6 +643,7 @@ impl Shell {
                     })
                     .collect();
                 self.panel.last_export = Some(if written == shown {
+                    self.exported(setup, &files);
                     Ok(format!("Wrote setup {setup}: {}", names.join(", ")))
                 } else {
                     // Cannot happen while the pipeline is deterministic; never silent if it does.
@@ -524,6 +671,24 @@ impl Shell {
             }
         }
     }
+}
+
+/// A small *Calculate* button beside an export reason a calculation clears (M2b.23), labelled
+/// `label`; its tooltip says what it runs. True when it was clicked.
+pub(crate) fn calculate_button(ui: &mut Ui, label: &str, setup: &str) -> bool {
+    use crate::icons::Icon;
+    use crate::theme::ActionButton;
+    let mut tip = format!(
+        "Calculates setup {setup} as Calculate setup does: generates, posts and verifies its \
+         program"
+    );
+    if let Some(runs) = crate::actions::tooltip(label) {
+        tip.push('\n');
+        tip.push_str(&runs);
+    }
+    ui.add(ActionButton::new(label).icon(Icon::Calculate).small())
+        .on_hover_text(tip)
+        .clicked()
 }
 
 #[cfg(test)]

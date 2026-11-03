@@ -54,7 +54,7 @@ const BROKEN_PATH: &str = "/w/broken.stl";
 const BROKEN_STL: &[u8] = b"this is not an STL file\n";
 
 /// The screens, by name.
-const SCREENS: [&str; 48] = [
+const SCREENS: [&str; 50] = [
     "start",
     // The 3D view's empty states and what exists before a program (M2b.10): a new job, its
     // part without a setup, the setup's stock and origin without an operation.
@@ -130,6 +130,11 @@ const SCREENS: [&str; 48] = [
     // keys, its focus ring; a button of the ribbon reached with Tab.
     "keyboard-tree",
     "keyboard-ribbon",
+    // Export feedback (M2b.23; `exported` shows the toast): the uncalculated job with
+    // Calculate beside the lock reason in the status bar, the Export tab and the program node,
+    // and the "Program out of date – recalculate?" prompt (D61).
+    "export-locked",
+    "recalculate",
     // The slim ribbon (M2b.19): the Toolpaths tab of the calculated job (no Calculate group
     // with one setup), and the popovers of Type a path… on the Job and Export tabs.
     "toolpaths-tab",
@@ -255,6 +260,18 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         "calculated" | "picked-segment" => s.click("Calculate all"),
         "exported" => {
             s.click("Calculate all");
+            s.click("Export");
+            s.type_into("Output file", "/w/out/07-pocket-rect.nc");
+            s.click("Export G-code");
+        }
+        "export-locked" => {
+            s.click("Export");
+            s.click("Program of top");
+        }
+        "recalculate" => {
+            s.click("Calculate all");
+            s.type_into("Cut feed (mm/min)", "1100");
+            s.click("Apply operation");
             s.click("Export");
             s.type_into("Output file", "/w/out/07-pocket-rect.nc");
             s.click("Export G-code");
@@ -439,6 +456,8 @@ fn render(name: &str, out: &str, size: [f32; 2]) -> Result<(), String> {
     if name.contains("tool") {
         shell = shell.with_settings(Box::new(pathcraft_ui_egui::harness::MemSettings::default()));
     }
+    // A file manager, as the app has, for the export toast's Show folder (M2b.23).
+    shell = shell.with_file_manager(Box::new(pathcraft_ui_egui::harness::FakeFolders::default()));
     // Scripted in a tall window, as the UI tests are, so that long editors and their choices
     // fit; drawn at the harness's usual size.
     let mut h = Harness::builder()

@@ -6,11 +6,13 @@
 //! through [`Shell::call`] and listed in the Commands tab; typed absolute paths keep working
 //! beside the dialogs.
 //!
-//! What the desktop provides comes in through two traits the front end implements: a
-//! [`FileDialog`] (the app: rfd's native dialogs; the tests: a fake that answers from a list)
-//! and [`Settings`] (the app: a file in the user's configuration directory, written through its
-//! desktop `Host`; the tests: memory). Without them the dialog buttons are disabled with the
-//! reason, and no recent files are kept.
+//! What the desktop provides comes in through traits the front end implements: a
+//! [`FileDialog`] (the app: rfd's native dialogs; the tests: a fake that answers from a list),
+//! [`Settings`] (the app: a file in the user's configuration directory, written through its
+//! desktop `Host`; the tests: memory) and a [`FileManager`] that shows a folder (the app: the
+//! system's file manager; the tests: a fake that records what it was asked, M2b.23). Without
+//! them the dialog buttons and *Show folder* are disabled with the reason, and no recent files
+//! are kept.
 //!
 //! Each file action starts an action of the Messages tab ([`crate::messages`]): open and save
 //! of [`Scope::Job`], an import of [`Scope::Import`], a drop of [`Scope::Drop`] (one drop is one
@@ -108,6 +110,14 @@ pub trait FileDialog {
     fn save(&mut self, request: &DialogRequest) -> Picked;
 }
 
+/// The desktop's file manager (M2b.23): it shows a folder, as the export toast's *Show folder*
+/// asks. Like the file dialog it is a host action outside the registry: it runs no command and
+/// changes nothing in the job.
+pub trait FileManager {
+    /// Shows the folder `dir` (absolute) in the file manager; the error says why it could not.
+    fn show_folder(&mut self, dir: &str) -> Result<(), String>;
+}
+
 /// The shell's small store of settings (the recent files), by name, and whether a file is
 /// there (recent files that are gone are shown as missing).
 pub trait Settings {
@@ -181,7 +191,7 @@ pub(crate) fn file_name(path: &str) -> &str {
 }
 
 /// The directory of `path`, or nothing.
-fn directory(path: &str) -> Option<String> {
+pub(crate) fn directory(path: &str) -> Option<String> {
     Path::new(path)
         .parent()
         .and_then(|p| p.to_str())
@@ -349,6 +359,8 @@ pub struct Example {
 pub(crate) struct Files {
     pub dialog: Option<Box<dyn FileDialog>>,
     pub settings: Option<Box<dyn Settings>>,
+    /// Shows the folder of exported files (M2b.23).
+    pub folders: Option<Box<dyn FileManager>>,
     pub recent: RecentFiles,
     pub examples: Vec<Example>,
     /// Where the examples were looked for and why there are none, for the start screen.
@@ -386,6 +398,13 @@ impl Shell {
     /// disabled and paths are typed.
     pub fn with_dialog(mut self, dialog: Box<dyn FileDialog>) -> Self {
         self.files.dialog = Some(dialog);
+        self
+    }
+
+    /// The front end's file manager (M2b.23): the export toast's *Show folder* opens the folder
+    /// the files went to; without it the button is disabled with the reason.
+    pub fn with_file_manager(mut self, folders: Box<dyn FileManager>) -> Self {
+        self.files.folders = Some(folders);
         self
     }
 
@@ -609,8 +628,24 @@ impl Shell {
     }
 
     /// *Export G-code…*: the dialog picks the output file, then *Export G-code* writes it. A
-    /// name without an extension gets `.nc`.
+    /// name without an extension gets `.nc`. A locked program is refused before the dialog
+    /// opens; one out of date asks to recalculate first (D61), and the dialog opens once the
+    /// recalculated program passed ([`crate::export`]).
     pub(crate) fn export_dialog(&mut self) {
+        let setup = self.setup.clone().unwrap_or_default();
+        self.begin(Scope::Export(setup.clone()));
+        if !self.export_allowed() {
+            return;
+        }
+        if let Some(crate::status_bar::ExportBlock::OutOfDate(why)) = self.export_block() {
+            self.ask_recalculate(setup, why, crate::export::Via::Dialog);
+            return;
+        }
+        self.export_dialog_now();
+    }
+
+    /// The save dialog for the export, then the export to the path it picked.
+    pub(crate) fn export_dialog_now(&mut self) {
         let name = self
             .ws
             .job
@@ -620,7 +655,6 @@ impl Shell {
             .unwrap_or("job")
             .to_owned();
         let setup = self.setup.clone().unwrap_or_default();
-        self.begin(Scope::Export(setup.clone()));
         let request = DialogRequest {
             title: "Export G-code to",
             filters: GCODE_FILTERS,
