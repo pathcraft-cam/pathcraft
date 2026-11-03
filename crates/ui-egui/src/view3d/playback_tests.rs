@@ -598,8 +598,8 @@ fn playback_shows_and_scrubbing_changes_the_step() {
     assert!(!p.player.playing());
     assert!(p.data.pass);
     h.get_by_label(timeline::TIMELINE);
-    h.get_by_label(&format!("Step 0 of {steps} · before the first move"));
-    h.get_by_label("Stock after step 0");
+    h.get_by_label_contains(&format!("Step 0 of {steps} · before the first move · "));
+    h.get_by_label_contains(" · Stock after step 0");
     assert_eq!(h.state().current_line(), None);
 
     // To the end: the last line, and once settled the final stock and the steps before it.
@@ -618,7 +618,7 @@ fn playback_shows_and_scrubbing_changes_the_step() {
     assert_eq!(calls[1]["at_many"], json!(before));
     assert_eq!(calls[1]["include_path"], json!(false));
     assert_eq!(h.state().view().playback().unwrap().stock.at, steps);
-    h.get_by_label(&format!("Stock after step {steps}"));
+    h.get_by_label_contains(&format!(" · Stock after step {steps}"));
 
     // One step back: the line moves up, and its stock is kept already.
     h.get_by_label("Back").click();
@@ -654,7 +654,7 @@ fn playback_shows_and_scrubbing_changes_the_step() {
     h.run_steps(3);
     assert_eq!(h.state().current_line(), None);
     assert_eq!(h.state().view().playback().unwrap().stock.at, 0);
-    h.get_by_label(&format!("Step 0 of {steps} · before the first move"));
+    h.get_by_label_contains(&format!("Step 0 of {steps} · before the first move · "));
 
     // Play: the step advances frame by frame, and the line follows; the stocks ahead come in
     // one call, and the stock shown follows the step from them.

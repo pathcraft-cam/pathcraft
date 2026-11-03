@@ -545,7 +545,7 @@ Items that belong to no work package yet. Remove an item when a package takes it
   `stock_snapshots`, a batch of steps in one pass (`at_many`), and the view prefetches and keeps
   them (architecture §9.1). A pass still sweeps the program from its start up to the furthest
   step asked, so a batch late in a long program takes about 2 s (08-pocket-island, release
-  build) and holds the frame, after which the view asks only on *Update stock*. Commands run
+  build) and holds the frame, after which the view asks only on *Refresh stock*. Commands run
   on the UI thread, so a slow one holds the window; a worker for long commands (Calculate,
   playback) is open.
 - Desktop UI on macOS: the objc2 framework crates winit uses say they are generated from Apple

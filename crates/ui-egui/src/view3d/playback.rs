@@ -54,6 +54,8 @@ pub const FORWARD: &str = "Forward";
 pub const SPEED: &str = "Speed";
 pub const REFRESH: &str = "Refresh stock";
 
+/// Below this width of the bar, *Play* and *Pause* show their icons alone.
+const NARROW: f32 = 480.0;
 /// The playback bar's height before it was first laid out: the timeline and two rows.
 const BAR_HEIGHT: f32 = 84.0;
 /// The bar's background over the canvas: the app's, nearly opaque.
@@ -1307,10 +1309,24 @@ impl View3d {
         );
         bar_ui.set_clip_rect(canvas);
         let ui = &mut bar_ui;
-        if let Some(k) = super::timeline::timeline_ui(ui, &p.timeline, p.player.position()) {
-            p.player.seek(k);
-        }
         let mut close = false;
+        // The timeline across the bar, *Close playback* at its end.
+        let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+        let rtl = egui::Layout::right_to_left(egui::Align::Center);
+        ui.allocate_ui_with_layout(row, rtl, |ui| {
+            if ui
+                .add(ActionButton::icon_only(Icon::Close, "Close playback"))
+                .on_hover_text("Close the playback: the view shows the toolpath again")
+                .clicked()
+            {
+                close = true;
+            }
+            if let Some(k) = super::timeline::timeline_ui(ui, &p.timeline, p.player.position()) {
+                p.player.seek(k);
+            }
+        });
+        // Below a width that holds them in a row, *Play* shows its icon alone.
+        let narrow = ui.available_width() < NARROW;
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add(ActionButton::icon_only(Icon::Start, "Start"))
@@ -1335,8 +1351,13 @@ impl View3d {
             } else {
                 ("Play", Icon::Play, "Play the program from the step shown")
             };
+            let button = if narrow {
+                ActionButton::icon_only(icon, play)
+            } else {
+                ActionButton::new(play).icon(icon)
+            };
             if ui
-                .add(ActionButton::new(play).icon(icon).primary())
+                .add(button.primary())
                 .on_hover_text(crate::actions::with_shortcut(ui.ctx(), hover, play))
                 .clicked()
             {
@@ -1380,35 +1401,29 @@ impl View3d {
             p.player.set_speed(speed);
             ui.checkbox(&mut p.show_field, "Simulated stock")
                 .on_hover_text("Show the stock as the verifier simulated it after the step shown");
-            if ui
-                .add(ActionButton::icon_only(Icon::Close, "Close playback"))
-                .on_hover_text("Close the playback: the view shows the toolpath again")
-                .clicked()
-            {
-                close = true;
-            }
         });
         let k = p.player.position();
         if k != before {
             p.policy.changed = now;
         }
         p.show_kept(&mut self.generation);
+        // One line: where playback is, which step the stock is for, and the verdict on a
+        // failing program, cut at the bar's width with the whole of it in its tooltip.
         let mut update = false;
-        ui.horizontal_wrapped(|ui| {
-            ui.label(step_text(p, k));
-            crate::theme::divider(ui);
+        ui.horizontal(|ui| {
+            let mut parts = vec![(step_text(p, k), crate::theme::color::TEXT)];
             if p.stock.at == k {
-                ui.label(format!("Stock after step {k}"));
+                parts.push((format!("Stock after step {k}"), crate::theme::color::LABEL));
             } else {
                 let note = if p.policy.automatic() {
                     "updating"
                 } else {
                     "not this step"
                 };
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
+                parts.push((
                     format!("Stock after step {} ({note})", p.stock.at),
-                );
+                    crate::theme::color::WARNING,
+                ));
                 let n = p.batch_size();
                 let r = ui
                     .add(ActionButton::new(REFRESH).icon(Icon::Reload))
@@ -1422,12 +1437,22 @@ impl View3d {
                 }
             }
             if !p.data.pass {
-                crate::theme::divider(ui);
-                ui.colored_label(
-                    ui.visuals().error_fg_color,
-                    "This program failed verification",
-                );
+                parts.push((
+                    "This program failed verification".to_owned(),
+                    crate::theme::color::ERROR,
+                ));
             }
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let mut job = egui::text::LayoutJob::default();
+            for (i, (text, color)) in parts.iter().enumerate() {
+                if i > 0 {
+                    job.append(" · ", 0.0, egui::TextFormat::simple(font.clone(), crate::theme::color::HINT));
+                }
+                job.append(text, 0.0, egui::TextFormat::simple(font.clone(), *color));
+            }
+            let whole = job.text.clone();
+            ui.add(egui::Label::new(job).truncate())
+                .on_hover_text(whole);
         });
         if let Some(e) = &p.error {
             ui.colored_label(ui.visuals().error_fg_color, e.clone());

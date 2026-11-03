@@ -815,9 +815,9 @@ impl Shell {
                 self.start_playback();
             }
             theme::ribbon_stack(ui, |ui| {
-                theme::hint_line(ui, "The controls show under the 3D view:");
-                theme::hint_line(ui, "start, back, play, step, end, and the");
-                theme::hint_line(ui, "simulated stock at the step shown");
+                theme::hint_line(ui, "The bar at the foot of the 3D view:");
+                theme::hint_line(ui, "the program by operation, play, step,");
+                theme::hint_line(ui, "speed, and the simulated stock");
             });
         });
         theme::ribbon_group(ui, "Verification", |ui| {

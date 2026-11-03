@@ -21,7 +21,8 @@
 //! undo's note (M2b.14), placement: the part's presets before and after one, a part outside
 //! its stock and a stock larger than the machine's travel (M2b.16), *Locate* into the
 //! playback of a program that failed verification and a toolpath an edit made stale
-//! (M2b.13), and the job tree's machine and program nodes (M2b.17). They are scripted
+//! (M2b.13), the job tree's machine and program nodes (M2b.17), and the simulation bar with
+//! its timeline split by operation, a pocket and a profile (M2b.22). They are scripted
 //! through the headless harness
 //! (`pathcraft_ui_egui::harness`), the way the UI tests drive the shell. `--size WxH` draws them
 //! in a window of that size (1280x800 when it is not given), to look at the layout's guard
@@ -64,7 +65,7 @@ const BROKEN_PATH: &str = "/w/broken.stl";
 const BROKEN_STL: &[u8] = b"this is not an STL file\n";
 
 /// The screens, by name.
-const SCREENS: [&str; 42] = [
+const SCREENS: [&str; 43] = [
     "start",
     // The 3D view's empty states and what exists before a program (M2b.10): a new job, its
     // part without a setup, the setup's stock and origin without an operation.
@@ -133,6 +134,9 @@ const SCREENS: [&str; 42] = [
     // the library unfolded.
     "machine",
     "program",
+    // The simulation bar (M2b.22): the pocket and a profile around the plate, played back to a
+    // step of the profile, the timeline split by the two operations.
+    "playback",
 ];
 
 /// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
@@ -160,6 +164,26 @@ fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             let (_, pos) = pathcraft_ui_egui::harness::pickable_segment(s.h, cut)
                 .ok_or("no cut segment to pick")?;
             s.hover_at("3D view", pos);
+        }
+        // Playback at a step of the second operation, at the drawing size.
+        "playback" => {
+            s.click("Play back");
+            // Halfway through the profile's steps.
+            let k = s
+                .shell()
+                .view()
+                .playback()
+                .and_then(|p| {
+                    let t = &p.timeline;
+                    let o = t.labels.iter().position(|l| l.starts_with("outline"))?;
+                    let s = t.spans.iter().find(|s| s.op == Some(o))?;
+                    Some(s.from + (s.to - s.from) / 2)
+                })
+                .ok_or("the playback has no span of the profile")?;
+            if let Some(p) = s.h.state_mut().view_mut().playback_mut() {
+                p.player.seek(k);
+            }
+            s.wait(20);
         }
         // Locate on the first finding, on the canvas at its drawing size.
         "failed-locate" => {
@@ -294,6 +318,26 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Apply operation");
             // The fields that cannot be read are listed in the Messages tab (M2b.3).
             s.click("Messages");
+        }
+        "playback" => {
+            s.click("Add profile");
+            for (label, text) in [
+                ("Operation id", "outline"),
+                ("Spindle (rpm)", "18000"),
+                ("Cut feed (mm/min)", "1000"),
+                ("Plunge feed (mm/min)", "300"),
+                ("Bottom (mm)", "-4"),
+                ("Step down (mm)", "2"),
+            ] {
+                s.type_into(label, text);
+            }
+            s.click("Add the operation");
+            let problems = s.shell().problem_lines();
+            if !problems.is_empty() {
+                return Err(format!("Add the operation: {problems:?}"));
+            }
+            s.click("Calculate all");
+            s.click("Simulation");
         }
         "facing-editor" | "profile-editor" | "drill-editor" => {
             let kind = name.trim_end_matches("-editor");

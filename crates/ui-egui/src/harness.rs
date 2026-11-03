@@ -358,8 +358,7 @@ impl<'h, 'a> Script<'h, 'a> {
         self.record(label, from);
     }
 
-    /// Clicks the button labelled `label`, for a label another widget shares (the playback
-    /// bar's *Step* button and its step slider).
+    /// Clicks the button labelled `label`, for a label another widget shares.
     pub fn click_button(&mut self, label: &str) {
         let from = self.h.state().log().len();
         let role = egui::accesskit::Role::Button;
