@@ -21,10 +21,12 @@ wgpu = ["dep:egui-wgpu"]
 [dependencies]
 # No default features but `default_fonts`: egui's bundled fonts (OFL-1.1 and Ubuntu Font Licence,
 # allowed for epaint_default_fonts only, D45); the app may put its own fonts before them.
-egui = { version = "0.36.2", default-features = false, features = ["default_fonts"] }
-egui_kittest = { version = "0.36.2", optional = true }
+# `monochrome_emoji_fonts` keeps the two emoji fonts among them (Noto Emoji, emoji-icon-font),
+# which hold symbols the UI shows (● ⚠ …); since egui 0.37 they are a feature of their own.
+egui = { version = "0.37.0", default-features = false, features = ["default_fonts", "monochrome_emoji_fonts"] }
+egui_kittest = { version = "0.37.0", optional = true }
 # The same egui_wgpu that eframe's `wgpu` feature uses (already in the lock file and audited).
-egui-wgpu = { version = "0.36.2", optional = true }
+egui-wgpu = { version = "0.37.0", optional = true }
 pathcraft-geom = { path = "../geom" }
 pathcraft-engine = { path = "../engine" }
 pathcraft-job = { path = "../job", optional = true }
@@ -36,7 +38,7 @@ serde_json.workspace = true
 skrifa = { version = "0.44.0", default-features = false, features = ["std"] }
 
 [dev-dependencies]
-egui_kittest = "0.36.2"
+egui_kittest = "0.37.0"
 # STEP parts in the UI tests (`.stp` imports): the engine's native-only `step` feature, as the
 # desktop app has it, and the importer's sample STEP file.
 pathcraft-engine = { path = "../engine", features = ["step"] }

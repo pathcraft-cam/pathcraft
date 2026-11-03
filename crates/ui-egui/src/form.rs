@@ -986,7 +986,7 @@ impl Form {
         } else {
             None
         };
-        let id = egui::Id::new(format!("{salt}{key}/picker"));
+        let id = egui::Id::unique(format!("{salt}{key}/picker"));
         let mut clicked = None;
         let r = ui
             .indent(format!("{salt}{key}/picker-indent"), |ui| {
@@ -1507,7 +1507,7 @@ fn check_row(ui: &mut Ui, row: FieldRow<'_>, label: &str, on: &mut bool) -> egui
         let r = ui.add(egui::Checkbox::without_text(on));
         let (label, value) = (label.to_owned(), *on);
         r.widget_info(move || {
-            egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, value, label.clone())
+            egui::WidgetInfo::selected(egui::Role::CheckBox, true, value, label.clone())
         });
         r
     })
@@ -1536,7 +1536,7 @@ fn combo(
         });
     let (label, shown) = (label.to_owned(), shown.to_owned());
     r.response.widget_info(move || {
-        let mut info = egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, label.clone());
+        let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, label.clone());
         info.current_text_value = Some(shown.clone());
         info
     });

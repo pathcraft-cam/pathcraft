@@ -442,11 +442,7 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 **Dependencies and releases**
 
-- Held back (owner, 2026-11-03): the egui family (egui, eframe, egui-wgpu, egui-winit,
-  egui_kittest, with skrifa and wgpu) moves to 0.37 in one `chore:` pull request after the open
-  M2b pull requests land; the paint callback's types changed, and `vello_cpu` 0.2, `glifo` and
-  `unicode-properties` need their licences read and `ATTRIBUTION.md` rows. `miniz_oxide` 0.9
-  waits until `png` and `flate2` use it.
+- `miniz_oxide` 0.9 waits until `png` and `flate2` use it (one version in the graph).
 - truck (D51): its `std` transcendentals (only in reading the file; no float result reaches the
   mesh) and the unmaintained `cgmath` and `proc-macro-error` are evaluated again before v1.0: a
   maintained fork, an upstream fix, or replacing what PathCraft uses.

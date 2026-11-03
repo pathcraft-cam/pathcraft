@@ -84,8 +84,7 @@ impl Shell {
                     });
                 let shown = current.clone();
                 r.response.widget_info(move || {
-                    let mut info =
-                        egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, "Machine");
+                    let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Machine");
                     info.current_text_value = Some(shown.clone());
                     info
                 });

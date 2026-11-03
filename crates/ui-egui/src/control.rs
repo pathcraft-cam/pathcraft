@@ -15,8 +15,7 @@
 use crate::Shell;
 use egui::ColorImage;
 use egui::Context;
-use egui::Event;
-use egui::UserData;
+use egui::ScreenshotCallback;
 use egui::ViewportCommand;
 use pathcraft_engine::code::NO_OPEN_JOB;
 use pathcraft_engine::commands::render::Image;
@@ -133,6 +132,10 @@ pub struct Inbox {
     waker: Waker,
     /// Ticket, the frame it was requested in, the reply.
     screenshots: Vec<(u64, u64, mpsc::Sender<Reply>)>,
+    /// Captured frames by ticket: each screenshot's callback sends its image here when the
+    /// renderer has read it back; the next frame answers it on the UI thread.
+    captured_tx: mpsc::Sender<(u64, Arc<ColorImage>)>,
+    captured_rx: mpsc::Receiver<(u64, Arc<ColorImage>)>,
     next_ticket: u64,
     frame: u64,
 }
@@ -141,6 +144,7 @@ pub struct Inbox {
 pub fn channel() -> (Outbox, Inbox) {
     let (tx, rx) = mpsc::sync_channel(MAX_QUEUED);
     let waker: Waker = Arc::new(Mutex::new(None));
+    let (captured_tx, captured_rx) = mpsc::channel();
     (
         Outbox {
             tx,
@@ -150,15 +154,13 @@ pub fn channel() -> (Outbox, Inbox) {
             rx,
             waker,
             screenshots: Vec::new(),
+            captured_tx,
+            captured_rx,
             next_ticket: 0,
             frame: 0,
         },
     )
 }
-
-/// The ticket a screenshot request carries through egui's `ViewportCommand::Screenshot`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Ticket(u64);
 
 impl Inbox {
     /// Call at the start of every frame, before the shell draws: answers screenshots the
@@ -209,31 +211,27 @@ impl Inbox {
         let ticket = self.next_ticket;
         self.next_ticket = self.next_ticket.wrapping_add(1);
         self.screenshots.push((ticket, self.frame, reply));
-        ctx.send_viewport_cmd(ViewportCommand::Screenshot(UserData::new(Ticket(ticket))));
+        // The renderer calls this once it has read the frame back (eframe: after the frame that
+        // took it); the image waits in the channel for the next frame, which it asks for.
+        let captured = self.captured_tx.clone();
+        let waker = ctx.clone();
+        let callback = ScreenshotCallback::new(move |image| {
+            // An inbox that is gone no longer needs the image.
+            let _ = captured.send((ticket, image));
+            waker.request_repaint();
+        });
+        ctx.send_viewport_cmd(ViewportCommand::Screenshot(callback));
         ctx.request_repaint();
     }
 
     fn deliver_screenshots(&mut self, ctx: &Context) {
-        if self.screenshots.is_empty() {
-            return;
-        }
-        let shots: Vec<(u64, Arc<ColorImage>, f32)> = ctx.input(|i| {
-            i.raw
-                .events
-                .iter()
-                .filter_map(|e| match e {
-                    Event::Screenshot {
-                        user_data, image, ..
-                    } => user_data
-                        .data
-                        .as_ref()
-                        .and_then(|d| d.downcast_ref::<Ticket>())
-                        .map(|t| (t.0, Arc::clone(image), i.pixels_per_point)),
-                    _ => None,
-                })
-                .collect()
-        });
-        for (ticket, image, ppp) in shots {
+        let ppp = ctx.pixels_per_point();
+        // A callback runs once, so the channel holds at most one image per ticket; an image
+        // whose screenshot has expired is dropped here.
+        for _ in 0..MAX_SCREENSHOTS {
+            let Ok((ticket, image)) = self.captured_rx.try_recv() else {
+                break;
+            };
             let Some(at) = self.screenshots.iter().position(|(t, _, _)| *t == ticket) else {
                 continue;
             };

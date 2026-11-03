@@ -1405,7 +1405,7 @@ impl Shell {
             return;
         };
         let mut show = false;
-        egui::Area::new(egui::Id::new("messages_toast"))
+        egui::Area::new(egui::Id::unique("messages_toast"))
             .order(egui::Order::Foreground)
             .pivot(egui::Align2::RIGHT_TOP)
             .fixed_pos(area.right_top() + egui::vec2(-8.0, 40.0))

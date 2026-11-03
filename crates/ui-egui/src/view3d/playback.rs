@@ -1294,7 +1294,7 @@ impl View3d {
         // through it.
         ui.interact(
             bar,
-            ui.id().with("playback_bar"),
+            ui.scope_id().with("playback_bar"),
             egui::Sense::click_and_drag(),
         );
         ui.painter()
@@ -1394,7 +1394,7 @@ impl View3d {
                 .on_hover_text("Speed: how many steps of the program play in a second");
             let shown = speed_text(speed);
             r.widget_info(move || {
-                let mut info = egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, SPEED);
+                let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, SPEED);
                 info.current_text_value = Some(shown.clone());
                 info
             });

@@ -1237,7 +1237,7 @@ fn footer_ui(
     apply: &str,
     cancel: Option<&str>,
 ) -> FooterClicks {
-    let id = egui::Id::new(("editor-footer", key));
+    let id = egui::Id::unique(("editor-footer", key));
     let gap = theme::space::S;
     let guess = 2.0 * ui.spacing().interact_size.y + 3.0 * gap;
     let height: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(guess);
@@ -1362,16 +1362,29 @@ pub(crate) fn editor_heading(ui: &mut Ui, icon: Icon, text: &str, changed: bool)
             theme::color::ACCENT_STROKE,
         );
         let label = format!("Inspector: {text}");
-        theme::title(ui, text).widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label.clone())
-        });
+        theme::title(ui, text)
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label.clone()));
         if changed {
-            ui.label(
-                egui::RichText::new(format!("● {MARK}"))
-                    .size(theme::size::SMALL)
-                    .color(theme::color::WARNING),
-            )
-            .on_hover_text("This editor has changes not applied yet");
+            // The dot comes from the monospace font: of egui's bundled fonts only Hack has
+            // "●", so in the proportional family it would be a missing-glyph box.
+            let format = |font: egui::FontId| egui::TextFormat {
+                font_id: font,
+                color: theme::color::WARNING,
+                ..Default::default()
+            };
+            let mut mark = egui::text::LayoutJob::default();
+            mark.append(
+                "●",
+                0.0,
+                format(egui::FontId::monospace(theme::size::SMALL)),
+            );
+            mark.append(
+                &format!(" {MARK}"),
+                0.0,
+                format(egui::FontId::proportional(theme::size::SMALL)),
+            );
+            ui.label(mark)
+                .on_hover_text("This editor has changes not applied yet");
         }
     });
 }

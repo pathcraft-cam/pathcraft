@@ -196,7 +196,7 @@ pub(super) fn timeline_ui(ui: &mut Ui, t: &Timeline, position: usize) -> Option<
     let played = x(position);
     // The whole timeline, then each span on top of it (a widget of its own, an operation's
     // with its name as its accessibility label); a click or a drag on any of them seeks.
-    let base = ui.id().with("playback_timeline");
+    let base = ui.scope_id().with("playback_timeline");
     let mut responses: Vec<(egui::Response, Option<usize>)> = vec![(whole, None)];
     let mut n_op = 0usize;
     for (i, s) in t.spans.iter().enumerate() {
@@ -237,7 +237,7 @@ pub(super) fn timeline_ui(ui: &mut Ui, t: &Timeline, position: usize) -> Option<
             if let Some(l) = label {
                 let l = l.clone();
                 resp.widget_info(move || {
-                    egui::WidgetInfo::labeled(egui::WidgetType::Other, true, l.clone())
+                    egui::WidgetInfo::labeled(egui::Role::Unknown, true, l.clone())
                 });
             }
             responses.push((resp, Some(i)));

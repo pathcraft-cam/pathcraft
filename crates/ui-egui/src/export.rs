@@ -263,7 +263,7 @@ impl Shell {
             Some(c) if area.contains_rect(c) => c.right_top() + egui::vec2(-8.0, 8.0),
             _ => area.right_top() + egui::vec2(-8.0, 40.0),
         };
-        let shown = egui::Area::new(egui::Id::new("export_toast"))
+        let shown = egui::Area::new(egui::Id::unique("export_toast"))
             .order(egui::Order::Foreground)
             .pivot(egui::Align2::RIGHT_TOP)
             .fixed_pos(at)
@@ -324,7 +324,7 @@ impl Shell {
             return;
         };
         let mut answer = None;
-        let modal = egui::Modal::new(egui::Id::new("recalculate_prompt"))
+        let modal = egui::Modal::new(egui::Id::unique("recalculate_prompt"))
             .frame(
                 egui::Frame::new()
                     .fill(theme::color::PANEL)

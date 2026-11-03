@@ -545,9 +545,8 @@ impl Shell {
         let rect = ui.available_rect_before_wrap();
         let response = ui.allocate_rect(rect, egui::Sense::click());
         let label = pane.expand_label();
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
-        });
+        response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
         if ui.is_rect_visible(rect) {
             let painter = ui.painter();
             if response.hovered() {

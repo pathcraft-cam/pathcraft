@@ -1102,7 +1102,7 @@ fn op_menu(
 /// The widget id of the row labelled `label`: the same in every frame, so that the keyboard
 /// focus can move to a row before it is drawn.
 pub fn row_id(label: &str) -> egui::Id {
-    egui::Id::new(("pathcraft_tree_row", label))
+    egui::Id::unique(("pathcraft_tree_row", label))
 }
 
 /// A key the tree answers while one of its rows has the focus (M2b.24).
@@ -1218,8 +1218,7 @@ fn row_ui(ui: &mut Ui, row: &Row, selected: bool, focusable: bool) -> (bool, boo
     let label = row.label.clone();
     let shown = row.text();
     response.widget_info(|| {
-        let mut info =
-            egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, &label);
+        let mut info = egui::WidgetInfo::selected(egui::Role::Button, true, selected, &label);
         info.current_text_value = Some(shown.clone());
         info
     });
@@ -1233,7 +1232,7 @@ fn row_ui(ui: &mut Ui, row: &Row, selected: bool, focusable: bool) -> (bool, boo
         let id = response.id.with("fold");
         let r = ui.interact(chevron, id, egui::Sense::CLICK);
         let text = format!("{}{}", if folded { UNFOLD } else { FOLD }, row.label);
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &text));
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &text));
         folded_clicked = r.clicked();
         if ui.is_rect_visible(chevron) {
             let icon = if folded {

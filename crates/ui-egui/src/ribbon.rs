@@ -239,12 +239,12 @@ pub fn what(label: &str) -> Option<&'static str> {
 
 /// Where the ribbon keeps the accent button of this frame's state ([`Shell::ribbon_primary`]).
 fn primary_id() -> egui::Id {
-    egui::Id::new("pathcraft_ribbon_primary")
+    egui::Id::unique("pathcraft_ribbon_primary")
 }
 
 /// Where the ribbon notes the buttons it drew in the accent this frame.
 fn drawn_primary_id() -> egui::Id {
-    egui::Id::new("pathcraft_ribbon_drawn_primary")
+    egui::Id::unique("pathcraft_ribbon_drawn_primary")
 }
 
 /// The buttons the ribbon and the strip drew in the accent in the last frame, by label: at
@@ -440,7 +440,7 @@ impl Shell {
         // too wide for the window (their width is remembered from the last frame that drew
         // them with texts). Decided again after the tabs, which may select another tab.
         let decide = |ui: &Ui, tab: RibbonTab| {
-            let id = ui.id().with(("ribbon_labelled_width", tab.label()));
+            let id = ui.scope_id().with(("ribbon_labelled_width", tab.label()));
             let natural: Option<f32> = ui.data(|d| d.get_temp(id));
             let compact = theme::narrow(ui.ctx()) || natural.is_some_and(|w| w > width);
             theme::set_ribbon_compact(ui.ctx(), compact);
@@ -532,7 +532,7 @@ impl Shell {
         let status = self.job_status();
         // What the tabs left, less Calculate all and the frame (as wide as they were last
         // frame).
-        let id = ui.id().with("strip_controls");
+        let id = ui.scope_id().with("strip_controls");
         let controls: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(STRIP_CONTROLS);
         let room = (ui.available_width() - controls).max(STRIP_STATUS_MIN);
         let mut status_left = 0.0;
@@ -611,7 +611,7 @@ impl Shell {
                 if compact {
                     let r = r.on_hover_text(MACHINE);
                     r.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, MACHINE)
+                        egui::WidgetInfo::labeled(egui::Role::ComboBox, true, MACHINE)
                     });
                 }
                 field_line(ui, "Job name", &mut self.ws.new_name, 140.0);

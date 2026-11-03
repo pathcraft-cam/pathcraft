@@ -867,7 +867,7 @@ impl Shell {
         let rect = ctx.content_rect();
         let painter = ctx.layer_painter(egui::LayerId::new(
             egui::Order::Foreground,
-            egui::Id::new("drop_hint"),
+            egui::Id::unique("drop_hint"),
         ));
         painter.rect_filled(rect, 0.0, egui::Color32::from_black_alpha(170));
         let text = if self.ws.job.is_some() {
