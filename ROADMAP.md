@@ -36,7 +36,7 @@ has every package done.
 | M2b | UI usability, taken before the open M3 packages | packages done; closes with the owner's walkthrough sign-off | — |
 | M3 | 3D finishing and roughing, STEP and 3MF import | under way | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | not started | — |
-| M5 | v1.0 release: v1 controllers, machine library, V-carving, nesting, laser engraving, installers | not started | — |
+| M5 | v1.0 release: v1 controllers, machine library, V-carving, nesting, laser engraving, unsigned installers | not started | — |
 | M6 | Indexed 4th axis (3+1) | not started | — |
 | M7 | Wrapped and simultaneous 4th axis, wrapped laser engraving | not started | — |
 

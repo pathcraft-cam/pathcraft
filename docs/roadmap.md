@@ -288,7 +288,7 @@ Exit criteria:
 - [ ] Rest machining after a 6 mm rough with a 2 mm tool: coverage ≥ 99.5 % and removed volume = the analytic remaining volume ±2 %.
 - [ ] Cycle-time estimate within ±10 % of the times measured on two real machines (owner-provided logs).
 
-## M5 — v1.0 release (≈ 192 h)
+## M5 — v1.0 release (≈ 218 h)
 
 Blocked by: —
 
@@ -296,9 +296,9 @@ Goal: the committed v1 controllers (GRBL 1.1, Smoothieware, LinuxCNC) with golde
 conditional one (grblHAL, Mach3/4, FluidNC) the owner signs off; a machine library (≥ 8 desktop
 machines); single-line engraving (font from the `PATHCRAFT_FONTS_DIR` build input); a PCB stock
 workflow (isolation and engraving from SVG or DXF; Gerber in v1.x); a docs site; installers for
-Windows, macOS and Linux; MCP tool docs and an agent tutorial. The oracle (owner approval) gains
-the V-bit, chamfer and engraver sweep ([oracle.md](oracle.md) §3). Added by the owner
-(2026-11-02):
+Windows, macOS and Linux (release packaging, below); MCP tool docs and an agent tutorial. The oracle
+(owner approval) gains the V-bit, chamfer and engraver sweep ([oracle.md](oracle.md) §3). Added by
+the owner (2026-11-02):
 
 * **V-carving** (≈ 24 h, after M4's rest machining): V-bit walls from the region's medial axis
   (depth from the bit angle and local width, limited by the bit's depth), and a **flat-bottom
@@ -325,11 +325,37 @@ the V-bit, chamfer and engraver sweep ([oracle.md](oracle.md) §3). Added by the
   along Z onto a mesh or STEP part, for a cutter (drop-cutter along the path, at the engraving
   depth) and for the laser (focus height following the surface).
 
+* **Release packaging** (≈ 26 h; added by the owner, 2026-11-03). The two executables
+  (`pathcraft`, and `pathcraft-cli`, also the MCP server) find the machine library and the
+  examples only in the directory they start from (`./machines`, `./corpus`).
+  1. **Start anywhere** (≈ 8 h; may come before M5 as a `chore:` pull request): the built-in
+     machine library and the examples compiled into the binaries, the user's own machines and
+     tools in the configuration directory, `--machines` and the `PATHCRAFT_*` variables kept for
+     development; on Windows the C runtime linked statically (`+crt-static`) or shipped, checked
+     on a clean Windows. A portable zip works from here on.
+  2. **Installers** (≈ 12 h) with `cargo-packager` (a build tool, not shipped; its licence read
+     before use): Windows, a per-user NSIS setup (no administrator rights) with Start menu and
+     uninstall entries and `pathcraft-cli` on the PATH as an option, plus a portable zip; Linux,
+     an AppImage and a `.deb` with `.desktop` file, icon and file type; macOS, an `.app` in a
+     `.dmg` for Intel and Apple Silicon. The icon in every size, from the one drawn in code.
+     Every package carries the licence texts (`ATTRIBUTION.md`, the egui font licences, the
+     MPL-2.0 note naming where jagua-rs's source is).
+  3. **Release workflow** (≈ 6 h), on version tags only: every platform built, the packages and
+     their SHA-256 checksums attached to a GitHub release, the reproducible build checked. A new
+     installer installs over the old version; an update check, winget, Homebrew and Flathub may
+     follow in v1.x.
+
+  **Unsigned** (owner, 2026-11-03): v1.0 ships without code signing. Integrity comes from the
+  published checksums and the reproducible build; the docs show the first start per platform
+  (Windows: "More info" → "Run anyway"; macOS: allowing the app once under Privacy & Security,
+  or building from source). Signing waits until users ask for it or a sponsor pays ("Open").
+
 Exit criteria:
 - [ ] Every corpus part × every applicable op × every v1 dialect: 0 errors; the floors in `corpus/` are all at or above M4 values.
 - [ ] Each v1 dialect's output is accepted by the real controller or its official simulator, *in the owner's lab* (owner signs off; ≥ 3 test parts cut per dialect family).
 - [ ] Fuzzing: 24 h `cargo fuzz` on the gcode parser and importers with no panics (corpus checked in).
 - [ ] Clean `cargo deny`, complete ATTRIBUTION.md, reproducible release builds (two builders, same hash).
+- [ ] Release packaging: a test starts the app and the CLI in an empty directory with no `PATHCRAFT_*` variables, and both find the built-in machine library and examples; on a clean Windows, Linux and macOS machine the package installs, starts from the menu, runs the corpus pocket job to a verified program, and uninstalls without leftovers outside the configuration directory; every release asset has its published checksum.
 - [ ] V-carving on corpus text and a drawing with sharp inside corners, with and without flat bottom: 0 gouges; wall depth within `tol.gouge` of the analytic V depth; every place neither tool reaches is a warning with its location (a test removes the corner cleanup and checks the warnings appear).
 - [ ] Nesting a corpus sheet of mixed DXF, SVG and mesh parts: the oracle finds 0 gouges in any neighbouring part, every gap is at least the set separation, and the same stored job gives byte-identical G-code on every platform.
 - [ ] Laser: injected faults (beam on during a rapid, power above the machine's range, a program ending with the beam on) are each caught at their line; the laser corpus part passes the oracle.
@@ -389,8 +415,13 @@ Items that belong to no work package yet. Remove an item when a package takes it
   17–20 fps at 1920 × 1080 at fit-to-part, 5–9 fps at full detail.
 - GRBL 1.1 sign-off path (no hardware, no official simulator): decide before M5, for example an
   Arduino Uno with a CNC shield (~€20–30) for acceptance and a real machine for "parts cut".
-- Release signing (Apple developer account, Windows code-signing certificate) costs money:
-  decide before M5.
+- Release signing: v1.0 ships unsigned (owner, 2026-11-03; M5, "Release packaging"). If users ask
+  for it or a sponsor pays: macOS needs the Apple Developer Program (99 USD a year, notarisation
+  included); for Windows, SignPath Foundation (free; needs a public repository, a reputation and
+  OSI licences for all components, which may question the Ubuntu Font Licence of egui's font;
+  publisher "SignPath Foundation"), a Certum open-source certificate (about €30–70 a year plus a
+  smart card, signed by hand, not in CI) or a commercial OV certificate (about €100–400 a year).
+  Azure Artifact Signing is not open to individuals outside the USA and Canada.
 - macOS: the objc2 crates are generated from Apple SDK headers, whose Xcode licence may bear on
   redistribution, and `dispatch` 0.2.0 ships no licence file (ATTRIBUTION.md, "Desktop UI").
   Deferred to before the first macOS release (M5); nothing is distributed for macOS until then.
