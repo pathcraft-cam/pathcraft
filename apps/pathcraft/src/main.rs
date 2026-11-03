@@ -20,6 +20,7 @@
 
 mod control;
 mod dialog;
+mod folder;
 mod fonts;
 mod host;
 mod icon;
@@ -188,7 +189,10 @@ fn main() -> ExitCode {
     };
     // Native dialogs (M2b.5): rfd tells failures only to the `log` crate.
     dialog::install_capture();
-    let mut ui = Shell::new(Box::new(engine)).with_dialog(Box::new(dialog::NativeDialog));
+    // The file manager behind the export toast's Show folder (M2b.23).
+    let mut ui = Shell::new(Box::new(engine))
+        .with_dialog(Box::new(dialog::NativeDialog))
+        .with_file_manager(Box::new(folder::NativeFolders));
     match settings::config_dir_from(&|k| std::env::var(k).ok()) {
         Ok(dir) => ui = ui.with_settings(Box::new(settings::ConfigStore::new(dir))),
         Err(e) => notices.push(format!("recent files are not kept: {e}")),

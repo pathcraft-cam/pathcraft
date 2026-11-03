@@ -38,8 +38,9 @@ const SVG_NS: &str = "http://www.w3.org/2000/svg";
 pub struct Limits {
     pub max_bytes: usize,
     pub max_nodes: u32,
-    /// Element nesting depth. The XML parser recurses per level, so this also bounds its stack
-    /// use (about 300 levels overflow a 2 MiB stack in a debug build).
+    /// Element nesting depth. roxmltree parses nesting iteratively since 0.21.2; before that it
+    /// recursed per level (about 300 levels overflowed a 2 MiB stack in a debug build). The
+    /// limit stays as our own bound on hostile input, checked before the parser runs.
     pub max_depth: usize,
     /// Vertices over all curves, after flattening.
     pub max_vertices: usize,
@@ -1036,7 +1037,7 @@ fn rect_path(x: f64, y: f64, w: f64, h: f64, rx: f64, ry: f64) -> SubPath {
 }
 
 /// The line where element nesting first exceeds `limit`, found by a linear scan of the markup
-/// before the (recursive) XML parser sees it. Comments, processing instructions, CDATA sections
+/// before the XML parser sees it. Comments, processing instructions, CDATA sections
 /// and quoted attribute values are skipped as XML defines them, so the count never undercounts
 /// what the parser would nest.
 pub(crate) fn too_deep(text: &[u8], limit: usize) -> Option<usize> {

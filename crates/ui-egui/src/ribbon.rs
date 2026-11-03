@@ -827,13 +827,13 @@ impl Shell {
             }
             theme::ribbon_stack(ui, |ui| {
                 use theme::Severity;
-                match self.export_lock() {
+                match self.export_block() {
                     None => {
                         let s = self.setup.as_deref().unwrap_or_default();
                         theme::status_line(ui, Severity::Ok, format!("Setup {s} verified"));
                     }
-                    Some(why) => {
-                        theme::status_line(ui, Severity::Info, why);
+                    Some(b) => {
+                        theme::status_line(ui, Severity::Info, b.why());
                     }
                 }
                 theme::hint_line(ui, "Every program is verified when it is calculated");

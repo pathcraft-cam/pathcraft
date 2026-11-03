@@ -55,7 +55,8 @@ pub mod code {
     pub const INVALID_FIELD: &str = "invalid_field";
     /// An editor's values equal the job's; nothing was sent.
     pub const NOTHING_CHANGED: &str = "nothing_changed";
-    /// Export is locked (not calculated, out of date, failed).
+    /// Export is locked (not calculated, failed verification), or a recalculation before an
+    /// export did not pass (D61).
     pub const EXPORT_LOCKED: &str = "export_locked";
     /// Export without an output path.
     pub const NO_OUTPUT_PATH: &str = "no_output_path";
@@ -103,6 +104,8 @@ pub mod code {
     pub const CANNOT_PLACE: &str = "cannot_place";
     /// The panel layout could not be stored (M2b.9).
     pub const LAYOUT_NOT_SAVED: &str = "layout_not_saved";
+    /// The file manager could not show the folder of exported files (M2b.23).
+    pub const SHOW_FOLDER_FAILED: &str = "show_folder_failed";
 
     pub const ALL: [&str; 26] = [
         START_UP,
@@ -131,6 +134,7 @@ pub mod code {
         STOCK_OVER_TRAVEL,
         CANNOT_PLACE,
         LAYOUT_NOT_SAVED,
+        SHOW_FOLDER_FAILED,
     ];
 }
 
@@ -175,8 +179,8 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
         code::EXPORT_LOCKED,
         "Export locked",
         "Only a program that passed verification for the job as it is now can be exported, and \
-         this setup's has not: it is not calculated, an operation changed since, or its \
-         verification failed.",
+         this setup's has not: it is not calculated, or its verification failed (also when \
+         Export recalculated it first).",
         "Calculate the setup and fix the problems its findings name.",
     ),
     ui(
@@ -339,6 +343,13 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
         "A panel was collapsed, expanded or resized, but the panel layout could not be \
          written to the settings; the panels stay as they are until PathCraft closes.",
         "Check that PathCraft's settings directory (in the user's configuration directory) can be written.",
+    ),
+    ui(
+        code::SHOW_FOLDER_FAILED,
+        "Folder not shown",
+        "The file manager could not open the folder the exported files are in (the message \
+         says why). The files are written all the same.",
+        "Open the folder named in the message yourself.",
     ),
 ];
 
