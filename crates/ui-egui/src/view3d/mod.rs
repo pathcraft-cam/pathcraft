@@ -6,7 +6,8 @@
 //! is split so that everything but the drawing is tested without a GPU: [`scene`] decodes and
 //! checks the command's result, [`buffers`] builds the vertex data and colours, [`camera`] holds
 //! the camera math, and `gpu` (feature `wgpu`) draws through an egui_wgpu paint callback.
-//! [`playback`] (M2.6) plays the program back on the oracle's stock model from `sim.stock`.
+//! [`playback`] (M2.6) plays the program back on the oracle's stock model from `sim.stock`,
+//! with its bar at the bottom of the canvas and the [`timeline`] split by operation (M2b.22).
 //! [`pick`] (M2b.6) finds the part, contour or toolpath segment under the pointer; hovering
 //! highlights it and clicking selects it ([`ViewSelection`], pure view state the shell shows).
 //! [`failed`] (M2b.13) draws a program the oracle failed dimmed, with its findings marked, and
@@ -20,6 +21,7 @@ pub mod gpu;
 pub mod pick;
 pub mod playback;
 pub mod scene;
+pub mod timeline;
 
 use pick::PickFilter;
 use pick::PickScene;
@@ -229,6 +231,9 @@ pub struct View3d {
     playback: Option<Box<playback::Playback>>,
     /// Why the last `sim.stock` with the path did not load.
     sim_error: Option<String>,
+    /// What the shell knows of the setup's last calculation for the playback's timeline: the
+    /// operations' lines and the findings' (M2b.22).
+    timeline_source: Option<Arc<timeline::TimelineSource>>,
     /// egui's clock at the last frame, s.
     now: f64,
     /// What can be picked in the loaded scene (M2b.6).
@@ -277,6 +282,7 @@ impl View3d {
             status: Arc::default(),
             playback: None,
             sim_error: None,
+            timeline_source: None,
             now: 0.0,
             pick: None,
             selection: ViewSelection::default(),
@@ -618,11 +624,17 @@ impl View3d {
             .auto_shrink([false, true])
             .show(ui, |ui| self.rows_ui(ui))
             .inner;
-        match loaded {
-            Some(l) => self.canvas_ui(ui, &l),
-            None if matches!(self.state, ViewState::Empty) => self.empty_canvas_ui(ui),
-            None => self.rect = None,
-        }
+        let action = match loaded {
+            Some(l) => self.canvas_ui(ui, &l).or(action),
+            None if matches!(self.state, ViewState::Empty) => {
+                self.empty_canvas_ui(ui);
+                action
+            }
+            None => {
+                self.rect = None;
+                action
+            }
+        };
         action
     }
 
@@ -699,9 +711,8 @@ impl View3d {
                 action = Some(ViewAction::Simulate);
             }
         });
-        if let Some(a) = self.playback_bar(ui) {
-            action = action.or(Some(a));
-        }
+        // The playback's bar is drawn over the canvas (M2b.22); why it did not open is said here.
+        self.playback_error_ui(ui);
         let loaded = match &self.state {
             ViewState::NoJob => {
                 ui.weak("No job open");
@@ -758,7 +769,10 @@ impl View3d {
         });
     }
 
-    fn canvas_ui(&mut self, ui: &mut Ui, l: &Loaded) {
+    /// The canvas, and over its bottom the playback's bar (M2b.22), which returns what needs a
+    /// command. The scene is painted under the bar but after it is laid out, so that what the
+    /// bar changed this frame (the step) is drawn this frame.
+    fn canvas_ui(&mut self, ui: &mut Ui, l: &Loaded) -> Option<ViewAction> {
         let size = ui.available_size().max(egui::vec2(32.0, 32.0));
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
         let aspect = f64::from(rect.width() / rect.height().max(1.0));
@@ -768,13 +782,18 @@ impl View3d {
         self.rect = Some(rect);
         self.handle_input(ui, &response, rect);
         self.handle_picks(ui, &response, rect);
+        // The scene's place in the paint order, under everything drawn over it.
+        let scene = ui.painter().add(egui::Shape::Noop);
+        self.paint_origin(ui, rect);
+        self.paint_marks(ui, rect);
+        self.paint_marker(ui, rect);
+        self.paint_picks(ui, rect);
+        self.paint_overlay(ui, rect);
+        let action = self.playback_bar(ui, rect);
         if !self.gpu {
-            self.paint_origin(ui, rect);
-            self.paint_marks(ui, rect);
-            self.paint_marker(ui, rect);
-            self.paint_picks(ui, rect);
-            self.paint_overlay(ui, rect);
-            return;
+            #[cfg(not(feature = "wgpu"))]
+            let _ = (l, scene);
+            return action;
         }
         #[cfg(feature = "wgpu")]
         {
@@ -792,17 +811,20 @@ impl View3d {
                         / f64::from(rect.height() * ui.ctx().pixels_per_point()).max(1.0),
                 ),
             };
-            ui.painter().add(egui_wgpu::Callback::new_paint_callback(
-                rect,
-                gpu::ViewCallback {
-                    generation: l.generation,
-                    buffers: Arc::clone(&l.buffers),
-                    uniforms,
-                    size: [rect.width(), rect.height()],
-                    status: Arc::clone(&self.status),
-                    playback: self.playback_frame(),
-                },
-            ));
+            ui.painter().set(
+                scene,
+                egui_wgpu::Callback::new_paint_callback(
+                    rect,
+                    gpu::ViewCallback {
+                        generation: l.generation,
+                        buffers: Arc::clone(&l.buffers),
+                        uniforms,
+                        size: [rect.width(), rect.height()],
+                        status: Arc::clone(&self.status),
+                        playback: self.playback_frame(),
+                    },
+                ),
+            );
             let error = self
                 .status
                 .lock()
@@ -818,14 +840,9 @@ impl View3d {
                 );
             }
         }
-        // Over the scene, so after its paint callback.
-        self.paint_origin(ui, rect);
-        self.paint_marks(ui, rect);
-        self.paint_marker(ui, rect);
-        self.paint_picks(ui, rect);
-        self.paint_overlay(ui, rect);
         #[cfg(not(feature = "wgpu"))]
-        let _ = l;
+        let _ = (l, scene);
+        action
     }
 
     /// Hover and click picking (M2b.6). The hover pick is computed again only when the

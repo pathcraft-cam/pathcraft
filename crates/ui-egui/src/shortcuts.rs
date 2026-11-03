@@ -5,7 +5,8 @@
 //! A key fires only where it cannot mean something else ([`crate::actions::When`]): while a
 //! text field has focus, only *Ctrl+N*, *Ctrl+O*, *Ctrl+S* and *Ctrl+Shift+S* (a field has no
 //! use for them) and *Enter* (it applies the editor of the field); *Ctrl+Z* and *Ctrl+Y* are
-//! the field's own undo there. The plain keys (*Delete*, *F*, *1*–*4*, *Space*) fire only while
+//! the field's own undo there. The plain keys (*Delete*, *F*, *1*–*4*, *Space*, and the left
+//! and right arrows, which step an open playback back and on) fire only while
 //! no widget has keyboard focus, so a focused button keeps *Space* and *Enter*. None fires
 //! while the unsaved edits prompt is open.
 
@@ -88,6 +89,16 @@ impl Shell {
                     p.player.toggle();
                 } else if self.view.has_path() {
                     self.start_playback();
+                }
+            }
+            "Back" => {
+                if let Some(p) = self.view.playback_mut() {
+                    p.player.step_back();
+                }
+            }
+            crate::view3d::playback::FORWARD => {
+                if let Some(p) = self.view.playback_mut() {
+                    p.player.step_forward();
                 }
             }
             _ => {}
