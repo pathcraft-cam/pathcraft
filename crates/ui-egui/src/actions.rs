@@ -76,9 +76,20 @@ pub const ACTIONS: &[Action] = &[
     calculate("Calculate setup"),
     // The strip beside the ribbon tabs.
     calculate("Calculate all"),
-    // Ribbon, Export tab.
+    // Ribbon, Export tab. A program out of date asks first (D61, M2b.23): the click runs
+    // nothing, the prompt's *Recalculate* runs the calculation and the export.
     act("Export G-code", &["job.run"]),
     act("Export G-code…", &["job.run"]),
+    // *Calculate* beside the export state where a calculation clears it (M2b.23): in the
+    // status bar and in the program node (the Export tab has *Calculate setup*).
+    calculate(crate::status_bar::CALCULATE),
+    calculate(crate::editors::CALCULATE_PROGRAM),
+    // The program node's export (M2b.23): the save dialog, then as *Export G-code…*.
+    act(crate::editors::EXPORT_PROGRAM, &["job.run"]),
+    // The "Program out of date – recalculate?" prompt (D61): `job.run` calculates the setup,
+    // then `job.run` with the output file exports what the oracle passed; a calculation that
+    // fails verification exports nothing and reads its findings as Calculate does.
+    calculate(crate::export::RECALCULATE),
     // Ribbon, Simulation tab: the same as the 3D view's Simulate.
     act("Play back", &["sim.stock"]),
     // The start screen, while no job is open (M2b.5): an imported part starts a new job.
@@ -267,8 +278,14 @@ pub const LOCAL: &[&str] = &[
     // Empties the 3D view's selection (M2b.6); picking itself is a click on the canvas, no
     // button, and runs nothing.
     crate::selection::CLEAR_PICKS,
-    // The unsaved edits prompt's Cancel (M2b.14): the job stays as it is.
+    // The unsaved edits prompt's Cancel (M2b.14): the job stays as it is; the same label in
+    // the "Program out of date" prompt (D61, M2b.23) exports nothing.
     crate::basics::CANCEL,
+    // The export toast (M2b.23): *Show folder* asks the front end's file manager to show the
+    // folder of the files written, a host action outside the registry like the file dialog;
+    // *Dismiss* closes the toast.
+    crate::export::SHOW_FOLDER,
+    crate::export::DISMISS,
     // The 3D view's empty states (M2b.10): they show the Toolpaths tab, the Verify tab or the
     // Messages tab.
     crate::empty_state::CHOOSE_OPERATION,

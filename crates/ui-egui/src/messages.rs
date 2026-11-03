@@ -55,7 +55,8 @@ pub mod code {
     pub const INVALID_FIELD: &str = "invalid_field";
     /// An editor's values equal the job's; nothing was sent.
     pub const NOTHING_CHANGED: &str = "nothing_changed";
-    /// Export is locked (not calculated, out of date, failed).
+    /// Export is locked (not calculated, failed verification), or a recalculation before an
+    /// export did not pass (D61).
     pub const EXPORT_LOCKED: &str = "export_locked";
     /// Export without an output path.
     pub const NO_OUTPUT_PATH: &str = "no_output_path";
@@ -101,8 +102,10 @@ pub mod code {
     pub const STOCK_OVER_TRAVEL: &str = "stock_over_travel";
     /// A placement preset could not work out the part's new place (M2b.16).
     pub const CANNOT_PLACE: &str = "cannot_place";
+    /// The file manager could not show the folder of exported files (M2b.23).
+    pub const SHOW_FOLDER_FAILED: &str = "show_folder_failed";
 
-    pub const ALL: [&str; 25] = [
+    pub const ALL: [&str; 26] = [
         START_UP,
         INVALID_FIELD,
         NOTHING_CHANGED,
@@ -128,6 +131,7 @@ pub mod code {
         PART_OUTSIDE_STOCK,
         STOCK_OVER_TRAVEL,
         CANNOT_PLACE,
+        SHOW_FOLDER_FAILED,
     ];
 }
 
@@ -172,8 +176,8 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
         code::EXPORT_LOCKED,
         "Export locked",
         "Only a program that passed verification for the job as it is now can be exported, and \
-         this setup's has not: it is not calculated, an operation changed since, or its \
-         verification failed.",
+         this setup's has not: it is not calculated, or its verification failed (also when \
+         Export recalculated it first).",
         "Calculate the setup and fix the problems its findings name.",
     ),
     ui(
@@ -329,6 +333,13 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
         "A placement preset could not work out where to put the part (the message says why), \
          so nothing was sent.",
         "Reload the 3D view and try again, or type the part's move in its editor.",
+    ),
+    ui(
+        code::SHOW_FOLDER_FAILED,
+        "Folder not shown",
+        "The file manager could not open the folder the exported files are in (the message \
+         says why). The files are written all the same.",
+        "Open the folder named in the message yourself.",
     ),
 ];
 
