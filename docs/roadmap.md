@@ -541,6 +541,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
   decision.
 - Control channel (M2.7): it has no method to switch tabs or click widgets yet; agents drive the
   app through registry commands.
+- Simulation bar (M2b.22): in the least window (800 × 600) the canvas is 304 × 160 points and
+  the playback bar, its controls wrapped in two rows, covers most of it while playback is open;
+  a bar that folds to its timeline in a short canvas is open.
 - Simulation playback (M2.6): `sim.stock` takes its stocks from the oracle's
   `stock_snapshots`, a batch of steps in one pass (`at_many`), and the view prefetches and keeps
   them (architecture §9.1). A pass still sweeps the program from its start up to the furthest
