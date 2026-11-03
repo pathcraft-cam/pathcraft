@@ -362,15 +362,44 @@ impl<'h, 'a> Script<'h, 'a> {
         }
     }
 
+    /// Clicks *Type a path…* first, a step of its own, when `label` is a field or button of the
+    /// selected ribbon tab's popover for a typed path (M2b.19) and that popover is closed: a
+    /// user opens it to type the path, so the scripts keep typing into "Part file" and
+    /// clicking "Import part".
+    fn reveal(&mut self, label: &str) {
+        let tab = self.h.state().ribbon_tab();
+        let in_popover = crate::ribbon::IN_POPOVER
+            .iter()
+            .any(|(t, l)| *t == tab && *l == label);
+        if in_popover && self.h.query_by_label(label).is_none() {
+            let from = self.h.state().log().len();
+            self.press(crate::ribbon::TYPE_PATH);
+            self.record(crate::ribbon::TYPE_PATH, from);
+        }
+    }
+
+    /// The widget labelled `label`. A label of [`crate::ribbon::SHOWN_TWICE`] (one action
+    /// under one name in two places, M2b.19) may be on screen twice: the ribbon's, drawn
+    /// first, is the one.
+    fn node<'s>(&'s self, label: &'s str) -> egui_kittest::Node<'s> {
+        if crate::ribbon::SHOWN_TWICE.contains(&label)
+            && let Some(n) = self.h.get_all_by_label(label).next()
+        {
+            return n;
+        }
+        self.h.get_by_label(label)
+    }
+
     fn press(&mut self, label: &str) {
-        self.h.get_by_label(label).scroll_to_me();
+        self.node(label).scroll_to_me();
         self.h.run();
-        self.h.get_by_label(label).click();
+        self.node(label).click();
         self.h.run();
     }
 
     /// Clicks the widget labelled `label`.
     pub fn click(&mut self, label: &str) {
+        self.reveal(label);
         let from = self.h.state().log().len();
         self.press(label);
         self.record(label, from);
@@ -378,6 +407,7 @@ impl<'h, 'a> Script<'h, 'a> {
 
     /// Clicks the button labelled `label`, for a label another widget shares.
     pub fn click_button(&mut self, label: &str) {
+        self.reveal(label);
         let from = self.h.state().log().len();
         let role = egui::accesskit::Role::Button;
         self.h.get_by_role_and_label(role, label).scroll_to_me();
@@ -406,7 +436,7 @@ impl<'h, 'a> Script<'h, 'a> {
     /// (playback while it plays), where running until the UI settles would never end.
     pub fn click_frames(&mut self, label: &str, frames: usize) {
         let from = self.h.state().log().len();
-        self.h.get_by_label(label).click();
+        self.node(label).click();
         self.h.run_steps(frames);
         self.record(label, from);
     }
@@ -429,6 +459,7 @@ impl<'h, 'a> Script<'h, 'a> {
 
     /// Replaces the text of the field labelled `label`, as a user selecting it all and typing.
     pub fn type_into(&mut self, label: &str, text: &str) {
+        self.reveal(label);
         let from = self.h.state().log().len();
         self.press(label);
         self.h.key_press_modifiers(Modifiers::COMMAND, Key::A);

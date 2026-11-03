@@ -1050,12 +1050,10 @@ impl Shell {
 /// A start screen button: disabled with its reason, its commands as the tooltip.
 fn start_button(ui: &mut Ui, label: &str, icon: Icon, enabled: Result<(), &str>) -> bool {
     let r = ui.add_enabled(enabled.is_ok(), ActionButton::new(label).icon(icon).large());
+    // The ribbon's tooltip: what it does in plain words first, the command last (M2b.19).
     let r = match enabled {
-        Ok(()) => match crate::actions::tooltip(label) {
-            Some(t) => r.on_hover_text(t),
-            None => r,
-        },
-        Err(why) => r.on_disabled_hover_text(why),
+        Ok(()) => r.on_hover_ui(|ui| crate::ribbon::hover_ui(ui, label, None)),
+        Err(why) => r.on_disabled_hover_ui(|ui| crate::ribbon::hover_ui(ui, label, Some(why))),
     };
     r.clicked()
 }
