@@ -42,7 +42,7 @@ impl Files {
         f
     }
 
-    fn get(&self, path: &str) -> Option<Vec<u8>> {
+    pub(crate) fn get(&self, path: &str) -> Option<Vec<u8>> {
         self.0.borrow().get(path).cloned()
     }
 
@@ -69,7 +69,7 @@ impl Host for Files {
 }
 
 /// The registry over `files` with the repository's machine library.
-fn dispatch(files: &Files) -> EngineDispatch {
+pub(crate) fn dispatch(files: &Files) -> EngineDispatch {
     let mut machines = BTreeMap::new();
     for text in LIBRARY {
         let m = pathcraft_job::Machine::from_json(text).unwrap();
@@ -162,7 +162,8 @@ fn warning_rows(h: &Harness<'_, Shell>) -> usize {
 /// The exit criterion "export is disabled while verification fails": a facing pass runs into
 /// a clamp, the oracle blocks the program, export stays locked with the reason in the status
 /// bar and the Export tab, nothing is written, and the blocking findings are listed and can be
-/// located. Removing the clamp leaves the setup out of date (still locked) until Calculate.
+/// located. Removing the clamp leaves the setup out of date: Export asks to recalculate first
+/// (D61, M2b.23), and nothing of the failed calculation is written.
 #[test]
 fn export_is_disabled_while_verification_fails() {
     let files = block_files();
@@ -251,8 +252,8 @@ fn export_is_disabled_while_verification_fails() {
     assert_eq!(h.state().selection(), &Selection::Op("op-1".into()));
     assert_eq!(h.state().view().marker(), Some(point));
 
-    // Without the clamp the setup is out of date: still locked, and the old findings are no
-    // longer listed as the job's.
+    // Without the clamp the setup is out of date: Export asks to recalculate first (D61), and
+    // the old findings are no longer listed as the job's.
     let removed = h.state_mut().edit(
         "job.edit",
         json!({ "patch": [{ "op": "remove", "path": "/setups/0/fixtures" }] }),
@@ -260,9 +261,18 @@ fn export_is_disabled_while_verification_fails() {
     assert!(removed.is_some());
     h.run();
     assert_eq!(
-        h.state().export_lock().as_deref(),
-        Some("1 of 1 operations of setup top are out of date")
+        h.state().export_block(),
+        Some(crate::status_bar::ExportBlock::OutOfDate(
+            "1 of 1 operations of setup top are out of date".into()
+        ))
     );
+    assert_eq!(h.state().export_lock(), None);
+    h.state_mut().export();
+    h.run();
+    assert!(h.state().recalculate_prompt().is_some());
+    assert!(files.written().is_empty());
+    click(&mut h, crate::export::CANCEL);
+    assert!(files.written().is_empty());
     assert!(h.state().verify_report().is_none());
     h.get_by_label_contains("The job changed since setup top was calculated");
     click(&mut h, "Calculate all");
