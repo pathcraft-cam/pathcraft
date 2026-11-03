@@ -1,6 +1,6 @@
 # G-code output and input rules
 
-> **Last reviewed:** 2026-10-28 (M2 close)
+> **Last reviewed:** 2026-11-03 (M2b close)
 
 The detailed rules for the G-code PathCraft writes and reads. The post-processor design is in
 [architecture §6](architecture.md#6-post-processor-design-pathcraft-post-l4) and the parser

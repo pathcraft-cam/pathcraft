@@ -1,7 +1,8 @@
 //! M2b.8: the layout guard rails (UX-1 of the UI/UX review). In windows of 800 × 600 (the
 //! least the app allows), 1280 × 800 and 1920 × 1080, scripted the way a user works, the 3D
 //! view keeps at least its least size after every step, the ribbon and the status bar keep
-//! their fixed heights, and the status bar stays one line.
+//! their fixed heights, and the status bar stays one line. The same holds with the panels
+//! collapsed (M2b.9), each at its collapsed size.
 
 use crate::Shell;
 use crate::harness::Harness;
@@ -9,6 +10,15 @@ use crate::harness::MemHost;
 use crate::harness::Script;
 use crate::harness::harness_sized;
 use crate::harness::shell_with;
+use crate::panels::BOTTOM_COLLAPSED;
+use crate::panels::COLLAPSE_BOTTOM;
+use crate::panels::COLLAPSE_INSPECTOR;
+use crate::panels::COLLAPSE_TREE;
+use crate::panels::EXPAND_BOTTOM;
+use crate::panels::EXPAND_INSPECTOR;
+use crate::panels::EXPAND_TREE;
+use crate::panels::Pane;
+use crate::panels::STRIP;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
 const PART_PATH: &str = "/w/plate.dxf";
@@ -74,6 +84,18 @@ fn guard(h: &Harness<'_, Shell>, step: &str) -> Result<(), String> {
             r.status_bar.height()
         ));
     }
+    // A collapsed panel is its strip or its row of tabs (M2b.9).
+    for (pane, size, collapsed) in [
+        (Pane::Tree, r.left.width(), STRIP),
+        (Pane::Inspector, r.inspector.width(), STRIP),
+        (Pane::Bottom, r.bottom.height(), BOTTOM_COLLAPSED),
+    ] {
+        if h.state().is_collapsed(pane) && (size - collapsed).abs() > 0.5 {
+            problems.push(format!(
+                "the collapsed {pane:?} is {size} across, not {collapsed}"
+            ));
+        }
+    }
     if problems.is_empty() {
         Ok(())
     } else {
@@ -133,6 +155,41 @@ fn pocket_walkthrough(s: &mut Script<'_, '_>) {
     s.click("Program of top");
 }
 
+/// M2b.9: the panels collapsed and opened again over the pocket job: each collapsed alone,
+/// the job calculated with the bottom panel collapsed, all three collapsed through the ribbon's
+/// tabs and a playback, the bottom panel opened by a tab, and each opened again.
+fn collapsing(s: &mut Script<'_, '_>) {
+    if let Err(e) = crate::harness::build_pocket_job(s, PART_PATH) {
+        panic!("{e}");
+    }
+    s.click(COLLAPSE_TREE);
+    s.click(EXPAND_TREE);
+    s.click(COLLAPSE_INSPECTOR);
+    s.click(EXPAND_INSPECTOR);
+    s.click(COLLAPSE_BOTTOM);
+    s.click("Calculate all");
+    s.click(COLLAPSE_TREE);
+    s.click(COLLAPSE_INSPECTOR);
+    for tab in ["Job", "Geometry", "Toolpaths", "Simulation", "Export"] {
+        s.click(tab);
+    }
+    s.click("Simulation");
+    s.click_frames(crate::ribbon::SIMULATE, 5);
+    s.click("Messages");
+    s.click(COLLAPSE_BOTTOM);
+    s.click(EXPAND_INSPECTOR);
+    s.click(EXPAND_TREE);
+    s.click(EXPAND_BOTTOM);
+}
+
+/// Review C28 with every panel collapsed.
+fn step_setup_collapsed(s: &mut Script<'_, '_>) {
+    step_setup(s);
+    for label in [COLLAPSE_TREE, COLLAPSE_INSPECTOR, COLLAPSE_BOTTOM] {
+        s.click(label);
+    }
+}
+
 /// Runs `script` in a window of `size` with [`guard`] after every step; every failure is
 /// reported.
 fn guarded(size: [f32; 2], script: fn(&mut Script<'_, '_>)) {
@@ -174,4 +231,12 @@ fn the_3d_view_keeps_its_size_through_the_walkthrough_at_1280x800() {
 #[test]
 fn the_3d_view_keeps_its_size_through_the_walkthrough_at_1920x1080() {
     guarded(SIZES[2], pocket_walkthrough);
+}
+
+#[test]
+fn the_3d_view_keeps_its_size_with_collapsed_panels_in_every_window() {
+    for size in SIZES {
+        guarded(size, collapsing);
+        guarded(size, step_setup_collapsed);
+    }
 }

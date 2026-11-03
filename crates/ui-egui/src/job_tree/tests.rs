@@ -79,6 +79,8 @@ fn the_tree_shows_the_job_in_shop_order() {
             "Clearance of top",
             "Operation pocket",
             "Program of top",
+            // Not calculated yet: the placeholder for it, the next step (M2b.18).
+            "To do: calculate top",
         ]
     );
     let texts: Vec<String> = h.state().tree_rows().iter().map(Row::text).collect();
@@ -98,11 +100,12 @@ fn the_tree_shows_the_job_in_shop_order() {
             "Clearance, default safe height",
             "pocket, to -4 mm · T1, out of date",
             "Program, not calculated",
+            "Next: calculate, generate, post and verify",
         ]
     );
     // The depths: groups and setups at the top level, their nodes under them.
     let depths: Vec<u8> = h.state().tree_rows().iter().map(|r| r.depth).collect();
-    assert_eq!(depths, [0, 0, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1]);
+    assert_eq!(depths, [0, 0, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1, 2]);
     // The setup is the active one, and the library starts folded.
     assert!(row(&h, "Setup top").active);
     assert_eq!(row(&h, LIBRARY).folded, Some(true));
@@ -171,9 +174,13 @@ fn the_tree_shows_each_nodes_status() {
     Script::new(&mut h).choose("Verify against part", "block");
     click(&mut h, "Apply setup");
     click(&mut h, "Calculate all");
-    assert_eq!(
-        row(&h, "Operation pocket").status.map(|s| s.text),
-        Some("failed: verification_failed".to_owned())
+    // On the operation, by the kind of its blocking findings (M2b.18).
+    let failed = row(&h, "Operation pocket").status.map(|s| s.text);
+    assert!(
+        failed
+            .as_deref()
+            .is_some_and(|t| t.starts_with("failed: gouge into the part (")),
+        "{failed:?}"
     );
     let ProgramState::Judged(verdict) = h.state().program_state("top") else {
         panic!("not judged: {:?}", h.state().program_state("top"));

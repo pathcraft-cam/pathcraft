@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-28 (M2 close)
+> **Last reviewed:** 2026-11-03 (M2b close)
 
 **Stage: pre-alpha (Phase 1)** since 2026-10-27 (D37): every M0 exit criterion passes in CI.
 Next: **alpha** at the end of M1 ([stages](docs/roadmap.md#stages)).
@@ -33,7 +33,7 @@ has every package done.
 | M0 | Walking skeleton: facing, GRBL post, G-code reader, heightmap oracle, CLI, MCP | complete | — |
 | M1 | 2.5D core: profile, pocket, drilling, entries, ordering, DXF/SVG, LinuxCNC and Smoothieware posts | under way | — |
 | M2 | Desktop UI v1 | packages done; the exit criteria wait for the full CI (D46) and the reference-GPU frame rate | — |
-| M2b | UI usability, taken before the open M3 packages | under way | — |
+| M2b | UI usability, taken before the open M3 packages | packages done; closes with the owner's walkthrough sign-off | — |
 | M3 | 3D finishing and roughing, STEP and 3MF import | under way | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | not started | — |
 | M5 | v1.0 release: v1 controllers, machine library, V-carving, nesting, laser engraving, installers | not started | — |
@@ -53,7 +53,7 @@ Agent time is not what limits progress; these items are (D39). In order:
 4. The M2 frame-rate criterion on the reference GPU (`view3d_bench` on the development machine;
    docs/roadmap.md, "Open"), and reinstating the full CI (D46), without which no exit criterion
    of M1 or M2 is ticked.
-5. The walkthrough sign-off that closes M2b, after its last packages.
+5. The walkthrough sign-off that closes M2b; all 24 of its packages are in.
 6. D54 (#104): the four points the oracle session put to you on #102: whether the normal measure
    applies to every program (as implemented; 2D jobs are unchanged), whether a finding's excess
    stays along Z, the facet slope against the exact 3D distance, and the achievable surface's

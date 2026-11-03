@@ -119,8 +119,14 @@ impl Calc {
 pub enum OpStatus {
     /// Calculated and verified, and nothing it depends on changed since.
     Verified,
-    /// Its last calculation failed (the error code), and nothing changed since.
+    /// Its last calculation failed (the error code), and nothing changed since: blocking
+    /// findings in its own lines or the error points at it, or the failure points at no
+    /// operation at all (then every operation of the setup carries it, M2b.18).
     Failed(String),
+    /// Its setup's last calculation failed (the error code) with blocking findings in other
+    /// operations' lines and none listed in its own, and nothing changed since (M2b.18): it is
+    /// not the failure, but nothing of the program is verified either.
+    NotVerified(String),
     /// Never calculated, or changed since.
     OutOfDate,
     /// Switched off; it is not calculated.
@@ -132,6 +138,7 @@ impl OpStatus {
         match self {
             OpStatus::Verified => "verified".to_owned(),
             OpStatus::Failed(code) => format!("failed: {code}"),
+            OpStatus::NotVerified(_) => "not verified".to_owned(),
             OpStatus::OutOfDate => "out of date".to_owned(),
             OpStatus::Disabled => "disabled".to_owned(),
         }
@@ -171,6 +178,10 @@ pub enum Selection {
     NewOp(String),
     /// The calculated program of a setup (its G-code and its export state).
     Program(String),
+    /// A placeholder row of the job tree for what the job still needs (M2b.18): the inspector
+    /// shows where that is done, and selecting it shows the ribbon tab for it. It is no node
+    /// of the job and runs nothing.
+    Todo(crate::job_tree::Todo),
 }
 
 /// What a setup holds besides its operations, each a node under it in the job tree.
@@ -217,6 +228,7 @@ impl Selection {
     pub(crate) fn setup<'a>(&'a self, job: Option<&'a JobState>) -> Option<&'a str> {
         match self {
             Selection::Setup(s) | Selection::SetupItem(s, _) | Selection::Program(s) => Some(s),
+            Selection::Todo(t) => t.setup(),
             Selection::Op(id) => {
                 let j = job?;
                 let (s, _) = j.find_op(id)?;
@@ -433,6 +445,9 @@ impl Shell {
                 | Selection::Parts,
                 Some(_),
             ) => false,
+            // A placeholder of a setup goes with the setup; the others give way to the node in
+            // their place when their step is done (`Shell::settle_todo`).
+            (Selection::Todo(t), Some(j)) => t.setup().is_some_and(|s| j.setup_index(s).is_none()),
             (Selection::None, _) => false,
             (_, None) => true,
         };
@@ -456,6 +471,21 @@ impl Shell {
                 note: String::new(),
                 reveal: true,
             });
+        }
+        if let Selection::Todo(t) = &sel {
+            // A placeholder shows where its step is done: the ribbon tab for it (M2b.18). It
+            // runs nothing.
+            if let Some(tab) = t.tab() {
+                self.ribbon = tab;
+            }
+        }
+        // A new item's editor, or where a placeholder's step is done, opens the inspector it is
+        // shown in (M2b.9).
+        if matches!(
+            sel,
+            Selection::NewSetup | Selection::NewOp(_) | Selection::NewTool | Selection::Todo(_)
+        ) {
+            self.expand(crate::panels::Pane::Inspector);
         }
         self.ws.selection = sel;
         self.repaint = true;
@@ -541,6 +571,11 @@ impl Shell {
                 &diagnostics,
                 error.as_ref(),
             );
+            // A blocking finding of the active setup opens the collapsed bottom panel on the
+            // Verify tab (M2b.9, D55).
+            if report.count(crate::findings::Level::Block) > 0 && self.setup.as_ref() == Some(&id) {
+                self.panes.open_on = Some(crate::BottomTab::Verify);
+            }
             let calc = Calc {
                 snapshot,
                 outcome,
@@ -606,8 +641,45 @@ impl Shell {
         }
         Some(match &calc.outcome {
             Ok(_) => OpStatus::Verified,
-            Err((code, _)) => OpStatus::Failed(code.clone()),
+            // The failure on the operations it is in (M2b.18): those whose lines hold a listed
+            // blocking finding, or that the error points at (M2b.12's grouping by operation).
+            // A failure that points at no operation stays on all of them.
+            Err((code, _)) => {
+                let blocking = calc.report.blocking_ops();
+                if blocking.is_empty() || blocking.contains(id) {
+                    OpStatus::Failed(code.clone())
+                } else {
+                    OpStatus::NotVerified(code.clone())
+                }
+            }
         })
+    }
+
+    /// The kinds of blocking finding listed in operation `id`'s lines by its setup's last
+    /// calculation, with how many of each, in the Verify tab's order; empty while the
+    /// operation is not failed.
+    pub fn op_blocking(&self, id: &str) -> Vec<(String, u64)> {
+        if !matches!(self.op_status(id), Some(OpStatus::Failed(_))) {
+            return Vec::new();
+        }
+        let Some(j) = &self.ws.job else {
+            return Vec::new();
+        };
+        let Some(setup) = j
+            .find_op(id)
+            .and_then(|(s, _)| j.setups().get(s)?["id"].as_str())
+        else {
+            return Vec::new();
+        };
+        let Some(calc) = self.ws.calcs.get(setup) else {
+            return Vec::new();
+        };
+        calc.report
+            .groups()
+            .into_iter()
+            .filter(|g| g.level == crate::findings::Level::Block && g.op.as_deref() == Some(id))
+            .map(|g| (g.code.clone(), g.count()))
+            .collect()
     }
 
     /// Enabled operations of the open job that are not verified, and all enabled ones.
@@ -638,13 +710,23 @@ impl Shell {
     /// Enabled operations whose last calculation failed, nothing changed since (M2b.13: the
     /// strip names them failed, not out of date).
     pub fn failed_ops(&self) -> usize {
+        self.count_ops(|s| matches!(s, OpStatus::Failed(_)))
+    }
+
+    /// Enabled operations of a failed calculation that are not the failure, nothing changed
+    /// since (M2b.18: the strip names them not verified, neither failed nor out of date).
+    pub fn not_verified_ops(&self) -> usize {
+        self.count_ops(|s| matches!(s, OpStatus::NotVerified(_)))
+    }
+
+    fn count_ops(&self, f: impl Fn(&OpStatus) -> bool) -> usize {
         let Some(j) = &self.ws.job else {
             return 0;
         };
         (0..j.setups().len())
             .flat_map(|s| j.ops(s))
             .filter_map(|op| op["id"].as_str())
-            .filter(|id| matches!(self.op_status(id), Some(OpStatus::Failed(_))))
+            .filter(|id| self.op_status(id).is_some_and(|s| f(&s)))
             .count()
     }
 
@@ -656,16 +738,29 @@ impl Shell {
         };
         let (stale, all) = self.out_of_date();
         let failed = self.failed_ops().min(stale);
+        let unverified = self.not_verified_ops().min(stale - failed);
         let mut s = if all == 0 {
             "Job status: no operations".to_owned()
         } else if stale == 0 {
             format!("Job status: all {all} operations up to date")
         } else {
-            match (failed, stale - failed) {
-                (0, n) => format!("Job status: {n} of {all} operations out of date"),
-                (f, 0) => format!("Job status: {f} of {all} operations failed"),
-                (f, n) => format!("Job status: {f} of {all} operations failed, {n} out of date"),
-            }
+            // Failed first, then those of a failed program that are not the failure, then
+            // those out of date (M2b.18).
+            let counts = [
+                (failed, "failed"),
+                (unverified, "not verified"),
+                (stale - failed - unverified, "out of date"),
+            ];
+            let parts: Vec<String> = counts
+                .iter()
+                .filter(|(n, _)| *n > 0)
+                .enumerate()
+                .map(|(i, (n, what))| match i {
+                    0 => format!("{n} of {all} operations {what}"),
+                    _ => format!("{n} {what}"),
+                })
+                .collect();
+            format!("Job status: {}", parts.join(", "))
         };
         if let Some(r) = &self.ws.last_result {
             s.push_str(&format!(" · last result: {r}"));

@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-10-28 (M2 close)
+> **Last reviewed:** 2026-11-03 (M2b close)
 
 Status: the design as built on `main`; where something is planned, the text names the milestone
 that adds it. Text marked **(proposed, open: Dn)** is a recommendation waiting for an owner

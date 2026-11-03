@@ -147,6 +147,19 @@ const SCREENS: &[&str] = &[
     // with the pocket dimmed, and the profile alone (chosen from its row in the job tree).
     "operation-dimmed",
     "operation-alone",
+    // Collapsible panels (M2b.9): the calculated job with the bottom panel collapsed to its
+    // tabs, and with every panel collapsed.
+    "bottom-collapsed",
+    "panels-collapsed",
+    // The job tree, step 2 (M2b.18): a new job, without tools, its placeholder for the part
+    // (the next step) selected, which shows the Geometry tab; the pocket job before its
+    // calculation, the placeholder for it selected; a calculation that fails in one of two
+    // operations, marked on that operation; a new pocket's Tool choice open, the job's tool
+    // and then those of the tool library (the owner on #140).
+    "tree-placeholders",
+    "tree-calculate",
+    "tree-failed-operation",
+    "op-library-tool",
 ];
 
 /// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
@@ -265,7 +278,12 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Messages");
             return Ok(());
         }
-        "placement" | "placed" | "part-outside" => PocketStage::Setup,
+        "placement" | "placed" | "part-outside" | "op-library-tool" => PocketStage::Setup,
+        "tree-placeholders" => {
+            s.click("New job");
+            s.click("To do: import a part");
+            return Ok(());
+        }
         _ => PocketStage::Operation,
     };
     pathcraft_ui_egui::harness::build_pocket_job_to(s, PART_PATH, stage)?;
@@ -278,6 +296,43 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Library tool flat6.35");
         }
         "machine" => s.click("Machine of the job"),
+        "op-library-tool" => {
+            s.click("Toolpaths");
+            s.click("Add pocket");
+            s.click("Tool");
+        }
+        "tree-calculate" => s.click("To do: calculate top"),
+        "tree-failed-operation" => {
+            // A profile around the drawing's outside, whose cutter reaches x 76 mm, and the
+            // pocket inside it; verified against the block moved to start at x 75 mm, which
+            // only the profile cuts into.
+            s.choose("Geometry part", "plate");
+            s.click("Apply operation");
+            s.click("Add profile");
+            for (label, text) in [
+                ("Operation id", "outline"),
+                ("Spindle (rpm)", "18000"),
+                ("Cut feed (mm/min)", "1000"),
+                ("Plunge feed (mm/min)", "300"),
+                ("Bottom (mm)", "-4"),
+            ] {
+                s.type_into(label, text);
+            }
+            s.choose("Side", "Outside");
+            s.choose("Geometry part", "plate");
+            s.click("Add the operation");
+            s.click("Geometry");
+            s.type_into("Part file", BLOCK_PATH);
+            s.click("Import part");
+            s.type_into("Move (mm) x", "75");
+            s.click("Apply part");
+            s.click("Setup top");
+            s.click("Advanced setup fields");
+            s.choose("Verify against part", "block");
+            s.click("Apply setup");
+            s.click("Calculate all");
+            s.click("Operation outline");
+        }
         "program" => {
             s.click("Calculate all");
             s.click("Job");
@@ -285,6 +340,15 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Program of top");
         }
         "calculated" | "picked-segment" => s.click("Calculate all"),
+        "bottom-collapsed" | "panels-collapsed" => {
+            use pathcraft_ui_egui::panels;
+            s.click("Calculate all");
+            s.click(panels::COLLAPSE_BOTTOM);
+            if name == "panels-collapsed" {
+                s.click(panels::COLLAPSE_TREE);
+                s.click(panels::COLLAPSE_INSPECTOR);
+            }
+        }
         "exported" => {
             s.click("Calculate all");
             s.click("Export");

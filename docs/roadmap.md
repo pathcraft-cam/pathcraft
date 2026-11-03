@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-10-28 (M2 close)
+> **Last reviewed:** 2026-11-03 (M2b close)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md); `cargo xtask roadmap`
 prints each milestone's progress.
@@ -204,7 +204,7 @@ for the corpus 07 pocket.
 | M2b.5 | File dialogs, drag-and-drop, recent files, start screen | 10 | ✓ #94 (0.9 h) |
 | M2b.6 | Selection in the 3D view | 18 | ✓ #99 (1.2 h) |
 | M2b.8 | Layout guard rails (UX-1) | 8 | ✓ #115 (1.8 h) |
-| M2b.9 | Collapsible panels (UX-2, D55): the bottom panel collapses to its tab row and opens again (on a click, and by itself on a blocking finding or a new error); the side panels collapse and remember their widths in the settings store; the 3D view takes the room | 8 | |
+| M2b.9 | Collapsible panels (UX-2, D55) | 8 | ✓ #134 (0.8 h) |
 | M2b.10 | Show what exists (UX-3) | 8 | ✓ #118 (1.5 h) |
 | M2b.11 | Plain-language messages (UX-4) | 8 | ✓ #117 (1.4 h) |
 | M2b.12 | Readable verification (UX-5, D57) | 8 | ✓ #121 (4.0 h) |
@@ -213,7 +213,7 @@ for the corpus 07 pocket.
 | M2b.15 | Choices in words (UX-8) | 8 | ✓ #122 (3.0 h) |
 | M2b.16 | Placement (UX-9, D59) | 8 | ✓ #129 (1.2 h) |
 | M2b.17 | Job tree, step 1 (UX-10, D56) | 16 | ✓ #131 (2.6 h) |
-| M2b.18 | Job tree, step 2 (UX-11, D56): placeholder rows for what is missing, the next one marked, each node's status, failures shown on their operation; a placeholder only navigates (`actions::LOCAL`) | 8 | |
+| M2b.18 | Job tree, step 2: placeholders that only navigate (UX-11, D56) | 8 | ✓ #140 (1.3 h) |
 | M2b.19 | Ribbon slimming (UX-12, D60) | 8 | ✓ #143 (1.2 h) |
 | M2b.20 | Editor ergonomics (UX-13) | 8 | ✓ #132 (1.0 h) |
 | M2b.21 | Preview readability (UX-14) | 8 | ✓ #144 (0.8 h) |

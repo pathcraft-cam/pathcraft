@@ -776,6 +776,7 @@ impl Shell {
                 Err("Open a job first")
             };
             if ribbon_button(ui, "Show parts", Size::Large, any) {
+                self.expand(crate::panels::Pane::Tree);
                 self.select(Selection::Parts);
             }
             theme::ribbon_stack(ui, |ui| {
@@ -969,7 +970,7 @@ impl Shell {
         });
         theme::ribbon_group(ui, "Verification", |ui| {
             if ribbon_button(ui, crate::editors::SHOW_REPORT, Size::Large, Ok(())) {
-                self.bottom = crate::BottomTab::Verify;
+                self.show_tab(crate::BottomTab::Verify);
             }
             theme::ribbon_stack(ui, |ui| {
                 use theme::Severity;
