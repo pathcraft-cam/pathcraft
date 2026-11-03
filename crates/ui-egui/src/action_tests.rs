@@ -212,6 +212,7 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Add facing");
     for (label, text) in [
         ("Operation id", "face2"),
+        ("Bottom (mm)", "-0.5"),
         ("Spindle (rpm)", "18000"),
         ("Cut feed (mm/min)", "1200"),
         ("Plunge feed (mm/min)", "300"),
@@ -219,6 +220,14 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         s.type_into(label, text);
     }
     s.click("Add the operation");
+    // With two parts in the job, a setup names the one it is verified against (an Advanced
+    // field).
+    s.click("Setup second");
+    if crate::harness::Queryable::query_by_label(&*s.h, "Verify against part").is_none() {
+        s.click("Advanced setup fields");
+    }
+    s.choose("Verify against part", "block");
+    s.click("Apply setup");
     s.click("Setup top");
     s.choose("Verify against part", "block");
     s.click("Apply setup");
@@ -258,10 +267,10 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Clear messages");
     s.click("Job");
     s.click("Undo");
-    s.click("Part block");
-    s.click("Remove part");
     s.click("Setup second");
     s.click("Remove setup");
+    s.click("Part block");
+    s.click("Remove part");
 
     // Passing calculations, the view, export.
     s.click("Calculate all");
@@ -541,7 +550,8 @@ fn every_ui_action_maps_to_a_registry_id() {
         .iter()
         .filter_map(|r| r.error.as_ref().map(|e| e.0.as_str()))
         .collect();
-    assert_eq!(codes, BTreeSet::from(["verification_failed"]));
+    let errors: Vec<_> = main.log.iter().filter_map(|r| r.error.as_ref()).collect();
+    assert_eq!(codes, BTreeSet::from(["verification_failed"]), "{errors:?}");
     for f in [
         "/w/out.nc",
         "/w/out2.nc",

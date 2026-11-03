@@ -363,7 +363,7 @@ impl<'h, 'a> Script<'h, 'a> {
     /// The widget labelled `label`. A label of [`crate::ribbon::SHOWN_TWICE`] (one action
     /// under one name in two places, M2b.19) may be on screen twice: the ribbon's, drawn
     /// first, is the one.
-    fn node(&self, label: &str) -> egui_kittest::Node<'_> {
+    fn node<'s>(&'s self, label: &'s str) -> egui_kittest::Node<'s> {
         if crate::ribbon::SHOWN_TWICE.contains(&label)
             && let Some(n) = self.h.get_all_by_label(label).next()
         {

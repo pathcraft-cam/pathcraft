@@ -93,19 +93,13 @@ pub(crate) fn ui(files: &Files) -> Harness<'static, Shell> {
 }
 
 pub(crate) fn click(h: &mut Harness<'_, Shell>, label: &str) {
-    h.get_by_label(label).scroll_to_me();
-    h.run();
-    h.get_by_label(label).click();
-    h.run();
+    crate::harness::Script::new(h).click(label);
 }
 
+/// Replaces the text of the field labelled `label`; a typed path's field opens its popover
+/// first (M2b.19).
 fn type_into(h: &mut Harness<'_, Shell>, label: &str, text: &str) {
-    click(h, label);
-    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-    h.run();
-    h.key_press(egui::Key::Backspace);
-    h.get_by_label(label).type_text(text);
-    h.run();
+    crate::harness::Script::new(h).type_into(label, text);
 }
 
 /// The corpus block (100 × 60 × 20 mm) faced 1 mm down, with the stock `stock_x` long in X
@@ -170,12 +164,17 @@ fn export_is_disabled_while_verification_fails() {
     open(&mut h, block_job(100.0, true));
     click(&mut h, "Export");
     type_into(&mut h, "Output file", "/out/block.nc");
-    let export = |h: &Harness<'_, Shell>| {
+    // Export G-code, in the popover of Type a path… (M2b.19): a click elsewhere closes it.
+    let export = |h: &mut Harness<'_, Shell>| {
+        if h.query_by_label("Export G-code").is_none() {
+            h.get_by_label(crate::ribbon::TYPE_PATH).click();
+            h.run();
+        }
         h.get_by_label("Export G-code")
             .accesskit_node()
             .is_disabled()
     };
-    assert!(export(&h), "locked before the first calculation");
+    assert!(export(&mut h), "locked before the first calculation");
     // In the status bar and in the Export tab.
     assert_eq!(
         h.get_all_by_label("Export locked: setup top is not calculated yet")
@@ -186,7 +185,7 @@ fn export_is_disabled_while_verification_fails() {
     click(&mut h, "Calculate all");
     let lock = h.state().export_lock().unwrap();
     assert!(lock.starts_with("setup top failed with "), "{lock}");
-    assert!(export(&h));
+    assert!(export(&mut h));
     // The reason is in the status bar and in the Export tab.
     assert_eq!(
         h.get_all_by_label(&format!("Export locked: {lock}"))
@@ -271,7 +270,7 @@ fn export_is_disabled_while_verification_fails() {
     assert!(verdict.passed(), "{verdict:?}");
     h.get_by_label(&format!("Export: setup top {}", verdict.words()));
     assert_eq!(h.state().export_severity(), verdict.severity());
-    assert!(!export(&h));
+    assert!(!export(&mut h));
 }
 
 /// The exit criterion "a warning stays visible until the job changes": the oracle's leftover

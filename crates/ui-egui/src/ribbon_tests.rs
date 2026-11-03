@@ -200,7 +200,10 @@ fn check_help(h: &mut Harness<'_, Shell>, seen: &mut std::collections::BTreeSet<
             h.key_press(egui::Key::Escape);
             h.run();
             for (t, label) in crate::ribbon::IN_POPOVER {
-                assert!(t != tab || h.query_by_label(label).is_none(), "{label}: open");
+                assert!(
+                    t != tab || h.query_by_label(label).is_none(),
+                    "{label}: open"
+                );
             }
         }
     }
@@ -261,7 +264,11 @@ fn the_tooltip_names_the_action_its_command_and_why_it_is_disabled() {
     };
     h.get_by_label("New job").hover();
     h.run();
-    order(&h, "Starts an empty job for the machine chosen beside", "Runs job.new");
+    order(
+        &h,
+        "Starts an empty job for the machine chosen beside",
+        "Runs job.new",
+    );
 
     h.get_by_label("Save").hover();
     h.run();
@@ -271,12 +278,19 @@ fn the_tooltip_names_the_action_its_command_and_why_it_is_disabled() {
 
     h.get_by_label("Start a new job").hover();
     h.run();
-    order(&h, "Starts an empty job for the machine chosen in", "Runs job.new");
+    order(
+        &h,
+        "Starts an empty job for the machine chosen in",
+        "Runs job.new",
+    );
 }
 
 /// The ribbon's button labelled `label`: in the ribbon's region, where the same name may also
 /// be on a panel (one action, one name: Simulate, "Open the Verify tab").
-fn in_ribbon<'a>(h: &'a Harness<'_, Shell>, label: &str) -> crate::harness::egui_kittest::Node<'a> {
+fn in_ribbon<'a>(
+    h: &'a Harness<'_, Shell>,
+    label: &'a str,
+) -> crate::harness::egui_kittest::Node<'a> {
     let ribbon = h.state().regions().ribbon;
     h.query_all_by_label(label)
         .find(|n| ribbon.contains_rect(n.rect()))
@@ -487,7 +501,12 @@ fn one_primary_button_per_state() {
             assert_eq!(h.state().ribbon_primary(), Some(primary), "{tab:?}");
         }
     };
-    let mut h = harness(shell());
+    // With a file dialog, so that the dialog buttons are enabled.
+    let ui = |host: MemHost| {
+        let dialog = Box::new(crate::harness::FakeDialog::default());
+        harness_sized(shell_with(host).with_dialog(dialog), TALL)
+    };
+    let mut h = ui(MemHost::default());
     check(&mut h, "New job", Some(RibbonTab::Job));
 
     let mut s = Script::new(&mut h);
@@ -497,7 +516,7 @@ fn one_primary_button_per_state() {
 
     let mut host = MemHost::default();
     host.files.insert(PART_PATH.to_owned(), POCKET_DXF.to_vec());
-    let mut h = harness_sized(shell_with(host), TALL);
+    let mut h = ui(host);
     let mut s = Script::new(&mut h);
     crate::harness::build_pocket_job(&mut s, PART_PATH).unwrap();
     check(&mut h, "Calculate all", None);
@@ -514,11 +533,7 @@ fn one_primary_button_per_state() {
     check(&mut h, "Calculate all", None);
 
     // Without a machine library New job is disabled, and no button is in the accent.
-    let dispatch = crate::harness::EngineDispatch::over(
-        Box::new(MemHost::default()),
-        std::collections::BTreeMap::new(),
-    );
-    let mut h = harness(Shell::new(Box::new(dispatch)));
+    let mut h = harness(shell());
     assert_eq!(h.state().ribbon_primary(), Some("New job"));
     assert!(h.get_by_label("New job").accesskit_node().is_disabled());
     for tab in RibbonTab::ALL {
@@ -542,7 +557,10 @@ fn the_typed_paths_are_in_popovers_reachable_by_label() {
             .map(|(_, l)| *l)
             .collect();
         for l in &labels {
-            assert!(h.query_by_label(l).is_none(), "{tab:?}: {l} is in the ribbon");
+            assert!(
+                h.query_by_label(l).is_none(),
+                "{tab:?}: {l} is in the ribbon"
+            );
         }
         h.get_by_label(crate::ribbon::TYPE_PATH).click();
         h.run();

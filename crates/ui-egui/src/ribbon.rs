@@ -211,7 +211,9 @@ pub fn what(label: &str) -> Option<&'static str> {
         "Calculate setup" => {
             "Makes the active setup's toolpaths and G-code and checks them in the verifier"
         }
-        "Calculate all" => "Makes every setup's toolpaths and G-code and checks them in the verifier",
+        "Calculate all" => {
+            "Makes every setup's toolpaths and G-code and checks them in the verifier"
+        }
         SIMULATE => {
             "Plays the active setup's program back in the 3D view, cutting the stock as the \
              verifier does"
@@ -247,6 +249,7 @@ fn drawn_primary_id() -> egui::Id {
 
 /// The buttons the ribbon and the strip drew in the accent in the last frame, by label: at
 /// most one (M2b.19; the UI tests check it).
+#[cfg(test)]
 pub fn drawn_primaries(ctx: &egui::Context) -> Vec<String> {
     ctx.data(|d| d.get_temp(drawn_primary_id()))
         .unwrap_or_default()
