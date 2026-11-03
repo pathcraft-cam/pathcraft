@@ -1688,7 +1688,7 @@ ribbon's Job, Geometry, Simulation and Export tabs over the calculated job, the 
 facing, profile and drill and of the part, the pocket's Advanced section, values the job
 validator marks, the 3D view's selection (a picked contour, a picked toolpath segment with
 its G-code line), a large STEP part with a setup and no operations (review C28), the Export
-tab after an export and the placement screens (M2b.16). `--size WxH` draws them in a window of that size (1280x800 by default).
+tab after an export, the placement screens (M2b.16), and an editor with unsaved changes and a value marked on leaving its field (M2b.20). `--size WxH` draws them in a window of that size (1280x800 by default).
 
 **Built: the visual style (M2b.1).** `pathcraft_ui_egui::theme` holds the look in one place,
 PathCraft's own design: the palette (a dark slate background, the panels a step lighter, the
@@ -1709,8 +1709,11 @@ small buttons in it, M2b.2), `hint_line` and `status_line` (a hint or a status o
 `tab` and `tabs` (a tab strip, the selected tab underlined in the accent, an optional count
 `Badge` beside the label), `ActionButton` (an icon before the text, or a large one above it for
 the ribbon, or an icon alone with its label as tooltip and accessibility label), `field_row`
-(the label in a column on the left, the field, the unit after it, the hint or the error under
-it, or from the label column in a panel too narrow for a line of hint, a dot for a required field, the whole label on hovering one cut short), `text_field`,
+(the label in a column on the left, wrapped there when it is longer, or on a line of its own
+above the field in a panel narrower than 260 points; the field, the unit after it in a column
+as wide as the widest unit; the hint or the error under it, or from the label column in a panel
+too narrow for a line of hint; a dot for a required field; nothing cut short, M2b.20),
+`text_field`,
 `notice` (a message framed and tinted in its severity's colour with its icon) and `status`
 (coloured text after its severity's icon). Widgets keep their accessibility labels: a button's
 is its text, a field's its whole label with the unit ("Cut feed (mm/min)", shown as "Cut feed"
@@ -1964,6 +1967,60 @@ while there is a problem, and a valid value is sent; a second table of 12 values
 for the 3D operations (stepovers in both units, slope limits, their allowances and step down),
 and a table of every operation kind names the shared fields its editor shows, essential and
 under Advanced.
+
+**Built: editor ergonomics (M2b.20, UX-13).** Every editor (`Shell::form_ui_with`: the
+inspector's editors of the job tree's operation, part, tool and setup nodes, a setup's stock,
+origin, workholding and clearance nodes included, and those of a new operation, setup and
+tool) ends in a footer: a line that says whether the form has unsaved changes, then *Apply*
+(or *Add*), *Revert* and the cancel button of a new item. The inspectors that hold no form
+(the machine, whose choice applies at once; a library tool; the groups of tools and parts; a
+program) have the same heading and nothing unsaved, so no footer. The footer keeps its room after the form; while that place
+lies below the view of the scroll area the editor is in, it is drawn at the bottom of the view
+instead, over the fields, with a line and a shadow along its top and no click through it, so
+the buttons stay in view however long the editor is (the last frame's height is kept for the
+room); a field given the keyboard focus under it scrolls up above it. *Revert* (its label the
+editor's own: "Revert operation", "Revert new tool"; its icon alone in a panel narrower than
+290 points) loads the form again from the job and runs no command (`actions::LOCAL`). A form
+has unsaved changes while its values differ from those it was loaded with (a new operation's
+preset values count as loaded); the editor's heading then carries a mark ("● unsaved"). An
+apply that changes nothing (6.0 typed for 6) loads the form again, so the mark goes. Enter in
+a field applies as before (M2b.14), the footer in view or not.
+
+Values are checked on leaving a field (review E4): when a text field loses the keyboard focus,
+or a choice or switch changes, and the values differ from those last checked, the form is
+read; a field that does not read as its type is marked once the user changed it (an empty
+field of a new item is not wrong yet), and once every field reads, `job.validate` runs on the
+job as the edit would leave it, the check *Apply* runs, and each problem is marked beside its
+field, a problem elsewhere in the job counted in the footer. So it runs at most once per
+change, never on a frame alone, sends no edit and leaves the Messages tab to *Apply*, which
+still checks for itself. It is a command like every other, in the Commands tab (D60); the
+action table lists it as `actions::ON_LEAVE`, which may follow any step, and
+`Shell::checks_on_leave` names its places in the log. While a field does not read, the
+validator's marks stay on the fields not changed since. A new operation is checked by the
+validator only once its required fields are filled, since the job format does not parse
+without them.
+
+A stepover shows in both units (review E5): a fraction of the tool diameter (facing, pocket,
+Z-level roughing) also in mm, and a raster's stepover in mm also as a fraction, from the
+operation's tool's effective diameter, live on the line under the field ("0.4 × Ø = 2.4 mm",
+"1.2 mm = 0.2 × Ø", "default 0.4 × Ø = 2.4 mm" for an empty one); without a diameter there is
+none. Nothing is cut short (review E2): labels wrap, units have their column, a choice too
+long for its field wraps in it, a default too long for a field is shown whole under it
+("Empty: ¼ × tool Ø = 1.5") with "default" in the field, and a part of a point too narrow for
+"required" shows none. The theme notes any text it draws cut short (`theme::take_cuts`).
+
+Tests (`editors::tests::ergonomics`): *Apply* and *Revert* stay in view in the pocket's editor
+with its Advanced section open at 800 × 600, at the form's top (with fields below them) and
+its end, and *Apply setup* in the setup's inspector; the mark and *Revert* (no command; the value
+back), an apply clearing the mark, an unchanged value ("1.50" for 1.5) too; Enter applies a
+field at the form's end at 800 × 600; leaving a field marks a stepover of 1.5 beside it with
+one `job.validate` on the inline job, none more on leaving again or on frames, no edit sent and
+nothing in the Messages tab, a value that does not read marked without a command, both marks
+gone once corrected; a new operation's empty required fields stay unmarked; the stepover in
+both units for a pocket (typed, and its default) and a raster and a Z-level roughing; and no
+label, unit, choice or default cut short in any editor with its Advanced section open at
+1280 × 800 and 800 × 600, with the detector shown to see a cut. The snapshot screen
+`editor-changed` shows the footer and a marked value.
 
 **Built: the control channel (M2.7).** `pathcraft --control <port>` lets an agent drive and look
 at the running app over a local socket: `command.run` (a registry command through the same
