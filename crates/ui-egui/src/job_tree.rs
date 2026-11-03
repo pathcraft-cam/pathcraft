@@ -859,7 +859,10 @@ impl Shell {
                 let mut r = Row::new(1, Selection::Op(op_id.to_owned()), kind_icon(&kind), op_id)
                     .value(op_value(job, op, op_id, &kind));
                 r.status = self.op_status_view(op_id);
-                r.tooltip = Some(labels::op_name(op_id, &kind));
+                r.tooltip = Some(format!(
+                    "{}\nRight-click: show it alone or dim the others in the 3D view",
+                    labels::op_name(op_id, &kind)
+                ));
                 r.picked = self.picked_note_for_op(op_id);
                 rows.push(r);
             }
@@ -946,6 +949,16 @@ impl Shell {
         self.ws.tree_focus = focus_id;
         let mut select = None;
         let mut toggle = None;
+        // The operations the 3D view draws (the selected setup's calculated toolpath): their
+        // rows' menu shows one alone or dims the others (M2b.21).
+        let view_ops: Vec<String> = self
+            .view
+            .operations()
+            .iter()
+            .map(|o| o.op.clone())
+            .collect();
+        let focused = self.view.focus().cloned();
+        let mut focus = None;
         // A node selected from elsewhere (Locate, a pick in the 3D view, a ribbon button) is
         // scrolled into view once.
         let reveal = self.ws.tree_shown != self.ws.selection;
@@ -957,7 +970,10 @@ impl Shell {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 for (i, row) in rows.iter().enumerate() {
                     let selected = self.row_selected(row);
-                    let (clicked, folded) = row_ui(ui, row, selected, i == focus_at);
+                    let (clicked, folded, response) = row_ui(ui, row, selected, i == focus_at);
+                    if let Selection::Op(op) = &row.node {
+                        op_menu(&response, op, &view_ops, focused.as_ref(), &mut focus);
+                    }
                     if selected && reveal {
                         let top = ui.cursor().top() - ROW_HEIGHT - 1.0;
                         let at = egui::pos2(ui.min_rect().left(), top);
@@ -1013,6 +1029,9 @@ impl Shell {
         {
             self.select(node);
         }
+        if let Some(f) = focus {
+            self.view.set_focus(f);
+        }
     }
 
     /// The row labelled `label`, if the tree shows it.
@@ -1036,6 +1055,48 @@ impl Shell {
     fn row_selected(&self, row: &Row) -> bool {
         row.node == self.ws.selection
     }
+}
+
+/// The menu of an operation's row (a secondary click): the 3D view shows the operation alone,
+/// dims the others, or shows all (M2b.21). Only for an operation the view draws; what is
+/// chosen goes to `focus`.
+fn op_menu(
+    response: &egui::Response,
+    op: &str,
+    view_ops: &[String],
+    focused: Option<&crate::view3d::OperationFocus>,
+    focus: &mut Option<Option<crate::view3d::OperationFocus>>,
+) {
+    use crate::view3d::OperationFocus;
+    let drawn = view_ops.iter().any(|o| o == op);
+    response.context_menu(|ui| {
+        let why = "Calculate the setup first: the 3D view has no toolpath of this operation";
+        for (label, only) in [
+            (crate::view3d::SHOW_ONLY_OP, true),
+            (crate::view3d::DIM_OTHER_OPS, false),
+        ] {
+            let r = ui
+                .add_enabled(drawn, egui::Button::new(label))
+                .on_disabled_hover_text(why);
+            if r.clicked() {
+                *focus = Some(Some(OperationFocus {
+                    op: op.to_owned(),
+                    only,
+                }));
+                ui.close();
+            }
+        }
+        if ui
+            .add_enabled(
+                focused.is_some(),
+                egui::Button::new(crate::view3d::SHOW_ALL_OPS),
+            )
+            .clicked()
+        {
+            *focus = Some(None);
+            ui.close();
+        }
+    });
 }
 
 /// The widget id of the row labelled `label`: the same in every frame, so that the keyboard
@@ -1141,10 +1202,10 @@ fn tree_key(ui: &Ui, id: egui::Id) -> Option<TreeKey> {
 }
 
 /// Draws one row: the fold chevron, the icon, the name and value cut to the room left, the
-/// status at the right end. Returns whether the row was clicked and whether its chevron was.
-/// Only the row that takes the keyboard focus (`focusable`) is in the Tab order; its chevron
-/// never is (Left and Right fold).
-fn row_ui(ui: &mut Ui, row: &Row, selected: bool, focusable: bool) -> (bool, bool) {
+/// status at the right end. Returns whether the row was clicked, whether its chevron was, and
+/// the row's response (an operation's row has a menu, M2b.21). Only the row that takes the
+/// keyboard focus (`focusable`) is in the Tab order; its chevron never is (Left and Right fold).
+fn row_ui(ui: &mut Ui, row: &Row, selected: bool, focusable: bool) -> (bool, bool, egui::Response) {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, ROW_HEIGHT), egui::Sense::hover());
     let sense = if focusable {
@@ -1191,7 +1252,7 @@ fn row_ui(ui: &mut Ui, row: &Row, selected: bool, focusable: bool) -> (bool, boo
     }
     let clicked = response.clicked() && !folded_clicked;
     if !ui.is_rect_visible(rect) {
-        return (clicked, folded_clicked);
+        return (clicked, folded_clicked, response);
     }
     let painter = ui.painter();
     let fill = if selected {
@@ -1317,10 +1378,12 @@ fn row_ui(ui: &mut Ui, row: &Row, selected: bool, focusable: bool) -> (bool, boo
     if let Some(t) = &row.tooltip {
         tip.push(t.clone());
     }
-    if !tip.is_empty() {
-        response.on_hover_text(tip.join("\n"));
-    }
-    (clicked, folded_clicked)
+    let response = if tip.is_empty() {
+        response
+    } else {
+        response.on_hover_text(tip.join("\n"))
+    };
+    (clicked, folded_clicked, response)
 }
 
 /// One line of text in `color`, cut to `width` with an ellipsis.

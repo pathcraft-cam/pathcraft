@@ -255,13 +255,21 @@ fn buffers_hold_every_vertex_and_index() {
     assert_eq!(&b.segments_by_class[..3], &[2, 1, 1]);
     let f = |at: usize| f32::from_le_bytes(b.lines[at..at + 4].try_into().unwrap());
     let u = |at: usize| u32::from_le_bytes(b.lines[at..at + 4].try_into().unwrap());
-    // The first path point, relative to the origin, with the first segment's class.
+    // The first path point, relative to the origin, with the first segment's class and its
+    // operation's slot (op-1, the first: slot 1; M2b.21).
     assert_eq!([f(0), f(4), f(8)], [-5.0, -5.0, 7.5]);
-    assert_eq!(u(12), 0);
+    assert_eq!(buffers::split_code(u(12)), (0, 1));
     // The third vertex starts the arc chord: its class has the arc flag removed.
-    assert_eq!(u(2 * 16 + 12), 1);
-    // The last vertex is a stock corner.
+    assert_eq!(buffers::split_code(u(2 * 16 + 12)), (1, 1));
+    // The last vertex is a stock corner, of no operation.
     assert_eq!(u(32 * 16 + 12), CLASS_STOCK);
+    assert_eq!(
+        b.ops,
+        [buffers::OpSegments {
+            op: "op-1".into(),
+            segments: 4
+        }]
+    );
     // Indices: the chain, then pairs.
     let idx: Vec<u32> = b
         .line_indices
@@ -346,6 +354,7 @@ fn a_pick_over_a_million_segments_finds_the_segment() {
     let filter = pick::PickFilter {
         solids: true,
         hidden: &[],
+        only_op: None,
         playback: None,
     };
     let got = s.pick(&c, 1.5, [x, y], 0.05, filter);
@@ -380,6 +389,7 @@ fn culling_never_changes_a_pick() {
     let filter = pick::PickFilter {
         solids: true,
         hidden: &[MoveClass::Plunge],
+        only_op: None,
         playback: None,
     };
     let mut found = 0;

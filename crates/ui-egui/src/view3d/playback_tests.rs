@@ -735,7 +735,7 @@ fn playback_shows_and_scrubbing_changes_the_step() {
 
 /// The facing job with a second facing pass, named, after the first: two operations in one
 /// program.
-fn two_ops_job() -> Value {
+pub(super) fn two_ops_job() -> Value {
     let stl = crate::tests::box_stl();
     let mut job = crate::tests::facing_job(&stl);
     let mut second = job["setups"][0]["operations"][0].clone();
@@ -748,7 +748,7 @@ fn two_ops_job() -> Value {
     job
 }
 
-fn shell_with<'a>(job: Value) -> Harness<'a, Shell> {
+pub(super) fn shell_with<'a>(job: Value) -> Harness<'a, Shell> {
     let stl = crate::tests::box_stl();
     let mut host = MemHost::default();
     host.files.insert("part.stl".into(), stl);
