@@ -8,23 +8,9 @@
 //! ```
 //!
 //! The first form draws the start screen, the second one named screen; `--all` writes every
-//! screen into a directory as `<screen>.png`. The screens ([`SCREENS`]) are the empty start,
-//! the 3D view's empty states (a new job, its part without a setup, a setup without an
-//! operation), the M1 pocket job (corpus 07) built through the UI with its operation editor, the
-//! setup's node, the tool library (a job's tool, and a demo tool of the user's library), the job
-//! calculated, a calculation that fails verification, a form
-//! with values that cannot be read, the ribbon's Job, Geometry, Simulation and Export tabs
-//! over the calculated job, and the 3D view's selection (a picked contour, a picked toolpath
-//! segment with its G-code line), a large STEP part with a setup and no operations (review C28)
-//! and the Export tab after an export (M2b.8), a pass with warnings (M2b.12), the origin's
-//! corner picker on the setup and on a new setup (M2b.15), the unsaved edits prompt and an
-//! undo's note (M2b.14), placement: the part's presets before and after one, a part outside
-//! its stock and a stock larger than the machine's travel (M2b.16), *Locate* into the
-//! playback of a program that failed verification and a toolpath an edit made stale
-//! (M2b.13), the job tree's machine and program nodes (M2b.17), and the simulation bar with
-//! its timeline split by operation, a pocket and a profile (M2b.22), and the same two
-//! operations with the profile in focus, the pocket dimmed or hidden (M2b.21). They are scripted
-//! through the headless harness
+//! screen into a directory as `<screen>.png`. The screens are [`SCREENS`], each group with a
+//! comment naming what it shows and the package that added it. They are scripted through the
+//! headless harness
 //! (`pathcraft_ui_egui::harness`), the way the UI tests drive the shell. `--size WxH` draws them
 //! in a window of that size (1280x800 when it is not given), to look at the layout's guard
 //! rails at 800x600 and 1920x1080.
@@ -66,7 +52,7 @@ const BROKEN_PATH: &str = "/w/broken.stl";
 const BROKEN_STL: &[u8] = b"this is not an STL file\n";
 
 /// The screens, by name.
-const SCREENS: [&str; 45] = [
+const SCREENS: [&str; 46] = [
     "start",
     // The 3D view's empty states and what exists before a program (M2b.10): a new job, its
     // part without a setup, the setup's stock and origin without an operation.
@@ -135,6 +121,9 @@ const SCREENS: [&str; 45] = [
     // the library unfolded.
     "machine",
     "program",
+    // Editor ergonomics (M2b.20): the pocket's editor with unsaved changes, a stepover left at
+    // 1.5 marked by the check on leaving it, both units shown, the footer in view.
+    "editor-changed",
     // The simulation bar (M2b.22): the pocket and a profile around the plate, played back to a
     // step of the profile, the timeline split by the two operations.
     "playback",
@@ -170,6 +159,10 @@ fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
                 .ok_or("no cut segment to pick")?;
             s.hover_at("3D view", pos);
         }
+        // The marked stepover in view, the footer below it.
+        "editor-changed" => {
+            s.h.get_by_label("Stepover (× Ø)").scroll_to_me();
+            s.h.run();
         // Playback at a step of the second operation, at the drawing size.
         "playback" => {
             s.click("Play back");
@@ -387,6 +380,11 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         "new-setup" => {
             s.click("Job");
             s.click("Add setup");
+        }
+        "editor-changed" => {
+            s.type_into("Stepover (× Ø)", "1.5");
+            s.type_into("Step down (mm)", "1.5");
+            s.click("Cut feed (mm/min)");
         }
         "invalid-values" => {
             s.type_into("Stepover (× Ø)", "1.5");

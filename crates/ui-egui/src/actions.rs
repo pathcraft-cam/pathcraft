@@ -195,6 +195,14 @@ pub const OPENERS: &[(&str, &str)] = &[
 pub const LOCAL: &[&str] = &[
     "Cancel new operation",
     "Cancel new setup",
+    // An editor's Revert (M2b.20): the form loaded again from the job, nothing sent.
+    "Revert operation",
+    "Revert setup",
+    "Revert part",
+    "Revert tool",
+    "Revert new operation",
+    "Revert new setup",
+    "Revert new tool",
     crate::editors::CANCEL_NEW_TOOL,
     "Fit",
     "Top",
@@ -263,6 +271,11 @@ pub const LOCAL_PREFIXES: &[&str] = &["Remove preset "];
 /// What the shell reads back after an action changed what it shows: the job (`job.get`) and
 /// the 3D view (`view.scene`). They change nothing.
 pub const READS: [&str; 2] = ["job.get", "view.scene"];
+
+/// What an editor runs when the user leaves one of its fields (M2b.20): the job validator on
+/// the job as the edit would leave it, at most once per change, sending no edit. It changes
+/// nothing, and may follow any step, since leaving a field is a part of the next one.
+pub const ON_LEAVE: &str = "job.validate";
 
 /// What the shell runs on its first frame: the commands on offer, the machine library and
 /// the user's tool library (M2b.25; the demo tools when none is stored; not run for a stored
