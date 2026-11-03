@@ -257,7 +257,7 @@ again against the review's 47 actions for the corpus 07 pocket.
 | M2b.19 | Ribbon slimming (UX-12): dialog buttons in the ribbon and the typed paths in a File menu field, one name per action, one primary button per state, tooltips in plain words first and the command after (D60: it stays), "Verify a file" hidden until the app has it | 8 | ✓ #143 (1.2 h) |
 | M2b.20 | Editor ergonomics (UX-13): Apply and Revert that stay in view, a mark on a changed editor, Enter applies, values checked on leaving a field (`job.validate`), the stepover shown in both units, no truncated labels or units | 8 | ✓ #132 (1.0 h) |
 | M2b.21 | Preview readability (UX-14): labelled view buttons, isolate or dim by operation, dashed rapids that can be hidden, fit to the part after the first calculation, *Reload* removed; mask-based like the legend, no buffers rebuilt | 8 | |
-| M2b.22 | Simulation bar (UX-15): a timeline at the bottom of the canvas split by operation, a speed control, start at step 0, plain wording; the playback state machine stays | 8 | |
+| M2b.22 | Simulation bar (UX-15): a timeline at the bottom of the canvas split by operation, a speed control, start at step 0, plain wording; the playback state machine stays | 8 | ✓ #142 (1.5 h) |
 | M2b.23 | Export feedback (UX-16, D61): a success toast with the files written and *Show folder* (a host action in `actions::LOCAL`), *Calculate* beside every lock reason, and the "Program out of date – recalculate?" dialog on Export | 6 | ✓ #141 (0.8 h) |
 | M2b.24 | Accessibility (UX-17): text on the accent and the hints to WCAG AA (4.5 : 1; the theme's contrast test raised to it), Regular weight for body text, a visible keyboard focus, keyboard traversal of the tree and the ribbon | 8 | ✓ #133 (1.0 h) |
 | M2b.25 | Tool library (D58): a persistent tool library in the user's configuration directory (its own small format, additive under D27), tools copied into a job from it and a job tool's values saved back as its preset, and demo tools on a fresh installation whose presets come from cited public sources recorded in `ATTRIBUTION.md` (never a vendor library, rule 8), each marked as demo data | 12 | ✓ #119 (2.5 h) |
@@ -547,11 +547,14 @@ Items that belong to no work package yet. Remove an item when a package takes it
   decision.
 - Control channel (M2.7): it has no method to switch tabs or click widgets yet; agents drive the
   app through registry commands.
+- Simulation bar (M2b.22): in the least window (800 × 600) the canvas is 304 × 160 points and
+  the playback bar, its controls wrapped in two rows, covers most of it while playback is open;
+  a bar that folds to its timeline in a short canvas is open.
 - Simulation playback (M2.6): `sim.stock` takes its stocks from the oracle's
   `stock_snapshots`, a batch of steps in one pass (`at_many`), and the view prefetches and keeps
   them (architecture §9.1). A pass still sweeps the program from its start up to the furthest
   step asked, so a batch late in a long program takes about 2 s (08-pocket-island, release
-  build) and holds the frame, after which the view asks only on *Update stock*. Commands run
+  build) and holds the frame, after which the view asks only on *Refresh stock*. Commands run
   on the UI thread, so a slow one holds the window; a worker for long commands (Calculate,
   playback) is open.
 - Desktop UI on macOS: the objc2 framework crates winit uses say they are generated from Apple

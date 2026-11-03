@@ -2125,10 +2125,11 @@ from what the engine returned for the selected setup's last Calculate; the UI ju
 
 **Built: simulation playback (M2.6).** The 3D view's *Simulate* button (enabled once the
 selected setup has a toolpath) runs `sim.stock` (§9) through the shell's `Dispatch`, with the
-path, for the selected setup, and the playback bar appears: *Start*, *Back*, *Play*/*Pause*,
-*Step*, *End*, a step slider, the speed (1 to 2000 steps per second), *Simulated stock* and
-*Close playback*, with the step, its file and line, and which step the shown stock is for. It
-starts at the oracle's final stock. While it is open the view draws, instead of the preview,
+path, for the selected setup, and the playback bar appears over the bottom of the canvas
+(M2b.22, below): a timeline split by operation, *Start*, *Back*, *Play*/*Pause*, *Forward*,
+*End*, the speed (1 to 2000 steps per second), *Simulated stock* and *Close playback*, with the
+step, its operation, file and line, and which step the shown stock is for. It starts at step 0,
+the stock before the first move. While it is open the view draws, instead of the preview,
 the program as the oracle read it up to the current step (rapids red, feeds blue), the tool's
 outline at the current pose about its own axis (rule 7), and the oracle's stock as a height
 field through the cell centres: uncut stock sand-coloured, cut stock blue from the bottom to
@@ -2139,13 +2140,13 @@ at most the result's `max_stocks`), and the view keeps the stocks it got (`Stock
 most 48, the farthest from the position dropped first) and shows the latest kept at or before
 the position, so stepping and playing show the oracle's stock without a request per step.
 Paused, once the position has rested 0.15 s on a step without a stock, it asks for that step
-and the steps around it, nearest first (Back and Step then find theirs); playing, once no
+and the steps around it, nearest first (Back and Forward then find theirs); playing, once no
 stock is kept for the next `gap` steps, it asks for every `gap`-th step ahead, `gap` chosen so
 that 16 stocks cover what playing moves on between two requests (at most every 0.25 s and
 never more often than four times what the last request took), so the shown stock changes
 every `gap` steps. A command runs on the UI thread and holds the frame (egui's clock measures
 it; no wall clock is read), so once a request has taken more than 1 s stocks are asked for
-only on *Update stock* (a batch around the position), the kept ones are still shown, and the
+only on *Refresh stock* (a batch around the position), the kept ones are still shown, and the
 bar says when the stock shown is for another step than the tool. The work is split as for
 the view: `view3d::playback` decodes and checks the results (bad base64, wrong lengths, NaN or
 infinite numbers, unknown classes, steps out of order, file indices past the files, line 0,
@@ -2308,6 +2309,52 @@ view* into playback at the finding's step with the tool and its stock, a passing
 warning located the same way, an edit dimming the path until it is calculated again; Calculate,
 *Locate* and *Show in 3D view* in `every_ui_action_maps_to_a_registry_id`.
 
+**Built: the simulation bar (M2b.22, UX-15, review findings S1 and S2).** The playback's
+controls sit in a bar over the bottom of the 3D view's canvas instead of the rows above it, so
+the canvas keeps its least size and the bar never wraps into the rows (`View3d::playback_bar`,
+`view3d::timeline`):
+
+* *Timeline*: the program's steps across the bar, split by operation in run order. The parts
+  are `job.run`'s `ops` (the lines each operation wrote, M2b.12), kept in the Verify tab's
+  report (`VerifyReport::runs`) and handed to the view with the operations' names as the job
+  was calculated (`rough · Pocket`, after the operation's name when it has one;
+  `Shell::timeline_source`, on every `view.scene`). A step belongs to the operation whose lines
+  hold its line; the post-processor's moves before, between and after the operations belong to
+  none and are drawn grey. Each operation's span carries its name inside it where it fits and
+  as its accessibility label; what has run is drawn in full colour, the rest dimmed, the step
+  shown as a line. The oracle's findings other than notes that name a line are marked at the
+  top edge at the step that runs that line (`SimData::step_of_line`, M2b.13), blocking ones in
+  the error colour, warnings in the warning colour; the tooltip names the span under the
+  pointer and up to five findings within 4 points of it. A click or a drag anywhere on it moves
+  the playback to the nearest step (`timeline::step_at`); playing goes on from there.
+* *Controls*: *Start*, *Back*, *Play*/*Pause*, *Forward* and *End* (icons with their names in
+  their tooltips; *Play* shows its icon alone below a bar width of 480 points), the *Speed*
+  choice in words (1 step/s to 2000 steps/s), *Simulated stock* and *Close playback* at the end
+  of the timeline. The step slider and its "Step" label are gone; the button one step on is
+  *Forward*. The Left and Right keys step back and on while no widget has focus (`SHORTCUTS`,
+  as Space plays and pauses).
+* *Status*, one line cut at the bar's width with the whole of it in its tooltip: "Step 167 of
+  181 · outline · Profile · T1 line 178 · Stock after step 167", "Stock after step 94
+  (updating)" in the warning colour while the stock shown is for another step, with *Refresh
+  stock* (was *Update stock*) when stocks wait for the user, and "This program failed
+  verification" for a failing program.
+* *Start at step 0*: *Simulate*, *Play back* and Space ask `sim.stock` for the stock at step 0
+  (`at: 0`), so playback opens on the stock before the first move, not on the final stock.
+  *Locate* still opens at the finding's step.
+
+The bar is laid out at the height it took the frame before (a frame that finds another height
+is laid out again, `request_discard`) and takes the pointer over its whole area, so the canvas
+neither orbits nor picks through it; the scene is painted under it but after it, so a step the
+bar moved is drawn in the same frame. The playback state machine (`Player`) and the stock
+policy are unchanged. Tests: `view3d/timeline/tests.rs` (spans follow the operations' lines in
+one and two files, another setup's source splits nothing, marks at their lines' steps,
+positions to the timeline and back), `playback_tests` (`the_timeline_splits_the_program_by_operation_and_seeks`
+on a job of two operations: one span per operation in run order holding exactly the steps on
+its lines, a click on the second operation's span goes to the step under the pointer;
+`the_speed_is_chosen_and_the_arrows_step`; playback opening at step 0), the findings' marks in
+`locate_opens_playback_at_the_findings_step`, and `layout_tests`; the snapshot screen
+`playback` shows a pocket and a profile played back to a step of the profile.
+
 **Built: the scripted UI tests (M2.8).** `pathcraft_ui_egui::actions` lists every action that
 runs commands: the label of its button (or of the machine choice) and the registry ids it
 runs, `sim.render_png` and `sim.stock` after a failed verification marked as such (M2b.13). Beside them it lists the
@@ -2317,7 +2364,7 @@ the buttons that run nothing (list rows, the view's and the bottom panel's own b
 window controls; tabs are the `RibbonTab` and `BottomTab` lists, and the job tree's rows and
 fold buttons `job_tree::is_tree_label`). The ribbon's
 tooltips come from that table. The harness's `Script` drives the shell by label (click, type,
-choose, a button by role where a slider shares its label, frames for a playing playback) and
+choose, a button by role where another widget shares its label, frames for a playing playback) and
 records the commands each step ran; `harness::build_pocket_job` builds the M1 pocket job
 (corpus 07) from a new job with it. Two tests close the M2 exit criteria that need a script:
 
@@ -2482,9 +2529,10 @@ line and the status bar covered the window):
   least 320 × 240 points): the bottom panel and the side panels can be dragged no larger than
   leaves it (`PanelSizes`; the side panels share the width in the proportion of their default
   widths, 290 and 330 points, and the bottom panel starts at 200 points or a quarter of a lower
-  window). In the view, the rows above the canvas (its buttons, the playback bar, the legend,
-  notes) get what `theme::size::canvas_min` leaves, the view's least size less 16 × 80 points,
-  and scroll beyond it, so the canvas keeps that size.
+  window). In the view, the rows above the canvas (its buttons, the legend, notes) get what
+  `theme::size::canvas_min` leaves, the view's least size less 16 × 80 points, and scroll
+  beyond it, so the canvas keeps that size; the playback bar lies over the canvas's bottom
+  (M2b.22).
 * *Tests* (`layout_tests`): at 800 × 600, 1280 × 800 and 1920 × 1080, the state of review
   C28 (an 800 × 450 × 30 mm STEP box generated in code, a setup whose stock is its box grown by
   2 mm, no operations; `harness::build_part_setup`) and the walkthrough of the corpus 07 pocket
@@ -2494,8 +2542,7 @@ line and the status bar covered the window):
   and the status bar their fixed heights. The C28 test failed before: the status bar grew to
   103 points and the canvas fell to 632 × 218 at 1280 × 800. At 800 × 600 the view went from
   168 × 177 points to at least 320 × 287 and the canvas to at least 304 × 160; at 1280 × 800
-  the canvas is at least 632 × 270, at 1920 × 1080 at least 1272 × 573 (during playback, whose
-  bar takes rows above it). `ribbon_tests` check the ribbon's height, its groups in one row
+  the canvas is at least 632 × 270, at 1920 × 1080 at least 1272 × 573. `ribbon_tests` check the ribbon's height, its groups in one row
   inside the window and its buttons' texts or icons on every tab, with and without a job, at
   800, 1099, 1100 and 1920 points, and that the export's result and the job status are cut,
   not wrapped; `status_bar` tests the slots. The app's least window size is 800 × 600, the size these tests
@@ -2560,7 +2607,8 @@ in `actions` (`SHORTCUTS`; *Save changes* and *Don't save* in `ACTIONS`, *Cancel
   nothing on any other node; Enter in a field of an
   editor applies that editor (the operation, part, setup and tool editors and the new ones);
   F fits the 3D view, 1–4 are its Top, Front, Right and Iso views; Space plays and pauses an
-  open playback, or opens one (Simulate). A key fires only where it cannot mean something
+  open playback, or opens one (Simulate), and Left and Right step it back and on (Back,
+  Forward; M2b.22). A key fires only where it cannot mean something
   else (`actions::When`): while a text field has focus only the Ctrl+N/O/S/Shift+S keys (no
   field uses them) and Enter; Ctrl+Z and Ctrl+Y are the field's own undo there; the plain keys
   fire only while no widget has keyboard focus, so a focused button keeps Space and Enter,
@@ -2568,7 +2616,7 @@ in `actions` (`SHORTCUTS`; *Save changes* and *Don't save* in `ACTIONS`, *Cancel
   prompt is open. A key does what its button would, where the button
   could (Ctrl+Z with nothing to undo does nothing). Each button's tooltip names its keys
   ("Shortcut: Ctrl+S"), the ribbon's, the editors' apply buttons, *Remove part*, the 3D view's
-  Fit and views and the playback's Play and Pause.
+  Fit and views and the playback's Play, Pause, Back and Forward.
 * *The unsaved edits prompt* replaces the "Discard unsaved edits" checkbox (review R1). When
   New job, Open (typed, Open…, Open recent, an example, a dropped job file) or the window's
   close button would replace a job with unsaved edits (`job.get`'s `modified`), a modal asks
