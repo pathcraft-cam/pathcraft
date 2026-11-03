@@ -2276,8 +2276,9 @@ no buffer is rebuilt and no command runs.
 
 * *View buttons with their names*: *Fit*, *Top*, *Front*, *Right* and *Iso* show their icon
   and their name where the row above the canvas is at least `view3d::VIEW_LABELS_MIN` (560
-  points) wide (from about 1200 points of window width up with the side panels at their default widths); narrower, as at 800 × 600, the icon
-  alone, the name its tooltip's first words and its accessibility label (M2b.8's compact rule).
+  points) wide (from about 1200 points of window width up, the side panels at their default
+  widths); narrower, as at 800 × 600, the icon alone, the name its tooltip's first words and
+  its accessibility label (M2b.8's compact rule).
   Each tooltip says what the view looks at in the setup's frame ("Front view: looking at the
   X–Z plane from the front (−Y)") and its key.
 * *One operation in focus* (`view3d::OperationFocus`): the legend's *Operations* choice (shown
