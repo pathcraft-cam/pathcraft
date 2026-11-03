@@ -13,6 +13,7 @@ mod assets;
 mod corpus;
 mod docs;
 mod layers;
+mod roadmap;
 
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -32,7 +33,10 @@ commands:
   layers           crate layer rules, licence fields and lint headers (architecture §2)
   wasm-check       build the L0–L5 and L4½ crates for wasm32-unknown-unknown (§11)
   assets           every asset attributed, no font files (golden rule 8)
-  docs             status lines, open owner questions and package counts agree (golden rule 6)
+  docs             status lines, open owner questions and milestone states agree (golden rule 6)
+  roadmap          per milestone, the packages done (a ✓ in docs/roadmap.md or a merged pull
+                   request), the open ones and their hours; the hours left to v1.0 and the 4th
+                   axis
   golden [--bless | --wasi]
                    compare the corpus goldens in tests/golden byte for byte, with 1 and 8
                    threads (architecture §10); --bless rewrites them (and the generated
@@ -56,6 +60,7 @@ fn main() -> ExitCode {
         Some("wasm-check") => workspace_root().and_then(|root| wasm_check(&root)),
         Some("assets") => workspace_root().and_then(|root| assets(&root)),
         Some("docs") => workspace_root().and_then(|root| docs(&root)),
+        Some("roadmap") => workspace_root().and_then(|root| roadmap(&root)),
         Some("golden") => workspace_root().and_then(|root| {
             if has(&args, "--wasi") {
                 golden_wasi(&root)
@@ -248,10 +253,11 @@ fn docs(root: &Path) -> Result<(), String> {
         summary,
         detail,
         answered: &answered,
+        merged: &merged_packages(root)?,
     });
     if errs.is_empty() {
         println!(
-            "docs: {} docs, status lines, open questions and package counts agree",
+            "docs: {} docs, status lines, open questions and milestone states agree",
             status_docs.len()
         );
         Ok(())
@@ -262,6 +268,20 @@ fn docs(root: &Path) -> Result<(), String> {
             errs.join("\n  ")
         ))
     }
+}
+
+/// Package ID → the pull requests merged for it on this branch's first-parent history.
+fn merged_packages(root: &Path) -> Result<BTreeMap<String, Vec<u32>>, String> {
+    let mut cmd = Command::new("git");
+    cmd.args(["log", "--first-parent", "--format=%s%x1f%b%x1e"]);
+    Ok(roadmap::merged(&output(root, cmd)?))
+}
+
+fn roadmap(root: &Path) -> Result<(), String> {
+    let detail = read(root, "docs/roadmap.md")?.1;
+    let milestones = roadmap::parse(&detail)?;
+    println!("{}", roadmap::report(&milestones, &merged_packages(root)?)?);
+    Ok(())
 }
 
 /// Every gate in order; runs them all and reports each failure, so one run shows everything.

@@ -1,12 +1,13 @@
 # Control channel protocol
 
-> **Last reviewed:** 2026-10-28 (M2 close)
+> **Last reviewed:** 2026-11-03 (M2b close)
 
 The desktop app's control channel lets an agent drive and look at the running app: run a
 registry command as if the user had clicked it, read what the UI shows, and take a screenshot.
-It complements the MCP server ([architecture §9](architecture.md#9-command-registry-pathcraft-engine-l5)),
-which runs the same commands without a window. Code: `apps/pathcraft/src/control.rs` (the
-socket and the protocol) and `crates/ui-egui/src/control.rs` (the UI thread's side).
+It complements the MCP server
+([architecture §9](architecture.md#9-command-registry-pathcraft-engine-l5)), which runs the same
+commands without a window. Code: `apps/pathcraft/src/control.rs` (the socket and the protocol)
+and `crates/ui-egui/src/control.rs` (the UI thread's side).
 
 ## Starting it
 
@@ -32,7 +33,7 @@ Why a token on a local port: every program on the machine, and every web page op
 on it, can connect to 127.0.0.1. A page can send an HTTP request whose body looks like a request
 line; it cannot know the token, and its first line (`POST / HTTP/1.1`) is not JSON, which closes
 the connection. Other users on a shared machine cannot read the app's stdout. The channel moves
-no machine (the registry has no command that does, §1), but `command.run` can write files
+no machine (v1 has no machine sender, architecture §1), but `command.run` can write files
 through the desktop `Host` as the user could. The owner chose a token on a loopback port over a
 Unix socket or named pipe with file permissions, which would need separate code on each
 platform.
@@ -78,30 +79,20 @@ When a request could not be read far enough to find its `id`, the response's `id
   and closes the connection. A connection that sends nothing for 10 s is closed the same way
   (`unauthorized`). After `hello`, errors leave the connection open, and it may stay idle.
 * **`command.run`** runs the registry command through the same `Dispatch` as every UI action:
-  inside the last-resort panic guard (`internal_panic` clears the session as for MCP), logged
-  in the Commands tab as `pathcraft-cli call <id> '<params>'`. The registry decides what the
-  params mean; file paths are absolute (the desktop `Host`).
-* **`ui.state`** returns `ribbon_tab`, `left_tab`, `bottom_tab` (their labels; the left panel
-  is the job tree, so `left_tab` is always `"Job tree"`), `selected_node` (the label of the job
-  tree's selected row, such as `"Operation pocket"`, or a placeholder's, such as
-  `"To do: import a part"`; or `null`), `panels` (the job tree's, the
-  inspector's and the bottom panel's state: `{"tree": {"collapsed": false, "width": 290},
-  "inspector": {…}, "bottom": {"collapsed": true, "height": 200}}`, a size only once the user
-  set one; architecture §9.1, M2b.9), `setups` and
-  `selected_setup` (the active setup), `notices` (start-up warnings, also in the Messages tab), `status_bar` (the
-  status bar's items as shown: units, part and stock boxes, machine, dialect, axes, export
-  state), `messages` (the Messages tab: `counts` of the current `errors`, `warnings` and
-  `info`; `current` and `earlier`, each message with `seq`, `severity`, `code`, `message`,
-  `location`, `place`, `field` (`null` or the `editor` and `pointer` of an editor field),
-  `scope` (what it came from), `command`, `part_of` (the `seq` of the error it is listed
-  under), the code's `title`, `meaning` and `action`, the `headline` and `cause` the tab shows,
-  and `locatable`; `earlier_trimmed`, how many earlier ones are no longer kept; `toast`, `null`
-  or the new error it announces: its root cause's `title` and `message`, and `more`, the other
-  problems listed with it),
-  `command_count`, `log` (every command the UI ran, oldest first: `id`, `params`, `error`
-  (`null` or `{ code, message }`), `cli`), `open_job` (the `job.get` value, or `null` when no job is open) and
-  `open_job_error` (`null`, or why `job.get` failed otherwise). Reading the job is not logged,
-  because it changes nothing.
+  inside the last-resort panic guard (after an `internal_panic` the session is reset, except the
+  open job and its undo history, as for MCP), logged in the Commands tab as
+  `pathcraft-cli call <id> '<params>'`. The registry decides what the params mean; file paths
+  are absolute (the desktop `Host`).
+* **`ui.state`** returns what the window shows: `ribbon_tab`, `left_tab` (always `"Job tree"`),
+  `bottom_tab`, `selected_node`, `panels` (each panel's collapsed state and the size the user
+  gave it), `setups`, `selected_setup`, `notices`, `status_bar`,
+  `messages` (the Messages tab: counts, current and earlier messages, the toast),
+  `command_count`, `log` (every command the UI ran, oldest first, with its `cli` line),
+  `open_job` (the `job.get` value, or `null` with no job open) and `open_job_error` (`null`, or
+  the `code` and `message` of any other `job.get` failure). `ui_state` in
+  `crates/ui-egui/src/control.rs` and `messages_state` in `crates/ui-egui/src/messages.rs` build
+  them; `crates/ui-egui/src/control/tests.rs` tests them. Reading the job is not logged, because
+  it changes nothing.
 * **`ui.screenshot`** captures the next frame the window draws (eframe's viewport screenshot)
   as an RGB 8-bit PNG in physical pixels, base64-encoded. A renderer that delivers no capture
   within 30 frames fails it with `screenshot_failed`; at most 8 wait at once.
@@ -143,7 +134,13 @@ crash the app (AGENTS.md rule 3): every malformed request gets an error.
 
 ## Offscreen snapshots
 
-`cargo run -p pathcraft --example snapshot --features snapshot -- shell.png` draws the shell in the headless
-harness with egui's wgpu renderer into a PNG, without a window or a display. It needs a wgpu
-adapter, a GPU or a software one (Mesa's lavapipe or llvmpipe); without one it ends with an
-error that says so.
+The `snapshot` example draws the shell in the headless harness with egui's wgpu renderer into
+PNGs, without a window or a display; its module doc (`apps/pathcraft/examples/snapshot.rs`) lists
+its forms and screens:
+
+```sh
+cargo run -p pathcraft --example snapshot --features snapshot -- shell.png
+```
+
+It needs a wgpu adapter, a GPU or a software one (Mesa's lavapipe or llvmpipe); without one it
+ends with an error that says so.

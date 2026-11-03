@@ -6,6 +6,6 @@ pocket is cut 3 mm deep, entered by a helix of 2 mm radius, then the outline is 
 outside 6 mm deep in three levels with arc leads of 2 mm radius in and out, on the waste side.
 The stock is 1.5 mm larger on every side, so the cutter clears all of it.
 
-It exercises the LinuxCNC post (M1.13): the preamble sets `G61` (exact path, D29), the helix
-turns and the lead arcs are written as `G2`/`G3` quarters with incremental `I`/`J`, and the
-oracle reads the program with the RS274NGC profile.
+It exercises the LinuxCNC post: the preamble sets `G61` (exact path, D29), the helix turns and
+the lead arcs are written as `G2`/`G3` quarters with incremental `I`/`J`, and the oracle reads
+the program with the RS274NGC profile.
