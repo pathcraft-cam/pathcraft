@@ -4,6 +4,7 @@
 //! `job.edit` of `/machine`, a setup with `job.validate` and `job.edit`.
 
 use super::Place;
+use super::editor_heading;
 use super::selection_header;
 use super::setup_fields;
 use crate::BottomTab;
@@ -139,7 +140,9 @@ impl Shell {
         let Some(setup) = j.setups().get(i).cloned() else {
             return;
         };
-        selection_header(ui, Icon::Setup, &format!("Setup {id}"));
+        let key = format!("setup:{id}");
+        let changed = self.form_changed(&key);
+        editor_heading(ui, Icon::Setup, &format!("Setup {id}"), changed);
         theme::hint(
             ui,
             "One clamping of the stock: its workholding, stock, coordinate origin and \
@@ -151,9 +154,8 @@ impl Shell {
         }
         ui.add_space(theme::space::XS);
         let fields = setup_fields(&parts, false);
-        let key = format!("setup:{id}");
-        if let Some(new) = self.form_ui(ui, &key, &setup, &fields, "Apply setup") {
-            let place = Place::At(format!("/setups/{i}"));
+        let place = Place::At(format!("/setups/{i}"));
+        if let Some(new) = self.form_ui(ui, &key, &setup, &fields, &place, "Apply setup") {
             let summary = format!("setup {id}");
             self.patch_checked(&key, &fields, &place, &setup, &new, &summary);
         }
@@ -175,13 +177,16 @@ impl Shell {
             "wcs": { "register": "G54" },
             "operations": [],
         });
-        selection_header(ui, Icon::AddSetup, "New setup");
+        let changed = self.form_changed("new-setup");
+        editor_heading(ui, Icon::AddSetup, "New setup", changed);
         let fields = setup_fields(&parts, true);
+        let place = Place::Append("/setups".to_owned());
         let (built, cancel) = self.form_ui_with(
             ui,
             "new-setup",
             &template,
             &fields,
+            &place,
             "Add the setup",
             Some("Cancel new setup"),
         );
@@ -191,7 +196,6 @@ impl Shell {
             return;
         }
         let Some(setup) = built else { return };
-        let place = Place::Append("/setups".to_owned());
         if !self.validated("new-setup", &fields, &place, &setup) {
             return;
         }
