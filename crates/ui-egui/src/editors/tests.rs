@@ -17,6 +17,8 @@ use crate::harness::library;
 use crate::harness::shell_with;
 use pathcraft_job::Job;
 
+mod ergonomics;
+
 const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
 const PART_PATH: &str = "/w/plate.dxf";
 const KINDS: [&str; 7] = [
