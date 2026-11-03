@@ -51,16 +51,21 @@ binaries, files, schema ids).
      copyleft covers only its own files, is allowed for a dependency used **unmodified** from
      crates.io; `ATTRIBUTION.md` marks it, and a binary release names where its source is. A
      change to an MPL file is never made here (it would have to be published under MPL).
-6. **Docs describe the present; git keeps the history.** Edit docs in place; there is no devlog
-   and no revision history in the docs. The record of a change is its commit message: what landed
-   and why, measured numbers (corpus coverage, runtimes, test counts), skipped checks, what is
-   still open. Open items that outlive your branch go into the "Open" list of
-   [docs/roadmap.md](docs/roadmap.md), or into an owner question. Keep the tree building at every
-   step. [ROADMAP.md](ROADMAP.md) and every file in `docs/` start with
+6. **Docs hold what the code cannot say; git keeps the history.** Docs record decisions (Dn) and
+   their reasons, constraints and invariants, formats and protocols, layers, safety rules and the
+   plan. A pull request edits a doc only when it changes one of these; UI and behaviour details
+   live in tests and `//!` module docs, and a doc points to them instead of repeating them. Docs
+   describe the present: no devlog, no revision history, no "no longer" or "now". The record of a
+   change is its commit message: what landed and why, measured numbers (corpus coverage, runtimes,
+   test counts), skipped checks, what is still open. Open items that outlive your branch go into
+   the "Open" list of [docs/roadmap.md](docs/roadmap.md), or into an owner question. Keep the tree
+   building at every step. [ROADMAP.md](ROADMAP.md) and every file in `docs/` start with
    `> **Last reviewed:** <date> (<occasion>)`, the day the whole doc was last checked against the
-   code; an edit does not touch it (`git log` says when a doc changed). The pull request that
-   finishes a milestone's last package reviews every one of these docs against the code, fixes
-   what is stale and updates the line (D40). `cargo xtask docs` checks the bookkeeping.
+   code; an edit does not touch it (`git log` says when a doc changed). Package progress is not
+   typed into the docs: `cargo xtask roadmap` derives it from the merged pull requests. The pull
+   request that finishes a milestone's last package fills the milestone's Done column, updates
+   `ROADMAP.md`, reviews every one of these docs against the code, fixes what is stale and
+   updates the line (D40). `cargo xtask docs` checks the bookkeeping.
 7. **Multi-axis-ready, 3-axis-implemented.** Do not bake 3 axes into types, formats or
    interfaces. Positions are `Pose`s (tip + tool-axis vector) in the workpiece frame; clearance
    is a surface, not a Z value; joint values come only from `pathcraft-kin`. Where v1 supports
@@ -162,9 +167,10 @@ No `Signed-off-by:` (D31); an agent adds its `Co-Authored-By:` trailer.
 - [ ] A new dependency: licence file read and recorded in `ATTRIBUTION.md`; if it influences
       output, audited for `std` transcendental calls (architecture §10).
 - [ ] No new 3-axis assumption in a type, format or interface (rule 7).
-- [ ] Docs changed in place to match the code. A pull request that closes a milestone reviews
-      every doc (rule 6, D40).
-- [ ] The package's row in `docs/roadmap.md` has `✓ #n (N h)` in its Done column, set in the pull
-      request that finishes it, with the elapsed time from starting the package to the pull
-      request being ready, also in its description; `ROADMAP.md` matches (D38, D39). Exit criteria
-      are ticked, naming their tests, once the full CI run on `main` passes them.
+- [ ] Docs changed only where the change alters a decision, format, rule, invariant or the plan
+      (rule 6). A pull request that closes a milestone reviews every doc (D40).
+- [ ] The pull request's description gives the elapsed time from starting the package to the
+      pull request being ready (D39). A package's pull request leaves `docs/roadmap.md` and
+      `ROADMAP.md` alone unless it changes the plan; the pull request that closes the milestone
+      sets each row's `✓ #n (N h)` in the Done column (D38). Exit criteria are ticked, naming
+      their tests, once the full CI run on `main` passes them.
