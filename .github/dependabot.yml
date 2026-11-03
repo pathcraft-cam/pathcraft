@@ -4,6 +4,24 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      # The egui family moves only together: one crate bumped alone leaves two egui (epaint,
+      # emath) versions in the graph and the UI does not compile (#135, #139). skrifa follows
+      # egui's own version (ui-egui reads fonts with the skrifa egui renders with), and wgpu
+      # follows egui-wgpu.
+      egui:
+        patterns:
+          - "egui"
+          - "egui-*"
+          - "egui_*"
+          - "eframe"
+          - "epaint"
+          - "epaint_*"
+          - "emath"
+          - "ecolor"
+          - "skrifa"
+          - "wgpu"
+          - "wgpu-*"
   - package-ecosystem: github-actions
     directory: /
     schedule:

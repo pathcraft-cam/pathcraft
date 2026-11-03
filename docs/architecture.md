@@ -618,8 +618,9 @@ Rules:
   arcs, Béziers, ellipses and skewed arcs become chords within 0.001 mm (with a warning).
   `text`, `image`, `display: none` and shapes inside `defs` and other undrawn containers are
   ignored with a warning; `use`, nested `svg` and units on shape attributes are errors. XML is
-  read with `roxmltree` (no DTDs), after a linear scan rejects element nesting deeper than 64,
-  because its parser recurses per level.
+  read with `roxmltree` (no DTDs), after a linear scan rejects element nesting deeper than 64:
+  our own bound on hostile input, kept although the parser no longer recurses per level
+  (roxmltree 0.21.2).
 * **Built: 3MF** (`import::threemf`, 3MF Core Specification 1.4). The package is a ZIP, read by
   a bounded reader of PathCraft's own on `miniz_oxide`: stored and Deflate entries, Zip64, the
   CRC-32 checked, at most 10 000 entries, 512 MiB per entry and 1 GiB in all uncompressed, and
@@ -2487,8 +2488,9 @@ in `actions` (`SHORTCUTS`; *Save changes* and *Don't save* in `ACTIONS`, *Cancel
   open playback, or opens one (Play back). A key fires only where it cannot mean something
   else (`actions::When`): while a text field has focus only the Ctrl+N/O/S/Shift+S keys (no
   field uses them) and Enter; Ctrl+Z and Ctrl+Y are the field's own undo there; the plain keys
-  fire only while no widget has keyboard focus, so a focused button keeps Space and Enter. No
-  key fires while the prompt is open. A key does what its button would, where the button
+  fire only while no widget has keyboard focus, so a focused button keeps Space and Enter,
+  Delete also while a row of the job tree has it (M2b.24, below). No key fires while the
+  prompt is open. A key does what its button would, where the button
   could (Ctrl+Z with nothing to undo does nothing). Each button's tooltip names its keys
   ("Shortcut: Ctrl+S"), the ribbon's, the editors' apply buttons, *Remove part*, the 3D view's
   Fit and views and the playback's Play and Pause.
@@ -2764,8 +2766,8 @@ added, and the tree already on screen carries it (`Shell::todos`, `job_tree::Tod
 * *The next step*: the first placeholder reads "Next: import a part" in the accent, its row
   outlined. Where a fold hides it (a setup), the folded node's row carries the mark and the
   hint; while the new setup's or operation's editor is open, that new item's row stands in
-  the placeholder's place and carries it. So exactly one row is the next step
-  while anything is missing, and none once the job is calculated as it is. A folded setup's
+  the placeholder's place and carries it. So exactly one row is the next step while anything
+  is missing, and none once the job is calculated as it is. A folded setup's
   row shows its program's status.
 * *A placeholder only navigates* (`Selection::Todo`): it is a row of the flat list like any
   node, selected by a click or the keyboard, labelled "To do: import a part", "To do: add an
@@ -2805,19 +2807,76 @@ added, and the tree already on screen carries it (`Shell::todos`, `job_tree::Tod
   calculated and edited again, each in its place with exactly one next; a job without tools
   whose next step is the calculation once it has a part, a setup and an operation with a
   library tool; the machine missing from the library; the next mark on a folded node and on
-  the new setup's and new operation's rows; every placeholder selecting where its step is done (inspector and
-  ribbon tab), running no command and being the one selected row; a profile that cuts into
-  a block the pocket stays clear of, failed on the profile and not verified on the pocket,
-  with the strip's count; a failure of the whole program staying on every operation.
+  the new setup's and new operation's rows; every placeholder selecting where its step is
+  done (inspector and ribbon tab), running no command and being the one selected row; a
+  profile that cuts into a block the pocket stays clear of, failed on the profile and not
+  verified on the pocket, with the strip's count; a failure of the whole program staying on
+  every operation.
   `every_ui_action_maps_to_a_registry_id` clicks every kind of placeholder (a session of its
   own on a new job) and adds and changes a facing with a library tool, and the pocket script
-  stays byte-identical. The Tool choice
-  (`editors::tool_choice::tests`, `tool_library::tests`): the job's tools then the library's,
+  stays byte-identical. The Tool choice (`editors::tool_choice::tests`,
+  `tool_library::tests`): the job's tools then the library's,
   labelled, a clash naming the copy's id; a new operation with a library tool taking its
   preset and adding tool and operation in one undo step that one Undo removes; an operation
   changed to a library tool whose id the job uses copied under a free id, the job's tool left
   as it was. Snapshot screens `tree-placeholders` (a new job without tools),
   `tree-calculate`, `tree-failed-operation` and `op-library-tool`.
+
+**Built: accessibility (M2b.24, UX-17).** The review's findings K2 and K4, to WCAG 2.2 AA:
+
+* *Contrast.* Every text colour reads at 4.5 : 1 or more on every background it is drawn on
+  (`theme::text_pairs`, 105 pairs: the text hierarchy on the app, panel, ribbon, group, field,
+  hovered and selected surfaces, the severities as text, on a badge and in a notice's tint,
+  a button's text in each state, the hovered tab). The palette moved as little as that
+  needed: the accent darker (white on a hovered primary button was 3.7 : 1), the hint grey
+  lighter (4.1 : 1 on a group), the error red lighter (4.5 : 1 on a group, 4.0 in its
+  notice), and the selection a dark teal at about a group's lightness, so that a selected
+  row's value and status read on it (its hint was 2.5 : 1); a selected row of the job tree
+  has a teal edge. The focus ring's colour stands at 3 : 1 against every surface and fill
+  (`theme::focus_neighbours`). Disabled widgets are left out, as WCAG leaves them.
+* *Weight.* egui bundles one proportional face, Ubuntu Light (weight 300), and fonts are
+  never committed (rule 8, D45), so there is no Regular face to switch to. The theme draws the
+  light face heavier: a glyph's coverage becomes opacity through a gamma of 0.28
+  (`theme::TEXT_COVERAGE`) in place of egui's dark-mode curve (about 0.5), which thickens the
+  thin strokes at 11 to 13 points. A Regular face in `PATHCRAFT_FONTS_DIR` goes in front of
+  the bundled one (M2.1).
+* *A visible focus.* `theme::focus_ring`, once per frame after everything else, draws a
+  2-point ring in `color::FOCUS` around the widget with keyboard focus, of any kind: buttons,
+  fields, tabs, check boxes, Advanced headers, the job tree's rows. It shows while the
+  keyboard was used last (a key pressed after the last pointer press), as a browser shows
+  `:focus-visible`; a click into a field shows its cursor instead.
+* *The job tree by keys.* The tree is one Tab stop: its selected row, or the first while none
+  is selected, takes the focus; the other rows and the fold chevrons are not in the Tab order
+  (`job_tree::row_id` gives each row a stable id). With a row focused, Up and Down select the
+  row before or after, Home and End the first and the last, and the focus moves with the
+  selection; Right unfolds a folded row and moves into an unfolded one, Left folds an
+  unfolded row and moves out of any other to its parent; Enter shows the node in the
+  inspector and moves the focus to the inspector's first field or button, from which Tab goes
+  on through the editor and Shift+Tab back to the tree. The tree takes these keys from the
+  input, so egui does not also move the focus to the nearest widget with the arrows and the
+  field the focus moves to does not see the Enter. They select only and run no command
+  (`job_tree::tree_move`).
+* *The ribbon by keys.* Tab reaches the ribbon's tabs, the strip, then the selected tab's
+  buttons and fields group by group from left to right (a stack from top to bottom), each
+  once; Enter or Space presses the focused one, as egui does for every button.
+* *The focus rules* (`actions::When`): the arrows, Home, End and Enter are the tree's while
+  one of its rows has the focus, and none of them is a shortcut; the plain shortcuts (F, 1–4,
+  Space) fire only while no widget has the focus; Delete fires then too and while a row of the
+  tree has it (`When::UnfocusedOrTree`: it removes the selected node, which is the focused
+  row), and the row that takes its place keeps the focus. Escape leaves the tree (egui drops
+  the focus), and the plain keys fire again.
+* *Tests* (`theme::tests`, `a11y_tests`): the contrast table at 4.5 : 1, and the review's pairs
+  of the old palette failing it (3.45 : 1 for text on the old accent); the focus ring's
+  contrast; the heavier coverage; Tab through a field, buttons, an Advanced header and a tab
+  of the theme's widgets, each with the ring drawn around it (a painter check of the frame's
+  shapes), Space pressing the focused button, the ring gone after a pointer click; the tree's
+  keys on the pocket job's rows, and walked by keys in the shell (selection, folding, Home,
+  End, the library unfolded, Enter into the inspector, Shift+Tab back) without a command;
+  Tab through the ribbon in order with the ring on each, every enabled button reached, Enter
+  on a tab and Space on a button; and the focus rules (the arrows without focus, 1 and F not
+  firing on the tree, Delete removing the focused operation with the focus kept, the plain
+  keys again after Escape). `every_ui_action_maps_to_a_registry_id` and the byte-identical
+  pocket script pass. Snapshot screens `keyboard-tree` and `keyboard-ribbon`.
 
 Four rules make verification visible:
 

@@ -939,6 +939,11 @@ impl Shell {
         // A placeholder whose step was done gives way to the node in its place (M2b.18).
         self.settle_todo();
         let rows = self.tree_rows();
+        // One Tab stop (M2b.24): the selected row takes the keyboard focus, or the first row
+        // while none is selected; the arrow keys move from there.
+        let focus_at = rows.iter().position(|r| self.row_selected(r)).unwrap_or(0);
+        let focus_id = rows.get(focus_at).map(|r| row_id(&r.label));
+        self.ws.tree_focus = focus_id;
         let mut select = None;
         let mut toggle = None;
         // A node selected from elsewhere (Locate, a pick in the 3D view, a ribbon button) is
@@ -950,9 +955,9 @@ impl Shell {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
-                for row in &rows {
+                for (i, row) in rows.iter().enumerate() {
                     let selected = self.row_selected(row);
-                    let (clicked, folded) = row_ui(ui, row, selected);
+                    let (clicked, folded) = row_ui(ui, row, selected, i == focus_at);
                     if selected && reveal {
                         let top = ui.cursor().top() - ROW_HEIGHT - 1.0;
                         let at = egui::pos2(ui.min_rect().left(), top);
@@ -972,6 +977,32 @@ impl Shell {
                     }
                 }
             });
+        // The keyboard, while the tree has the focus (M2b.24).
+        if let Some(id) = focus_id {
+            if std::mem::take(&mut self.ws.tree_take_focus) {
+                ui.memory_mut(|m| m.request_focus(id));
+            }
+            if ui.memory(|m| m.has_focus(id))
+                && let Some(key) = tree_key(ui, id)
+            {
+                match tree_move(&rows, focus_at, key) {
+                    TreeMove::Select(i) => {
+                        if let Some(r) = rows.get(i) {
+                            select = Some(r.node.clone());
+                            ui.memory_mut(|m| m.request_focus(row_id(&r.label)));
+                        }
+                    }
+                    TreeMove::Toggle(label) => toggle = Some(label),
+                    TreeMove::Inspect => {
+                        if let Some(r) = rows.get(focus_at) {
+                            select = Some(r.node.clone());
+                        }
+                        self.ws.focus_inspector = true;
+                    }
+                    TreeMove::Stay => {}
+                }
+            }
+        }
         if let Some(label) = toggle
             && !self.ws.fold_toggled.remove(&label)
         {
@@ -1007,12 +1038,121 @@ impl Shell {
     }
 }
 
+/// The widget id of the row labelled `label`: the same in every frame, so that the keyboard
+/// focus can move to a row before it is drawn.
+pub fn row_id(label: &str) -> egui::Id {
+    egui::Id::new(("pathcraft_tree_row", label))
+}
+
+/// A key the tree answers while one of its rows has the focus (M2b.24).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TreeKey {
+    Up,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+    Enter,
+}
+
+/// What a [`TreeKey`] does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TreeMove {
+    /// Select the row at this index, and move the focus there.
+    Select(usize),
+    /// Fold or unfold the row with this label.
+    Toggle(String),
+    /// Show the row's node in the inspector and move the focus to the inspector's first
+    /// field or button.
+    Inspect,
+    Stay,
+}
+
+/// What `key` does with the row at `at` focused: Up and Down move to the row before or after,
+/// Home and End to the first and the last; Right unfolds a folded row and moves into an
+/// unfolded one, Left folds an unfolded row and moves out of any other to its parent; Enter
+/// opens it in the inspector.
+pub fn tree_move(rows: &[Row], at: usize, key: TreeKey) -> TreeMove {
+    let Some(row) = rows.get(at) else {
+        return TreeMove::Stay;
+    };
+    let last = rows.len().saturating_sub(1);
+    match key {
+        TreeKey::Up if at > 0 => TreeMove::Select(at - 1),
+        TreeKey::Down if at < last => TreeMove::Select(at + 1),
+        TreeKey::Home if at > 0 => TreeMove::Select(0),
+        TreeKey::End if at < last => TreeMove::Select(last),
+        TreeKey::Right => match row.folded {
+            Some(true) => TreeMove::Toggle(row.label.clone()),
+            Some(false) if rows.get(at + 1).is_some_and(|r| r.depth > row.depth) => {
+                TreeMove::Select(at + 1)
+            }
+            _ => TreeMove::Stay,
+        },
+        TreeKey::Left => match row.folded {
+            Some(false) => TreeMove::Toggle(row.label.clone()),
+            _ => rows
+                .get(..at)
+                .and_then(|before| before.iter().rposition(|r| r.depth < row.depth))
+                .map_or(TreeMove::Stay, TreeMove::Select),
+        },
+        TreeKey::Enter => TreeMove::Inspect,
+        _ => TreeMove::Stay,
+    }
+}
+
+/// The tree's key pressed this frame while the row `id` has the focus, taken from the input so
+/// that nothing else sees it: the arrows (which egui would otherwise use to move the focus to
+/// the nearest widget), Home, End and Enter (which would reach the inspector's field the
+/// focus moves to).
+fn tree_key(ui: &Ui, id: egui::Id) -> Option<TreeKey> {
+    ui.memory_mut(|m| {
+        m.set_focus_lock_filter(
+            id,
+            egui::EventFilter {
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                tab: false,
+                escape: false,
+            },
+        );
+    });
+    use egui::Key;
+    let keys = [
+        (Key::ArrowUp, TreeKey::Up),
+        (Key::ArrowDown, TreeKey::Down),
+        (Key::ArrowLeft, TreeKey::Left),
+        (Key::ArrowRight, TreeKey::Right),
+        (Key::Home, TreeKey::Home),
+        (Key::End, TreeKey::End),
+        (Key::Enter, TreeKey::Enter),
+    ];
+    let key = ui.input_mut(|i| {
+        keys.iter()
+            .find(|(k, _)| i.consume_key(egui::Modifiers::NONE, *k))
+            .map(|(_, t)| *t)
+    });
+    if key.is_some() {
+        // The tree moved the focus itself: egui's own move by the arrows is cancelled.
+        ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+    }
+    key
+}
+
 /// Draws one row: the fold chevron, the icon, the name and value cut to the room left, the
 /// status at the right end. Returns whether the row was clicked and whether its chevron was.
-fn row_ui(ui: &mut Ui, row: &Row, selected: bool) -> (bool, bool) {
+/// Only the row that takes the keyboard focus (`focusable`) is in the Tab order; its chevron
+/// never is (Left and Right fold).
+fn row_ui(ui: &mut Ui, row: &Row, selected: bool, focusable: bool) -> (bool, bool) {
     let width = ui.available_width();
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(width, ROW_HEIGHT), egui::Sense::click());
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, ROW_HEIGHT), egui::Sense::hover());
+    let sense = if focusable {
+        egui::Sense::click()
+    } else {
+        egui::Sense::CLICK
+    };
+    let response = ui.interact(rect, row_id(&row.label), sense);
     // Its label names the node; its value is what the row shows (name, value, status).
     let label = row.label.clone();
     let shown = row.text();
@@ -1030,7 +1170,7 @@ fn row_ui(ui: &mut Ui, row: &Row, selected: bool) -> (bool, bool) {
     let mut folded_clicked = false;
     if let Some(folded) = row.folded {
         let id = response.id.with("fold");
-        let r = ui.interact(chevron, id, egui::Sense::click());
+        let r = ui.interact(chevron, id, egui::Sense::CLICK);
         let text = format!("{}{}", if folded { UNFOLD } else { FOLD }, row.label);
         r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &text));
         folded_clicked = r.clicked();
@@ -1063,6 +1203,14 @@ fn row_ui(ui: &mut Ui, row: &Row, selected: bool) -> (bool, bool) {
     };
     if let Some(f) = fill {
         painter.rect_filled(rect, egui::CornerRadius::same(theme::RADIUS), f);
+    }
+    if selected {
+        painter.rect_stroke(
+            rect,
+            egui::CornerRadius::same(theme::RADIUS),
+            egui::Stroke::new(1.0, theme::color::SELECTION_STROKE),
+            egui::StrokeKind::Inside,
+        );
     }
     if row.next.is_some() {
         // The next step (M2b.18): outlined in the accent.

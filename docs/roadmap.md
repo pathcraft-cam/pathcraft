@@ -259,7 +259,7 @@ again against the review's 47 actions for the corpus 07 pocket.
 | M2b.21 | Preview readability (UX-14): labelled view buttons, isolate or dim by operation, dashed rapids that can be hidden, fit to the part after the first calculation, *Reload* removed; mask-based like the legend, no buffers rebuilt | 8 | |
 | M2b.22 | Simulation bar (UX-15): a timeline at the bottom of the canvas split by operation, a speed control, start at step 0, plain wording; the playback state machine stays | 8 | |
 | M2b.23 | Export feedback (UX-16, D61): a success toast with the files written and *Show folder* (a host action in `actions::LOCAL`), *Calculate* beside every lock reason, and the "Program out of date – recalculate?" dialog on Export | 6 | |
-| M2b.24 | Accessibility (UX-17): text on the accent and the hints to WCAG AA (4.5 : 1; the theme's contrast test raised to it), Regular weight for body text, a visible keyboard focus, keyboard traversal of the tree and the ribbon | 8 | |
+| M2b.24 | Accessibility (UX-17): text on the accent and the hints to WCAG AA (4.5 : 1; the theme's contrast test raised to it), Regular weight for body text, a visible keyboard focus, keyboard traversal of the tree and the ribbon | 8 | ✓ #133 (1.0 h) |
 | M2b.25 | Tool library (D58): a persistent tool library in the user's configuration directory (its own small format, additive under D27), tools copied into a job from it and a job tool's values saved back as its preset, and demo tools on a fresh installation whose presets come from cited public sources recorded in `ATTRIBUTION.md` (never a vendor library, rule 8), each marked as demo data | 12 | ✓ #119 (2.5 h) |
 
 Exit criteria:
@@ -428,6 +428,12 @@ Exit criteria:
 
 Items that belong to no work package yet. Remove an item when a package takes it or it lands.
 
+- Dependency updates held back (owner, 2026-11-03): the egui family (egui, eframe, egui-wgpu,
+  egui-winit, egui_kittest, with skrifa and wgpu) moves to 0.37 in one `chore:` pull request
+  after the open M2b pull requests land: the paint callback's types changed, and the new
+  transitive crates (`vello_cpu` 0.2, `glifo`, `unicode-properties`) need their licences read
+  and rows in `ATTRIBUTION.md`; Dependabot groups the family (`.github/dependabot.yml`).
+  `miniz_oxide` 0.9 waits until `png` and `flate2` use it (one version in the graph).
 - truck on the STEP path (D51, accepted for v1): its `std` transcendentals (since M3.13 only in
   its conversion of the file, whose float results do not reach the mesh) and the unmaintained
   `cgmath` and `proc-macro-error` are to be evaluated again later (the owner's words), at the

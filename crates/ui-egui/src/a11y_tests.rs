@@ -1,0 +1,318 @@
+//! M2b.24: the keyboard. The job tree walked with the arrow keys, Home, End and Enter; the
+//! ribbon reached in order with Tab and worked with Enter and Space; the focus ring on the
+//! shell's widgets; and the rules that keep the tree's keys apart from the shortcuts of
+//! M2b.14 (`actions::When`).
+
+use crate::RibbonTab;
+use crate::Selection;
+use crate::Shell;
+use crate::harness::Harness;
+use crate::harness::MemHost;
+use crate::harness::NodeT;
+use crate::harness::Queryable;
+use crate::harness::Script;
+use crate::harness::TALL;
+use crate::harness::egui_kittest::kittest::by;
+use crate::harness::harness_sized;
+use crate::harness::shell_with;
+use crate::job_tree::LIBRARY;
+use crate::job_tree::MACHINE;
+use crate::job_tree::TreeKey;
+use crate::job_tree::TreeMove;
+use crate::job_tree::tree_move;
+use crate::theme;
+use egui::Key;
+use egui::Modifiers;
+
+const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
+const PART: &str = "/w/plate.dxf";
+
+/// The corpus 07 pocket job built through the UI, not calculated.
+fn pocket() -> Harness<'static, Shell> {
+    let mut host = MemHost::default();
+    host.files.insert(PART.to_owned(), POCKET_DXF.to_vec());
+    let mut h = harness_sized(shell_with(host), TALL);
+    crate::harness::build_pocket_job(&mut Script::new(&mut h), PART).unwrap();
+    h
+}
+
+fn click(h: &mut Harness<'_, Shell>, label: &str) {
+    Script::new(h).click(label);
+}
+
+fn key(h: &mut Harness<'_, Shell>, k: Key) {
+    Script::new(h).key("key", Modifiers::NONE, k);
+}
+
+/// The label of the widget with the keyboard focus, and its rectangle.
+fn focused(h: &Harness<'_, Shell>) -> Option<(String, egui::Rect)> {
+    let n = h.query_all(by().predicate(|n| n.is_focused())).next()?;
+    Some((n.accesskit_node().label().unwrap_or_default(), n.rect()))
+}
+
+fn focused_label(h: &Harness<'_, Shell>) -> String {
+    focused(h).map(|(l, _)| l).unwrap_or_default()
+}
+
+fn tree_labels(h: &Harness<'_, Shell>) -> Vec<String> {
+    h.state().tree_rows().into_iter().map(|r| r.label).collect()
+}
+
+/// Presses Tab until a row of the job tree has the focus; the number of presses.
+fn tab_into_tree(h: &mut Harness<'_, Shell>) -> usize {
+    for n in 1..200 {
+        h.key_press(Key::Tab);
+        h.run();
+        if tree_labels(h).contains(&focused_label(h)) {
+            return n;
+        }
+    }
+    panic!("Tab never reached the job tree");
+}
+
+/// What each key does on the pocket job's rows (pure: no drawing).
+#[test]
+fn the_tree_keys_move_fold_and_open() {
+    let h = pocket();
+    let rows = h.state().tree_rows();
+    let at = |l: &str| rows.iter().position(|r| r.label == l).unwrap();
+    let setup = at("Setup top");
+    let stock = at("Stock of top");
+    use TreeKey::*;
+    assert_eq!(tree_move(&rows, setup, Down), TreeMove::Select(stock));
+    assert_eq!(tree_move(&rows, stock, Up), TreeMove::Select(setup));
+    assert_eq!(tree_move(&rows, 0, Up), TreeMove::Stay);
+    let last = rows.len() - 1;
+    assert_eq!(tree_move(&rows, last, Down), TreeMove::Stay);
+    assert_eq!(tree_move(&rows, stock, Home), TreeMove::Select(0));
+    assert_eq!(tree_move(&rows, stock, End), TreeMove::Select(last));
+    // Right unfolds a folded node, then moves into it; Left folds, then moves out.
+    assert_eq!(
+        tree_move(&rows, at(LIBRARY), Right),
+        TreeMove::Toggle(LIBRARY.into())
+    );
+    assert_eq!(tree_move(&rows, setup, Right), TreeMove::Select(stock));
+    assert_eq!(
+        tree_move(&rows, setup, Left),
+        TreeMove::Toggle("Setup top".into())
+    );
+    assert_eq!(tree_move(&rows, stock, Left), TreeMove::Select(setup));
+    assert_eq!(
+        tree_move(&rows, at("Operation pocket"), Left),
+        TreeMove::Select(setup)
+    );
+    // A node without rows under it: Right does nothing, Left at the top level neither.
+    assert_eq!(tree_move(&rows, stock, Right), TreeMove::Stay);
+    assert_eq!(tree_move(&rows, 0, Left), TreeMove::Stay);
+    assert_eq!(tree_move(&rows, stock, Enter), TreeMove::Inspect);
+    assert_eq!(tree_move(&[], 0, Down), TreeMove::Stay);
+}
+
+/// The tree is one Tab stop, its selected row; the arrow keys move the selection and the
+/// focus with it, Left and Right fold and unfold, Enter moves the focus into the inspector
+/// to the node's first field. None of them runs a command, and the focus is drawn.
+#[test]
+fn the_keyboard_walks_the_tree() {
+    let mut h = pocket();
+    click(&mut h, "Setup top");
+    tab_into_tree(&mut h);
+    assert_eq!(focused_label(&h), "Setup top");
+    let from = h.state().log().len();
+    key(&mut h, Key::ArrowDown);
+    assert_eq!(
+        h.state().selection(),
+        &Selection::SetupItem("top".into(), crate::workspace::SetupItem::Stock)
+    );
+    assert_eq!(focused_label(&h), "Stock of top");
+    // The ring is drawn around the focused row.
+    let (_, rect) = focused(&h).unwrap();
+    assert!(theme::focus_visible(&h.ctx));
+    assert!(focus_ring_around(&h, rect));
+    key(&mut h, Key::ArrowUp);
+    assert_eq!(focused_label(&h), "Setup top");
+    // Left folds the setup, Right unfolds it, Right again moves into it.
+    key(&mut h, Key::ArrowLeft);
+    assert!(!tree_labels(&h).contains(&"Stock of top".to_owned()));
+    assert_eq!(focused_label(&h), "Setup top");
+    key(&mut h, Key::ArrowRight);
+    assert!(tree_labels(&h).contains(&"Stock of top".to_owned()));
+    key(&mut h, Key::ArrowRight);
+    assert_eq!(focused_label(&h), "Stock of top");
+    key(&mut h, Key::ArrowLeft);
+    assert_eq!(focused_label(&h), "Setup top");
+    // Home and End: the first and the last row.
+    key(&mut h, Key::Home);
+    assert_eq!(focused_label(&h), MACHINE);
+    assert_eq!(h.state().selection(), &Selection::Machine);
+    key(&mut h, Key::End);
+    assert_eq!(focused_label(&h), "Program of top");
+    // The library: Right unfolds it.
+    while focused_label(&h) != LIBRARY {
+        key(&mut h, Key::ArrowUp);
+    }
+    assert_eq!(h.state().tree_row(LIBRARY).unwrap().folded, Some(true));
+    key(&mut h, Key::ArrowRight);
+    assert_eq!(h.state().tree_row(LIBRARY).unwrap().folded, Some(false));
+    assert!(
+        h.state().log()[from..]
+            .iter()
+            .all(|r| r.id == "job.get" || r.id == "view.scene")
+    );
+    // Enter on the operation: the focus goes to its editor's first field in the inspector.
+    while focused_label(&h) != "Operation pocket" {
+        key(&mut h, Key::ArrowDown);
+    }
+    let from = h.state().log().len();
+    key(&mut h, Key::Enter);
+    let (label, rect) = focused(&h).expect("the inspector has the focus");
+    assert!(
+        h.state().regions().inspector.contains_rect(rect),
+        "{label} {rect:?}"
+    );
+    assert!(h.ctx.text_edit_focused() || !label.is_empty(), "{label}");
+    assert_eq!(h.state().selection(), &Selection::Op("pocket".into()));
+    // Enter reached no field: nothing was applied.
+    assert!(
+        h.state().log()[from..]
+            .iter()
+            .all(|r| r.id == "job.get" || r.id == "view.scene")
+    );
+    // Shift+Tab goes back to the tree.
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+    h.run();
+    let mut n = 0;
+    while !tree_labels(&h).contains(&focused_label(&h)) && n < 40 {
+        h.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+        h.run();
+        n += 1;
+    }
+    assert_eq!(focused_label(&h), "Operation pocket");
+}
+
+/// Whether the shell drew a focus ring around `rect` last frame.
+fn focus_ring_around(h: &Harness<'_, Shell>, rect: egui::Rect) -> bool {
+    fn walk(s: &egui::Shape, rect: egui::Rect) -> bool {
+        match s {
+            egui::Shape::Vec(v) => v.iter().any(|s| walk(s, rect)),
+            egui::Shape::Rect(r) => {
+                r.stroke.color == theme::color::FOCUS
+                    && r.stroke.width >= 2.0
+                    && r.rect.contains_rect(rect)
+            }
+            _ => false,
+        }
+    }
+    h.output().shapes.iter().any(|c| walk(&c.shape, rect))
+}
+
+/// The ribbon from Tab: its tabs, the strip, then the selected tab's buttons and fields group by
+/// group from left to right, each once, every enabled one, the focus ring around each; Enter
+/// and Space work the focused one.
+#[test]
+fn tab_reaches_the_ribbon_in_order() {
+    let mut h = pocket();
+    let ribbon = h.state().regions().ribbon;
+    let row_top = ribbon.top() + theme::size::TAB_ROW;
+    let mut seen: Vec<(String, egui::Rect)> = Vec::new();
+    for _ in 0..100 {
+        h.key_press(Key::Tab);
+        h.run();
+        let Some((label, rect)) = focused(&h) else {
+            continue;
+        };
+        if !ribbon.contains_rect(rect) {
+            break;
+        }
+        assert!(focus_ring_around(&h, rect), "{label}");
+        assert!(!seen.iter().any(|(l, _)| *l == label), "{label} twice");
+        seen.push((label, rect));
+    }
+    let labels: Vec<&str> = seen.iter().map(|(l, _)| l.as_str()).collect();
+    // The tabs first, in their order.
+    let tabs: Vec<&str> = RibbonTab::ALL.iter().map(|t| t.label()).collect();
+    assert_eq!(
+        labels.get(..tabs.len()),
+        Some(tabs.as_slice()),
+        "{labels:?}"
+    );
+    // The groups' row from left to right (a stack top to bottom).
+    let row: Vec<&(String, egui::Rect)> = seen.iter().filter(|(_, r)| r.top() > row_top).collect();
+    for w in row.windows(2) {
+        assert!(
+            w[1].1.left() >= w[0].1.left() - 1.0,
+            "{} before {}",
+            w[0].0,
+            w[1].0
+        );
+    }
+    // Every enabled button of the row is reached.
+    let buttons: Vec<String> = h
+        .get_all(by().role(egui::accesskit::Role::Button))
+        .filter(|n| !n.accesskit_node().is_disabled())
+        .filter(|n| ribbon.contains_rect(n.rect()) && n.rect().top() > row_top)
+        .filter_map(|n| n.accesskit_node().label())
+        .collect();
+    assert!(buttons.len() > 5, "{buttons:?}");
+    for b in &buttons {
+        assert!(labels.contains(&b.as_str()), "{b} not reached: {labels:?}");
+    }
+    assert!(labels.contains(&"Calculate all"), "{labels:?}");
+
+    // Enter on a tab selects it; Space on a button presses it.
+    let mut h = pocket();
+    while focused_label(&h) != "Geometry" {
+        h.key_press(Key::Tab);
+        h.run();
+    }
+    key(&mut h, Key::Enter);
+    assert_eq!(h.state().ribbon_tab(), RibbonTab::Geometry);
+    while focused_label(&h) != "Show parts" {
+        h.key_press(Key::Tab);
+        h.run();
+    }
+    key(&mut h, Key::Space);
+    assert_eq!(h.state().selection(), &Selection::Parts);
+}
+
+/// The focus rules (`actions::When`): with a row of the tree focused, the arrows are the
+/// tree's and the plain view keys do not fire, Delete removes the focused node and the focus
+/// stays in the tree; with nothing focused the arrows move nothing and the plain keys fire.
+#[test]
+fn the_tree_and_the_shortcuts_keep_to_their_keys() {
+    let mut h = pocket();
+    click(&mut h, "Operation pocket");
+    // Nothing focused: the arrows leave the selection alone.
+    assert!(h.ctx.memory(|m| m.focused()).is_none());
+    key(&mut h, Key::ArrowDown);
+    assert_eq!(h.state().selection(), &Selection::Op("pocket".into()));
+    // The tree focused: 1 (the Top view) and F do not fire.
+    tab_into_tree(&mut h);
+    assert_eq!(focused_label(&h), "Operation pocket");
+    h.state_mut().view_mut().camera_mut().yaw = 1.0;
+    h.state_mut().view_mut().camera_mut().half_height = 1.0e6;
+    key(&mut h, Key::Num1);
+    key(&mut h, Key::F);
+    assert_eq!(h.state().view().camera().yaw, 1.0);
+    assert_eq!(h.state().view().camera().half_height, 1.0e6);
+    assert_eq!(focused_label(&h), "Operation pocket");
+    // Delete: Remove operation, as without focus; the tree keeps the focus.
+    let from = h.state().log().len();
+    key(&mut h, Key::Delete);
+    let ran: Vec<&str> = h.state().log()[from..]
+        .iter()
+        .map(|r| r.id.as_str())
+        .filter(|id| *id != "job.get" && *id != "view.scene")
+        .collect();
+    assert_eq!(ran, ["op.remove"]);
+    assert!(!tree_labels(&h).contains(&"Operation pocket".to_owned()));
+    assert!(
+        tree_labels(&h).contains(&focused_label(&h)),
+        "{:?}",
+        focused_label(&h)
+    );
+    // Escape leaves the tree: the plain keys fire again.
+    key(&mut h, Key::Escape);
+    assert!(h.ctx.memory(|m| m.focused()).is_none());
+    key(&mut h, Key::Num1);
+    assert_ne!(h.state().view().camera().yaw, 1.0);
+}

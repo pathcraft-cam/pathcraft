@@ -277,6 +277,14 @@ pub(crate) struct Workspace {
     pub fold_toggled: std::collections::BTreeSet<String>,
     /// The selection the job tree showed last frame: a new one is scrolled into view.
     pub tree_shown: Selection,
+    /// The job tree's row that takes the keyboard focus (its one Tab stop), as last drawn
+    /// (M2b.24).
+    pub tree_focus: Option<egui::Id>,
+    /// The tree's row takes the focus when next drawn (after Delete removed the focused node).
+    pub tree_take_focus: bool,
+    /// Enter on a row of the tree: the inspector's first field or button takes the focus when
+    /// next drawn.
+    pub focus_inspector: bool,
 }
 
 pub(crate) fn location_text(l: &Location) -> String {
