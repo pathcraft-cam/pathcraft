@@ -54,7 +54,7 @@ const BROKEN_PATH: &str = "/w/broken.stl";
 const BROKEN_STL: &[u8] = b"this is not an STL file\n";
 
 /// The screens, by name.
-const SCREENS: [&str; 50] = [
+const SCREENS: [&str; 51] = [
     "start",
     // The 3D view's empty states and what exists before a program (M2b.10): a new job, its
     // part without a setup, the setup's stock and origin without an operation.
@@ -140,6 +140,9 @@ const SCREENS: [&str; 50] = [
     "toolpaths-tab",
     "job-typed-path",
     "export-typed-path",
+    // The simulation bar (M2b.22): the pocket and a profile around the plate, played back to a
+    // step of the profile, the timeline split by the two operations.
+    "playback",
 ];
 
 /// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
@@ -189,6 +192,26 @@ fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         "editor-changed" => {
             s.h.get_by_label("Stepover (× Ø)").scroll_to_me();
             s.h.run();
+        }
+        // Playback at a step of the second operation, at the drawing size.
+        "playback" => {
+            s.click("Simulate");
+            // Halfway through the profile's steps.
+            let k = s
+                .shell()
+                .view()
+                .playback()
+                .and_then(|p| {
+                    let t = &p.timeline;
+                    let o = t.labels.iter().position(|l| l.starts_with("outline"))?;
+                    let s = t.spans.iter().find(|s| s.op == Some(o))?;
+                    Some(s.from + (s.to - s.from) / 2)
+                })
+                .ok_or("the playback has no span of the profile")?;
+            if let Some(p) = s.h.state_mut().view_mut().playback_mut() {
+                p.player.seek(k);
+            }
+            s.wait(20);
         }
         // Locate on the first finding, on the canvas at its drawing size.
         "failed-locate" => {
@@ -346,6 +369,26 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Apply operation");
             // The fields that cannot be read are listed in the Messages tab (M2b.3).
             s.click("Messages");
+        }
+        "playback" => {
+            s.click("Add profile");
+            for (label, text) in [
+                ("Operation id", "outline"),
+                ("Spindle (rpm)", "18000"),
+                ("Cut feed (mm/min)", "1000"),
+                ("Plunge feed (mm/min)", "300"),
+                ("Bottom (mm)", "-4"),
+                ("Step down (mm)", "2"),
+            ] {
+                s.type_into(label, text);
+            }
+            s.click("Add the operation");
+            let problems = s.shell().problem_lines();
+            if !problems.is_empty() {
+                return Err(format!("Add the operation: {problems:?}"));
+            }
+            s.click("Calculate all");
+            s.click("Simulation");
         }
         "facing-editor" | "profile-editor" | "drill-editor" => {
             let kind = name.trim_end_matches("-editor");

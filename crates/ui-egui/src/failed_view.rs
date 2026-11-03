@@ -48,6 +48,7 @@ impl Shell {
             self.view.show_failed(None);
             self.view.set_marks(Vec::new());
             self.view.set_out_of_date(false);
+            self.view.set_timeline_source(None);
             return;
         };
         let current = self.calc_current(&setup);
@@ -73,6 +74,7 @@ impl Shell {
         self.view.show_failed(failed);
         self.view.set_marks(marks);
         self.view.set_out_of_date(stale);
+        self.view.set_timeline_source(self.timeline_source(&setup));
     }
 
     /// *Locate* into playback: opens the selected setup's program paused at the step of oracle
