@@ -230,6 +230,32 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Geometry");
     s.type_into("Part file", BLOCK_PATH);
     s.click("Import part");
+    // A second setup with a facing pass: the Toolpaths tab's Calculate setup shows only while
+    // the job has more than one setup (M2b.19; with one, Calculate all is the same action).
+    s.click("Job");
+    s.click("Add setup");
+    crate::harness::fill_new_setup(s, "second", [20, 20, 10]);
+    s.click("Add the setup");
+    s.click("Toolpaths");
+    s.click("Add facing");
+    for (label, text) in [
+        ("Operation id", "face2"),
+        ("Bottom (mm)", "-0.5"),
+        ("Spindle (rpm)", "18000"),
+        ("Cut feed (mm/min)", "1200"),
+        ("Plunge feed (mm/min)", "300"),
+    ] {
+        s.type_into(label, text);
+    }
+    s.click("Add the operation");
+    // With two parts in the job, a setup names the one it is verified against (an Advanced
+    // field).
+    s.click("Setup second");
+    if crate::harness::Queryable::query_by_label(&*s.h, "Verify against part").is_none() {
+        s.click("Advanced setup fields");
+    }
+    s.choose("Verify against part", "block");
+    s.click("Apply setup");
     s.click("Setup top");
     s.choose("Verify against part", "block");
     s.click("Apply setup");
@@ -287,23 +313,24 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     for _ in 0..4 {
         s.click("Undo");
     }
+    s.click("Setup second");
+    s.click("Remove setup");
     s.click("Part block");
     s.click("Remove part");
 
     // Passing calculations, the view, export.
     s.click("Calculate all");
-    s.click("Toolpaths");
-    s.click("Calculate setup");
     s.click("Reload view");
     // The setup's program node (M2b.17): its G-code and findings in the bottom panel.
     s.click("Program of top");
     s.click(crate::editors::SHOW_GCODE);
     s.click(crate::editors::SHOW_REPORT);
 
-    // The ribbon's Play back (M2b.2) is the 3D view's Simulate.
+    // The ribbon's Simulate (M2b.2) is the 3D view's, under its name (M2b.19).
     s.click("Simulation");
-    s.click("Play back");
+    s.click(crate::ribbon::SIMULATE);
     s.click("Close playback");
+    s.click("Job");
 
     // Playback (M2.6): Simulate, a step back and the stock following it once the position
     // rests; then, as after a slow request, the stock waits for Update stock.
@@ -613,7 +640,8 @@ fn every_ui_action_maps_to_a_registry_id() {
         .iter()
         .filter_map(|r| r.error.as_ref().map(|e| e.0.as_str()))
         .collect();
-    assert_eq!(codes, BTreeSet::from(["verification_failed"]));
+    let errors: Vec<_> = main.log.iter().filter_map(|r| r.error.as_ref()).collect();
+    assert_eq!(codes, BTreeSet::from(["verification_failed"]), "{errors:?}");
     // A recalculation that failed verification wrote nothing (D61); *Show folder* showed the
     // folder of the files written, and ran no command (M2b.23).
     assert!(!main.files.contains_key("/w/failed.nc"));

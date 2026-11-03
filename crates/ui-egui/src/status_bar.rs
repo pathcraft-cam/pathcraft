@@ -467,10 +467,10 @@ impl Shell {
         }
     }
 
-    /// The ribbon's Export tab: Export G-code… (the save dialog picks the file), the output
-    /// path with Export G-code beside it (both locked with their reason; a program out of date
-    /// asks first, D61), the export state with *Calculate setup* beside a reason a calculation
-    /// clears (M2b.23), and what the last export wrote.
+    /// The ribbon's Export tab: Export G-code… (the save dialog picks the file), *Type a
+    /// path…* with the output path and Export G-code in its popover (both locked with their
+    /// reason; a program out of date asks first, D61), the export state with *Calculate setup*
+    /// beside a reason a calculation clears (M2b.23), and what the last export wrote.
     pub(crate) fn export_tab(&mut self, ui: &mut Ui) {
         use crate::ribbon::Size;
         use crate::theme::Severity;
@@ -493,17 +493,18 @@ impl Shell {
             }
             let enabled_ = enabled.as_ref().map(|_| ()).map_err(String::as_str);
             crate::theme::ribbon_stack(ui, |ui| {
-                ui.horizontal(|ui| {
-                    crate::ribbon::labelled_text(
-                        ui,
-                        "Output file",
-                        &mut self.panel.export_path,
-                        260.0,
-                    );
-                    if crate::ribbon::ribbon_button(ui, "Export G-code", Size::Small, enabled_) {
+                // A typed path is behind Type a path… (M2b.19).
+                let mut path = std::mem::take(&mut self.panel.export_path);
+                crate::ribbon::path_popover(ui, "Output file", &mut path, |ui, typed| {
+                    let clicked =
+                        crate::ribbon::ribbon_button(ui, "Export G-code", Size::Popover, enabled_);
+                    if clicked {
+                        self.panel.export_path = typed.to_owned();
                         self.export();
                     }
+                    clicked
                 });
+                self.panel.export_path = path;
                 match &block {
                     Some(b) if b.calculate() => {
                         // *Calculate setup* beside the reason it clears (M2b.23): the Toolpaths
@@ -552,17 +553,8 @@ impl Shell {
                 }
             });
         });
-        crate::theme::ribbon_group(ui, "Verify a file", |ui| {
-            crate::theme::ribbon_stack(ui, |ui| {
-                crate::theme::label(ui, "A program from elsewhere, against a job:");
-                ui.label(
-                    egui::RichText::new("pathcraft-cli verify file.nc --job job.json")
-                        .monospace()
-                        .color(crate::theme::color::LABEL),
-                );
-                crate::theme::hint_line(ui, "The command gcode.verify; not in the app yet");
-            });
-        });
+        // Verifying a program from elsewhere is a CLI command (`pathcraft-cli verify`); the tab
+        // offers it once the app has it (M2b.19).
     }
 
     /// *Export G-code*: writes the selected setup's verified program to the Export tab's path

@@ -55,14 +55,15 @@ const fn calculate(label: &'static str) -> Action {
 
 /// Every action that runs a command.
 pub const ACTIONS: &[Action] = &[
-    // Ribbon, Job tab.
+    // Ribbon, Job tab: the native dialogs (M2b.5) pick the path, nothing else; Open and Save
+    // as take the path typed in the popover of Type a path… (M2b.19), as Import part and
+    // Export G-code do on their tabs.
     act("New job", &["job.new"]),
-    act("Open", &["job.open"]),
-    act("Save", &["job.save"]),
-    act("Save as", &["job.save"]),
-    // The same with the native dialogs (M2b.5): the dialog picks the path, nothing else.
     act("Open…", &["job.open"]),
+    act("Save", &["job.save"]),
     act("Save as…", &["job.save"]),
+    act("Open", &["job.open"]),
+    act("Save as", &["job.save"]),
     act("Undo", &["job.undo"]),
     act("Redo", &["job.redo"]),
     act("Remove setup", &["job.edit"]),
@@ -90,8 +91,6 @@ pub const ACTIONS: &[Action] = &[
     // then `job.run` with the output file exports what the oracle passed; a calculation that
     // fails verification exports nothing and reads its findings as Calculate does.
     calculate(crate::export::RECALCULATE),
-    // Ribbon, Simulation tab: the same as the 3D view's Simulate.
-    act("Play back", &["sim.stock"]),
     // The start screen, while no job is open (M2b.5): an imported part starts a new job.
     act("Start a new job", &["job.new"]),
     act("Open a job…", &["job.open"]),
@@ -127,9 +126,10 @@ pub const ACTIONS: &[Action] = &[
     act("Add to job", &["job.edit"]),
     act("Save to library", &["tools.check"]),
     act("Remove from library", &["tools.check"]),
-    // 3D view, and its playback bar (M2.6).
+    // 3D view, and its playback bar (M2.6). Simulate is also the ribbon's Simulation tab's
+    // button, under the same name (M2b.19).
     act("Reload view", &["view.scene"]),
-    act("Simulate", &["sim.stock"]),
+    act(crate::ribbon::SIMULATE, &["sim.stock"]),
     act("Update stock", &["sim.stock"]),
     // Locate on an oracle finding, in the Verify tab or as a message's *Show in 3D view*:
     // playback paused at the finding's step (M2b.13), started as Simulate starts it for a
@@ -246,6 +246,9 @@ pub const LOCAL: &[&str] = &[
     // changes only the settings store (M2b.5).
     "Open recent",
     "Clear recent files",
+    // The ribbon's popovers for a typed path (M2b.19): the field and the buttons that use it
+    // (Open, Save as, Import part, Export G-code) are in them.
+    crate::ribbon::TYPE_PATH,
     "Clear messages",
     "Show messages",
     // A message's one button and its folded details (M2b.11): they show what it points at
@@ -256,13 +259,11 @@ pub const LOCAL: &[&str] = &[
     crate::messages::SHOW_FINDINGS,
     crate::messages::COPY_DETAILS,
     crate::messages::DETAILS,
-    // The ribbon's buttons that show a panel's tab (M2b.2) or select a node of the job tree
-    // (M2b.17).
+    // The ribbon's buttons that select a node of the job tree (M2b.17).
     "Show parts",
-    "Show verify report",
     crate::ribbon::SHOW_LIBRARY,
     // The Program node's buttons that show the bottom panel's G-code and Verify tabs
-    // (M2b.17).
+    // (M2b.17); the Simulation tab's shows the Verify tab under the same name (M2b.19).
     crate::editors::SHOW_GCODE,
     crate::editors::SHOW_REPORT,
     // An editor's collapsed section of the fields most jobs leave at their defaults (M2b.1),
@@ -410,11 +411,11 @@ pub const SHORTCUTS: &[Shortcut] = &[
     key(PLAIN, egui::Key::Num2, &["Front"], When::Unfocused),
     key(PLAIN, egui::Key::Num3, &["Right"], When::Unfocused),
     key(PLAIN, egui::Key::Num4, &["Iso"], When::Unfocused),
-    // Plays and pauses an open playback; without one, opens it as the ribbon's Play back.
+    // Plays and pauses an open playback; without one, opens it as Simulate does.
     key(
         PLAIN,
         egui::Key::Space,
-        &["Play", "Pause", "Play back"],
+        &["Play", "Pause", crate::ribbon::SIMULATE],
         When::Unfocused,
     ),
 ];
