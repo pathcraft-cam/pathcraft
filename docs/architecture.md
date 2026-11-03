@@ -2089,8 +2089,9 @@ from what the engine returned for the selected setup's last Calculate; the UI ju
   generates, posts and verifies again and writes only files the oracle passed (one per tool,
   `out.T1.nc`, … for split jobs). The UI writes no G-code itself. The action is locked, with the
   reason beside it and in the status bar, while the setup is not calculated, has no enabled
-  operation, has an operation out of date or a job that differs from the calculated one, or its
-  last calculation failed or has a `block` finding. Because the job is then the calculated one
+  operation, or its last calculation failed or has a `block` finding; a setup with an operation
+  out of date or a job that differs from the calculated one asks to recalculate first (D61,
+  M2b.23, below). Because the job is then the calculated one
   and the pipeline is deterministic (§10), the files written are the program the G-code tab
   shows; the export compares their sha256 with it and reports a difference as an error.
   Verifying a foreign file is `gcode.verify` from the CLI or MCP; the Export tab names it
@@ -2745,6 +2746,60 @@ Geometry & operations tabs, the tool library window and the strip's setup select
   now clicks every kind of node, the fold buttons and the program's buttons) pass. Snapshot
   screens `machine` and `program`.
 
+**Built: export feedback (M2b.23, UX-16, D61; review findings M5, X1, M8).**
+`pathcraft_ui_egui::export`, with the export state of `status_bar`:
+
+* *The export state* is `Shell::export_block`: locked (no job, no setup, no enabled operation,
+  not calculated yet, or a calculation that failed or has a `block` finding), or out of date
+  (an operation, or the job the setup depends on, changed since the calculation), or nothing
+  (Export writes at once). `export_lock` is the locked reason alone. The status bar, the Export
+  tab and the program node say it in the same words: "Export locked: …" or "Export asks to
+  recalculate: …".
+* *Calculate beside the reason* (X1). Where a calculation clears the reason (not calculated,
+  out of date) a small *Calculate* button sits beside it: *Calculate* at the right end of the
+  status bar's export slot (the text is cut before it), *Calculate setup* in the Export tab
+  (the Toolpaths tab's action; the two tabs are never on screen together), *Calculate program*
+  in the program node. Each runs what *Calculate setup* runs (`job.run`, and `sim.render_png`
+  with `sim.stock` when verification fails). A failed verification has none: calculating the
+  same job again does not change it (D57: blocking findings lock).
+* *The prompt* (D61). A program out of date no longer locks export: *Export G-code*, *Export
+  G-code…* and the program node's new *Export program…* (the save dialog, then the export)
+  open a modal "Program out of date – recalculate?" naming the setup and why. *Recalculate*
+  calculates the setup and then, if the oracle passed it, exports it: `job.run` with the typed
+  output file, or the save dialog first for the dialog buttons (the dialog opens only after the
+  answer). A recalculation that does not pass exports nothing and says why in the Messages tab
+  and the Export tab ("Export locked after recalculating: setup top failed with N blocking
+  findings; nothing was exported", `export_locked`). *Cancel*, Escape or a click beside it
+  exports nothing and runs nothing. Nothing is exported from a stale calculation: the export
+  is `job.run` on the job as it is, written only when the oracle passes it, and its sha256 is
+  checked against the program shown. No keyboard shortcut exports; none fires while the
+  prompt is open.
+* *The toast* (M5). An export that wrote its files shows a toast in the 3D canvas's top right
+  corner: "Exported setup top: 1 file" (or "N files, one per tool"), each file as "block.T1.nc:
+  T1, 169 lines" with its whole path on hovering, the folder ("in /out"), *Show folder* and
+  *Dismiss*. It stays 12 seconds, longer while the pointer is on it, and gives way to an
+  error's toast while that shows. The Export tab's "Wrote …" line stays.
+* *Show folder* is a host action outside the registry, like the file dialog: the front end's
+  `files::FileManager` shows the folder, and the button runs no command (`actions::LOCAL`).
+  The app's `NativeFolders` starts the platform's own opener (`xdg-open`, `open` on macOS,
+  `explorer` on Windows) for an absolute folder that is there, and does not wait for it; no
+  dependency is added. Without a file manager the button is disabled with the reason; a
+  failure is a `show_folder_failed` message, and the files stay written.
+* *A failed import leaves no job behind* (M8): done by M2b.11 (`import_into_job` reads the
+  part before it starts the new job; `messages::tests::a_failed_import_leaves_no_new_job`).
+* *Tests* (`export_tests`): the toast of a two-tool job naming both files, their tools and
+  lines and the folder; *Show folder* asking the fake file manager for `/out` and running no
+  command, a failing file manager's message, *Dismiss*, and the button disabled without a file
+  manager; *Calculate* beside the not-calculated and out-of-date reasons in all three places,
+  each running `job.run`, and none beside a failed verification; *Cancel* running and writing
+  nothing, *Recalculate* running `job.run` and then `job.run` with the output and writing the
+  newly verified program byte for byte (the program node's through the dialog, asked only
+  after the answer); a recalculation that fails verification writing nothing and saying why.
+  `every_ui_action_maps_to_a_registry_id` clicks the three *Calculate* buttons, *Export
+  program…*, the prompt's *Recalculate* (once failing, once passing) and *Cancel*, *Show
+  folder* and *Dismiss*. Snapshot screens `exported` (the toast), `export-locked` and
+  `recalculate` (the prompt).
+
 **Built: accessibility (M2b.24, UX-17).** The review's findings K2 and K4, to WCAG 2.2 AA:
 
 * *Contrast.* Every text colour reads at 4.5 : 1 or more on every background it is drawn on
@@ -2804,8 +2859,9 @@ Geometry & operations tabs, the tool library window and the strip's setup select
 Four rules make verification visible:
 
 * **No export without a passing verification.** The export action shows the verify status and is
-  disabled while verification has a `block` finding or an operation is out of date (the pipeline
-  enforces this anyway, §13).
+  disabled while verification has a `block` finding; a program out of date is recalculated and
+  verified before anything is written, or nothing is (D61; the pipeline enforces this anyway,
+  §13).
 * **Warnings cannot disappear silently.** Unreachable regions and other warnings stay in the
   always-visible verify panel until the job changes. They can be acknowledged, not hidden.
 * **Units and context are always visible:** display units, the part's bounding box (§3), and the

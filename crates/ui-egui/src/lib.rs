@@ -27,6 +27,7 @@ pub mod control;
 mod corner_picker;
 mod editors;
 pub mod empty_state;
+pub mod export;
 mod failed_view;
 pub mod files;
 pub mod findings;
@@ -189,6 +190,8 @@ pub struct Shell {
     regions: Regions,
     /// The unsaved edits prompt, the undo note and the window title (M2b.14).
     basics: basics::Basics,
+    /// The export toast and the "Program out of date" prompt (M2b.23, D61).
+    export_ui: export::ExportUi,
 }
 
 /// Where the regions of the layout were drawn in a frame, in points.
@@ -243,6 +246,7 @@ impl Shell {
             central: egui::Rect::NOTHING,
             regions: Regions::default(),
             basics: basics::Basics::default(),
+            export_ui: export::ExportUi::default(),
         }
     }
 
@@ -473,8 +477,10 @@ impl Shell {
         self.drop_hint(ui.ctx());
         let central = self.central;
         self.toast_ui(ui.ctx(), central);
+        self.export_toast_ui(ui.ctx(), central);
         self.note_ui(ui.ctx(), central);
         self.prompt_ui(ui.ctx());
+        self.recalculate_prompt_ui(ui.ctx());
         self.title_ui(ui.ctx());
         // The keyboard focus, visible on whatever widget has it (M2b.24).
         theme::focus_ring(ui.ctx());
@@ -537,6 +543,8 @@ mod bottom_tests;
 mod editor_tests;
 #[cfg(test)]
 mod empty_state_tests;
+#[cfg(test)]
+mod export_tests;
 #[cfg(test)]
 mod failed_view_tests;
 #[cfg(test)]
