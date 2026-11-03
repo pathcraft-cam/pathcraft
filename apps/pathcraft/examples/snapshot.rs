@@ -54,7 +54,7 @@ const BROKEN_PATH: &str = "/w/broken.stl";
 const BROKEN_STL: &[u8] = b"this is not an STL file\n";
 
 /// The screens, by name.
-const SCREENS: [&str; 53] = [
+const SCREENS: &[&str] = &[
     "start",
     // The 3D view's empty states and what exists before a program (M2b.10): a new job, its
     // part without a setup, the setup's stock and origin without an operation.

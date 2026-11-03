@@ -1,13 +1,20 @@
 //! `cargo xtask docs`: the bookkeeping in the docs agrees with itself (AGENTS.md, golden rule 6).
 //!
 //! - `ROADMAP.md` and every file in `docs/` start with `> **Last reviewed:** <YYYY-MM-DD>`.
+//! - The package tables of `docs/roadmap.md` parse (`cargo xtask roadmap` reads them).
+//! - `ROADMAP.md` has a milestone table `| Milestone | … | State | Blocked by |` with a row for
+//!   every `## Mn` milestone of `docs/roadmap.md` and no other. A State starts with `complete`,
+//!   `packages done`, `under way` or `not started`; a milestone that is `complete` or has its
+//!   `packages done` has every package done (a ✓ in its Done column or a merged pull request,
+//!   as `cargo xtask roadmap` counts them).
 //! - Open owner questions: the `Dn` in **(proposed, open: Dn)** markers, in the "Blocked by" lines
 //!   of `docs/roadmap.md`, in the "Blocked by" column of `ROADMAP.md` and in its "Owner questions
 //!   open" row are the same set, and that row's count matches it.
 //! - A question answered by a `Dn:` commit is no longer marked, blocking or listed as open.
-//! - Package counts claimed in `ROADMAP.md` ("17 of 18 packages", "all 8 packages",
-//!   "complete (12 packages)") match the Done column of `docs/roadmap.md`.
 
+use crate::roadmap;
+use crate::roadmap::cells;
+use crate::roadmap::milestone;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
@@ -16,6 +23,9 @@ const STATUS_LINE_WITHIN: usize = 5;
 const STATUS_PREFIX: &str = "> **Last reviewed:** ";
 const MARKER: &str = "(proposed, open: ";
 const OPEN_ROW: &str = "| Owner questions open |";
+const TABLE_HEADER: &str = "| Milestone |";
+/// The states a milestone has in `ROADMAP.md`; each changes only at a milestone boundary.
+const STATES: [&str; 4] = ["complete", "packages done", "under way", "not started"];
 
 pub struct Inputs<'a> {
     /// `ROADMAP.md` and `docs/*.md`: (path, text); they need the status line.
@@ -26,6 +36,14 @@ pub struct Inputs<'a> {
     pub detail: &'a str,
     /// Question numbers with a `Dn:` commit.
     pub answered: &'a BTreeSet<u32>,
+    /// Package ID → merged pull requests ([`roadmap::merged`]).
+    pub merged: &'a BTreeMap<String, Vec<u32>>,
+}
+
+/// A row of the milestone table in `ROADMAP.md`.
+struct Row {
+    state: String,
+    blocked_by: BTreeSet<u32>,
 }
 
 pub fn check(inp: &Inputs) -> Vec<String> {
@@ -48,8 +66,23 @@ pub fn check(inp: &Inputs) -> Vec<String> {
     }
     let marked_ids: BTreeSet<u32> = marked.keys().copied().collect();
     let detail_blocked = blocked_by_detail(inp.detail);
-    let summary_blocked = blocked_by_summary(inp.summary);
+    let table = milestone_table(inp.summary).unwrap_or_else(|e| {
+        errs.push(e);
+        BTreeMap::new()
+    });
+    let summary_blocked: BTreeMap<String, BTreeSet<u32>> = table
+        .iter()
+        .map(|(m, r)| (m.clone(), r.blocked_by.clone()))
+        .collect();
     let detail_ids: BTreeSet<u32> = detail_blocked.values().flatten().copied().collect();
+
+    match roadmap::parse(inp.detail) {
+        Err(e) => errs.push(e),
+        Ok(milestones) if !table.is_empty() => {
+            errs.extend(states(&milestones, &table, inp.merged));
+        }
+        Ok(_) => {}
+    }
 
     for (m, ids) in &detail_blocked {
         let listed = summary_blocked.get(m).cloned().unwrap_or_default();
@@ -119,17 +152,48 @@ pub fn check(inp: &Inputs) -> Vec<String> {
             ));
         }
     }
+    errs
+}
 
-    let packages = packages(inp.detail);
-    for (m, done, total) in package_claims(inp.summary) {
-        match packages.get(&m) {
-            None => errs.push(format!(
-                "ROADMAP.md claims {done} of {total} packages for M{m}, docs/roadmap.md has no M{m} packages"
-            )),
-            Some(&(d, t)) if (d, t) != (done, total) => errs.push(format!(
-                "ROADMAP.md claims {done} of {total} packages for M{m}, docs/roadmap.md has {d} of {t} done"
-            )),
-            Some(_) => {}
+/// The milestone table's rows against the milestones of `docs/roadmap.md` and their packages.
+fn states(
+    milestones: &[roadmap::Milestone],
+    table: &BTreeMap<String, Row>,
+    merged: &BTreeMap<String, Vec<u32>>,
+) -> Vec<String> {
+    let mut errs = Vec::new();
+    for m in milestones {
+        let Some(row) = table.get(&m.key) else {
+            errs.push(format!(
+                "ROADMAP.md: no row for M{} in the milestone table",
+                m.key
+            ));
+            continue;
+        };
+        let state = row.state.to_lowercase();
+        let Some(known) = STATES.iter().find(|s| state.starts_with(*s)) else {
+            errs.push(format!(
+                "ROADMAP.md: M{}'s state `{}` starts with none of: {}",
+                m.key,
+                row.state,
+                STATES.join(", ")
+            ));
+            continue;
+        };
+        let open: Vec<&str> = m.open(merged).iter().map(|p| p.id.as_str()).collect();
+        if matches!(*known, "complete" | "packages done") && !open.is_empty() {
+            errs.push(format!(
+                "ROADMAP.md: M{} is `{known}` but {} not done (cargo xtask roadmap)",
+                m.key,
+                open.join(", ")
+            ));
+        }
+    }
+    for m in table.keys() {
+        if !milestones.iter().any(|d| &d.key == m) {
+            errs.push(format!(
+                "ROADMAP.md: M{m} is in the milestone table but has no `## M{m}` in docs/roadmap.md"
+            ));
         }
     }
     errs
@@ -197,42 +261,6 @@ fn markers(text: &str) -> Vec<(usize, BTreeSet<u32>)> {
     out
 }
 
-/// A milestone key without the `M`: digits, then at most one lowercase letter for a milestone
-/// inserted between two others (`2b`, after `2`). Returns the key and the rest of `s`.
-fn milestone_key(s: &str) -> Option<(String, &str)> {
-    let digits = s.chars().take_while(char::is_ascii_digit).count();
-    if digits == 0 {
-        return None;
-    }
-    let letter = s
-        .get(digits..)?
-        .chars()
-        .next()
-        .filter(char::is_ascii_lowercase)
-        .map_or(0, |_| 1);
-    let key = s.get(..digits + letter)?;
-    // Not the start of a longer word ("M2bis", "M3x4").
-    let rest = s.get(digits + letter..)?;
-    if rest
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_alphanumeric())
-    {
-        return None;
-    }
-    Some((key.to_owned(), rest))
-}
-
-/// The milestone of a `## Mn ` heading or a `| Mn |` cell (`2`, `2b`); `None` for a package
-/// ID (`Mn.k`).
-fn milestone(s: &str) -> Option<String> {
-    let (key, rest) = milestone_key(s.strip_prefix('M')?)?;
-    if rest.starts_with('.') {
-        return None;
-    }
-    Some(key)
-}
-
 fn blocked_by_detail(detail: &str) -> BTreeMap<String, BTreeSet<u32>> {
     let mut out = BTreeMap::new();
     let mut current = None;
@@ -246,23 +274,36 @@ fn blocked_by_detail(detail: &str) -> BTreeMap<String, BTreeSet<u32>> {
     out
 }
 
-fn cells(line: &str) -> Vec<&str> {
-    line.trim()
-        .trim_matches('|')
-        .split('|')
-        .map(str::trim)
-        .collect()
-}
-
-fn blocked_by_summary(summary: &str) -> BTreeMap<String, BTreeSet<u32>> {
+/// The milestone table of `ROADMAP.md`: its State and "Blocked by" columns by milestone.
+fn milestone_table(summary: &str) -> Result<BTreeMap<String, Row>, String> {
+    let mut lines = summary.lines().skip_while(|l| !l.starts_with(TABLE_HEADER));
+    let header = lines.next().map(cells).ok_or_else(|| {
+        format!("ROADMAP.md: no milestone table (`{TABLE_HEADER} … | State | Blocked by |`)")
+    })?;
+    let column = |name: &str| {
+        header
+            .iter()
+            .position(|c| *c == name)
+            .ok_or_else(|| format!("ROADMAP.md: the milestone table has no `{name}` column"))
+    };
+    let (state, blocked) = (column("State")?, column("Blocked by")?);
     let mut out = BTreeMap::new();
-    for line in summary.lines().filter(|l| l.starts_with("| M")) {
+    for line in lines.take_while(|l| l.starts_with('|')) {
         let c = cells(line);
-        if let (Some(m), Some(last)) = (c.first().and_then(|s| milestone(s)), c.last()) {
-            out.insert(m, question_ids(last));
+        let Some(m) = c.first().and_then(|s| milestone(s)) else {
+            continue;
+        };
+        let row = Row {
+            state: c.get(state).copied().unwrap_or_default().to_owned(),
+            blocked_by: question_ids(c.get(blocked).copied().unwrap_or_default()),
+        };
+        if out.insert(m.clone(), row).is_some() {
+            return Err(format!(
+                "ROADMAP.md: M{m} has a second row in the milestone table"
+            ));
         }
     }
-    out
+    Ok(out)
 }
 
 fn open_row(summary: &str) -> Option<(usize, BTreeSet<u32>)> {
@@ -278,79 +319,6 @@ fn open_row(summary: &str) -> Option<(usize, BTreeSet<u32>)> {
     Some((count, question_ids(value)))
 }
 
-/// Per milestone: (packages done, packages), from the `| Mn.k |` rows and their Done column.
-fn packages(detail: &str) -> BTreeMap<String, (usize, usize)> {
-    let mut out: BTreeMap<String, (usize, usize)> = BTreeMap::new();
-    for line in detail.lines().filter(|l| l.starts_with("| M")) {
-        let c = cells(line);
-        let Some(id) = c.first() else { continue };
-        let Some((m, k)) = id.strip_prefix('M').and_then(|s| s.split_once('.')) else {
-            continue;
-        };
-        let (Some((m, "")), true) = (
-            milestone_key(m),
-            !k.is_empty() && k.chars().all(|ch| ch.is_ascii_digit()),
-        ) else {
-            continue;
-        };
-        let entry = out.entry(m).or_default();
-        entry.1 += 1;
-        if c.last().is_some_and(|d| d.starts_with('✓')) {
-            entry.0 += 1;
-        }
-    }
-    out
-}
-
-/// (milestone, done, total) for each package count `ROADMAP.md` states about a milestone.
-fn package_claims(summary: &str) -> Vec<(String, usize, usize)> {
-    let mut out = Vec::new();
-    let mut rest = summary;
-    while let Some(at) = rest.find('M') {
-        let tail = rest.get(at..).unwrap_or_default();
-        rest = rest.get(at + 1..).unwrap_or_default();
-        let before = summary.len() - tail.len();
-        if before > 0
-            && summary
-                .as_bytes()
-                .get(before - 1)
-                .is_some_and(u8::is_ascii_alphanumeric)
-        {
-            continue;
-        }
-        let Some(m) = milestone(tail) else { continue };
-        // The clause about this milestone: up to a separator or the next milestone.
-        let body = tail.get(1 + m.len()..).unwrap_or_default();
-        let end = body.find(['.', ';', '|', '·', 'M']).unwrap_or(body.len());
-        if let Some((done, total)) = claim(body.get(..end).unwrap_or_default()) {
-            out.push((m, done, total));
-        }
-    }
-    out
-}
-
-/// "17 of 18 packages", "all 8 packages", "complete (12 packages)".
-fn claim(clause: &str) -> Option<(usize, usize)> {
-    let words: Vec<&str> = clause.split_whitespace().collect();
-    let at = words.iter().position(|w| w.starts_with("packages"))?;
-    let number = |i: usize| -> Option<usize> {
-        words
-            .get(i)?
-            .trim_start_matches('(')
-            .trim_start_matches("**")
-            .trim_end_matches("**")
-            .parse()
-            .ok()
-    };
-    let total = number(at.checked_sub(1)?)?;
-    let word = |i: Option<usize>| i.and_then(|i| words.get(i)).copied();
-    match word(at.checked_sub(2)) {
-        Some("of") => Some((number(at.checked_sub(3)?)?, total)),
-        Some("all" | "complete") => Some((total, total)),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -360,7 +328,7 @@ mod tests {
 
 > **Last reviewed:** 2026-10-28 (M2 close)
 
-## M1 — 2.5D core
+## M1 — 2.5D core (≈ 4 h)
 
 Blocked by: —
 
@@ -369,12 +337,16 @@ Blocked by: —
 | M1.1 | a | 2 | ✓ #6 |
 | M1.2 | b | 2 | |
 
-## M2 — UI
+## M2 — UI (≈ 4 h)
 
 Blocked by: — (package: M2.2 by D49)
 
 | M2.1 | c | 2 | ✓ #7 (1.0 h) |
 | M2.2 | d **(proposed, open: D49, #55)** | 2 | |
+
+## M4 — Adaptive (≈ 150 h)
+
+Blocked by: —
 ";
 
     const SUMMARY: &str = "\
@@ -382,15 +354,25 @@ Blocked by: — (package: M2.2 by D49)
 
 > **Last reviewed:** 2026-10-28 (M2 close)
 
-M1 under way: 1 of 2 packages in · M2: 1 of 2 packages
+| Number | Value |
+|---|---|
+| Owner questions open | **1** (D49: who writes the oracle) |
 
-| Owner questions open | **1** (D49: who writes the oracle) | counted |
+| Milestone | Scope | State | Blocked by |
+|---|---|---|---|
+| M1 | core | under way | — |
+| M2 | UI | under way | D49 (one package) |
+| M4 | adaptive | not started | — |
 
-| M1 | core | ≈ 1 h | — |
-| M2 | UI | ≈ 1 h | D49 (one package) |
+Per-package progress: `cargo xtask roadmap`.
 ";
 
-    fn run(summary: &str, detail: &str, answered: &[u32]) -> Vec<String> {
+    fn run_with(
+        summary: &str,
+        detail: &str,
+        answered: &[u32],
+        merged: &BTreeMap<String, Vec<u32>>,
+    ) -> Vec<String> {
         let docs = vec![
             ("ROADMAP.md".to_owned(), summary.to_owned()),
             ("docs/roadmap.md".to_owned(), detail.to_owned()),
@@ -401,7 +383,12 @@ M1 under way: 1 of 2 packages in · M2: 1 of 2 packages
             summary,
             detail,
             answered: &answered.iter().copied().collect(),
+            merged,
         })
+    }
+
+    fn run(summary: &str, detail: &str, answered: &[u32]) -> Vec<String> {
+        run_with(summary, detail, answered, &BTreeMap::new())
     }
 
     #[test]
@@ -458,46 +445,100 @@ M1 under way: 1 of 2 packages in · M2: 1 of 2 packages
     }
 
     #[test]
-    fn stale_package_count_fails() {
-        let summary = SUMMARY.replace("M1 under way: 1 of 2", "M1 under way: 2 of 2");
+    fn complete_milestone_with_an_open_package_fails() {
+        let summary = SUMMARY.replace("| M1 | core | under way |", "| M1 | core | complete |");
         let errs = run(&summary, DETAIL, &[]);
         assert_eq!(errs.len(), 1, "{errs:?}");
         assert!(
-            errs[0].contains("claims 2 of 2 packages for M1"),
+            errs[0].contains("M1 is `complete` but M1.2 not done"),
+            "{errs:?}"
+        );
+        // A merged pull request for M1.2 makes it done without a ✓.
+        let merged = BTreeMap::from([("M1.2".to_owned(), vec![9])]);
+        assert_eq!(
+            run_with(&summary, DETAIL, &[], &merged),
+            Vec::<String>::new()
+        );
+        let summary = SUMMARY.replace(
+            "| M1 | core | under way |",
+            "| M1 | core | Packages done, exit criteria open |",
+        );
+        let errs = run(&summary, DETAIL, &[]);
+        assert!(
+            errs.iter().any(|e| e.contains("`packages done` but M1.2")),
             "{errs:?}"
         );
     }
 
     #[test]
-    fn claims_in_their_forms() {
-        assert_eq!(claim(" under way: 17 of 18 packages in "), Some((17, 18)));
-        assert_eq!(claim(": all 8 packages in"), Some((8, 8)));
-        assert_eq!(claim(" complete (12 packages): workspace"), Some((12, 12)));
-        assert_eq!(claim(" work packages drafted"), None);
-        assert_eq!(
-            package_claims("M1.18 (2 h) · M0 complete (12 packages): x"),
-            vec![("0".to_owned(), 12, 12)]
+    fn table_and_milestones_agree() {
+        let errs = run(
+            &SUMMARY.replace("| M4 | adaptive | not started | — |\n", ""),
+            DETAIL,
+            &[],
+        );
+        assert!(errs.iter().any(|e| e.contains("no row for M4")), "{errs:?}");
+        let summary = SUMMARY.replace("| M4 |", "| M5 |");
+        let errs = run(&summary, DETAIL, &[]);
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("M5 is in the milestone table but")),
+            "{errs:?}"
+        );
+        let errs = run(&SUMMARY.replace("not started", "planned"), DETAIL, &[]);
+        assert!(
+            errs.iter().any(|e| e.contains("M4's state `planned`")),
+            "{errs:?}"
+        );
+        let errs = run(&SUMMARY.replace("| State |", "| Status |"), DETAIL, &[]);
+        assert!(
+            errs.iter().any(|e| e.contains("no `State` column")),
+            "{errs:?}"
+        );
+        let errs = run(&SUMMARY.replace("| Milestone |", "| Stage |"), DETAIL, &[]);
+        assert!(
+            errs.iter().any(|e| e.contains("no milestone table")),
+            "{errs:?}"
+        );
+    }
+
+    #[test]
+    fn bad_package_table_fails() {
+        let detail = DETAIL.replace("| M1.2 | b | 2 |", "| M1.2 | b | two |");
+        let errs = run(SUMMARY, &detail, &[]);
+        assert!(
+            errs.iter().any(|e| e.contains("M1.2: the estimate `two`")),
+            "{errs:?}"
         );
     }
 
     #[test]
     fn inserted_milestone_is_its_own() {
-        let m1b = "## M1b — usability\n\nBlocked by: —\n\n\
+        let m1b = "## M1b — usability (≈ 4 h)\n\nBlocked by: —\n\n\
                    | M1b.1 | e | 2 | ✓ #8 |\n| M1b.2 | f | 2 | |\n\n## M2 — UI";
         let detail = DETAIL.replace("## M2 — UI", m1b);
-        let summary = SUMMARY.replace("· M2:", "· M1b: 1 of 2 packages · M2:");
+        let summary = SUMMARY.replace(
+            "| M2 | UI |",
+            "| M1b | usability | under way | — |\n| M2 | UI |",
+        );
         assert_eq!(run(&summary, &detail, &[]), Vec::<String>::new());
-        // M1b's rows count for M1b, not M1, and its claim is checked against them.
-        let summary = SUMMARY.replace("· M2:", "· M1b: 2 of 2 packages · M2:");
-        let errs = run(&summary, &detail, &[]);
+        // M1b's rows count for M1b, not M1: M1b complete fails on M1b.2 alone.
+        let complete = summary.replace(
+            "| M1b | usability | under way |",
+            "| M1b | usability | complete |",
+        );
+        let errs = run(&complete, &detail, &[]);
         assert_eq!(errs.len(), 1, "{errs:?}");
         assert!(
-            errs[0].contains("for M1b, docs/roadmap.md has 1 of 2"),
+            errs[0].contains("M1b is `complete` but M1b.2 not"),
             "{errs:?}"
         );
         // A Blocked by line under M1b is M1b's, not M1's.
-        let detail = detail.replace("usability\n\nBlocked by: —", "usability\n\nBlocked by: D49");
-        let errs = run(SUMMARY, &detail, &[]);
+        let detail = detail.replace(
+            "usability (≈ 4 h)\n\nBlocked by: —",
+            "usability (≈ 4 h)\n\nBlocked by: D49",
+        );
+        let errs = run(&summary, &detail, &[]);
         assert!(
             errs.iter().any(|e| e.contains("M1b is blocked by D49")),
             "{errs:?}"

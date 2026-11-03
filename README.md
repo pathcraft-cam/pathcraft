@@ -43,7 +43,7 @@ system (`hardware.graphics.enable = true;`).
 
 | Document | Contents |
 |---|---|
-| [ROADMAP.md](ROADMAP.md) | One-page summary: stage, headline numbers, milestones, what's next |
+| [ROADMAP.md](ROADMAP.md) | One-page summary: stage, milestones and their state, what waits on the owner |
 | [docs/architecture.md](docs/architecture.md) | Crate layers, job model, toolpath IR, posts, G-code parser, command registry, determinism, multi-axis design |
 | [docs/oracle.md](docs/oracle.md) | The verifier: inputs, pipeline, tolerances, analytic tests, reference corpus (owner-owned) |
 | [docs/gcode.md](docs/gcode.md) | Safe G-code output subset, cross-controller hazards, parser specification |
