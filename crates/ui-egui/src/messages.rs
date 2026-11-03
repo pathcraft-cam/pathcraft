@@ -107,7 +107,7 @@ pub mod code {
     /// The file manager could not show the folder of exported files (M2b.23).
     pub const SHOW_FOLDER_FAILED: &str = "show_folder_failed";
 
-    pub const ALL: [&str; 26] = [
+    pub const ALL: [&str; 27] = [
         START_UP,
         INVALID_FIELD,
         NOTHING_CHANGED,
