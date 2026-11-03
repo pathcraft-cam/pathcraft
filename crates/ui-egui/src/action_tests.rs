@@ -23,6 +23,7 @@ use crate::files::FileKind;
 use crate::files::RecentFiles;
 use crate::harness::EngineDispatch;
 use crate::harness::FakeDialog;
+use crate::harness::FakeFolders;
 use crate::harness::Harness;
 use crate::harness::MemSettings;
 use crate::harness::Script;
@@ -75,6 +76,13 @@ fn input_files() -> SharedHost {
         (EXAMPLE_JOB, POCKET_JOB),
         (EXAMPLE_PART, POCKET_DXF),
     ])
+}
+
+/// The pocket's cut feed changed through its editor: the setup's program is out of date.
+fn edit_feed(s: &mut Script<'_, '_>, feed: &str) {
+    s.click("Operation pocket");
+    s.type_into("Cut feed (mm/min)", feed);
+    s.click("Apply operation");
 }
 
 /// Works every action of the table at least once (and each `on_failure` command), in an order
@@ -206,10 +214,25 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Setup top");
     s.choose("Verify against part", "block");
     s.click("Apply setup");
-    // Nothing calculated yet: the 3D view's empty state calculates the setup as the ribbon's
-    // Calculate setup does, then points to the findings (M2b.10).
+    // Nothing calculated yet: *Calculate* beside the status bar's lock reason (M2b.23)
+    // calculates the setup as the ribbon's Calculate setup does.
+    s.click(crate::status_bar::CALCULATE);
+    // An edit leaves the failing program out of date: the 3D view's empty state calculates
+    // the setup again (M2b.10), then points to the findings.
+    edit_feed(s, "990");
     s.click(crate::empty_state::CALCULATE);
     s.click(crate::empty_state::FINDINGS);
+    // Out of date again: *Calculate* beside the program node's export state (M2b.23).
+    edit_feed(s, "980");
+    s.click("Program of top");
+    s.click(crate::editors::CALCULATE_PROGRAM);
+    // Out of date again: Export asks first (D61); *Recalculate* fails verification and exports
+    // nothing.
+    edit_feed(s, "970");
+    s.click("Export");
+    s.type_into("Output file", "/w/failed.nc");
+    s.click("Export G-code");
+    s.click(crate::export::RECALCULATE);
     s.click("Toolpaths");
     s.click("Calculate setup");
     s.click("Calculate all");
@@ -240,8 +263,11 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     // The failure is in the Messages tab (and its toast); clearing it runs nothing.
     s.click("Messages");
     s.click("Clear messages");
+    // The three feed edits and the setup's verification against the block, undone.
     s.click("Job");
-    s.click("Undo");
+    for _ in 0..4 {
+        s.click("Undo");
+    }
     s.click("Part block");
     s.click("Remove part");
 
@@ -287,9 +313,26 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Export");
     s.type_into("Output file", "/w/out.nc");
     s.click("Export G-code");
+    // The toast names the file written; *Show folder* asks the file manager (M2b.23).
+    s.click(crate::export::SHOW_FOLDER);
     // The same through the native save dialog (M2b.5): a name without an extension gets .nc.
     dialog.pick("/w/out2");
     s.click("Export G-code…");
+    s.click(crate::export::DISMISS);
+    // The program node's export, through the dialog (M2b.23).
+    s.click("Program of top");
+    dialog.pick("/w/out3.nc");
+    s.click(crate::editors::EXPORT_PROGRAM);
+    // D61: an edit leaves the program out of date and Export asks first: *Cancel* exports
+    // nothing; *Recalculate* calculates the setup, then exports the new program through the
+    // dialog.
+    edit_feed(s, "1100");
+    s.click("Export G-code");
+    s.click(crate::export::CANCEL);
+    s.click("Program of top");
+    dialog.pick("/w/out4.nc");
+    s.click(crate::editors::EXPORT_PROGRAM);
+    s.click(crate::export::RECALCULATE);
 
     // Save as, Save, Open.
     s.click("Job");
@@ -370,6 +413,8 @@ struct Session {
     seen: Vec<Call>,
     files: BTreeMap<String, Vec<u8>>,
     job: Option<Value>,
+    /// The folders the file manager was asked to show (M2b.23).
+    folders: Vec<String>,
 }
 
 /// Runs `script` on a fresh shell over the recording engine, the input files, a fake dialog
@@ -382,6 +427,7 @@ fn session(recent: &RecentFiles, script: impl FnOnce(&mut Script<'_, '_>, &FakeD
         seen: Rc::clone(&seen),
     };
     let dialog = FakeDialog::default();
+    let folders = FakeFolders::default();
     let settings = MemSettings::over(&files);
     if !recent.entries().is_empty() {
         settings
@@ -397,6 +443,7 @@ fn session(recent: &RecentFiles, script: impl FnOnce(&mut Script<'_, '_>, &FakeD
     let shell = Shell::new(Box::new(recorder))
         .with_dialog(Box::new(dialog.clone()))
         .with_settings(Box::new(settings))
+        .with_file_manager(Box::new(folders.clone()))
         .with_examples(vec![example], None);
     let mut h: Harness<'_, Shell> = harness_sized(shell, TALL);
     let start = h.state().log().len();
@@ -414,6 +461,7 @@ fn session(recent: &RecentFiles, script: impl FnOnce(&mut Script<'_, '_>, &FakeD
         seen,
         files: files.files(),
         job: h.state().job().cloned(),
+        folders: folders.shown.borrow().clone(),
     }
 }
 
@@ -527,9 +575,15 @@ fn every_ui_action_maps_to_a_registry_id() {
         .filter_map(|r| r.error.as_ref().map(|e| e.0.as_str()))
         .collect();
     assert_eq!(codes, BTreeSet::from(["verification_failed"]));
+    // A recalculation that failed verification wrote nothing (D61); *Show folder* showed the
+    // folder of the files written, and ran no command (M2b.23).
+    assert!(!main.files.contains_key("/w/failed.nc"));
+    assert_eq!(main.folders, ["/w"]);
     for f in [
         "/w/out.nc",
         "/w/out2.nc",
+        "/w/out3.nc",
+        "/w/out4.nc",
         "/w/job.json",
         "/w/job2.pcjob.json",
         "/w/job3.json",

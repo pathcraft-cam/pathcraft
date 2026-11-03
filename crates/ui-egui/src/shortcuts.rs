@@ -9,7 +9,7 @@
 //! arrows, which step an open playback back and on) fire only while no widget has keyboard
 //! focus, so a focused button keeps *Space* and *Enter*; *Delete* also while a row of the job
 //! tree has it, whose arrow keys, Home, End and Enter are the tree's (M2b.24). None fires while
-//! the unsaved edits prompt is open.
+//! the unsaved edits prompt or the "Program out of date" prompt (D61) is open.
 
 use crate::Shell;
 use crate::actions::SHORTCUTS;
@@ -29,7 +29,8 @@ impl Shell {
     pub(crate) fn shortcuts(&mut self, ctx: &egui::Context) {
         self.basics.enter = None;
         ctx.data_mut(|d| d.insert_temp(history_id(), self.history_next()));
-        if self.basics.prompt.is_some() {
+        // Nor while Export asks to recalculate (D61, M2b.23).
+        if self.basics.prompt.is_some() || self.export_ui.ask.is_some() {
             return;
         }
         let typing = ctx.text_edit_focused();

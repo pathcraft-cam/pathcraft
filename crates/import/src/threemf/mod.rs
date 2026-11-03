@@ -57,7 +57,8 @@ pub struct Limits {
     pub max_ratio: u64,
     /// XML nodes of one part (the parser builds a tree of them).
     pub max_nodes: u32,
-    /// XML element nesting. The parser recurses per level, so this also bounds its stack.
+    /// XML element nesting, checked before the parser runs (our own bound on hostile input; the
+    /// parser itself no longer recurses per level since roxmltree 0.21.2).
     pub max_xml_depth: usize,
     /// Vertices read, and vertices of the result.
     pub max_vertices: usize,
@@ -456,7 +457,7 @@ fn utf8<'a>(bytes: &'a [u8], part: &str) -> Result<&'a str, ThreeMfError> {
     Ok(text.strip_prefix('\u{feff}').unwrap_or(text))
 }
 
-/// Parses XML without DTDs, after a linear scan rejects deep nesting (the parser recurses).
+/// Parses XML without DTDs, after a linear scan rejects deep nesting.
 fn parse_xml<'a>(
     text: &'a str,
     part: &str,
