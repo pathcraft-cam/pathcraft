@@ -66,7 +66,9 @@ fn marked(h: &Harness<'_, Shell>, label: &str) -> bool {
 #[test]
 fn the_origin_corner_picker_writes_the_formats_values() {
     let mut h = pocket_job();
-    // The origin's node shows it in words, and opens the setup's editor.
+    // The origin's node (in the setup's properties, folded at the start: M2c.6) shows it in
+    // words, and opens the setup's editor.
+    click(&mut h, "Unfold Properties of top");
     assert_eq!(
         h.get_by_label("Origin of top").value().as_deref(),
         Some("Origin, top front left corner · G54")

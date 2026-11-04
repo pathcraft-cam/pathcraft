@@ -376,6 +376,25 @@ impl<'h, 'a> Script<'h, 'a> {
         }
     }
 
+    /// Unfolds a setup's properties first, a step of its own, when `label` is a row of them
+    /// in the job tree and they are folded (M2c.6): a user unfolds the group first, so the
+    /// scripts keep clicking "Stock of top".
+    fn reveal(&mut self, label: &str) {
+        if let Some(group) = crate::job_tree::properties_group(label)
+            && self.h.state().tree_row(label).is_none()
+            && self
+                .h
+                .state()
+                .tree_row(&group)
+                .is_some_and(|r| r.folded == Some(true))
+        {
+            let unfold = format!("{}{group}", crate::job_tree::UNFOLD);
+            let from = self.h.state().log().len();
+            self.press(&unfold);
+            self.record(&unfold, from);
+        }
+    }
+
     /// The widget labelled `label`. A label of [`SHOWN_TWICE`] (one action under one name in
     /// two places, M2b.19) may be on screen twice: the ribbon's, drawn first, is the one.
     fn node<'s>(&'s self, label: &'s str) -> egui_kittest::Node<'s> {
@@ -396,6 +415,7 @@ impl<'h, 'a> Script<'h, 'a> {
 
     /// Clicks the widget labelled `label`.
     pub fn click(&mut self, label: &str) {
+        self.reveal(label);
         let from = self.h.state().log().len();
         self.press(label);
         self.record(label, from);
@@ -417,6 +437,7 @@ impl<'h, 'a> Script<'h, 'a> {
 
     /// Clicks the button labelled `label`, for a label another widget shares.
     pub fn click_button(&mut self, label: &str) {
+        self.reveal(label);
         let from = self.h.state().log().len();
         let role = egui::accesskit::Role::Button;
         self.h.get_by_role_and_label(role, label).scroll_to_me();
@@ -479,6 +500,7 @@ impl<'h, 'a> Script<'h, 'a> {
 
     /// Replaces the text of the field labelled `label`, as a user selecting it all and typing.
     pub fn type_into(&mut self, label: &str, text: &str) {
+        self.reveal(label);
         let from = self.h.state().log().len();
         self.press(label);
         self.h.key_press_modifiers(Modifiers::COMMAND, Key::A);
@@ -522,6 +544,53 @@ impl<'h, 'a> Script<'h, 'a> {
         self.h.event(egui::Event::ModifiersChanged(Modifiers::NONE));
         self.h.run();
         self.record(label, from);
+    }
+
+    /// Drags the widget labelled `from` with the primary button to `to` (points), in a few
+    /// moves, and drops it there: a step labelled `label` (a [`crate::actions::GESTURES`]
+    /// name), the job tree's drag of an operation's row (M2c.7).
+    pub fn drag(&mut self, label: &str, from: &str, to: egui::Pos2) {
+        let start = self.log_len();
+        self.hold(from, to);
+        self.h.event(egui::Event::PointerButton {
+            pos: to,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        self.h.run();
+        self.h.remove_cursor();
+        self.h.run();
+        self.record(label, start);
+    }
+
+    /// Presses the primary button on the widget labelled `from` and moves the pointer to `to`
+    /// in a few moves, keeping the button down: a drag in progress (for a snapshot). It is no
+    /// step; [`Script::drag`] drops it.
+    pub fn hold(&mut self, from: &str, to: egui::Pos2) {
+        self.node(from).scroll_to_me();
+        self.h.run();
+        let at = self.node(from).rect().center();
+        self.h.hover_at(at);
+        self.h.run();
+        self.h.drag_at(at);
+        self.h.run();
+        for k in 1..=4u8 {
+            self.h.hover_at(at.lerp(to, f32::from(k) / 4.0));
+            self.h.run();
+        }
+    }
+
+    /// Where to drop a dragged row of the job tree for it to go just before the row labelled
+    /// `row` (`after`: just after it): a quarter of a row above or below the row's middle.
+    pub fn tree_drop_point(&self, row: &str, after: bool) -> egui::Pos2 {
+        let r = self.h.get_by_label(row).rect();
+        let dy = crate::job_tree::ROW_HEIGHT / 4.0;
+        r.center() + egui::vec2(0.0, if after { dy } else { -dy })
+    }
+
+    fn log_len(&self) -> usize {
+        self.h.state().log().len()
     }
 
     /// Drops files onto the window (a step labelled `label`, a [`crate::actions::DROPS`] name).

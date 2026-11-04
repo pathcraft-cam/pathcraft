@@ -165,6 +165,18 @@ const SCREENS: &[&str] = &[
     // its half height, both filled on the picker, the pointer on the middle of the front with
     // its tooltip.
     "placement-picker",
+    // The job tree's structure (M2c.6): the top-level nodes as headings; the calculated pocket
+    // job's setup with its properties folded (showing the stock) and its operations' group
+    // selected, which the inspector lists; the properties unfolded, the stock selected; and a
+    // setup without operations whose folded Operations group carries the next step.
+    "tree-structure",
+    "tree-properties",
+    "tree-folded-group",
+    // The run order in the job tree (M2c.7): the pocket job with a facing pass after the
+    // pocket, the facing selected, the pointer on its bin with the bin's tooltip; and
+    // the facing's row dragged above the pocket, the line showing where it goes.
+    "tree-bin",
+    "tree-drag",
 ];
 
 /// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
@@ -172,7 +184,8 @@ const SCREENS: &[&str] = &[
 /// there. `picked-contour`: the drawing's contour picked while the pocket is
 /// edited, the pointer over it; `picked-segment`: a cut segment of the calculated job picked,
 /// its line in the G-code tab, the pointer over it. The setup screens scroll the origin's
-/// corner picker into view.
+/// corner picker into view. `tree-bin` hovers the facing's bin in the job tree, `tree-drag`
+/// holds the facing's row dragged above it (M2c.7).
 fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
     match name {
         "placement-picker" => {
@@ -216,6 +229,14 @@ fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             let (_, pos) = pathcraft_ui_egui::harness::pickable_segment(s.h, cut)
                 .ok_or("no cut segment to pick")?;
             s.hover_at("3D view", pos);
+        }
+        "tree-bin" => {
+            let bin = s.h.get_by_label("Remove operation face").rect().center();
+            s.hover_at("job tree", bin);
+        }
+        "tree-drag" => {
+            let to = s.tree_drop_point("Operation pocket", false);
+            s.hold("Operation face", to);
         }
         // The marked stepover in view, the footer below it.
         "editor-changed" => {
@@ -290,9 +311,8 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Messages");
             return Ok(());
         }
-        "placement" | "placed" | "part-outside" | "placement-picker" | "op-library-tool" => {
-            PocketStage::Setup
-        }
+        "placement" | "placed" | "part-outside" | "placement-picker" | "op-library-tool"
+        | "tree-folded-group" => PocketStage::Setup,
         "tree-placeholders" => {
             s.click("New job");
             s.click("To do: import a part");
@@ -316,6 +336,31 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Tool");
         }
         "tree-calculate" => s.click("To do: calculate top"),
+        "tree-structure" => {
+            s.click("Calculate all");
+            s.click("Operations of top");
+        }
+        "tree-properties" => {
+            s.click("Unfold Properties of top");
+            s.click("Stock of top");
+        }
+        "tree-folded-group" => {
+            s.click("Setup top");
+            s.click("Fold Operations of top");
+        }
+        "tree-bin" | "tree-drag" => {
+            s.click("Add facing");
+            for (label, text) in [
+                ("Operation id", "face"),
+                ("Spindle (rpm)", "18000"),
+                ("Cut feed (mm/min)", "1200"),
+                ("Plunge feed (mm/min)", "300"),
+            ] {
+                s.type_into(label, text);
+            }
+            s.click("Add the operation");
+            s.click("Operation face");
+        }
         "tree-failed-operation" => {
             // A profile around the drawing's outside, whose cutter reaches x 76 mm, and the
             // pocket inside it; verified against the block moved to start at x 75 mm, which

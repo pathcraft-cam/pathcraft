@@ -256,12 +256,8 @@ fn delete_view_and_playback_keys_run_their_buttons() {
     // A part: the inspector's Remove part.
     let part = removes(&mut f, &["Part plate"], "Remove part");
     assert_eq!(part[0].1["summary"], "remove part plate");
-    // The pocket: the ribbon's Remove operation.
-    let op = removes(
-        &mut f,
-        &["Operation pocket", "Toolpaths"],
-        "Remove operation",
-    );
+    // The pocket: the bin on its row (M2c.7).
+    let op = removes(&mut f, &["Operation pocket"], "Remove operation pocket");
     assert_eq!(op, [("op.remove".into(), json!({ "id": "pocket" }))]);
     // A tool of the job: the inspector's Remove tool.
     let tool = removes(&mut f, &["Tool flat6"], "Remove tool");
@@ -588,7 +584,7 @@ fn undo_and_redo_name_their_step() {
         f.type_into(label, text);
     }
     f.click("Add the operation");
-    f.click("Move up");
+    f.key(Modifiers::ALT, Key::ArrowUp);
     f.click("Job");
     f.h.get_by_label("Undo").hover();
     f.h.run();
