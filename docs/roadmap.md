@@ -233,7 +233,7 @@ Exit criteria:
 - [ ] The M2 UI tests still pass: the scripted pocket job is byte-identical to the CLI result,
   and every UI action maps to a registry id.
 
-## M2c — UI review 2 (≈ 76 h)
+## M2c — UI review 2 (≈ 82 h)
 
 Blocked by: —
 
@@ -258,6 +258,7 @@ fold chevron of a selected tree row, the bottom panel's height per tab).
 | M2c.9 | A ribbon of buttons: no input fields, drop-downs or checkboxes in it; the machine is chosen on the Machine node, a file's units (inches) at import and in the part's inspector, the typed-path fields go (the UI tests use the fake file dialog) | 6 | |
 | M2c.10 | One setup stays quiet: a new job has its setup from the start, and the job tree shows the setup level only once there are two; the rest of the UI says "setup" only then | 8 | |
 | M2c.11 | Nothing selected: a click into empty space in the job tree or the 3D view clears the selection, and the inspector shows the job's overview (name, machine, parts, setups, each program's state) | 4 | |
+| M2c.12 | Selection filter (owner, 2026-11-04): a filter button in the 3D view (an icon with a popover, not a permanent panel) chooses which kinds a click and the hover highlight pick: parts, drawing contours, toolpath segments (later STEP faces and edges, stock, fixtures and keep-outs; locked parts with M5's nesting); the button marks a filter that is not "everything". While an operation's geometry is chosen the filter switches to what that operation can use (contours for profile and pocket, circles for drilling, a part for facing): the kinds it cannot use are greyed out and cannot be switched on, and the user chooses freely among the ones it can; leaving the geometry choice restores the filter before it. The pick rules of M2b.6 apply within the filter | 6 | |
 
 Exit criteria:
 - [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id` and the byte-identical pocket script pass.
