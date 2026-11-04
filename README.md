@@ -41,7 +41,10 @@ driver comes from the system (`hardware.graphics.enable = true;`).
 
 The full check, `cargo xtask ci`, also needs cargo-deny and wasmtime. On other Linux machines,
 including a cloud environment's setup script, `scripts/install-tools.sh` installs them pinned and
-checksum-verified (into `~/.local/bin`, or the prefix given as its argument).
+checksum-verified (into `~/.local/bin`, or the prefix given as its argument). On Windows,
+`powershell -ExecutionPolicy Bypass -File scripts\install-tools.ps1` does the same (into
+`%LOCALAPPDATA%\pathcraft-tools\bin`, or `-Prefix <dir>`). Elsewhere, build them with
+`cargo install --locked cargo-deny@0.20.2 wasmtime-cli@49.0.4`.
 
 ## Documents
 
