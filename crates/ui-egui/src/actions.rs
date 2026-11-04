@@ -70,10 +70,7 @@ pub const ACTIONS: &[Action] = &[
     // Ribbon, Geometry tab: the file is read and hashed, then added to the job.
     act("Import part", &["part.import", "job.edit"]),
     act("Import part…", &["part.import", "job.edit"]),
-    // Ribbon, Toolpaths tab.
-    act("Move up", &["op.move"]),
-    act("Move down", &["op.move"]),
-    act("Remove operation", &["op.remove"]),
+    // Ribbon, Toolpaths tab. The run order is the job tree's (M2c.7): [`ROWS`], [`GESTURES`].
     calculate("Calculate setup"),
     // The strip beside the ribbon tabs.
     calculate("Calculate all"),
@@ -163,9 +160,12 @@ pub const ACTIONS: &[Action] = &[
 /// Buttons whose label ends in data, by the prefix of their label: the rows of the start
 /// screen and the *Open recent* menu (M2b.5; the rest is the file,
 /// [`crate::files::recent_label`]): a recent job opens, a recent part is imported into the
-/// open job or a new one, an example job opens; and a job tool's *Save as preset for
-/// <material>* (M2b.25), the active setup's stock material.
+/// open job or a new one, an example job opens; a job tool's *Save as preset for
+/// <material>* (M2b.25), the active setup's stock material; and the bin on an operation's row
+/// in the job tree (M2c.7, *Remove operation pocket*), which removes it with no question (Undo
+/// brings it back).
 pub const ROWS: &[Action] = &[
+    act(crate::job_tree::REMOVE_OP, &["op.remove"]),
     act(crate::files::RECENT_JOB, &["job.open"]),
     act(
         crate::files::RECENT_PART,
@@ -183,6 +183,16 @@ pub const SAVE_PRESET: &str = "Save as preset for ";
 pub const DROPS: &[Action] = &[
     act("Drop a job file", &["job.open"]),
     act("Drop a part file", &["part.import", "job.new", "job.edit"]),
+];
+
+/// What the pointer and the keys do without a button (M2c.7): an operation's row dragged to
+/// another place among its setup's operations in the job tree, and *Alt+Up* and *Alt+Down* on
+/// the selected operation; each one `op.move` with its new place, one undo step. The UI tests
+/// do them by these names.
+pub const GESTURES: &[Action] = &[
+    act(crate::job_tree::DRAG_OP, &["op.move"]),
+    act(crate::job_tree::MOVE_UP, &["op.move"]),
+    act(crate::job_tree::MOVE_DOWN, &["op.move"]),
 ];
 
 /// The playback bar's controls (M2.6, M2b.22) other than *Refresh stock*: they move the step
@@ -402,6 +412,7 @@ const fn key(
 const CTRL: egui::Modifiers = egui::Modifiers::COMMAND;
 const CTRL_SHIFT: egui::Modifiers = egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT);
 const PLAIN: egui::Modifiers = egui::Modifiers::NONE;
+const ALT: egui::Modifiers = egui::Modifiers::ALT;
 
 /// Every keyboard shortcut, in the order they are looked for. A shortcut matches with Shift
 /// held too, so those with Shift come first (*Ctrl+Shift+S* before *Ctrl+S*).
@@ -416,12 +427,26 @@ pub const SHORTCUTS: &[Shortcut] = &[
     key(CTRL_SHIFT, egui::Key::Z, &["Redo"], When::NotTyping),
     key(CTRL, egui::Key::Z, &["Undo"], When::NotTyping),
     key(CTRL, egui::Key::Y, &["Redo"], When::NotTyping),
+    // The selected operation one place earlier or later in its setup's run order (M2c.7): a
+    // text field moves its cursor with them.
+    key(
+        ALT,
+        egui::Key::ArrowUp,
+        &[crate::job_tree::MOVE_UP],
+        When::NotTyping,
+    ),
+    key(
+        ALT,
+        egui::Key::ArrowDown,
+        &[crate::job_tree::MOVE_DOWN],
+        When::NotTyping,
+    ),
     // The node selected in the job tree (M2b.17): an operation, a part, a tool, a setup.
     key(
         PLAIN,
         egui::Key::Delete,
         &[
-            "Remove operation",
+            crate::job_tree::REMOVE_OP,
             "Remove part",
             "Remove tool",
             "Remove setup",
@@ -516,11 +541,12 @@ pub fn with_shortcut(ctx: &egui::Context, text: &str, label: &str) -> String {
     }
 }
 
-/// The action labelled `label`: a button, a row by its prefix ([`ROWS`]) or a drop.
+/// The action labelled `label`: a button, a row by its prefix ([`ROWS`]), a drop or a gesture.
 pub fn action(label: &str) -> Option<&'static Action> {
     ACTIONS
         .iter()
         .chain(DROPS)
+        .chain(GESTURES)
         .find(|a| a.label == label)
         .or_else(|| ROWS.iter().find(|a| label.starts_with(a.label)))
 }
@@ -559,7 +585,7 @@ mod tests {
         labels.extend(OPENERS.iter().map(|(o, _)| *o));
         labels.extend(LOCAL);
         labels.extend(PLAYBACK);
-        labels.extend(ROWS.iter().chain(DROPS).map(|a| a.label));
+        labels.extend(ROWS.iter().chain(DROPS).chain(GESTURES).map(|a| a.label));
         let n = labels.len();
         labels.sort_unstable();
         labels.dedup();
@@ -609,6 +635,17 @@ mod tests {
         assert_eq!(text("Save as…").as_deref(), Some("Ctrl+Shift+S"));
         assert_eq!(text("Top").as_deref(), Some("1"));
         assert_eq!(text("Remove part").as_deref(), Some("Delete"));
+        // The run order's keys (M2c.7); the bin names Delete.
+        assert_eq!(text(crate::job_tree::MOVE_UP).as_deref(), Some("Alt+Up"));
+        assert_eq!(
+            text(crate::job_tree::MOVE_DOWN).as_deref(),
+            Some("Alt+Down")
+        );
+        assert_eq!(text(crate::job_tree::REMOVE_OP).as_deref(), Some("Delete"));
+        assert_eq!(
+            tooltip("Remove operation pocket").as_deref(),
+            Some("Runs op.remove")
+        );
         assert_eq!(text("Pause").as_deref(), Some("Space"));
         assert_eq!(text("Back").as_deref(), Some("Left"));
         assert_eq!(text("Forward").as_deref(), Some("Right"));

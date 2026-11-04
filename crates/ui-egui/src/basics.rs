@@ -200,10 +200,40 @@ impl Shell {
         }
     }
 
-    /// *Remove operation* (the ribbon's button and Delete): `op.remove`.
+    /// An operation's removal (the bin on its row in the job tree, and Delete, M2c.7):
+    /// `op.remove`.
     pub(crate) fn remove_operation(&mut self, id: &str) {
         self.begin(Scope::Edit(format!("op:{id}")));
         self.edit("op.remove", json!({ "id": id }));
+    }
+
+    /// The operation `id` moved to `index` of its setup's run order, counted without it (a drag
+    /// in the job tree, *Alt+Up* and *Alt+Down*, M2c.7): `op.move`, one undo step.
+    pub(crate) fn move_operation(&mut self, id: &str, index: usize) {
+        self.begin(Scope::Edit(format!("op:{id}")));
+        self.edit("op.move", json!({ "id": id, "index": index }));
+    }
+
+    /// *Alt+Up* and *Alt+Down* (M2c.7): the selected operation one place earlier, or `later`;
+    /// nothing at either end of its setup or with no operation selected.
+    pub(crate) fn step_operation(&mut self, later: bool) {
+        let Selection::Op(id) = self.ws.selection.clone() else {
+            return;
+        };
+        let Some(j) = self.ws.job.as_ref() else {
+            return;
+        };
+        let Some((s, o)) = j.find_op(&id) else {
+            return;
+        };
+        let to = if later {
+            o.checked_add(1)
+        } else {
+            o.checked_sub(1)
+        };
+        if let Some(to) = to.filter(|t| *t < j.ops(s).len()) {
+            self.move_operation(&id, to);
+        }
     }
 
     /// *Remove part* (the inspector's button and Delete): `job.edit` removing it.
@@ -240,9 +270,9 @@ impl Shell {
 
     /// Delete: removes the node selected in the job tree (M2b.17): an operation, a part, a
     /// tool of the job, or a setup (the setup's own node; one of its stock, origin,
-    /// workholding or clearance nodes, or its program, removes nothing). Anything else (the
-    /// machine, a group, a library tool, the editor of a new item, a placeholder row of the
-    /// tree) removes nothing.
+    /// workholding or clearance nodes, one of its groups, or its program, removes nothing).
+    /// Anything else (the machine, a group, a library tool, the editor of a new item, a
+    /// placeholder row of the tree) removes nothing.
     pub(crate) fn delete_selected(&mut self) {
         match self.ws.selection.clone() {
             Selection::Op(id) => self.remove_operation(&id),
@@ -262,6 +292,7 @@ impl Shell {
             | Selection::LibraryTool(_)
             | Selection::Parts
             | Selection::SetupItem(..)
+            | Selection::Group(..)
             | Selection::NewSetup
             | Selection::NewOp(_)
             | Selection::Program(_)

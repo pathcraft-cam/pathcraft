@@ -171,6 +171,9 @@ pub enum Selection {
     /// One aspect of a setup (its stock, origin, workholding or clearance): the setup's
     /// editor, scrolled to it.
     SetupItem(String, SetupItem),
+    /// One of a setup's two groups in the job tree (M2c.6): its properties (the setup's
+    /// editor) or its operations (what they are, and where one is added).
+    Group(String, SetupGroup),
     /// A new setup, not yet added.
     NewSetup,
     Op(String),
@@ -191,6 +194,24 @@ pub enum SetupItem {
     Origin,
     Workholding,
     Clearance,
+}
+
+/// The groups of a setup's rows in the job tree (M2c.6): its properties (the [`SetupItem`]s)
+/// and its operations, each a row of its own that folds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SetupGroup {
+    Properties,
+    Operations,
+}
+
+impl SetupGroup {
+    /// Its name in the tree and in its row's label ("Properties of top").
+    pub fn label(self) -> &'static str {
+        match self {
+            SetupGroup::Properties => "Properties",
+            SetupGroup::Operations => "Operations",
+        }
+    }
 }
 
 impl SetupItem {
@@ -227,7 +248,10 @@ impl Selection {
     /// it, its program, or one of its operations (looked up in `job`).
     pub(crate) fn setup<'a>(&'a self, job: Option<&'a JobState>) -> Option<&'a str> {
         match self {
-            Selection::Setup(s) | Selection::SetupItem(s, _) | Selection::Program(s) => Some(s),
+            Selection::Setup(s)
+            | Selection::SetupItem(s, _)
+            | Selection::Group(s, _)
+            | Selection::Program(s) => Some(s),
             Selection::Todo(t) => t.setup(),
             Selection::Op(id) => {
                 let j = job?;
@@ -431,7 +455,10 @@ impl Shell {
             (Selection::Part(id), Some(j)) => j.position("parts", id).is_none(),
             (Selection::Tool(id), Some(j)) => j.position("tools", id).is_none(),
             (
-                Selection::Setup(id) | Selection::SetupItem(id, _) | Selection::Program(id),
+                Selection::Setup(id)
+                | Selection::SetupItem(id, _)
+                | Selection::Group(id, _)
+                | Selection::Program(id),
                 Some(j),
             ) => j.setup_index(id).is_none(),
             (Selection::LibraryTool(id), Some(_)) => self.library.tool(id).is_none(),
