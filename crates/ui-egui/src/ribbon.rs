@@ -26,9 +26,10 @@
 //! * Geometry: Import (Import part… with the file dialog, and *Type a path…* with the part
 //!   file's path and Import part), Parts (where a part is moved, rotated, scaled and mirrored);
 //! * Toolpaths: Add 2D, and Add 3D once the job format has 3D operations (one button per
-//!   operation kind), Order (Move up, Move down, Remove operation), and Calculate (Calculate
-//!   setup) while the job has more than one setup: with one, the strip's Calculate all is the
-//!   same action;
+//!   operation kind), and Calculate (Calculate setup) while the job has more than one setup:
+//!   with one, the strip's Calculate all is the same action. The run order is the job tree's
+//!   (M2c.7: an operation's row dragged, its bin, *Alt+Up*, *Alt+Down* and *Delete*), so the
+//!   ribbon has no buttons for it;
 //! * Simulation: Playback (Simulate), Verification (Open the Verify tab, and the setup's state);
 //! * Export: Output (Export G-code… with the file dialog, and *Type a path…* with the
 //!   program's path and Export G-code). Verifying a program from elsewhere is a CLI command
@@ -117,7 +118,6 @@ pub fn groups(tab: RibbonTab, setups: usize) -> Vec<&'static str> {
             if OP_KINDS.iter().any(|(k, _)| KINDS_3D.contains(k)) {
                 g.push("Add 3D");
             }
-            g.push("Order");
             if setups > 1 {
                 g.push("Calculate");
             }
@@ -150,9 +150,6 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         "Add Z-level roughing" => Icon::ZLevel,
         "Add raster finishing" => Icon::Raster,
         "Add waterline" => Icon::Waterline,
-        "Move up" => Icon::MoveUp,
-        "Move down" => Icon::MoveDown,
-        "Remove operation" => Icon::Remove,
         "Calculate setup" | "Calculate all" => Icon::Calculate,
         SIMULATE => Icon::Simulate,
         crate::editors::SHOW_REPORT => Icon::Report,
@@ -205,9 +202,6 @@ pub fn what(label: &str) -> Option<&'static str> {
         "Add waterline" => {
             "Opens the editor of a new waterline: passes along the level contours of a 3D part"
         }
-        "Move up" => "Runs the selected operation one place earlier",
-        "Move down" => "Runs the selected operation one place later",
-        "Remove operation" => "Removes the selected operation",
         "Calculate setup" => {
             "Makes the active setup's toolpaths and G-code and checks them in the verifier"
         }
@@ -893,50 +887,6 @@ impl Shell {
         if groups(RibbonTab::Toolpaths, setups).contains(&"Add 3D") {
             theme::ribbon_group(ui, "Add 3D", |ui| add(ui, self, true));
         }
-        let selected = match (&self.ws.selection, &self.ws.job) {
-            (Selection::Op(id), Some(j)) => j.find_op(id).map(|(s, o)| (id.clone(), s, o)),
-            _ => None,
-        };
-        let len = selected
-            .as_ref()
-            .and_then(|(_, s, _)| self.ws.job.as_ref().map(|j| j.ops(*s).len()))
-            .unwrap_or(0);
-        let up = match &selected {
-            None => Err("Select an operation first"),
-            Some((_, _, 0)) => Err("It runs first already"),
-            Some(_) => Ok(()),
-        };
-        let down = match &selected {
-            None => Err("Select an operation first"),
-            Some((_, _, o)) if o + 1 >= len => Err("It runs last already"),
-            Some(_) => Ok(()),
-        };
-        let any = if selected.is_some() {
-            Ok(())
-        } else {
-            Err("Select an operation first")
-        };
-        theme::ribbon_group(ui, "Order", |ui| {
-            theme::ribbon_stack(ui, |ui| {
-                if ribbon_button(ui, "Move up", Size::Small, up)
-                    && let Some((id, _, o)) = &selected
-                {
-                    self.begin(Scope::Edit(format!("op:{id}")));
-                    self.edit("op.move", json!({ "id": id, "index": o.saturating_sub(1) }));
-                }
-                if ribbon_button(ui, "Move down", Size::Small, down)
-                    && let Some((id, _, o)) = &selected
-                {
-                    self.begin(Scope::Edit(format!("op:{id}")));
-                    self.edit("op.move", json!({ "id": id, "index": o + 1 }));
-                }
-                if ribbon_button(ui, "Remove operation", Size::Small, any)
-                    && let Some((id, _, _)) = &selected
-                {
-                    self.remove_operation(id);
-                }
-            });
-        });
         // With one setup the strip's Calculate all is this action: one name for it (M2b.19).
         if groups(RibbonTab::Toolpaths, setups).contains(&"Calculate") {
             theme::ribbon_group(ui, "Calculate", |ui| {

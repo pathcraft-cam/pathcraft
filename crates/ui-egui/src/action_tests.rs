@@ -10,6 +10,7 @@ use crate::Shell;
 use crate::actions::ACTIONS;
 use crate::actions::DROPS;
 use crate::actions::FOLLOW;
+use crate::actions::GESTURES;
 use crate::actions::LOCAL;
 use crate::actions::LOCAL_PREFIXES;
 use crate::actions::ON_LEAVE;
@@ -214,13 +215,28 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Add facing");
     facing_feeds(s);
     s.click("Add the operation");
-    s.click("Move up");
-    s.click("Move down");
+    // The run order in the job tree (M2c.7): the keys, and the facing's row dragged before the
+    // pocket and back after it.
+    s.key(
+        crate::job_tree::MOVE_UP,
+        egui::Modifiers::ALT,
+        egui::Key::ArrowUp,
+    );
+    s.key(
+        crate::job_tree::MOVE_DOWN,
+        egui::Modifiers::ALT,
+        egui::Key::ArrowDown,
+    );
+    let first = s.tree_drop_point("Operation pocket", false);
+    s.drag(crate::job_tree::DRAG_OP, "Operation op-1", first);
+    let last = s.tree_drop_point("Operation pocket", true);
+    s.drag(crate::job_tree::DRAG_OP, "Operation op-1", last);
     s.type_into("Cut feed (mm/min)", "1100");
     s.click("Apply operation");
     s.choose("Tool", FLAT3);
     s.click("Apply operation");
-    s.click("Remove operation");
+    // The bin on its row.
+    s.click("Remove operation op-1");
 
     // Verification fails: the pocket verified against the 100 × 60 × 20 mm block, which it
     // cuts into. Both Calculate actions then ask sim.render_png for the findings' points.
@@ -573,8 +589,8 @@ const START_SCREEN: [StartScript; 8] = [
 ///
 /// * every button the shell showed is in the table, opens an editor, or is listed as running
 ///   nothing (`crate::actions`): the table is the complete list;
-/// * every action of the table, every row kind and every drop ran, and each ran every command
-///   the table names for it.
+/// * every action of the table, every row kind, every drop and every gesture (the job tree's
+///   drag and keys, M2c.7) ran, and each ran every command the table names for it.
 #[test]
 fn every_ui_action_maps_to_a_registry_id() {
     let mut sessions = vec![session(&RecentFiles::default(), every_action)];
@@ -629,10 +645,10 @@ fn every_ui_action_maps_to_a_registry_id() {
             a.label
         );
     }
-    for a in DROPS {
+    for a in DROPS.iter().chain(GESTURES) {
         assert!(labels.contains(a.label), "never {}", a.label);
     }
-    for a in ACTIONS.iter().chain(ROWS).chain(DROPS) {
+    for a in ACTIONS.iter().chain(ROWS).chain(DROPS).chain(GESTURES) {
         let got = ran.get(a.label).cloned().unwrap_or_default();
         let all = a
             .commands
