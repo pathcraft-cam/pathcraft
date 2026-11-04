@@ -16,10 +16,12 @@ let
     libxkbcommon
     vulkan-loader
     libGL
-    xorg.libX11
-    xorg.libXcursor
-    xorg.libXrandr
-    xorg.libXi
+    # The X11 libraries under their current names; nixpkgs before the rename (the `xorg`
+    # package set, deprecated) has only the old ones.
+    (pkgs.libx11 or pkgs.xorg.libX11)
+    (pkgs.libxcursor or pkgs.xorg.libXcursor)
+    (pkgs.libxrandr or pkgs.xorg.libXrandr)
+    (pkgs.libxi or pkgs.xorg.libXi)
   ];
 in
 pkgs.mkShell {
