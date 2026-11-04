@@ -491,8 +491,9 @@ impl Shell {
         if let Some((Err(e), base)) = checked {
             for (pointer, message) in validator_problems(&e) {
                 let rel = pointer.as_deref().and_then(|p| inside(p, &base));
-                match rel.and_then(|r| probe.field_key(r)) {
-                    Some(k) => {
+                match rel.and_then(|r| Some((probe.field_key(r)?, r))) {
+                    Some((k, r)) => {
+                        let message = probe.mark_text(r, &message);
                         let text = match found.remove(&k) {
                             Some(e) if e != message => format!("{e}; {message}"),
                             _ => message,

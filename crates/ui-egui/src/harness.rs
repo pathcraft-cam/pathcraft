@@ -623,15 +623,15 @@ pub fn pickable_segment(
     None
 }
 
-/// Fills in the new setup's editor (after *Add setup*): id `id`, a box stock from the origin
-/// to `max` (mm), aluminium, and the coordinate origin on the stock's top front left corner,
-/// clicked in the origin corner picker (M2b.15). None of these has a default in the format, so
-/// each is given.
-pub fn fill_new_setup(s: &mut Script<'_, '_>, id: &str, max: [u32; 3]) {
+/// Fills in the new setup's editor (after *Add setup*): id `id`, a box stock of `size` (mm)
+/// where the editor places it by default (centred on the part, the part's top on the stock's
+/// top, M2c.3; from the job frame's zero without a part), aluminium, and the coordinate origin
+/// on the stock's top front left corner, clicked in the origin corner picker (M2b.15). None of
+/// these but the placement has a default, so each is given.
+pub fn fill_new_setup(s: &mut Script<'_, '_>, id: &str, size: [u32; 3]) {
     s.type_into("Setup id", id);
-    for (axis, max) in ["x", "y", "z"].into_iter().zip(max) {
-        s.type_into(&format!("Stock min (mm) {axis}"), "0");
-        s.type_into(&format!("Stock max (mm) {axis}"), &max.to_string());
+    for (axis, size) in ["x", "y", "z"].into_iter().zip(size) {
+        s.type_into(&format!("Stock size (mm) {axis}"), &size.to_string());
     }
     s.choose("Material", "Aluminium");
     s.click("Origin: top front left corner");
@@ -658,9 +658,9 @@ pub fn build_part_setup(s: &mut Script<'_, '_>, part_path: &str) -> Result<(), S
     s.click("Job");
     s.click("Add setup");
     s.type_into("Setup id", "top");
-    s.choose_combo("Stock", "Box around a part");
+    s.choose_combo("Stock", "Part plus margins");
     s.choose("Stock part", &part);
-    s.type_into("Stock offset (mm)", "2");
+    s.type_into("Margin (mm)", "2");
     s.choose("Material", "Aluminium");
     s.click("Origin: top front left corner");
     s.click("Add the setup");
@@ -765,7 +765,10 @@ pub fn build_pocket_job_to(
         return Ok(());
     }
 
-    // Job tab: a setup, edited in the inspector; it becomes the active setup.
+    // Job tab: a setup, edited in the inspector; it becomes the active setup. Its stock is
+    // 80 × 60 × 15 mm, centred on the drawing (10 to 70 by 10 to 50, at Z 15) with the
+    // drawing on its top, the default placement: the corpus job's box from 0, 0, 0 to 80, 60,
+    // 15.
     s.click("Job");
     s.click("Add setup");
     fill_new_setup(s, "top", [80, 60, 15]);

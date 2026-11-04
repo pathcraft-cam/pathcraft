@@ -134,8 +134,7 @@ fn a_new_setup_picks_its_origin_on_the_drawing() {
     );
     type_into(&mut h, "Setup id", "flip");
     for axis in ["x", "y", "z"] {
-        type_into(&mut h, &format!("Stock min (mm) {axis}"), "0");
-        type_into(&mut h, &format!("Stock max (mm) {axis}"), "10");
+        type_into(&mut h, &format!("Stock size (mm) {axis}"), "10");
     }
     choose(&mut h, "Material", "Circuit board (PCB)");
     click(&mut h, "Add the setup");

@@ -160,6 +160,10 @@ const SCREENS: &[&str] = &[
     "tree-calculate",
     "tree-failed-operation",
     "op-library-tool",
+    // The stock by its size (M2c.3): the pocket's stock as its sizes and where the part sits
+    // in it (no corners shown), and a new setup's stock as the part plus a margin.
+    "stock-size",
+    "stock-margins",
 ];
 
 /// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
@@ -234,6 +238,15 @@ fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         "failed-locate" => {
             s.click("Verify");
             s.click_first("Locate");
+        }
+        // The stock's fields in view.
+        "stock-size" => {
+            s.h.get_by_label("Part in stock Z").scroll_to_me();
+            s.h.run();
+        }
+        "stock-margins" => {
+            s.h.get_by_label("Margin (mm)").scroll_to_me();
+            s.h.run();
         }
         // The origin's corner picker in view.
         "setup-origin" | "new-setup" => {
@@ -498,6 +511,15 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Undo");
         }
         "setup-origin" => s.click("Origin of top"),
+        "stock-size" => s.click("Stock of top"),
+        "stock-margins" => {
+            s.click("Job");
+            s.click("Add setup");
+            s.type_into("Setup id", "margins");
+            s.choose_combo("Stock", "Part plus margins");
+            s.choose("Stock part", "plate");
+            s.type_into("Margin (mm)", "2");
+        }
         "new-setup" => {
             s.click("Job");
             s.click("Add setup");

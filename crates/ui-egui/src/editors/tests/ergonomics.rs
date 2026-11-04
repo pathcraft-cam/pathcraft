@@ -196,7 +196,7 @@ fn every_editor_of_the_job_tree_has_the_footer_mark_and_checks() {
         (
             &["Setup top"],
             "Setup top",
-            "Stock max (mm) x",
+            "Stock size (mm) x",
             "Setup name",
             Some("81"),
             "Revert setup",
@@ -205,7 +205,7 @@ fn every_editor_of_the_job_tree_has_the_footer_mark_and_checks() {
         (
             &["Origin of top"],
             "Setup top",
-            "Stock max (mm) x",
+            "Stock size (mm) x",
             "Setup name",
             Some("82"),
             "Revert setup",
@@ -223,7 +223,7 @@ fn every_editor_of_the_job_tree_has_the_footer_mark_and_checks() {
         (
             &["Job", "Add setup"],
             "New setup",
-            "Stock max (mm) x",
+            "Stock size (mm) x",
             "Setup id",
             None,
             "Revert new setup",

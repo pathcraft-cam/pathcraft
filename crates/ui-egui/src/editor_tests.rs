@@ -389,9 +389,10 @@ fn a_rejected_edit_is_shown_with_its_location() {
             .count()
     };
     let edits = sent(&h);
-    // A stock with max below min.
+    // A stock with a size below 0: the validator finds its max below its min, which the
+    // field says as its size (M2c.3).
     click(&mut h, "Stock of top");
-    type_into(&mut h, "Stock max (mm) z", "-5");
+    type_into(&mut h, "Stock size (mm) z", "-5");
     click(&mut h, "Apply setup");
     assert_eq!(h.state().job().cloned(), before);
     assert_eq!(sent(&h), edits, "nothing was sent");
@@ -404,7 +405,7 @@ fn a_rejected_edit_is_shown_with_its_location() {
         m.iter().any(|l| l.contains("(at job /setups/0/stock")),
         "{m:?}"
     );
-    h.get_by_label("⚠ [80.0, 60.0, -5.0] is not above min [0.0, 0.0, 0.0] on every axis");
+    h.get_by_label("⚠ must be above 0 mm");
     click(&mut h, "Messages");
     // The root cause first, the summary folded into its details (M2b.11).
     h.get_by_label("Value out of range");
@@ -413,14 +414,14 @@ fn a_rejected_edit_is_shown_with_its_location() {
     h.get_by_label_contains("invalid_job: The job's validator found 1 problem; nothing was sent");
     // The user's input stays in the field to be corrected.
     assert_eq!(
-        h.get_by_label("Stock max (mm) z").value().as_deref(),
+        h.get_by_label("Stock size (mm) z").value().as_deref(),
         Some("-5")
     );
     click(&mut h, "Clear messages");
     assert!(h.state().problem_lines().is_empty());
     // Cleared messages stay listed under Earlier.
     assert!(!h.state().messages().earlier().is_empty());
-    type_into(&mut h, "Stock max (mm) z", "15");
+    type_into(&mut h, "Stock size (mm) z", "15");
 
     // A tool renamed while an operation still uses it: the problem lies outside the tool's
     // editor, so it is listed with its place in the job.
