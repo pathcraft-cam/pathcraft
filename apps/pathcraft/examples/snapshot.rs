@@ -167,6 +167,13 @@ const SCREENS: &[&str] = &[
     // its half height, both filled on the picker, the pointer on the middle of the front with
     // its tooltip.
     "placement-picker",
+    // The job tree's structure (M2c.6): the top-level nodes as headings; the calculated pocket
+    // job's setup with its properties folded (showing the stock) and its operations' group
+    // selected, which the inspector lists; the properties unfolded, the stock selected; and a
+    // setup without operations whose folded Operations group carries the next step.
+    "tree-structure",
+    "tree-properties",
+    "tree-folded-group",
 ];
 
 /// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
@@ -292,9 +299,8 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Messages");
             return Ok(());
         }
-        "placement" | "placed" | "part-outside" | "placement-picker" | "op-library-tool" => {
-            PocketStage::Setup
-        }
+        "placement" | "placed" | "part-outside" | "placement-picker" | "op-library-tool"
+        | "tree-folded-group" => PocketStage::Setup,
         "tree-placeholders" => {
             s.click("New job");
             s.click("To do: import a part");
@@ -318,6 +324,18 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Tool");
         }
         "tree-calculate" => s.click("To do: calculate top"),
+        "tree-structure" => {
+            s.click("Calculate all");
+            s.click("Operations of top");
+        }
+        "tree-properties" => {
+            s.click("Unfold Properties of top");
+            s.click("Stock of top");
+        }
+        "tree-folded-group" => {
+            s.click("Setup top");
+            s.click("Fold Operations of top");
+        }
         "tree-failed-operation" => {
             // A profile around the drawing's outside, whose cutter reaches x 76 mm, and the
             // pocket inside it; verified against the block moved to start at x 75 mm, which

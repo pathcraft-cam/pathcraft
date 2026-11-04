@@ -1102,8 +1102,10 @@ disabled, its keys, and last, dimmed, the commands it runs (D60).
 
 **The job tree** (`job_tree.rs`, D56) is the navigation model and the setup selector, in the order
 work is done in the shop: Machine; Tools, with the user's tool library under them; Parts; then each
-setup with its Stock, Origin, Workholding and Clearance, its operations in run order and its
-Program, each row with its status in the Verify tab's words. Rows are built as data
+setup with its properties (Stock, Origin, Workholding, Clearance) in one group, its operations in run
+order in a group of their own, and its Program after both, each row with its status in the Verify
+tab's words. The top-level nodes are headings; a node selected while a fold hides it unfolds the
+rows above it (M2c.6, details in `job_tree.rs`). Rows are built as data
 (`Shell::tree_rows`) and drawn after, so the tree is tested without drawing it; each row's
 accessibility label names its node ("Operation pocket"). A row only selects its node and runs no
 command; any node of a setup makes it the active setup, which the view, the bottom panel, export and
