@@ -1058,7 +1058,7 @@ give each action's label and the registry ids it runs (with `on_failure` after
 `READS` (`job.get`, `view.scene`), `ON_LEAVE` (`job.validate`), `FOLLOW` (`sim.stock` for a
 playback's stocks), `START`, and the host-local actions in `LOCAL` and `LOCAL_PREFIXES`. A local
 action changes only what is shown or held in a form (selection, the job tree's rows and
-placeholders, the camera, masks, panels, Revert, Cancel, Acknowledge, copy), or asks the desktop for
+placeholders, the camera, masks, panels, Cancel, Acknowledge, copy), or asks the desktop for
 something outside the registry (*Show folder* through `FileManager`, like the file dialog); it never
 changes the job or writes a file. Each command the shell runs is logged in the Commands tab as
 `pathcraft-cli call <id> '<params>'` and as MCP `tools/call` params, copyable; that tab and the

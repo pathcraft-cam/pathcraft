@@ -276,9 +276,11 @@ impl Shell {
         self.ws.forms.get(key).is_some_and(Form::changed)
     }
 
-    /// Draws form `key` over `source` (the value at `place` in the job) and its footer with the
-    /// apply button. Returns the edited value when the user applied it and every field read as
-    /// its type; otherwise the problems are shown beside the fields.
+    /// Draws the editor of an existing item: form `key` over `source` (the value at `place` in
+    /// the job) and its footer with the apply button and *Cancel* (M2c.2), which drops the edits
+    /// not applied yet and leaves the editor open on the item's values. Returns the edited
+    /// value when the user applied it and every field read as its type; otherwise the problems
+    /// are shown beside the fields.
     pub(crate) fn form_ui(
         &mut self,
         ui: &mut Ui,
@@ -292,14 +294,16 @@ impl Shell {
             .0
     }
 
-    /// [`Shell::form_ui`] with a cancel button beside the apply button; the second value says
-    /// whether it was clicked.
+    /// [`Shell::form_ui`], or with `close` the editor of a new item: its cancel button is
+    /// labelled `close` and the second value says whether it was clicked (the caller closes the
+    /// editor).
     ///
-    /// The footer (M2b.20) holds *Apply* (or *Add*), *Revert* and the cancel button under a
-    /// line that says whether the form has unsaved changes; it stays at the bottom of the
-    /// panel's view while the form runs on below it ([`footer_ui`]). *Revert* loads the form
-    /// again from `source`. Leaving a field (a text field losing its focus, a choice or a switch
-    /// changed) checks the values once per change ([`Shell::check_on_leave`]).
+    /// The footer (M2b.20) holds *Apply* (or *Add*) and *Cancel* under a line that says whether
+    /// the form has unsaved changes; it stays at the bottom of the panel's view while the form
+    /// runs on below it ([`footer_ui`]). There is no *Revert* (M2c.2): an existing item's
+    /// *Cancel* loads the form again from `source`, runs no command and keeps the editor open;
+    /// a new item's closes it. Leaving a field (a text field losing its focus, a choice or a
+    /// switch changed) checks the values once per change ([`Shell::check_on_leave`]).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn form_ui_with(
         &mut self,
@@ -309,7 +313,7 @@ impl Shell {
         fields: &[Field],
         place: &Place,
         apply: &str,
-        cancel: Option<&str>,
+        close: Option<&str>,
     ) -> (Option<Value>, bool) {
         // Click-to-locate from the Messages tab: the field this editor focuses and marks. It is
         // found as the validator's problems are (`Form::locate`, `Form::mark`), and a collapsed
@@ -336,15 +340,16 @@ impl Shell {
             elsewhere: form.elsewhere,
             locating,
         };
-        let clicked = footer_ui(ui, key, top, state, apply, cancel);
+        let clicked = footer_ui(ui, key, top, state, apply, close);
         let left = std::mem::take(&mut form.left);
-        if clicked.revert {
+        if clicked.cancel {
+            if close.is_some() {
+                return (None, true);
+            }
+            // An existing item's Cancel: its edits dropped, the item's values shown again.
             *form = Form::load(fields, source);
             ui.ctx().request_repaint();
             return (None, false);
-        }
-        if clicked.cancel {
-            return (None, true);
         }
         if !(clicked.apply || entered) {
             if left && form.values != form.checked {
@@ -1199,20 +1204,16 @@ struct FooterState {
 #[derive(Debug, Clone, Copy, Default)]
 struct FooterClicks {
     apply: bool,
-    revert: bool,
     cancel: bool,
 }
 
-/// *Revert*'s label for an editor whose apply button is `apply`: "Revert operation" for
-/// "Apply operation", "Revert new tool" for "Add the tool" (each editor's own, so that
-/// editors shown side by side keep their buttons apart).
-pub(crate) fn revert_label(apply: &str) -> String {
-    if let Some(rest) = apply.strip_prefix("Apply ") {
-        format!("Revert {rest}")
-    } else if let Some(rest) = apply.strip_prefix("Add the ") {
-        format!("Revert new {rest}")
-    } else {
-        "Revert".to_owned()
+/// *Cancel*'s label in the editor of an existing item whose apply button is `apply` (M2c.2):
+/// "Cancel operation" for "Apply operation" (each editor's own, so that editors shown side by
+/// side keep their buttons apart). A new item's editor names its own ("Cancel new tool").
+pub(crate) fn cancel_label(apply: &str) -> String {
+    match apply.strip_prefix("Apply ") {
+        Some(rest) => format!("Cancel {rest}"),
+        None => crate::basics::CANCEL.to_owned(),
     }
 }
 
@@ -1224,7 +1225,9 @@ pub(crate) const SAVED: &str = "No unsaved changes";
 pub(crate) const MARK: &str = "unsaved";
 
 /// An editor's footer (M2b.20, review E3): whether the form has unsaved changes, then its
-/// apply button, *Revert* (enabled while there are changes) and the cancel button, if any. Its
+/// apply button and *Cancel* (M2c.2): labelled `close` in a new item's editor, where it closes
+/// the editor; in an existing item's ([`cancel_label`]) it drops the edits and is enabled while
+/// there are changes. Its
 /// room is kept after the form; while that place lies below the view of the panel (`ui`'s clip
 /// rectangle, the scroll area's view), the footer is drawn at the bottom of the view instead,
 /// over the fields, never above the form's top `form_top`: the buttons stay in view however
@@ -1235,7 +1238,7 @@ fn footer_ui(
     form_top: f32,
     state: FooterState,
     apply: &str,
-    cancel: Option<&str>,
+    close: Option<&str>,
 ) -> FooterClicks {
     let id = egui::Id::unique(("editor-footer", key));
     let gap = theme::space::S;
@@ -1278,7 +1281,7 @@ fn footer_ui(
         theme::icon_text(&mut child, Icon::OutOfDate, theme::color::WARNING, UNSAVED)
             .on_hover_text(
                 "The fields hold values not applied yet: Apply sends them (Enter in a field \
-                 does too), Revert drops them",
+                 does too), Cancel drops them",
             );
     } else {
         theme::hint(&mut child, SAVED);
@@ -1304,21 +1307,27 @@ fn footer_ui(
             .clicked();
         // Its icon alone where a panel is too narrow for both buttons on one line; its label
         // stays its accessibility label and heads its tooltip.
-        let revert = revert_label(apply);
+        let label = close.map_or_else(|| cancel_label(apply), str::to_owned);
         let button = if narrow {
-            ActionButton::icon_only(Icon::Undo, &revert)
+            ActionButton::icon_only(Icon::Close, &label)
         } else {
-            ActionButton::new(&revert).icon(Icon::Undo)
+            ActionButton::new(&label).icon(Icon::Close)
         };
-        clicked.revert = ui
-            .add_enabled(state.changed, button)
-            .on_hover_text(format!(
-                "{revert}: drops the edits not applied yet; the fields show the values as \
-                 they are in the job (runs no command)"
-            ))
-            .on_disabled_hover_text(format!("{revert}: nothing to revert, no field was changed"))
-            .clicked();
-        clicked.cancel = cancel.is_some_and(|c| theme::button(ui, c).clicked());
+        clicked.cancel = if close.is_some() {
+            ui.add(button)
+                .on_hover_text(format!(
+                    "{label}: closes this editor; nothing is added (runs no command)"
+                ))
+                .clicked()
+        } else {
+            ui.add_enabled(state.changed, button)
+                .on_hover_text(format!(
+                    "{label}: drops the edits not applied yet; the fields show the values as \
+                     they are in the job (runs no command)"
+                ))
+                .on_disabled_hover_text(format!("{label}: nothing to cancel, no field was changed"))
+                .clicked()
+        };
     });
     let used = child.min_rect().height() + gap;
     if (used - height).abs() > 0.5 {
