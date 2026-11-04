@@ -30,6 +30,9 @@ use crate::corner_picker;
 use crate::corner_picker::Spot;
 use crate::icons::Icon;
 use crate::labels::Table;
+use crate::stock_size;
+use crate::stock_size::Around;
+use crate::stock_size::At;
 use crate::theme;
 use crate::theme::FieldRow;
 use egui::Ui;
@@ -101,6 +104,15 @@ pub(crate) enum Kind {
     List {
         item: String,
         fields: Vec<Field>,
+    },
+    /// A box `{min, max}` given by its X, Y and Z sizes and where the part sits in it (the
+    /// stock by its size, M2c.3; the arithmetic is [`crate::stock_size`]'s). The sizes are
+    /// kept under `size/0` to `size/2`, the placement under `at/0` to `at/2`; the corners are
+    /// never shown. A problem the validator finds at the box's `min` or `max` marks the size
+    /// of its axis ([`Form::field_key`]). An axis whose size and placement are as loaded
+    /// keeps the value's numbers exactly.
+    SizedBox {
+        around: Around,
     },
 }
 
@@ -376,6 +388,8 @@ pub(crate) struct Form {
     pub elsewhere: usize,
     /// `focus` only scrolls to its field, without marking or focusing it ([`Form::reveal`]).
     pub reveal: bool,
+    /// The keys of the form's [`Kind::SizedBox`] fields, for [`Form::field_key`].
+    pub sized: Vec<String>,
 }
 
 impl Form {
@@ -513,6 +527,26 @@ impl Form {
                 for sub in fields {
                     self.load_field(sub, base, root);
                 }
+            }
+            Kind::SizedBox { around } => {
+                let corners = stock_size::corners(v);
+                for i in 0..3 {
+                    let size = corners
+                        .map(|(lo, hi)| stock_size::size_text(hi[i] - lo[i]))
+                        .unwrap_or_default();
+                    self.values.insert(format!("{key}/size/{i}"), size);
+                    let at = match (corners, around) {
+                        (None, _) => stock_size::DEFAULT[i].name(),
+                        (Some((lo, hi)), Around::Part(b)) => {
+                            stock_size::placement_of((lo[i], hi[i]), (b.min[i], b.max[i]), i).name()
+                        }
+                        (Some(_), Around::NoPart) => At::Custom.name(),
+                        // Worked out once the part's box is known ([`Form::settle`]).
+                        (Some(_), Around::Unknown(_)) => "",
+                    };
+                    self.values.insert(format!("{key}/at/{i}"), at.to_owned());
+                }
+                self.sized.push(key);
             }
             Kind::List { fields, .. } => {
                 let n = v.and_then(Value::as_array).map_or(0, Vec::len);
@@ -783,6 +817,7 @@ impl Form {
                     self.build_field(sub, base, out);
                 }
             }
+            Kind::SizedBox { around } => self.build_sized(field, &key, around, out),
             Kind::List { fields, .. } => {
                 let n = self.count(&key);
                 if n == 0 {
@@ -812,6 +847,90 @@ impl Form {
         }
     }
 
+    /// The placement of sized box `key` that could not be worked out when it was loaded (the
+    /// part's box was not known), worked out now that it is, as if it had been loaded.
+    fn settle(&mut self, key: &str, around: &Around) {
+        let (Around::Part(b), Some((lo, hi))) =
+            (around, stock_size::corners(self.source.pointer(key)))
+        else {
+            return;
+        };
+        for i in 0..3 {
+            let k = format!("{key}/at/{i}");
+            if self.values.get(&k).is_some_and(String::is_empty) {
+                let at = stock_size::placement_of((lo[i], hi[i]), (b.min[i], b.max[i]), i);
+                self.set_loaded(&k, at.name().to_owned());
+            }
+        }
+    }
+
+    /// Writes sized box `key` ([`Kind::SizedBox`]) into `out`: the axes whose size or
+    /// placement changed are worked out again, the others keep their numbers.
+    fn build_sized(&mut self, field: &Field, key: &str, around: &Around, out: &mut Value) {
+        self.settle(key, around);
+        let old = out.pointer(key).cloned();
+        let corners = stock_size::corners(old.as_ref());
+        let mut sizes = [None; 3];
+        for (i, size) in sizes.iter_mut().enumerate() {
+            let k = format!("{key}/size/{i}");
+            match parse_num(self.text(&k)).map(|v| v.as_f64()) {
+                Ok(Some(x)) => *size = Some(x),
+                Ok(None) => self.fail(&field.label, &k, "not a number"),
+                Err(e) => self.fail(&field.label, &k, &e),
+            }
+        }
+        let mut sides: [Option<(Value, Value)>; 3] = [None, None, None];
+        for i in 0..3 {
+            let (sk, ak) = (format!("{key}/size/{i}"), format!("{key}/at/{i}"));
+            if let Some((lo, hi)) = corners
+                && !self.touched(&sk)
+                && !self.touched(&ak)
+            {
+                // As loaded: the value's own numbers, exactly.
+                let n = |c: &[f64; 3], end: &str| {
+                    old.as_ref()
+                        .and_then(|b| b.pointer(&format!("/{end}/{i}")))
+                        .cloned()
+                        .unwrap_or_else(|| number(c[i]))
+                };
+                sides[i] = Some((n(&lo, "min"), n(&hi, "max")));
+                continue;
+            }
+            let Some(size) = sizes[i] else { continue };
+            let keep = corners.map_or(0.0, |(lo, _)| lo[i]);
+            let at = At::from_name(self.text(&ak));
+            let place = stock_size::LABELS[i];
+            let (at, part) = match (around, at) {
+                (Around::NoPart, _) | (_, Some(At::Custom)) => (At::Custom, (0.0, 0.0)),
+                (Around::Part(b), Some(at)) => (at, (b.min[i], b.max[i])),
+                (Around::Unknown(why), _) => {
+                    self.fail(place, &ak, &format!("the part's box is not known: {why}"));
+                    continue;
+                }
+                (_, None) => {
+                    self.fail(place, &ak, "required: choose one");
+                    continue;
+                }
+            };
+            let (lo, hi) = stock_size::span(size, at, part, keep);
+            if !(lo.is_finite() && hi.is_finite()) {
+                self.fail(
+                    &field.label,
+                    &sk,
+                    "the stock's sides are not finite numbers",
+                );
+                continue;
+            }
+            sides[i] = Some((number(lo), number(hi)));
+        }
+        let [Some(x), Some(y), Some(z)] = sides else {
+            return;
+        };
+        let (lo, hi): (Vec<Value>, Vec<Value>) = [x, y, z].into_iter().unzip();
+        set(out, &format!("{key}/min"), Value::Array(lo));
+        set(out, &format!("{key}/max"), Value::Array(hi));
+    }
+
     fn fail(&mut self, label: &str, key: &str, message: &str) {
         if self.text(key).is_empty() {
             self.missing.insert(key.to_owned(), label.to_owned());
@@ -827,6 +946,9 @@ impl Form {
     pub fn field_key(&self, pointer: &str) -> Option<String> {
         if !pointer.starts_with('/') {
             return None;
+        }
+        if let Some((k, _)) = self.sized_key(pointer) {
+            return Some(k);
         }
         if self.values.contains_key(pointer) {
             return Some(pointer.to_owned());
@@ -847,6 +969,47 @@ impl Form {
             })
             .max_by_key(|k| k.len())
             .cloned()
+    }
+
+    /// The size field that shows `pointer` when it names a corner of a [`Kind::SizedBox`] (or
+    /// a number of one): the size of its axis, or for the whole corner the first axis whose
+    /// size is not above 0 (X when none is). With it, whether that size is not above 0.
+    fn sized_key(&self, pointer: &str) -> Option<(String, bool)> {
+        let not_above_0 = |k: &str| self.text(k).parse::<f64>().is_ok_and(|x| x <= 0.0);
+        for b in &self.sized {
+            let Some(rest) = pointer.strip_prefix(b.as_str()) else {
+                continue;
+            };
+            let mut t = rest.split('/');
+            if t.next() != Some("") {
+                continue;
+            }
+            let axis = match (t.next(), t.next()) {
+                (Some("min" | "max"), Some(i)) => match i.parse::<usize>() {
+                    Ok(i) if i < 3 => i,
+                    _ => continue,
+                },
+                (Some("min" | "max"), None) => (0..3)
+                    .find(|&i| not_above_0(&format!("{b}/size/{i}")))
+                    .unwrap_or(0),
+                _ => continue,
+            };
+            let key = format!("{b}/size/{axis}");
+            let low = not_above_0(&key);
+            return Some((key, low));
+        }
+        None
+    }
+
+    /// The words a problem the validator found at `pointer` is shown with beside its field:
+    /// its own, except at a corner of a [`Kind::SizedBox`] whose size there is not above 0,
+    /// where the validator's "max is not above min" is said as the size it is about (the UI
+    /// shows no corners, M2c.3).
+    pub fn mark_text(&self, pointer: &str, message: &str) -> String {
+        match self.sized_key(pointer) {
+            Some((_, true)) => "must be above 0 mm".to_owned(),
+            _ => message.to_owned(),
+        }
     }
 
     /// Marks the field at `pointer` with `note` and focuses it when it is next drawn. Returns
@@ -1310,6 +1473,7 @@ impl Form {
                     theme::group(ui, title, draw);
                 }
             }
+            Kind::SizedBox { around } => self.sized_ui(ui, salt, field, &key, hint, around),
             Kind::List { item, fields } => {
                 let (name, _) = theme::split_unit(&field.label);
                 ui.label(egui::RichText::new(name).color(theme::color::LABEL))
@@ -1347,6 +1511,58 @@ impl Form {
                 }
             }
         }
+    }
+
+    /// Sized box `key` ([`Kind::SizedBox`]): its sizes side by side, then where the part sits
+    /// along each axis, and under them what the part's box is (or why it is not known). Without
+    /// a part in the job there is nothing to place against, and no placement is shown.
+    fn sized_ui(
+        &mut self,
+        ui: &mut Ui,
+        salt: &str,
+        field: &Field,
+        key: &str,
+        hint: Option<&str>,
+        around: &Around,
+    ) {
+        self.settle(key, around);
+        let keys: Vec<String> = (0..3).map(|i| format!("{key}/size/{i}")).collect();
+        self.parts_ui(ui, field, hint, true, &["x", "y", "z"], &keys);
+        if *around != Around::NoPart {
+            for (i, label) in stock_size::LABELS.iter().enumerate() {
+                let k = format!("{key}/at/{i}");
+                let current = self.text(&k).to_owned();
+                let mut chosen = current.clone();
+                let mut options: Vec<(String, &str)> = At::choices(i)
+                    .into_iter()
+                    .map(|a| (a.name().to_owned(), a.words(i)))
+                    .collect();
+                if current == At::Custom.name() {
+                    options.push((current.clone(), At::Custom.words(i)));
+                }
+                let shown = At::from_name(&current).map_or("not known yet", |a| a.words(i));
+                let error = self.error_text(&k);
+                let mut row = FieldRow::new(label).error(error.as_deref()).required(true);
+                row.tooltip = Some(PLACEMENT_TIP);
+                let r = theme::field_row(ui, row, |ui, w| {
+                    combo(
+                        ui,
+                        &format!("{salt}{k}"),
+                        label,
+                        shown,
+                        w,
+                        &options,
+                        &mut chosen,
+                    )
+                });
+                self.take_focus(&k, &r);
+                if chosen != current {
+                    self.values.insert(k, chosen);
+                    self.left = true;
+                }
+            }
+        }
+        theme::hint(ui, stock_size::around_text(around));
     }
 
     /// The parts of a point, a range or a matrix column side by side, each with its name
@@ -1429,6 +1645,7 @@ impl Form {
             return false;
         };
         let label = label_of(fields, "", &key).unwrap_or_else(|| pointer.to_owned());
+        let message = &self.mark_text(pointer, message);
         // Several problems at one field are all shown.
         let text = match self.errors.get(&key) {
             Some(e) if e != message => format!("{e}; {message}"),
@@ -1440,10 +1657,26 @@ impl Form {
     }
 }
 
+/// The tooltip of a [`Kind::SizedBox`]'s placement choices.
+const PLACEMENT_TIP: &str = "Where the part sits in the stock along this axis of the job frame: \
+     left, front or bottom puts the part's low side on the stock's, right, back or top its high \
+     side, centred its middle on the stock's middle. Custom: the stock keeps where it is, and a \
+     new size grows it from its left, front or bottom side.";
+
 /// The label of the field whose value key is `key` (fields at `base`).
 fn label_of(fields: &[Field], base: &str, key: &str) -> Option<String> {
     for f in fields {
         let k = format!("{base}{}", f.ptr);
+        if matches!(f.kind, Kind::SizedBox { .. })
+            && let Some(rest) = key.strip_prefix(&format!("{k}/"))
+        {
+            // The placement's choices have labels of their own.
+            let place = rest
+                .strip_prefix("at/")
+                .and_then(|i| i.parse::<usize>().ok())
+                .and_then(|i| stock_size::LABELS.get(i));
+            return Some(place.map_or_else(|| f.label.clone(), |l| (*l).to_owned()));
+        }
         let own = key == k
             || key == format!("{k}#")
             || (key.starts_with(&format!("{k}/"))
@@ -1557,6 +1790,11 @@ fn parse_num(s: &str) -> Result<Value, String> {
         Err(_) if s.is_empty() => Err("required".to_owned()),
         Err(_) => Err(format!("not a number: {s}")),
     }
+}
+
+/// A finite number as a JSON number (a non-finite one, which the callers rule out, as 0).
+fn number(x: f64) -> Value {
+    serde_json::Number::from_f64(x).map_or(Value::from(0), Value::Number)
 }
 
 /// A JSON number as text: the shortest form that reads back to the same value.

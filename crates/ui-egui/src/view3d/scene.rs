@@ -516,6 +516,25 @@ fn gcode_lines(g: &Value, n: usize) -> Result<(Vec<u32>, Vec<(usize, usize)>), S
     Ok((lines, files))
 }
 
+/// Each part's box as `view.scene` worked it out, in `f64` (`parts[].bbox`), in the scene's
+/// frame: exact where the parts' `f32` points are only good to about 1e-7 of their size (the
+/// stock placed around the part by its size, M2c.3). A box that is missing or does not read is
+/// an error.
+pub fn part_bboxes(v: &Value) -> Result<Vec<(String, Bounds)>, String> {
+    field(v, "", "parts")?
+        .as_array()
+        .ok_or_else(|| "/parts is not a list".to_owned())?
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let path = format!("/parts/{i}");
+            let id = text(p, &path, "id")?.to_owned();
+            let b = bounds(field(p, &path, "bbox")?, &format!("{path}/bbox"))?;
+            Ok((id, b))
+        })
+        .collect()
+}
+
 impl Scene {
     /// The scene from the `value` of a `view.scene` result.
     pub fn from_value(v: &Value) -> Result<Scene, String> {

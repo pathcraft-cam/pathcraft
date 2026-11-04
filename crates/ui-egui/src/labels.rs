@@ -181,8 +181,8 @@ pub(crate) const MATERIAL: Table = Table {
 pub(crate) const STOCK_SHAPE: Table = Table {
     def: "StockShape",
     rows: &[
-        ("box", "Box"),
-        ("from_part", "Box around a part"),
+        ("box", "Size"),
+        ("from_part", "Part plus margins"),
         ("cylinder", "Cylinder"),
         ("from_mesh", "From a mesh"),
     ],

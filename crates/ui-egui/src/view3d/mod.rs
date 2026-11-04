@@ -130,6 +130,9 @@ pub struct Loaded {
     /// Each part's bounds in `frame`, and where the workpiece frame's zero is in the job frame
     /// (placement, M2b.16).
     pub parts: Vec<scene::PartBox>,
+    /// Each part's box in `frame` as the engine worked it out, in `f64` (the stock by its
+    /// size, M2c.3), or why the result gives none.
+    pub boxes: Result<Vec<(String, Bounds)>, String>,
     pub wcs_origin: Option<[f64; 3]>,
     pub segments: usize,
     pub totals: Vec<ClassTotal>,
@@ -430,10 +433,11 @@ impl View3d {
                 }
             }
         }
-        let decoded = v
+        let value = v
             .get("value")
-            .ok_or_else(|| "the result has no value".to_owned())
-            .and_then(Scene::from_value);
+            .ok_or_else(|| "the result has no value".to_owned());
+        let boxes = value.clone().and_then(scene::part_bboxes);
+        let decoded = value.and_then(Scene::from_value);
         // A job without a part or a setup has nothing to draw yet: an empty canvas.
         if let Ok(scene) = &decoded
             && scene.bounds().is_none()
@@ -486,6 +490,7 @@ impl View3d {
             part_bounds: scene.part_bounds(),
             stock: scene.stock,
             parts: scene.part_boxes(),
+            boxes,
             wcs_origin: scene.wcs_origin,
             segments: scene.toolpath.as_ref().map_or(0, |t| t.segments()),
             totals: scene
