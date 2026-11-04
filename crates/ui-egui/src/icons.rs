@@ -99,10 +99,12 @@ pub enum Icon {
     // The panels on their collapsed strips (M2b.9): the job tree and the inspector.
     Tree,
     Inspector,
+    // The Preferences (M2c.4): three sliders.
+    Preferences,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 62] = [
+    pub const ALL: [Icon; 63] = [
         Icon::NewJob,
         Icon::Open,
         Icon::Save,
@@ -165,6 +167,7 @@ impl Icon {
         Icon::ChevronUp,
         Icon::Tree,
         Icon::Inspector,
+        Icon::Preferences,
     ];
 
     /// The shapes of the icon in `rect` (a square is best; a wider or taller one centres the
@@ -569,6 +572,14 @@ impl Icon {
                         (12.5, y + 1.2),
                         (8.0, y + 1.2),
                     ]);
+                }
+            }
+            Icon::Preferences => {
+                // Three sliders, each knob at another place on its track.
+                for (y, x) in [(3.5, 10.5), (8.0, 5.0), (12.5, 9.0)] {
+                    g.line((1.5, y), (x - 2.0, y));
+                    g.line((x + 2.0, y), (14.5, y));
+                    g.circle(x, y, 2.0);
                 }
             }
         }

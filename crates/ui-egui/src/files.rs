@@ -104,10 +104,13 @@ pub enum Picked {
     Failed(String),
 }
 
-/// Native file dialogs. They only pick a path; the command that uses it is the shell's.
+/// Native file dialogs. They only pick a path; the command that uses it is the shell's. Each
+/// starts in the request's directory when it has one.
 pub trait FileDialog {
     fn open(&mut self, request: &DialogRequest) -> Picked;
     fn save(&mut self, request: &DialogRequest) -> Picked;
+    /// A folder (the Preferences' default folders, M2c.4); the request has no filters.
+    fn folder(&mut self, request: &DialogRequest) -> Picked;
 }
 
 /// The desktop's file manager (M2b.23): it shows a folder, as the export toast's *Show folder*
@@ -530,9 +533,9 @@ impl Shell {
         }
     }
 
-    /// The directory a dialog for `kind` starts in: that of the open job, else of the newest
-    /// recent file of the kind.
-    fn start_dir(&self, kind: FileKind) -> Option<String> {
+    /// The directory a dialog for `kind` starts in when the preferences set no folder: that of
+    /// the open job, else of the newest recent file of the kind.
+    pub(crate) fn start_dir(&self, kind: FileKind) -> Option<String> {
         let job = self.ws.job.as_ref().and_then(|j| j.path.as_deref());
         let recent = self.files.recent.newest(kind).map(|e| e.path.as_str());
         match kind {
@@ -542,13 +545,28 @@ impl Shell {
         .and_then(directory)
     }
 
+    /// Where *Save as…* and *Export G-code…* start: beside the job's file, else in the jobs
+    /// folder of the preferences (M2c.4), else beside the newest recent job.
+    fn save_dir(&self) -> Option<String> {
+        self.ws
+            .job
+            .as_ref()
+            .and_then(|j| j.path.as_deref())
+            .and_then(directory)
+            .or_else(|| self.pref_folder(FileKind::Job))
+            .or_else(|| self.start_dir(FileKind::Job))
+    }
+
     /// *Open…*: the dialog picks a job file, `job.open` opens it.
     pub(crate) fn open_dialog(&mut self) {
         self.begin(Scope::Job);
         let request = DialogRequest {
             title: "Open a job",
             filters: JOB_FILTERS,
-            directory: self.start_dir(FileKind::Job),
+            // The jobs folder of the preferences (M2c.4), else beside the last job.
+            directory: self
+                .pref_folder(FileKind::Job)
+                .or_else(|| self.start_dir(FileKind::Job)),
             file_name: None,
         };
         if let Some(path) = self.pick(false, request) {
@@ -563,7 +581,10 @@ impl Shell {
         let request = DialogRequest {
             title: "Import a part",
             filters: PART_FILTERS,
-            directory: self.start_dir(FileKind::Part),
+            // The parts folder of the preferences (M2c.4), else beside the last part.
+            directory: self
+                .pref_folder(FileKind::Part)
+                .or_else(|| self.start_dir(FileKind::Part)),
             file_name: None,
         };
         if let Some(path) = self.pick(false, request) {
@@ -589,7 +610,7 @@ impl Shell {
         let request = DialogRequest {
             title: "Save the job as",
             filters: JOB_FILTERS,
-            directory: self.start_dir(FileKind::Job),
+            directory: self.save_dir(),
             file_name: Some(file_name),
         };
         let Some(mut path) = self.pick(true, request) else {
@@ -658,7 +679,7 @@ impl Shell {
         let request = DialogRequest {
             title: "Export G-code to",
             filters: GCODE_FILTERS,
-            directory: self.start_dir(FileKind::Job),
+            directory: self.save_dir(),
             file_name: Some(format!("{name}-{setup}.nc")),
         };
         let Some(mut path) = self.pick(true, request) else {

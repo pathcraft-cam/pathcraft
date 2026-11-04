@@ -160,6 +160,9 @@ const SCREENS: &[&str] = &[
     "tree-calculate",
     "tree-failed-operation",
     "op-library-tool",
+    // Preferences (M2c.4): the dialog over the pocket job, the tooltips after a long delay, a
+    // default machine and a default material with its kind chosen, not yet applied.
+    "preferences",
 ];
 
 /// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
@@ -489,6 +492,15 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
                 _ => {}
             }
         }
+        "preferences" => {
+            use pathcraft_ui_egui::prefs;
+            s.click("Job");
+            s.click(prefs::PREFERENCES);
+            s.choose(prefs::TOOLTIPS, prefs::Tooltips::Long.text());
+            s.choose(prefs::MACHINE, "generic-linuxcnc-400x300");
+            s.choose(prefs::MATERIAL, "Wood");
+            s.type_into(prefs::MATERIAL_NAME, "MDF");
+        }
         "unsaved-prompt" => {
             s.click("Job");
             s.click("New job");
@@ -574,7 +586,8 @@ fn render(name: &str, out: &str, size: [f32; 2]) -> Result<(), String> {
     let mut shell = pathcraft_ui_egui::harness::shell_with(host).with_gpu_view();
     // The tool library's screens with a settings store, as the app has, where the library is
     // kept (M2b.25); empty, so the demo tools show.
-    if name.contains("tool") {
+    // The preferences' screen with one too (M2c.4), where the preferences are kept.
+    if name.contains("tool") || name == "preferences" {
         shell = shell.with_settings(Box::new(pathcraft_ui_egui::harness::MemSettings::default()));
     }
     // A file manager, as the app has, for the export toast's Show folder (M2b.23).
