@@ -657,8 +657,11 @@ impl Shell {
     /// The inspector: the properties of the selection.
     pub(crate) fn inspector_ui(&mut self, ui: &mut Ui) {
         // The heading and its collapse button are the panel's (`Shell::side_header`, M2b.9).
+        // The job's overview (nothing selected, M2c.11) scrolls on its own: it opens at its top,
+        // not where the last editor was scrolled to.
+        let overview = self.ws.selection == Selection::None;
         egui::ScrollArea::vertical()
-            .id_salt("inspector_scroll")
+            .id_salt(("inspector_scroll", overview))
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 // The 3D view's picks (M2b.6) first, so Use picked contours sits above the
@@ -666,17 +669,8 @@ impl Shell {
                 self.picks_ui(ui);
                 // Any node of the job tree (M2b.17), with the editor that edits it.
                 match self.ws.selection.clone() {
-                    Selection::None => {
-                        // The job's own properties (M2c.9), while one is open.
-                        self.job_editor(ui);
-                        theme::label(ui, "Nothing selected");
-                        theme::hint(
-                            ui,
-                            "Select a node of the job tree on the left (the machine, a tool, a \
-                             part, a setup, an operation or a program), or click a part, a \
-                             contour or a toolpath segment in the 3D view, to see it here.",
-                        );
-                    }
+                    // The job's name and overview (M2c.9, M2c.11).
+                    Selection::None => self.overview_ui(ui),
                     Selection::Machine => self.machine_editor(ui),
                     Selection::Tools => self.tools_overview(ui),
                     Selection::Tool(id) => self.tool_editor(ui, &id),
@@ -1563,6 +1557,8 @@ mod tests;
 
 mod library_ui;
 mod nodes;
+mod overview;
 mod tool_choice;
 use library_ui::demo_presets_note;
 pub(crate) use nodes::{APPLY_JOB, CALCULATE_PROGRAM, EXPORT_PROGRAM, SHOW_GCODE, SHOW_REPORT};
+pub(crate) use overview::NEXT;
