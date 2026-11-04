@@ -105,6 +105,8 @@ pub struct FakeDialog {
     pub answers: Rc<RefCell<std::collections::VecDeque<crate::files::Picked>>>,
     /// Every request, with `true` for a save dialog.
     pub asked: Rc<RefCell<Vec<(bool, crate::files::DialogRequest)>>>,
+    /// Every request of a folder (M2c.4); it answers from the same queue.
+    pub folders_asked: Rc<RefCell<Vec<crate::files::DialogRequest>>>,
 }
 
 impl FakeDialog {
@@ -134,6 +136,14 @@ impl crate::files::FileDialog for FakeDialog {
 
     fn save(&mut self, request: &crate::files::DialogRequest) -> crate::files::Picked {
         self.next(true, request)
+    }
+
+    fn folder(&mut self, request: &crate::files::DialogRequest) -> crate::files::Picked {
+        self.folders_asked.borrow_mut().push(request.clone());
+        self.answers
+            .borrow_mut()
+            .pop_front()
+            .unwrap_or(crate::files::Picked::Cancelled)
     }
 }
 

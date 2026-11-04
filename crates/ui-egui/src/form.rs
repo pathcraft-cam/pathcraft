@@ -1065,15 +1065,18 @@ impl Form {
         self.errors.get(key).map(|e| format!("⚠ {e}"))
     }
 
-    /// The line under field `key`: its hint, and where its value came from while it is the
-    /// value that came from there.
-    fn hint_text(&self, field: &Field, key: &str) -> Option<String> {
+    /// The line under field `key`: its hint (while `hints` show), and where its value came
+    /// from while it is the value that came from there.
+    fn hint_text(&self, field: &Field, key: &str, hints: bool) -> Option<String> {
         let source = self
             .sources
             .get(key)
             .filter(|(v, _)| self.text(key) == v.trim())
             .map(|(_, s)| s.as_str());
-        let hint = match (field.hint.as_deref(), source) {
+        // The field's own hint only while the preferences show hints (M2c.4); where its value
+        // came from and its second unit always.
+        let own = field.hint.as_deref().filter(|_| hints);
+        let hint = match (own, source) {
             (Some(h), Some(s)) => Some(format!("{h} · {s}")),
             (Some(h), None) => Some(h.to_owned()),
             (None, Some(s)) => Some(s.to_owned()),
@@ -1205,7 +1208,7 @@ impl Form {
 
     fn field_ui(&mut self, ui: &mut Ui, salt: &str, field: &Field, base: &str) {
         let key = format!("{base}{}", field.ptr);
-        let hint = self.hint_text(field, &key);
+        let hint = self.hint_text(field, &key, crate::prefs::hints_shown(ui.ctx()));
         let hint = hint.as_deref();
         match &field.kind {
             Kind::Num { required } | Kind::Int { required } | Kind::Text { required } => {

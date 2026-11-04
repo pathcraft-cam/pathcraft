@@ -1,6 +1,7 @@
 //! The shell's settings (the recent files, M2b.5; the panel layout, M2b.9; the tool library,
-//! M2b.25) in the user's configuration directory, read and written through the desktop `Host`
-//! (absolute paths, atomic writes), and the examples of the start screen.
+//! M2b.25; the preferences, M2c.4) in the user's configuration directory, read and written
+//! through the desktop `Host` (absolute paths, atomic writes), and the examples of the start
+//! screen.
 //!
 //! The directory is `$PATHCRAFT_CONFIG_DIR` when set, else the platform's: `$XDG_CONFIG_HOME`
 //! or `~/.config` on Linux and the BSDs, `~/Library/Application Support` on macOS, `%APPDATA%`
