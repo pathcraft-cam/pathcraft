@@ -120,6 +120,8 @@ pub const GROUP_RADIUS: u8 = 6;
 
 /// Text sizes, in points: the hierarchy from a panel's heading down to a hint.
 pub mod size {
+    /// The least height of a small [`super::ActionButton`].
+    pub const SMALL_BUTTON: f32 = 18.0;
     pub const HEADING: f32 = 16.0;
     pub const TITLE: f32 = 13.5;
     pub const BODY: f32 = 13.0;
@@ -998,7 +1000,7 @@ impl Widget for ActionButton<'_> {
             }
         };
         let min_h = if self.small {
-            18.0
+            size::SMALL_BUTTON
         } else {
             ui.spacing().interact_size.y
         };

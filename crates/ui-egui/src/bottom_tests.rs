@@ -637,3 +637,88 @@ fn bad_input_never_panics() {
     assert!(matches!(&h.state().panel.last_export, Some(Err(e)) if e.contains("output file")));
     assert!(files.written().is_empty());
 }
+
+/// The Commands tab scrolled to its end stays still while the wheel keeps scrolling down and
+/// the pointer moves, at the display scales Windows offers (a bug seen on Windows: the rows
+/// jittered every frame).
+#[test]
+fn the_commands_tab_at_its_end_stays_still() {
+    for (ppp, height) in [(1.0, 1000.0), (1.25, 777.0), (1.5, 863.0)] {
+        commands_end_stays_still(ppp, height);
+    }
+}
+
+fn commands_end_stays_still(ppp: f32, height: f32) {
+    let files = block_files();
+    let shell = Shell::new(Box::new(dispatch(&files)))
+        .with_dialog(Box::new(crate::harness::FakeDialog::default()));
+    let mut h = Harness::builder()
+        .with_size([1400.0, height])
+        .with_pixels_per_point(ppp)
+        .with_theme(egui::Theme::Dark)
+        .build_ui_state(|ui: &mut egui::Ui, shell: &mut Shell| shell.ui(ui), shell);
+    crate::apply_style(&h.ctx);
+    h.run();
+    click(&mut h, "Commands");
+    for i in 0..200 {
+        h.state_mut().log.push(crate::CommandRecord {
+            id: "job.get".to_owned(),
+            params: json!({ "n": i }),
+            error: None,
+        });
+    }
+    h.run();
+    let last_label = "pathcraft-cli call job.get '{\"n\":199}'";
+    let anchor = h.get_by_label("Copy all").rect().center() + egui::vec2(0.0, 60.0);
+    let wheel = || egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -400.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: egui::Modifiers::NONE,
+    };
+    // Scroll to the end, then let the scrolling settle.
+    for _ in 0..30 {
+        h.hover_at(anchor);
+        h.event(wheel());
+        h.step();
+    }
+    h.run();
+    let at_end = h.get_by_label(last_label).rect();
+    // The cause of the jitter: the rows must lie exactly as far apart as `show_rows` assumes
+    // (before the fix 27 points against 25.5).
+    let before = h
+        .get_by_label("pathcraft-cli call job.get '{\"n\":198}'")
+        .rect();
+    let mut row = 0.0;
+    // In a context of its own, styled like the shell's, so the harness's frames stay as they are.
+    let ctx = egui::Context::default();
+    crate::apply_style(&ctx);
+    ctx.set_pixels_per_point(ppp);
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        row = crate::bottom_panel::commands_row_height(ui);
+    });
+    out.textures_delta.clear();
+    let gap = ctx.global_style().spacing.item_spacing.y;
+    assert!(
+        (at_end.top() - before.top() - (row + gap)).abs() <= 1.0 / ppp,
+        "scale {ppp}: rows {} apart, show_rows assumes {}",
+        at_end.top() - before.top(),
+        row + gap
+    );
+    let mut tops = Vec::new();
+    // More wheel and pointer movement: the last row must not move.
+    for i in 0..40 {
+        h.hover_at(anchor + egui::vec2((i % 7) as f32, (i % 3) as f32));
+        if i % 2 == 0 {
+            h.event(wheel());
+        }
+        h.step();
+        tops.push(h.get_by_label(last_label).rect().top());
+    }
+    assert!(
+        tops.iter().all(|&t| t == at_end.top()),
+        "scale {ppp}, height {height}: the last row moved: {tops:?} (settled at {})",
+        at_end.top()
+    );
+}
