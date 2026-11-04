@@ -463,9 +463,8 @@ impl Shell {
         }
     }
 
-    /// The ribbon's Export tab: Export G-code… (the save dialog picks the file), *Type a
-    /// path…* with the output path and Export G-code in its popover (both locked with their
-    /// reason; a program out of date asks first, D61), the export state with *Calculate setup*
+    /// The ribbon's Export tab: Export G-code… (the save dialog picks the file; locked with
+    /// its reason, and a program out of date asks first, D61), the export state with *Calculate setup*
     /// beside a reason a calculation clears (M2b.23), and what the last export wrote.
     pub(crate) fn export_tab(&mut self, ui: &mut Ui) {
         use crate::ribbon::Size;
@@ -473,12 +472,8 @@ impl Shell {
         crate::theme::ribbon_group(ui, "Output", |ui| {
             let block = self.export_block();
             let lock = self.export_lock();
-            let enabled = match (&lock, self.panel.export_path.trim().is_empty()) {
-                (Some(why), _) => Err(format!("Export locked: {why}")),
-                (None, true) => Err("Type the output file's path first".to_owned()),
-                (None, false) => Ok(()),
-            };
-            // The native save dialog picks the output file (M2b.5); the typed path stays.
+            // The native save dialog picks the output file (M2b.5); a path is never typed
+            // (M2c.9).
             let picked = match &lock {
                 Some(why) => Err(format!("Export locked: {why}")),
                 None => self.dialog_ready().map_err(str::to_owned),
@@ -487,20 +482,7 @@ impl Shell {
             if crate::ribbon::ribbon_button(ui, "Export G-code…", Size::Large, picked_) {
                 self.export_dialog();
             }
-            let enabled_ = enabled.as_ref().map(|_| ()).map_err(String::as_str);
             crate::theme::ribbon_stack(ui, |ui| {
-                // A typed path is behind Type a path… (M2b.19).
-                let mut path = std::mem::take(&mut self.panel.export_path);
-                crate::ribbon::path_popover(ui, "Output file", &mut path, |ui, typed| {
-                    let clicked =
-                        crate::ribbon::ribbon_button(ui, "Export G-code", Size::Popover, enabled_);
-                    if clicked {
-                        self.panel.export_path = typed.to_owned();
-                        self.export();
-                    }
-                    clicked
-                });
-                self.panel.export_path = path;
                 match &block {
                     Some(b) if b.calculate() => {
                         // *Calculate setup* beside the reason it clears (M2b.23): the Toolpaths
@@ -566,7 +548,7 @@ impl Shell {
             return;
         };
         if path.is_empty() {
-            let text = "Type the output file's path first".to_owned();
+            let text = "Choose the output file first: Export G-code…".to_owned();
             self.msgs.push(
                 Severity::Error,
                 code::NO_OUTPUT_PATH,

@@ -19,6 +19,7 @@ use crate::harness::FakeFolders;
 use crate::harness::Harness;
 use crate::harness::NodeT;
 use crate::harness::Queryable;
+use crate::harness::pick_file;
 use crate::status_bar::ExportBlock;
 use serde_json::Value;
 use serde_json::json;
@@ -37,15 +38,6 @@ fn ui_with(
         shell = shell.with_dialog(Box::new(d.clone()));
     }
     crate::harness::harness_sized(shell, [1400.0, 1000.0])
-}
-
-fn type_into(h: &mut Harness<'_, Shell>, label: &str, text: &str) {
-    click(h, label);
-    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-    h.run();
-    h.key_press(egui::Key::Backspace);
-    h.get_by_label(label).type_text(text);
-    h.run();
 }
 
 /// The block job with a second tool and a second facing pass with it: two files, one per tool.
@@ -113,9 +105,8 @@ fn the_toast_names_the_files_written_and_shows_their_folder() {
         h.state().problem_lines()
     );
     click(&mut h, "Export");
-    type_into(&mut h, "Output file", "/out/block.nc");
     assert!(h.state().export_toast().is_none());
-    click(&mut h, "Export G-code");
+    pick_file(&mut h, "Export G-code…", "/out/block.nc");
     assert_eq!(files.written(), ["/out/block.T1.nc", "/out/block.T2.nc"]);
     let t = h.state().export_toast().cloned().unwrap();
     assert_eq!(t.title(), "Exported setup top: 2 files, one per tool");
@@ -146,7 +137,7 @@ fn the_toast_names_the_files_written_and_shows_their_folder() {
     assert!(h.query_by_label(SHOW_FOLDER).is_none());
 
     // A file manager that fails: an error of the export, nothing else changes.
-    click(&mut h, "Export G-code");
+    pick_file(&mut h, "Export G-code…", "/out/block.nc");
     h.get_by_label("Exported setup top: 2 files, one per tool");
     *folders.fail.borrow_mut() = Some("no file manager answered".to_owned());
     click(&mut h, SHOW_FOLDER);
@@ -161,7 +152,7 @@ fn the_toast_names_the_files_written_and_shows_their_folder() {
 
     // Dismiss closes it.
     h.state_mut().clear_messages();
-    click(&mut h, "Export G-code");
+    pick_file(&mut h, "Export G-code…", "/out/block.nc");
     click(&mut h, DISMISS);
     assert!(h.state().export_toast().is_none());
 
@@ -171,8 +162,7 @@ fn the_toast_names_the_files_written_and_shows_their_folder() {
     open(&mut h, block_job(100.0, false));
     click(&mut h, "Calculate all");
     click(&mut h, "Export");
-    type_into(&mut h, "Output file", "/out/one.nc");
-    click(&mut h, "Export G-code");
+    pick_file(&mut h, "Export G-code…", "/out/one.nc");
     h.get_by_label("Exported setup top: 1 file");
     assert!(h.get_by_label(SHOW_FOLDER).accesskit_node().is_disabled());
 }
@@ -274,22 +264,21 @@ fn exporting_a_program_out_of_date_asks_to_recalculate() {
     click(&mut h, "Calculate all");
     change_feed(&mut h, 1000);
     click(&mut h, "Export");
-    type_into(&mut h, "Output file", "/out/block.nc");
-    // Out of date does not lock export (D61): the buttons are enabled.
+    // Out of date does not lock export (D61): the button is enabled.
     assert_eq!(h.state().export_lock(), None);
     assert!(
-        !h.get_by_label("Export G-code")
+        !h.get_by_label("Export G-code…")
             .accesskit_node()
             .is_disabled()
     );
 
-    // Cancel: nothing runs, nothing is written.
+    // Cancel: nothing runs, nothing is written, the dialog is not asked.
     let from = h.state().log().len();
-    click(&mut h, "Export G-code");
+    click(&mut h, "Export G-code…");
     let ask = h.state().recalculate_prompt().cloned().unwrap();
     assert_eq!(ask.setup, "top");
     assert_eq!(ask.why, "1 of 1 operations of setup top are out of date");
-    assert_eq!(ask.via, crate::export::Via::Path("/out/block.nc".into()));
+    assert_eq!(ask.via, crate::export::Via::Dialog);
     h.get_by_label(QUESTION);
     click(&mut h, CANCEL);
     assert!(h.state().recalculate_prompt().is_none());
@@ -297,9 +286,12 @@ fn exporting_a_program_out_of_date_asks_to_recalculate() {
     assert_eq!(commands(&h, from), Vec::<String>::new());
     assert!(files.written().is_empty());
     assert!(h.state().export_toast().is_none());
+    assert!(dialog.asked.borrow().is_empty());
 
-    // Recalculate: job.run calculates the setup, then job.run with the output writes it.
-    click(&mut h, "Export G-code");
+    // Recalculate: job.run calculates the setup, the dialog picks the file, then job.run with
+    // the output writes it.
+    click(&mut h, "Export G-code…");
+    dialog.pick("/out/block.nc");
     click(&mut h, RECALCULATE);
     assert!(h.state().recalculate_prompt().is_none());
     let runs: Vec<Value> = h.state().log()[from..]
@@ -333,13 +325,14 @@ fn exporting_a_program_out_of_date_asks_to_recalculate() {
         h.state().recalculate_prompt().map(|a| a.via.clone()),
         Some(crate::export::Via::Dialog)
     );
-    assert!(
-        dialog.asked.borrow().is_empty(),
+    assert_eq!(
+        dialog.asked.borrow().len(),
+        1,
         "no dialog before the answer"
     );
     dialog.pick("/out/node.nc");
     click(&mut h, RECALCULATE);
-    assert_eq!(dialog.asked.borrow().len(), 1);
+    assert_eq!(dialog.asked.borrow().len(), 2);
     let shown = h.state().program_files("top");
     assert_eq!(files.get("/out/node.nc").unwrap(), shown[0].1.as_bytes());
     assert!(shown[0].1.contains("F900"));
@@ -366,8 +359,7 @@ fn a_failing_recalculation_exports_nothing_and_says_why() {
         Some(ExportBlock::OutOfDate(_))
     ));
     click(&mut h, "Export");
-    type_into(&mut h, "Output file", "/out/block.nc");
-    click(&mut h, "Export G-code");
+    pick_file(&mut h, "Export G-code…", "/out/block.nc");
     click(&mut h, RECALCULATE);
     assert!(files.written().is_empty(), "nothing was exported");
     assert!(

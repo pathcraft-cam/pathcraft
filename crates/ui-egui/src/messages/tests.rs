@@ -386,8 +386,7 @@ fn current(h: &Harness<'_, Shell>, code: &str) -> Message {
 fn an_error_is_explained_counted_and_announced() {
     let mut h = ui();
     assert!(h.query_by_label("Show messages").is_none());
-    type_into(&mut h, "Job file", "/w/missing.pcjob.json");
-    click(&mut h, "Open");
+    crate::harness::pick_file(&mut h, "Open…", "/w/missing.pcjob.json");
     let m = current(&h, "io");
     assert_eq!(m.scope, Scope::Job);
     assert_eq!(h.state().messages().counts().errors, 1);
@@ -692,8 +691,7 @@ fn the_most_frequent_codes_are_written_for_people() {
 #[test]
 fn the_toast_goes_after_a_few_seconds() {
     let mut h = ui();
-    type_into(&mut h, "Job file", "/w/missing.pcjob.json");
-    click(&mut h, "Open");
+    crate::harness::pick_file(&mut h, "Open…", "/w/missing.pcjob.json");
     h.get_by_label("Show messages");
     // kittest's clock moves a quarter second per frame.
     h.run_steps(30);

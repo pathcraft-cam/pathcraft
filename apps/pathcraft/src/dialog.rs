@@ -108,7 +108,7 @@ fn dialog(r: &DialogRequest) -> rfd::FileDialog {
 /// The extensions a filter passes to rfd. On Linux rfd hands the XDG portal (and zenity) the
 /// glob `*.<ext>`, which GTK matches with case, so a CAD export named `PART.STP` would be hidden
 /// by the STEP filter: there each extension goes in lower and in upper case. A mixed-case name
-/// (`Part.Stp`) still needs the typed path or a drop, which take any case like `part.import`.
+/// (`Part.Stp`) still needs a drop, which takes any case like `part.import`.
 /// Windows and macOS match extensions without case, so there the list stays as it is.
 fn filter_extensions(extensions: &[&str]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();

@@ -249,8 +249,7 @@ fn job_with(path: &str, max: [u32; 3]) -> Harness<'static, Shell> {
     let mut s = Script::new(&mut h);
     s.click("New job");
     s.click("Geometry");
-    s.type_into("Part file", path);
-    s.click("Import part");
+    s.pick_file("Import part…", path);
     s.click("Job");
     s.click("Add setup");
     crate::harness::fill_new_setup(&mut s, "top", max);
@@ -411,8 +410,7 @@ fn presets_act_for_the_selected_setup_and_say_why_not() {
     let mut s = Script::new(&mut h);
     s.click("New job");
     s.click("Geometry");
-    s.type_into("Part file", PART_PATH);
-    s.click("Import part");
+    s.pick_file("Import part…", PART_PATH);
     // No setup yet.
     assert!(s.h.get_by_label(CENTRE).accesskit_node().is_disabled());
     s.h.get_by_label_contains("Add a setup first");
@@ -540,8 +538,7 @@ fn the_corner_triad_follows_the_view() {
     s.click("New job");
     assert_eq!(s.shell().view.corner_triad(), None);
     s.click("Geometry");
-    s.type_into("Part file", PART_PATH);
-    s.click("Import part");
+    s.pick_file("Import part…", PART_PATH);
     let canvas = s.shell().view.canvas().unwrap();
     s.h.state_mut()
         .view

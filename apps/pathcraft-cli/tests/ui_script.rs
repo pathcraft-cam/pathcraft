@@ -2,7 +2,7 @@
 //! its G-code is byte-identical to the CLI result.
 //!
 //! The UI side is the desktop shell in the headless harness, driven only by label (type, click,
-//! choose), on real files: the corpus drawing is imported from the repository and the program
+//! choose, pick a file in the file dialog), on real files: the corpus drawing is imported from the repository and the program
 //! is exported into a temporary directory. The CLI side is the real `pathcraft-cli` binary,
 //! run on the corpus job file.
 
@@ -86,12 +86,10 @@ fn the_scripted_ui_builds_the_pocket_job_byte_identical_to_the_cli() {
     build_pocket_job(&mut s, path(&corpus.join("part.dxf"))).unwrap();
     s.click("Calculate all");
     s.click("Export");
-    s.type_into("Output file", path(&ui_nc));
-    s.click("Export G-code");
+    s.pick_file("Export G-code…", path(&ui_nc));
     s.h.get_by_label_contains(&format!("Wrote setup top: {} (T1, ", path(&ui_nc)));
     s.click("Job");
-    s.type_into("Job file", path(&ui_job));
-    s.click("Save as");
+    s.pick_file("Save as…", path(&ui_job));
     let errors: Vec<_> = h
         .state()
         .log()

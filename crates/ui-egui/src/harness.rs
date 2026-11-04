@@ -293,6 +293,10 @@ pub fn controlled<'a>(c: crate::control::Controlled) -> Harness<'a, crate::contr
     h
 }
 
+/// The ribbon's buttons that may be on screen twice, one action under one name in two places:
+/// Simulate (the 3D view's) and "Open the Verify tab" (the program node's).
+const SHOWN_TWICE: [&str; 2] = [crate::ribbon::SIMULATE, crate::editors::SHOW_REPORT];
+
 /// One step of a [`Script`]: the label of the widget the user worked, and the commands the
 /// step ran (a range of [`Shell::log`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -362,27 +366,10 @@ impl<'h, 'a> Script<'h, 'a> {
         }
     }
 
-    /// Clicks *Type a path…* first, a step of its own, when `label` is a field or button of the
-    /// selected ribbon tab's popover for a typed path (M2b.19) and that popover is closed: a
-    /// user opens it to type the path, so the scripts keep typing into "Part file" and
-    /// clicking "Import part".
-    fn reveal(&mut self, label: &str) {
-        let tab = self.h.state().ribbon_tab();
-        let in_popover = crate::ribbon::IN_POPOVER
-            .iter()
-            .any(|(t, l)| *t == tab && *l == label);
-        if in_popover && self.h.query_by_label(label).is_none() {
-            let from = self.h.state().log().len();
-            self.press(crate::ribbon::TYPE_PATH);
-            self.record(crate::ribbon::TYPE_PATH, from);
-        }
-    }
-
-    /// The widget labelled `label`. A label of [`crate::ribbon::SHOWN_TWICE`] (one action
-    /// under one name in two places, M2b.19) may be on screen twice: the ribbon's, drawn
-    /// first, is the one.
+    /// The widget labelled `label`. A label of [`SHOWN_TWICE`] (one action under one name in
+    /// two places, M2b.19) may be on screen twice: the ribbon's, drawn first, is the one.
     fn node<'s>(&'s self, label: &'s str) -> egui_kittest::Node<'s> {
-        if crate::ribbon::SHOWN_TWICE.contains(&label)
+        if SHOWN_TWICE.contains(&label)
             && let Some(n) = self.h.get_all_by_label(label).next()
         {
             return n;
@@ -399,15 +386,27 @@ impl<'h, 'a> Script<'h, 'a> {
 
     /// Clicks the widget labelled `label`.
     pub fn click(&mut self, label: &str) {
-        self.reveal(label);
         let from = self.h.state().log().len();
         self.press(label);
         self.record(label, from);
     }
 
+    /// Clicks the file dialog button `button` (Open…, Save as…, Import part…, Export G-code…,
+    /// the start screen's and the program node's) with a file dialog that picks `path`, as a
+    /// user choosing that file in it: the ribbon has no field to type a path into (M2c.9). The
+    /// shell's own dialog (a test's [`FakeDialog`], or none) is put back after the click, so
+    /// what that dialog was asked does not include this pick.
+    pub fn pick_file(&mut self, button: &str, path: &str) {
+        let fake = FakeDialog::default();
+        fake.pick(path);
+        let own = self.h.state_mut().files.dialog.replace(Box::new(fake));
+        self.click(button);
+        self.h.state_mut().files.dialog = own;
+        self.h.run();
+    }
+
     /// Clicks the button labelled `label`, for a label another widget shares.
     pub fn click_button(&mut self, label: &str) {
-        self.reveal(label);
         let from = self.h.state().log().len();
         let role = egui::accesskit::Role::Button;
         self.h.get_by_role_and_label(role, label).scroll_to_me();
@@ -470,7 +469,6 @@ impl<'h, 'a> Script<'h, 'a> {
 
     /// Replaces the text of the field labelled `label`, as a user selecting it all and typing.
     pub fn type_into(&mut self, label: &str, text: &str) {
-        self.reveal(label);
         let from = self.h.state().log().len();
         self.press(label);
         self.h.key_press_modifiers(Modifiers::COMMAND, Key::A);
@@ -551,6 +549,12 @@ impl<'h, 'a> Script<'h, 'a> {
         self.h.run();
         self.record(label, from);
     }
+}
+
+/// [`Script::pick_file`] outside a script: clicks the file dialog button `button` with a file
+/// dialog that picks `path`.
+pub fn pick_file(h: &mut Harness<'_, Shell>, button: &str, path: &str) {
+    Script::new(h).pick_file(button, path);
 }
 
 /// Opens the folded details of every message card on screen (M2b.11), as a user clicks
@@ -644,8 +648,7 @@ pub fn build_part_setup(s: &mut Script<'_, '_>, part_path: &str) -> Result<(), S
     let message = |s: &Script<'_, '_>| format!("{:?}", s.shell().problem_lines());
     s.click("New job");
     s.click("Geometry");
-    s.type_into("Part file", part_path);
-    s.click("Import part");
+    s.pick_file("Import part…", part_path);
     let part = s
         .shell()
         .job()
@@ -703,11 +706,16 @@ pub fn build_pocket_job_to(
     stage: PocketStage,
 ) -> Result<(), String> {
     let message = |s: &Script<'_, '_>| format!("{:?}", s.shell().problem_lines());
-    // Job tab: a new job for the first machine of the library.
-    s.type_into("Job name", "07-pocket-rect");
+    // Job tab: a new job for the first machine of the library, named in the job's inspector
+    // (nothing selected).
     s.click("New job");
     if s.shell().job().is_none() {
         return Err(format!("New job: no job is open: {}", message(s)));
+    }
+    s.type_into("Job name", "07-pocket-rect");
+    s.click(crate::editors::APPLY_JOB);
+    if s.shell().job().and_then(|j| j["meta"]["name"].as_str()) != Some("07-pocket-rect") {
+        return Err(format!("Apply job: the job is not named: {}", message(s)));
     }
 
     // The tool: Add tool (Job tab) opens its editor in the inspector, and the tool is a node
@@ -742,8 +750,7 @@ pub fn build_pocket_job_to(
 
     // Geometry tab: import the drawing; its id comes from the file name.
     s.click("Geometry");
-    s.type_into("Part file", part_path);
-    s.click("Import part");
+    s.pick_file("Import part…", part_path);
     let part = s
         .shell()
         .job()

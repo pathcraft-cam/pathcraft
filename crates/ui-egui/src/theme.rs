@@ -1412,19 +1412,6 @@ pub fn text_edit(
     r
 }
 
-/// A visible label, then a sunk text field `width` wide labelled by it: for fields in a row
-/// (the ribbon's paths and names), where no label column lines up.
-pub fn labelled_text_edit(ui: &mut Ui, label: &str, value: &mut String, width: f32) -> Response {
-    let l = ui.label(RichText::new(label).color(color::LABEL));
-    let r = ui.add(
-        egui::TextEdit::singleline(value)
-            .desired_width(width)
-            .margin(Margin::symmetric(5, 3)),
-    );
-    inset(ui, r.rect);
-    r.labelled_by(l.id)
-}
-
 /// The inner shadow along a sunk field's top edge.
 pub fn inset(ui: &Ui, rect: egui::Rect) {
     if !ui.is_rect_visible(rect) {

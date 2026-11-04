@@ -3,9 +3,10 @@
 //! button of the ribbon says in its tooltip what it does and which commands it runs (or that it
 //! runs none), from the same table the action test checks (`crate::actions`). M2b.8: the
 //! ribbon keeps one height, its groups in one row; below 1100 px its buttons show icons alone.
-//! M2b.19: the ribbon is slim: dialog buttons only, a typed path in the popover of *Type a
-//! path…* (still reachable by its label), one name per action, one button in the accent per
-//! state, tooltips in plain words first, and no "Verify a file" until the app has it.
+//! M2b.19: the ribbon is slim: dialog buttons, one name per action, one button in the accent
+//! per state, tooltips in plain words first, and no "Verify a file" until the app has it.
+//! M2c.9: it holds buttons only, no field, drop-down or checkbox; the machine of a new job is
+//! changed on the Machine node, a part's units in its inspector, and no path is typed.
 
 use crate::BottomTab;
 
@@ -184,28 +185,6 @@ fn check_help(h: &mut Harness<'_, Shell>, seen: &mut std::collections::BTreeSet<
             }
             seen.insert(label);
         }
-        // The buttons in the popover of a typed path (M2b.19), with the same tooltips.
-        if h.query_by_label(crate::ribbon::TYPE_PATH).is_some() {
-            h.get_by_label(crate::ribbon::TYPE_PATH).click();
-            h.run();
-            for (t, label) in crate::ribbon::IN_POPOVER {
-                if t != tab || h.query_by_role_and_label(Role::Button, label).is_none() {
-                    continue;
-                }
-                assert!(what(label).is_some(), "{label} does not say what it does");
-                let a = actions::action(label).unwrap_or_else(|| panic!("{label}"));
-                assert!(runs(label).contains(&a.commands.join(", then ")));
-                seen.insert(label.to_owned());
-            }
-            h.key_press(egui::Key::Escape);
-            h.run();
-            for (t, label) in crate::ribbon::IN_POPOVER {
-                assert!(
-                    t != tab || h.query_by_label(label).is_none(),
-                    "{label}: open"
-                );
-            }
-        }
     }
 }
 
@@ -219,12 +198,9 @@ fn every_ribbon_button_says_what_it_does_and_which_commands_it_runs() {
         "Calculate all",
         "New job",
         "Open…",
-        "Open",
         "Open recent",
         "Save",
-        "Save as",
         "Save as…",
-        crate::ribbon::TYPE_PATH,
         "Undo",
         "Redo",
         "Add setup",
@@ -232,7 +208,6 @@ fn every_ribbon_button_says_what_it_does_and_which_commands_it_runs() {
         "Add tool",
         crate::ribbon::SHOW_LIBRARY,
         "Import part…",
-        "Import part",
         "Show parts",
         "Add facing",
         "Add profile",
@@ -244,7 +219,6 @@ fn every_ribbon_button_says_what_it_does_and_which_commands_it_runs() {
         crate::ribbon::SIMULATE,
         crate::editors::SHOW_REPORT,
         "Export G-code…",
-        "Export G-code",
     ] {
         assert!(seen.contains(label), "{label}: {seen:?}");
     }
@@ -266,7 +240,7 @@ fn the_tooltip_names_the_action_its_command_and_why_it_is_disabled() {
     h.run();
     order(
         &h,
-        "Starts an empty job for the machine chosen beside",
+        "Starts an empty job for the first machine of the library (named beside it)",
         "Runs job.new",
     );
 
@@ -280,7 +254,7 @@ fn the_tooltip_names_the_action_its_command_and_why_it_is_disabled() {
     h.run();
     order(
         &h,
-        "Starts an empty job for the machine chosen in",
+        "Starts an empty job for the first machine of the library; change",
         "Runs job.new",
     );
 }
@@ -350,16 +324,12 @@ fn calculated_at(size: [f32; 2]) -> Harness<'static, Shell> {
 /// every window from the least the app allows (800 × 600) up; the groups of every tab stand in
 /// one row inside the window, never wrapped. Below 1100 px the buttons show their icons alone
 /// (a button with an icon is narrower than any with its text), and the tooltip names the
-/// action; from 1100 px on they show their texts where the tab's groups fit with them: at
-/// 1100 px every tab but Job (whose fields need about 1250 px), at 1920 px every tab.
+/// action; from 1100 px on they show their texts where the tab's groups fit with them, which
+/// every tab's do (the Job tab's since its fields went, M2c.9).
 #[test]
 fn the_ribbon_keeps_its_height_and_shows_icons_alone_below_1100_px() {
     // The window, and the tabs whose buttons show their texts in it.
-    let texts_at = |size: [f32; 2], tab: RibbonTab| match size[0] {
-        w if w < theme::size::RIBBON_COMPACT => false,
-        w if w < 1250.0 => tab != RibbonTab::Job,
-        _ => true,
-    };
+    let texts_at = |size: [f32; 2], _tab: RibbonTab| size[0] >= theme::size::RIBBON_COMPACT;
     for size in [
         [800.0, 600.0],
         [1099.0, 700.0],
@@ -542,64 +512,215 @@ fn one_primary_button_per_state() {
     }
 }
 
-/// M2b.19 (review R2): the ribbon has only the dialog buttons; each typed path is a labelled
-/// field in the popover of *Type a path…* beside them, with the buttons that use it, still
-/// reachable by its label (the harness and agents type into "Job file", "Part file" and
-/// "Output file"). The popover closes on Escape and once its button ran.
-#[test]
-fn the_typed_paths_are_in_popovers_reachable_by_label() {
-    let mut h = calculated();
-    for tab in [RibbonTab::Job, RibbonTab::Geometry, RibbonTab::Export] {
-        open_tab(&mut h, tab);
-        let labels: Vec<&str> = crate::ribbon::IN_POPOVER
-            .iter()
-            .filter(|(t, _)| *t == tab)
-            .map(|(_, l)| *l)
-            .collect();
-        for l in &labels {
-            assert!(
-                h.query_by_label(l).is_none(),
-                "{tab:?}: {l} is in the ribbon"
-            );
-        }
-        h.get_by_label(crate::ribbon::TYPE_PATH).click();
-        h.run();
-        let field = h.get_by_role_and_label(Role::TextInput, labels[0]).rect();
-        // Under its button, over the panels: the ribbon keeps its height.
+/// The roles of the widgets a user types into or chooses in, which the ribbon has none of
+/// (M2c.9).
+const INPUTS: [Role; 7] = [
+    Role::TextInput,
+    Role::MultilineTextInput,
+    Role::ComboBox,
+    Role::CheckBox,
+    Role::RadioButton,
+    Role::Slider,
+    Role::SpinButton,
+];
+
+/// The input widgets in the ribbon's region (its tabs, the strip and the selected tab's
+/// groups) on every tab, by role and label, in the state `h` is in.
+fn ribbon_inputs(h: &mut Harness<'_, Shell>) -> Vec<String> {
+    // Nothing selected: a long editor scrolled down in the inspector keeps the accessibility
+    // nodes of its fields above the panel, over the ribbon's region.
+    h.state_mut().ws.selection = crate::Selection::None;
+    h.run();
+    let mut found = Vec::new();
+    for tab in RibbonTab::ALL {
+        open_tab(h, tab);
         let ribbon = h.state().regions().ribbon;
-        assert!(field.top() >= ribbon.top(), "{tab:?}: {field:?}");
-        assert!(
-            (ribbon.height() - theme::size::RIBBON_PANEL).abs() < 0.5,
-            "{tab:?}: {ribbon:?}"
-        );
-        for l in &labels[1..] {
-            h.get_by_role_and_label(Role::Button, l);
+        assert!(ribbon.height() > 0.0, "{tab:?}: no ribbon region");
+        for role in INPUTS {
+            for n in h.query_all_by_role(role) {
+                if ribbon.intersects(n.rect()) {
+                    let label = n.accesskit_node().label().unwrap_or_default();
+                    found.push(format!("{tab:?}: {role:?} {label:?}"));
+                }
+            }
         }
-        h.key_press(egui::Key::Escape);
-        h.run();
-        assert!(h.query_by_label(labels[0]).is_none(), "{tab:?}: still open");
     }
-    // Typed by label, as the scripts do: the popover opens, and closes once its button ran.
+    open_tab(h, RibbonTab::Job);
+    found
+}
+
+/// M2c.9 (owner review 2, point 12): the ribbon holds buttons only. On every tab and in every
+/// state of the job (none open, a new one, with its part, its setup, its operation, calculated,
+/// with two setups) it has no text field, drop-down, checkbox, radio button, slider or drag
+/// value: a new job's machine is changed on the Machine node, a part's units in its inspector,
+/// a job's name in its own inspector, and a file is chosen in the file dialog. The inspector's
+/// fields are found by the same query, so the query sees inputs where there are some.
+#[test]
+fn the_ribbon_holds_buttons_only() {
+    use crate::harness::PocketStage;
+    let host = || {
+        let mut host = MemHost::default();
+        host.files.insert(PART_PATH.to_owned(), POCKET_DXF.to_vec());
+        host
+    };
+    let mut h = harness_sized(shell_with(host()), TALL);
+    assert_eq!(ribbon_inputs(&mut h), Vec::<String>::new(), "no job");
+    Script::new(&mut h).click("New job");
+    assert_eq!(ribbon_inputs(&mut h), Vec::<String>::new(), "a new job");
+    // The job's name is a field of the inspector (nothing selected).
+    let name = h.get_by_role_and_label(Role::TextInput, "Job name").rect();
+    assert!(!h.state().regions().ribbon.intersects(name));
+    for stage in [
+        PocketStage::Job,
+        PocketStage::Part,
+        PocketStage::Setup,
+        PocketStage::Operation,
+    ] {
+        let mut h = harness_sized(shell_with(host()), TALL);
+        let mut s = Script::new(&mut h);
+        crate::harness::build_pocket_job_to(&mut s, PART_PATH, stage).unwrap();
+        assert_eq!(ribbon_inputs(&mut h), Vec::<String>::new(), "{stage:?}");
+        assert!(
+            INPUTS
+                .iter()
+                .any(|r| h.query_all_by_role(*r).next().is_some()),
+            "{stage:?}: the inspector has no inputs"
+        );
+    }
+    let mut h = calculated();
+    assert_eq!(ribbon_inputs(&mut h), Vec::<String>::new(), "calculated");
     let mut s = Script::new(&mut h);
-    s.click("Export");
-    s.type_into("Output file", "/w/typed.nc");
-    s.click("Export G-code");
-    assert!(
-        matches!(&s.shell().panel.last_export, Some(Ok(t)) if t.contains("/w/typed.nc")),
-        "{:?}",
-        s.shell().panel.last_export
-    );
-    assert!(s.h.query_by_label("Output file").is_none(), "still open");
-    let steps: Vec<&str> = s.steps.iter().map(|st| st.label.as_str()).collect();
+    s.click("Job");
+    s.click("Add setup");
+    crate::harness::fill_new_setup(&mut s, "second", [10, 10, 10]);
+    s.click("Add the setup");
+    assert_eq!(setups(&h), 2);
+    assert_eq!(ribbon_inputs(&mut h), Vec::<String>::new(), "two setups");
+}
+
+/// M2c.9: New job starts a job for the first machine of the library, which the ribbon names
+/// beside the button; the job tree's Machine node changes it with one `job.edit` (one undo
+/// step), and the job's own inspector names the job.
+#[test]
+fn a_new_job_is_for_the_first_machine_and_the_machine_node_changes_it() {
+    let mut h = harness_sized(shell_with(MemHost::default()), TALL);
+    let first = crate::harness::library()
+        .into_keys()
+        .next()
+        .unwrap_or_default();
+    let other = crate::harness::library()
+        .into_keys()
+        .nth(1)
+        .unwrap_or_default();
+    assert_eq!(h.state().ws.new_machine, first);
+    h.get_by_label(&format!("For {first}"));
+    let mut s = Script::new(&mut h);
+    s.click("New job");
+    let machine = |s: &Script<'_, '_>| {
+        s.shell()
+            .job()
+            .and_then(|j| j["machine"]["ref"]["id"].as_str())
+            .map(str::to_owned)
+    };
+    assert_eq!(machine(&s).as_deref(), Some(first.as_str()));
     assert_eq!(
-        steps,
-        [
-            "Export",
-            crate::ribbon::TYPE_PATH,
-            "Output file",
-            "Export G-code"
-        ]
+        s.shell().job().and_then(|j| j["meta"]["name"].as_str()),
+        Some("")
     );
+    // The job's name, in its inspector (nothing selected).
+    s.type_into("Job name", "bracket");
+    let from = s.shell().log().len();
+    s.click(crate::editors::APPLY_JOB);
+    let ran: Vec<&str> = s.shell().log()[from..]
+        .iter()
+        .map(|r| r.id.as_str())
+        .filter(|id| !actions::READS.contains(id))
+        .collect();
+    assert_eq!(ran, ["job.validate", "job.edit"]);
+    assert_eq!(
+        s.shell().job().and_then(|j| j["meta"]["name"].as_str()),
+        Some("bracket")
+    );
+    // The machine, on the Machine node.
+    s.click("Machine of the job");
+    let from = s.shell().log().len();
+    s.choose_combo("Machine", &other);
+    let ran: Vec<&str> = s.shell().log()[from..]
+        .iter()
+        .map(|r| r.id.as_str())
+        .filter(|id| !actions::READS.contains(id))
+        .collect();
+    assert_eq!(ran, ["job.edit"]);
+    assert_eq!(machine(&s).as_deref(), Some(other.as_str()));
+    s.click("Undo");
+    assert_eq!(machine(&s).as_deref(), Some(first.as_str()));
+}
+
+/// M2c.9: a part is read in the units its file states and its inspector changes them. An STL
+/// states none: it comes in as mm, and choosing inches in the part's inspector (one
+/// `job.edit`) reads it again 25.4 times larger. A DXF in inches (`$INSUNITS` 1) comes in as
+/// inches, with no question asked.
+#[test]
+fn a_part_comes_in_its_files_units_and_its_inspector_changes_them() {
+    const BLOCK_STL: &[u8] = include_bytes!("../../../corpus/01-block/part.stl");
+    let inch_dxf = String::from_utf8_lossy(POCKET_DXF).replacen("\n70\n4\n", "\n70\n1\n", 1);
+    assert_ne!(inch_dxf.as_bytes(), POCKET_DXF, "the corpus DXF states mm");
+    let mut host = MemHost::default();
+    host.files.insert("/w/block.stl".into(), BLOCK_STL.to_vec());
+    host.files
+        .insert("/w/inch.dxf".into(), inch_dxf.into_bytes());
+    let mut h = harness_sized(shell_with(host), TALL);
+    let mut s = Script::new(&mut h);
+    s.click("New job");
+    s.click("Geometry");
+    s.pick_file("Import part…", "/w/block.stl");
+    let units = |s: &Script<'_, '_>, i: usize| {
+        s.shell()
+            .job()
+            .and_then(|j| j["parts"][i]["units_in_file"].as_str())
+            .map(str::to_owned)
+    };
+    assert_eq!(units(&s, 0).as_deref(), Some("mm"));
+    assert_eq!(
+        s.shell()
+            .log()
+            .iter()
+            .find(|r| r.id == "part.import")
+            .map(|r| r.params.clone()),
+        Some(serde_json::json!({ "path": "/w/block.stl" })),
+        "the file's own units"
+    );
+    s.h.get_by_label_contains("Part: 100 × 60 × 20 mm");
+    // The part's inspector (selected after the import): inches.
+    assert_eq!(
+        s.shell().selection(),
+        &crate::Selection::Part("block".into())
+    );
+    s.choose("Units in file", "Inches");
+    let from = s.shell().log().len();
+    s.click("Apply part");
+    let ran: Vec<&str> = s.shell().log()[from..]
+        .iter()
+        .map(|r| r.id.as_str())
+        .filter(|id| !actions::READS.contains(id))
+        .collect();
+    assert_eq!(ran, ["job.validate", "job.edit"]);
+    assert_eq!(units(&s, 0).as_deref(), Some("inch"));
+    s.h.get_by_label_contains("Part: 2540 × 1524 × 508 mm");
+    assert!(
+        s.shell().problem_lines().is_empty(),
+        "{:?}",
+        s.shell().problem_lines()
+    );
+
+    // A DXF in inches: inches, from the file.
+    s.pick_file("Import part…", "/w/inch.dxf");
+    assert!(
+        s.shell().problem_lines().is_empty(),
+        "{:?}",
+        s.shell().problem_lines()
+    );
+    assert_eq!(units(&s, 1).as_deref(), Some("inch"));
 }
 
 /// M2b.19 (review R3): with one setup the strip's Calculate all is the Toolpaths tab's

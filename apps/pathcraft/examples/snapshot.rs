@@ -136,10 +136,8 @@ const SCREENS: &[&str] = &[
     "export-locked",
     "recalculate",
     // The slim ribbon (M2b.19): the Toolpaths tab of the calculated job (no Calculate group
-    // with one setup), and the popovers of Type a path… on the Job and Export tabs.
+    // with one setup). Its buttons are all it holds (M2c.9).
     "toolpaths-tab",
-    "job-typed-path",
-    "export-typed-path",
     // The simulation bar (M2b.22): the pocket and a profile around the plate, played back to a
     // step of the profile, the timeline split by the two operations.
     "playback",
@@ -322,8 +320,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.choose("Geometry part", "plate");
             s.click("Add the operation");
             s.click("Geometry");
-            s.type_into("Part file", BLOCK_PATH);
-            s.click("Import part");
+            s.pick_file("Import part…", BLOCK_PATH);
             s.type_into("Move (mm) x", "75");
             s.click("Apply part");
             s.click("Setup top");
@@ -352,8 +349,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         "exported" => {
             s.click("Calculate all");
             s.click("Export");
-            s.type_into("Output file", "/w/out/07-pocket-rect.nc");
-            s.click("Export G-code");
+            s.pick_file("Export G-code…", "/w/out/07-pocket-rect.nc");
         }
         "export-locked" => {
             s.click("Export");
@@ -364,8 +360,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.type_into("Cut feed (mm/min)", "1100");
             s.click("Apply operation");
             s.click("Export");
-            s.type_into("Output file", "/w/out/07-pocket-rect.nc");
-            s.click("Export G-code");
+            s.pick_file("Export G-code…", "/w/out/07-pocket-rect.nc");
         }
         // Each ribbon tab of the calculated job.
         "job-tab" | "geometry-tab" | "toolpaths-tab" | "simulation-tab" | "export-tab" => {
@@ -379,16 +374,6 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             };
             s.click(tab);
         }
-        // A typed path in its popover (M2b.19), the pointer on the field.
-        "job-typed-path" | "export-typed-path" => {
-            s.click("Calculate all");
-            let (tab, field, path) = match name {
-                "job-typed-path" => ("Job", "Job file", "/w/jobs/07-pocket-rect.pcjob.json"),
-                _ => ("Export", "Output file", "/w/out/07-pocket-rect.nc"),
-            };
-            s.click(tab);
-            s.type_into(field, path);
-        }
         "verification-failed"
         | "verification-failed-messages"
         | "verified-with-warnings"
@@ -400,8 +385,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.choose("Geometry part", "plate");
             s.click("Apply operation");
             s.click("Geometry");
-            s.type_into("Part file", BLOCK_PATH);
-            s.click("Import part");
+            s.pick_file("Import part…", BLOCK_PATH);
             let problems = s.shell().problem_lines();
             if !problems.is_empty() {
                 return Err(format!("Import part: {problems:?}"));

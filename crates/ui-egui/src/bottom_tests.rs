@@ -81,8 +81,11 @@ pub(crate) fn dispatch(files: &Files) -> EngineDispatch {
     }
 }
 
+/// The shell over `files`, with a file dialog that cancels (the tests that pick a file answer
+/// it with `harness::pick_file`).
 pub(crate) fn ui(files: &Files) -> Harness<'static, Shell> {
-    let shell = Shell::new(Box::new(dispatch(files)));
+    let shell = Shell::new(Box::new(dispatch(files)))
+        .with_dialog(Box::new(crate::harness::FakeDialog::default()));
     let mut h = Harness::builder()
         .with_size([1400.0, 1000.0])
         .with_theme(egui::Theme::Dark)
@@ -94,12 +97,6 @@ pub(crate) fn ui(files: &Files) -> Harness<'static, Shell> {
 
 pub(crate) fn click(h: &mut Harness<'_, Shell>, label: &str) {
     crate::harness::Script::new(h).click(label);
-}
-
-/// Replaces the text of the field labelled `label`; a typed path's field opens its popover
-/// first (M2b.19).
-fn type_into(h: &mut Harness<'_, Shell>, label: &str, text: &str) {
-    crate::harness::Script::new(h).type_into(label, text);
 }
 
 /// The corpus block (100 × 60 × 20 mm) faced 1 mm down, with the stock `stock_x` long in X
@@ -164,14 +161,10 @@ fn export_is_disabled_while_verification_fails() {
     let mut h = ui(&files);
     open(&mut h, block_job(100.0, true));
     click(&mut h, "Export");
-    type_into(&mut h, "Output file", "/out/block.nc");
-    // Export G-code, in the popover of Type a path… (M2b.19): a click elsewhere closes it.
+    // The path the save dialog picked last (the export below runs without the dialog).
+    h.state_mut().panel.export_path = "/out/block.nc".into();
     let export = |h: &mut Harness<'_, Shell>| {
-        if h.query_by_label("Export G-code").is_none() {
-            h.get_by_label(crate::ribbon::TYPE_PATH).click();
-            h.run();
-        }
-        h.get_by_label("Export G-code")
+        h.get_by_label("Export G-code…")
             .accesskit_node()
             .is_disabled()
     };
@@ -431,13 +424,12 @@ fn export_writes_exactly_the_verified_program() {
     open(&mut h, block_job(100.0, false));
     click(&mut h, "Calculate all");
     click(&mut h, "Export");
-    type_into(&mut h, "Output file", "/out/block.nc");
     assert!(
-        !h.get_by_label("Export G-code")
+        !h.get_by_label("Export G-code…")
             .accesskit_node()
             .is_disabled()
     );
-    click(&mut h, "Export G-code");
+    crate::harness::pick_file(&mut h, "Export G-code…", "/out/block.nc");
     let last = h.state().log().last().unwrap();
     assert_eq!(last.id, "job.run");
     assert_eq!(
@@ -642,6 +634,6 @@ fn bad_input_never_panics() {
     click(&mut h, "Export");
     h.state_mut().panel.export_path = "   ".into();
     h.state_mut().export();
-    assert!(matches!(&h.state().panel.last_export, Some(Err(e)) if e.contains("path")));
+    assert!(matches!(&h.state().panel.last_export, Some(Err(e)) if e.contains("output file")));
     assert!(files.written().is_empty());
 }

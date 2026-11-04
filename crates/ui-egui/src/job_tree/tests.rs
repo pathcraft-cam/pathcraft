@@ -168,8 +168,7 @@ fn the_tree_shows_each_nodes_status() {
     Script::new(&mut h).choose("Geometry part", "plate");
     click(&mut h, "Apply operation");
     click(&mut h, "Geometry");
-    Script::new(&mut h).type_into("Part file", BLOCK_PATH);
-    click(&mut h, "Import part");
+    Script::new(&mut h).pick_file("Import part…", BLOCK_PATH);
     click(&mut h, "Setup top");
     Script::new(&mut h).choose("Verify against part", "block");
     click(&mut h, "Apply setup");

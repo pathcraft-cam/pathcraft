@@ -9,6 +9,7 @@ use crate::Expect;
 use crate::Output;
 use crate::code;
 use crate::load::PartGeom;
+use crate::load::UnitsIn;
 use crate::load::import_3mf;
 use crate::load::import_drawing;
 use crate::load::import_step;
@@ -47,12 +48,13 @@ pub struct ImportParams {
     /// An STL (binary or ASCII), STEP (`.step`, `.stp`; native builds only), 3MF, DXF or SVG
     /// file; the extension names the format.
     pub path: String,
-    /// The file's units where it does not state them (STL never does; DXF `$INSUNITS`, SVG
-    /// lengths with units, STEP's length unit and the 3MF model `unit` win, a contradiction is an
-    /// error; for STEP, 3MF and SVG the unit's family must agree: metric with `mm`, inch and foot
-    /// with `inch`). Default: `mm`.
+    /// The file's units. STL never states them: given, or `mm`. DXF `$INSUNITS`, SVG lengths
+    /// with units, STEP's length unit and the 3MF model `unit` state them: given, a
+    /// contradiction is an error (for STEP, 3MF and SVG the unit's family must agree: metric
+    /// with `mm`, inch and foot with `inch`); not given, the file's own are used. Default: the
+    /// file's own, `mm` for STL. The result names the units read in.
     #[serde(default)]
-    pub units_in_file: Units,
+    pub units_in_file: Option<Units>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -81,6 +83,9 @@ pub struct ImportSummary {
     /// The part's format, as a job's part `source.format` names it: `step` for a `.step` and
     /// a `.stp` file alike. Copy it into the part rather than the file's extension.
     pub format: PartFormat,
+    /// The units the file was read in: those given, else the file's own (`mm` for STL). Copy
+    /// them into the part's `units_in_file`.
+    pub units_in_file: Units,
 }
 
 impl Command for Import {
@@ -93,7 +98,8 @@ impl Command for Import {
             summary: "Import an STL, STEP or 3MF part or a DXF/SVG drawing and report its size; the bounding box is always reported.".into(),
             body: "STL has no units, so `units_in_file` must be right: an inch file read as mm is \
                    25.4 times too small, and the bounding box (an `info` diagnostic) is how you see \
-                   it. A STEP file's solid is tessellated within 0.01 mm and validated (every face \
+                   it. A DXF, SVG, STEP or 3MF file states its units: without `units_in_file` \
+                   it is read in them, and the result's `units_in_file` names them. A STEP file's solid is tessellated within 0.01 mm and validated (every face \
                    meshed, the mesh closed, the bounding boxes agreeing); any failure is an error \
                    that suggests exporting STL or 3MF, and builds without STEP (the browser) say \
                    so. A 3MF package states its unit; its build items become one closed mesh, \
@@ -134,22 +140,25 @@ impl Command for Import {
             ));
         };
         let bytes = ctx.read(&p.path)?;
-        let (part, diagnostics) = match format {
+        let units = p.units_in_file.map_or(UnitsIn::File, UnitsIn::Given);
+        let (part, diagnostics, units_in_file) = match format {
             PartFormat::Stl => {
-                let (mesh, d) = import_stl(&p.path, &bytes, p.units_in_file)?;
-                (PartGeom::Solid(mesh), d)
+                // STL states no units: mm unless given.
+                let u = p.units_in_file.unwrap_or_default();
+                let (mesh, d) = import_stl(&p.path, &bytes, u)?;
+                (PartGeom::Solid(mesh), d, u)
             }
             PartFormat::Step => {
-                let (mesh, d) = import_step(&p.path, &bytes, p.units_in_file)?;
-                (PartGeom::Solid(mesh), d)
+                let (mesh, d, u) = import_step(&p.path, &bytes, units)?;
+                (PartGeom::Solid(mesh), d, u)
             }
             PartFormat::ThreeMf => {
-                let (mesh, d) = import_3mf(&p.path, &bytes, p.units_in_file)?;
-                (PartGeom::Solid(mesh), d)
+                let (mesh, d, u) = import_3mf(&p.path, &bytes, units)?;
+                (PartGeom::Solid(mesh), d, u)
             }
             _ => {
-                let (curves, d) = import_drawing(&p.path, &bytes, format, p.units_in_file)?;
-                (PartGeom::Drawing { curves, z: 0.0 }, d)
+                let (curves, d, u) = import_drawing(&p.path, &bytes, format, units)?;
+                (PartGeom::Drawing { curves, z: 0.0 }, d, u)
             }
         };
         let b = part.bbox();
@@ -170,6 +179,7 @@ impl Command for Import {
             },
             sha256: crate::sha256::hex(&bytes),
             format,
+            units_in_file,
         };
         ctx.session.parts.insert(p.path, part);
         Ok(Output { value, diagnostics })

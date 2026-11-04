@@ -484,7 +484,7 @@ impl Shell {
         if self.files.dialog.is_some() {
             Ok(())
         } else {
-            Err("No file dialog here: type the path")
+            Err("No file dialog here: drop the file onto the window")
         }
     }
 
@@ -499,7 +499,7 @@ impl Shell {
         let Some(d) = self.files.dialog.as_mut() else {
             self.file_error(
                 code::NO_FILE_DIALOG,
-                "no file dialog is available: type the file's absolute path".into(),
+                "no file dialog is available: drop the file onto the window".into(),
             );
             return None;
         };
@@ -514,7 +514,7 @@ impl Shell {
                 self.file_error(
                     code::FILE_DIALOG_FAILED,
                     format!(
-                        "{p}: the file dialog returned a relative path; type the absolute path"
+                        "{p}: the file dialog returned a relative path; nothing was opened or saved"
                     ),
                 );
                 None
@@ -523,7 +523,7 @@ impl Shell {
             Picked::Failed(e) => {
                 self.file_error(
                     code::FILE_DIALOG_FAILED,
-                    format!("the file dialog failed: {e}; type the file's absolute path instead"),
+                    format!("the file dialog failed: {e}; drop the file onto the window instead"),
                 );
                 None
             }
@@ -702,7 +702,7 @@ impl Shell {
         }
     }
 
-    /// `job.open` of a job file (the typed path, an example); it becomes a recent file.
+    /// `job.open` of a job file (an example, the prompt's answer); it becomes a recent file.
     pub(crate) fn open_job_file(&mut self, path: &str) {
         if self.ask_first(crate::basics::Replace::Open(path.to_owned())) {
             return;
@@ -721,16 +721,11 @@ impl Shell {
         opened
     }
 
-    /// Imports a part into the open job; without one, a new job for the machine chosen in the
-    /// Job tab, named after the file, is started once the file was read, so a file that cannot
+    /// Imports a part into the open job, within the action under way (an import from the
+    /// dialog or the recent files, a drop); without one, a new job for the first machine of the
+    /// library, named after the file, is started once the file was read, so a file that cannot
     /// be read leaves no empty new job behind (finding M8 of the UI review, M2b.11). One import
     /// action, the new job included.
-    pub(crate) fn import_into_job(&mut self, path: &str) {
-        self.begin(Scope::Import);
-        self.import_into_job_in(path);
-    }
-
-    /// [`Shell::import_into_job`] within the action under way.
     fn import_into_job_in(&mut self, path: &str) {
         if self.ws.job.is_none() {
             if self.ws.new_machine.is_empty() {
@@ -765,7 +760,7 @@ impl Shell {
     }
 
     /// Files dropped onto the window this frame: a job file opens the job, parts are imported
-    /// into it (or into a new job, as [`Shell::import_into_job`]). At most one job file opens
+    /// into it (or into a new job, as [`Shell::import_into_job_in`]). At most one job file opens
     /// at a time; every file that is not used is said, with why.
     pub(crate) fn drop_files(&mut self, ctx: &egui::Context) {
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
@@ -969,12 +964,7 @@ impl Shell {
                     let dialog = self.dialog_ready();
                     ui.horizontal_wrapped(|ui| {
                         if start_button(ui, "Start a new job", Icon::NewJob, machine) {
-                            let p = json!({
-                                "machine": self.ws.new_machine,
-                                "name": self.ws.new_name,
-                                "discard": self.ws.discard,
-                            });
-                            self.open_job("job.new", p);
+                            self.new_job();
                         }
                         if start_button(ui, "Open a job…", Icon::Open, dialog) {
                             self.open_dialog();
@@ -991,8 +981,9 @@ impl Shell {
                     theme::hint(
                         ui,
                         format!(
-                            "A new job is for the machine chosen in the Job tab ({m}); an \
-                             imported part starts a job named after its file."
+                            "A new job is for the first machine of the library ({m}), changed \
+                             on the job tree's Machine node; an imported part starts a job \
+                             named after its file."
                         ),
                     );
                 });
