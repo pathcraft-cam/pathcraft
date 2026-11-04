@@ -310,7 +310,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Apply operation");
             s.click("Add profile");
             for (label, text) in [
-                ("Operation id", "outline"),
+                ("Operation name", "outline"),
                 ("Spindle (rpm)", "18000"),
                 ("Cut feed (mm/min)", "1000"),
                 ("Plunge feed (mm/min)", "300"),
@@ -441,7 +441,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         "playback" | "operation-dimmed" | "operation-alone" => {
             s.click("Add profile");
             for (label, text) in [
-                ("Operation id", "outline"),
+                ("Operation name", "outline"),
                 ("Spindle (rpm)", "18000"),
                 ("Cut feed (mm/min)", "1000"),
                 ("Plunge feed (mm/min)", "300"),

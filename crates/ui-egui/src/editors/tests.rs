@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::form::Absent;
+use crate::form::Kind;
 use crate::form::walk;
 use crate::harness::Harness;
 use crate::harness::MemHost;
@@ -18,6 +19,7 @@ use crate::harness::shell_with;
 use pathcraft_job::Job;
 
 mod ergonomics;
+mod names;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
 const PART_PATH: &str = "/w/plate.dxf";
@@ -88,8 +90,7 @@ fn every_editor() -> Vec<(String, Vec<Field>)> {
         .iter()
         .map(|k| (format!("{k} operation"), op_fields(k, &ctx)))
         .collect();
-    out.push(("new setup".into(), setup_fields(&parts, true)));
-    out.push(("setup".into(), setup_fields(&parts, false)));
+    out.push(("setup".into(), setup_fields(&parts)));
     out.push(("part".into(), part_fields()));
     out.push(("tool".into(), tool_fields()));
     out
@@ -648,8 +649,8 @@ fn a_new_operation_takes_its_feeds_from_the_tool_preset() {
     // A second tool without one.
     click(&mut h, "Add tool");
     for (label, text) in [
-        ("Tool id", "spare"),
-        ("Tool name", "3 mm flat"),
+        ("Tool name", "spare"),
+        ("Tool description", "3 mm flat"),
         ("Cutter diameter (mm)", "3"),
         ("Flute length (mm)", "12"),
         ("Shank diameter (mm)", "3"),
@@ -685,7 +686,7 @@ fn a_new_operation_takes_its_feeds_from_the_tool_preset() {
     assert_eq!(value(&h, "Cut feed (mm/min)").as_deref(), Some("900"));
 
     // Added as shown: the preset's values are written into the operation.
-    type_into(&mut h, "Operation id", "second");
+    type_into(&mut h, "Operation name", "second");
     type_into(&mut h, "Bottom (mm)", "-2");
     click(&mut h, "Add the operation");
     let op = &h.state().job().unwrap()["setups"][0]["operations"][1];
@@ -705,7 +706,7 @@ fn a_new_setup_asks_for_its_material_and_origin() {
     click(&mut h, "Job");
     let sent = edits_sent(&h);
     click(&mut h, "Add setup");
-    type_into(&mut h, "Setup id", "second");
+    type_into(&mut h, "Setup name", "second");
     for axis in ["x", "y", "z"] {
         type_into(&mut h, &format!("Stock min (mm) {axis}"), "0");
         type_into(&mut h, &format!("Stock max (mm) {axis}"), "10");
@@ -921,7 +922,7 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
         "tool",
         "Advanced tool fields",
         &[
-            "Tool id",
+            "Tool name",
             "Cutter",
             "Cutter diameter (mm)",
             "Flute length (mm)",
@@ -1088,8 +1089,8 @@ fn cases() -> Vec<Case> {
             json!(0.0),
         ),
         tool("Flute length (mm)", "25", "/tool/flute_length", json!(25.0)),
-        // A bad id, and the operation's tool then missing: outside the tool's editor.
-        tool("Tool id", "a b", "/id", json!("a b")),
+        // A Name that is no id: the operation's tool follows it, so only the Name is wrong.
+        tool("Tool name", "a b", "/id", json!("a b")),
         Case {
             form: "part:plate",
             base: "/parts/0",
@@ -1134,6 +1135,22 @@ fn judge(h: &mut Harness<'_, Shell>, cases: Vec<Case>, ops: &[(&str, &str)]) {
             }
             Value::Array(a) => a[name.parse::<usize>().unwrap()] = case.value.clone(),
             other => panic!("{at}: {other}"),
+        }
+        // A new Name renames the item wherever the job names it, as the edit does (M2c.1).
+        if case.pointer == "/id" {
+            let typed: Job = serde_json::from_value(job.clone()).unwrap();
+            let kind = match case.base.split('/').nth(1) {
+                Some("tools") => pathcraft_job::ItemKind::Tool,
+                Some("parts") => pathcraft_job::ItemKind::Part,
+                Some("setups") if case.base.contains("operations") => {
+                    pathcraft_job::ItemKind::Operation
+                }
+                _ => pathcraft_job::ItemKind::Setup,
+            };
+            let old = job.pointer(&at).and_then(Value::as_str).unwrap();
+            for p in typed.references(kind, old) {
+                *candidate.pointer_mut(&p).unwrap() = case.value.clone();
+            }
         }
         // (pointer, message) of every problem, inside the edited value or elsewhere.
         let mut expected: Vec<(String, String)> = Vec::new();

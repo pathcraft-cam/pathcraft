@@ -366,7 +366,7 @@ fn shortcuts_do_not_fire_while_typing_except_enter_and_save() {
     f.key(Modifiers::NONE, Key::Enter);
     assert_eq!(f.ran(from), ["job.validate", "job.edit"]);
     f.click("Tool flat6");
-    f.type_into("Tool name", "6 mm flat end mill");
+    f.type_into("Tool description", "6 mm flat end mill");
     let from = f.log_len();
     f.key(Modifiers::NONE, Key::Enter);
     assert_eq!(f.ran(from), ["job.validate", "job.edit"]);
@@ -594,7 +594,7 @@ fn undo_and_redo_name_their_step() {
     f.click("Toolpaths");
     f.click("Add facing");
     for (label, text) in [
-        ("Operation id", "face"),
+        ("Operation name", "face"),
         ("Spindle (rpm)", "18000"),
         ("Cut feed (mm/min)", "1200"),
         ("Plunge feed (mm/min)", "300"),

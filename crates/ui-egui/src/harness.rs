@@ -628,7 +628,7 @@ pub fn pickable_segment(
 /// clicked in the origin corner picker (M2b.15). None of these has a default in the format, so
 /// each is given.
 pub fn fill_new_setup(s: &mut Script<'_, '_>, id: &str, max: [u32; 3]) {
-    s.type_into("Setup id", id);
+    s.type_into("Setup name", id);
     for (axis, max) in ["x", "y", "z"].into_iter().zip(max) {
         s.type_into(&format!("Stock min (mm) {axis}"), "0");
         s.type_into(&format!("Stock max (mm) {axis}"), &max.to_string());
@@ -657,7 +657,7 @@ pub fn build_part_setup(s: &mut Script<'_, '_>, part_path: &str) -> Result<(), S
     }
     s.click("Job");
     s.click("Add setup");
-    s.type_into("Setup id", "top");
+    s.type_into("Setup name", "top");
     s.choose_combo("Stock", "Box around a part");
     s.choose("Stock part", &part);
     s.type_into("Stock offset (mm)", "2");
@@ -714,8 +714,8 @@ pub fn build_pocket_job_to(
     // of the job tree once added (M2b.17).
     s.click("Add tool");
     for (label, text) in [
-        ("Tool id", "flat6"),
-        ("Tool name", "6 mm flat"),
+        ("Tool name", "flat6"),
+        ("Tool description", "6 mm flat"),
         ("Cutter diameter (mm)", "6"),
         ("Flute length (mm)", "20"),
         ("Shank diameter (mm)", "6"),
@@ -784,7 +784,7 @@ pub fn build_pocket_job_to(
     s.click("Toolpaths");
     s.click("Add pocket");
     for (label, text) in [
-        ("Operation id", "pocket"),
+        ("Operation name", "pocket"),
         ("Spindle (rpm)", "18000"),
         ("Cut feed (mm/min)", "1000"),
         ("Plunge feed (mm/min)", "300"),

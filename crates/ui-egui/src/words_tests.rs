@@ -132,7 +132,7 @@ fn a_new_setup_picks_its_origin_on_the_drawing() {
         value(&h, "Coordinate origin").as_deref(),
         Some("Stock corner")
     );
-    type_into(&mut h, "Setup id", "flip");
+    type_into(&mut h, "Setup name", "flip");
     for axis in ["x", "y", "z"] {
         type_into(&mut h, &format!("Stock min (mm) {axis}"), "0");
         type_into(&mut h, &format!("Stock max (mm) {axis}"), "10");

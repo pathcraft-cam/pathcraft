@@ -967,7 +967,12 @@ editing, with its undo and redo stacks (`job.new`, `job.open`, `job.get`, `job.s
 or creating a job over unsaved edits is `unsaved_changes` unless `discard: true`. Edits are
 `job.edit` (a JSON Patch, RFC 6902, so every field is editable with one general command),
 `op.add`, `op.update` (a JSON Merge Patch, RFC 7396, of one operation by its stable id),
-`op.remove`, `op.move`, `job.undo` and `job.redo`.
+`op.remove`, `op.move`, `job.rename`, `job.undo` and `job.redo`. An item's id is its one name
+(M2c.1), unique per kind (operations across the job) and 1 to 64 of the POSIX portable file name
+characters (A-Z a-z 0-9 - _ .), since a setup's id is part of an export's suggested file name:
+`job.rename` changes it together with every field that names the item, which the job
+model knows (`Job::references`, offered as `job.references`), so a front end can put a rename into
+the same `job.edit` as other changes, one undo step.
 
 Each edit is one undo step. The candidate job goes through the job model's own parser and
 validator (`Job::from_json`), so only a valid job is ever accepted: a rejected edit returns every

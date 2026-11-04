@@ -188,7 +188,7 @@ fn every_editor_of_the_job_tree_has_the_footer_mark_and_checks() {
             &["Tool flat6"],
             "Tool flat6",
             "Cutter diameter (mm)",
-            "Tool name",
+            "Tool description",
             Some("6.5"),
             "Revert tool",
             None,
@@ -215,7 +215,7 @@ fn every_editor_of_the_job_tree_has_the_footer_mark_and_checks() {
             &["Toolpaths", "Add pocket"],
             "New operation",
             "Step down (mm)",
-            "Operation id",
+            "Operation name",
             None,
             "Revert new operation",
             Some("Cancel new operation"),
@@ -224,7 +224,7 @@ fn every_editor_of_the_job_tree_has_the_footer_mark_and_checks() {
             &["Job", "Add setup"],
             "New setup",
             "Stock max (mm) x",
-            "Setup id",
+            "Setup name",
             None,
             "Revert new setup",
             Some("Cancel new setup"),
@@ -233,7 +233,7 @@ fn every_editor_of_the_job_tree_has_the_footer_mark_and_checks() {
             &["Job", "Add tool"],
             "New tool",
             "Cutter diameter (mm)",
-            "Tool name",
+            "Tool description",
             None,
             "Revert new tool",
             Some(crate::editors::CANCEL_NEW_TOOL),
@@ -381,7 +381,7 @@ fn leaving_a_field_of_a_new_operation_marks_only_what_was_changed() {
     click(&mut h, "Add pocket");
     let runs = validates(&h);
     type_into(&mut h, "Stepover (× Ø)", "abc");
-    click(&mut h, "Operation id");
+    click(&mut h, "Operation name");
     h.get_by_label("⚠ not a number: abc");
     assert!(!shown(&h, "⚠ required"));
     assert_eq!(validates(&h), runs);

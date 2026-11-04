@@ -189,7 +189,7 @@ fn the_library_is_kept_and_read_back() {
     assert!(f.codes().contains(&"nothing_changed".to_owned()));
 
     // Renamed in the job and saved: the library's tool is the user's now.
-    Script::new(&mut f.h).type_into("Tool name", "my 1/4 in end mill");
+    Script::new(&mut f.h).type_into("Tool description", "my 1/4 in end mill");
     f.click("Apply tool");
     f.click("Save to library");
     assert_eq!(f.ran().last().map(String::as_str), Some("tools.check"));
@@ -257,7 +257,7 @@ fn a_copied_tool_feeds_new_operations() {
         .count()
             >= 5
     );
-    Script::new(&mut f.h).type_into("Operation id", "demo-pocket");
+    Script::new(&mut f.h).type_into("Operation name", "demo-pocket");
     Script::new(&mut f.h).type_into("Bottom (mm)", "-2");
     f.click("Add the operation");
     let op = &f.job()["setups"][0]["operations"][1];
@@ -495,7 +495,7 @@ fn a_library_tool_comes_with_its_new_operation_in_one_undo_step() {
             .count()
             >= 3
     );
-    Script::new(&mut f.h).type_into("Operation id", "lib-pocket");
+    Script::new(&mut f.h).type_into("Operation name", "lib-pocket");
     Script::new(&mut f.h).type_into("Bottom (mm)", "-2");
     let n = f.ran().len();
     f.click("Add the operation");

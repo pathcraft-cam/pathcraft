@@ -90,6 +90,42 @@ fn slope_field(kind_ptr: &str, split: &str) -> Field {
     ))
 }
 
+/// The tooltip of every Name field: the rules of an id (the job validator's) and what names
+/// the item by it.
+fn name_tooltip(named_by: &str) -> String {
+    format!(
+        "The item's one name (its id in the job): 1 to 64 of A-Z, a-z, 0-9, '-', '_' and '.', \
+         unique among the job's {named_by}. Renaming it renames it wherever the job names it, \
+         in the same undo step."
+    )
+}
+
+/// An operation's Name (its id, M2c.1); a new operation's may be left empty for the first
+/// free `op-<n>`.
+pub(crate) fn op_name_field(new: bool) -> Field {
+    let f = Field::new("Operation name", "/id", Kind::Text { required: !new })
+        .hint("A short name, unique in the job: pocket, outline");
+    if new {
+        f.default_text("next free op-<n>").tooltip(&format!(
+            "{} Left empty, the engine gives the first free op-1, op-2, …",
+            name_tooltip("operations")
+        ))
+    } else {
+        f.tooltip(&name_tooltip("operations"))
+    }
+}
+
+/// Makes the Name field of an operation's `fields` that of a new operation.
+pub(crate) fn new_op_name(fields: &mut [Field]) {
+    for field in fields.iter_mut() {
+        if let Kind::Section { fields: inner, .. } = &mut field.kind {
+            for x in inner.iter_mut().filter(|x| x.ptr == "/id") {
+                *x = op_name_field(true);
+            }
+        }
+    }
+}
+
 /// The fields of an operation of `kind`.
 pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     let k = format!("/kind/{kind}");
@@ -99,6 +135,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     let operation = Field::section(
         "Operation",
         vec![
+            op_name_field(false),
             Field::new("Tool", "/tool", Kind::Choice(c.tools.to_vec()))
                 .texts(c.tool_texts.clone())
                 .hint("A tool of the job, or one from your tool library")
@@ -110,10 +147,6 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                      Z-level roughing, raster finishing and waterline also ball and bull-nose \
                      end mills.",
                 ),
-            Field::new("Operation name", "/name", Kind::Text { required: false })
-                .hint("Free text, shown in lists; it changes no cut")
-                .tooltip("Free text shown with the operation. The id stays its stable name.")
-                .default_text("none"),
             Field::new("Enabled", "/enabled", Kind::Bool)
                 .hint("Only enabled operations are calculated and exported")
                 .tooltip(
@@ -769,8 +802,8 @@ fn material(label: &str, ptr: &str) -> Field {
     .labels(&labels::MATERIAL)
 }
 
-/// The fields of a setup; `with_id` for a new one.
-pub(crate) fn setup_fields(parts: &[String], with_id: bool) -> Vec<Field> {
+/// The fields of a setup.
+pub(crate) fn setup_fields(parts: &[String]) -> Vec<Field> {
     let point = |label: &str, ptr: &str| {
         Field::new(
             label,
@@ -781,23 +814,15 @@ pub(crate) fn setup_fields(parts: &[String], with_id: bool) -> Vec<Field> {
             },
         )
     };
-    let mut general = Vec::new();
-    if with_id {
-        general.push(
-            Field::new("Setup id", "/id", Kind::Text { required: true })
-                .hint("A short name, unique in the job: top, flip")
-                .tooltip(
-                    "1 to 64 of A-Z, a-z, 0-9, '-', '_' and '.'. Commands and the setup \
-                     selector name the setup by it.",
-                ),
-        );
-    }
-    general.push(
-        Field::new("Setup name", "/name", Kind::Text { required: false })
-            .default_text("none")
-            .hint("Free text, shown in lists; it changes no cut")
-            .tooltip("Free text shown with the setup."),
-    );
+    // The setup's one name is its id (M2c.1); the format's optional `name` is not shown.
+    let general = vec![
+        Field::new("Setup name", "/id", Kind::Text { required: true })
+            .hint("A short name, unique in the job: top, flip")
+            .tooltip(&format!(
+                "{} The setup selector and the export's file name use it.",
+                name_tooltip("setups")
+            )),
+    ];
     let stock = Field::new(
         "Stock",
         "/stock/shape",
@@ -1047,6 +1072,14 @@ pub(crate) fn part_fields() -> Vec<Field> {
     };
     vec![
         Field::section(
+            "Part",
+            vec![
+                Field::new("Part name", "/id", Kind::Text { required: true })
+                    .hint("A short name, unique in the job: plate, bracket")
+                    .tooltip(&name_tooltip("parts")),
+            ],
+        ),
+        Field::section(
             "Units",
             vec![
                 choices("Units in file", "/units_in_file", &labels::UNITS, "mm")
@@ -1113,11 +1146,9 @@ fn preset_fields() -> Vec<Field> {
 /// The fields of a tool library entry.
 pub(crate) fn tool_fields() -> Vec<Field> {
     let identity = vec![
-        Field::new("Tool id", "/id", Kind::Text { required: true })
+        Field::new("Tool name", "/id", Kind::Text { required: true })
             .hint("A short name, unique in the job: flat6")
-            .tooltip(
-                "1 to 64 of A-Z, a-z, 0-9, '-', '_' and '.'. Operations name their tool by it.",
-            ),
+            .tooltip(&name_tooltip("tools")),
         Field::new(
             "Tool number (T)",
             "/tool/number",
@@ -1125,9 +1156,18 @@ pub(crate) fn tool_fields() -> Vec<Field> {
         )
         .hint("The T word that calls it; a number from 1")
         .tooltip("A whole number from 1, unique in the job; the program calls the tool by it."),
-        Field::new("Tool name", "/tool/name", Kind::Text { required: true })
-            .hint("What the tool is: 6 mm flat end mill")
-            .tooltip("Free text, shown in lists and written as a comment in the program."),
+        Field::new(
+            "Tool description",
+            "/tool/name",
+            Kind::Text { required: false },
+        )
+        .or_text_of("/id")
+        .default_text("the name")
+        .hint("What the tool is: 6 mm flat end mill")
+        .tooltip(
+            "Free text, shown in lists and written as a comment in the program. Left empty, \
+             it is the tool's name.",
+        ),
     ];
     let d = || {
         Field::req("Cutter diameter (mm)", "/d")

@@ -818,8 +818,7 @@ impl Shell {
                 Selection::Setup(id.clone()),
                 Icon::Setup,
                 format!("Setup {id}"),
-            )
-            .value(setup["name"].as_str().unwrap_or_default());
+            );
             r.active = self.setup.as_deref() == Some(id.as_str());
             if r.active {
                 r.tooltip = Some(format!(

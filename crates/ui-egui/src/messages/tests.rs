@@ -589,8 +589,8 @@ fn several_problems_are_each_shown_under_their_summary() {
     m.field(
         "new-tool",
         "/name",
-        "Tool name: required",
-        Some("Tool name"),
+        "Tool description: required",
+        Some("Tool description"),
         parent,
     );
     m.field(
@@ -603,7 +603,11 @@ fn several_problems_are_each_shown_under_their_summary() {
     let t = m.toast().unwrap();
     assert_eq!(
         (t.title.as_str(), t.text.as_str(), t.more),
-        ("Required: Tool name", "Tool name: required.", 1)
+        (
+            "Required: Tool description",
+            "Tool description: required.",
+            1
+        )
     );
     let codes: Vec<(&str, Option<u64>)> = m
         .current()

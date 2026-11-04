@@ -103,7 +103,7 @@ fn a_part_shows_without_a_setup_and_the_view_asks_for_one() {
     s.click("Add a setup");
     assert!(ran(&s).is_empty());
     assert_eq!(s.shell().selection(), &crate::Selection::NewSetup);
-    s.h.get_by_label("Setup id");
+    s.h.get_by_label("Setup name");
 }
 
 /// A setup without operations shows its stock and its coordinate origin in its workpiece

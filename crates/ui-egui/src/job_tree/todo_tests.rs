@@ -334,7 +334,7 @@ fn a_failed_calculation_marks_the_failing_operation() {
         // reaches x 76 mm.
         s.click("Add profile");
         for (label, text) in [
-            ("Operation id", "outline"),
+            ("Operation name", "outline"),
             ("Spindle (rpm)", "18000"),
             ("Cut feed (mm/min)", "1000"),
             ("Plunge feed (mm/min)", "300"),
@@ -487,7 +487,7 @@ fn a_job_without_tools_starts_with_the_part() {
         s.click("Add pocket");
         s.choose("Tool", "flat3 (from your tool library, demo)");
         for (label, text) in [
-            ("Operation id", "pocket"),
+            ("Operation name", "pocket"),
             ("Spindle (rpm)", "18000"),
             ("Cut feed (mm/min)", "600"),
             ("Plunge feed (mm/min)", "200"),

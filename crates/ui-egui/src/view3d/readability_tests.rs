@@ -294,7 +294,7 @@ fn an_operation_is_shown_alone_or_dimmed_from_the_legend_and_the_tree() {
     // The legend: the second operation chosen, the others dimmed.
     h.get_by_label(OPERATIONS).click();
     h.run();
-    h.get_by_label(&format!("second pass · op-2 · Facing ({n2} segments)"))
+    h.get_by_label(&format!("op-2 · Facing ({n2} segments)"))
         .click();
     h.run();
     assert_eq!(

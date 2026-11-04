@@ -125,17 +125,22 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         }
     }
 
-    // The job's tools in the job tree (M2b.17): the tool renamed, a second tool added and
+    // The job's tools in the job tree (M2b.17): the tool described and renamed, a second tool added and
     // removed, a third one started and cancelled.
     s.click("Job");
     s.click(crate::job_tree::TOOLS);
     s.click("Tool flat6");
-    s.type_into("Tool name", "6 mm flat end mill");
+    s.type_into("Tool description", "6 mm flat end mill");
+    s.click("Apply tool");
+    // Renamed and back (M2c.1): its operations follow, through `job.references`.
+    s.type_into("Tool name", "endmill6");
+    s.click("Apply tool");
+    s.type_into("Tool name", "flat6");
     s.click("Apply tool");
     s.click("Add tool");
     for (label, text) in [
-        ("Tool id", "spare"),
-        ("Tool name", "3 mm flat"),
+        ("Tool name", "spare"),
+        ("Tool description", "3 mm flat"),
         ("Cutter diameter (mm)", "3"),
         ("Flute length (mm)", "12"),
         ("Shank diameter (mm)", "3"),
@@ -239,7 +244,7 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Toolpaths");
     s.click("Add facing");
     for (label, text) in [
-        ("Operation id", "face2"),
+        ("Operation name", "face2"),
         ("Bottom (mm)", "-0.5"),
         ("Spindle (rpm)", "18000"),
         ("Cut feed (mm/min)", "1200"),
@@ -728,7 +733,11 @@ fn check_session<'a>(
             );
         }
     }
-    for id in READS.iter().chain(START.iter()) {
+    for id in READS
+        .iter()
+        .chain(START.iter())
+        .chain([&crate::actions::REFERENCES])
+    {
         assert!(registry.contains(*id), "{id}");
     }
 
@@ -760,8 +769,10 @@ fn check_session<'a>(
             // Leaving an editor's field checks its values (M2b.20): the validator on an inline
             // job, which changes nothing.
             let on_leave = id == ON_LEAVE && r.params.get("job").is_some();
+            // A changed Name reads the fields naming the item (M2c.1), changing nothing.
+            let references = id == crate::actions::REFERENCES;
             assert!(
-                READS.contains(&id) || named || follow || on_leave,
+                READS.contains(&id) || named || follow || on_leave || references,
                 "step {:?} ran {id}",
                 step.label
             );

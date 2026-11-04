@@ -28,6 +28,8 @@ pub fn register(r: &mut Registry) {
     r.add::<edit::OpUpdate>();
     r.add::<edit::OpRemove>();
     r.add::<edit::OpMove>();
+    r.add::<edit::References>();
+    r.add::<edit::Rename>();
     r.add::<edit::Undo>();
     r.add::<edit::Redo>();
     r.add::<machine::List>();

@@ -9,6 +9,16 @@
 //! `job.validate`, the job validator the engine runs on every edit, and marks each problem
 //! beside its field; nothing is sent while there is one (M2b.4). So the editor and the engine
 //! never disagree about a value: there is one set of rules, the validator's.
+//!
+//! **One name per item** (M2c.1). An item's id is its one name: each editor shows it as its
+//! Name ("Tool name", "Part name", "Setup name", "Operation name"), checked by the validator
+//! (unique per kind, A-Z a-z 0-9 - _ . only, which every file system takes). The format's
+//! free-text `name` of setups and operations is not shown; a tool's `tool.name`, which the
+//! program writes as a comment, is its Description, the Name when left empty. A new Name renames
+//! the item wherever the job names it: `job.references` lists those fields and the rename goes
+//! into the editor's one `job.edit` (an operation's into its `op.update`: nothing names an
+//! operation), one undo step; the selection, the active setup and its last calculation follow
+//! the new Name (`Shell::edit_renaming`).
 
 mod fields;
 
@@ -25,7 +35,6 @@ pub(crate) use fields::{OVERRUN_PAST_RADIUS, STEP_DOWN_OF_D};
 use crate::Shell;
 use crate::form::Field;
 use crate::form::Form;
-use crate::form::Kind;
 use crate::form::json_patch;
 use crate::form::merge_diff;
 use crate::icons::Icon;
@@ -94,6 +103,28 @@ pub(crate) enum Place {
     /// A new operation appended to setup `n`; the engine gives it the first free `op-<n>` id
     /// when it has none.
     NewOp(usize),
+}
+
+/// A rename of an item by its editor (M2c.1): its kind as `job.references` and `job.rename`
+/// name it, its old Name (id) and its new one.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Rename {
+    pub kind: &'static str,
+    pub from: String,
+    pub to: String,
+}
+
+/// The kind of the item at `ptr` in the job (`/tools/0`, `/setups/1/operations/2`), as
+/// `job.references` names it; `None` for any other place.
+fn item_kind(ptr: &str) -> Option<&'static str> {
+    let tokens: Vec<&str> = ptr.split('/').skip(1).collect();
+    match tokens.as_slice() {
+        ["tools", _] => Some("tool"),
+        ["parts", _] => Some("part"),
+        ["setups", _] => Some("setup"),
+        ["setups", _, "operations", _] => Some("operation"),
+        _ => None,
+    }
 }
 
 /// How a material reads in a sentence: `aluminium`, `wood (oak)`.
@@ -407,8 +438,22 @@ impl Shell {
 
     /// The job as an edit would leave it, with `value` at `place`, and the pointer of `value`
     /// in it.
-    fn edited_job(&self, place: &Place, value: &Value) -> Option<(Value, String)> {
+    ///
+    /// A changed Name renames the item wherever the job names it (M2c.1), as the edit will.
+    fn edited_job(&mut self, place: &Place, value: &Value) -> Option<(Value, String)> {
+        let rename = self.rename_of(place, value);
+        let references = match &rename {
+            Some(r) => self.references(r),
+            None => Vec::new(),
+        };
         let mut job = self.ws.job.as_ref().map(|j| j.job.clone())?;
+        if let Some(r) = &rename {
+            for p in &references {
+                if let Some(slot) = job.pointer_mut(p) {
+                    *slot = Value::String(r.to.clone());
+                }
+            }
+        }
         // An operation with a tool of the library (M2b.18): its copy is in the job too, as the
         // edit will add it.
         let resolved = match place {
@@ -481,7 +526,12 @@ impl Shell {
         let mut found: BTreeMap<String, String> = BTreeMap::new();
         let mut elsewhere = 0;
         let validated = unreadable.is_empty();
-        let checked = match self.edited_job(place, &value).filter(|_| validated) {
+        let edited = if validated {
+            self.edited_job(place, &value)
+        } else {
+            None
+        };
+        let checked = match edited {
             Some((job, base)) => {
                 self.ws.on_leave.push(self.log.len());
                 Some((self.call("job.validate", json!({ "job": job })), base))
@@ -727,13 +777,25 @@ impl Shell {
             let mut patch = vec![json!({ "op": "add", "path": "/tools/-", "value": entry })];
             patch.extend(json_patch(&ptr, &op, &changed));
             let summary = format!("change {id}, with {copied}");
-            self.edit("job.edit", json!({ "patch": patch, "summary": summary }));
+            let rename = self.rename_of(&place, &changed);
+            self.edit_renaming(
+                "job.edit",
+                json!({ "patch": patch, "summary": summary }),
+                rename,
+            );
             return;
         }
+        // A new Name is one more change of the operation (nothing else names an operation,
+        // M2c.1); the selection follows it.
         match merge_diff(&op, &new) {
             Some(changes) => {
                 if self.validated(&key, &fields, &place, &new) {
-                    self.edit("op.update", json!({ "id": id, "changes": changes }));
+                    let rename = self.rename_of(&place, &new);
+                    self.edit_renaming(
+                        "op.update",
+                        json!({ "id": id, "changes": changes }),
+                        rename,
+                    );
                 }
             }
             None => self.nothing_changed(&key, &fields, &op),
@@ -789,17 +851,8 @@ impl Shell {
             .unwrap_or_else(|| tool.as_str().unwrap_or_default().to_owned());
         let ctx = self.op_context(s, &chosen);
         let mut fields = op_fields(kind, &ctx);
-        let id_field = Field::new("Operation id", "/id", Kind::Text { required: false })
-            .default_text("next free op-<n>")
-            .hint("A short name, unique in the job: pocket, outline")
-            .tooltip(
-                "1 to 64 of A-Z, a-z, 0-9, '-', '_' and '.'. Left empty, the engine gives the \
-                 first free op-1, op-2, …",
-            );
-        match fields.first_mut().map(|f| &mut f.kind) {
-            Some(Kind::Section { fields: first, .. }) => first.insert(0, id_field),
-            _ => fields.insert(0, id_field),
-        }
+        // A new operation's name may be left empty: the engine gives it the first free one.
+        fields::new_op_name(&mut fields);
         let library = self.library.tools.clone();
         let form = self.form_mut("new-op", &template, &fields);
         let defaults = follow_tool(form, &job, &library, s, kind);
@@ -971,14 +1024,117 @@ impl Shell {
             Place::Append(p) => p.clone(),
             Place::NewOp(s) => format!("/setups/{s}/operations"),
         };
-        let ops = json_patch(&base, old, new);
+        let mut ops = json_patch(&base, old, new);
         if ops.is_empty() {
             self.nothing_changed(key, fields, old);
             return;
         }
-        if self.validated(key, fields, place, new) {
-            self.edit("job.edit", json!({ "patch": ops, "summary": summary }));
+        if !self.validated(key, fields, place, new) {
+            return;
         }
+        // A new Name renames the item wherever the job names it, in the same edit (M2c.1).
+        let rename = self.rename_of(place, new);
+        let mut summary = summary.to_owned();
+        if let Some(r) = &rename {
+            for p in self.references(r) {
+                ops.push(json!({ "op": "replace", "path": p, "value": r.to }));
+            }
+            summary = format!("{summary}, renamed {}", r.to);
+        }
+        self.edit_renaming(
+            "job.edit",
+            json!({ "patch": ops, "summary": summary }),
+            rename,
+        );
+    }
+
+    /// The rename an edit putting `new` at `place` makes: the item there and its old and new
+    /// Name (id). `None` when the Name stays, or `place` holds no item.
+    pub(crate) fn rename_of(&self, place: &Place, new: &Value) -> Option<Rename> {
+        let Place::At(ptr) = place else { return None };
+        let kind = item_kind(ptr)?;
+        let from = self.ws.job.as_ref()?.job.pointer(ptr)?["id"].as_str()?;
+        let to = new["id"].as_str()?;
+        (from != to).then(|| Rename {
+            kind,
+            from: from.to_owned(),
+            to: to.to_owned(),
+        })
+    }
+
+    /// The pointers of the fields that name the item `r` renames (`job.references`: the job
+    /// model knows them, not the editor). A failure is in the Messages tab; the edit's check
+    /// then reports the fields left naming the old Name.
+    fn references(&mut self, r: &Rename) -> Vec<String> {
+        let params = json!({ "kind": r.kind, "id": r.from });
+        match self.call(crate::actions::REFERENCES, params) {
+            Ok(v) => v["value"]["references"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|p| p.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            Err(e) => {
+                self.msgs.error(&e, crate::actions::REFERENCES);
+                Vec::new()
+            }
+        }
+    }
+
+    /// Runs an edit; once it succeeded, what the shell holds by the Name of the item `rename`
+    /// renames follows it (the selection, the active setup, a setup's last calculation), then
+    /// the job is read again.
+    pub(crate) fn edit_renaming(
+        &mut self,
+        id: &str,
+        params: Value,
+        rename: Option<Rename>,
+    ) -> Option<Value> {
+        let r = self.act(id, params);
+        if r.is_some() {
+            if let Some(rename) = rename {
+                self.follow_rename(&rename);
+            }
+            self.refresh();
+        }
+        r
+    }
+
+    /// The shell's state named by the old Name of a renamed item takes the new one.
+    fn follow_rename(&mut self, r: &Rename) {
+        let (from, to) = (r.from.as_str(), r.to.clone());
+        let renamed = |id: &String| id == from;
+        let sel = std::mem::take(&mut self.ws.selection);
+        self.ws.selection = match (r.kind, sel) {
+            ("tool", Selection::Tool(id)) if renamed(&id) => Selection::Tool(to.clone()),
+            ("part", Selection::Part(id)) if renamed(&id) => Selection::Part(to.clone()),
+            ("operation", Selection::Op(id)) if renamed(&id) => Selection::Op(to.clone()),
+            ("setup", Selection::Setup(id)) if renamed(&id) => Selection::Setup(to.clone()),
+            ("setup", Selection::SetupItem(id, item)) if renamed(&id) => {
+                Selection::SetupItem(to.clone(), item)
+            }
+            ("setup", Selection::Program(id)) if renamed(&id) => Selection::Program(to.clone()),
+            (_, sel) => sel,
+        };
+        if r.kind == "setup" {
+            if self.setup.as_deref() == Some(from) {
+                self.setup = Some(to.clone());
+            }
+            if let Some(c) = self.ws.calcs.remove(from) {
+                self.ws.calcs.insert(to.clone(), c);
+            }
+            if self.ws.fit_pending.remove(from) {
+                self.ws.fit_pending.insert(to.clone());
+            }
+        }
+        // The editor's form under the old Name is done with.
+        let prefix = match r.kind {
+            "operation" => "op",
+            k => k,
+        };
+        self.ws.forms.remove(&format!("{prefix}:{from}"));
     }
 
     /// A tool of the job (a node of the job tree, M2b.17): *Save to library* and *Save as
@@ -1004,18 +1160,8 @@ impl Shell {
         if let Some(new) = self.form_ui(ui, &key, &old, &fields, &place, "Apply tool") {
             // A demo preset whose numbers the user changed is no longer demo data.
             let new = crate::tool_library::presets_changed_lose_demo(&old, &new);
+            // A renamed tool stays selected under its new Name (M2c.1).
             self.patch_checked(&key, &fields, &place, &old, &new, &format!("tool {id}"));
-            // A renamed tool stays selected under its new id.
-            if let Some(new_id) = new["id"].as_str()
-                && new_id != id
-                && self
-                    .ws
-                    .job
-                    .as_ref()
-                    .is_some_and(|j| j.position("tools", new_id).is_some())
-            {
-                self.select(Selection::Tool(new_id.to_owned()));
-            }
         }
         let hover = crate::actions::with_shortcut(
             ui.ctx(),

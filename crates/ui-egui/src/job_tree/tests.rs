@@ -411,7 +411,7 @@ fn rows_are_one_line_at_800_by_600() {
     // A long tool name.
     click(&mut h, "Tool flat6");
     Script::new(&mut h).type_into(
-        "Tool name",
+        "Tool description",
         "a very long tool name that would wrap many times in a narrow panel",
     );
     click(&mut h, "Apply tool");

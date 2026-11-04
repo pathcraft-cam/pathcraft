@@ -2,7 +2,8 @@
 //!
 //! `job.new`, `job.open`, `job.get` and `job.save` manage the open job; `job.edit` (JSON Patch)
 //! changes any part of it; `op.add`, `op.update`, `op.remove` and `op.move` edit operations by
-//! id; `job.undo` and `job.redo` walk the history. Every edit is validated as a whole job by
+//! id; `job.rename` renames an item and every field naming it, which `job.references` lists;
+//! `job.undo` and `job.redo` walk the history. Every edit is validated as a whole job by
 //! `pathcraft-job` before it is accepted, and a rejected edit changes nothing.
 
 use crate::Call;
@@ -29,6 +30,7 @@ use crate::load::is_absolute;
 use crate::load::load_job;
 use crate::load::no_open_job;
 use crate::sha256;
+use pathcraft_job::ItemKind;
 use pathcraft_job::JOB_SCHEMA;
 use pathcraft_job::Job;
 use schemars::JsonSchema;
@@ -948,6 +950,169 @@ impl Command for OpMove {
         };
         let new = apply_and_validate(ctx, &[op], "/index")?;
         commit(ctx, new, Self::ID, format!("move {}", p.id), None)
+    }
+}
+
+pub struct References;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReferencesParams {
+    /// The kind of item: `tool`, `part`, `setup` or `operation`.
+    pub kind: ItemKind,
+    /// Its id.
+    pub id: String,
+}
+
+/// Where an item's id is and the fields that name it.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ReferencesView {
+    /// The JSON pointer of the item's id in the job.
+    pub id: String,
+    /// The JSON pointers of every field that names the item, in file order.
+    pub references: Vec<String>,
+}
+
+impl Command for References {
+    const ID: &'static str = "job.references";
+    type Params = ReferencesParams;
+    type Output = ReferencesView;
+
+    fn docs() -> CommandDocs {
+        CommandDocs {
+            summary: "Where an item of the open job is named: its id and every field naming it."
+                .into(),
+            body: "Tools are named by the operations' `tool`; parts by a setup's \
+                   `verify_part`, its `from_part` stock and `part_point` origin, and the \
+                   operations' `geometry.part`; nothing names a setup or an operation. A \
+                   `job.edit` that changes an id replaces the value at each of these pointers \
+                   too (what `job.rename` does in one step), so that one undo step renames the \
+                   item together with other changes. Changes nothing."
+                .into(),
+            read_only: true,
+            examples: vec![
+                Example {
+                    title: "The operations that cut with a tool".into(),
+                    before: open_example(),
+                    params: json!({ "kind": "tool", "id": "flat6" }),
+                    expect: Expect::Ok(Some(json!({
+                        "id": "/tools/0/id",
+                        "references": ["/setups/0/operations/0/tool"]
+                    }))),
+                },
+                Example {
+                    title: "A tool the job does not have".into(),
+                    before: open_example(),
+                    params: json!({ "kind": "tool", "id": "nope" }),
+                    expect: Expect::Error(code::UNKNOWN_REFERENCE.into()),
+                },
+            ],
+        }
+    }
+
+    fn run(ctx: &mut Ctx, p: ReferencesParams) -> Result<Output<ReferencesView>, CommandError> {
+        let job = doc(ctx)?.job();
+        let id = job.id_pointer(p.kind, &p.id).ok_or_else(|| {
+            CommandError::new(
+                code::UNKNOWN_REFERENCE,
+                format!("no {} `{}` in the job", p.kind.name(), p.id),
+            )
+            .at(param("/id"))
+        })?;
+        Ok(Output::new(ReferencesView {
+            id,
+            references: job.references(p.kind, &p.id),
+        }))
+    }
+}
+
+pub struct Rename;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RenameParams {
+    /// The kind of item: `tool`, `part`, `setup` or `operation`.
+    pub kind: ItemKind,
+    /// Its id.
+    pub from: String,
+    /// Its new id: 1 to 64 of A-Z a-z 0-9 - _ ., unique among the job's items of the kind.
+    pub to: String,
+}
+
+impl Command for Rename {
+    const ID: &'static str = "job.rename";
+    type Params = RenameParams;
+    type Output = EditResult;
+
+    fn docs() -> CommandDocs {
+        CommandDocs {
+            summary: "Rename a tool, part, setup or operation of the open job, and every field \
+                      naming it; one undo step."
+                .into(),
+            body: "An item's id is its name. The rename changes it and every field that names \
+                   the item (`job.references` lists them), so the job stays valid. An unknown \
+                   item is `unknown_reference` (at `/from`); a new id that is not an id \
+                   (`invalid_value`) or is taken by another item of the kind (`duplicate_id`) \
+                   is located at `/to`, and nothing changes. `changed` lists the pointers \
+                   changed."
+                .into(),
+            read_only: true,
+            examples: vec![
+                Example {
+                    title: "Rename the tool; the operation cutting with it follows".into(),
+                    before: open_example(),
+                    params: json!({ "kind": "tool", "from": "flat6", "to": "endmill-6" }),
+                    expect: Expect::Ok(Some(json!({
+                        "changed": ["/setups/0/operations/0/tool", "/tools/0/id"],
+                        "modified": true, "undo": 1, "redo": 0
+                    }))),
+                },
+                Example {
+                    title: "A name another operation has".into(),
+                    before: vec![
+                        open_call(),
+                        Call {
+                            command: "op.add".into(),
+                            params: json!({ "op": {
+                                "id": "finish", "tool": "flat6", "kind": { "facing": {} },
+                                "feeds": { "rpm": 18000, "cut": 900, "plunge": 300 }
+                            } }),
+                        },
+                    ],
+                    params: json!({ "kind": "operation", "from": "op-1", "to": "finish" }),
+                    expect: Expect::Error(code::DUPLICATE_ID.into()),
+                },
+                Example {
+                    title: "A name with a character a file name cannot hold".into(),
+                    before: open_example(),
+                    params: json!({ "kind": "setup", "from": "top", "to": "top/flip" }),
+                    expect: Expect::Error(code::INVALID_VALUE.into()),
+                },
+                Example {
+                    title: "A part the job does not have".into(),
+                    before: open_example(),
+                    params: json!({ "kind": "part", "from": "nope", "to": "plate" }),
+                    expect: Expect::Error(code::UNKNOWN_REFERENCE.into()),
+                },
+            ],
+        }
+    }
+
+    fn run(ctx: &mut Ctx, p: RenameParams) -> Result<Output<EditResult>, CommandError> {
+        let mut job = doc(ctx)?.job().clone();
+        job.rename(p.kind, &p.from, &p.to).map_err(|e| {
+            let at = if e.code == code::UNKNOWN_REFERENCE {
+                "/from"
+            } else {
+                "/to"
+            };
+            CommandError::new(e.code, e.message).at(param(at))
+        })?;
+        let v = serde_json::to_value(&job)
+            .map_err(|e| CommandError::new(code::INVALID_JOB, format!("the renamed job: {e}")))?;
+        let new = validate(ctx, &v, "/to")?;
+        let summary = format!("rename {} {} to {}", p.kind.name(), p.from, p.to);
+        commit(ctx, new, Self::ID, summary, None)
     }
 }
 

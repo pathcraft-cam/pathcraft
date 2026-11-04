@@ -158,7 +158,7 @@ impl Shell {
             theme::hint(ui, format!("Fixtures: {n} (kept; edited with job.edit)"));
         }
         ui.add_space(theme::space::XS);
-        let fields = setup_fields(&parts, false);
+        let fields = setup_fields(&parts);
         let place = Place::At(format!("/setups/{i}"));
         if let Some(new) = self.form_ui(ui, &key, &setup, &fields, &place, "Apply setup") {
             let summary = format!("setup {id}");
@@ -184,7 +184,7 @@ impl Shell {
         });
         let changed = self.form_changed("new-setup");
         editor_heading(ui, Icon::AddSetup, "New setup", changed);
-        let fields = setup_fields(&parts, true);
+        let fields = setup_fields(&parts);
         let place = Place::Append("/setups".to_owned());
         let (built, cancel) = self.form_ui_with(
             ui,
