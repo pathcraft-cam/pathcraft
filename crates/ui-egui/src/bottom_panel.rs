@@ -445,8 +445,7 @@ impl Shell {
                 ui.weak(format!("Copied: {first}{more}"));
             }
         });
-        let row = ui.text_style_height(&egui::TextStyle::Monospace).max(1.0)
-            + ui.spacing().button_padding.y * 2.0;
+        let row = commands_row_height(ui);
         egui::ScrollArea::vertical()
             .id_salt("commands_scroll")
             .auto_shrink([false, false])
@@ -456,6 +455,8 @@ impl Shell {
                     let Some(r) = self.log.get(i) else { continue };
                     let line = r.cli_line();
                     ui.horizontal(|ui| {
+                        // Exactly the height `show_rows` lays the rows out by.
+                        ui.set_min_height(row);
                         if ui
                             .add(ActionButton::new("Copy").icon(Icon::Copy).small())
                             .on_hover_text("Copy the CLI call")
@@ -556,6 +557,21 @@ fn group_ui(
                 ));
             }
         });
+}
+
+/// The height of a row of the Commands tab: the tallest of what a row holds (the least height of
+/// a horizontal row, the small buttons, the monospace command line, an error's text).
+/// `ScrollArea::show_rows` lays the rows out by this height, so a row must be exactly this
+/// high: a row taller than it makes the content's height change from frame to frame at the
+/// end of the list, and with `stick_to_bottom` the rows jitter.
+pub(crate) fn commands_row_height(ui: &Ui) -> f32 {
+    ui.spacing()
+        .interact_size
+        .y
+        .max(crate::theme::size::SMALL_BUTTON)
+        .max(ui.text_style_height(&egui::TextStyle::Monospace))
+        .max(ui.text_style_height(&egui::TextStyle::Body))
+        .max(1.0)
 }
 
 #[cfg(test)]
