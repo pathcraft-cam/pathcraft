@@ -105,15 +105,22 @@ pub const ACTIONS: &[Action] = &[
     op_apply("Apply operation", &["job.validate", "op.update"]),
     act("Apply part", &["job.validate", "job.edit"]),
     act("Remove part", &["job.edit"]),
-    // The part's placement presets (M2b.16): each one `job.edit` of its transform.
-    act(crate::placement::CENTRE_ON_TOP, &["job.edit"]),
-    act(crate::placement::CENTRE, &["job.edit"]),
-    act(crate::placement::TOP, &["job.edit"]),
-    act(crate::placement::BOTTOM, &["job.edit"]),
+    // The part's placement presets (M2b.16): each one `job.edit` of its transform. The picker
+    // (M2c.8) draws the nine places in X and Y and the three levels in Z; *Centre on the stock
+    // top* and *Part zero on the origin* are buttons beside it.
     act(crate::placement::BACK_LEFT, &["job.edit"]),
+    act(crate::placement::BACK, &["job.edit"]),
     act(crate::placement::BACK_RIGHT, &["job.edit"]),
+    act(crate::placement::LEFT, &["job.edit"]),
+    act(crate::placement::CENTRE, &["job.edit"]),
+    act(crate::placement::RIGHT, &["job.edit"]),
     act(crate::placement::FRONT_LEFT, &["job.edit"]),
+    act(crate::placement::FRONT, &["job.edit"]),
     act(crate::placement::FRONT_RIGHT, &["job.edit"]),
+    act(crate::placement::TOP, &["job.edit"]),
+    act(crate::placement::MIDDLE, &["job.edit"]),
+    act(crate::placement::BOTTOM, &["job.edit"]),
+    act(crate::placement::CENTRE_ON_TOP, &["job.edit"]),
     act(crate::placement::ORIGIN, &["job.edit"]),
     // The 3D view's picked contours as the operation's geometry selection (M2b.6).
     act(crate::selection::USE_PICKED_CONTOURS, &["op.update"]),
