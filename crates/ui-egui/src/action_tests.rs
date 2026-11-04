@@ -105,8 +105,8 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click(crate::selection::USE_PICKED_CONTOURS);
     s.click(crate::selection::CLEAR_PICKS);
 
-    // The part's placement presets (M2b.16): each moves the drawing on the 80 × 60 × 15 mm
-    // stock, the last back to (10, 10, 15) where the pocket job has it.
+    // The part's placement presets (M2b.16), on the picker (M2c.8): each moves the drawing on
+    // the 80 × 60 × 15 mm stock, the last back to (10, 10, 15) where the pocket job has it.
     s.click("Part plate");
     {
         use crate::placement::*;
@@ -118,6 +118,11 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
             TOP,
             BACK_LEFT,
             FRONT_RIGHT,
+            BACK,
+            LEFT,
+            RIGHT,
+            FRONT,
+            MIDDLE,
             ORIGIN,
             CENTRE_ON_TOP,
         ] {
