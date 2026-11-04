@@ -291,9 +291,8 @@ fn new_job_uses_the_stored_defaults() {
     let mut s = f.script();
     s.click("Add setup");
     s.type_into("Setup id", "top");
-    for (axis, max) in [("x", "80"), ("y", "60"), ("z", "15")] {
-        s.type_into(&format!("Stock min (mm) {axis}"), "0");
-        s.type_into(&format!("Stock max (mm) {axis}"), max);
+    for (axis, size) in [("x", "80"), ("y", "60"), ("z", "15")] {
+        s.type_into(&format!("Stock size (mm) {axis}"), size);
     }
     s.click("Origin: top front left corner");
     let from = s.shell().log().len();

@@ -191,7 +191,8 @@ impl Shell {
             theme::hint(ui, format!("Fixtures: {n} (kept; edited with job.edit)"));
         }
         ui.add_space(theme::space::XS);
-        let fields = setup_fields(&parts, false);
+        let around = self.stock_around(Some(&setup));
+        let fields = setup_fields(&parts, false, &around);
         let place = Place::At(format!("/setups/{i}"));
         if let Some(new) = self.form_ui(ui, &key, &setup, &fields, &place, "Apply setup") {
             let summary = format!("setup {id}");
@@ -200,8 +201,9 @@ impl Shell {
     }
 
     /// A new setup: the stock's size, its material and the coordinate origin must be given;
-    /// nothing is assumed (the material starts as the preferences' default material, when
-    /// one is set, M2c.4). G54 is the controllers' power-on work offset.
+    /// nothing is assumed but where the part sits in the stock (centred on its top,
+    /// [`crate::stock_size`]); the material starts as the preferences' default material, when one
+    /// is set (M2c.4). G54 is the controllers' power-on work offset.
     pub(super) fn new_setup_editor(&mut self, ui: &mut Ui) {
         let Some(j) = &self.ws.job else { return };
         let parts = j.ids("parts");
@@ -223,7 +225,8 @@ impl Shell {
         }
         let changed = self.form_changed("new-setup");
         editor_heading(ui, Icon::AddSetup, "New setup", changed);
-        let fields = setup_fields(&parts, true);
+        let around = self.stock_around(None);
+        let fields = setup_fields(&parts, true, &around);
         let place = Place::Append("/setups".to_owned());
         let (built, cancel) = self.form_ui_with(
             ui,
