@@ -76,6 +76,9 @@ impl CommandRecord {
 
 impl Shell {
     pub(crate) fn bottom_ui(&mut self, ui: &mut Ui) {
+        // The panel keeps the height it was given whatever the tab shows: a short tab ("No
+        // program yet") would otherwise shrink it to its content.
+        ui.set_min_height(ui.available_height());
         // The tabs, with the button that collapses the panel to them (M2b.9).
         self.bottom_tabs(ui);
         ui.add_space(theme::space::XS);

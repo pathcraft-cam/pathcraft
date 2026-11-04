@@ -163,6 +163,10 @@ const SCREENS: &[&str] = &[
     // Preferences (M2c.4): the dialog over the pocket job, the tooltips after a long delay, a
     // default machine and a default material with its kind chosen, not yet applied.
     "preferences",
+    // The placement picker (M2c.8): the drawing put on the stock's back right corner and at
+    // its half height, both filled on the picker, the pointer on the middle of the front with
+    // its tooltip.
+    "placement-picker",
 ];
 
 /// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
@@ -173,6 +177,13 @@ const SCREENS: &[&str] = &[
 /// corner picker into view.
 fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
     match name {
+        "placement-picker" => {
+            let front = pathcraft_ui_egui::placement::FRONT;
+            s.h.get_by_label(front).scroll_to_me();
+            s.h.run();
+            s.h.get_by_label(front).hover();
+            s.h.run();
+        }
         "keyboard-tree" => {
             s.click("Operation pocket");
             let row = pathcraft_ui_egui::job_tree::row_id("Operation pocket");
@@ -281,7 +292,9 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Messages");
             return Ok(());
         }
-        "placement" | "placed" | "part-outside" | "op-library-tool" => PocketStage::Setup,
+        "placement" | "placed" | "part-outside" | "placement-picker" | "op-library-tool" => {
+            PocketStage::Setup
+        }
         "tree-placeholders" => {
             s.click("New job");
             s.click("To do: import a part");
@@ -478,7 +491,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         }
         "part-editor" => s.click("Part plate"),
         "pocket-advanced" => s.click("Advanced operation fields"),
-        "placement" | "placed" | "part-outside" => {
+        "placement" | "placed" | "part-outside" | "placement-picker" => {
             s.click("Part plate");
             let x = if name == "part-outside" { "50" } else { "0" };
             let z = if name == "part-outside" { "15" } else { "0" };
@@ -488,6 +501,10 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Apply part");
             match name {
                 "placed" => s.click(pathcraft_ui_egui::placement::CENTRE_ON_TOP),
+                "placement-picker" => {
+                    s.click(pathcraft_ui_egui::placement::BACK_RIGHT);
+                    s.click(pathcraft_ui_egui::placement::MIDDLE);
+                }
                 "part-outside" => s.click("Messages"),
                 _ => {}
             }
