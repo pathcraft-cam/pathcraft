@@ -1360,26 +1360,26 @@ fn row_ui(ui: &mut Ui, row: &Row, selected: bool, focusable: bool) -> (bool, boo
         egui::vec2(theme::size::ICON, ROW_HEIGHT),
     );
     let mut folded_clicked = false;
+    // The chevron is painted after the row's background, which would cover it on a selected or
+    // hovered row.
+    let mut fold_icon = None;
     if let Some(folded) = row.folded {
         let id = response.id.with("fold");
         let r = ui.interact(chevron, id, egui::Sense::CLICK);
         let text = format!("{}{}", if folded { UNFOLD } else { FOLD }, row.label);
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &text));
         folded_clicked = r.clicked();
-        if ui.is_rect_visible(chevron) {
-            let icon = if folded {
-                Icon::ChevronRight
-            } else {
-                Icon::ChevronDown
-            };
-            let color = if r.hovered() {
-                theme::color::TEXT
-            } else {
-                theme::color::HINT
-            };
-            let sq = egui::Rect::from_center_size(chevron.center(), egui::Vec2::splat(10.0));
-            icon.paint(ui.painter(), sq, color);
-        }
+        let icon = if folded {
+            Icon::ChevronRight
+        } else {
+            Icon::ChevronDown
+        };
+        let color = if r.hovered() {
+            theme::color::TEXT
+        } else {
+            theme::color::HINT
+        };
+        fold_icon = Some((icon, color));
     }
     let clicked = response.clicked() && !folded_clicked;
     if !ui.is_rect_visible(rect) {
@@ -1421,6 +1421,10 @@ fn row_ui(ui: &mut Ui, row: &Row, selected: bool, focusable: bool) -> (bool, boo
             egui::CornerRadius::same(1),
             theme::color::ACCENT_STROKE,
         );
+    }
+    if let Some((icon, color)) = fold_icon {
+        let sq = egui::Rect::from_center_size(chevron.center(), egui::Vec2::splat(10.0));
+        icon.paint(painter, sq, color);
     }
     let icon_at = chevron.right() + theme::space::XS;
     let icon_rect = egui::Rect::from_center_size(

@@ -8,8 +8,9 @@
 //! the field's own undo there. The plain keys (*F*, *1*–*4*, *Space*, and the left and right
 //! arrows, which step an open playback back and on) fire only while no widget has keyboard
 //! focus, so a focused button keeps *Space* and *Enter*; *Delete* also while a row of the job
-//! tree has it, whose arrow keys, Home, End and Enter are the tree's (M2b.24). None fires while
-//! the unsaved edits prompt or the "Program out of date" prompt (D61) is open.
+//! tree has it, whose arrow keys, Home, End and Enter are the tree's (M2b.24). *Ctrl+,* opens
+//! the Preferences (M2c.4) while no text field has focus. None fires while the unsaved edits
+//! prompt, the "Program out of date" prompt (D61) or the Preferences dialog is open.
 
 use crate::Shell;
 use crate::actions::SHORTCUTS;
@@ -30,7 +31,8 @@ impl Shell {
         self.basics.enter = None;
         ctx.data_mut(|d| d.insert_temp(history_id(), self.history_next()));
         // Nor while Export asks to recalculate (D61, M2b.23).
-        if self.basics.prompt.is_some() || self.export_ui.ask.is_some() {
+        // Nor while the Preferences dialog is open (M2c.4).
+        if self.basics.prompt.is_some() || self.export_ui.ask.is_some() || self.prefs_open() {
             return;
         }
         let typing = ctx.text_edit_focused();
@@ -82,6 +84,7 @@ impl Shell {
             }
             "Save as…" if job => self.save_as_dialog(),
             "Undo" => self.undo(),
+            crate::prefs::PREFERENCES => self.open_prefs(),
             "Redo" => self.redo(),
             "Remove operation" => self.delete_selected(),
             "Fit" => self.view.fit(),

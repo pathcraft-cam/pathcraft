@@ -105,8 +105,8 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click(crate::selection::USE_PICKED_CONTOURS);
     s.click(crate::selection::CLEAR_PICKS);
 
-    // The part's placement presets (M2b.16): each moves the drawing on the 80 × 60 × 15 mm
-    // stock, the last back to (10, 10, 15) where the pocket job has it.
+    // The part's placement presets (M2b.16), on the picker (M2c.8): each moves the drawing on
+    // the 80 × 60 × 15 mm stock, the last back to (10, 10, 15) where the pocket job has it.
     s.click("Part plate");
     {
         use crate::placement::*;
@@ -118,6 +118,11 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
             TOP,
             BACK_LEFT,
             FRONT_RIGHT,
+            BACK,
+            LEFT,
+            RIGHT,
+            FRONT,
+            MIDDLE,
             ORIGIN,
             CENTRE_ON_TOP,
         ] {
@@ -525,7 +530,7 @@ fn session(recent: &RecentFiles, script: impl FnOnce(&mut Script<'_, '_>, &FakeD
 /// the dialog (into a new job), an example, a part dropped without a job, a recent part, and the
 /// 3D view's empty states of a new job, which need one without a part (M2b.10).
 type StartScript = fn(&mut Script<'_, '_>, &FakeDialog);
-const START_SCREEN: [StartScript; 8] = [
+const START_SCREEN: [StartScript; 9] = [
     |s, _| s.click("Start a new job"),
     |s, d| {
         d.pick(EXAMPLE_JOB);
@@ -566,7 +571,27 @@ const START_SCREEN: [StartScript; 8] = [
         s.click("Add the setup");
         s.click("To do: add an operation to top");
     },
+    // The Preferences (M2c.4): the dialog cancelled, then the default machine and the folders
+    // chosen and cleared and applied, which runs nothing; the new job is for that machine,
+    // through its usual job.new.
+    |s, d| {
+        s.click(crate::prefs::PREFERENCES);
+        s.click(crate::prefs::CANCEL);
+        s.click(crate::prefs::PREFERENCES);
+        s.choose(crate::prefs::MACHINE, PREFS_MACHINE);
+        d.pick("/w");
+        s.click(crate::prefs::CHOOSE_JOBS);
+        s.click(crate::prefs::CLEAR_JOBS);
+        d.pick("/w");
+        s.click(crate::prefs::CHOOSE_PARTS);
+        s.click(crate::prefs::CLEAR_PARTS);
+        s.click(crate::prefs::APPLY);
+        s.click("Start a new job");
+    },
 ];
+
+/// The default machine the Preferences session chooses ([`START_SCREEN`]).
+const PREFS_MACHINE: &str = "generic-linuxcnc-400x300";
 
 /// The M2 exit criterion "every UI action maps to a registry id; no command is UI-only", over
 /// the main script and the start screen's sessions ([`check_session`] for each):
@@ -673,6 +698,16 @@ fn every_ui_action_maps_to_a_registry_id() {
         assert!(run.job.is_some(), "start screen session {i}");
         assert!(run.log.iter().all(|r| r.error.is_none()), "session {i}");
     }
+    // The Preferences' session (M2c.4): its new job is for the default machine it chose.
+    let prefs = sessions.last().unwrap();
+    let new: Vec<&Value> = prefs
+        .log
+        .iter()
+        .filter(|r| r.id == "job.new")
+        .map(|r| &r.params)
+        .collect();
+    assert_eq!(new.len(), 1, "{new:?}");
+    assert_eq!(new[0]["machine"], PREFS_MACHINE);
 }
 
 /// The checks of one session (`main`: the long script, with the playback and its follows):
