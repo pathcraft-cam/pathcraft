@@ -490,6 +490,21 @@ impl Shell {
         self.repaint = true;
     }
 
+    /// A click into empty space (the job tree beside its rows, the 3D view where it picks
+    /// nothing) or Escape in the tree (M2c.11): nothing is selected, and the inspector shows the
+    /// job's overview. The active setup stays (the 3D view keeps showing it), and so does a new
+    /// item's editor, which only its Add or Cancel closes (owner review 2, point 5). It runs
+    /// nothing.
+    pub(crate) fn select_nothing(&mut self) {
+        if matches!(
+            self.ws.selection,
+            Selection::None | Selection::NewSetup | Selection::NewOp(_) | Selection::NewTool
+        ) {
+            return;
+        }
+        self.select(Selection::None);
+    }
+
     /// The selected setup's index in the open job.
     pub(crate) fn setup_index(&self) -> Option<usize> {
         let j = self.ws.job.as_ref()?;

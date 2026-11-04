@@ -4,8 +4,9 @@
 //! A click shows what it picked: a part or a contour selects its part in the inspector (a
 //! contour keeps an operation that is being edited, so its contours can be used), a toolpath
 //! segment selects its operation and makes its G-code line the G-code tab's current line, and
-//! the job tree selects their nodes and marks what was picked under them (M2b.17). The one
-//! action is
+//! the job tree selects their nodes and marks what was picked under them (M2b.17). A plain
+//! click that picks nothing (empty canvas; a drag orbits or pans and picks nothing) selects
+//! nothing, and the inspector shows the job's overview (M2c.11). The one action is
 //! [`USE_PICKED_CONTOURS`] in the inspector: it sends `op.update` with the operation's
 //! `geometry.part` and `geometry.select: { curves }`, one undo step, like any edit.
 
@@ -59,7 +60,13 @@ impl Shell {
                 .is_some_and(|j| j.position("parts", id).is_some())
         };
         match click.picked {
-            None => {}
+            // Empty space (M2c.11): nothing selected, the job's overview in the inspector. A
+            // Ctrl- or Shift-click there keeps what is selected, as it keeps the picks.
+            None => {
+                if !click.toggle {
+                    self.select_nothing();
+                }
+            }
             Some(Picked::Part { id }) => {
                 if has_part(self, &id) {
                     self.select(Selection::Part(id));

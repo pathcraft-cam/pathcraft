@@ -551,6 +551,26 @@ impl<'h, 'a> Script<'h, 'a> {
     }
 }
 
+/// Where a click into the job tree's empty space lands (M2c.11): below its last row, near the
+/// bottom of the panel, farther from any row than egui's interact radius.
+pub fn tree_space_pos(h: &Harness<'_, Shell>) -> egui::Pos2 {
+    let r = h.get_by_label(crate::job_tree::SPACE).rect();
+    egui::pos2(r.center().x, r.bottom() - 24.0)
+}
+
+/// Where a click on the 3D view's canvas picks nothing: its bottom left corner, inside it by
+/// 4 points. `None` without a canvas.
+pub fn empty_view_pos(shell: &Shell) -> Option<egui::Pos2> {
+    Some(shell.view().canvas()?.left_bottom() + egui::vec2(4.0, -4.0))
+}
+
+/// Clicks into the job tree's empty space (a step labelled [`crate::job_tree::SPACE`]): nothing
+/// is selected, and the inspector shows the job's overview (M2c.11).
+pub fn click_tree_space(s: &mut Script<'_, '_>) {
+    let pos = tree_space_pos(s.h);
+    s.click_at(crate::job_tree::SPACE, pos, Modifiers::NONE);
+}
+
 /// [`Script::pick_file`] outside a script: clicks the file dialog button `button` with a file
 /// dialog that picks `path`.
 pub fn pick_file(h: &mut Harness<'_, Shell>, button: &str, path: &str) {

@@ -260,6 +260,10 @@ pub const LOCAL: &[&str] = &[
     crate::messages::SHOW_FINDINGS,
     crate::messages::COPY_DETAILS,
     crate::messages::DETAILS,
+    // A click into the job tree's empty space selects nothing, and the inspector shows the
+    // job's overview (M2c.11); so does a click on the 3D view's canvas that picks nothing,
+    // which is no button.
+    crate::job_tree::SPACE,
     // The ribbon's buttons that select a node of the job tree (M2b.17).
     "Show parts",
     crate::ribbon::SHOW_LIBRARY,
@@ -304,10 +308,15 @@ pub const LOCAL: &[&str] = &[
 ];
 
 /// Buttons that run no command, by the start of their label: a list item's removal in a form
-/// (`Remove preset 2`), which *Apply tool* sends, and the job tree's placeholder rows (M2b.18,
-/// `To do: import a part`): they select where their step is done (an editor in the inspector, a
-/// ribbon tab) and run nothing.
-pub const LOCAL_PREFIXES: &[&str] = &["Remove preset ", crate::job_tree::TODO];
+/// (`Remove preset 2`), which *Apply tool* sends, the job tree's placeholder rows (M2b.18,
+/// `To do: import a part`) and the job overview's next step (M2c.11, `Next: import a part`),
+/// which selects that placeholder: they select where their step is done (an editor in the
+/// inspector, a ribbon tab) and run nothing.
+pub const LOCAL_PREFIXES: &[&str] = &[
+    "Remove preset ",
+    crate::job_tree::TODO,
+    crate::editors::NEXT,
+];
 
 /// What the shell reads back after an action changed what it shows: the job (`job.get`) and
 /// the 3D view (`view.scene`). They change nothing.

@@ -11,7 +11,10 @@
 //! Selecting a row selects its node ([`Selection`]): the inspector edits it with the editor
 //! of that node, and a setup's node (the setup, an item of it, an operation, its program)
 //! makes that setup the active one. The tree is the setup selector; there is no other. A row
-//! only selects: it runs no command, and every edit stays an editor's command.
+//! only selects: it runs no command, and every edit stays an editor's command. A click into
+//! the tree's empty space beside or below its rows ([`SPACE`]), or Escape on a row (which also
+//! leaves the tree, M2b.24), selects nothing (M2c.11, owner review 2): the inspector shows the job's overview, and the active
+//! setup stays. A new item's editor stays open until its Add or Cancel.
 //!
 //! The rows are built as data first ([`Shell::tree_rows`]) and drawn after, one line each, so
 //! the tree can be tested without drawing it and walked row by row (keyboard traversal,
@@ -84,6 +87,9 @@ pub const FOLD: &str = "Fold ";
 pub const UNFOLD: &str = "Unfold ";
 /// The start of a placeholder row's label (M2b.18): "To do: import a part".
 pub const TODO: &str = "To do: ";
+/// The label of the tree's empty space beside and below its rows (M2c.11): a click there
+/// selects nothing, and the inspector shows the job's overview.
+pub const SPACE: &str = "Empty space of the job tree";
 
 /// Something the job still needs, shown as a placeholder row where it will be (M2b.18).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,7 +192,7 @@ impl TodoItem {
         }
     }
 
-    fn icon(&self) -> Icon {
+    pub(crate) fn icon(&self) -> Icon {
         match self.todo {
             Todo::Machine => Icon::Machine,
             Todo::Operation(_) => Icon::Add,
@@ -962,6 +968,15 @@ impl Shell {
         // scrolled into view once.
         let reveal = self.ws.tree_shown != self.ws.selection;
         self.ws.tree_shown = self.ws.selection.clone();
+        // The empty space (M2c.11): the whole panel under the rows, registered before them so
+        // that a row, its chevron and the scroll bar take the clicks on them. Not a Tab stop.
+        let space = ui.interact(
+            ui.available_rect_before_wrap(),
+            egui::Id::unique("pathcraft_tree_space"),
+            egui::Sense::CLICK,
+        );
+        space.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Tree, true, SPACE));
+        let mut nothing = space.clicked();
         egui::ScrollArea::vertical()
             .id_salt("tree_scroll")
             .auto_shrink([false, false])
@@ -1014,6 +1029,11 @@ impl Shell {
                         }
                         self.ws.focus_inspector = true;
                     }
+                    TreeMove::Deselect => {
+                        // Escape also leaves the tree (M2b.24), as egui's own Escape would.
+                        nothing = true;
+                        ui.memory_mut(|m| m.surrender_focus(id));
+                    }
                     TreeMove::Stay => {}
                 }
             }
@@ -1027,6 +1047,8 @@ impl Shell {
             && node != self.ws.selection
         {
             self.select(node);
+        } else if nothing {
+            self.select_nothing();
         }
         if let Some(f) = focus {
             self.view.set_focus(f);
@@ -1115,6 +1137,7 @@ pub enum TreeKey {
     Home,
     End,
     Enter,
+    Escape,
 }
 
 /// What a [`TreeKey`] does.
@@ -1127,13 +1150,15 @@ pub enum TreeMove {
     /// Show the row's node in the inspector and move the focus to the inspector's first
     /// field or button.
     Inspect,
+    /// Select nothing, the inspector showing the job's overview (M2c.11), and leave the tree.
+    Deselect,
     Stay,
 }
 
 /// What `key` does with the row at `at` focused: Up and Down move to the row before or after,
 /// Home and End to the first and the last; Right unfolds a folded row and moves into an
 /// unfolded one, Left folds an unfolded row and moves out of any other to its parent; Enter
-/// opens it in the inspector.
+/// opens it in the inspector; Escape selects nothing (M2c.11) and leaves the tree.
 pub fn tree_move(rows: &[Row], at: usize, key: TreeKey) -> TreeMove {
     let Some(row) = rows.get(at) else {
         return TreeMove::Stay;
@@ -1159,14 +1184,15 @@ pub fn tree_move(rows: &[Row], at: usize, key: TreeKey) -> TreeMove {
                 .map_or(TreeMove::Stay, TreeMove::Select),
         },
         TreeKey::Enter => TreeMove::Inspect,
+        TreeKey::Escape => TreeMove::Deselect,
         _ => TreeMove::Stay,
     }
 }
 
 /// The tree's key pressed this frame while the row `id` has the focus, taken from the input so
 /// that nothing else sees it: the arrows (which egui would otherwise use to move the focus to
-/// the nearest widget), Home, End and Enter (which would reach the inspector's field the
-/// focus moves to).
+/// the nearest widget), Home, End, Enter (which would reach the inspector's field the focus
+/// moves to) and Escape (with which egui would take the focus away).
 fn tree_key(ui: &Ui, id: egui::Id) -> Option<TreeKey> {
     ui.memory_mut(|m| {
         m.set_focus_lock_filter(
@@ -1175,7 +1201,7 @@ fn tree_key(ui: &Ui, id: egui::Id) -> Option<TreeKey> {
                 horizontal_arrows: true,
                 vertical_arrows: true,
                 tab: false,
-                escape: false,
+                escape: true,
             },
         );
     });
@@ -1188,6 +1214,7 @@ fn tree_key(ui: &Ui, id: egui::Id) -> Option<TreeKey> {
         (Key::Home, TreeKey::Home),
         (Key::End, TreeKey::End),
         (Key::Enter, TreeKey::Enter),
+        (Key::Escape, TreeKey::Escape),
     ];
     let key = ui.input_mut(|i| {
         keys.iter()

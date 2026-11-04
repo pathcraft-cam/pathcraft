@@ -158,6 +158,10 @@ const SCREENS: &[&str] = &[
     "tree-calculate",
     "tree-failed-operation",
     "op-library-tool",
+    // Nothing selected (M2c.11): the calculated pocket job after a click into the job tree's
+    // empty space, the inspector showing the job's overview (its name, machine, part, the
+    // setup's program passed, nothing missing).
+    "job-overview",
 ];
 
 /// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
@@ -203,6 +207,8 @@ fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
                 .ok_or("no cut segment to pick")?;
             s.hover_at("3D view", pos);
         }
+        // The click lands below the tree's rows, where the window has drawn them.
+        "job-overview" => pathcraft_ui_egui::harness::click_tree_space(s),
         // The marked stepover in view, the footer below it.
         "editor-changed" => {
             s.h.get_by_label("Stepover (× Ø)").scroll_to_me();
@@ -336,7 +342,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Show tool library");
             s.click("Program of top");
         }
-        "calculated" | "picked-segment" => s.click("Calculate all"),
+        "calculated" | "picked-segment" | "job-overview" => s.click("Calculate all"),
         "bottom-collapsed" | "panels-collapsed" => {
             use pathcraft_ui_egui::panels;
             s.click("Calculate all");
