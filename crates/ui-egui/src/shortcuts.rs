@@ -5,7 +5,9 @@
 //! A key fires only where it cannot mean something else ([`crate::actions::When`]): while a
 //! text field has focus, only *Ctrl+N*, *Ctrl+O*, *Ctrl+S* and *Ctrl+Shift+S* (a field has no
 //! use for them) and *Enter* (it applies the editor of the field); *Ctrl+Z* and *Ctrl+Y* are
-//! the field's own undo there. The plain keys (*F*, *1*–*4*, *Space*, and the left and right
+//! the field's own undo there, and *Alt+Up* and *Alt+Down* (which move the selected
+//! operation in its setup's run order, M2c.7) fire only while no text field has focus, where
+//! they would move the text cursor. The plain keys (*F*, *1*–*4*, *Space*, and the left and right
 //! arrows, which step an open playback back and on) fire only while no widget has keyboard
 //! focus, so a focused button keeps *Space* and *Enter*; *Delete* also while a row of the job
 //! tree has it, whose arrow keys, Home, End and Enter are the tree's (M2b.24). *Ctrl+,* opens
@@ -86,7 +88,9 @@ impl Shell {
             "Undo" => self.undo(),
             crate::prefs::PREFERENCES => self.open_prefs(),
             "Redo" => self.redo(),
-            "Remove operation" => self.delete_selected(),
+            crate::job_tree::REMOVE_OP => self.delete_selected(),
+            crate::job_tree::MOVE_UP => self.step_operation(false),
+            crate::job_tree::MOVE_DOWN => self.step_operation(true),
             "Fit" => self.view.fit(),
             "Top" => self.standard_view(StandardView::Top),
             "Front" => self.standard_view(StandardView::Front),

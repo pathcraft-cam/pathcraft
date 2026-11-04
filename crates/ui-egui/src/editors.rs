@@ -628,8 +628,13 @@ impl Shell {
                     Selection::LibraryTool(id) => self.library_tool_ui(ui, &id),
                     Selection::Parts => self.parts_overview(ui),
                     Selection::Part(id) => self.part_editor(ui, &id),
-                    Selection::Setup(id) | Selection::SetupItem(id, _) => {
+                    Selection::Setup(id)
+                    | Selection::SetupItem(id, _)
+                    | Selection::Group(id, crate::workspace::SetupGroup::Properties) => {
                         self.setup_editor(ui, &id)
+                    }
+                    Selection::Group(id, crate::workspace::SetupGroup::Operations) => {
+                        self.operations_overview(ui, &id)
                     }
                     Selection::NewSetup => self.new_setup_editor(ui),
                     Selection::Op(id) => self.op_editor(ui, &id),

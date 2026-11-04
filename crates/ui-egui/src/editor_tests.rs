@@ -469,12 +469,13 @@ fn the_machine_node_shows_and_changes_the_machine() {
     assert_eq!(last.id, "job.edit");
 }
 
-/// Operations move, and are removed, through the Toolpaths tab; each is one command.
+/// Operations move, and are removed, in the job tree (M2c.7: the ribbon has no buttons for
+/// it); each is one command.
 #[test]
-fn operations_are_ordered_and_removed_through_the_ribbon() {
+fn operations_are_ordered_and_removed_in_the_job_tree() {
     let mut h = ui(shell_with(files()));
     build_pocket_job(&mut h);
-    // A second operation: a facing pass, added in front through Move up.
+    // A second operation: a facing pass, moved in front with Alt+Up.
     click(&mut h, "Add facing");
     for (label, text) in [
         ("Spindle (rpm)", "18000"),
@@ -485,8 +486,8 @@ fn operations_are_ordered_and_removed_through_the_ribbon() {
     }
     click(&mut h, "Add the operation");
     assert_eq!(h.state().selection(), &Selection::Op("op-1".into()));
-    assert!(h.get_by_label("Move down").accesskit_node().is_disabled());
-    click(&mut h, "Move up");
+    h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::ArrowUp);
+    h.run();
     let order = |h: &Harness<'_, Shell>| -> Vec<String> {
         h.state().job().unwrap()["setups"][0]["operations"]
             .as_array()
@@ -496,8 +497,7 @@ fn operations_are_ordered_and_removed_through_the_ribbon() {
             .collect()
     };
     assert_eq!(order(&h), ["op-1", "pocket"]);
-    assert!(h.get_by_label("Move up").accesskit_node().is_disabled());
-    click(&mut h, "Remove operation");
+    click(&mut h, "Remove operation op-1");
     assert_eq!(order(&h), ["pocket"]);
     assert_eq!(h.state().selection(), &Selection::None);
     let tail: Vec<&str> = ids(h.state()).into_iter().rev().take(3).collect();

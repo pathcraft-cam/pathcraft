@@ -77,34 +77,36 @@ fn the_tree_keys_move_fold_and_open() {
     let rows = h.state().tree_rows();
     let at = |l: &str| rows.iter().position(|r| r.label == l).unwrap();
     let setup = at("Setup top");
-    let stock = at("Stock of top");
+    // The setup's properties (M2c.6): a group, folded.
+    let props = at("Properties of top");
+    let pocket = at("Operation pocket");
     use TreeKey::*;
-    assert_eq!(tree_move(&rows, setup, Down), TreeMove::Select(stock));
-    assert_eq!(tree_move(&rows, stock, Up), TreeMove::Select(setup));
+    assert_eq!(tree_move(&rows, setup, Down), TreeMove::Select(props));
+    assert_eq!(tree_move(&rows, props, Up), TreeMove::Select(setup));
     assert_eq!(tree_move(&rows, 0, Up), TreeMove::Stay);
     let last = rows.len() - 1;
     assert_eq!(tree_move(&rows, last, Down), TreeMove::Stay);
-    assert_eq!(tree_move(&rows, stock, Home), TreeMove::Select(0));
-    assert_eq!(tree_move(&rows, stock, End), TreeMove::Select(last));
+    assert_eq!(tree_move(&rows, props, Home), TreeMove::Select(0));
+    assert_eq!(tree_move(&rows, props, End), TreeMove::Select(last));
     // Right unfolds a folded node, then moves into it; Left folds, then moves out.
     assert_eq!(
         tree_move(&rows, at(LIBRARY), Right),
         TreeMove::Toggle(LIBRARY.into())
     );
-    assert_eq!(tree_move(&rows, setup, Right), TreeMove::Select(stock));
+    assert_eq!(tree_move(&rows, setup, Right), TreeMove::Select(props));
     assert_eq!(
         tree_move(&rows, setup, Left),
         TreeMove::Toggle("Setup top".into())
     );
-    assert_eq!(tree_move(&rows, stock, Left), TreeMove::Select(setup));
+    assert_eq!(tree_move(&rows, props, Left), TreeMove::Select(setup));
     assert_eq!(
-        tree_move(&rows, at("Operation pocket"), Left),
-        TreeMove::Select(setup)
+        tree_move(&rows, pocket, Left),
+        TreeMove::Select(at("Operations of top"))
     );
     // A node without rows under it: Right does nothing, Left at the top level neither.
-    assert_eq!(tree_move(&rows, stock, Right), TreeMove::Stay);
+    assert_eq!(tree_move(&rows, pocket, Right), TreeMove::Stay);
     assert_eq!(tree_move(&rows, 0, Left), TreeMove::Stay);
-    assert_eq!(tree_move(&rows, stock, Enter), TreeMove::Inspect);
+    assert_eq!(tree_move(&rows, pocket, Enter), TreeMove::Inspect);
     assert_eq!(tree_move(&[], 0, Down), TreeMove::Stay);
 }
 
@@ -119,11 +121,12 @@ fn the_keyboard_walks_the_tree() {
     assert_eq!(focused_label(&h), "Setup top");
     let from = h.state().log().len();
     key(&mut h, Key::ArrowDown);
+    // The setup's properties (M2c.6), their group's row.
     assert_eq!(
         h.state().selection(),
-        &Selection::SetupItem("top".into(), crate::workspace::SetupItem::Stock)
+        &Selection::Group("top".into(), crate::workspace::SetupGroup::Properties)
     );
-    assert_eq!(focused_label(&h), "Stock of top");
+    assert_eq!(focused_label(&h), "Properties of top");
     // The ring is drawn around the focused row.
     let (_, rect) = focused(&h).unwrap();
     assert!(theme::focus_visible(&h.ctx));
@@ -132,12 +135,12 @@ fn the_keyboard_walks_the_tree() {
     assert_eq!(focused_label(&h), "Setup top");
     // Left folds the setup, Right unfolds it, Right again moves into it.
     key(&mut h, Key::ArrowLeft);
-    assert!(!tree_labels(&h).contains(&"Stock of top".to_owned()));
+    assert!(!tree_labels(&h).contains(&"Properties of top".to_owned()));
     assert_eq!(focused_label(&h), "Setup top");
     key(&mut h, Key::ArrowRight);
-    assert!(tree_labels(&h).contains(&"Stock of top".to_owned()));
+    assert!(tree_labels(&h).contains(&"Properties of top".to_owned()));
     key(&mut h, Key::ArrowRight);
-    assert_eq!(focused_label(&h), "Stock of top");
+    assert_eq!(focused_label(&h), "Properties of top");
     key(&mut h, Key::ArrowLeft);
     assert_eq!(focused_label(&h), "Setup top");
     // Home and End: the first and the last row.

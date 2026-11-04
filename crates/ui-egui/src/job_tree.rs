@@ -4,17 +4,35 @@
 //! * **Machine**: the job's machine.
 //! * **Tools**: the job's tools, and the user's **tool library** (M2b.25) with its tools.
 //! * **Parts**: the job's parts.
-//! * **Each setup**, with its **stock**, **origin**, **workholding** and **clearance**, its
-//!   **operations** in run order, and its **program** (the calculated program, the G-code tab
-//!   and the export state).
+//! * **Each setup**, in two groups and its program (M2c.6): its **properties** (its **stock**,
+//!   **origin**, **workholding** and **clearance**), its **operations** in run order, and its
+//!   **program** (the calculated program, the G-code tab and the export state).
+//!
+//! **Headings and groups** (M2c.6, the owner's review 2): the top-level nodes (Machine, Tools,
+//! Parts, each setup, and a new setup while its editor is open) are headings ([`Row::heading`]):
+//! drawn in the title size and the heading colour, with a gap and a thin line above each but
+//! the first, still rows that select their node under the same labels. Under a setup, its
+//! properties are one group, "Properties", which starts **folded** (they are chosen in the
+//! setup's editor when it is added, the setup's row opens that editor, and four rows per setup
+//! were what made the tree hard to read); folded, its row shows the stock, the one value a
+//! setup is told apart by. Its operations are a group of their own, "Operations" with their
+//! count, unfolded; the new operation's row and the placeholder for one are in it. The
+//! **Program** follows the two groups, outside them, at the setup's level: it is the result of
+//! the whole setup (the properties shape it as much as the operations), and it stays in view
+//! with the operations folded. A group row selects like any node ([`Selection::Group`]): the
+//! properties show the setup's editor, the operations what they are and where one is added.
+//! A node selected while a fold hides it (Locate, a pick in the 3D view, a ribbon button, a
+//! new item) unfolds the rows above it ([`Shell::tree_ancestors`]).
 //!
 //! Selecting a row selects its node ([`Selection`]): the inspector edits it with the editor
-//! of that node, and a setup's node (the setup, an item of it, an operation, its program)
-//! makes that setup the active one. The tree is the setup selector; there is no other. A row
-//! only selects: it runs no command, and every edit stays an editor's command. A click into
-//! the tree's empty space beside or below its rows ([`SPACE`]), or Escape on a row (which also
-//! leaves the tree, M2b.24), selects nothing (M2c.11, owner review 2): the inspector shows the job's overview, and the active
-//! setup stays. A new item's editor stays open until its Add or Cancel.
+//! of that node, and a setup's node (the setup, a group or an item of it, an operation, its
+//! program) makes that setup the active one. The tree is the setup selector; there is no
+//! other. A row only selects: it runs no command, and every edit stays an editor's command, but
+//! for the run order (below).
+//! A click into the tree's empty space beside or below its rows ([`SPACE`]), or Escape on a row
+//! (which also leaves the tree, M2b.24), selects nothing (M2c.11): the inspector shows the
+//! job's overview, and the active setup stays. A new item's editor stays open until its Add or
+//! Cancel.
 //!
 //! The rows are built as data first ([`Shell::tree_rows`]) and drawn after, one line each, so
 //! the tree can be tested without drawing it and walked row by row (keyboard traversal,
@@ -46,11 +64,24 @@
 //! no operation (findings of the whole program, an error with no operation) stays on all of
 //! them. A folded setup's row shows its program's status.
 //!
+//! **Run order** (M2c.7, the owner's review 2): an operation's row is dragged up or down among
+//! its setup's operations, a line between the rows showing where it goes; dropped there, it
+//! runs `op.move` with its new place ([`drop_gap`], [`move_index`]), exactly what the keys
+//! send, one command and one undo step, and it is selected. Dropped anywhere else (outside its
+//! setup's operations, onto another setup's) nothing runs, and while the pointer is there it
+//! shows that the drop is not allowed: `op.move` can move an operation into another setup, but
+//! the tree moves it only within its own. Dragging is pointer-only: *Alt+Up* and *Alt+Down*
+//! move the selected operation one place earlier or later ([`MOVE_UP`], [`MOVE_DOWN`]), and the
+//! row's tooltip says so. The hovered or selected operation's row has a bin at its right end
+//! ([`REMOVE_OP`], "Remove operation pocket"), hidden while something is dragged: it runs
+//! `op.remove` at once, with no question, since Undo brings the operation back; *Delete* on
+//! the selected or focused row does the same (M2b.24). The ribbon has no buttons for these.
+//!
 //! Each row's accessibility label names its node ("Setup top", "Operation pocket",
 //! "Library tool flat6.35"; [`Row::label`]), which tests and agents click; its text shows the
 //! node's name, one key value and its status (review finding E9), cut to the panel's width,
 //! never wrapped. Nodes with children fold and unfold with the chevron before them
-//! ("Fold Tool library"); the tool library starts folded.
+//! ("Fold Tool library"); the tool library and each setup's properties start folded.
 
 use crate::Shell;
 use crate::editors::kind_icon;
@@ -62,6 +93,7 @@ use crate::status_bar::mm;
 use crate::theme;
 use crate::workspace::OpStatus;
 use crate::workspace::Selection;
+use crate::workspace::SetupGroup;
 use crate::workspace::SetupItem;
 use egui::Color32;
 use egui::Ui;
@@ -71,6 +103,8 @@ use serde_json::Value;
 pub const ROW_HEIGHT: f32 = 22.0;
 /// How far a level of the tree is indented, in points.
 pub const INDENT: f32 = 14.0;
+/// The room above each heading but the first (M2c.6), in points.
+pub const HEADING_GAP: f32 = 9.0;
 
 /// The label of the machine's row.
 pub const MACHINE: &str = "Machine of the job";
@@ -90,6 +124,22 @@ pub const TODO: &str = "To do: ";
 /// The label of the tree's empty space beside and below its rows (M2c.11): a click there
 /// selects nothing, and the inspector shows the job's overview.
 pub const SPACE: &str = "Empty space of the job tree";
+/// The start of the label of a setup's properties group (M2c.6): "Properties of top". The
+/// group starts folded.
+pub const PROPERTIES_OF: &str = "Properties of ";
+/// The start of the label of a setup's operations group (M2c.6): "Operations of top".
+pub const OPERATIONS_OF: &str = "Operations of ";
+
+/// The start of the label of an operation row's bin (M2c.7): "Remove operation pocket".
+pub const REMOVE_OP: &str = "Remove operation ";
+/// The keys' actions (M2c.7, no button): the selected operation one place earlier or later in
+/// its setup's run order, *Alt+Up* and *Alt+Down*.
+pub const MOVE_UP: &str = "Move operation up";
+pub const MOVE_DOWN: &str = "Move operation down";
+/// An operation's row dragged to another place among its setup's operations (M2c.7).
+pub const DRAG_OP: &str = "Drag an operation";
+/// The side of an operation row's bin, in points.
+const BIN: f32 = ROW_HEIGHT - 4.0;
 
 /// Something the job still needs, shown as a placeholder row where it will be (M2b.18).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,14 +205,6 @@ impl Todo {
             _ => false,
         }
     }
-
-    /// The row that stands for it while it is folded away: the node it is under.
-    fn folded_under(&self) -> Option<Selection> {
-        match self {
-            Todo::Operation(s) | Todo::Calculate(s) => Some(Selection::Setup(s.clone())),
-            Todo::Machine | Todo::Part | Todo::Setup => None,
-        }
-    }
 }
 
 /// A placeholder as the tree shows it.
@@ -217,6 +259,8 @@ pub const ROW_LABELS: &[&str] = &[
     "Part ",
     "Setup ",
     NEW_SETUP,
+    PROPERTIES_OF,
+    OPERATIONS_OF,
     "Stock of ",
     "Origin of ",
     "Workholding of ",
@@ -225,6 +269,15 @@ pub const ROW_LABELS: &[&str] = &[
     NEW_OPERATION,
     "Program of ",
 ];
+
+/// The label of the properties group that holds the row labelled `label` (M2c.6), for a row
+/// of a setup's properties: "Properties of top" for "Stock of top".
+pub fn properties_group(label: &str) -> Option<String> {
+    SetupItem::ALL.iter().find_map(|item| {
+        let setup = label.strip_prefix(item.label())?.strip_prefix(" of ")?;
+        Some(format!("{PROPERTIES_OF}{setup}"))
+    })
+}
 
 /// Whether `label` is the label of a row of the job tree (which only selects) or of its fold
 /// button (which only folds).
@@ -248,6 +301,7 @@ pub fn label(node: &Selection) -> Option<String> {
         Selection::Part(id) => format!("Part {id}"),
         Selection::Setup(id) => format!("Setup {id}"),
         Selection::SetupItem(id, item) => format!("{} of {id}", item.label()),
+        Selection::Group(id, group) => format!("{} of {id}", group.label()),
         Selection::NewSetup => NEW_SETUP.to_owned(),
         Selection::Op(id) => format!("Operation {id}"),
         Selection::NewOp(_) => NEW_OPERATION.to_owned(),
@@ -267,8 +321,11 @@ pub struct Status {
 /// One row of the tree.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
-    /// How deep it is: 0 for the machine, the groups and the setups.
+    /// How deep it is: 0 for the machine, the tools, the parts and the setups.
     pub depth: u8,
+    /// A top-level node (M2c.6: the machine, the tools, the parts, a setup, a new setup),
+    /// drawn as a heading.
+    pub heading: bool,
     /// What selecting it selects.
     pub node: Selection,
     /// Its accessibility label ([`label`]).
@@ -295,6 +352,7 @@ impl Row {
     fn new(depth: u8, node: Selection, icon: Icon, name: impl Into<String>) -> Row {
         Row {
             depth,
+            heading: false,
             label: label(&node).unwrap_or_default(),
             node,
             icon,
@@ -329,6 +387,12 @@ impl Row {
 
     fn value(mut self, value: impl Into<String>) -> Row {
         self.value = value.into();
+        self
+    }
+
+    /// A top-level node's row (M2c.6).
+    fn heading(mut self) -> Row {
+        self.heading = true;
         self
     }
 
@@ -693,9 +757,58 @@ impl Shell {
         }
     }
 
-    /// Whether the row labelled `label` is folded; the tool library starts folded.
+    /// Whether the row labelled `label` is folded; the tool library and a setup's properties
+    /// start folded.
     fn folded(&self, label: &str) -> bool {
-        (label == LIBRARY) != self.ws.fold_toggled.contains(label)
+        let starts_folded = label == LIBRARY || label.starts_with(PROPERTIES_OF);
+        starts_folded != self.ws.fold_toggled.contains(label)
+    }
+
+    /// The labels of the rows above `node`'s that fold, outermost first: those that hide it
+    /// while one of them is folded ("Setup top", "Operations of top" for an operation of
+    /// setup top).
+    pub fn tree_ancestors(&self, node: &Selection) -> Vec<String> {
+        let setup = |s: &str, group: Option<SetupGroup>| -> Vec<String> {
+            let mut out = vec![format!("Setup {s}")];
+            if let Some(g) = group {
+                out.push(format!("{} of {s}", g.label()));
+            }
+            out
+        };
+        match node {
+            Selection::Tool(_) | Selection::NewTool | Selection::Library => vec![TOOLS.to_owned()],
+            Selection::LibraryTool(_) => vec![TOOLS.to_owned(), LIBRARY.to_owned()],
+            Selection::Part(_) => vec![PARTS.to_owned()],
+            Selection::SetupItem(s, _) => setup(s, Some(SetupGroup::Properties)),
+            Selection::Group(s, _) | Selection::Program(s) => setup(s, None),
+            Selection::Todo(Todo::Calculate(s)) => setup(s, None),
+            Selection::Todo(Todo::Operation(s)) => setup(s, Some(SetupGroup::Operations)),
+            Selection::Op(_) => match node.setup(self.ws.job.as_ref()) {
+                Some(s) => setup(s, Some(SetupGroup::Operations)),
+                None => Vec::new(),
+            },
+            // A new operation goes into the active setup.
+            Selection::NewOp(_) => match self.setup.as_deref() {
+                Some(s) => setup(s, Some(SetupGroup::Operations)),
+                None => Vec::new(),
+            },
+            Selection::None
+            | Selection::Machine
+            | Selection::Tools
+            | Selection::Parts
+            | Selection::Setup(_)
+            | Selection::NewSetup
+            | Selection::Todo(Todo::Machine | Todo::Part | Todo::Setup) => Vec::new(),
+        }
+    }
+
+    /// The rows above `node` unfolded, so that its row shows.
+    pub(crate) fn unfold_to(&mut self, node: &Selection) {
+        for label in self.tree_ancestors(node) {
+            if self.folded(&label) && !self.ws.fold_toggled.remove(&label) {
+                self.ws.fold_toggled.insert(label);
+            }
+        }
     }
 
     /// The rows of the job tree, top to bottom, without those of folded nodes. Empty without
@@ -727,7 +840,9 @@ impl Shell {
         // The machine.
         let machine = j.machine_id().unwrap_or("none").to_owned();
         let inline = job["machine"].get("inline").is_some();
-        let mut m = Row::new(0, Selection::Machine, Icon::Machine, "Machine").value(&machine);
+        let mut m = Row::new(0, Selection::Machine, Icon::Machine, "Machine")
+            .value(&machine)
+            .heading();
         if inline {
             m.tooltip = Some(format!("{machine} (inline in the job)"));
         }
@@ -746,8 +861,9 @@ impl Shell {
 
         // The tools, and the user's library.
         let tools = job["tools"].as_array().cloned().unwrap_or_default();
-        let mut t =
-            Row::new(0, Selection::Tools, Icon::Tool, "Tools").value(count(tools.len(), "tool"));
+        let mut t = Row::new(0, Selection::Tools, Icon::Tool, "Tools")
+            .value(count(tools.len(), "tool"))
+            .heading();
         if fold(&mut t, true) {
             rows.push(t);
             for tool in &tools {
@@ -792,8 +908,9 @@ impl Shell {
 
         // The parts.
         let parts = job["parts"].as_array().cloned().unwrap_or_default();
-        let mut p =
-            Row::new(0, Selection::Parts, Icon::Part, "Parts").value(count(parts.len(), "part"));
+        let mut p = Row::new(0, Selection::Parts, Icon::Part, "Parts")
+            .value(count(parts.len(), "part"))
+            .heading();
         let open = fold(&mut p, !parts.is_empty());
         rows.push(p);
         if let Some(i) = todo(&|t| *t == Todo::Part) {
@@ -816,7 +933,8 @@ impl Shell {
             }
         }
 
-        // The setups, each with what it holds, its operations and its program.
+        // The setups, each a heading with its properties and its operations in two groups,
+        // then its program (M2c.6).
         for (s, setup) in j.setups().iter().enumerate() {
             let id = setup["id"].as_str().unwrap_or_default().to_owned();
             let mut r = Row::new(
@@ -825,7 +943,8 @@ impl Shell {
                 Icon::Setup,
                 format!("Setup {id}"),
             )
-            .value(setup["name"].as_str().unwrap_or_default());
+            .value(setup["name"].as_str().unwrap_or_default())
+            .heading();
             r.active = self.setup.as_deref() == Some(id.as_str());
             if r.active {
                 r.tooltip = Some(format!(
@@ -842,27 +961,50 @@ impl Shell {
             if !open {
                 continue;
             }
-            for item in SetupItem::ALL {
-                let (icon, value) = match item {
-                    SetupItem::Stock => (Icon::Stock, stock_text(&setup["stock"])),
-                    SetupItem::Origin => (Icon::Origin, origin_text(&setup["wcs"])),
-                    SetupItem::Workholding => (Icon::Workholding, workholding_text(setup)),
-                    SetupItem::Clearance => (Icon::Clearance, clearance_text(setup)),
-                };
-                rows.push(
-                    Row::new(
-                        1,
-                        Selection::SetupItem(id.clone(), item),
-                        icon,
-                        item.label(),
-                    )
-                    .value(value),
-                );
+            // Its properties: one group, folded at the start; folded, it shows the stock.
+            let stock = stock_text(&setup["stock"]);
+            let mut g = Row::new(
+                1,
+                Selection::Group(id.clone(), SetupGroup::Properties),
+                Icon::Stock,
+                SetupGroup::Properties.label(),
+            );
+            g.tooltip = Some(
+                "The setup's stock, origin, workholding and clearance, edited in its editor"
+                    .to_owned(),
+            );
+            let open = fold(&mut g, true);
+            if !open {
+                g.value = stock.clone();
             }
-            for op in j.ops(s) {
+            rows.push(g);
+            if open {
+                for item in SetupItem::ALL {
+                    let (icon, value) = match item {
+                        SetupItem::Stock => (Icon::Stock, stock.clone()),
+                        SetupItem::Origin => (Icon::Origin, origin_text(&setup["wcs"])),
+                        SetupItem::Workholding => (Icon::Workholding, workholding_text(setup)),
+                        SetupItem::Clearance => (Icon::Clearance, clearance_text(setup)),
+                    };
+                    rows.push(
+                        Row::new(
+                            2,
+                            Selection::SetupItem(id.clone(), item),
+                            icon,
+                            item.label(),
+                        )
+                        .value(value),
+                    );
+                }
+            }
+            // Its operations: a group of their own, with the new operation's row and the
+            // placeholder for one.
+            let ops = j.ops(s);
+            let mut under = Vec::new();
+            for op in ops {
                 let op_id = op["id"].as_str().unwrap_or_default();
                 let kind = op_kind(op);
-                let mut r = Row::new(1, Selection::Op(op_id.to_owned()), kind_icon(&kind), op_id)
+                let mut r = Row::new(2, Selection::Op(op_id.to_owned()), kind_icon(&kind), op_id)
                     .value(op_value(job, op, op_id, &kind));
                 r.status = self.op_status_view(op_id);
                 r.tooltip = Some(format!(
@@ -870,21 +1012,35 @@ impl Shell {
                     labels::op_name(op_id, &kind)
                 ));
                 r.picked = self.picked_note_for_op(op_id);
-                rows.push(r);
+                under.push(r);
             }
             if let Selection::NewOp(kind) = &self.ws.selection
                 && self.setup.as_deref() == Some(id.as_str())
             {
-                rows.push(Row::new(
-                    1,
+                under.push(Row::new(
+                    2,
                     self.ws.selection.clone(),
                     kind_icon(kind),
                     format!("New {}…", labels::op_kind(kind).to_lowercase()),
                 ));
             }
             if let Some(i) = todo(&|t| *t == Todo::Operation(id.clone())) {
-                rows.push(Row::todo(1, i));
+                under.push(Row::todo(2, i));
             }
+            let mut g = Row::new(
+                1,
+                Selection::Group(id.clone(), SetupGroup::Operations),
+                Icon::Operation,
+                SetupGroup::Operations.label(),
+            )
+            .value(count(ops.len(), "operation"));
+            g.tooltip = Some("The setup's operations, in the order they run".to_owned());
+            let open = fold(&mut g, !under.is_empty());
+            rows.push(g);
+            if open {
+                rows.extend(under);
+            }
+            // Its program, after both groups: the result of the whole setup.
             let lines: usize = self
                 .program_files(&id)
                 .iter()
@@ -904,12 +1060,7 @@ impl Shell {
             }
         }
         if self.ws.selection == Selection::NewSetup {
-            rows.push(Row::new(
-                0,
-                Selection::NewSetup,
-                Icon::AddSetup,
-                "New setup…",
-            ));
+            rows.push(Row::new(0, Selection::NewSetup, Icon::AddSetup, "New setup…").heading());
         }
         if let Some(i) = todo(&|t| *t == Todo::Setup) {
             rows.push(Row::todo(0, i));
@@ -920,9 +1071,9 @@ impl Shell {
                 r.node == Selection::Todo(first.todo.clone())
                     || first.todo.new_item(&r.node, self.setup.as_deref())
             };
-            let folded = |r: &Row| {
-                r.folded == Some(true) && first.todo.folded_under().as_ref() == Some(&r.node)
-            };
+            // Hidden by a fold: the folded row above it (the setup, or its operations).
+            let above = self.tree_ancestors(&Selection::Todo(first.todo.clone()));
+            let folded = |r: &Row| r.folded == Some(true) && above.contains(&r.label);
             let at = rows
                 .iter()
                 .position(stand_in)
@@ -946,6 +1097,14 @@ impl Shell {
         }
         // A placeholder whose step was done gives way to the node in its place (M2b.18).
         self.settle_todo();
+        // A node selected from elsewhere (Locate, a pick in the 3D view, a ribbon button, a
+        // new item) unfolds the rows above it (M2c.6) and is scrolled into view once.
+        let reveal = self.ws.tree_shown != self.ws.selection;
+        if reveal {
+            let node = self.ws.selection.clone();
+            self.unfold_to(&node);
+        }
+        self.ws.tree_shown = self.ws.selection.clone();
         let rows = self.tree_rows();
         // One Tab stop (M2b.24): the selected row takes the keyboard focus, or the first row
         // while none is selected; the arrow keys move from there.
@@ -964,10 +1123,11 @@ impl Shell {
             .collect();
         let focused = self.view.focus().cloned();
         let mut focus = None;
-        // A node selected from elsewhere (Locate, a pick in the 3D view, a ribbon button) is
-        // scrolled into view once.
-        let reveal = self.ws.tree_shown != self.ws.selection;
-        self.ws.tree_shown = self.ws.selection.clone();
+        // The run order (M2c.7): the operation removed with its bin, or dropped in a new place.
+        let mut remove = None;
+        let mut drop = None;
+        let dragging = ui.ctx().dragged_id().is_some();
+        let order = order_hint(ui.ctx());
         // The empty space (M2c.11): the whole panel under the rows, registered before them so
         // that a row, its chevron and the scroll bar take the clicks on them. Not a Tab stop.
         let space = ui.interact(
@@ -982,11 +1142,37 @@ impl Shell {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
+                let mut rects = Vec::with_capacity(rows.len());
+                // The operation dragged, and whether it was dropped in this frame.
+                let mut dragged = None;
                 for (i, row) in rows.iter().enumerate() {
+                    if i > 0 && row.depth == 0 {
+                        heading_gap(ui);
+                    }
                     let selected = self.row_selected(row);
-                    let (clicked, folded, response) = row_ui(ui, row, selected, i == focus_at);
+                    let look = RowLook {
+                        selected,
+                        focusable: i == focus_at,
+                        dragging,
+                        order: &order,
+                    };
+                    let RowEvents {
+                        clicked,
+                        fold: folded,
+                        remove: removed,
+                        response,
+                    } = row_ui(ui, row, &look);
+                    rects.push(response.rect);
                     if let Selection::Op(op) = &row.node {
                         op_menu(&response, op, &view_ops, focused.as_ref(), &mut focus);
+                        if response.drag_stopped() {
+                            dragged = Some((op.clone(), true));
+                        } else if response.dragged() {
+                            dragged = Some((op.clone(), false));
+                        }
+                        if removed {
+                            remove = Some(op.clone());
+                        }
                     }
                     if selected && reveal {
                         let top = ui.cursor().top() - ROW_HEIGHT - 1.0;
@@ -1004,6 +1190,20 @@ impl Shell {
                     }
                     if let Some(note) = &row.picked {
                         picked_note(ui, row.depth, note);
+                    }
+                }
+                if let Some((op, dropped)) = dragged {
+                    let pointer = ui.ctx().pointer_interact_pos();
+                    let target = self.drop_target(&rows, &rects, &op, pointer);
+                    if dropped {
+                        drop = target
+                            .and_then(|(from, gap, _)| move_index(from, gap))
+                            .map(|to| (op, to));
+                    } else if let Some((_, _, line)) = target {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                        drop_line(ui, line);
+                    } else {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::NotAllowed);
                     }
                 }
             });
@@ -1053,6 +1253,54 @@ impl Shell {
         if let Some(f) = focus {
             self.view.set_focus(f);
         }
+        if let Some(op) = remove {
+            self.remove_operation(&op);
+        } else if let Some((op, to)) = drop {
+            self.move_operation(&op, to);
+            let node = Selection::Op(op);
+            if node != self.ws.selection {
+                self.select(node);
+            }
+        }
+    }
+
+    /// Where the operation `op` being dragged would be dropped with the pointer at `pointer`
+    /// (M2c.7): its place in its setup's run order, the gap among that setup's operation rows
+    /// the pointer is at ([`drop_gap`], over `rects`, the rows' rectangles as drawn), and the
+    /// line that shows it; `None` outside its setup's operations.
+    fn drop_target(
+        &self,
+        rows: &[Row],
+        rects: &[egui::Rect],
+        op: &str,
+        pointer: Option<egui::Pos2>,
+    ) -> Option<(usize, usize, [egui::Pos2; 2])> {
+        let j = self.ws.job.as_ref()?;
+        let (s, from) = j.find_op(op)?;
+        let spans: Vec<egui::Rect> = rows
+            .iter()
+            .zip(rects)
+            .filter(|(r, _)| match &r.node {
+                Selection::Op(id) => j.find_op(id).is_some_and(|(t, _)| t == s),
+                _ => false,
+            })
+            .map(|(r, rect)| {
+                let left = rect.left() + theme::space::XS + f32::from(r.depth) * INDENT;
+                egui::Rect::from_x_y_ranges(left..=rect.right(), rect.y_range())
+            })
+            .collect();
+        // Every operation of the setup has its row, in run order.
+        if spans.len() != j.ops(s).len() {
+            return None;
+        }
+        let gap = drop_gap(&spans, pointer?)?;
+        let y = match (spans.get(gap), spans.last()) {
+            (Some(r), _) => r.top() - 0.5,
+            (None, Some(r)) => r.bottom() + 0.5,
+            (None, None) => return None,
+        };
+        let x = spans.first().map(|r| r.x_range())?;
+        Some((from, gap, [egui::pos2(x.min, y), egui::pos2(x.max, y)]))
     }
 
     /// The row labelled `label`, if the tree shows it.
@@ -1077,6 +1325,46 @@ impl Shell {
     fn row_selected(&self, row: &Row) -> bool {
         row.node == self.ws.selection
     }
+}
+
+/// Where a dragged operation goes among its setup's operation rows (M2c.7), `spans` in run
+/// order: the gap at the pointer `at`, 0 before the first row and `spans.len()` after the last,
+/// counted by the rows whose middle is above it; `None` outside the rows, more than half a row
+/// above the first or below the last, or beside them.
+pub fn drop_gap(spans: &[egui::Rect], at: egui::Pos2) -> Option<usize> {
+    let (first, last) = (spans.first()?, spans.last()?);
+    let zone =
+        egui::Rect::from_min_max(first.min, last.max).expand2(egui::vec2(0.0, ROW_HEIGHT / 2.0));
+    if !zone.contains(at) {
+        return None;
+    }
+    Some(spans.iter().filter(|r| r.center().y < at.y).count())
+}
+
+/// The index `op.move` takes for the operation at `from` dropped into `gap` ([`drop_gap`]):
+/// counted without the operation, as the command counts; `None` where it already is.
+pub fn move_index(from: usize, gap: usize) -> Option<usize> {
+    let to = if gap > from { gap - 1 } else { gap };
+    (to != from).then_some(to)
+}
+
+/// What an operation's row says of its run order (M2c.7): dragged, or the keys.
+fn order_hint(ctx: &egui::Context) -> String {
+    let key = |label| crate::actions::shortcut_text(ctx, label).unwrap_or_default();
+    format!(
+        "Drag it up or down to change the run order, or press {} and {}",
+        key(MOVE_UP),
+        key(MOVE_DOWN)
+    )
+}
+
+/// The line between two rows where a dragged operation goes (M2c.7), in the accent, with a dot
+/// at its start.
+fn drop_line(ui: &Ui, [from, to]: [egui::Pos2; 2]) {
+    let painter = ui.painter();
+    let stroke = egui::Stroke::new(2.0, theme::color::ACCENT_STROKE);
+    painter.line_segment([from, to], stroke);
+    painter.circle_filled(from, 3.0, theme::color::ACCENT_STROKE);
 }
 
 /// The menu of an operation's row (a secondary click): the 3D view shows the operation alone,
@@ -1228,17 +1516,43 @@ fn tree_key(ui: &Ui, id: egui::Id) -> Option<TreeKey> {
     key
 }
 
+/// How a row is drawn: whether it is selected, takes the keyboard focus, whether something is
+/// being dragged (an operation's bin hides then, M2c.7), and the run order's hint for an
+/// operation's tooltip ([`order_hint`]).
+struct RowLook<'a> {
+    selected: bool,
+    focusable: bool,
+    dragging: bool,
+    order: &'a str,
+}
+
+/// What a row did this frame: clicked, its chevron clicked, its bin clicked (M2c.7), and the
+/// row's response (an operation's row has a menu, M2b.21, and is dragged, M2c.7).
+struct RowEvents {
+    clicked: bool,
+    fold: bool,
+    remove: bool,
+    response: egui::Response,
+}
+
 /// Draws one row: the fold chevron, the icon, the name and value cut to the room left, the
-/// status at the right end. Returns whether the row was clicked, whether its chevron was, and
-/// the row's response (an operation's row has a menu, M2b.21). Only the row that takes the
-/// keyboard focus (`focusable`) is in the Tab order; its chevron never is (Left and Right fold).
-fn row_ui(ui: &mut Ui, row: &Row, selected: bool, focusable: bool) -> (bool, bool, egui::Response) {
+/// status at the right end, and an operation's bin after it while the row is hovered or
+/// selected. Only the row that takes the keyboard focus (`focusable`) is in the Tab order; its
+/// chevron and bin never are (Left and Right fold, Delete removes). An operation's row senses
+/// a drag (M2c.7).
+fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
+    let selected = look.selected;
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, ROW_HEIGHT), egui::Sense::hover());
-    let sense = if focusable {
-        egui::Sense::click()
-    } else {
-        egui::Sense::CLICK
+    let op = match &row.node {
+        Selection::Op(id) => Some(id.as_str()),
+        _ => None,
+    };
+    let sense = match (look.focusable, op.is_some()) {
+        (true, true) => egui::Sense::click_and_drag(),
+        (true, false) => egui::Sense::click(),
+        (false, true) => egui::Sense::CLICK | egui::Sense::DRAG,
+        (false, false) => egui::Sense::CLICK,
     };
     let response = ui.interact(rect, row_id(&row.label), sense);
     // Its label names the node; its value is what the row shows (name, value, status).
@@ -1276,14 +1590,42 @@ fn row_ui(ui: &mut Ui, row: &Row, selected: bool, focusable: bool) -> (bool, boo
         };
         fold_icon = Some((icon, color));
     }
-    let clicked = response.clicked() && !folded_clicked;
+    // An operation's bin (M2c.7): while its row is hovered or selected, not during a drag.
+    let bin = op.filter(|_| !look.dragging && (selected || ui.rect_contains_pointer(rect)));
+    let bin_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.right() - theme::space::XS - BIN / 2.0, rect.center().y),
+        egui::Vec2::splat(BIN),
+    );
+    let mut remove = false;
+    let mut bin_hovered = false;
+    if let Some(id) = bin {
+        let r = ui.interact(bin_rect, response.id.with("bin"), egui::Sense::CLICK);
+        let text = format!("{REMOVE_OP}{id}");
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &text));
+        remove = r.clicked();
+        bin_hovered = r.hovered();
+        let what = crate::actions::with_shortcut(
+            ui.ctx(),
+            "Removes the operation, with no question: Undo brings it back",
+            REMOVE_OP,
+        );
+        let runs = crate::actions::tooltip(&text).unwrap_or_default();
+        r.on_hover_text(format!("{text}\n{what}\n{runs}"));
+    }
+    let clicked = response.clicked() && !folded_clicked && !remove;
+    let events = |response| RowEvents {
+        clicked,
+        fold: folded_clicked,
+        remove,
+        response,
+    };
     if !ui.is_rect_visible(rect) {
-        return (clicked, folded_clicked, response);
+        return events(response);
     }
     let painter = ui.painter();
     let fill = if selected {
         Some(theme::color::SELECTION)
-    } else if response.hovered() {
+    } else if response.hovered() || bin_hovered || response.dragged() {
         Some(theme::color::GROUP)
     } else {
         None
@@ -1337,7 +1679,28 @@ fn row_ui(ui: &mut Ui, row: &Row, selected: bool, focusable: bool) -> (bool, boo
     };
     row.icon.paint(painter, icon_rect, icon_color);
     let text_left = icon_rect.right() + theme::space::S;
-    let right = rect.right() - theme::space::XS;
+    let mut right = rect.right() - theme::space::XS;
+    if bin.is_some() {
+        // The bin at the right end, the status before it.
+        if bin_hovered {
+            painter.rect_filled(
+                bin_rect,
+                egui::CornerRadius::same(theme::RADIUS),
+                theme::color::GROUP_STROKE,
+            );
+        }
+        let color = if bin_hovered {
+            theme::color::TEXT
+        } else {
+            theme::color::LABEL
+        };
+        let icon = egui::Rect::from_center_size(
+            bin_rect.center(),
+            egui::Vec2::splat(theme::size::ICON - 2.0),
+        );
+        Icon::Remove.paint(painter, icon, color);
+        right = bin_rect.left() - theme::space::XS;
+    }
     // The status at the right end: the room the name leaves, and at least two fifths of the
     // row (the value is cut first).
     let mut text_right = right;
@@ -1365,13 +1728,19 @@ fn row_ui(ui: &mut Ui, row: &Row, selected: bool, focusable: bool) -> (bool, boo
         theme::color::ACCENT_HIGHLIGHT
     } else if todo {
         theme::color::LABEL
-    } else if selected || row.active {
+    } else if selected || row.active || row.heading {
         theme::color::HEADING
     } else {
         theme::color::TEXT
     };
     let mut job = egui::text::LayoutJob::default();
-    let font = egui::FontId::proportional(theme::size::BODY);
+    // A heading (M2c.6) in the title size.
+    let size = if row.heading {
+        theme::size::TITLE
+    } else {
+        theme::size::BODY
+    };
+    let font = egui::FontId::proportional(size);
     job.append(
         &row.name,
         0.0,
@@ -1408,12 +1777,29 @@ fn row_ui(ui: &mut Ui, row: &Row, selected: bool, focusable: bool) -> (bool, boo
     if let Some(t) = &row.tooltip {
         tip.push(t.clone());
     }
-    let response = if tip.is_empty() {
+    if op.is_some() {
+        tip.push(look.order.to_owned());
+    }
+    let response = if tip.is_empty() || bin_hovered {
         response
     } else {
         response.on_hover_text(tip.join("\n"))
     };
-    (clicked, folded_clicked, response)
+    events(response)
+}
+
+/// The room above a heading but the first (M2c.6): a gap with a thin line across it.
+fn heading_gap(ui: &mut Ui) {
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, HEADING_GAP), egui::Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let y = rect.center().y;
+        ui.painter().hline(
+            rect.x_range().shrink(theme::space::XS),
+            y,
+            egui::Stroke::new(1.0, theme::color::GROUP_STROKE),
+        );
+    }
 }
 
 /// One line of text in `color`, cut to `width` with an ellipsis.
@@ -1437,6 +1823,10 @@ fn picked_note(ui: &mut Ui, depth: u8, note: &str) {
     });
 }
 
+#[cfg(test)]
+mod group_tests;
+#[cfg(test)]
+mod order_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

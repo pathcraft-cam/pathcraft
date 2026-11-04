@@ -155,6 +155,16 @@ fn each_tab_shows_its_groups_with_its_entry_point_first() {
     // Add 3D is there exactly when the job format has 3D operation kinds.
     let three_d = OP_KINDS.iter().any(|(k, _)| KINDS_3D.contains(k));
     assert_eq!(groups(RibbonTab::Toolpaths, 2).contains(&"Add 3D"), three_d);
+    // The run order is the job tree's (M2c.7): no Order group, no buttons for it, with an
+    // operation selected too.
+    for setups in [1, 2] {
+        assert!(!groups(RibbonTab::Toolpaths, setups).contains(&"Order"));
+    }
+    Script::new(&mut h).click("Operation pocket");
+    open_tab(&mut h, RibbonTab::Toolpaths);
+    for label in ["Order", "Move up", "Move down", "Remove operation"] {
+        assert!(h.query_by_label(label).is_none(), "{label}");
+    }
     // Verifying a file from elsewhere is a CLI command until the app has it (M2b.19).
     assert_eq!(groups(RibbonTab::Export, 1), ["Output"]);
     open_tab(&mut h, RibbonTab::Export);
@@ -213,9 +223,6 @@ fn every_ribbon_button_says_what_it_does_and_which_commands_it_runs() {
         "Add profile",
         "Add pocket",
         "Add drill",
-        "Move up",
-        "Move down",
-        "Remove operation",
         crate::ribbon::SIMULATE,
         crate::editors::SHOW_REPORT,
         "Export G-code…",
