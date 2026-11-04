@@ -36,8 +36,12 @@ cargo run --release -p pathcraft-cli -- --help            # CLI
 
 The desktop app needs a GPU driver (Vulkan, Metal or DX12; Mesa's lavapipe also works). On Linux
 it loads the Wayland or X11 libraries at run time. On NixOS, run `nix-shell` first: `shell.nix`
-provides rustup and puts those libraries on `LD_LIBRARY_PATH`; the GPU driver comes from the
-system (`hardware.graphics.enable = true;`).
+provides rustup, cargo-deny and wasmtime and puts those libraries on `LD_LIBRARY_PATH`; the GPU
+driver comes from the system (`hardware.graphics.enable = true;`).
+
+The full check, `cargo xtask ci`, also needs cargo-deny and wasmtime. On other Linux machines,
+including a cloud environment's setup script, `scripts/install-tools.sh` installs them pinned and
+checksum-verified (into `~/.local/bin`, or the prefix given as its argument).
 
 ## Documents
 
