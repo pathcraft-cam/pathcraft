@@ -19,6 +19,7 @@ mod error;
 mod job;
 mod library;
 mod machine;
+mod rename;
 pub mod schema;
 mod validate;
 
@@ -30,3 +31,4 @@ pub use error::code;
 pub use job::*;
 pub use library::*;
 pub use machine::*;
+pub use rename::ItemKind;

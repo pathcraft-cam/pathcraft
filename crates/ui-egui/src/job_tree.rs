@@ -936,7 +936,6 @@ impl Shell {
                 Icon::Setup,
                 format!("Setup {id}"),
             )
-            .value(setup["name"].as_str().unwrap_or_default())
             .heading();
             r.active = self.setup.as_deref() == Some(id.as_str());
             if r.active {

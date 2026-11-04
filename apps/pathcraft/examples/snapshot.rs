@@ -364,7 +364,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         "tree-bin" | "tree-drag" => {
             s.click("Add facing");
             for (label, text) in [
-                ("Operation id", "face"),
+                ("Operation name", "face"),
                 ("Spindle (rpm)", "18000"),
                 ("Cut feed (mm/min)", "1200"),
                 ("Plunge feed (mm/min)", "300"),
@@ -382,7 +382,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Apply operation");
             s.click("Add profile");
             for (label, text) in [
-                ("Operation id", "outline"),
+                ("Operation name", "outline"),
                 ("Spindle (rpm)", "18000"),
                 ("Cut feed (mm/min)", "1000"),
                 ("Plunge feed (mm/min)", "300"),
@@ -499,7 +499,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         "playback" | "operation-dimmed" | "operation-alone" => {
             s.click("Add profile");
             for (label, text) in [
-                ("Operation id", "outline"),
+                ("Operation name", "outline"),
                 ("Spindle (rpm)", "18000"),
                 ("Cut feed (mm/min)", "1000"),
                 ("Plunge feed (mm/min)", "300"),
@@ -573,7 +573,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         "stock-margins" => {
             s.click("Job");
             s.click("Add setup");
-            s.type_into("Setup id", "margins");
+            s.type_into("Setup name", "margins");
             s.choose_combo("Stock", "Part plus margins");
             s.choose("Stock part", "plate");
             s.type_into("Margin (mm)", "2");

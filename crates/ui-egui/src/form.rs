@@ -178,6 +178,9 @@ pub(crate) struct Field {
     pub picker: Option<CornerPicker>,
     /// The number in a second unit, shown live on the line under it (M2b.20).
     pub also: Option<Also>,
+    /// An optional text left empty takes the text of the field at this pointer of the same
+    /// value, built before it (a tool's description its name, M2c.1).
+    pub fallback: Option<String>,
 }
 
 /// A number field's value shown in a second unit as well (M2b.20): a stepover as a fraction of
@@ -231,7 +234,14 @@ impl Field {
             texts: Vec::new(),
             picker: None,
             also: None,
+            fallback: None,
         }
+    }
+
+    /// Left empty, with the text of the field at `ptr` ([`Field::fallback`]).
+    pub fn or_text_of(mut self, ptr: &str) -> Self {
+        self.fallback = Some(ptr.to_owned());
+        self
     }
 
     /// With its value shown in a second unit too ([`Also`]).
@@ -665,7 +675,16 @@ impl Form {
                 // An empty optional text stays empty where the value is written out (a name),
                 // and absent where it was absent.
                 (true, false) => {
-                    if out.pointer(&key).is_some() {
+                    let other = field
+                        .fallback
+                        .as_ref()
+                        .and_then(|f| out.pointer(&format!("{base}{f}")))
+                        .and_then(Value::as_str)
+                        .filter(|t| !t.is_empty())
+                        .map(str::to_owned);
+                    if let Some(t) = other {
+                        set(out, &key, Value::String(t));
+                    } else if out.pointer(&key).is_some() {
                         set(out, &key, Value::String(String::new()));
                     }
                 }

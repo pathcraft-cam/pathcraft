@@ -23,7 +23,7 @@ fn add_facing(s: &mut Script<'_, '_>, id: &str) {
     s.click("Toolpaths");
     s.click("Add facing");
     for (label, text) in [
-        ("Operation id", id),
+        ("Operation name", id),
         ("Spindle (rpm)", "18000"),
         ("Cut feed (mm/min)", "1200"),
         ("Plunge feed (mm/min)", "300"),

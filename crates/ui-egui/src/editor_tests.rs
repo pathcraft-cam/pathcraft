@@ -237,7 +237,6 @@ fn bad_field_input_is_shown_and_nothing_is_sent() {
     click(&mut h, "New job");
     click(&mut h, "Add tool");
     let before = h.state().log().len();
-    type_into(&mut h, "Tool id", "flat6");
     type_into(&mut h, "Cutter diameter (mm)", "abc");
     type_into(&mut h, "Flute length (mm)", "inf");
     type_into(&mut h, "Shank diameter (mm)", "NaN");
@@ -315,8 +314,8 @@ fn the_tool_library_edits_ball_and_bull_nose_cutters() {
     click(&mut h, "New job");
     click(&mut h, "Add tool");
     for (label, text) in [
-        ("Tool id", "ball6"),
-        ("Tool name", "6 mm ball"),
+        ("Tool name", "ball6"),
+        ("Tool description", "6 mm ball"),
         ("Flute length (mm)", "20"),
         ("Shank diameter (mm)", "6"),
         ("Stickout (mm)", "30"),
@@ -426,19 +425,13 @@ fn a_rejected_edit_is_shown_with_its_location() {
     assert!(!h.state().messages().earlier().is_empty());
     type_into(&mut h, "Stock size (mm) z", "15");
 
-    // A tool renamed while an operation still uses it: the problem lies outside the tool's
-    // editor, so it is listed with its place in the job.
+    // A tool renamed to a Name that is no id: marked beside the field, nothing sent.
     click(&mut h, "Tool flat6");
-    type_into(&mut h, "Tool id", "flat7");
+    type_into(&mut h, "Tool name", "flat 7");
     click(&mut h, "Apply tool");
     assert_eq!(h.state().job().cloned(), before);
     assert_eq!(sent(&h), edits, "nothing was sent");
-    let m = h.state().problem_lines();
-    assert!(
-        m.iter()
-            .any(|l| l == "unknown_reference: no tool `flat6` (at job /setups/0/operations/0/tool)"),
-        "{m:?}"
-    );
+    h.get_by_label("⚠ `flat 7` is not an id (1 to 64 of A-Z a-z 0-9 - _ .)");
 }
 
 /// The machine's node shows the machine's axes and dialect, and changing it is one
@@ -580,7 +573,7 @@ fn profile_drill_and_rotary_values_go_through_the_engine() {
     build_pocket_job(&mut h);
     click(&mut h, "Add profile");
     for (label, text) in [
-        ("Operation id", "outline"),
+        ("Operation name", "outline"),
         ("Spindle (rpm)", "18000"),
         ("Cut feed (mm/min)", "1000"),
         ("Plunge feed (mm/min)", "300"),
@@ -609,7 +602,7 @@ fn profile_drill_and_rotary_values_go_through_the_engine() {
 
     click(&mut h, "Add drill");
     for (label, text) in [
-        ("Operation id", "holes"),
+        ("Operation name", "holes"),
         ("Spindle (rpm)", "18000"),
         ("Cut feed (mm/min)", "300"),
         ("Plunge feed (mm/min)", "200"),
@@ -859,7 +852,7 @@ fn the_3d_operation_editors_add_and_change_zlevel_raster_and_waterline() {
     };
     click(&mut h, "Toolpaths");
     click(&mut h, "Add Z-level roughing");
-    type_into(&mut h, "Operation id", "rough");
+    type_into(&mut h, "Operation name", "rough");
     for (label, text) in feeds {
         type_into(&mut h, label, text);
     }
@@ -869,7 +862,7 @@ fn the_3d_operation_editors_add_and_change_zlevel_raster_and_waterline() {
     click(&mut h, "Add the operation");
 
     click(&mut h, "Add raster finishing");
-    type_into(&mut h, "Operation id", "shallow");
+    type_into(&mut h, "Operation name", "shallow");
     for (label, text) in feeds {
         type_into(&mut h, label, text);
     }
@@ -881,7 +874,7 @@ fn the_3d_operation_editors_add_and_change_zlevel_raster_and_waterline() {
     click(&mut h, "Add the operation");
 
     click(&mut h, "Add waterline");
-    type_into(&mut h, "Operation id", "steep");
+    type_into(&mut h, "Operation name", "steep");
     for (label, text) in feeds {
         type_into(&mut h, label, text);
     }

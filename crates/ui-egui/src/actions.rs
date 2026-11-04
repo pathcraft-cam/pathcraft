@@ -344,6 +344,11 @@ pub const READS: [&str; 2] = ["job.get", "view.scene"];
 /// nothing, and may follow any step, since leaving a field is a part of the next one.
 pub const ON_LEAVE: &str = "job.validate";
 
+/// What an editor reads besides its commands when its Name field (the item's id) changed
+/// (M2c.1): the fields naming the item, which its check and its apply rename too, in the same
+/// `job.edit`. It changes nothing, and runs with the check on leaving a field or the apply.
+pub const REFERENCES: &str = "job.references";
+
 /// What the shell runs on its first frame: the commands on offer, the machine library and
 /// the user's tool library (M2b.25; the demo tools when none is stored; not run for a stored
 /// library refused unread, too large or not text).

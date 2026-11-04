@@ -740,6 +740,7 @@ pub(super) fn two_ops_job() -> Value {
     let mut job = crate::tests::facing_job(&stl);
     let mut second = job["setups"][0]["operations"][0].clone();
     second["id"] = json!("op-2");
+    // The format's free-text name is not shown: an operation's one name is its id (M2c.1).
     second["name"] = json!("second pass");
     job["setups"][0]["operations"]
         .as_array_mut()
@@ -779,7 +780,7 @@ fn the_timeline_splits_the_program_by_operation_and_seeks() {
     let p = h.state().view().playback().unwrap().clone();
     let t = &p.timeline;
     assert_eq!(t.steps, p.data.steps());
-    assert_eq!(t.labels, ["op-1 · Facing", "second pass · op-2 · Facing"]);
+    assert_eq!(t.labels, ["op-1 · Facing", "op-2 · Facing"]);
     // The spans cover the steps in order; the operations' come in run order.
     assert_eq!(t.spans.first().map(|s| s.from), Some(0));
     assert_eq!(t.spans.last().map(|s| s.to), Some(t.steps));
@@ -800,7 +801,7 @@ fn the_timeline_splits_the_program_by_operation_and_seeks() {
     }
     // The spans are on screen by their operations' names.
     let first = h.get_by_label("op-1 · Facing").rect();
-    let second = h.get_by_label("second pass · op-2 · Facing").rect();
+    let second = h.get_by_label("op-2 · Facing").rect();
     assert!(first.right() <= second.left() + 0.5, "{first:?} {second:?}");
 
     // A click on the second operation's span goes to the step under the pointer: the step
@@ -814,9 +815,9 @@ fn the_timeline_splits_the_program_by_operation_and_seeks() {
         k,
         timeline::step_at(bar.left(), bar.width(), p.timeline.steps, at.x)
     );
-    assert_eq!(p.timeline.op_at(k), Some("second pass · op-2 · Facing"));
+    assert_eq!(p.timeline.op_at(k), Some("op-2 · Facing"));
     h.get_by_label_contains(&format!(
-        "Step {k} of {} · second pass · op-2 · Facing · T1 line ",
+        "Step {k} of {} · op-2 · Facing · T1 line ",
         p.timeline.steps
     ));
     // A click near the start goes back to the first steps.

@@ -634,3 +634,63 @@ fn pipeline_commands_read_the_session_job() {
         .unwrap_err();
     assert_eq!(e.code, code::NO_OPEN_JOB);
 }
+
+/// `job.rename` (M2c.1): the tool and every operation cutting with it in one undo step, which
+/// undo takes back byte for byte; `job.references` lists the operations first; a taken name
+/// changes nothing.
+#[test]
+fn a_rename_is_one_step_with_its_references() {
+    let r = Registry::new();
+    let (mut ctx, _, text) = open_ctx();
+    let refs = r
+        .invoke(
+            &mut ctx,
+            "job.references",
+            json!({ "kind": "tool", "id": "flat3" }),
+        )
+        .unwrap();
+    assert_eq!(
+        refs["value"],
+        json!({ "id": "/tools/1/id", "references": [
+            "/setups/0/operations/2/tool", "/setups/0/operations/3/tool"
+        ] })
+    );
+    let v = r
+        .invoke(
+            &mut ctx,
+            "job.rename",
+            json!({ "kind": "tool", "from": "flat3", "to": "small" }),
+        )
+        .unwrap();
+    assert_eq!(depth(&ctx), (1, 0));
+    assert_eq!(
+        v["value"]["changed"],
+        json!([
+            "/setups/0/operations/2/tool",
+            "/setups/0/operations/3/tool",
+            "/tools/1/id"
+        ])
+    );
+    let job = ctx.session.job.as_ref().unwrap().job();
+    assert_eq!(job.tool("small").map(|t| t.tool.number), Some(2));
+    assert!(
+        job.setups[0].operations[2..]
+            .iter()
+            .all(|o| o.tool == "small")
+    );
+    let undo = r.invoke(&mut ctx, "job.undo", json!({})).unwrap();
+    assert_eq!(
+        undo["diagnostics"][0]["message"],
+        json!("undid job.rename: rename tool flat3 to small")
+    );
+    assert_eq!(bytes(&ctx), text);
+    let e = r
+        .invoke(
+            &mut ctx,
+            "job.rename",
+            json!({ "kind": "tool", "from": "flat3", "to": "flat6" }),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, code::DUPLICATE_ID);
+    assert_eq!(bytes(&ctx), text);
+}

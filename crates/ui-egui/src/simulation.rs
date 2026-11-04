@@ -15,9 +15,8 @@ use crate::view3d::timeline::TimelineSource;
 use serde_json::Value;
 use serde_json::json;
 
-/// Operation `id` of `job` as the timeline names it: its id and kind in words
-/// (`rough · Pocket`), after its name when it has one; the id alone when the job has no such
-/// operation.
+/// Operation `id` of `job` as the timeline names it: its name (its id, M2c.1) and kind in
+/// words (`rough · Pocket`); the name alone when the job has no such operation.
 pub(crate) fn op_label(job: &Value, id: &str) -> String {
     let op = job["setups"]
         .as_array()
@@ -25,13 +24,9 @@ pub(crate) fn op_label(job: &Value, id: &str) -> String {
         .flatten()
         .flat_map(|s| s["operations"].as_array().into_iter().flatten())
         .find(|o| o["id"] == id);
-    let Some(op) = op else {
-        return id.to_owned();
-    };
-    let named = crate::labels::op_name(id, &crate::editors::op_kind(op));
-    match op["name"].as_str().map(str::trim) {
-        Some(name) if !name.is_empty() && name != id => format!("{name} · {named}"),
-        _ => named,
+    match op {
+        Some(op) => crate::labels::op_name(id, &crate::editors::op_kind(op)),
+        None => id.to_owned(),
     }
 }
 

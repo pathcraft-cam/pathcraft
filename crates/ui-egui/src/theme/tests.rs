@@ -150,7 +150,7 @@ fn units_are_split_off_labels() {
     for whole in [
         "Stepover (fraction of diameter)",
         "Tool number (T)",
-        "Tool id",
+        "Tool name",
         "(mm)",
         " (mm)",
         "Bottom (mm",

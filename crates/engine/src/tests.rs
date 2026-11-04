@@ -159,6 +159,8 @@ fn command_list_and_describe() {
             "job.new",
             "job.open",
             "job.redo",
+            "job.references",
+            "job.rename",
             "job.run",
             "job.save",
             "job.undo",

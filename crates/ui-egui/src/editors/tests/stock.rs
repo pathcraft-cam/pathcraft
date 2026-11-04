@@ -99,7 +99,7 @@ fn margins_give_the_from_part_stock() {
     let sent = edits_sent(&h);
     click(&mut h, "Job");
     click(&mut h, "Add setup");
-    type_into(&mut h, "Setup id", "margins");
+    type_into(&mut h, "Setup name", "margins");
     Script::new(&mut h).choose_combo("Stock", "Part plus margins");
     assert!(!shown(&h, "Stock size (mm) x"));
     choose(&mut h, "Stock part", "plate");
@@ -183,7 +183,7 @@ fn the_validators_marks_land_on_the_size_fields() {
         "wcs": { "register": "G54", "origin": "stock_top_center" },
         "operations": [],
     });
-    let fields = setup_fields(&["plate".to_owned()], false, &Around::Part(PLATE));
+    let fields = setup_fields(&["plate".to_owned()], &Around::Part(PLATE));
     let mut form = Form::load(&fields, &setup);
     let size = |i: usize| format!("/stock/shape/box/size/{i}");
     assert_eq!(
@@ -274,7 +274,7 @@ fn a_placement_waits_for_the_parts_box() {
         "operations": [],
     });
     let unknown = Around::Unknown("the 3D view is being updated".into());
-    let fields = setup_fields(&[], false, &unknown);
+    let fields = setup_fields(&[], &unknown);
     let mut form = Form::load(&fields, &setup);
     let at = |i: usize| format!("/stock/shape/box/at/{i}");
     assert_eq!(form.values[&at(0)], "");
@@ -294,7 +294,7 @@ fn a_placement_waits_for_the_parts_box() {
         Some("Part in stock X")
     );
     // Once it is known, the placement is worked out as loaded, and the size applies.
-    let known = setup_fields(&[], false, &Around::Part(PLATE));
+    let known = setup_fields(&[], &Around::Part(PLATE));
     let built = form.build(&known).unwrap();
     assert_eq!(form.values[&at(0)], "centre");
     assert!(!form.touched(&at(0)));
@@ -305,7 +305,7 @@ fn a_placement_waits_for_the_parts_box() {
 
     // No part: the new stock from the job frame's zero, no placement to choose.
     let empty = json!({ "id": "new", "stock": { "shape": { "box": {} } } });
-    let none = setup_fields(&[], true, &Around::NoPart);
+    let none = setup_fields(&[], &Around::NoPart);
     let mut form = Form::load(&none, &empty);
     for (i, s) in ["30", "20", "10"].into_iter().enumerate() {
         form.values
@@ -321,7 +321,7 @@ fn a_placement_waits_for_the_parts_box() {
 /// The work offset register is the origin's, under its own Advanced, G54 for a new setup.
 #[test]
 fn the_work_offset_is_under_the_origin() {
-    let fields = setup_fields(&["plate".to_owned()], true, &Around::NoPart);
+    let fields = setup_fields(&["plate".to_owned()], &Around::NoPart);
     let origin = fields
         .iter()
         .find(|f| f.label == "Origin")

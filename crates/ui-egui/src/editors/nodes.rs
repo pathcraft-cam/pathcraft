@@ -192,7 +192,7 @@ impl Shell {
         }
         ui.add_space(theme::space::XS);
         let around = self.stock_around(Some(&setup));
-        let fields = setup_fields(&parts, false, &around);
+        let fields = setup_fields(&parts, &around);
         let place = Place::At(format!("/setups/{i}"));
         if let Some(new) = self.form_ui(ui, &key, &setup, &fields, &place, "Apply setup") {
             let summary = format!("setup {id}");
@@ -226,7 +226,7 @@ impl Shell {
         let changed = self.form_changed("new-setup");
         editor_heading(ui, Icon::AddSetup, "New setup", changed);
         let around = self.stock_around(None);
-        let fields = setup_fields(&parts, true, &around);
+        let fields = setup_fields(&parts, &around);
         let place = Place::Append("/setups".to_owned());
         let (built, cancel) = self.form_ui_with(
             ui,
