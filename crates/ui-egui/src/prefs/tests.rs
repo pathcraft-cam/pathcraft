@@ -290,7 +290,7 @@ fn new_job_uses_the_stored_defaults() {
 
     let mut s = f.script();
     s.click("Add setup");
-    s.type_into("Setup id", "top");
+    s.type_into("Setup name", "top");
     for (axis, max) in [("x", "80"), ("y", "60"), ("z", "15")] {
         s.type_into(&format!("Stock min (mm) {axis}"), "0");
         s.type_into(&format!("Stock max (mm) {axis}"), max);
@@ -379,7 +379,7 @@ fn hidden_hints_leave_the_fields() {
     s.click(HINTS);
     s.click(APPLY);
     assert!(s.h.query_by_label(HINT).is_none());
-    s.h.get_by_label("Setup id");
+    s.h.get_by_label("Setup name");
 }
 
 /// The folders: each Choose… asks the folder dialog, starting where the dialogs of its kind
