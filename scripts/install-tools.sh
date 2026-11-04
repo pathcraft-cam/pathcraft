@@ -6,7 +6,8 @@
 # Usage: scripts/install-tools.sh [prefix]   (default: $HOME/.local; binaries go to <prefix>/bin)
 #
 # For a fresh Linux machine or a cloud environment's setup script. On NixOS, shell.nix provides
-# the same tools from nixpkgs instead.
+# the same tools from nixpkgs instead; on Windows, install-tools.ps1 does the same. Keep the
+# versions of both scripts in step.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -28,8 +29,9 @@ case "$(uname -s)-$arch" in
     wasmtime_sha256=9c1a6298dfb0df3b1249b531375dfb9d0d3eb0f1e1959982e3bc767251eb705d
     ;;
   *)
-    echo "install-tools: no pinned binaries for $(uname -s) $arch; install cargo-deny" \
-      "$CARGO_DENY_VERSION and wasmtime $WASMTIME_VERSION yourself" >&2
+    echo "install-tools: no pinned binaries for $(uname -s) $arch; build them instead:" >&2
+    echo "  cargo install --locked cargo-deny@$CARGO_DENY_VERSION" >&2
+    echo "  cargo install --locked wasmtime-cli@$WASMTIME_VERSION" >&2
     exit 1
     ;;
 esac
