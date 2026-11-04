@@ -1108,7 +1108,10 @@ tab's words. The top-level nodes are headings; a node selected while a fold hide
 rows above it (M2c.6, details in `job_tree.rs`). Rows are built as data
 (`Shell::tree_rows`) and drawn after, so the tree is tested without drawing it; each row's
 accessibility label names its node ("Operation pocket"). A row only selects its node and runs no
-command; any node of a setup makes it the active setup, which the view, the bottom panel, export and
+command, with one exception: the run order is edited in the tree, an operation's row dragged within
+its setup and the bin on it each running the one command the keys run (`op.move`, `op.remove`; one
+undo step, no question), and the ribbon has no buttons for it (M2c.7, `job_tree/order_tests.rs`).
+Any node of a setup makes it the active setup, which the view, the bottom panel, export and
 new operations follow. What points somewhere (*Locate*, a message, a pick, a ribbon button) selects
 a node. **Placeholders only navigate** (`job_tree::Todo`): what the job still needs (the machine, a
 part, a setup, an operation, the calculation) shows as a row where it will be, exactly one marked as
@@ -1238,7 +1241,9 @@ egui panics on a font it cannot parse. Screen-reader support (`accesskit`) is of
 Tests: `a11y_tests.rs`.
 
 **Shortcuts never fire while typing** (`actions::SHORTCUTS`, `actions::When`). A key runs the code
-its button runs, so the same commands, and the button's tooltip names it. In a text field only keys
+its button runs, so the same commands, and the button's tooltip names it; a key with no button
+(Alt+Up/Down, which move the selected operation) runs what its gesture does (`actions::GESTURES`)
+and the row's tooltip names it. In a text field only keys
 no field uses fire (Ctrl+N/O/S/Shift+S, the panels' Ctrl+B/I/J), and Enter applies the editor;
 Ctrl+Z and Ctrl+Y are the field's own undo. Plain keys fire only while no widget has the focus
 (Delete also on a focused tree row). No key fires while a prompt is open (`basics_tests.rs`).

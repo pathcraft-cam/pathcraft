@@ -421,7 +421,7 @@ fn nodes_fold_and_unfold() {
 fn a_removed_node_leaves_the_tree() {
     let mut h = pocket_job();
     click(&mut h, "Operation pocket");
-    click(&mut h, "Remove operation");
+    click(&mut h, "Remove operation pocket");
     assert!(!labels(&h).contains(&"Operation pocket".to_owned()));
     assert_eq!(h.state().selection(), &Selection::None);
     assert_eq!(row(&h, "Program of top").text(), "Program, no operations");

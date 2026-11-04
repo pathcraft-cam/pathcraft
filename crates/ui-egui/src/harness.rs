@@ -543,6 +543,53 @@ impl<'h, 'a> Script<'h, 'a> {
         self.record(label, from);
     }
 
+    /// Drags the widget labelled `from` with the primary button to `to` (points), in a few
+    /// moves, and drops it there: a step labelled `label` (a [`crate::actions::GESTURES`]
+    /// name), the job tree's drag of an operation's row (M2c.7).
+    pub fn drag(&mut self, label: &str, from: &str, to: egui::Pos2) {
+        let start = self.log_len();
+        self.hold(from, to);
+        self.h.event(egui::Event::PointerButton {
+            pos: to,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        self.h.run();
+        self.h.remove_cursor();
+        self.h.run();
+        self.record(label, start);
+    }
+
+    /// Presses the primary button on the widget labelled `from` and moves the pointer to `to`
+    /// in a few moves, keeping the button down: a drag in progress (for a snapshot). It is no
+    /// step; [`Script::drag`] drops it.
+    pub fn hold(&mut self, from: &str, to: egui::Pos2) {
+        self.node(from).scroll_to_me();
+        self.h.run();
+        let at = self.node(from).rect().center();
+        self.h.hover_at(at);
+        self.h.run();
+        self.h.drag_at(at);
+        self.h.run();
+        for k in 1..=4u8 {
+            self.h.hover_at(at.lerp(to, f32::from(k) / 4.0));
+            self.h.run();
+        }
+    }
+
+    /// Where to drop a dragged row of the job tree for it to go just before the row labelled
+    /// `row` (`after`: just after it): a quarter of a row above or below the row's middle.
+    pub fn tree_drop_point(&self, row: &str, after: bool) -> egui::Pos2 {
+        let r = self.h.get_by_label(row).rect();
+        let dy = crate::job_tree::ROW_HEIGHT / 4.0;
+        r.center() + egui::vec2(0.0, if after { dy } else { -dy })
+    }
+
+    fn log_len(&self) -> usize {
+        self.h.state().log().len()
+    }
+
     /// Drops files onto the window (a step labelled `label`, a [`crate::actions::DROPS`] name).
     pub fn drop_files(&mut self, label: &str, paths: &[&str]) {
         let from = self.h.state().log().len();

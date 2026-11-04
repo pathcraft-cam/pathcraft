@@ -27,7 +27,8 @@
 //! Selecting a row selects its node ([`Selection`]): the inspector edits it with the editor
 //! of that node, and a setup's node (the setup, a group or an item of it, an operation, its
 //! program) makes that setup the active one. The tree is the setup selector; there is no
-//! other. A row only selects: it runs no command, and every edit stays an editor's command.
+//! other. A row only selects: it runs no command, and every edit stays an editor's command, but
+//! for the run order (below).
 //!
 //! The rows are built as data first ([`Shell::tree_rows`]) and drawn after, one line each, so
 //! the tree can be tested without drawing it and walked row by row (keyboard traversal,
@@ -58,6 +59,19 @@
 //! operations read "not verified", and the program carries the verdict. A failure that names
 //! no operation (findings of the whole program, an error with no operation) stays on all of
 //! them. A folded setup's row shows its program's status.
+//!
+//! **Run order** (M2c.7, the owner's review 2): an operation's row is dragged up or down among
+//! its setup's operations, a line between the rows showing where it goes; dropped there, it
+//! runs `op.move` with its new place ([`drop_gap`], [`move_index`]), exactly what the keys
+//! send, one command and one undo step, and it is selected. Dropped anywhere else (outside its
+//! setup's operations, onto another setup's) nothing runs, and while the pointer is there it
+//! shows that the drop is not allowed: `op.move` can move an operation into another setup, but
+//! the tree moves it only within its own. Dragging is pointer-only: *Alt+Up* and *Alt+Down*
+//! move the selected operation one place earlier or later ([`MOVE_UP`], [`MOVE_DOWN`]), and the
+//! row's tooltip says so. The hovered or selected operation's row has a bin at its right end
+//! ([`REMOVE_OP`], "Remove operation pocket"), hidden while something is dragged: it runs
+//! `op.remove` at once, with no question, since Undo brings the operation back; *Delete* on
+//! the selected or focused row does the same (M2b.24). The ribbon has no buttons for these.
 //!
 //! Each row's accessibility label names its node ("Setup top", "Operation pocket",
 //! "Library tool flat6.35"; [`Row::label`]), which tests and agents click; its text shows the
@@ -108,6 +122,17 @@ pub const TODO: &str = "To do: ";
 pub const PROPERTIES_OF: &str = "Properties of ";
 /// The start of the label of a setup's operations group (M2c.6): "Operations of top".
 pub const OPERATIONS_OF: &str = "Operations of ";
+
+/// The start of the label of an operation row's bin (M2c.7): "Remove operation pocket".
+pub const REMOVE_OP: &str = "Remove operation ";
+/// The keys' actions (M2c.7, no button): the selected operation one place earlier or later in
+/// its setup's run order, *Alt+Up* and *Alt+Down*.
+pub const MOVE_UP: &str = "Move operation up";
+pub const MOVE_DOWN: &str = "Move operation down";
+/// An operation's row dragged to another place among its setup's operations (M2c.7).
+pub const DRAG_OP: &str = "Drag an operation";
+/// The side of an operation row's bin, in points.
+const BIN: f32 = ROW_HEIGHT - 4.0;
 
 /// Something the job still needs, shown as a placeholder row where it will be (M2b.18).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1091,19 +1116,47 @@ impl Shell {
             .collect();
         let focused = self.view.focus().cloned();
         let mut focus = None;
+        // The run order (M2c.7): the operation removed with its bin, or dropped in a new place.
+        let mut remove = None;
+        let mut drop = None;
+        let dragging = ui.ctx().dragged_id().is_some();
+        let order = order_hint(ui.ctx());
         egui::ScrollArea::vertical()
             .id_salt("tree_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
+                let mut rects = Vec::with_capacity(rows.len());
+                // The operation dragged, and whether it was dropped in this frame.
+                let mut dragged = None;
                 for (i, row) in rows.iter().enumerate() {
                     if i > 0 && row.depth == 0 {
                         heading_gap(ui);
                     }
                     let selected = self.row_selected(row);
-                    let (clicked, folded, response) = row_ui(ui, row, selected, i == focus_at);
+                    let look = RowLook {
+                        selected,
+                        focusable: i == focus_at,
+                        dragging,
+                        order: &order,
+                    };
+                    let RowEvents {
+                        clicked,
+                        fold: folded,
+                        remove: removed,
+                        response,
+                    } = row_ui(ui, row, &look);
+                    rects.push(response.rect);
                     if let Selection::Op(op) = &row.node {
                         op_menu(&response, op, &view_ops, focused.as_ref(), &mut focus);
+                        if response.drag_stopped() {
+                            dragged = Some((op.clone(), true));
+                        } else if response.dragged() {
+                            dragged = Some((op.clone(), false));
+                        }
+                        if removed {
+                            remove = Some(op.clone());
+                        }
                     }
                     if selected && reveal {
                         let top = ui.cursor().top() - ROW_HEIGHT - 1.0;
@@ -1121,6 +1174,20 @@ impl Shell {
                     }
                     if let Some(note) = &row.picked {
                         picked_note(ui, row.depth, note);
+                    }
+                }
+                if let Some((op, dropped)) = dragged {
+                    let pointer = ui.ctx().pointer_interact_pos();
+                    let target = self.drop_target(&rows, &rects, &op, pointer);
+                    if dropped {
+                        drop = target
+                            .and_then(|(from, gap, _)| move_index(from, gap))
+                            .map(|to| (op, to));
+                    } else if let Some((_, _, line)) = target {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                        drop_line(ui, line);
+                    } else {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::NotAllowed);
                     }
                 }
             });
@@ -1163,6 +1230,54 @@ impl Shell {
         if let Some(f) = focus {
             self.view.set_focus(f);
         }
+        if let Some(op) = remove {
+            self.remove_operation(&op);
+        } else if let Some((op, to)) = drop {
+            self.move_operation(&op, to);
+            let node = Selection::Op(op);
+            if node != self.ws.selection {
+                self.select(node);
+            }
+        }
+    }
+
+    /// Where the operation `op` being dragged would be dropped with the pointer at `pointer`
+    /// (M2c.7): its place in its setup's run order, the gap among that setup's operation rows
+    /// the pointer is at ([`drop_gap`], over `rects`, the rows' rectangles as drawn), and the
+    /// line that shows it; `None` outside its setup's operations.
+    fn drop_target(
+        &self,
+        rows: &[Row],
+        rects: &[egui::Rect],
+        op: &str,
+        pointer: Option<egui::Pos2>,
+    ) -> Option<(usize, usize, [egui::Pos2; 2])> {
+        let j = self.ws.job.as_ref()?;
+        let (s, from) = j.find_op(op)?;
+        let spans: Vec<egui::Rect> = rows
+            .iter()
+            .zip(rects)
+            .filter(|(r, _)| match &r.node {
+                Selection::Op(id) => j.find_op(id).is_some_and(|(t, _)| t == s),
+                _ => false,
+            })
+            .map(|(r, rect)| {
+                let left = rect.left() + theme::space::XS + f32::from(r.depth) * INDENT;
+                egui::Rect::from_x_y_ranges(left..=rect.right(), rect.y_range())
+            })
+            .collect();
+        // Every operation of the setup has its row, in run order.
+        if spans.len() != j.ops(s).len() {
+            return None;
+        }
+        let gap = drop_gap(&spans, pointer?)?;
+        let y = match (spans.get(gap), spans.last()) {
+            (Some(r), _) => r.top() - 0.5,
+            (None, Some(r)) => r.bottom() + 0.5,
+            (None, None) => return None,
+        };
+        let x = spans.first().map(|r| r.x_range())?;
+        Some((from, gap, [egui::pos2(x.min, y), egui::pos2(x.max, y)]))
     }
 
     /// The row labelled `label`, if the tree shows it.
@@ -1187,6 +1302,46 @@ impl Shell {
     fn row_selected(&self, row: &Row) -> bool {
         row.node == self.ws.selection
     }
+}
+
+/// Where a dragged operation goes among its setup's operation rows (M2c.7), `spans` in run
+/// order: the gap at the pointer `at`, 0 before the first row and `spans.len()` after the last,
+/// counted by the rows whose middle is above it; `None` outside the rows, more than half a row
+/// above the first or below the last, or beside them.
+pub fn drop_gap(spans: &[egui::Rect], at: egui::Pos2) -> Option<usize> {
+    let (first, last) = (spans.first()?, spans.last()?);
+    let zone =
+        egui::Rect::from_min_max(first.min, last.max).expand2(egui::vec2(0.0, ROW_HEIGHT / 2.0));
+    if !zone.contains(at) {
+        return None;
+    }
+    Some(spans.iter().filter(|r| r.center().y < at.y).count())
+}
+
+/// The index `op.move` takes for the operation at `from` dropped into `gap` ([`drop_gap`]):
+/// counted without the operation, as the command counts; `None` where it already is.
+pub fn move_index(from: usize, gap: usize) -> Option<usize> {
+    let to = if gap > from { gap - 1 } else { gap };
+    (to != from).then_some(to)
+}
+
+/// What an operation's row says of its run order (M2c.7): dragged, or the keys.
+fn order_hint(ctx: &egui::Context) -> String {
+    let key = |label| crate::actions::shortcut_text(ctx, label).unwrap_or_default();
+    format!(
+        "Drag it up or down to change the run order, or press {} and {}",
+        key(MOVE_UP),
+        key(MOVE_DOWN)
+    )
+}
+
+/// The line between two rows where a dragged operation goes (M2c.7), in the accent, with a dot
+/// at its start.
+fn drop_line(ui: &Ui, [from, to]: [egui::Pos2; 2]) {
+    let painter = ui.painter();
+    let stroke = egui::Stroke::new(2.0, theme::color::ACCENT_STROKE);
+    painter.line_segment([from, to], stroke);
+    painter.circle_filled(from, 3.0, theme::color::ACCENT_STROKE);
 }
 
 /// The menu of an operation's row (a secondary click): the 3D view shows the operation alone,
@@ -1333,17 +1488,43 @@ fn tree_key(ui: &Ui, id: egui::Id) -> Option<TreeKey> {
     key
 }
 
+/// How a row is drawn: whether it is selected, takes the keyboard focus, whether something is
+/// being dragged (an operation's bin hides then, M2c.7), and the run order's hint for an
+/// operation's tooltip ([`order_hint`]).
+struct RowLook<'a> {
+    selected: bool,
+    focusable: bool,
+    dragging: bool,
+    order: &'a str,
+}
+
+/// What a row did this frame: clicked, its chevron clicked, its bin clicked (M2c.7), and the
+/// row's response (an operation's row has a menu, M2b.21, and is dragged, M2c.7).
+struct RowEvents {
+    clicked: bool,
+    fold: bool,
+    remove: bool,
+    response: egui::Response,
+}
+
 /// Draws one row: the fold chevron, the icon, the name and value cut to the room left, the
-/// status at the right end. Returns whether the row was clicked, whether its chevron was, and
-/// the row's response (an operation's row has a menu, M2b.21). Only the row that takes the
-/// keyboard focus (`focusable`) is in the Tab order; its chevron never is (Left and Right fold).
-fn row_ui(ui: &mut Ui, row: &Row, selected: bool, focusable: bool) -> (bool, bool, egui::Response) {
+/// status at the right end, and an operation's bin after it while the row is hovered or
+/// selected. Only the row that takes the keyboard focus (`focusable`) is in the Tab order; its
+/// chevron and bin never are (Left and Right fold, Delete removes). An operation's row senses
+/// a drag (M2c.7).
+fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
+    let selected = look.selected;
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, ROW_HEIGHT), egui::Sense::hover());
-    let sense = if focusable {
-        egui::Sense::click()
-    } else {
-        egui::Sense::CLICK
+    let op = match &row.node {
+        Selection::Op(id) => Some(id.as_str()),
+        _ => None,
+    };
+    let sense = match (look.focusable, op.is_some()) {
+        (true, true) => egui::Sense::click_and_drag(),
+        (true, false) => egui::Sense::click(),
+        (false, true) => egui::Sense::CLICK | egui::Sense::DRAG,
+        (false, false) => egui::Sense::CLICK,
     };
     let response = ui.interact(rect, row_id(&row.label), sense);
     // Its label names the node; its value is what the row shows (name, value, status).
@@ -1381,14 +1562,42 @@ fn row_ui(ui: &mut Ui, row: &Row, selected: bool, focusable: bool) -> (bool, boo
         };
         fold_icon = Some((icon, color));
     }
-    let clicked = response.clicked() && !folded_clicked;
+    // An operation's bin (M2c.7): while its row is hovered or selected, not during a drag.
+    let bin = op.filter(|_| !look.dragging && (selected || ui.rect_contains_pointer(rect)));
+    let bin_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.right() - theme::space::XS - BIN / 2.0, rect.center().y),
+        egui::Vec2::splat(BIN),
+    );
+    let mut remove = false;
+    let mut bin_hovered = false;
+    if let Some(id) = bin {
+        let r = ui.interact(bin_rect, response.id.with("bin"), egui::Sense::CLICK);
+        let text = format!("{REMOVE_OP}{id}");
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &text));
+        remove = r.clicked();
+        bin_hovered = r.hovered();
+        let what = crate::actions::with_shortcut(
+            ui.ctx(),
+            "Removes the operation, with no question: Undo brings it back",
+            REMOVE_OP,
+        );
+        let runs = crate::actions::tooltip(&text).unwrap_or_default();
+        r.on_hover_text(format!("{text}\n{what}\n{runs}"));
+    }
+    let clicked = response.clicked() && !folded_clicked && !remove;
+    let events = |response| RowEvents {
+        clicked,
+        fold: folded_clicked,
+        remove,
+        response,
+    };
     if !ui.is_rect_visible(rect) {
-        return (clicked, folded_clicked, response);
+        return events(response);
     }
     let painter = ui.painter();
     let fill = if selected {
         Some(theme::color::SELECTION)
-    } else if response.hovered() {
+    } else if response.hovered() || bin_hovered || response.dragged() {
         Some(theme::color::GROUP)
     } else {
         None
@@ -1442,7 +1651,28 @@ fn row_ui(ui: &mut Ui, row: &Row, selected: bool, focusable: bool) -> (bool, boo
     };
     row.icon.paint(painter, icon_rect, icon_color);
     let text_left = icon_rect.right() + theme::space::S;
-    let right = rect.right() - theme::space::XS;
+    let mut right = rect.right() - theme::space::XS;
+    if bin.is_some() {
+        // The bin at the right end, the status before it.
+        if bin_hovered {
+            painter.rect_filled(
+                bin_rect,
+                egui::CornerRadius::same(theme::RADIUS),
+                theme::color::GROUP_STROKE,
+            );
+        }
+        let color = if bin_hovered {
+            theme::color::TEXT
+        } else {
+            theme::color::LABEL
+        };
+        let icon = egui::Rect::from_center_size(
+            bin_rect.center(),
+            egui::Vec2::splat(theme::size::ICON - 2.0),
+        );
+        Icon::Remove.paint(painter, icon, color);
+        right = bin_rect.left() - theme::space::XS;
+    }
     // The status at the right end: the room the name leaves, and at least two fifths of the
     // row (the value is cut first).
     let mut text_right = right;
@@ -1519,12 +1749,15 @@ fn row_ui(ui: &mut Ui, row: &Row, selected: bool, focusable: bool) -> (bool, boo
     if let Some(t) = &row.tooltip {
         tip.push(t.clone());
     }
-    let response = if tip.is_empty() {
+    if op.is_some() {
+        tip.push(look.order.to_owned());
+    }
+    let response = if tip.is_empty() || bin_hovered {
         response
     } else {
         response.on_hover_text(tip.join("\n"))
     };
-    (clicked, folded_clicked, response)
+    events(response)
 }
 
 /// The room above a heading but the first (M2c.6): a gap with a thin line across it.
@@ -1564,6 +1797,8 @@ fn picked_note(ui: &mut Ui, depth: u8, note: &str) {
 
 #[cfg(test)]
 mod group_tests;
+#[cfg(test)]
+mod order_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

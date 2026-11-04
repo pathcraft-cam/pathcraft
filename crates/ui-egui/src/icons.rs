@@ -57,8 +57,6 @@ pub enum Icon {
     Raster,
     Waterline,
     Operation,
-    MoveUp,
-    MoveDown,
     Remove,
     Add,
     Calculate,
@@ -104,7 +102,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 63] = [
+    pub const ALL: [Icon; 61] = [
         Icon::NewJob,
         Icon::Open,
         Icon::Save,
@@ -132,8 +130,6 @@ impl Icon {
         Icon::Raster,
         Icon::Waterline,
         Icon::Operation,
-        Icon::MoveUp,
-        Icon::MoveDown,
         Icon::Remove,
         Icon::Add,
         Icon::Calculate,
@@ -398,14 +394,6 @@ impl Icon {
                     (12.0, 12.0),
                 ]);
                 g.poly(&[(10.0, 10.0), (12.5, 12.0), (10.0, 14.0)]);
-            }
-            Icon::MoveUp => {
-                g.arrow_up(8.0, 2.0, 12.0);
-                g.line((3.0, 14.5), (13.0, 14.5));
-            }
-            Icon::MoveDown => {
-                g.arrow_down(8.0, 4.0, 14.0);
-                g.line((3.0, 1.5), (13.0, 1.5));
             }
             Icon::Remove => {
                 // A bin.
