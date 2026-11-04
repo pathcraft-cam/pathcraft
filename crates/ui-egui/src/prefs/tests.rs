@@ -361,7 +361,7 @@ fn the_dialog_applies_on_apply_and_drops_on_cancel() {
         f.ran(from),
         [(
             "job.new".to_owned(),
-            json!({ "machine": LINUXCNC, "name": "", "discard": false })
+            json!({ "machine": LINUXCNC, "discard": false })
         )]
     );
 }
@@ -449,6 +449,8 @@ fn the_folders_start_the_file_dialogs() {
 fn ctrl_comma_opens_the_dialog_when_not_typing() {
     let mut f = Fixture::new(None);
     let mut s = f.script();
+    // The job's name field (the inspector's job editor, with nothing selected).
+    s.click("New job");
     s.click("Job name");
     s.key(PREFERENCES, Modifiers::COMMAND, Key::Comma);
     assert!(!s.shell().prefs_open());
