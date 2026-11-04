@@ -522,6 +522,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 **Desktop UI, engine and front ends**
 
+- The UI tests hand the fake file dialog and the in-memory host Unix paths (`/w/plate.dxf`);
+  on Windows they are not absolute, so the dialog path refuses them. Only the Linux gates run
+  while D46 holds; before the full CI returns, the harness needs paths absolute on every platform.
 - Files: winit 0.30's Wayland backend passes no dropped files; the file dialogs have no parent
   window and block the UI thread; an example opened from the start screen saves into `corpus/`.
 - Screen-reader support (eframe's `accesskit`, which pulls zbus and an async runtime on Linux) is

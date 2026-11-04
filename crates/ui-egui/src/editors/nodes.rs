@@ -9,6 +9,8 @@ use super::selection_header;
 use super::setup_fields;
 use crate::BottomTab;
 use crate::Shell;
+use crate::form::Field;
+use crate::form::Kind;
 use crate::icons::Icon;
 use crate::job_tree::ProgramState;
 use crate::labels;
@@ -31,6 +33,9 @@ pub const CALCULATE_PROGRAM: &str = "Calculate program";
 /// while the program is out of date (D61, M2b.23).
 pub const EXPORT_PROGRAM: &str = "Export program…";
 
+/// The apply button of the job's own editor (nothing selected, M2c.9).
+pub const APPLY_JOB: &str = "Apply job";
+
 /// The axes of a machine in words: "X (linear), Y (linear), Z (linear)".
 fn axes_text(axes: &Value) -> Vec<String> {
     axes.as_array()
@@ -49,6 +54,34 @@ fn axes_text(axes: &Value) -> Vec<String> {
 }
 
 impl Shell {
+    /// The job itself, while nothing is selected (M2c.9): its name, which the G-code's first
+    /// comment and the file dialogs' suggested names carry; one `job.edit` of `/meta` once the
+    /// validator passes it. A new job starts without one (the ribbon has no field for it).
+    pub(super) fn job_editor(&mut self, ui: &mut Ui) {
+        let Some(j) = &self.ws.job else { return };
+        let meta = j.job["meta"].clone();
+        if !meta.is_object() {
+            return;
+        }
+        let key = "job".to_owned();
+        editor_heading(ui, Icon::NewJob, "Job", self.form_changed(&key));
+        ui.add_space(theme::space::XS);
+        let fields = vec![
+            Field::new("Job name", "/name", Kind::Text { required: false })
+                .default_text("none")
+                .hint("Free text: the G-code names the job by it")
+                .tooltip(
+                    "The program's first comment names the job by it, and the save and export \
+                     dialogs suggest file names from it.",
+                ),
+        ];
+        let place = Place::At("/meta".to_owned());
+        if let Some(new) = self.form_ui(ui, &key, &meta, &fields, &place, APPLY_JOB) {
+            self.patch_checked(&key, &fields, &place, &meta, &new, "job name");
+        }
+        ui.add_space(theme::space::M);
+    }
+
     /// The job's machine (one per job, for every setup) and the axes it has: a choice from
     /// the library, one `job.edit` of `/machine`.
     pub(super) fn machine_editor(&mut self, ui: &mut Ui) {
@@ -158,7 +191,8 @@ impl Shell {
             theme::hint(ui, format!("Fixtures: {n} (kept; edited with job.edit)"));
         }
         ui.add_space(theme::space::XS);
-        let fields = setup_fields(&parts);
+        let around = self.stock_around(Some(&setup));
+        let fields = setup_fields(&parts, &around);
         let place = Place::At(format!("/setups/{i}"));
         if let Some(new) = self.form_ui(ui, &key, &setup, &fields, &place, "Apply setup") {
             let summary = format!("setup {id}");
@@ -167,8 +201,9 @@ impl Shell {
     }
 
     /// A new setup: the stock's size, its material and the coordinate origin must be given;
-    /// nothing is assumed (the material starts as the preferences' default material, when
-    /// one is set, M2c.4). G54 is the controllers' power-on work offset.
+    /// nothing is assumed but where the part sits in the stock (centred on its top,
+    /// [`crate::stock_size`]); the material starts as the preferences' default material, when one
+    /// is set (M2c.4). G54 is the controllers' power-on work offset.
     pub(super) fn new_setup_editor(&mut self, ui: &mut Ui) {
         let Some(j) = &self.ws.job else { return };
         let parts = j.ids("parts");
@@ -190,7 +225,8 @@ impl Shell {
         }
         let changed = self.form_changed("new-setup");
         editor_heading(ui, Icon::AddSetup, "New setup", changed);
-        let fields = setup_fields(&parts);
+        let around = self.stock_around(None);
+        let fields = setup_fields(&parts, &around);
         let place = Place::Append("/setups".to_owned());
         let (built, cancel) = self.form_ui_with(
             ui,

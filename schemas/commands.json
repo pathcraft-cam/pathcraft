@@ -8791,7 +8791,7 @@
   },
   {
     "docs": {
-      "body": "STL has no units, so `units_in_file` must be right: an inch file read as mm is 25.4 times too small, and the bounding box (an `info` diagnostic) is how you see it. A STEP file's solid is tessellated within 0.01 mm and validated (every face meshed, the mesh closed, the bounding boxes agreeing); any failure is an error that suggests exporting STL or 3MF, and builds without STEP (the browser) say so. A 3MF package states its unit; its build items become one closed mesh, materials and colours are ignored (`import_info`), support objects are left out (`import_warning`), and beam lattices, slices and objects in other model parts are errors. A drawing reports its curves; anything it skips or joins is a warning. The part stays in the session for later commands.",
+      "body": "STL has no units, so `units_in_file` must be right: an inch file read as mm is 25.4 times too small, and the bounding box (an `info` diagnostic) is how you see it. A DXF, SVG, STEP or 3MF file states its units: without `units_in_file` it is read in them, and the result's `units_in_file` names them. A STEP file's solid is tessellated within 0.01 mm and validated (every face meshed, the mesh closed, the bounding boxes agreeing); any failure is an error that suggests exporting STL or 3MF, and builds without STEP (the browser) say so. A 3MF package states its unit; its build items become one closed mesh, materials and colours are ignored (`import_info`), support objects are left out (`import_warning`), and beam lattices, slices and objects in other model parts are errors. A drawing reports its curves; anything it skips or joins is a warning. The part stays in the session for later commands.",
       "examples": [
         {
           "expect": {
@@ -8928,6 +8928,10 @@
                 "null"
               ]
             },
+            "units_in_file": {
+              "$ref": "#/$defs/Units",
+              "description": "The units the file was read in: those given, else the file's own (`mm` for STL). Copy\nthem into the part's `units_in_file`."
+            },
             "vertices": {
               "description": "Vertices of a 3D part.",
               "format": "uint",
@@ -8942,7 +8946,8 @@
             "path",
             "bbox",
             "sha256",
-            "format"
+            "format",
+            "units_in_file"
           ],
           "type": "object"
         },
@@ -9100,6 +9105,13 @@
             "info"
           ],
           "type": "string"
+        },
+        "Units": {
+          "enum": [
+            "mm",
+            "inch"
+          ],
+          "type": "string"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -9140,9 +9152,16 @@
           "type": "string"
         },
         "units_in_file": {
-          "$ref": "#/$defs/Units",
-          "default": "mm",
-          "description": "The file's units where it does not state them (STL never does; DXF `$INSUNITS`, SVG\nlengths with units, STEP's length unit and the 3MF model `unit` win, a contradiction is an\nerror; for STEP, 3MF and SVG the unit's family must agree: metric with `mm`, inch and foot\nwith `inch`). Default: `mm`."
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Units"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The file's units. STL never states them: given, or `mm`. DXF `$INSUNITS`, SVG lengths\nwith units, STEP's length unit and the 3MF model `unit` state them: given, a\ncontradiction is an error (for STEP, 3MF and SVG the unit's family must agree: metric\nwith `mm`, inch and foot with `inch`); not given, the file's own are used. Default: the\nfile's own, `mm` for STL. The result names the units read in."
         }
       },
       "required": [

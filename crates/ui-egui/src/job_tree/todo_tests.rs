@@ -350,8 +350,7 @@ fn a_failed_calculation_marks_the_failing_operation() {
         // The finished part: the 100 mm block, moved to start at x 75 mm, where only the
         // profile reaches.
         s.click("Geometry");
-        s.type_into("Part file", BLOCK_PATH);
-        s.click("Import part");
+        s.pick_file("Import part…", BLOCK_PATH);
         s.type_into("Move (mm) x", "75");
         s.click("Apply part");
         s.click("Setup top");
@@ -477,8 +476,7 @@ fn a_job_without_tools_starts_with_the_part() {
     {
         let mut s = Script::new(&mut h);
         s.click("Geometry");
-        s.type_into("Part file", PART_PATH);
-        s.click("Import part");
+        s.pick_file("Import part…", PART_PATH);
         seen.extend(todos(s.h));
         s.click("Job");
         s.click("Add setup");

@@ -16,6 +16,7 @@ use crate::form::Variant;
 use crate::labels;
 use crate::labels::Table;
 use crate::status_bar::mm;
+use crate::stock_size::Around;
 
 /// What an operation's fields show besides the operation: the job's tools and parts, the
 /// operation's tool and the stock it starts from, for the defaults its empty fields stand for.
@@ -802,8 +803,9 @@ fn material(label: &str, ptr: &str) -> Field {
     .labels(&labels::MATERIAL)
 }
 
-/// The fields of a setup.
-pub(crate) fn setup_fields(parts: &[String]) -> Vec<Field> {
+/// The fields of a setup. `around` is what its stock is placed against when it is given by its
+/// size ([`Shell::stock_around`](crate::Shell)).
+pub(crate) fn setup_fields(parts: &[String], around: &Around) -> Vec<Field> {
     let point = |label: &str, ptr: &str| {
         Field::new(
             label,
@@ -832,29 +834,33 @@ pub(crate) fn setup_fields(parts: &[String]) -> Vec<Field> {
                 Variant::with(
                     "box",
                     vec![
-                        point("Stock min (mm)", "/min")
-                            .hint("The lowest corner of the stock, in the job frame")
-                            .tooltip(
-                                "x, y and z of the corner with the smallest coordinates, in the \
-                                 frame the parts are placed in.",
-                            ),
-                        point("Stock max (mm)", "/max")
-                            .hint("The highest corner, above min on every axis")
-                            .tooltip(
-                                "x, y and z of the opposite corner; each must be above min. \
-                                 The status bar shows the part's box to compare.",
-                            ),
+                        Field::new(
+                            "Stock size (mm)",
+                            "",
+                            Kind::SizedBox {
+                                around: around.clone(),
+                            },
+                        )
+                        .hint("Its length along X, Y and Z, each above 0")
+                        .tooltip(
+                            "The block of raw material, measured along the job frame's axes. \
+                             Where the part sits in it is chosen below; the status bar shows \
+                             the part's box to compare.",
+                        ),
                     ],
                 ),
                 Variant::with(
                     "from_part",
                     vec![
                         Field::new("Stock part", "/part", Kind::Choice(parts.to_vec()))
-                            .hint("The part whose bounding box the stock is")
-                            .tooltip("The stock is this part's bounding box grown by the offset."),
-                        Field::req("Stock offset (mm)", "/offset")
-                            .hint("Added on every side of the part's box")
-                            .tooltip("Not negative; 0 is the part's bounding box itself."),
+                            .hint("The part whose bounding box the stock grows from")
+                            .tooltip("The stock is this part's bounding box plus the margin."),
+                        Field::req("Margin (mm)", "/offset")
+                            .hint("Added on every side: X and Y each side, Z top and bottom")
+                            .tooltip(
+                                "One margin for every side of the part's box (the job format \
+                                 has one); not negative, 0 is the part's box itself.",
+                            ),
                     ],
                 ),
                 Variant::with(
@@ -880,8 +886,9 @@ pub(crate) fn setup_fields(parts: &[String]) -> Vec<Field> {
     .labels(&labels::STOCK_SHAPE)
     .hint("The raw material before the first operation")
     .tooltip(
-        "Box: a block between two corners. Box around a part: a part's bounding box grown by \
-         an offset. Cylinder: round stock, for rotary work (not machinable in this build).",
+        "Size: a block of the sizes you give, placed around the part. Part plus margins: the \
+         part's bounding box with a margin on every side. Cylinder: round stock, for rotary \
+         work (not machinable in this build).",
     );
     let material = material("Material", "/stock/material")
         .hint("What the stock is; it picks the tools' feed presets")
@@ -1045,7 +1052,15 @@ pub(crate) fn setup_fields(parts: &[String]) -> Vec<Field> {
     vec![
         Field::section("General", general),
         Field::section("Stock and material", vec![stock, material]),
-        Field::section("Coordinates", vec![origin, register]),
+        // The work offset stays with the origin it holds, under Advanced (the owner's UI review
+        // 2, point 4: kept for now, to be checked again).
+        Field::section(
+            "Origin",
+            vec![
+                origin,
+                Field::advanced_for("Advanced origin fields", vec![register]),
+            ],
+        ),
         Field::advanced_for(
             "Advanced setup fields",
             vec![

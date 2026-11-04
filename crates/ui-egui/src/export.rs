@@ -99,7 +99,7 @@ impl ExportToast {
 /// Where the program goes once the recalculation passed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Via {
-    /// The Export tab's typed path.
+    /// The Export tab's path, picked before ([`Shell::export`]).
     Path(String),
     /// The save dialog picks it (*Export G-code…*, the program node's *Export program…*).
     Dialog,

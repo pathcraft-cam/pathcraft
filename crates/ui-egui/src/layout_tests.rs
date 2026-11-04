@@ -121,10 +121,6 @@ fn step_setup(s: &mut Script<'_, '_>) {
 /// every ribbon tab, an export (whose result line made the ribbon two rows tall, review L4),
 /// playback, the bottom panel's tabs and the tool library.
 fn pocket_walkthrough(s: &mut Script<'_, '_>) {
-    s.type_into(
-        "Job name",
-        "07-pocket-rect-machined-on-the-small-router-in-the-back-room",
-    );
     if let Err(e) = crate::harness::build_pocket_job(s, PART_PATH) {
         panic!("{e}");
     }
@@ -132,8 +128,7 @@ fn pocket_walkthrough(s: &mut Script<'_, '_>) {
     for tab in ["Job", "Geometry", "Toolpaths", "Simulation", "Export"] {
         s.click(tab);
     }
-    s.type_into("Output file", OUTPUT);
-    s.click("Export G-code");
+    s.pick_file("Export G-code…", OUTPUT);
     assert!(
         matches!(s.shell().panel.last_export, Some(Ok(_))),
         "{:?}",

@@ -179,8 +179,7 @@ fn the_view_asks_for_a_calculation_and_shows_a_failed_one() {
     s.choose("Geometry part", "plate");
     s.click("Apply operation");
     s.click("Geometry");
-    s.type_into("Part file", BLOCK_PATH);
-    s.click("Import part");
+    s.pick_file("Import part…", BLOCK_PATH);
     s.click("Setup top");
     s.click("Advanced setup fields");
     s.choose("Verify against part", "block");

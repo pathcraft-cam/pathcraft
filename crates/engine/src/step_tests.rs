@@ -173,24 +173,30 @@ fn part_import_reads_a_step_file() {
     assert_eq!(v["diagnostics"][0]["code"], json!("bounding_box"));
     let summary = v["diagnostics"][0]["message"].as_str().unwrap();
     assert!(summary.contains("STEP (units in file: mm)"), "{summary}");
-    // The file is in inches: the part must say so, and then it is scaled.
+    assert_eq!(v["value"]["units_in_file"], json!("mm"));
+    // The file is in inches: given mm, that is an error; given inch, or not given (the
+    // file's own, M2c.9), it is scaled.
     let e = r
-        .invoke(&mut ctx, "part.import", json!({ "path": "p.stp" }))
+        .invoke(
+            &mut ctx,
+            "part.import",
+            json!({ "path": "p.stp", "units_in_file": "mm" }),
+        )
         .unwrap_err();
     assert_eq!(e.code, code::IMPORT_FAILED);
     assert!(e.message.contains("set units_in_file to inch"), "{e}");
     assert!(e.message.contains("STL or 3MF"), "{e}");
-    let v = r
-        .invoke(
-            &mut ctx,
-            "part.import",
-            json!({ "path": "p.stp", "units_in_file": "inch" }),
-        )
-        .unwrap();
-    assert_eq!(
-        v["value"]["bbox"]["max"],
-        json!([25.4, 50.8, 76.19999999999999])
-    );
+    for params in [
+        json!({ "path": "p.stp", "units_in_file": "inch" }),
+        json!({ "path": "p.stp" }),
+    ] {
+        let v = r.invoke(&mut ctx, "part.import", params).unwrap();
+        assert_eq!(
+            v["value"]["bbox"]["max"],
+            json!([25.4, 50.8, 76.19999999999999])
+        );
+        assert_eq!(v["value"]["units_in_file"], json!("inch"));
+    }
 }
 
 /// A STEP file that fails validation is an import error, never a part.

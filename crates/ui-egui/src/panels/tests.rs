@@ -128,6 +128,8 @@ fn each_panel_toggles_by_its_key() {
         h.run();
         assert!(!h.state().is_collapsed(pane), "{pane:?}");
     }
+    // A text field with the focus: the job's name (nothing selected).
+    click(&mut h, "New job");
     h.get_by_label("Job name").click();
     h.run();
     h.key_press_modifiers(Modifiers::COMMAND, egui::Key::J);
@@ -144,9 +146,7 @@ fn a_new_error_opens_the_bottom_panel_on_messages() {
     s.click("New job");
     s.click(COLLAPSE_BOTTOM);
     s.click("Geometry");
-    s.type_into("Part file", "/w/missing.stl");
-    assert!(s.shell().is_collapsed(Pane::Bottom), "typing opens nothing");
-    s.click("Import part");
+    s.pick_file("Import part…", "/w/missing.stl");
     assert!(s.shell().messages().newest_error().is_some());
     assert!(!s.shell().is_collapsed(Pane::Bottom));
     assert_eq!(s.shell().bottom_tab(), BottomTab::Messages);
@@ -179,8 +179,7 @@ fn a_blocking_finding_opens_the_bottom_panel_on_verify() {
     s.choose("Geometry part", "plate");
     s.click("Apply operation");
     s.click("Geometry");
-    s.type_into("Part file", BLOCK_PATH);
-    s.click("Import part");
+    s.pick_file("Import part…", BLOCK_PATH);
     s.click("Setup top");
     s.click("Advanced setup fields");
     s.choose("Verify against part", "block");
@@ -219,8 +218,7 @@ fn show_buttons_open_their_panel() {
     assert!(!s.shell().is_collapsed(Pane::Inspector));
     assert!(s.shell().is_collapsed(Pane::Tree));
     s.click("Geometry");
-    s.type_into("Part file", PART_PATH);
-    s.click("Import part");
+    s.pick_file("Import part…", PART_PATH);
     s.click("Show parts");
     assert!(!s.shell().is_collapsed(Pane::Tree));
 }

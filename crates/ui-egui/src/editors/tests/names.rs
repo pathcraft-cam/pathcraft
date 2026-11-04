@@ -32,7 +32,7 @@ fn every_editor_has_one_name_field() {
             _ => {}
         });
         let want = match editor.as_str() {
-            "setup" => "Setup name",
+            "setup" | "new setup" => "Setup name",
             "part" => "Part name",
             "tool" => "Tool name",
             _ => "Operation name",

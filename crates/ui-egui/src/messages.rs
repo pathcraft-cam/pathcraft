@@ -190,7 +190,7 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
         code::NO_OUTPUT_PATH,
         "No output file",
         "Export needs the path of the file to write.",
-        "Type the output file's path in the Export tab.",
+        "Choose the output file with Export G-code… in the Export tab.",
     ),
     ui(
         code::EXPORT_MISMATCH,
@@ -223,14 +223,14 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
         code::NO_FILE_DIALOG,
         "No file dialog",
         "This front end has no native file dialog, so a file cannot be picked from one.",
-        "Type the file's absolute path beside the button instead.",
+        "Drop the file onto the window, or open it from Open recent.",
     ),
     ui(
         code::FILE_DIALOG_FAILED,
         "File dialog failed",
         "The system's file dialog could not be shown, or it answered with a path that cannot \
          be used (not absolute); nothing was opened or saved.",
-        "Type the file's absolute path instead; on Linux, check that a desktop portal is \
+        "Drop the file onto the window instead; on Linux, check that a desktop portal is \
          running.",
     ),
     ui(

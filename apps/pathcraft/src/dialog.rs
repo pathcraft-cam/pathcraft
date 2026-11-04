@@ -105,10 +105,29 @@ enum Pick {
     Folder,
 }
 
-fn dialog(r: &DialogRequest) -> rfd::FileDialog {
+/// The name of the filter an open dialog ends with, so a file whose extension no other filter
+/// matches (a mixed-case `Part.Stp` on Linux, see [`filter_extensions`]) can still be picked;
+/// the command that opens it judges the file.
+pub const ALL_FILES: &str = "All files";
+
+/// A dialog's filters as rfd gets them: the request's own, and for an open dialog
+/// [`ALL_FILES`] last.
+fn filter_list(r: &DialogRequest, save: bool) -> Vec<(&'static str, Vec<String>)> {
+    let mut out: Vec<(&'static str, Vec<String>)> = r
+        .filters
+        .iter()
+        .map(|f| (f.name, filter_extensions(f.extensions)))
+        .collect();
+    if !save {
+        out.push((ALL_FILES, vec!["*".to_owned()]));
+    }
+    out
+}
+
+fn dialog(r: &DialogRequest, save: bool) -> rfd::FileDialog {
     let mut d = rfd::FileDialog::new().set_title(r.title);
-    for f in r.filters {
-        d = d.add_filter(f.name, &filter_extensions(f.extensions));
+    for (name, extensions) in filter_list(r, save) {
+        d = d.add_filter(name, &extensions);
     }
     if let Some(dir) = &r.directory {
         d = d.set_directory(dir);
@@ -122,7 +141,7 @@ fn dialog(r: &DialogRequest) -> rfd::FileDialog {
 /// The extensions a filter passes to rfd. On Linux rfd hands the XDG portal (and zenity) the
 /// glob `*.<ext>`, which GTK matches with case, so a CAD export named `PART.STP` would be hidden
 /// by the STEP filter: there each extension goes in lower and in upper case. A mixed-case name
-/// (`Part.Stp`) still needs the typed path or a drop, which take any case like `part.import`.
+/// (`Part.Stp`) is picked under [`ALL_FILES`] or dropped; both take any case like `part.import`.
 /// Windows and macOS match extensions without case, so there the list stays as it is.
 fn filter_extensions(extensions: &[&str]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -145,7 +164,7 @@ fn run(request: &DialogRequest, pick: Pick) -> Picked {
     begin();
     // A panic inside the dialog library must not take the window down with it.
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let d = dialog(request);
+        let d = dialog(request, pick == Pick::Save);
         match pick {
             Pick::File => d.pick_file(),
             Pick::Save => d.save_file(),
@@ -257,6 +276,24 @@ mod tests {
         assert!(
             matches!(classify(Some(p), &[]), Picked::Failed(e) if e.contains("not valid text"))
         );
+    }
+
+    /// An open dialog ends with *All files*, so a mixed-case `Part.Stp` that no filter's glob
+    /// matches on Linux can still be picked now that no path is typed; a save dialog does not.
+    #[test]
+    fn open_dialogs_end_with_all_files() {
+        let request = DialogRequest {
+            title: "Import part",
+            filters: pathcraft_ui_egui::files::PART_FILTERS,
+            directory: None,
+            file_name: None,
+        };
+        let open = filter_list(&request, false);
+        assert_eq!(open.len(), request.filters.len() + 1);
+        assert_eq!(open.last(), Some(&(ALL_FILES, vec!["*".to_owned()])));
+        let save = filter_list(&request, true);
+        assert_eq!(save.len(), request.filters.len());
+        assert!(save.iter().all(|(name, _)| *name != ALL_FILES));
     }
 
     /// The STEP filter shows `PART.STP` on Linux, where the portal's globs keep case.

@@ -103,7 +103,10 @@ fn the_editors_build_the_same_job_as_the_commands() {
             "machine.list",
             "tools.load",
             "job.new",
-            // Each editor checks the job its edit would leave before it sends the edit.
+            // Each editor checks the job its edit would leave before it sends the edit: the
+            // job's name (M2c.9), the tool.
+            "job.validate",
+            "job.edit",
             "job.validate",
             "job.edit",
             "part.import",
@@ -388,9 +391,10 @@ fn a_rejected_edit_is_shown_with_its_location() {
             .count()
     };
     let edits = sent(&h);
-    // A stock with max below min.
+    // A stock with a size below 0: the validator finds its max below its min, which the
+    // field says as its size (M2c.3).
     click(&mut h, "Stock of top");
-    type_into(&mut h, "Stock max (mm) z", "-5");
+    type_into(&mut h, "Stock size (mm) z", "-5");
     click(&mut h, "Apply setup");
     assert_eq!(h.state().job().cloned(), before);
     assert_eq!(sent(&h), edits, "nothing was sent");
@@ -403,7 +407,7 @@ fn a_rejected_edit_is_shown_with_its_location() {
         m.iter().any(|l| l.contains("(at job /setups/0/stock")),
         "{m:?}"
     );
-    h.get_by_label("⚠ [80.0, 60.0, -5.0] is not above min [0.0, 0.0, 0.0] on every axis");
+    h.get_by_label("⚠ must be above 0 mm");
     click(&mut h, "Messages");
     // The root cause first, the summary folded into its details (M2b.11).
     h.get_by_label("Value out of range");
@@ -412,14 +416,14 @@ fn a_rejected_edit_is_shown_with_its_location() {
     h.get_by_label_contains("invalid_job: The job's validator found 1 problem; nothing was sent");
     // The user's input stays in the field to be corrected.
     assert_eq!(
-        h.get_by_label("Stock max (mm) z").value().as_deref(),
+        h.get_by_label("Stock size (mm) z").value().as_deref(),
         Some("-5")
     );
     click(&mut h, "Clear messages");
     assert!(h.state().problem_lines().is_empty());
     // Cleared messages stay listed under Earlier.
     assert!(!h.state().messages().earlier().is_empty());
-    type_into(&mut h, "Stock max (mm) z", "15");
+    type_into(&mut h, "Stock size (mm) z", "15");
 
     // A tool renamed to a Name that is no id: marked beside the field, nothing sent.
     click(&mut h, "Tool flat6");
@@ -500,8 +504,7 @@ fn operations_are_ordered_and_removed_in_the_job_tree() {
 fn file_actions_report_their_errors() {
     let mut h = ui(shell_with(files()));
     click(&mut h, "Messages");
-    type_into(&mut h, "Job file", "/w/missing.pcjob.json");
-    click(&mut h, "Open");
+    crate::harness::pick_file(&mut h, "Open…", "/w/missing.pcjob.json");
     h.get_by_label("File cannot be opened or saved");
     crate::harness::open_message_details(&mut h);
     h.get_by_label_contains("io: cannot read /w/missing.pcjob.json");
@@ -518,8 +521,7 @@ fn file_actions_report_their_errors() {
     click(&mut h, crate::basics::CANCEL);
     assert_eq!(h.state().unsaved_prompt(), None);
     assert_eq!(h.state().setups.len(), 1);
-    type_into(&mut h, "Job file", "/w/out.pcjob.json");
-    click(&mut h, "Save as");
+    crate::harness::pick_file(&mut h, "Save as…", "/w/out.pcjob.json");
     assert!(
         h.state().problem_lines().is_empty(),
         "{:?}",
@@ -529,7 +531,7 @@ fn file_actions_report_their_errors() {
     click(&mut h, "New job");
     assert_eq!(h.state().setups.len(), 0, "{:?}", h.state().problem_lines());
     // A new job is unsaved too, so opening over it asks; Don't save opens the file.
-    click(&mut h, "Open");
+    crate::harness::pick_file(&mut h, "Open…", "/w/out.pcjob.json");
     assert_eq!(h.state().setups.len(), 0);
     click(&mut h, crate::basics::DONT_SAVE);
     assert_eq!(h.state().setups, ["s"], "{:?}", h.state().problem_lines());
@@ -762,7 +764,6 @@ fn json_patch_changes_only_what_differs() {
 fn the_3d_view_follows_edits_and_calculate() {
     use crate::view3d::ViewState;
     let mut h = ui(shell_with(files()));
-    type_into(&mut h, "Job name", "view");
     click(&mut h, "New job");
     // A job without a setup: `view.scene` returns its parts in the job frame, here none.
     assert!(

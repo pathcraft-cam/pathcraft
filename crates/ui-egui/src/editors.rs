@@ -546,8 +546,9 @@ impl Shell {
         if let Some((Err(e), base)) = checked {
             for (pointer, message) in validator_problems(&e) {
                 let rel = pointer.as_deref().and_then(|p| inside(p, &base));
-                match rel.and_then(|r| probe.field_key(r)) {
-                    Some(k) => {
+                match rel.and_then(|r| Some((probe.field_key(r)?, r))) {
+                    Some((k, r)) => {
+                        let message = probe.mark_text(r, &message);
                         let text = match found.remove(&k) {
                             Some(e) if e != message => format!("{e}; {message}"),
                             _ => message,
@@ -666,6 +667,8 @@ impl Shell {
                 // Any node of the job tree (M2b.17), with the editor that edits it.
                 match self.ws.selection.clone() {
                     Selection::None => {
+                        // The job's own properties (M2c.9), while one is open.
+                        self.job_editor(ui);
                         theme::label(ui, "Nothing selected");
                         theme::hint(
                             ui,
@@ -1562,4 +1565,4 @@ mod library_ui;
 mod nodes;
 mod tool_choice;
 use library_ui::demo_presets_note;
-pub(crate) use nodes::{CALCULATE_PROGRAM, EXPORT_PROGRAM, SHOW_GCODE, SHOW_REPORT};
+pub(crate) use nodes::{APPLY_JOB, CALCULATE_PROGRAM, EXPORT_PROGRAM, SHOW_GCODE, SHOW_REPORT};

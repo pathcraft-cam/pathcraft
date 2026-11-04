@@ -291,9 +291,8 @@ fn new_job_uses_the_stored_defaults() {
     let mut s = f.script();
     s.click("Add setup");
     s.type_into("Setup name", "top");
-    for (axis, max) in [("x", "80"), ("y", "60"), ("z", "15")] {
-        s.type_into(&format!("Stock min (mm) {axis}"), "0");
-        s.type_into(&format!("Stock max (mm) {axis}"), max);
+    for (axis, size) in [("x", "80"), ("y", "60"), ("z", "15")] {
+        s.type_into(&format!("Stock size (mm) {axis}"), size);
     }
     s.click("Origin: top front left corner");
     let from = s.shell().log().len();
@@ -361,7 +360,7 @@ fn the_dialog_applies_on_apply_and_drops_on_cancel() {
         f.ran(from),
         [(
             "job.new".to_owned(),
-            json!({ "machine": LINUXCNC, "name": "", "discard": false })
+            json!({ "machine": LINUXCNC, "discard": false })
         )]
     );
 }
@@ -449,6 +448,8 @@ fn the_folders_start_the_file_dialogs() {
 fn ctrl_comma_opens_the_dialog_when_not_typing() {
     let mut f = Fixture::new(None);
     let mut s = f.script();
+    // The job's name field (the inspector's job editor, with nothing selected).
+    s.click("New job");
     s.click("Job name");
     s.key(PREFERENCES, Modifiers::COMMAND, Key::Comma);
     assert!(!s.shell().prefs_open());

@@ -20,6 +20,7 @@ use pathcraft_job::Job;
 
 mod ergonomics;
 mod names;
+mod stock;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
 const PART_PATH: &str = "/w/plate.dxf";
@@ -90,7 +91,9 @@ fn every_editor() -> Vec<(String, Vec<Field>)> {
         .iter()
         .map(|k| (format!("{k} operation"), op_fields(k, &ctx)))
         .collect();
-    out.push(("setup".into(), setup_fields(&parts)));
+    let around = crate::stock_size::Around::NoPart;
+    out.push(("new setup".into(), setup_fields(&parts, &around)));
+    out.push(("setup".into(), setup_fields(&parts, &around)));
     out.push(("part".into(), part_fields()));
     out.push(("tool".into(), tool_fields()));
     out
@@ -160,6 +163,9 @@ fn every_field_has_its_unit_a_hint_and_a_tooltip() {
                         advanced: a,
                         ..
                     } => hidden(fields, advanced || *a, out),
+                    // The work offset: required by the format, but a new setup starts with
+                    // G54 in it, so it is never empty (M2c.3, the owner's review 2, point 4).
+                    _ if f.label == "Work offset" => {}
                     _ if advanced && required(f) => out.push(f.label.clone()),
                     _ => {}
                 }
@@ -708,8 +714,7 @@ fn a_new_setup_asks_for_its_material_and_origin() {
     click(&mut h, "Add setup");
     type_into(&mut h, "Setup name", "second");
     for axis in ["x", "y", "z"] {
-        type_into(&mut h, &format!("Stock min (mm) {axis}"), "0");
-        type_into(&mut h, &format!("Stock max (mm) {axis}"), "10");
+        type_into(&mut h, &format!("Stock size (mm) {axis}"), "10");
     }
     click(&mut h, "Add the setup");
     assert_eq!(edits_sent(&h), sent, "nothing was sent");
@@ -898,13 +903,20 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
         "Advanced setup fields",
         &[
             "Setup name",
-            "Stock max (mm) x",
+            "Stock size (mm) x",
+            "Part in stock Z",
             "Material",
             "Coordinate origin",
             "Origin: top front left corner",
+            "Advanced origin fields",
+        ],
+        // The work offset under the origin's own Advanced (M2c.3).
+        &[
+            "Workholding",
+            "Safe Z (mm)",
+            "Verify against part",
             "Work offset",
         ],
-        &["Workholding", "Safe Z (mm)", "Verify against part"],
     );
     // The part.
     click(&mut h, "Part plate");
@@ -1059,24 +1071,8 @@ fn cases() -> Vec<Case> {
             "/linking/entry/helix/r",
             json!(-2.0),
         ),
-        Case {
-            form: "setup:top",
-            base: "/setups/0",
-            label: "Stock max (mm) z",
-            text: "-5",
-            pointer: "/stock/shape/box/max/2",
-            value: json!(-5.0),
-            apply: "Apply setup",
-        },
-        Case {
-            form: "setup:top",
-            base: "/setups/0",
-            label: "Stock min (mm) x",
-            text: "-20",
-            pointer: "/stock/shape/box/min/0",
-            value: json!(-20.0),
-            apply: "Apply setup",
-        },
+        // The stock's sizes change both corners of the box, and their marks are said as
+        // sizes: `stock_editor_tests::the_validators_marks_land_on_the_size_fields`.
         tool("Cutter diameter (mm)", "-6", "/tool/cutter/d", json!(-6.0)),
         tool("Stickout (mm)", "10", "/tool/stickout", json!(10.0)),
         tool("Gauge length (mm)", "25", "/tool/gauge_length", json!(25.0)),
@@ -1110,7 +1106,7 @@ fn cases() -> Vec<Case> {
 fn invalid_values_are_marked_as_the_validator_judges_them() {
     let mut h = pocket_job();
     let cases = cases();
-    assert_eq!(cases.len(), 28);
+    assert_eq!(cases.len(), 26);
     judge(&mut h, cases, &[(OP, "Operation pocket")]);
 }
 

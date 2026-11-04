@@ -303,6 +303,10 @@ pub fn controlled<'a>(c: crate::control::Controlled) -> Harness<'a, crate::contr
     h
 }
 
+/// The ribbon's buttons that may be on screen twice, one action under one name in two places:
+/// Simulate (the 3D view's) and "Open the Verify tab" (the program node's).
+const SHOWN_TWICE: [&str; 2] = [crate::ribbon::SIMULATE, crate::editors::SHOW_REPORT];
+
 /// One step of a [`Script`]: the label of the widget the user worked, and the commands the
 /// step ran (a range of [`Shell::log`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -372,14 +376,9 @@ impl<'h, 'a> Script<'h, 'a> {
         }
     }
 
-    /// Clicks *Type a path…* first, a step of its own, when `label` is a field or button of the
-    /// selected ribbon tab's popover for a typed path (M2b.19) and that popover is closed: a
-    /// user opens it to type the path, so the scripts keep typing into "Part file" and
-    /// clicking "Import part".
-    ///
-    /// The same for a row of a setup's properties in the job tree, which start folded
-    /// (M2c.6): a user unfolds the group first, a step of its own, so the scripts keep clicking
-    /// "Stock of top".
+    /// Unfolds a setup's properties first, a step of its own, when `label` is a row of them
+    /// in the job tree and they are folded (M2c.6): a user unfolds the group first, so the
+    /// scripts keep clicking "Stock of top".
     fn reveal(&mut self, label: &str) {
         if let Some(group) = crate::job_tree::properties_group(label)
             && self.h.state().tree_row(label).is_none()
@@ -394,22 +393,12 @@ impl<'h, 'a> Script<'h, 'a> {
             self.press(&unfold);
             self.record(&unfold, from);
         }
-        let tab = self.h.state().ribbon_tab();
-        let in_popover = crate::ribbon::IN_POPOVER
-            .iter()
-            .any(|(t, l)| *t == tab && *l == label);
-        if in_popover && self.h.query_by_label(label).is_none() {
-            let from = self.h.state().log().len();
-            self.press(crate::ribbon::TYPE_PATH);
-            self.record(crate::ribbon::TYPE_PATH, from);
-        }
     }
 
-    /// The widget labelled `label`. A label of [`crate::ribbon::SHOWN_TWICE`] (one action
-    /// under one name in two places, M2b.19) may be on screen twice: the ribbon's, drawn
-    /// first, is the one.
+    /// The widget labelled `label`. A label of [`SHOWN_TWICE`] (one action under one name in
+    /// two places, M2b.19) may be on screen twice: the ribbon's, drawn first, is the one.
     fn node<'s>(&'s self, label: &'s str) -> egui_kittest::Node<'s> {
-        if crate::ribbon::SHOWN_TWICE.contains(&label)
+        if SHOWN_TWICE.contains(&label)
             && let Some(n) = self.h.get_all_by_label(label).next()
         {
             return n;
@@ -430,6 +419,20 @@ impl<'h, 'a> Script<'h, 'a> {
         let from = self.h.state().log().len();
         self.press(label);
         self.record(label, from);
+    }
+
+    /// Clicks the file dialog button `button` (Open…, Save as…, Import part…, Export G-code…,
+    /// the start screen's and the program node's) with a file dialog that picks `path`, as a
+    /// user choosing that file in it: the ribbon has no field to type a path into (M2c.9). The
+    /// shell's own dialog (a test's [`FakeDialog`], or none) is put back after the click, so
+    /// what that dialog was asked does not include this pick.
+    pub fn pick_file(&mut self, button: &str, path: &str) {
+        let fake = FakeDialog::default();
+        fake.pick(path);
+        let own = self.h.state_mut().files.dialog.replace(Box::new(fake));
+        self.click(button);
+        self.h.state_mut().files.dialog = own;
+        self.h.run();
     }
 
     /// Clicks the button labelled `label`, for a label another widget shares.
@@ -627,6 +630,12 @@ impl<'h, 'a> Script<'h, 'a> {
     }
 }
 
+/// [`Script::pick_file`] outside a script: clicks the file dialog button `button` with a file
+/// dialog that picks `path`.
+pub fn pick_file(h: &mut Harness<'_, Shell>, button: &str, path: &str) {
+    Script::new(h).pick_file(button, path);
+}
+
 /// Opens the folded details of every message card on screen (M2b.11), as a user clicks
 /// *Details*: for tests that read a message as reported (its code, command and place).
 pub fn open_message_details(h: &mut Harness<'_, Shell>) {
@@ -697,15 +706,15 @@ pub fn pickable_segment(
     None
 }
 
-/// Fills in the new setup's editor (after *Add setup*): id `id`, a box stock from the origin
-/// to `max` (mm), aluminium, and the coordinate origin on the stock's top front left corner,
-/// clicked in the origin corner picker (M2b.15). None of these has a default in the format, so
-/// each is given.
-pub fn fill_new_setup(s: &mut Script<'_, '_>, id: &str, max: [u32; 3]) {
+/// Fills in the new setup's editor (after *Add setup*): id `id`, a box stock of `size` (mm)
+/// where the editor places it by default (centred on the part, the part's top on the stock's
+/// top, M2c.3; from the job frame's zero without a part), aluminium, and the coordinate origin
+/// on the stock's top front left corner, clicked in the origin corner picker (M2b.15). None of
+/// these but the placement has a default, so each is given.
+pub fn fill_new_setup(s: &mut Script<'_, '_>, id: &str, size: [u32; 3]) {
     s.type_into("Setup name", id);
-    for (axis, max) in ["x", "y", "z"].into_iter().zip(max) {
-        s.type_into(&format!("Stock min (mm) {axis}"), "0");
-        s.type_into(&format!("Stock max (mm) {axis}"), &max.to_string());
+    for (axis, size) in ["x", "y", "z"].into_iter().zip(size) {
+        s.type_into(&format!("Stock size (mm) {axis}"), &size.to_string());
     }
     s.choose("Material", "Aluminium");
     s.click("Origin: top front left corner");
@@ -718,8 +727,7 @@ pub fn build_part_setup(s: &mut Script<'_, '_>, part_path: &str) -> Result<(), S
     let message = |s: &Script<'_, '_>| format!("{:?}", s.shell().problem_lines());
     s.click("New job");
     s.click("Geometry");
-    s.type_into("Part file", part_path);
-    s.click("Import part");
+    s.pick_file("Import part…", part_path);
     let part = s
         .shell()
         .job()
@@ -732,9 +740,9 @@ pub fn build_part_setup(s: &mut Script<'_, '_>, part_path: &str) -> Result<(), S
     s.click("Job");
     s.click("Add setup");
     s.type_into("Setup name", "top");
-    s.choose_combo("Stock", "Box around a part");
+    s.choose_combo("Stock", "Part plus margins");
     s.choose("Stock part", &part);
-    s.type_into("Stock offset (mm)", "2");
+    s.type_into("Margin (mm)", "2");
     s.choose("Material", "Aluminium");
     s.click("Origin: top front left corner");
     s.click("Add the setup");
@@ -777,11 +785,16 @@ pub fn build_pocket_job_to(
     stage: PocketStage,
 ) -> Result<(), String> {
     let message = |s: &Script<'_, '_>| format!("{:?}", s.shell().problem_lines());
-    // Job tab: a new job for the first machine of the library.
-    s.type_into("Job name", "07-pocket-rect");
+    // Job tab: a new job for the first machine of the library, named in the job's inspector
+    // (nothing selected).
     s.click("New job");
     if s.shell().job().is_none() {
         return Err(format!("New job: no job is open: {}", message(s)));
+    }
+    s.type_into("Job name", "07-pocket-rect");
+    s.click(crate::editors::APPLY_JOB);
+    if s.shell().job().and_then(|j| j["meta"]["name"].as_str()) != Some("07-pocket-rect") {
+        return Err(format!("Apply job: the job is not named: {}", message(s)));
     }
 
     // The tool: Add tool (Job tab) opens its editor in the inspector, and the tool is a node
@@ -816,8 +829,7 @@ pub fn build_pocket_job_to(
 
     // Geometry tab: import the drawing; its id comes from the file name.
     s.click("Geometry");
-    s.type_into("Part file", part_path);
-    s.click("Import part");
+    s.pick_file("Import part…", part_path);
     let part = s
         .shell()
         .job()
@@ -839,7 +851,10 @@ pub fn build_pocket_job_to(
         return Ok(());
     }
 
-    // Job tab: a setup, edited in the inspector; it becomes the active setup.
+    // Job tab: a setup, edited in the inspector; it becomes the active setup. Its stock is
+    // 80 × 60 × 15 mm, centred on the drawing (10 to 70 by 10 to 50, at Z 15) with the
+    // drawing on its top, the default placement: the corpus job's box from 0, 0, 0 to 80, 60,
+    // 15.
     s.click("Job");
     s.click("Add setup");
     fill_new_setup(s, "top", [80, 60, 15]);

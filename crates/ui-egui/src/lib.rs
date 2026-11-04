@@ -47,6 +47,7 @@ pub mod selection;
 mod shortcuts;
 mod simulation;
 pub mod status_bar;
+mod stock_size;
 pub mod theme;
 pub mod tool_library;
 pub mod view3d;

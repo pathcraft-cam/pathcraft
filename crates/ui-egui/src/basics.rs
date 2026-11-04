@@ -39,7 +39,7 @@ pub const UNSAVED_MARK: &str = "•";
 /// *Don't save*.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Replace {
-    /// *New job*, for the machine and name chosen in the Job tab.
+    /// *New job*, for the first machine of the library.
     NewJob,
     /// A job file opened (typed, picked in the dialog, recent, an example).
     Open(String),
@@ -150,15 +150,16 @@ impl Shell {
         true
     }
 
-    /// *New job* (the ribbon's button and Ctrl+N): `job.new` for the machine and name chosen
-    /// in the Job tab, after the prompt when the open job has unsaved edits.
+    /// *New job* (the ribbon's button, the start screen's *Start a new job* and Ctrl+N):
+    /// `job.new` for the first machine of the library, without a name, after the prompt when
+    /// the open job has unsaved edits. The job tree's Machine node changes the machine and the
+    /// job's inspector (nothing selected) names it (M2c.9).
     pub(crate) fn new_job(&mut self) {
         if self.ws.new_machine.is_empty() || self.ask_first(Replace::NewJob) {
             return;
         }
         let p = json!({
             "machine": self.ws.new_machine,
-            "name": self.ws.new_name,
             "discard": self.ws.discard,
         });
         self.open_job("job.new", p);

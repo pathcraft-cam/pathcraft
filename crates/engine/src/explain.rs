@@ -344,7 +344,8 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Part size",
         "What the import read: how many triangles or curves the part has, and its size in mm.",
         "Check that the size is what you expect. A part 25.4 times too small or too large was read \
-         in the wrong units: import it again with or without 'File in inches'.",
+         in the wrong units: an STL states none, so set the part's units_in_file (in the app, \
+         Units in file in the part's inspector).",
     ),
     e(
         "import_warning",

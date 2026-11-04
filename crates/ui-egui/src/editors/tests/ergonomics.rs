@@ -182,7 +182,7 @@ fn a_new_items_editor_has_add_and_cancel_and_cancel_closes_it() {
             "New setup",
             "Add the setup",
             "Cancel new setup",
-            "Stock max (mm) x",
+            "Stock size (mm) x",
         ),
         (
             &["Job", "Add tool"],
@@ -283,7 +283,7 @@ fn every_editor_of_the_job_tree_has_the_footer_mark_and_checks() {
         (
             &["Setup top"],
             "Setup top",
-            "Stock max (mm) x",
+            "Stock size (mm) x",
             "Setup name",
             Some("81"),
             "Cancel setup",
@@ -292,7 +292,7 @@ fn every_editor_of_the_job_tree_has_the_footer_mark_and_checks() {
         (
             &["Origin of top"],
             "Setup top",
-            "Stock max (mm) x",
+            "Stock size (mm) x",
             "Setup name",
             Some("82"),
             "Cancel setup",
@@ -310,7 +310,7 @@ fn every_editor_of_the_job_tree_has_the_footer_mark_and_checks() {
         (
             &["Job", "Add setup"],
             "New setup",
-            "Stock max (mm) x",
+            "Stock size (mm) x",
             "Setup name",
             None,
             "Cancel new setup",

@@ -292,13 +292,12 @@ pub(crate) struct Workspace {
     /// The places in the command log of the checks run on leaving an editor's field (M2b.20),
     /// so that tests tell them from an apply's own check.
     pub on_leave: Vec<usize>,
-    // Ribbon inputs.
-    pub file_path: String,
+    /// True while an answer of the unsaved-edits prompt replaces the open job (`discard` of
+    /// `job.new` and `job.open`).
     pub discard: bool,
+    /// The machine of a new job: the first of the library (M2c.9: the Machine node changes
+    /// the job's).
     pub new_machine: String,
-    pub new_name: String,
-    pub import_path: String,
-    pub import_inch: bool,
     /// The job tree's nodes the user folded or unfolded from how they start (M2b.17: the tool
     /// library starts folded, the rest unfolded), by their row labels.
     pub fold_toggled: std::collections::BTreeSet<String>,
