@@ -1,0 +1,943 @@
+//! Preferences (M2c.4, architecture §9.1): a dialog, opened from the Job tab's
+//! *Preferences…* or with *Ctrl+,* (not while typing), for how the shell behaves between jobs:
+//!
+//! * **Tooltips**: when they show, as egui's tooltip delay ([`Tooltips`]: at once, after a short
+//!   delay, which is egui's own, or after a long one), and whether the hint lines under an
+//!   editor's fields show ([`hints_shown`]; a field's error, the place its value came from and
+//!   its value in the second unit always show).
+//! * **New jobs**: the machine *New job* (and a part imported without a job) starts for, from
+//!   the machine library; and the stock material a new setup's editor starts with, from the
+//!   job format's materials (none: the editor asks, as before). The machine chosen beside
+//!   *New job* in the ribbon changes the machine for this session only.
+//! * **Folders**: where the file dialogs start. *Open…* starts in the jobs folder and *Import
+//!   part…* in the parts folder when they are set; *Save as…* and *Export G-code…* start beside
+//!   the job's file, else in the jobs folder. A folder that is not set leaves the dialogs where
+//!   they started before: beside the open job or the newest recent file.
+//!
+//! Nothing applies while the dialog is open: *Apply preferences* applies and stores what it
+//! shows, *Cancel preferences* (or Escape, or a click beside the dialog) drops it. Display
+//! units are a preference to come (inch display, M2c.5); the file has room for it, as for any
+//! key added later.
+//!
+//! The preferences are kept in the settings store as [`PREFS_NAME`] ([`Prefs`]), beside the
+//! panel layout and read the same way: a file that cannot be read, or a value that is not what
+//! its key holds, is a start-up notice, and that value starts at its default; a store that
+//! fails is a warning. A default machine that is not in the machine library is a start-up
+//! notice, and a new job is for the library's first machine meanwhile.
+//!
+//! The dialog's controls run no command (`crate::actions::LOCAL`); *New job* then runs its
+//! usual `job.new` with the default machine, and a new setup its usual `job.edit`.
+
+use crate::Shell;
+use crate::files::DialogRequest;
+use crate::files::FileKind;
+use crate::files::Picked;
+use crate::icons::Icon;
+use crate::messages::code;
+use crate::theme;
+use crate::theme::ActionButton;
+use egui::Ui;
+use pathcraft_engine::Severity;
+use serde_json::Value;
+use serde_json::json;
+use std::path::Path;
+
+/// The settings name of the preferences.
+pub const PREFS_NAME: &str = "prefs.json";
+
+/// The schema id of the preferences (`{"schema", "tooltips", "hints", "new_job": {"machine",
+/// "material"}, "folders": {"jobs", "parts"}}`, every key but the schema optional).
+pub const PREFS_SCHEMA: &str = "pathcraft.prefs/1";
+
+/// The largest preferences file read; a larger one is not one this shell wrote.
+pub const MAX_PREFS_BYTES: usize = 16 * 1024;
+
+/// The longest folder path kept, in bytes.
+pub const MAX_PATH_BYTES: usize = 4096;
+
+/// The longest machine id or material name kept, in characters.
+pub const MAX_NAME_CHARS: usize = 128;
+
+/// The ribbon's button (Job tab) and the key's action that open the dialog.
+pub const PREFERENCES: &str = "Preferences…";
+/// The dialog's buttons ([`crate::actions::LOCAL`]).
+pub const APPLY: &str = "Apply preferences";
+pub const CANCEL: &str = "Cancel preferences";
+pub const CHOOSE_JOBS: &str = "Choose jobs folder…";
+pub const CLEAR_JOBS: &str = "Clear jobs folder";
+pub const CHOOSE_PARTS: &str = "Choose parts folder…";
+pub const CLEAR_PARTS: &str = "Clear parts folder";
+/// The dialog's choices and fields, by their accessibility labels.
+pub const TOOLTIPS: &str = "Tooltips";
+pub const HINTS: &str = "Hints under fields";
+pub const MACHINE: &str = "Default machine";
+pub const MATERIAL: &str = "Default material";
+pub const MATERIAL_NAME: &str = "Default material name";
+
+/// The default machine's choice that sets none: the library's first machine.
+pub const FIRST_MACHINE: &str = "The library's first machine";
+/// The default material's choice that sets none: each new setup chooses its own.
+pub const NO_MATERIAL: &str = "None: chosen in each setup";
+
+/// When a tooltip shows: egui's tooltip delay (`Style::interaction::tooltip_delay`), after the
+/// pointer rests on a widget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tooltips {
+    /// As soon as the pointer rests.
+    AtOnce,
+    /// After half a second (egui's default).
+    #[default]
+    Short,
+    /// After a second and a half.
+    Long,
+}
+
+impl Tooltips {
+    pub const ALL: [Tooltips; 3] = [Tooltips::AtOnce, Tooltips::Short, Tooltips::Long];
+
+    /// Its value in [`PREFS_NAME`].
+    pub fn key(self) -> &'static str {
+        match self {
+            Tooltips::AtOnce => "at_once",
+            Tooltips::Short => "short",
+            Tooltips::Long => "long",
+        }
+    }
+
+    /// Its words in the dialog.
+    pub fn text(self) -> &'static str {
+        match self {
+            Tooltips::AtOnce => "At once",
+            Tooltips::Short => "After a short delay (0.5 s)",
+            Tooltips::Long => "After a long delay (1.5 s)",
+        }
+    }
+
+    /// The delay, in seconds.
+    pub fn delay(self) -> f32 {
+        match self {
+            Tooltips::AtOnce => 0.0,
+            Tooltips::Short => 0.5,
+            Tooltips::Long => 1.5,
+        }
+    }
+
+    fn of_key(key: &str) -> Option<Tooltips> {
+        Tooltips::ALL.into_iter().find(|t| t.key() == key)
+    }
+}
+
+/// A stock material, as the job format writes it (`stock.material`): a name for the plastic,
+/// the wood and any other material.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StockMaterial {
+    Aluminium,
+    Plastic(String),
+    Wood(String),
+    Pcb,
+    Other(String),
+}
+
+impl StockMaterial {
+    /// The variants' values in the job format, in the order the dialog lists them.
+    pub const KEYS: [&'static str; 5] = ["aluminium", "plastic", "wood", "pcb", "other"];
+
+    /// The material as the job format writes it.
+    pub fn to_value(&self) -> Value {
+        match self {
+            StockMaterial::Aluminium => json!("aluminium"),
+            StockMaterial::Pcb => json!("pcb"),
+            StockMaterial::Plastic(k) => json!({ "plastic": { "kind": k } }),
+            StockMaterial::Wood(k) => json!({ "wood": { "kind": k } }),
+            StockMaterial::Other(n) => json!({ "other": n }),
+        }
+    }
+
+    /// The material written as the job format writes it; `None` for anything else (an
+    /// unknown variant, a name that is empty or longer than [`MAX_NAME_CHARS`]).
+    pub fn from_value(v: &Value) -> Option<StockMaterial> {
+        let name = |v: &Value| {
+            v.as_str()
+                .filter(|s| valid_name(s))
+                .map(|s| s.trim().to_owned())
+        };
+        match v {
+            Value::String(s) => match s.as_str() {
+                "aluminium" => Some(StockMaterial::Aluminium),
+                "pcb" => Some(StockMaterial::Pcb),
+                _ => None,
+            },
+            Value::Object(o) if o.len() == 1 => {
+                let (k, inner) = o.iter().next()?;
+                let kind = || match inner {
+                    Value::Object(b) if b.len() == 1 => b.get("kind").and_then(name),
+                    _ => None,
+                };
+                match k.as_str() {
+                    "plastic" => kind().map(StockMaterial::Plastic),
+                    "wood" => kind().map(StockMaterial::Wood),
+                    "other" => name(inner).map(StockMaterial::Other),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// The material from the dialog's choice (a value of [`StockMaterial::KEYS`]) and name.
+    fn of_choice(key: &str, name: &str) -> Result<StockMaterial, String> {
+        let named = |f: fn(String) -> StockMaterial| {
+            if valid_name(name) {
+                Ok(f(name.trim().to_owned()))
+            } else if name.trim().is_empty() {
+                Err("Give the material's name".to_owned())
+            } else {
+                Err(format!(
+                    "The material's name is longer than {MAX_NAME_CHARS} characters"
+                ))
+            }
+        };
+        match key {
+            "aluminium" => Ok(StockMaterial::Aluminium),
+            "pcb" => Ok(StockMaterial::Pcb),
+            "plastic" => named(StockMaterial::Plastic),
+            "wood" => named(StockMaterial::Wood),
+            "other" => named(StockMaterial::Other),
+            _ => Err(format!("{key} is no material of the job format")),
+        }
+    }
+
+    /// Its variant's value in the job format.
+    pub fn key(&self) -> &'static str {
+        match self {
+            StockMaterial::Aluminium => "aluminium",
+            StockMaterial::Plastic(_) => "plastic",
+            StockMaterial::Wood(_) => "wood",
+            StockMaterial::Pcb => "pcb",
+            StockMaterial::Other(_) => "other",
+        }
+    }
+
+    /// The plastic's, the wood's or the other material's name.
+    pub fn name(&self) -> Option<&str> {
+        match self {
+            StockMaterial::Plastic(n) | StockMaterial::Wood(n) | StockMaterial::Other(n) => Some(n),
+            StockMaterial::Aluminium | StockMaterial::Pcb => None,
+        }
+    }
+}
+
+/// A machine id or a material's name: not blank, at most [`MAX_NAME_CHARS`] characters, no
+/// control characters.
+fn valid_name(s: &str) -> bool {
+    let t = s.trim();
+    !t.is_empty() && t.chars().count() <= MAX_NAME_CHARS && !t.chars().any(char::is_control)
+}
+
+/// A folder as kept: absolute, at most [`MAX_PATH_BYTES`], no control characters.
+fn valid_folder(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= MAX_PATH_BYTES
+        && Path::new(s).is_absolute()
+        && !s.chars().any(char::is_control)
+}
+
+/// The preferences, as [`PREFS_NAME`] keeps them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Prefs {
+    pub tooltips: Tooltips,
+    /// The hint lines under an editor's fields show.
+    pub hints: bool,
+    /// The machine of a new job (`None`: the library's first).
+    pub machine: Option<String>,
+    /// The stock material a new setup's editor starts with (`None`: chosen in each setup).
+    pub material: Option<StockMaterial>,
+    /// Where *Open…* (and *Save as…* of a job without a file) starts, absolute.
+    pub jobs_folder: Option<String>,
+    /// Where *Import part…* starts, absolute.
+    pub parts_folder: Option<String>,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Prefs {
+            tooltips: Tooltips::default(),
+            hints: true,
+            machine: None,
+            material: None,
+            jobs_folder: None,
+            parts_folder: None,
+        }
+    }
+}
+
+impl Prefs {
+    /// The preferences as they are stored; a value at its default is left out.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut v = json!({
+            "schema": PREFS_SCHEMA,
+            "tooltips": self.tooltips.key(),
+            "hints": self.hints,
+        });
+        let mut new_job = serde_json::Map::new();
+        if let Some(m) = &self.machine {
+            new_job.insert("machine".into(), json!(m));
+        }
+        if let Some(m) = &self.material {
+            new_job.insert("material".into(), m.to_value());
+        }
+        if !new_job.is_empty() {
+            v["new_job"] = Value::Object(new_job);
+        }
+        let mut folders = serde_json::Map::new();
+        if let Some(f) = &self.jobs_folder {
+            folders.insert("jobs".into(), json!(f));
+        }
+        if let Some(f) = &self.parts_folder {
+            folders.insert("parts".into(), json!(f));
+        }
+        if !folders.is_empty() {
+            v["folders"] = Value::Object(folders);
+        }
+        let mut s = serde_json::to_string_pretty(&v).unwrap_or_default();
+        s.push('\n');
+        s.into_bytes()
+    }
+
+    /// Reads stored preferences. Whatever is wrong with them is a problem to report, never a
+    /// panic: a file that is not such a file gives the defaults; a value that is not what its
+    /// key holds is left at its default. A value that is not there is the default, without a
+    /// problem; other keys are ignored (a later version's, such as the display units).
+    pub fn parse(bytes: &[u8]) -> (Prefs, Vec<String>) {
+        const DEFAULTS: &str = "every preference starts at its default";
+        let mut prefs = Prefs::default();
+        let mut problems = Vec::new();
+        if bytes.len() > MAX_PREFS_BYTES {
+            problems.push(format!(
+                "the preferences ({PREFS_NAME}) are larger than {MAX_PREFS_BYTES} bytes; \
+                 {DEFAULTS}"
+            ));
+            return (prefs, problems);
+        }
+        let v: Value = match serde_json::from_slice(bytes) {
+            Ok(v) => v,
+            Err(e) => {
+                problems.push(format!(
+                    "the preferences ({PREFS_NAME}) are not valid JSON ({e}); {DEFAULTS}"
+                ));
+                return (prefs, problems);
+            }
+        };
+        if v["schema"] != PREFS_SCHEMA {
+            problems.push(format!(
+                "the preferences ({PREFS_NAME}) are not a {PREFS_SCHEMA} file; {DEFAULTS}"
+            ));
+            return (prefs, problems);
+        }
+        let mut bad = |what: &str, x: &Value, holds: &str, default: &str| {
+            problems.push(format!(
+                "the preferences' {what} is {}, not {holds}; {default}",
+                shown(x)
+            ));
+        };
+        match v.get("tooltips") {
+            None => {}
+            Some(x) => match x.as_str().and_then(Tooltips::of_key) {
+                Some(t) => prefs.tooltips = t,
+                None => bad(
+                    "`tooltips`",
+                    x,
+                    "\"at_once\", \"short\" or \"long\"",
+                    "tooltips show after a short delay",
+                ),
+            },
+        }
+        match v.get("hints") {
+            None => {}
+            Some(Value::Bool(b)) => prefs.hints = *b,
+            Some(x) => bad("`hints`", x, "true or false", "the hints under fields show"),
+        }
+        let section = |key: &str, problems: &mut Vec<String>| match v.get(key) {
+            None => None,
+            Some(Value::Object(o)) => Some(o.clone()),
+            Some(x) => {
+                problems.push(format!(
+                    "the preferences' `{key}` is {}, not an object; its preferences start at \
+                     their defaults",
+                    shown(x)
+                ));
+                None
+            }
+        };
+        if let Some(new_job) = section("new_job", &mut problems) {
+            if let Some(x) = new_job.get("machine") {
+                match x.as_str().filter(|s| valid_name(s)) {
+                    Some(m) => prefs.machine = Some(m.trim().to_owned()),
+                    None => problems.push(format!(
+                        "the preferences' default machine is {}, not a machine id of at most \
+                         {MAX_NAME_CHARS} characters; a new job is for the library's first \
+                         machine",
+                        shown(x)
+                    )),
+                }
+            }
+            if let Some(x) = new_job.get("material") {
+                match StockMaterial::from_value(x) {
+                    Some(m) => prefs.material = Some(m),
+                    None => problems.push(format!(
+                        "the preferences' default material is {}, not a stock material of the \
+                         job format; a new setup asks for its material",
+                        shown(x)
+                    )),
+                }
+            }
+        }
+        if let Some(folders) = section("folders", &mut problems) {
+            for (key, slot) in [
+                ("jobs", &mut prefs.jobs_folder),
+                ("parts", &mut prefs.parts_folder),
+            ] {
+                let Some(x) = folders.get(key) else {
+                    continue;
+                };
+                match x.as_str().filter(|s| valid_folder(s)) {
+                    Some(f) => *slot = Some(f.to_owned()),
+                    None => problems.push(format!(
+                        "the preferences' {key} folder is {}, not an absolute path of at most \
+                         {MAX_PATH_BYTES} bytes; the file dialogs start where they did before",
+                        shown(x)
+                    )),
+                }
+            }
+        }
+        (prefs, problems)
+    }
+}
+
+/// A value of the file as a problem names it, at most 80 characters of it.
+fn shown(v: &Value) -> String {
+    let s = v.to_string();
+    if s.chars().count() > 80 {
+        let cut: String = s.chars().take(80).collect();
+        format!("{cut}…")
+    } else {
+        s
+    }
+}
+
+/// Where the shell keeps whether the hints under fields show, for the forms (in the context's
+/// temporary data, written every frame).
+fn hints_id() -> egui::Id {
+    egui::Id::unique("pathcraft_prefs_hints_hidden")
+}
+
+/// Whether the hint lines under an editor's fields show (the preference; true without one).
+pub fn hints_shown(ctx: &egui::Context) -> bool {
+    !ctx.data(|d| d.get_temp::<bool>(hints_id()).unwrap_or(false))
+}
+
+/// What the dialog shows while it is open: the preferences as they will be applied.
+#[derive(Debug, Clone, PartialEq)]
+struct Draft {
+    tooltips: Tooltips,
+    hints: bool,
+    /// Empty: the library's first.
+    machine: String,
+    /// A value of [`StockMaterial::KEYS`], or empty for none.
+    material: String,
+    /// The plastic's, the wood's or the other material's name.
+    material_name: String,
+    jobs_folder: Option<String>,
+    parts_folder: Option<String>,
+    /// Why the last folder choice was not taken.
+    error: Option<String>,
+}
+
+impl Draft {
+    fn of(p: &Prefs) -> Draft {
+        Draft {
+            tooltips: p.tooltips,
+            hints: p.hints,
+            machine: p.machine.clone().unwrap_or_default(),
+            material: p
+                .material
+                .as_ref()
+                .map(|m| m.key())
+                .unwrap_or("")
+                .to_owned(),
+            material_name: p
+                .material
+                .as_ref()
+                .and_then(|m| m.name())
+                .unwrap_or_default()
+                .to_owned(),
+            jobs_folder: p.jobs_folder.clone(),
+            parts_folder: p.parts_folder.clone(),
+            error: None,
+        }
+    }
+
+    /// The preferences it shows, or why they cannot be applied.
+    fn prefs(&self) -> Result<Prefs, String> {
+        let material = match self.material.as_str() {
+            "" => None,
+            key => Some(StockMaterial::of_choice(key, &self.material_name)?),
+        };
+        let machine = match self.machine.trim() {
+            "" => None,
+            m if valid_name(m) => Some(m.to_owned()),
+            _ => return Err("The machine id is not one the library can have".to_owned()),
+        };
+        Ok(Prefs {
+            tooltips: self.tooltips,
+            hints: self.hints,
+            machine,
+            material,
+            jobs_folder: self.jobs_folder.clone(),
+            parts_folder: self.parts_folder.clone(),
+        })
+    }
+}
+
+/// What the shell keeps of the preferences.
+#[derive(Debug, Default)]
+pub(crate) struct PrefsState {
+    pub prefs: Prefs,
+    /// The preferences as the settings store last took (or gave) them, so they are written
+    /// only when they changed.
+    stored: Option<Prefs>,
+    /// The dialog, while it is open.
+    draft: Option<Draft>,
+}
+
+/// Which folder of the preferences.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Folder {
+    Jobs,
+    Parts,
+}
+
+/// What the dialog's user did this frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    Apply,
+    Cancel,
+    Choose(Folder),
+}
+
+impl Shell {
+    /// The preferences in force.
+    pub fn prefs(&self) -> &Prefs {
+        &self.prefs.prefs
+    }
+
+    /// Whether the Preferences dialog is open.
+    pub fn prefs_open(&self) -> bool {
+        self.prefs.draft.is_some()
+    }
+
+    /// *Preferences…* (the Job tab's button, Ctrl+,): the dialog, showing the preferences in
+    /// force.
+    pub(crate) fn open_prefs(&mut self) {
+        if self.prefs.draft.is_none() {
+            self.prefs.draft = Some(Draft::of(&self.prefs.prefs));
+        }
+        self.repaint = true;
+    }
+
+    /// The machine a new job is for under the preferences: the default machine while the
+    /// library has it, else the library's first (none while the library is empty).
+    fn default_machine(&self) -> String {
+        let ids = self.machine_ids();
+        match &self.prefs.prefs.machine {
+            Some(m) if ids.contains(m) => m.clone(),
+            _ => ids.into_iter().next().unwrap_or_default(),
+        }
+    }
+
+    fn machine_ids(&self) -> Vec<String> {
+        self.ws
+            .machines
+            .iter()
+            .filter_map(|m| m["id"].as_str().map(str::to_owned))
+            .collect()
+    }
+
+    /// The stock material a new setup's editor starts with, as the job format writes it.
+    pub(crate) fn default_material(&self) -> Option<Value> {
+        self.prefs
+            .prefs
+            .material
+            .as_ref()
+            .map(StockMaterial::to_value)
+    }
+
+    /// The folder a dialog for `kind` starts in by the preferences, if one is set: the jobs
+    /// folder for job files (and G-code), the parts folder for parts.
+    pub(crate) fn pref_folder(&self, kind: FileKind) -> Option<String> {
+        match kind {
+            FileKind::Job => self.prefs.prefs.jobs_folder.clone(),
+            FileKind::Part => self.prefs.prefs.parts_folder.clone(),
+        }
+    }
+
+    /// Reads the preferences (first frame, after the machine library); a problem with them is
+    /// a start-up notice, and they start as much as could be read. A new job is for the
+    /// default machine from then on.
+    pub(crate) fn load_prefs(&mut self) {
+        if let Some(s) = &self.files.settings {
+            match s.load(PREFS_NAME) {
+                Ok(None) => {}
+                Ok(Some(bytes)) => {
+                    let (prefs, problems) = Prefs::parse(&bytes);
+                    self.prefs.stored = Some(prefs.clone());
+                    self.prefs.prefs = prefs;
+                    for p in problems {
+                        self.notice(p);
+                    }
+                }
+                Err(e) => self.notice(format!(
+                    "the preferences ({PREFS_NAME}) cannot be read ({e}); every preference \
+                     starts at its default"
+                )),
+            }
+        }
+        if let Some(m) = self.prefs.prefs.machine.clone()
+            && !self.ws.machines.is_empty()
+            && !self.machine_ids().contains(&m)
+        {
+            let first = self.default_machine();
+            self.notice(format!(
+                "the default machine of the preferences, {m}, is not in the machine library; a \
+                 new job is for {first} until another default is chosen"
+            ));
+        }
+        self.ws.new_machine = self.default_machine();
+    }
+
+    /// Writes the preferences when they changed; a failure is a warning (they stay in force
+    /// until PathCraft closes).
+    fn store_prefs(&mut self) {
+        let prefs = self.prefs.prefs.clone();
+        if self.prefs.stored.as_ref() == Some(&prefs) {
+            return;
+        }
+        let Some(s) = self.files.settings.as_mut() else {
+            return;
+        };
+        self.prefs.stored = Some(prefs.clone());
+        if let Err(e) = s.store(PREFS_NAME, &prefs.to_bytes()) {
+            self.msgs.push(
+                Severity::Warning,
+                code::PREFS_NOT_SAVED,
+                format!("the preferences cannot be saved: {e}"),
+                None,
+                None,
+            );
+        }
+    }
+
+    /// Every frame, before anything is drawn: the tooltip delay and whether hints show, as
+    /// the preferences say.
+    pub(crate) fn apply_prefs(&self, ctx: &egui::Context) {
+        let delay = self.prefs.prefs.tooltips.delay();
+        if ctx.global_style().interaction.tooltip_delay != delay {
+            ctx.all_styles_mut(|s| s.interaction.tooltip_delay = delay);
+        }
+        let hidden = !self.prefs.prefs.hints;
+        ctx.data_mut(|d| d.insert_temp(hints_id(), hidden));
+    }
+
+    /// Applies what the dialog shows: the preferences in force and stored, and a new job for
+    /// the default machine when that changed.
+    fn apply_draft(&mut self, prefs: Prefs) {
+        let machine_changed = prefs.machine != self.prefs.prefs.machine;
+        self.prefs.prefs = prefs;
+        self.prefs.draft = None;
+        if machine_changed {
+            self.ws.new_machine = self.default_machine();
+        }
+        self.store_prefs();
+    }
+
+    /// The folder dialog for one of the folders: it starts in that folder, else where the
+    /// file dialogs of its kind start.
+    fn choose_folder(&mut self, which: Folder) {
+        let (kind, title) = match which {
+            Folder::Jobs => (FileKind::Job, "Choose the jobs folder"),
+            Folder::Parts => (FileKind::Part, "Choose the parts folder"),
+        };
+        let current = self.prefs.draft.as_ref().and_then(|d| match which {
+            Folder::Jobs => d.jobs_folder.clone(),
+            Folder::Parts => d.parts_folder.clone(),
+        });
+        let request = DialogRequest {
+            title,
+            filters: &[],
+            directory: current.or_else(|| self.start_dir(kind)),
+            file_name: None,
+        };
+        let picked = match self.files.dialog.as_mut() {
+            Some(d) => d.folder(&request),
+            None => Picked::Failed("no file dialog is available here".to_owned()),
+        };
+        let Some(draft) = self.prefs.draft.as_mut() else {
+            return;
+        };
+        draft.error = None;
+        match picked {
+            Picked::Path(p) if valid_folder(&p) => match which {
+                Folder::Jobs => draft.jobs_folder = Some(p),
+                Folder::Parts => draft.parts_folder = Some(p),
+            },
+            Picked::Path(p) => {
+                draft.error = Some(format!(
+                    "{p}: the folder dialog returned a path that is not absolute (or too long); \
+                     the folder is as it was"
+                ));
+            }
+            Picked::Cancelled => {}
+            Picked::Failed(e) => {
+                draft.error = Some(format!("The folder dialog failed: {e}"));
+            }
+        }
+    }
+
+    /// The Preferences dialog, while it is open (a modal: nothing behind it takes clicks or
+    /// keys).
+    pub(crate) fn prefs_ui(&mut self, ctx: &egui::Context) {
+        let Some(mut draft) = self.prefs.draft.clone() else {
+            return;
+        };
+        let ids = self.machine_ids();
+        let dialog = self.dialog_ready();
+        let kept = self.files.settings.is_some();
+        let mut answer = None;
+        let modal = egui::Modal::new(egui::Id::unique("prefs_dialog"))
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::color::PANEL)
+                    .stroke(egui::Stroke::new(1.0, theme::color::GROUP_STROKE))
+                    .corner_radius(egui::CornerRadius::same(theme::GROUP_RADIUS))
+                    .inner_margin(egui::Margin::same(theme::space::L as i8)),
+            )
+            .show(ctx, |ui| {
+                ui.set_width(460.0f32.min(ctx.content_rect().width() - 64.0).max(240.0));
+                theme::heading(ui, "Preferences");
+                theme::hint(
+                    ui,
+                    "How PathCraft behaves between jobs. Nothing changes in the open job; \
+                     Apply preferences applies them.",
+                );
+                ui.add_space(theme::space::S);
+                tooltips_group(ui, &mut draft);
+                new_job_group(ui, &mut draft, &ids);
+                answer = folders_group(ui, &mut draft, dialog).or(answer);
+                if let Some(e) = &draft.error {
+                    theme::status(ui, theme::Severity::Error, e);
+                }
+                if !kept {
+                    theme::status(
+                        ui,
+                        theme::Severity::Warning,
+                        "No settings store here: the preferences apply until PathCraft closes",
+                    );
+                }
+                ui.add_space(theme::space::M);
+                let ready = draft.prefs();
+                ui.horizontal(|ui| {
+                    let r = ui.add_enabled(
+                        ready.is_ok(),
+                        ActionButton::new(APPLY).icon(Icon::Verified).primary(),
+                    );
+                    let r = match &ready {
+                        Ok(_) => r.on_hover_text(
+                            "Applies these preferences and keeps them in the settings (runs no \
+                             command)",
+                        ),
+                        Err(why) => r.on_disabled_hover_text(why),
+                    };
+                    if r.clicked() {
+                        answer = Some(Answer::Apply);
+                    }
+                    if theme::button(ui, CANCEL)
+                        .on_hover_text("Closes the dialog; the preferences stay as they were")
+                        .clicked()
+                    {
+                        answer = Some(Answer::Cancel);
+                    }
+                });
+                if let Err(why) = &ready {
+                    theme::status(ui, theme::Severity::Warning, why);
+                }
+            });
+        if answer.is_none() && modal.should_close() {
+            answer = Some(Answer::Cancel);
+        }
+        self.prefs.draft = Some(draft.clone());
+        match answer {
+            None => {}
+            Some(Answer::Cancel) => {
+                self.prefs.draft = None;
+                self.repaint = true;
+            }
+            Some(Answer::Apply) => {
+                if let Ok(p) = draft.prefs() {
+                    self.apply_draft(p);
+                }
+                self.repaint = true;
+            }
+            Some(Answer::Choose(which)) => {
+                self.choose_folder(which);
+                self.repaint = true;
+            }
+        }
+    }
+}
+
+/// A choice in a field row, labelled `label` for accessibility; `options` are (value, text).
+fn choice(ui: &mut Ui, label: &str, options: &[(String, String)], chosen: &mut String) {
+    let shown = options
+        .iter()
+        .find(|(v, _)| v == chosen)
+        .map(|(_, t)| t.clone())
+        .unwrap_or_else(|| format!("{chosen} (not in the library)"));
+    theme::field_row(ui, theme::FieldRow::new(label), |ui, w| {
+        let r = egui::ComboBox::from_id_salt(("prefs", label))
+            .selected_text(&shown)
+            .width(w)
+            .wrap()
+            .show_ui(ui, |ui| {
+                for (value, text) in options {
+                    ui.selectable_value(chosen, value.clone(), text);
+                }
+            });
+        let label = label.to_owned();
+        r.response.widget_info(move || {
+            let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, label.clone());
+            info.current_text_value = Some(shown.clone());
+            info
+        });
+    });
+}
+
+fn tooltips_group(ui: &mut Ui, draft: &mut Draft) {
+    theme::group_with(ui, Some(Icon::Info), "Tooltips and hints", |ui| {
+        let options: Vec<(String, String)> = Tooltips::ALL
+            .iter()
+            .map(|t| (t.key().to_owned(), t.text().to_owned()))
+            .collect();
+        let mut key = draft.tooltips.key().to_owned();
+        choice(ui, TOOLTIPS, &options, &mut key);
+        if let Some(t) = Tooltips::of_key(&key) {
+            draft.tooltips = t;
+        }
+        theme::field_row(
+            ui,
+            theme::FieldRow::new(HINTS)
+                .hint("The dimmed line under an editor's field that says what it is for"),
+            |ui, _| {
+                let r = ui.add(egui::Checkbox::without_text(&mut draft.hints));
+                let value = draft.hints;
+                r.widget_info(move || {
+                    egui::WidgetInfo::selected(egui::Role::CheckBox, true, value, HINTS)
+                });
+            },
+        );
+    });
+}
+
+fn new_job_group(ui: &mut Ui, draft: &mut Draft, ids: &[String]) {
+    theme::group_with(ui, Some(Icon::NewJob), "New jobs", |ui| {
+        let first = ids.first().map(String::as_str).unwrap_or("none");
+        let mut options = vec![(String::new(), format!("{FIRST_MACHINE} ({first})"))];
+        options.extend(ids.iter().map(|id| (id.clone(), id.clone())));
+        choice(ui, MACHINE, &options, &mut draft.machine);
+        let mut options = vec![(String::new(), NO_MATERIAL.to_owned())];
+        options.extend(
+            StockMaterial::KEYS
+                .iter()
+                .map(|k| ((*k).to_owned(), crate::labels::MATERIAL.text(k).to_owned())),
+        );
+        choice(ui, MATERIAL, &options, &mut draft.material);
+        if matches!(draft.material.as_str(), "plastic" | "wood" | "other") {
+            let hint = match draft.material.as_str() {
+                "other" => "The material's name, as the tool presets name it",
+                _ => "Its kind, as the tool presets name it: PMMA, MDF",
+            };
+            theme::field_row(
+                ui,
+                theme::FieldRow::new(MATERIAL_NAME)
+                    .hint(hint)
+                    .required(true),
+                |ui, w| {
+                    theme::text_edit(ui, &mut draft.material_name, MATERIAL_NAME, "required", w);
+                },
+            );
+        }
+        theme::hint(
+            ui,
+            "New job starts a job for the default machine; a new setup's editor starts with \
+             the default material.",
+        );
+    });
+}
+
+/// The folders' group; the button clicked, if one was.
+fn folders_group(ui: &mut Ui, draft: &mut Draft, dialog: Result<(), &str>) -> Option<Answer> {
+    let mut answer = None;
+    theme::group_with(ui, Some(Icon::Open), "Folders", |ui| {
+        let rows = [
+            (
+                Folder::Jobs,
+                "Jobs",
+                CHOOSE_JOBS,
+                CLEAR_JOBS,
+                "Open… and Save as… of a new job start here",
+            ),
+            (
+                Folder::Parts,
+                "Parts",
+                CHOOSE_PARTS,
+                CLEAR_PARTS,
+                "Import part… starts here",
+            ),
+        ];
+        for (which, label, choose, clear, what) in rows {
+            let slot = match which {
+                Folder::Jobs => &mut draft.jobs_folder,
+                Folder::Parts => &mut draft.parts_folder,
+            };
+            let shown = slot
+                .clone()
+                .unwrap_or_else(|| "Not set: beside the last file used".to_owned());
+            theme::field_row(ui, theme::FieldRow::new(label).hint(what), |ui, _| {
+                ui.vertical(|ui| {
+                    ui.add(egui::Label::new(&shown).wrap());
+                    ui.horizontal(|ui| {
+                        let r = ui.add_enabled(dialog.is_ok(), ActionButton::new(choose).small());
+                        let r = match dialog {
+                            Ok(()) => r.on_hover_text("Picks the folder in the folder dialog"),
+                            Err(why) => r.on_disabled_hover_text(why),
+                        };
+                        if r.clicked() {
+                            answer = Some(Answer::Choose(which));
+                        }
+                        let set = slot.is_some();
+                        let r = ui
+                            .add_enabled(set, ActionButton::new(clear).small())
+                            .on_hover_text("The dialogs start beside the last file used again")
+                            .on_disabled_hover_text("No folder is set");
+                        if r.clicked() {
+                            *slot = None;
+                        }
+                    });
+                });
+            });
+        }
+    });
+    answer
+}
+
+#[cfg(test)]
+mod tests;

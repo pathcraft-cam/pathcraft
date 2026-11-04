@@ -311,6 +311,17 @@ pub const LOCAL: &[&str] = &[
     crate::panels::EXPAND_INSPECTOR,
     crate::panels::COLLAPSE_BOTTOM,
     crate::panels::EXPAND_BOTTOM,
+    // The Preferences (M2c.4): the Job tab's button opens the dialog; its buttons change the
+    // preferences and the settings store only (*New job* then runs its `job.new` with the
+    // default machine, a new setup its `job.edit` with the default material). Its choices and
+    // its checkbox are no buttons and run nothing either.
+    crate::prefs::PREFERENCES,
+    crate::prefs::APPLY,
+    crate::prefs::CANCEL,
+    crate::prefs::CHOOSE_JOBS,
+    crate::prefs::CLEAR_JOBS,
+    crate::prefs::CHOOSE_PARTS,
+    crate::prefs::CLEAR_PARTS,
 ];
 
 /// Buttons that run no command, by the start of their label: a list item's removal in a form
@@ -355,7 +366,7 @@ pub enum When {
     /// *Ctrl+S*, *Ctrl+Shift+S*).
     Always,
     /// While no text field has focus: a text field undoes and redoes its own typing with
-    /// *Ctrl+Z* and *Ctrl+Y*.
+    /// *Ctrl+Z* and *Ctrl+Y*; *Ctrl+,* (the Preferences) waits until the typing is done.
     NotTyping,
     /// While no widget has keyboard focus: a focused field or button takes the key itself
     /// (*Space*, *F*, the digits, the left and right arrows). The job tree's arrow keys, Home,
@@ -467,6 +478,13 @@ pub const SHORTCUTS: &[Shortcut] = &[
         egui::Key::J,
         &[crate::panels::COLLAPSE_BOTTOM, crate::panels::EXPAND_BOTTOM],
         When::Always,
+    ),
+    // The Preferences dialog (M2c.4); not while typing, where the key is the field's.
+    key(
+        CTRL,
+        egui::Key::Comma,
+        &[crate::prefs::PREFERENCES],
+        When::NotTyping,
     ),
 ];
 
@@ -609,5 +627,9 @@ mod tests {
         ] {
             assert_eq!(text(label).as_deref(), Some(key), "{label}");
         }
+        assert_eq!(
+            text(crate::prefs::PREFERENCES).as_deref(),
+            Some("Ctrl+Comma")
+        );
     }
 }
