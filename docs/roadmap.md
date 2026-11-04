@@ -233,6 +233,36 @@ Exit criteria:
 - [ ] The M2 UI tests still pass: the scripted pocket job is byte-identical to the CLI result,
   and every UI action maps to a registry id.
 
+## M2c — UI review 2 (≈ 76 h)
+
+Blocked by: —
+
+Goal: the owner's second UI review (2026-11-03) built in, before the open M3 packages as M2b
+was. One name per item, a stock entered by its size, editors without redundant buttons, a job
+tree that structures the work and reorders operations by dragging, a ribbon of buttons only,
+program preferences, and an inspector that shows the job when nothing is selected. Every action
+stays a registry command (architecture §9.1). Review points that come after this list go into
+the next review iteration. Two bugs of the review are `chore:` fixes outside the packages (the
+fold chevron of a selected tree row, the bottom panel's height per tab).
+
+| ID | Work package | h | Done |
+|---|---|---|---|
+| M2c.1 | One name per item: the id is the name the UI shows ("Name"), unique per kind and free of characters that break file names; renaming updates every reference in one `job.edit` (one undo step); a setup's optional `name` is no longer shown (removing it from the format is the owner's decision) | 8 | |
+| M2c.2 | Editor buttons: no *Revert*; a new item's editor has *Add* and *Cancel*, an existing item's *Apply* and *Cancel* (discards what is not applied) | 3 | |
+| M2c.3 | Stock by its size: the stock editor takes X, Y and Z sizes and where the part sits in it (the placement presets) or the part's box plus margins (`from_part`), never min/max coordinates; the work offset register moves from the stock to the setup's Origin, default G54, under Advanced | 8 | |
+| M2c.4 | Preferences: a dialog for tooltip behaviour, the default machine and material of a new job and the default folders, kept in the settings directory beside `ui.json` (a new settings file, additive) | 8 | |
+| M2c.5 | Inch display: lengths shown and typed in inches as a preference (every field, unit labels, the status bar), the job still in mm (architecture §3) | 12 | |
+| M2c.6 | Job tree structure: top-level nodes (Machine, Tools, Parts, the setups) as headings; under a setup its properties (stock, origin, workholding, clearance) in one group and its operations in a section of their own | 6 | |
+| M2c.7 | Reorder by dragging: operations dragged within their setup in the job tree, a bin on the hovered or selected row to delete (undoable, no prompt), Alt+Up/Down and Delete on the keyboard; the ribbon's Order group goes | 8 | |
+| M2c.8 | Placement picker: the part's placement presets as a 3×3 picker drawn as the stock seen from above (like the origin picker) with top, centre and bottom for Z, in place of nine text buttons | 5 | |
+| M2c.9 | A ribbon of buttons: no input fields, drop-downs or checkboxes in it; the machine is chosen on the Machine node, a file's units (inches) at import and in the part's inspector, the typed-path fields go (the UI tests use the fake file dialog) | 6 | |
+| M2c.10 | One setup stays quiet: a new job has its setup from the start, and the job tree shows the setup level only once there are two; the rest of the UI says "setup" only then | 8 | |
+| M2c.11 | Nothing selected: a click into empty space in the job tree or the 3D view clears the selection, and the inspector shows the job's overview (name, machine, parts, setups, each program's state) | 4 | |
+
+Exit criteria:
+- [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id` and the byte-identical pocket script pass.
+- [ ] The owner's walkthrough of the review's points, signed off in the pull request that closes M2c.
+
 ## M3 — 3D finishing and roughing (≈ 184 h)
 
 Blocked by: —

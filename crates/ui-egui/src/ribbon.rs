@@ -25,7 +25,7 @@
 //!
 //! * Job: New (New job, and the machine it is for), File (Open… with the file dialog, Save,
 //!   Save as…, Open recent), History (Undo, Redo), Setups (Add setup, Remove setup), Tools
-//!   (Add tool, Show tool library);
+//!   (Add tool, Show tool library), Preferences (Preferences…, the dialog of [`crate::prefs`]);
 //! * Geometry: Import (Import part… with the file dialog, and the formats it reads), Parts
 //!   (where a part is moved, rotated, scaled and mirrored);
 //! * Toolpaths: Add 2D, and Add 3D once the job format has 3D operations (one button per
@@ -93,7 +93,7 @@ pub fn entry_point(tab: RibbonTab) -> &'static str {
 /// Calculate all calculates it: one action, one name).
 pub fn groups(tab: RibbonTab, setups: usize) -> Vec<&'static str> {
     match tab {
-        RibbonTab::Job => vec!["New", "File", "History", "Setups", "Tools"],
+        RibbonTab::Job => vec!["New", "File", "History", "Setups", "Tools", "Preferences"],
         RibbonTab::Geometry => vec!["Import", "Parts"],
         RibbonTab::Toolpaths => {
             let mut g = vec!["Add 2D"];
@@ -124,6 +124,7 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         "Remove setup" => Icon::RemoveSetup,
         "Add tool" => Icon::Tool,
         SHOW_LIBRARY => Icon::Library,
+        crate::prefs::PREFERENCES => Icon::Preferences,
         "Import part…" => Icon::Import,
         "Show parts" => Icon::Part,
         "Add facing" => Icon::Facing,
@@ -163,6 +164,10 @@ pub fn what(label: &str) -> Option<&'static str> {
         "Add tool" => "Opens the editor of a new tool of the job in the inspector",
         SHOW_LIBRARY => {
             "Shows your tool library in the job tree: select a tool there to copy it into the job"
+        }
+        crate::prefs::PREFERENCES => {
+            "Opens the preferences: when tooltips show, the machine and material of a new job, \
+             and the folders the file dialogs start in"
         }
         "Import part…" => {
             "Reads a part file chosen in the file dialog, in the units the file states (STL in \
@@ -578,6 +583,12 @@ impl Shell {
                     self.show_library();
                 }
             });
+        });
+        // The Preferences dialog (M2c.4), with or without a job.
+        theme::ribbon_group(ui, "Preferences", |ui| {
+            if ribbon_button(ui, crate::prefs::PREFERENCES, Size::Large, Ok(())) {
+                self.open_prefs();
+            }
         });
     }
 

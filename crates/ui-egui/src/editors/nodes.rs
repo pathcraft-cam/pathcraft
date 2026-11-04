@@ -200,7 +200,8 @@ impl Shell {
     }
 
     /// A new setup: the stock's size, its material and the coordinate origin must be given;
-    /// nothing is assumed. G54 is the controllers' power-on work offset.
+    /// nothing is assumed (the material starts as the preferences' default material, when
+    /// one is set, M2c.4). G54 is the controllers' power-on work offset.
     pub(super) fn new_setup_editor(&mut self, ui: &mut Ui) {
         let Some(j) = &self.ws.job else { return };
         let parts = j.ids("parts");
@@ -209,12 +210,17 @@ impl Shell {
         while taken.contains(&format!("setup-{n}")) {
             n = n.saturating_add(1);
         }
-        let template = json!({
+        let mut template = json!({
             "id": format!("setup-{n}"),
             "stock": { "shape": { "box": {} } },
             "wcs": { "register": "G54" },
             "operations": [],
         });
+        // The default material of the preferences (M2c.4), a value the user chose; without
+        // one the material is asked for.
+        if let Some(m) = self.default_material() {
+            template["stock"]["material"] = m;
+        }
         let changed = self.form_changed("new-setup");
         editor_heading(ui, Icon::AddSetup, "New setup", changed);
         let fields = setup_fields(&parts, true);

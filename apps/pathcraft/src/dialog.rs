@@ -1,5 +1,6 @@
-//! The native open and save dialogs (M2b.5, architecture §9.1): rfd behind the shell's
-//! `FileDialog`. The dialog only picks a path; the shell runs the command.
+//! The native open, save and folder dialogs (M2b.5, M2c.4, architecture §9.1): rfd behind the
+//! shell's `FileDialog`, each starting in the request's directory. The dialog only picks a
+//! path; the shell runs the command.
 //!
 //! On Linux rfd asks the XDG desktop portal over D-Bus (libdbus, loaded at run time), and falls
 //! back to the `zenity` program when no portal answers; on Windows and macOS it shows the
@@ -83,12 +84,25 @@ pub struct NativeDialog;
 
 impl FileDialog for NativeDialog {
     fn open(&mut self, request: &DialogRequest) -> Picked {
-        run(request, false)
+        run(request, Pick::File)
     }
 
     fn save(&mut self, request: &DialogRequest) -> Picked {
-        run(request, true)
+        run(request, Pick::Save)
     }
+
+    fn folder(&mut self, request: &DialogRequest) -> Picked {
+        run(request, Pick::Folder)
+    }
+}
+
+/// What a dialog picks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pick {
+    File,
+    Save,
+    /// A folder (the Preferences' default folders, M2c.4).
+    Folder,
 }
 
 /// The name of the filter an open dialog ends with, so a file whose extension no other filter
@@ -146,12 +160,16 @@ fn filter_extensions(extensions: &[&str]) -> Vec<String> {
     out
 }
 
-fn run(request: &DialogRequest, save: bool) -> Picked {
+fn run(request: &DialogRequest, pick: Pick) -> Picked {
     begin();
     // A panic inside the dialog library must not take the window down with it.
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let d = dialog(request, save);
-        if save { d.save_file() } else { d.pick_file() }
+        let d = dialog(request, pick == Pick::Save);
+        match pick {
+            Pick::File => d.pick_file(),
+            Pick::Save => d.save_file(),
+            Pick::Folder => d.pick_folder(),
+        }
     }));
     let records = end();
     match result {

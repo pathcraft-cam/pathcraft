@@ -106,8 +106,10 @@ pub mod code {
     pub const LAYOUT_NOT_SAVED: &str = "layout_not_saved";
     /// The file manager could not show the folder of exported files (M2b.23).
     pub const SHOW_FOLDER_FAILED: &str = "show_folder_failed";
+    /// The preferences could not be stored (M2c.4).
+    pub const PREFS_NOT_SAVED: &str = "prefs_not_saved";
 
-    pub const ALL: [&str; 27] = [
+    pub const ALL: [&str; 28] = [
         START_UP,
         INVALID_FIELD,
         NOTHING_CHANGED,
@@ -135,6 +137,7 @@ pub mod code {
         CANNOT_PLACE,
         LAYOUT_NOT_SAVED,
         SHOW_FOLDER_FAILED,
+        PREFS_NOT_SAVED,
     ];
 }
 
@@ -350,6 +353,13 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
         "The file manager could not open the folder the exported files are in (the message \
          says why). The files are written all the same.",
         "Open the folder named in the message yourself.",
+    ),
+    ui(
+        code::PREFS_NOT_SAVED,
+        "Preferences not saved",
+        "The preferences were applied, but they could not be written to the settings; they \
+         stay in force until PathCraft closes.",
+        "Check that PathCraft's settings directory (in the user's configuration directory) can be written.",
     ),
 ];
 

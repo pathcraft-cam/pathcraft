@@ -41,6 +41,7 @@ mod labels;
 pub mod messages;
 pub mod panels;
 pub mod placement;
+pub mod prefs;
 mod ribbon;
 pub mod selection;
 mod shortcuts;
@@ -195,6 +196,8 @@ pub struct Shell {
     panes: panels::Panes,
     /// The export toast and the "Program out of date" prompt (M2b.23, D61).
     export_ui: export::ExportUi,
+    /// The preferences and their dialog (M2c.4).
+    prefs: prefs::PrefsState,
 }
 
 /// Where the regions of the layout were drawn in a frame, in points.
@@ -251,6 +254,7 @@ impl Shell {
             basics: basics::Basics::default(),
             panes: panels::Panes::default(),
             export_ui: export::ExportUi::default(),
+            prefs: prefs::PrefsState::default(),
         }
     }
 
@@ -378,6 +382,8 @@ impl Shell {
         if let Some(first) = self.ws.machines.first().and_then(|m| m["id"].as_str()) {
             self.ws.new_machine = first.to_owned();
         }
+        // The preferences (M2c.4): the default machine, once the library is known.
+        self.load_prefs();
         self.load_recent();
         // The panels as the user left them (M2b.9).
         self.load_layout();
@@ -388,6 +394,8 @@ impl Shell {
     /// Draws the whole window into `ui` (the root `Ui` of the frame).
     pub fn ui(&mut self, ui: &mut Ui) {
         self.start();
+        // The tooltip delay and the hints the preferences ask for (M2c.4).
+        self.apply_prefs(ui.ctx());
         // Files dropped onto the window (M2b.5), before anything shows the job.
         self.drop_files(ui.ctx());
         // The window's close button and the keyboard (M2b.14), before anything is drawn.
@@ -534,6 +542,7 @@ impl Shell {
         self.note_ui(ui.ctx(), central);
         self.prompt_ui(ui.ctx());
         self.recalculate_prompt_ui(ui.ctx());
+        self.prefs_ui(ui.ctx());
         self.title_ui(ui.ctx());
         // The keyboard focus, visible on whatever widget has it (M2b.24).
         theme::focus_ring(ui.ctx());
