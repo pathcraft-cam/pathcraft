@@ -249,8 +249,15 @@ fn part_import_reports_the_bounding_box() {
         json!([25.4, 50.8, 76.19999999999999])
     );
     assert_eq!(v["value"]["triangles"], json!(12));
+    assert_eq!(v["value"]["units_in_file"], json!("inch"));
     assert_eq!(v["diagnostics"][0]["code"], json!("bounding_box"));
     assert!(ctx.session.parts.contains_key("p.stl"));
+    // Without units an STL is read as mm: it states none.
+    let v = r
+        .invoke(&mut ctx, "part.import", json!({ "path": "p.stl" }))
+        .unwrap();
+    assert_eq!(v["value"]["bbox"]["max"], json!([1.0, 2.0, 3.0]));
+    assert_eq!(v["value"]["units_in_file"], json!("mm"));
     let mut ctx = ctx_with(&[("bad.stl", b"solid x\nfacet oops".to_vec())]);
     let e = r
         .invoke(&mut ctx, "part.import", json!({ "path": "bad.stl" }))
@@ -397,6 +404,40 @@ fn dxf_loop(pts: &[(f64, f64)]) -> Vec<u8> {
     }
     t += "0\nENDSEC\n0\nEOF\n";
     t.into_bytes()
+}
+
+/// M2c.9: `part.import` without `units_in_file` reads a drawing in the units it states (DXF
+/// `$INSUNITS`); given units that contradict the file are still an error, and the job's part
+/// is read in its own `units_in_file` (here mm, against an inch file: an error).
+#[test]
+fn part_import_follows_the_units_a_drawing_states() {
+    let r = Registry::new();
+    let mm = dxf_loop(&[(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (0.0, 1.0)]);
+    let inch = String::from_utf8(mm.clone())
+        .unwrap()
+        .replacen("$INSUNITS\n70\n4\n", "$INSUNITS\n70\n1\n", 1)
+        .into_bytes();
+    assert_ne!(inch, mm);
+    let mut ctx = ctx_with(&[("mm.dxf", mm), ("inch.dxf", inch)]);
+    let v = r
+        .invoke(&mut ctx, "part.import", json!({ "path": "inch.dxf" }))
+        .unwrap();
+    assert_eq!(v["value"]["units_in_file"], json!("inch"));
+    assert_eq!(v["value"]["bbox"]["max"], json!([50.8, 25.4, 0.0]));
+    let v = r
+        .invoke(&mut ctx, "part.import", json!({ "path": "mm.dxf" }))
+        .unwrap();
+    assert_eq!(v["value"]["units_in_file"], json!("mm"));
+    assert_eq!(v["value"]["bbox"]["max"], json!([2.0, 1.0, 0.0]));
+    let e = r
+        .invoke(
+            &mut ctx,
+            "part.import",
+            json!({ "path": "inch.dxf", "units_in_file": "mm" }),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "import_failed");
+    assert!(e.message.contains("the file is in inch"), "{e}");
 }
 
 /// The block job with a 2D drawing (a 60 x 30 rectangle, moved by `transform`) profiled from

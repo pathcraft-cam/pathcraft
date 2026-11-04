@@ -249,8 +249,7 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.choose("Geometry part", "plate");
     s.click("Apply operation");
     s.click("Geometry");
-    s.type_into("Part file", BLOCK_PATH);
-    s.click("Import part");
+    s.pick_file("Import part…", BLOCK_PATH);
     // A second setup with a facing pass: the Toolpaths tab's Calculate setup shows only while
     // the job has more than one setup (M2b.19; with one, Calculate all is the same action).
     s.click("Job");
@@ -298,8 +297,7 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     // nothing.
     edit_feed(s, "970");
     s.click("Export");
-    s.type_into("Output file", "/w/failed.nc");
-    s.click("Export G-code");
+    s.click("Export G-code…");
     s.click(crate::export::RECALCULATE);
     s.click("Toolpaths");
     s.click("Calculate setup");
@@ -387,11 +385,11 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Close playback");
 
     s.click("Export");
-    s.type_into("Output file", "/w/out.nc");
-    s.click("Export G-code");
+    dialog.pick("/w/out.nc");
+    s.click("Export G-code…");
     // The toast names the file written; *Show folder* asks the file manager (M2b.23).
     s.click(crate::export::SHOW_FOLDER);
-    // The same through the native save dialog (M2b.5): a name without an extension gets .nc.
+    // A name without an extension gets .nc.
     dialog.pick("/w/out2");
     s.click("Export G-code…");
     s.click(crate::export::DISMISS);
@@ -403,21 +401,20 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     // nothing; *Recalculate* calculates the setup, then exports the new program through the
     // dialog.
     edit_feed(s, "1100");
-    s.click("Export G-code");
+    s.click("Export G-code…");
     s.click(crate::export::CANCEL);
     s.click("Program of top");
     dialog.pick("/w/out4.nc");
     s.click(crate::editors::EXPORT_PROGRAM);
     s.click(crate::export::RECALCULATE);
 
-    // Save as, Save, Open.
+    // Save as, Save, Open: the native dialogs pick the paths (M2b.5).
     s.click("Job");
-    s.type_into("Job file", "/w/job.json");
-    s.click("Save as");
+    dialog.pick("/w/job.json");
+    s.click("Save as…");
     s.click("Save");
-    s.click("Open");
-
-    // M2b.5: the native dialogs pick the paths; the commands are the same.
+    dialog.pick("/w/job.json");
+    s.click("Open…");
     dialog.pick("/w/job2");
     s.click("Save as…");
     dialog.pick("/w/job.json");
@@ -547,7 +544,12 @@ fn session(recent: &RecentFiles, script: impl FnOnce(&mut Script<'_, '_>, &FakeD
 /// 3D view's empty states of a new job, which need one without a part (M2b.10).
 type StartScript = fn(&mut Script<'_, '_>, &FakeDialog);
 const START_SCREEN: [StartScript; 9] = [
-    |s, _| s.click("Start a new job"),
+    // A step on the start screen first, so that its buttons are among those seen (the main
+    // script's first step is a click on New job, which leaves it).
+    |s, _| {
+        s.wait(1);
+        s.click("Start a new job");
+    },
     |s, d| {
         d.pick(EXAMPLE_JOB);
         s.click("Open a job…");

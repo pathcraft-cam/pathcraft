@@ -251,7 +251,6 @@ fn clicks_where_there_is_nothing_to_pick_never_panic() {
     assert_eq!(s.shell().view().canvas(), None);
     s.click_at("3D view", egui::pos2(700.0, 400.0), Modifiers::NONE);
     assert!(s.shell().view().selection().is_empty());
-    s.type_into("Job name", "empty");
     s.click("New job");
     // Nothing to draw: an empty canvas, with the empty state on it (M2b.10), and nothing to
     // pick.

@@ -454,7 +454,8 @@ every 3D job's cut feed down to the Z axis's limit on all its moves.
 and Excellon follow in v1.x. Every part has an explicit `units_in_file` (default mm), and import
 converts to mm at the boundary (D2). Import always reports the part's bounding box as a
 diagnostic. Units are never guessed: a DXF or SVG or STEP file whose units cannot be determined,
-or disagree with `units_in_file`, is an error. STL carries no units at all: an inch file read as
+or disagree with `units_in_file`, is an error; `part.import` without `units_in_file` reads a
+file that states its units in them and reports them, for the part to record. STL carries no units at all: an inch file read as
 mm gives a part 25.4× too small that the oracle would verify against faithfully, so the unit
 must be stated, and the bounding box lets the user see a wrong one. What each reader accepts,
 ignores with a warning and rejects is in its module docs (`import::dxf`, `import::svg`,
@@ -1095,7 +1096,11 @@ whole in its tooltip, never wrapped a letter per line. The least window is 800 �
 check these sizes after every scripted step (`Script::checked`) at 800 × 600, 1280 × 800 and 1920 ×
 1080.
 
-**The ribbon** (`ribbon.rs`, `ribbon_tests.rs`). One action has one name wherever it appears. At
+**The ribbon** (`ribbon.rs`, `ribbon_tests.rs`) holds buttons only: no text field, drop-down or
+checkbox. What an action needs typed or chosen is in the inspector (a new job is for the first
+machine of the library, changed on the Machine node; a part is read in the units its file states,
+STL in mm, changed in its inspector), and a file is picked in the file dialog or dropped, never
+typed. One action has one name wherever it appears. At
 most one button is in the accent, the next step of the job's state (`Shell::ribbon_primary`), and
 never a disabled one. Every tooltip says in plain words what the action does, then why it is
 disabled, its keys, and last, dimmed, the commands it runs (D60).
@@ -1399,7 +1404,7 @@ location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 5-axis 
   building the app needs no system library, no pkg-config and no C toolchain beyond
   wayland-backend's one small C file. GTK (rfd's `gtk3` backend: LGPL, linked at build time) is
   not used; a missing libdbus or portal makes the dialog fall back to `zenity`, and a dialog
-  that cannot be shown at all is an error in the UI, with typed paths still open (§9.1).
+  that cannot be shown at all is an error in the UI, with drag-and-drop still open (§9.1).
 * **Crash reports** are written locally only: error, stack trace, PathCraft version and platform.
   They contain no part data or file contents, and paths are reduced to file names. The user
   decides whether to attach one to an issue. The CLI (and with it the MCP server) and the

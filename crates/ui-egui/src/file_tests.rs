@@ -186,9 +186,9 @@ fn cancel_does_nothing_and_a_failed_dialog_is_an_error() {
     f.click("Open…");
     assert!(f.ran(from).is_empty());
     assert!(f.message().contains("relative path"), "{}", f.message());
-    // Typed absolute paths stay possible.
-    Script::new(&mut f.h).type_into("Job file", JOB);
-    f.click("Open");
+    // An absolute one opens.
+    f.dialog.pick(JOB);
+    f.click("Open…");
     assert_eq!(f.ran(from), ["job.open"]);
     assert!(f.h.state().job().is_some());
 }
@@ -244,8 +244,10 @@ fn a_wrong_file_type_is_refused() {
 #[test]
 fn save_as_picks_where_and_runs_job_save() {
     let mut f = Fixture::new(None);
-    Script::new(&mut f.h).type_into("Job name", "bracket");
+    // The job is named in its inspector (nothing selected, M2c.9).
     f.click("New job");
+    Script::new(&mut f.h).type_into("Job name", "bracket");
+    f.click(crate::editors::APPLY_JOB);
     let from = f.log_len();
     f.dialog.pick("/w/out/bracket");
     f.click("Save as…");
@@ -315,15 +317,15 @@ fn stp_parts_are_imported_as_step_in_any_case() {
         "{}",
         f.message()
     );
-    // Into the open job: the dialog, the typed path and a drop.
+    // Into the open job: the dialog (twice) and a drop.
     f.click("Geometry");
     f.dialog.pick("/w/B.STP");
     let from = f.log_len();
     f.click("Import part…");
     assert_eq!(f.ran(from), ["part.import", "job.edit"], "{}", f.message());
-    Script::new(&mut f.h).type_into("Part file", "/w/c.Stp");
+    f.dialog.pick("/w/c.Stp");
     let from = f.log_len();
-    f.click("Import part");
+    f.click("Import part…");
     assert_eq!(f.ran(from), ["part.import", "job.edit"], "{}", f.message());
     let from = f.log_len();
     f.drop(&["/w/d.STP"]);

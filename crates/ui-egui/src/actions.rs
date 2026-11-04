@@ -55,20 +55,16 @@ const fn calculate(label: &'static str) -> Action {
 
 /// Every action that runs a command.
 pub const ACTIONS: &[Action] = &[
-    // Ribbon, Job tab: the native dialogs (M2b.5) pick the path, nothing else; Open and Save
-    // as take the path typed in the popover of Type a path… (M2b.19), as Import part and
-    // Export G-code do on their tabs.
+    // Ribbon, Job tab: the native dialogs (M2b.5) pick the path, nothing else; no path is
+    // typed (M2c.9).
     act("New job", &["job.new"]),
     act("Open…", &["job.open"]),
     act("Save", &["job.save"]),
     act("Save as…", &["job.save"]),
-    act("Open", &["job.open"]),
-    act("Save as", &["job.save"]),
     act("Undo", &["job.undo"]),
     act("Redo", &["job.redo"]),
     act("Remove setup", &["job.edit"]),
     // Ribbon, Geometry tab: the file is read and hashed, then added to the job.
-    act("Import part", &["part.import", "job.edit"]),
     act("Import part…", &["part.import", "job.edit"]),
     // Ribbon, Toolpaths tab. The run order is the job tree's (M2c.7): [`ROWS`], [`GESTURES`].
     calculate("Calculate setup"),
@@ -76,7 +72,6 @@ pub const ACTIONS: &[Action] = &[
     calculate("Calculate all"),
     // Ribbon, Export tab. A program out of date asks first (D61, M2b.23): the click runs
     // nothing, the prompt's *Recalculate* runs the calculation and the export.
-    act("Export G-code", &["job.run"]),
     act("Export G-code…", &["job.run"]),
     // *Calculate* beside the export state where a calculation clears it (M2b.23): in the
     // status bar and in the program node (the Export tab has *Calculate setup*).
@@ -94,8 +89,10 @@ pub const ACTIONS: &[Action] = &[
     act("Import a part…", &["part.import", "job.new", "job.edit"]),
     // The inspector, editing the node selected in the job tree (M2b.17). An editor checks the
     // job its edit would leave with the job validator before it sends the edit (M2b.4); a
-    // problem stops it there. The machine's node: its choice.
+    // problem stops it there. The machine's node: its choice. The job's own (nothing
+    // selected, M2c.9): its name.
     act("Machine", &["job.edit"]),
+    act(crate::editors::APPLY_JOB, &["job.validate", "job.edit"]),
     act("Add the setup", &["job.validate", "job.edit"]),
     act("Apply setup", &["job.validate", "job.edit"]),
     op_apply("Add the operation", &["job.validate", "op.add"]),
@@ -247,6 +244,7 @@ pub const LOCAL: &[&str] = &[
     "Cancel operation",
     "Cancel setup",
     "Cancel part",
+    "Cancel job",
     "Cancel tool",
     "Fit",
     "Top",
@@ -267,9 +265,6 @@ pub const LOCAL: &[&str] = &[
     // changes only the settings store (M2b.5).
     "Open recent",
     "Clear recent files",
-    // The ribbon's popovers for a typed path (M2b.19): the field and the buttons that use it
-    // (Open, Save as, Import part, Export G-code) are in them.
-    crate::ribbon::TYPE_PATH,
     "Clear messages",
     "Show messages",
     // A message's one button and its folded details (M2b.11): they show what it points at
@@ -596,7 +591,7 @@ mod tests {
             )
         );
         assert_eq!(
-            tooltip("Import part").as_deref(),
+            tooltip("Import part…").as_deref(),
             Some("Runs part.import, then job.edit")
         );
         assert_eq!(

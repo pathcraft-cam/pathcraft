@@ -129,8 +129,8 @@ impl Fx {
     /// The corpus pocket job opened from its file, its clearance changed: unsaved edits of a
     /// job with a file.
     fn edited_job(&mut self) {
-        self.type_into("Job file", JOB);
-        self.click("Open");
+        self.dialog.pick(JOB);
+        self.click("Open…");
         assert!(!self.modified(), "{:?}", self.shell().problem_lines());
         self.click("Clearance of top");
         self.type_into("Safe Z (mm)", "30");
@@ -349,12 +349,6 @@ fn shortcuts_do_not_fire_while_typing_except_enter_and_save() {
     assert_eq!(f.ran(from), ["job.validate", "op.update"]);
     assert_eq!(calls[1].1["changes"]["feeds"]["cut"], 1100.0);
     assert!(!f.h.ctx.text_edit_focused());
-    // Enter in a field that is no editor's applies nothing.
-    f.click("Job");
-    f.type_into("Job name", "plate");
-    let from = f.log_len();
-    f.key(Modifiers::NONE, Key::Enter);
-    assert!(f.ran(from).is_empty());
     // Enter in the setup editor applies it; in a tool's, the tool.
     f.click("Clearance of top");
     f.type_into("Safe Z (mm)", "30");
@@ -373,7 +367,6 @@ fn shortcuts_do_not_fire_while_typing_except_enter_and_save() {
 enum Path {
     NewJob,
     CtrlN,
-    Open,
     OpenDialog,
     CtrlO,
     Recent,
@@ -382,10 +375,9 @@ enum Path {
 }
 
 impl Path {
-    const ALL: [Path; 8] = [
+    const ALL: [Path; 7] = [
         Path::NewJob,
         Path::CtrlN,
-        Path::Open,
         Path::OpenDialog,
         Path::CtrlO,
         Path::Recent,
@@ -401,10 +393,6 @@ impl Path {
                 f.click("New job");
             }
             Path::CtrlN => f.key(CTRL, Key::N),
-            Path::Open => {
-                f.click("Job");
-                f.click("Open");
-            }
             Path::OpenDialog => {
                 f.dialog.pick(JOB);
                 f.click("Job");
@@ -510,10 +498,7 @@ fn the_prompt_asks_before_unsaved_edits_are_replaced() {
                 }
             }
             // The job file opened again, as it is on disk.
-            let opened = matches!(
-                path,
-                Path::Open | Path::OpenDialog | Path::CtrlO | Path::Recent
-            );
+            let opened = matches!(path, Path::OpenDialog | Path::CtrlO | Path::Recent);
             if answer != CANCEL && opened {
                 assert!(!f.modified(), "{at}");
             }
@@ -548,9 +533,10 @@ fn nothing_asks_without_unsaved_edits() {
             .contains(&ViewportCommand::CancelClose)
     );
     f.h.run();
-    f.type_into("Job file", JOB);
-    f.click("Open");
-    f.click("Open");
+    f.dialog.pick(JOB);
+    f.click("Open…");
+    f.dialog.pick(JOB);
+    f.click("Open…");
     assert_eq!(f.shell().unsaved_prompt(), None);
     assert_eq!(f.ran(0).iter().filter(|id| *id == "job.open").count(), 2);
 }
@@ -656,14 +642,15 @@ fn tooltips_name_the_shortcuts() {
 fn the_window_title_names_the_job_and_its_unsaved_edits() {
     let mut f = Fx::new();
     assert_eq!(f.shell().sent_title(), Some("PathCraft"));
-    f.type_into("Job name", "plate");
     f.click("New job");
+    f.type_into("Job name", "plate");
+    f.click(crate::editors::APPLY_JOB);
     assert_eq!(
         f.shell().sent_title(),
         Some("plate (not saved yet) • — PathCraft")
     );
-    f.type_into("Job file", "/w/plate.pcjob.json");
-    f.h.get_by_label("Save as").click();
+    f.dialog.pick("/w/plate.pcjob.json");
+    f.h.get_by_label("Save as…").click();
     f.h.step();
     let title = ViewportCommand::Title("plate.pcjob.json — PathCraft".into());
     assert!(

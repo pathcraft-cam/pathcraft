@@ -616,6 +616,8 @@ impl Shell {
                 // Any node of the job tree (M2b.17), with the editor that edits it.
                 match self.ws.selection.clone() {
                     Selection::None => {
+                        // The job's own properties (M2c.9), while one is open.
+                        self.job_editor(ui);
                         theme::label(ui, "Nothing selected");
                         theme::hint(
                             ui,
@@ -1416,4 +1418,4 @@ mod library_ui;
 mod nodes;
 mod tool_choice;
 use library_ui::demo_presets_note;
-pub(crate) use nodes::{CALCULATE_PROGRAM, EXPORT_PROGRAM, SHOW_GCODE, SHOW_REPORT};
+pub(crate) use nodes::{APPLY_JOB, CALCULATE_PROGRAM, EXPORT_PROGRAM, SHOW_GCODE, SHOW_REPORT};

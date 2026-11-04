@@ -203,8 +203,8 @@ pub(crate) fn load_part(
             Ok((PartGeom::Solid(transform(&mesh, &part.transform)?), diags))
         }
         PartFormat::Dxf | PartFormat::Svg => {
-            let (curves, d) =
-                import_drawing(&path, &bytes, part.source.format, part.units_in_file)?;
+            let units = UnitsIn::Given(part.units_in_file);
+            let (curves, d, _) = import_drawing(&path, &bytes, part.source.format, units)?;
             diags.extend(d);
             let (curves, z) = transform_drawing(curves, &part.transform).map_err(|m| {
                 CommandError::new(code::UNSUPPORTED, format!("{path}: {m}"))
@@ -213,13 +213,13 @@ pub(crate) fn load_part(
             Ok((PartGeom::Drawing { curves, z }, diags))
         }
         PartFormat::Step => {
-            let (mesh, d) = import_step(&path, &bytes, part.units_in_file)
+            let (mesh, d, _) = import_step(&path, &bytes, UnitsIn::Given(part.units_in_file))
                 .map_err(|e| unsupported_here(e, loaded.locate(&format!("{at}/format"))))?;
             diags.extend(d);
             Ok((PartGeom::Solid(transform(&mesh, &part.transform)?), diags))
         }
         PartFormat::ThreeMf => {
-            let (mesh, d) = import_3mf(&path, &bytes, part.units_in_file)?;
+            let (mesh, d, _) = import_3mf(&path, &bytes, UnitsIn::Given(part.units_in_file))?;
             diags.extend(d);
             Ok((PartGeom::Solid(transform(&mesh, &part.transform)?), diags))
         }
@@ -259,61 +259,109 @@ impl PartGeom {
     }
 }
 
+/// The units a part file is read in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UnitsIn {
+    /// The job's `units_in_file`: a file that states other units is an error.
+    Given(pathcraft_job::Units),
+    /// The file's own where it states them (DXF `$INSUNITS`, the SVG root size, STEP's length
+    /// unit, the 3MF model `unit`), mm where it does not (STL): `part.import` without
+    /// `units_in_file`.
+    File,
+}
+
+fn mesh_units(u: pathcraft_job::Units) -> stl::Units {
+    match u {
+        pathcraft_job::Units::Mm => stl::Units::Millimetres,
+        pathcraft_job::Units::Inch => stl::Units::Inches,
+    }
+}
+
+fn job_units(u: stl::Units) -> pathcraft_job::Units {
+    match u {
+        stl::Units::Millimetres => pathcraft_job::Units::Mm,
+        stl::Units::Inches => pathcraft_job::Units::Inch,
+    }
+}
+
+/// `read` in the units `units` names: the given ones, or mm and, when the file states other
+/// units (`stated` finds them in the reader's mismatch error), once more in those. Also the
+/// units it read in.
+fn read_in<T, E>(
+    units: UnitsIn,
+    read: impl Fn(stl::Units) -> Result<T, E>,
+    stated: impl Fn(&E) -> Option<stl::Units>,
+) -> Result<(T, pathcraft_job::Units), E> {
+    let first = match units {
+        UnitsIn::Given(u) => mesh_units(u),
+        UnitsIn::File => stl::Units::Millimetres,
+    };
+    match read(first) {
+        Err(e) if units == UnitsIn::File => match stated(&e) {
+            Some(file) if file != first => read(file).map(|t| (t, job_units(file))),
+            _ => Err(e),
+        },
+        r => r.map(|t| (t, job_units(first))),
+    }
+}
+
 /// Reads a DXF or SVG drawing: every curve in the order it starts in the file (the job's curve
 /// indices), plus the bounding-box diagnostic and import warnings.
 pub(crate) fn import_drawing(
     path: &str,
     bytes: &[u8],
     format: PartFormat,
-    units: pathcraft_job::Units,
-) -> Result<(Vec<Polyline>, Vec<Diagnostic>), CommandError> {
+    units: UnitsIn,
+) -> Result<(Vec<Polyline>, Vec<Diagnostic>, pathcraft_job::Units), CommandError> {
     let at_line = |line: Option<usize>| Location::File {
         path: path.to_owned(),
         pointer: None,
         line,
         column: None,
     };
-    let units = match units {
-        pathcraft_job::Units::Mm => stl::Units::Millimetres,
-        pathcraft_job::Units::Inch => stl::Units::Inches,
-    };
-    let (drawing, summary, warnings) = match format {
+    let (drawing, summary, warnings, read) = match format {
         PartFormat::Dxf => {
-            let (d, r) =
-                pathcraft_import::dxf::read(bytes, units, pathcraft_import::dxf::Limits::default())
-                    .map_err(|e| {
-                        let line = match &e {
-                            pathcraft_import::dxf::DxfError::Syntax { line, .. }
-                            | pathcraft_import::dxf::DxfError::BadNumber { line, .. }
-                            | pathcraft_import::dxf::DxfError::UnitsUnsupported { line, .. }
-                            | pathcraft_import::dxf::DxfError::UnitsMismatch { line, .. }
-                            | pathcraft_import::dxf::DxfError::Unsupported { line, .. }
-                            | pathcraft_import::dxf::DxfError::OutOfRange { line }
-                            | pathcraft_import::dxf::DxfError::Geometry { line, .. } => Some(*line),
-                            _ => None,
-                        };
-                        CommandError::new(code::IMPORT_FAILED, format!("{path}: {e}"))
-                            .at(at_line(line))
-                    })?;
-            (d, r.to_string(), r.warnings)
+            use pathcraft_import::dxf;
+            let read = |u| dxf::read(bytes, u, dxf::Limits::default());
+            let stated = |e: &dxf::DxfError| match e {
+                dxf::DxfError::UnitsMismatch { file, .. } => Some(*file),
+                _ => None,
+            };
+            let ((d, r), read) = read_in(units, read, stated).map_err(|e| {
+                let line = match &e {
+                    dxf::DxfError::Syntax { line, .. }
+                    | dxf::DxfError::BadNumber { line, .. }
+                    | dxf::DxfError::UnitsUnsupported { line, .. }
+                    | dxf::DxfError::UnitsMismatch { line, .. }
+                    | dxf::DxfError::Unsupported { line, .. }
+                    | dxf::DxfError::OutOfRange { line }
+                    | dxf::DxfError::Geometry { line, .. } => Some(*line),
+                    _ => None,
+                };
+                CommandError::new(code::IMPORT_FAILED, format!("{path}: {e}")).at(at_line(line))
+            })?;
+            (d, r.to_string(), r.warnings, read)
         }
         _ => {
-            let (d, r) =
-                pathcraft_import::svg::read(bytes, units, pathcraft_import::svg::Limits::default())
-                    .map_err(|e| {
-                        let line = match &e {
-                            pathcraft_import::svg::SvgError::Xml { line, .. }
-                            | pathcraft_import::svg::SvgError::Syntax { line, .. }
-                            | pathcraft_import::svg::SvgError::Unsupported { line, .. }
-                            | pathcraft_import::svg::SvgError::OutOfRange { line }
-                            | pathcraft_import::svg::SvgError::Geometry { line, .. }
-                            | pathcraft_import::svg::SvgError::TooDeep { line, .. } => Some(*line),
-                            _ => None,
-                        };
-                        CommandError::new(code::IMPORT_FAILED, format!("{path}: {e}"))
-                            .at(at_line(line))
-                    })?;
-            (d, r.to_string(), r.warnings)
+            use pathcraft_import::svg;
+            let read = |u| svg::read(bytes, u, svg::Limits::default());
+            let stated = |e: &svg::SvgError| match e {
+                svg::SvgError::UnitsMismatch { file, .. } => Some(*file),
+                _ => None,
+            };
+            let ((d, r), read) = read_in(units, read, stated).map_err(|e| {
+                let line = match &e {
+                    svg::SvgError::Xml { line, .. }
+                    | svg::SvgError::Syntax { line, .. }
+                    | svg::SvgError::Unsupported { line, .. }
+                    | svg::SvgError::OutOfRange { line }
+                    | svg::SvgError::Geometry { line, .. }
+                    | svg::SvgError::TooDeep { line, .. } => Some(*line),
+                    _ => None,
+                };
+                CommandError::new(code::IMPORT_FAILED, format!("{path}: {e}")).at(at_line(line))
+            })?;
+            (d, r.to_string(), r.warnings, read)
         }
     };
     let mut all: Vec<(usize, bool, Polyline)> = drawing
@@ -359,7 +407,7 @@ pub(crate) fn import_drawing(
             Some(at_line(w.line)),
         ));
     }
-    Ok((curves, diags))
+    Ok((curves, diags, read))
 }
 
 /// Places a drawing in the job frame. Only a rotation about Z, a uniform scale and a
@@ -457,8 +505,8 @@ fn unsupported_here(e: CommandError, at: Location) -> CommandError {
 pub(crate) fn import_step(
     path: &str,
     bytes: &[u8],
-    units: pathcraft_job::Units,
-) -> Result<(Mesh, Vec<Diagnostic>), CommandError> {
+    units: UnitsIn,
+) -> Result<(Mesh, Vec<Diagnostic>, pathcraft_job::Units), CommandError> {
     use pathcraft_import::step;
     let at_line = |line: Option<usize>| Location::File {
         path: path.to_owned(),
@@ -466,15 +514,16 @@ pub(crate) fn import_step(
         line,
         column: None,
     };
-    let units = match units {
-        pathcraft_job::Units::Mm => stl::Units::Millimetres,
-        pathcraft_job::Units::Inch => stl::Units::Inches,
-    };
     let line = |e: &step::StepError| match e {
         step::StepError::TooDeep { line, .. } => Some(*line),
         _ => None,
     };
-    let (mesh, report) = step::read(bytes, units, step::Limits::default()).map_err(|e| {
+    let stated = |e: &step::StepError| match e {
+        step::StepError::UnitsMismatch { file, .. } => Some(*file),
+        _ => None,
+    };
+    let read = |u| step::read(bytes, u, step::Limits::default());
+    let ((mesh, report), read) = read_in(units, read, stated).map_err(|e| {
         CommandError::new(code::IMPORT_FAILED, format!("{path}: {e}")).at(at_line(line(&e)))
     })?;
     let mut diags = vec![Diagnostic::new(
@@ -491,7 +540,7 @@ pub(crate) fn import_step(
             Some(at_line(w.line)),
         ));
     }
-    Ok((mesh, diags))
+    Ok((mesh, diags, read))
 }
 
 /// The tessellation tolerance (mm) of a part read from `format`, when it is a tessellation of a
@@ -510,8 +559,8 @@ pub(crate) fn tessellation_tolerance(format: PartFormat) -> Option<f64> {
 pub(crate) fn import_step(
     path: &str,
     _bytes: &[u8],
-    _units: pathcraft_job::Units,
-) -> Result<(Mesh, Vec<Diagnostic>), CommandError> {
+    _units: UnitsIn,
+) -> Result<(Mesh, Vec<Diagnostic>, pathcraft_job::Units), CommandError> {
     Err(CommandError::new(
         code::UNSUPPORTED,
         format!(
@@ -525,8 +574,8 @@ pub(crate) fn import_step(
 pub(crate) fn import_3mf(
     path: &str,
     bytes: &[u8],
-    units: pathcraft_job::Units,
-) -> Result<(Mesh, Vec<Diagnostic>), CommandError> {
+    units: UnitsIn,
+) -> Result<(Mesh, Vec<Diagnostic>, pathcraft_job::Units), CommandError> {
     use pathcraft_import::threemf;
     let at = |line: Option<usize>| Location::File {
         path: path.to_owned(),
@@ -534,11 +583,12 @@ pub(crate) fn import_3mf(
         line,
         column: None,
     };
-    let units = match units {
-        pathcraft_job::Units::Mm => stl::Units::Millimetres,
-        pathcraft_job::Units::Inch => stl::Units::Inches,
+    let stated = |e: &threemf::ThreeMfError| match e {
+        threemf::ThreeMfError::UnitsMismatch { file, .. } => Some(file.family()),
+        _ => None,
     };
-    let (mesh, report) = threemf::read(bytes, units, threemf::Limits::default()).map_err(|e| {
+    let read = |u| threemf::read(bytes, u, threemf::Limits::default());
+    let ((mesh, report), read) = read_in(units, read, stated).map_err(|e| {
         // These messages give lines of the model part inside the package, not of the file.
         let in_model = matches!(
             e,
@@ -574,7 +624,7 @@ pub(crate) fn import_3mf(
             Some(at(None)),
         ));
     }
-    Ok((mesh, diags))
+    Ok((mesh, diags, read))
 }
 
 /// Applies a row-major 3×4 affine transform to every vertex. A mirror (negative determinant)
