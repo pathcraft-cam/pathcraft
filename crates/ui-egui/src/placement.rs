@@ -1,6 +1,7 @@
 //! Placement (M2b.16, UX-9 of the UI review, D59): the part inspector's presets that place a
-//! part on the selected setup's stock, and the notices for a part outside its setup's stock and
-//! a stock larger than the machine's travel.
+//! part on the selected setup's stock, drawn as a picker (M2c.8, `placement/picker.rs`), and
+//! the notices for a part outside its setup's stock and a stock larger than the machine's
+//! travel.
 //!
 //! Everything here is worked out from what the shell already has: the 3D view's scene of the
 //! selected setup (`view.scene`: each part's box and the stock box in the setup's workpiece
@@ -51,123 +52,172 @@ const IDENTITY: [[f64; 4]; 3] = [
 /// A setup's orientation when the job gives none (the identity rotation).
 const ROT_IDENTITY: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
-/// A side of the stock in X or Y.
+/// Where along one of the stock's axes a part goes: its low side on the stock's, its middle
+/// over the stock's middle, or its high side on the stock's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Side {
+pub enum Pos {
     Min,
+    Mid,
     Max,
 }
 
-/// One way to place a part on the stock.
+impl Pos {
+    /// Low to high.
+    pub const ALL: [Pos; 3] = [Pos::Min, Pos::Mid, Pos::Max];
+
+    fn index(self) -> usize {
+        match self {
+            Pos::Min => 0,
+            Pos::Mid => 1,
+            Pos::Max => 2,
+        }
+    }
+}
+
+/// One way to place a part on the stock. The picker (`placement/picker.rs`) offers [`Preset::Xy`] as a
+/// 3 × 3 grid (the stock seen from above) and [`Preset::Z`] as three levels (the stock seen
+/// from the front); [`Preset::CentreOnTop`] (both at once, the usual place of a drawing) and
+/// [`Preset::Origin`] (no place on the stock) are buttons beside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Preset {
-    /// Its middle over the stock's middle in X and Y; its height stays.
-    Centre,
+    /// In X and Y only: a corner, the middle of an edge or the centre (min X is the left, min
+    /// Y the front, as the origin corner picker says); its height stays.
+    Xy { x: Pos, y: Pos },
+    /// In Z only: its top on the stock's top, its middle at the stock's half height, or its
+    /// bottom on the stock's bottom (in the setup's frame); X and Y stay.
+    Z(Pos),
     /// Centred in X and Y, its top on the stock's top.
     CentreOnTop,
-    /// Its top on the stock's top; X and Y stay.
-    Top,
-    /// Its bottom on the stock's bottom; X and Y stay.
-    Bottom,
-    /// Its corner on the stock's corner in X and Y (min X is the left, min Y the front, as the
-    /// origin corner picker says); its height stays.
-    Corner { x: Side, y: Side },
     /// Its own zero (the file's 0, 0, 0) on the setup's coordinate origin.
     Origin,
 }
 
-pub const CENTRE: &str = "Centre on the stock";
+pub const BACK_LEFT: &str = "Place: back left corner";
+pub const BACK: &str = "Place: middle of the back";
+pub const BACK_RIGHT: &str = "Place: back right corner";
+pub const LEFT: &str = "Place: middle of the left side";
+pub const CENTRE: &str = "Place: centre";
+pub const RIGHT: &str = "Place: middle of the right side";
+pub const FRONT_LEFT: &str = "Place: front left corner";
+pub const FRONT: &str = "Place: middle of the front";
+pub const FRONT_RIGHT: &str = "Place: front right corner";
+pub const TOP: &str = "Place: top on the stock's top";
+pub const MIDDLE: &str = "Place: middle at the stock's half height";
+pub const BOTTOM: &str = "Place: bottom on the stock's bottom";
 pub const CENTRE_ON_TOP: &str = "Centre on the stock top";
-pub const TOP: &str = "Top on the stock top";
-pub const BOTTOM: &str = "Bottom on the stock bottom";
-pub const FRONT_LEFT: &str = "Front left corner";
-pub const FRONT_RIGHT: &str = "Front right corner";
-pub const BACK_LEFT: &str = "Back left corner";
-pub const BACK_RIGHT: &str = "Back right corner";
 pub const ORIGIN: &str = "Part zero on the origin";
 
+/// The grid's labels, `[y][x]`, low to high.
+const GRID_LABELS: [[&str; 3]; 3] = [
+    [FRONT_LEFT, FRONT, FRONT_RIGHT],
+    [LEFT, CENTRE, RIGHT],
+    [BACK_LEFT, BACK, BACK_RIGHT],
+];
+
+/// The prefix of the picker's labels, which the words of a summary leave out.
+const PLACE: &str = "Place: ";
+
 impl Preset {
-    /// Every preset, in the order the inspector shows them.
-    pub const ALL: [Preset; 9] = [
-        Preset::CentreOnTop,
-        Preset::Centre,
-        Preset::Top,
-        Preset::Bottom,
-        Preset::Corner {
-            x: Side::Min,
-            y: Side::Max,
-        },
-        Preset::Corner {
-            x: Side::Max,
-            y: Side::Max,
-        },
-        Preset::Corner {
-            x: Side::Min,
-            y: Side::Min,
-        },
-        Preset::Corner {
-            x: Side::Max,
-            y: Side::Min,
-        },
-        Preset::Origin,
+    /// The picker's grid as it is drawn, seen from above: the back row first, left to right.
+    pub const GRID: [Preset; 9] = {
+        let mut out = [Preset::CentreOnTop; 9];
+        let mut i = 0;
+        while i < 9 {
+            let y = [Pos::Max, Pos::Mid, Pos::Min][i / 3];
+            let x = Pos::ALL[i % 3];
+            out[i] = Preset::Xy { x, y };
+            i += 1;
+        }
+        out
+    };
+
+    /// The picker's Z levels as they are drawn, top first.
+    pub const LEVELS: [Preset; 3] = [
+        Preset::Z(Pos::Max),
+        Preset::Z(Pos::Mid),
+        Preset::Z(Pos::Min),
     ];
 
-    /// The button's text and accessibility label.
+    /// The buttons beside the picker.
+    pub const BUTTONS: [Preset; 2] = [Preset::CentreOnTop, Preset::Origin];
+
+    /// Every preset: the grid, the levels and the buttons.
+    pub fn all() -> impl Iterator<Item = Preset> {
+        Preset::GRID
+            .into_iter()
+            .chain(Preset::LEVELS)
+            .chain(Preset::BUTTONS)
+    }
+
+    /// The accessibility label of its cell or button, which tests and agents click it by.
     pub fn label(self) -> &'static str {
         match self {
-            Preset::Centre => CENTRE,
+            Preset::Xy { x, y } => GRID_LABELS[y.index()][x.index()],
+            Preset::Z(Pos::Max) => TOP,
+            Preset::Z(Pos::Mid) => MIDDLE,
+            Preset::Z(Pos::Min) => BOTTOM,
             Preset::CentreOnTop => CENTRE_ON_TOP,
-            Preset::Top => TOP,
-            Preset::Bottom => BOTTOM,
-            Preset::Corner {
-                x: Side::Min,
-                y: Side::Min,
-            } => FRONT_LEFT,
-            Preset::Corner {
-                x: Side::Max,
-                y: Side::Min,
-            } => FRONT_RIGHT,
-            Preset::Corner {
-                x: Side::Min,
-                y: Side::Max,
-            } => BACK_LEFT,
-            Preset::Corner {
-                x: Side::Max,
-                y: Side::Max,
-            } => BACK_RIGHT,
             Preset::Origin => ORIGIN,
         }
+    }
+
+    /// Its name in words, for a summary or a note: the label without "Place: ", lower case.
+    pub fn name(self) -> String {
+        let l = self.label();
+        l.strip_prefix(PLACE).unwrap_or(l).to_lowercase()
     }
 
     /// What it does, in a sentence (its tooltip); `drawing` for a flat part.
     pub fn what(self, drawing: bool, register: &str) -> String {
         let top = if drawing { "its plane" } else { "its top" };
         let bottom = if drawing { "its plane" } else { "its bottom" };
+        let middle = if drawing { "its plane" } else { "its middle" };
         match self {
-            Preset::Centre => {
-                "Its middle over the stock's middle in X and Y; its height stays.".to_owned()
-            }
-            Preset::CentreOnTop => format!(
-                "Centred on the stock in X and Y, {top} on the stock's top (+Z of the setup's \
-                 frame)."
+            Preset::Xy {
+                x: Pos::Mid,
+                y: Pos::Mid,
+            } => "Its middle over the stock's middle in X and Y; its height stays.".to_owned(),
+            Preset::Xy { x: Pos::Mid, y } => format!(
+                "Against the stock's {}, its middle over the stock's middle in X; its height \
+                 stays.",
+                if y == Pos::Max {
+                    "back (Y max)"
+                } else {
+                    "front (Y min)"
+                }
             ),
-            Preset::Top => format!(
+            Preset::Xy { x, y: Pos::Mid } => format!(
+                "Against the stock's {}, its middle over the stock's middle in Y; its height \
+                 stays.",
+                if x == Pos::Max {
+                    "right side (X max)"
+                } else {
+                    "left side (X min)"
+                }
+            ),
+            Preset::Xy { .. } => format!(
+                "Its {} on the stock's (left is X min, front Y min); its height stays.",
+                self.name()
+            ),
+            Preset::Z(Pos::Max) => format!(
                 "{} on the stock's top (+Z of the setup's frame); X and Y stay.",
                 capital(top)
             ),
-            Preset::Bottom => format!(
+            Preset::Z(Pos::Mid) => format!(
+                "{} halfway up the stock (along Z of the setup's frame); X and Y stay.",
+                capital(middle)
+            ),
+            Preset::Z(Pos::Min) => format!(
                 "{} on the stock's bottom (−Z of the setup's frame); X and Y stay.",
                 capital(bottom)
             ),
-            Preset::Corner { .. } => {
-                let corner = self.label().trim_end_matches(" corner").to_lowercase();
-                format!(
-                    "Its {corner} corner on the stock's (left is X min, front Y min); its \
-                     height stays."
-                )
-            }
+            Preset::CentreOnTop => format!(
+                "Centred on the stock in X and Y, {top} on the stock's top (+Z of the setup's \
+                 frame): the centre and the top of the picker in one step."
+            ),
             Preset::Origin => format!(
-                "Its own zero (0, 0, 0 in the file) on the setup's coordinate origin ({register})."
+                "Its own zero (0, 0, 0 in the file) on the setup's coordinate origin \
+                 ({register}); it has no place on the picker's stock."
             ),
         }
     }
@@ -183,19 +233,23 @@ fn capital(s: &str) -> String {
 /// The move in the workpiece frame that puts `part` where `preset` says on `stock`; `None`
 /// for [`Preset::Origin`], which is a place of its own ([`placed`]).
 pub fn shift(preset: Preset, part: &Bounds, stock: &Bounds) -> Option<[f64; 3]> {
-    let centre = |i: usize| (stock.min[i] + stock.max[i] - part.min[i] - part.max[i]) / 2.0;
-    let to = |i: usize, side: Side| match side {
-        Side::Min => stock.min[i] - part.min[i],
-        Side::Max => stock.max[i] - part.max[i],
+    let to = |i: usize, pos: Pos| match pos {
+        Pos::Min => stock.min[i] - part.min[i],
+        Pos::Mid => (stock.min[i] + stock.max[i] - part.min[i] - part.max[i]) / 2.0,
+        Pos::Max => stock.max[i] - part.max[i],
     };
     Some(match preset {
-        Preset::Centre => [centre(0), centre(1), 0.0],
-        Preset::CentreOnTop => [centre(0), centre(1), to(2, Side::Max)],
-        Preset::Top => [0.0, 0.0, to(2, Side::Max)],
-        Preset::Bottom => [0.0, 0.0, to(2, Side::Min)],
-        Preset::Corner { x, y } => [to(0, x), to(1, y), 0.0],
+        Preset::Xy { x, y } => [to(0, x), to(1, y), 0.0],
+        Preset::Z(z) => [0.0, 0.0, to(2, z)],
+        Preset::CentreOnTop => [to(0, Pos::Mid), to(1, Pos::Mid), to(2, Pos::Max)],
         Preset::Origin => return None,
     })
+}
+
+/// Does `part` sit where `preset` puts it (within [`SLACK`])? The picker shows such a cell
+/// selected; never for [`Preset::Origin`].
+pub fn sits(preset: Preset, part: &Bounds, stock: &Bounds) -> bool {
+    shift(preset, part, stock).is_some_and(|d| d.iter().all(|v| v.abs() <= SLACK))
 }
 
 /// `x` on the [`ROUND`] grid, never `-0`.
@@ -505,9 +559,9 @@ impl Shell {
         })
     }
 
-    /// The part inspector's presets (above its editor): each one `job.edit` of the part's
-    /// transform. `dirty` says the part's editor holds values not applied yet: a preset would
-    /// replace them, so it waits.
+    /// The part inspector's presets (above its editor), the picker and its two buttons: each
+    /// one `job.edit` of the part's transform. `dirty` says the part's editor holds values not
+    /// applied yet: a preset would replace them, so it waits.
     pub(crate) fn placement_ui(&mut self, ui: &mut Ui, index: usize, part: &Value, dirty: bool) {
         let id = part["id"].as_str().unwrap_or_default().to_owned();
         let placing = self.placing(&id).and_then(|p| {
@@ -555,45 +609,47 @@ impl Shell {
                 }
             }
             let enabled = placing.is_ok();
-            let mut button = |ui: &mut Ui, preset: Preset| {
-                let mut b = ActionButton::new(preset.label()).small();
-                if preset == Preset::CentreOnTop {
-                    b = b.primary();
-                }
-                let tip = format!(
+            let why = placing.as_ref().err();
+            let tip = |preset: Preset| {
+                format!(
                     "{}\n{}",
                     preset.what(drawing, &register),
                     crate::actions::tooltip(preset.label()).unwrap_or_default()
-                );
-                let r = ui.add_enabled(enabled, b);
-                let r = match &placing {
-                    Ok(_) => r.on_hover_text(tip),
-                    Err(why) => r.on_disabled_hover_text(format!("{tip}\n{why}")),
-                };
-                if r.clicked() {
-                    clicked = Some(preset);
-                }
+                )
             };
+            let at = |preset: Preset| {
+                placing
+                    .as_ref()
+                    .is_ok_and(|p| sits(preset, &p.part.bounds, &p.stock))
+            };
+            let look = picker::Look {
+                enabled,
+                drawing,
+                why: why.map(String::as_str),
+            };
+            let id = egui::Id::unique(("placement picker", index));
+            clicked = picker::picker(ui, id, &look, &at, &tip);
+            theme::hint(
+                ui,
+                "Click a spot for X and Y, a level for Z: each moves the part along those axes \
+                 only. A filled one is where the part sits now.",
+            );
             ui.horizontal_wrapped(|ui| {
-                for p in [
-                    Preset::CentreOnTop,
-                    Preset::Centre,
-                    Preset::Top,
-                    Preset::Bottom,
-                ] {
-                    button(ui, p);
+                for preset in Preset::BUTTONS {
+                    let mut b = ActionButton::new(preset.label()).small();
+                    if preset == Preset::CentreOnTop {
+                        b = b.primary();
+                    }
+                    let r = ui.add_enabled(enabled, b);
+                    let r = match why {
+                        None => r.on_hover_text(tip(preset)),
+                        Some(why) => r.on_disabled_hover_text(format!("{}\n{why}", tip(preset))),
+                    };
+                    if r.clicked() {
+                        clicked = Some(preset);
+                    }
                 }
             });
-            // The corners as they lie seen from above: back row first.
-            ui.horizontal(|ui| {
-                button(ui, Preset::ALL[4]);
-                button(ui, Preset::ALL[5]);
-            });
-            ui.horizontal(|ui| {
-                button(ui, Preset::ALL[6]);
-                button(ui, Preset::ALL[7]);
-            });
-            button(ui, Preset::Origin);
         });
         if let (Some(preset), Ok(p)) = (clicked, placing) {
             self.place(index, part, preset, &p);
@@ -612,7 +668,7 @@ impl Shell {
                 self.msgs.push(
                     pathcraft_engine::Severity::Error,
                     code::CANNOT_PLACE,
-                    format!("{}: {e}", preset.label()),
+                    format!("Place part {id} ({}): {e}", preset.name()),
                     Some(Location::Job {
                         pointer: format!("/parts/{index}/transform"),
                     }),
@@ -627,7 +683,7 @@ impl Shell {
                 code::NOTHING_CHANGED,
                 format!(
                     "Part {id} is already there ({}); no command was sent",
-                    preset.label().to_lowercase()
+                    preset.name()
                 ),
                 None,
                 None,
@@ -643,9 +699,9 @@ impl Shell {
                     "value": new,
                 }],
                 "summary": format!(
-                    "place part {id}: {} of setup {}",
-                    preset.label().to_lowercase(),
-                    p.setup
+                    "place part {id} on the stock of setup {}: {}",
+                    p.setup,
+                    preset.name()
                 ),
             }),
         );
@@ -717,6 +773,8 @@ impl Shell {
         out
     }
 }
+
+mod picker;
 
 #[cfg(test)]
 mod tests;

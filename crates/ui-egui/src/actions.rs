@@ -102,15 +102,22 @@ pub const ACTIONS: &[Action] = &[
     op_apply("Apply operation", &["job.validate", "op.update"]),
     act("Apply part", &["job.validate", "job.edit"]),
     act("Remove part", &["job.edit"]),
-    // The part's placement presets (M2b.16): each one `job.edit` of its transform.
-    act(crate::placement::CENTRE_ON_TOP, &["job.edit"]),
-    act(crate::placement::CENTRE, &["job.edit"]),
-    act(crate::placement::TOP, &["job.edit"]),
-    act(crate::placement::BOTTOM, &["job.edit"]),
+    // The part's placement presets (M2b.16): each one `job.edit` of its transform. The picker
+    // (M2c.8) draws the nine places in X and Y and the three levels in Z; *Centre on the stock
+    // top* and *Part zero on the origin* are buttons beside it.
     act(crate::placement::BACK_LEFT, &["job.edit"]),
+    act(crate::placement::BACK, &["job.edit"]),
     act(crate::placement::BACK_RIGHT, &["job.edit"]),
+    act(crate::placement::LEFT, &["job.edit"]),
+    act(crate::placement::CENTRE, &["job.edit"]),
+    act(crate::placement::RIGHT, &["job.edit"]),
     act(crate::placement::FRONT_LEFT, &["job.edit"]),
+    act(crate::placement::FRONT, &["job.edit"]),
     act(crate::placement::FRONT_RIGHT, &["job.edit"]),
+    act(crate::placement::TOP, &["job.edit"]),
+    act(crate::placement::MIDDLE, &["job.edit"]),
+    act(crate::placement::BOTTOM, &["job.edit"]),
+    act(crate::placement::CENTRE_ON_TOP, &["job.edit"]),
     act(crate::placement::ORIGIN, &["job.edit"]),
     // The 3D view's picked contours as the operation's geometry selection (M2b.6).
     act(crate::selection::USE_PICKED_CONTOURS, &["op.update"]),
@@ -219,18 +226,16 @@ pub const OPENERS: &[(&str, &str)] = &[
 /// either. The job tree's placeholder rows (M2b.18) only navigate: they are in
 /// [`LOCAL_PREFIXES`].
 pub const LOCAL: &[&str] = &[
+    // A new item's Cancel closes its editor; an existing item's (M2c.2, *Revert* before it)
+    // loads the form again from the job. Nothing is sent.
     "Cancel new operation",
     "Cancel new setup",
-    // An editor's Revert (M2b.20): the form loaded again from the job, nothing sent.
-    "Revert operation",
-    "Revert setup",
-    "Revert part",
-    "Revert tool",
-    "Revert new operation",
-    "Revert new setup",
-    "Revert new tool",
-    "Revert job",
     crate::editors::CANCEL_NEW_TOOL,
+    "Cancel operation",
+    "Cancel setup",
+    "Cancel part",
+    "Cancel job",
+    "Cancel tool",
     "Fit",
     "Top",
     "Front",
@@ -305,6 +310,17 @@ pub const LOCAL: &[&str] = &[
     crate::panels::EXPAND_INSPECTOR,
     crate::panels::COLLAPSE_BOTTOM,
     crate::panels::EXPAND_BOTTOM,
+    // The Preferences (M2c.4): the Job tab's button opens the dialog; its buttons change the
+    // preferences and the settings store only (*New job* then runs its `job.new` with the
+    // default machine, a new setup its `job.edit` with the default material). Its choices and
+    // its checkbox are no buttons and run nothing either.
+    crate::prefs::PREFERENCES,
+    crate::prefs::APPLY,
+    crate::prefs::CANCEL,
+    crate::prefs::CHOOSE_JOBS,
+    crate::prefs::CLEAR_JOBS,
+    crate::prefs::CHOOSE_PARTS,
+    crate::prefs::CLEAR_PARTS,
 ];
 
 /// Buttons that run no command, by the start of their label: a list item's removal in a form
@@ -354,7 +370,7 @@ pub enum When {
     /// *Ctrl+S*, *Ctrl+Shift+S*).
     Always,
     /// While no text field has focus: a text field undoes and redoes its own typing with
-    /// *Ctrl+Z* and *Ctrl+Y*.
+    /// *Ctrl+Z* and *Ctrl+Y*; *Ctrl+,* (the Preferences) waits until the typing is done.
     NotTyping,
     /// While no widget has keyboard focus: a focused field or button takes the key itself
     /// (*Space*, *F*, the digits, the left and right arrows). The job tree's arrow keys, Home,
@@ -466,6 +482,13 @@ pub const SHORTCUTS: &[Shortcut] = &[
         egui::Key::J,
         &[crate::panels::COLLAPSE_BOTTOM, crate::panels::EXPAND_BOTTOM],
         When::Always,
+    ),
+    // The Preferences dialog (M2c.4); not while typing, where the key is the field's.
+    key(
+        CTRL,
+        egui::Key::Comma,
+        &[crate::prefs::PREFERENCES],
+        When::NotTyping,
     ),
 ];
 
@@ -608,5 +631,9 @@ mod tests {
         ] {
             assert_eq!(text(label).as_deref(), Some(key), "{label}");
         }
+        assert_eq!(
+            text(crate::prefs::PREFERENCES).as_deref(),
+            Some("Ctrl+Comma")
+        );
     }
 }

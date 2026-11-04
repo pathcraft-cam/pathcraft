@@ -440,3 +440,49 @@ fn layout_bytes_round_trip() {
     }
     assert_eq!(Pane::of_label("Collapse"), None);
 }
+
+/// The bottom panel keeps its height whichever tab it shows (the owner's UI review), also where
+/// a tab has only a line to show ("No program yet"), which shrank the panel to it before: on
+/// the start screen and the pocket job at each stage, the last one calculated, at every window
+/// size of the layout tests.
+#[test]
+fn the_bottom_panel_keeps_its_height_across_tabs() {
+    use crate::harness::PocketStage;
+    fn heights(h: &mut Harness<'_, Shell>, state: &str, out: &mut Vec<(String, f32)>) {
+        for tab in BottomTab::ALL {
+            click(h, tab.label());
+            let y = h.state().regions().bottom.height();
+            out.push((format!("{state}, {}", tab.label()), y));
+        }
+    }
+    let stages = [
+        None,
+        Some(PocketStage::Job),
+        Some(PocketStage::Setup),
+        Some(PocketStage::Operation),
+    ];
+    for size in [[800.0, 600.0], WINDOW, [1920.0, 1080.0]] {
+        let mut seen = Vec::new();
+        for (i, stage) in stages.into_iter().enumerate() {
+            let settings = MemSettings::over(&SharedHost::default());
+            let shell = shell_with(host()).with_settings(Box::new(settings));
+            let mut h = harness_sized(shell, size);
+            if let Some(stage) = stage {
+                let mut s = Script::new(&mut h);
+                if let Err(e) = crate::harness::build_pocket_job_to(&mut s, PART_PATH, stage) {
+                    panic!("{e}");
+                }
+            }
+            heights(&mut h, &format!("{stage:?}"), &mut seen);
+            if i + 1 == stages.len() {
+                click(&mut h, "Calculate all");
+                heights(&mut h, "calculated", &mut seen);
+            }
+        }
+        let first = seen.first().map_or(0.0, |(_, y)| *y);
+        assert!(
+            seen.iter().all(|(_, y)| (y - first).abs() < 0.5),
+            "{size:?}: {seen:?}"
+        );
+    }
+}

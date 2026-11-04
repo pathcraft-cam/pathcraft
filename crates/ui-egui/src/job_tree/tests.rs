@@ -492,3 +492,55 @@ fn texts_name_the_stock_origin_workholding_and_clearance() {
         "Cylinder (rotary work)"
     );
 }
+
+/// The shapes the shell painted last frame, in paint order, `Shape::Vec`s flattened.
+fn painted(h: &Harness<'_, Shell>) -> Vec<egui::Shape> {
+    fn walk(s: &egui::Shape, out: &mut Vec<egui::Shape>) {
+        match s {
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            s => out.push(s.clone()),
+        }
+    }
+    let mut out = Vec::new();
+    for c in &h.output().shapes {
+        walk(&c.shape, &mut out);
+    }
+    out
+}
+
+/// Whether `s` is a line of the fold chevron inside `fold`.
+fn chevron_line(s: &egui::Shape, fold: egui::Rect) -> bool {
+    let chevron_color = |c| c == theme::color::HINT || c == theme::color::TEXT;
+    match s {
+        egui::Shape::Path(p) => {
+            matches!(p.stroke.color, egui::epaint::ColorMode::Solid(c) if chevron_color(c))
+                && !p.points.is_empty()
+                && p.points.iter().all(|q| fold.contains(*q))
+        }
+        _ => false,
+    }
+}
+
+/// A selected row keeps its fold chevron (the owner's UI review): the chevron is painted after
+/// the row's selection background, which covered it before.
+#[test]
+fn a_selected_row_keeps_its_fold_chevron() {
+    let mut h = pocket_job();
+    click(&mut h, "Job");
+    click(&mut h, "Setup top");
+    assert_eq!(h.state().selection(), &Selection::Setup("top".into()));
+    let fold = h.get_by_label(&format!("{FOLD}Setup top")).rect();
+    let shapes = painted(&h);
+    let background = shapes.iter().rposition(|s| {
+        matches!(s, egui::Shape::Rect(r)
+            if r.fill == theme::color::SELECTION && r.rect.contains_rect(fold))
+    });
+    let chevron = shapes.iter().rposition(|s| chevron_line(s, fold));
+    let (Some(background), Some(chevron)) = (background, chevron) else {
+        panic!("background {background:?}, chevron {chevron:?}");
+    };
+    assert!(
+        chevron > background,
+        "chevron {chevron} under background {background}"
+    );
+}
