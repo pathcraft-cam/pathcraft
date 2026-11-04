@@ -1,7 +1,8 @@
 # Windows counterpart of install-tools.sh: sets up a fresh Windows machine to build PathCraft and
 # run `cargo xtask ci`:
 #   1. the MSVC build tools (C++ workload, Windows SDK), which Rust's Windows target links with;
-#      installed through winget when missing (a large download; Windows asks for administrator
+#      installed through winget when missing, or added to an existing Visual Studio or Build
+#      Tools installation that lacks them (a large download; Windows asks for administrator
 #      rights);
 #   2. rustup, when missing (rustup-init.exe from static.rust-lang.org, checked against the
 #      checksum published beside it), then the toolchain pinned in rust-toolchain.toml;
@@ -53,6 +54,24 @@ try {
     if (Test-Path $vswhere) {
         $msvc = & $vswhere -products * -latest -property installationPath `
             -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64
+    }
+    # A Visual Studio or Build Tools installation without the C++ tools gets the workload added
+    # (winget would only report it as installed).
+    $existing = $null
+    if ((-not $msvc) -and (Test-Path $vswhere)) {
+        $existing = & $vswhere -products * -latest -property installationPath
+    }
+    if ((-not $msvc) -and $existing) {
+        Write-Host "install-tools: adding the C++ build tools to $existing (Windows asks for administrator rights)"
+        $installer = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\setup.exe'
+        $p = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @(
+            'modify', '--installPath', "`"$existing`"",
+            '--add', 'Microsoft.VisualStudio.Workload.VCTools', '--includeRecommended',
+            '--passive', '--norestart')
+        if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) {
+            throw "the Visual Studio Installer could not add the C++ build tools (exit code $($p.ExitCode))"
+        }
+        $msvc = $existing
     }
     if (-not $msvc) {
         if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
