@@ -376,7 +376,24 @@ impl<'h, 'a> Script<'h, 'a> {
     /// selected ribbon tab's popover for a typed path (M2b.19) and that popover is closed: a
     /// user opens it to type the path, so the scripts keep typing into "Part file" and
     /// clicking "Import part".
+    ///
+    /// The same for a row of a setup's properties in the job tree, which start folded
+    /// (M2c.6): a user unfolds the group first, a step of its own, so the scripts keep clicking
+    /// "Stock of top".
     fn reveal(&mut self, label: &str) {
+        if let Some(group) = crate::job_tree::properties_group(label)
+            && self.h.state().tree_row(label).is_none()
+            && self
+                .h
+                .state()
+                .tree_row(&group)
+                .is_some_and(|r| r.folded == Some(true))
+        {
+            let unfold = format!("{}{group}", crate::job_tree::UNFOLD);
+            let from = self.h.state().log().len();
+            self.press(&unfold);
+            self.record(&unfold, from);
+        }
         let tab = self.h.state().ribbon_tab();
         let in_popover = crate::ribbon::IN_POPOVER
             .iter()
@@ -524,6 +541,53 @@ impl<'h, 'a> Script<'h, 'a> {
         self.h.event(egui::Event::ModifiersChanged(Modifiers::NONE));
         self.h.run();
         self.record(label, from);
+    }
+
+    /// Drags the widget labelled `from` with the primary button to `to` (points), in a few
+    /// moves, and drops it there: a step labelled `label` (a [`crate::actions::GESTURES`]
+    /// name), the job tree's drag of an operation's row (M2c.7).
+    pub fn drag(&mut self, label: &str, from: &str, to: egui::Pos2) {
+        let start = self.log_len();
+        self.hold(from, to);
+        self.h.event(egui::Event::PointerButton {
+            pos: to,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        self.h.run();
+        self.h.remove_cursor();
+        self.h.run();
+        self.record(label, start);
+    }
+
+    /// Presses the primary button on the widget labelled `from` and moves the pointer to `to`
+    /// in a few moves, keeping the button down: a drag in progress (for a snapshot). It is no
+    /// step; [`Script::drag`] drops it.
+    pub fn hold(&mut self, from: &str, to: egui::Pos2) {
+        self.node(from).scroll_to_me();
+        self.h.run();
+        let at = self.node(from).rect().center();
+        self.h.hover_at(at);
+        self.h.run();
+        self.h.drag_at(at);
+        self.h.run();
+        for k in 1..=4u8 {
+            self.h.hover_at(at.lerp(to, f32::from(k) / 4.0));
+            self.h.run();
+        }
+    }
+
+    /// Where to drop a dragged row of the job tree for it to go just before the row labelled
+    /// `row` (`after`: just after it): a quarter of a row above or below the row's middle.
+    pub fn tree_drop_point(&self, row: &str, after: bool) -> egui::Pos2 {
+        let r = self.h.get_by_label(row).rect();
+        let dy = crate::job_tree::ROW_HEIGHT / 4.0;
+        r.center() + egui::vec2(0.0, if after { dy } else { -dy })
+    }
+
+    fn log_len(&self) -> usize {
+        self.h.state().log().len()
     }
 
     /// Drops files onto the window (a step labelled `label`, a [`crate::actions::DROPS`] name).

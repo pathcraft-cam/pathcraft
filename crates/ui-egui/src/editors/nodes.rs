@@ -248,16 +248,44 @@ impl Shell {
             Todo::Machine => self.machine_editor(ui),
             Todo::Part => self.parts_overview(ui),
             Todo::Setup => self.new_setup_editor(ui),
-            Todo::Operation(s) => {
-                selection_header(ui, Icon::Operation, &format!("Operations of setup {s}"));
-                theme::hint(
-                    ui,
-                    "Facing, Profile, Pocket and Drill for drawings and flat work, Z-level \
-                     roughing, Raster finishing and Waterline for 3D parts: each Add button of \
-                     the Toolpaths tab opens the new operation's editor here.",
-                );
-            }
+            Todo::Operation(s) => self.operations_overview(ui, s),
             Todo::Calculate(s) => self.program_inspector(ui, s),
+        }
+    }
+
+    /// A setup's operations as a group (its Operations row in the job tree, M2c.6, and the
+    /// placeholder for one): where one is added, and the operations in run order with their
+    /// status.
+    pub(super) fn operations_overview(&mut self, ui: &mut Ui, setup: &str) {
+        selection_header(ui, Icon::Operation, &format!("Operations of setup {setup}"));
+        theme::hint(
+            ui,
+            "Facing, Profile, Pocket and Drill for drawings and flat work, Z-level \
+             roughing, Raster finishing and Waterline for 3D parts: each Add button of \
+             the Toolpaths tab opens the new operation's editor here.",
+        );
+        let Some(j) = &self.ws.job else { return };
+        let Some(i) = j.setup_index(setup) else {
+            return;
+        };
+        let ops: Vec<(String, String)> = j
+            .ops(i)
+            .iter()
+            .map(|o| {
+                let id = o["id"].as_str().unwrap_or_default().to_owned();
+                let kind = super::op_kind(o);
+                (id, kind)
+            })
+            .collect();
+        if ops.is_empty() {
+            theme::label(ui, "No operations yet");
+        }
+        for (id, kind) in ops {
+            let status = self
+                .op_status_view(&id)
+                .map(|st| format!(" · {}", st.text))
+                .unwrap_or_default();
+            theme::label(ui, format!("{}{status}", labels::op_name(&id, &kind)));
         }
     }
 

@@ -165,14 +165,16 @@ fn placeholders_come_and_go_as_the_job_fills() {
         assert_eq!(todos(&h), want, "{stage:?}");
         check_next(&h);
         if stage == PocketStage::Setup {
-            // Under the setup, before its program.
+            // Under the setup's operations, before its program.
             let rows = labels(&h);
             let at = rows
                 .iter()
                 .position(|l| l == "To do: add an operation to top")
                 .unwrap();
             assert_eq!(rows[at + 1], "Program of top");
-            assert_eq!(row(&h, &rows[at]).depth, 1);
+            // In the setup's operations (M2c.6).
+            assert_eq!(rows[at - 1], "Operations of top");
+            assert_eq!(row(&h, &rows[at]).depth, 2);
         }
         if stage == PocketStage::Operation {
             // Under the program, which says why.
