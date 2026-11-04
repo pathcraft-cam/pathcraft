@@ -62,7 +62,7 @@ fn without_a_job_there_is_no_tree() {
 /// program, its status; every label is a tree label and appears once.
 #[test]
 fn the_tree_shows_the_job_in_shop_order() {
-    let h = pocket_job();
+    let mut h = pocket_job();
     assert_eq!(
         labels(&h),
         [
@@ -73,10 +73,9 @@ fn the_tree_shows_the_job_in_shop_order() {
             PARTS,
             "Part plate",
             "Setup top",
-            "Stock of top",
-            "Origin of top",
-            "Workholding of top",
-            "Clearance of top",
+            // Its properties, folded, and its operations, each a group (M2c.6).
+            "Properties of top",
+            "Operations of top",
             "Operation pocket",
             "Program of top",
             // Not calculated yet: the placeholder for it, the next step (M2b.18).
@@ -94,18 +93,35 @@ fn the_tree_shows_the_job_in_shop_order() {
             "Parts, 1 part",
             "plate, DXF drawing · mm",
             "Setup top",
-            "Stock, Aluminium · box 80 × 60 × 15 mm",
-            "Origin, top front left corner · G54",
-            "Workholding, On the table",
-            "Clearance, default safe height",
+            "Properties, Aluminium · box 80 × 60 × 15 mm",
+            "Operations, 1 operation",
             "pocket, to -4 mm · T1, out of date",
             "Program, not calculated",
             "Next: calculate, generate, post and verify",
         ]
     );
-    // The depths: groups and setups at the top level, their nodes under them.
+    // The depths: the headings at the top level, their nodes under them, a setup's groups
+    // and program under it and the groups' rows under them.
     let depths: Vec<u8> = h.state().tree_rows().iter().map(|r| r.depth).collect();
-    assert_eq!(depths, [0, 0, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1, 2]);
+    assert_eq!(depths, [0, 0, 1, 1, 0, 1, 0, 1, 1, 2, 1, 2]);
+    // Unfolded, the setup's properties with their values.
+    click(&mut h, &format!("{UNFOLD}Properties of top"));
+    let texts: Vec<String> = h
+        .state()
+        .tree_rows()
+        .iter()
+        .filter(|r| matches!(r.node, Selection::SetupItem(..)))
+        .map(Row::text)
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            "Stock, Aluminium · box 80 × 60 × 15 mm",
+            "Origin, top front left corner · G54",
+            "Workholding, On the table",
+            "Clearance, default safe height",
+        ]
+    );
     // The setup is the active one, and the library starts folded.
     assert!(row(&h, "Setup top").active);
     assert_eq!(row(&h, LIBRARY).folded, Some(true));
@@ -216,6 +232,16 @@ fn every_node_opens_its_editor_in_the_inspector() {
         ("Part plate", Selection::Part("plate".into()), "Part plate"),
         ("Setup top", Selection::Setup("top".into()), "Setup top"),
         (
+            "Properties of top",
+            Selection::Group("top".into(), crate::workspace::SetupGroup::Properties),
+            "Setup top",
+        ),
+        (
+            "Operations of top",
+            Selection::Group("top".into(), crate::workspace::SetupGroup::Operations),
+            "Operations of setup top",
+        ),
+        (
             "Stock of top",
             Selection::SetupItem("top".into(), SetupItem::Stock),
             "Setup top",
@@ -246,6 +272,7 @@ fn every_node_opens_its_editor_in_the_inspector() {
             "Program of setup top",
         ),
     ] {
+        // A setup's property: the script unfolds its group first (it starts folded, M2c.6).
         click(&mut h, row_label);
         assert_eq!(h.state().selection(), &node, "{row_label}");
         assert_eq!(h.state().selected_node().as_deref(), Some(row_label));

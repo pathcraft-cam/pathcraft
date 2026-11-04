@@ -4,14 +4,30 @@
 //! * **Machine**: the job's machine.
 //! * **Tools**: the job's tools, and the user's **tool library** (M2b.25) with its tools.
 //! * **Parts**: the job's parts.
-//! * **Each setup**, with its **stock**, **origin**, **workholding** and **clearance**, its
-//!   **operations** in run order, and its **program** (the calculated program, the G-code tab
-//!   and the export state).
+//! * **Each setup**, in two groups and its program (M2c.6): its **properties** (its **stock**,
+//!   **origin**, **workholding** and **clearance**), its **operations** in run order, and its
+//!   **program** (the calculated program, the G-code tab and the export state).
+//!
+//! **Headings and groups** (M2c.6, the owner's review 2): the top-level nodes (Machine, Tools,
+//! Parts, each setup, and a new setup while its editor is open) are headings ([`Row::heading`]):
+//! drawn in the title size and the heading colour, with a gap and a thin line above each but
+//! the first, still rows that select their node under the same labels. Under a setup, its
+//! properties are one group, "Properties", which starts **folded** (they are chosen in the
+//! setup's editor when it is added, the setup's row opens that editor, and four rows per setup
+//! were what made the tree hard to read); folded, its row shows the stock, the one value a
+//! setup is told apart by. Its operations are a group of their own, "Operations" with their
+//! count, unfolded; the new operation's row and the placeholder for one are in it. The
+//! **Program** follows the two groups, outside them, at the setup's level: it is the result of
+//! the whole setup (the properties shape it as much as the operations), and it stays in view
+//! with the operations folded. A group row selects like any node ([`Selection::Group`]): the
+//! properties show the setup's editor, the operations what they are and where one is added.
+//! A node selected while a fold hides it (Locate, a pick in the 3D view, a ribbon button, a
+//! new item) unfolds the rows above it ([`Shell::tree_ancestors`]).
 //!
 //! Selecting a row selects its node ([`Selection`]): the inspector edits it with the editor
-//! of that node, and a setup's node (the setup, an item of it, an operation, its program)
-//! makes that setup the active one. The tree is the setup selector; there is no other. A row
-//! only selects: it runs no command, and every edit stays an editor's command.
+//! of that node, and a setup's node (the setup, a group or an item of it, an operation, its
+//! program) makes that setup the active one. The tree is the setup selector; there is no
+//! other. A row only selects: it runs no command, and every edit stays an editor's command.
 //!
 //! The rows are built as data first ([`Shell::tree_rows`]) and drawn after, one line each, so
 //! the tree can be tested without drawing it and walked row by row (keyboard traversal,
@@ -47,7 +63,7 @@
 //! "Library tool flat6.35"; [`Row::label`]), which tests and agents click; its text shows the
 //! node's name, one key value and its status (review finding E9), cut to the panel's width,
 //! never wrapped. Nodes with children fold and unfold with the chevron before them
-//! ("Fold Tool library"); the tool library starts folded.
+//! ("Fold Tool library"); the tool library and each setup's properties start folded.
 
 use crate::Shell;
 use crate::editors::kind_icon;
@@ -59,6 +75,7 @@ use crate::status_bar::mm;
 use crate::theme;
 use crate::workspace::OpStatus;
 use crate::workspace::Selection;
+use crate::workspace::SetupGroup;
 use crate::workspace::SetupItem;
 use egui::Color32;
 use egui::Ui;
@@ -68,6 +85,8 @@ use serde_json::Value;
 pub const ROW_HEIGHT: f32 = 22.0;
 /// How far a level of the tree is indented, in points.
 pub const INDENT: f32 = 14.0;
+/// The room above each heading but the first (M2c.6), in points.
+pub const HEADING_GAP: f32 = 9.0;
 
 /// The label of the machine's row.
 pub const MACHINE: &str = "Machine of the job";
@@ -84,6 +103,11 @@ pub const FOLD: &str = "Fold ";
 pub const UNFOLD: &str = "Unfold ";
 /// The start of a placeholder row's label (M2b.18): "To do: import a part".
 pub const TODO: &str = "To do: ";
+/// The start of the label of a setup's properties group (M2c.6): "Properties of top". The
+/// group starts folded.
+pub const PROPERTIES_OF: &str = "Properties of ";
+/// The start of the label of a setup's operations group (M2c.6): "Operations of top".
+pub const OPERATIONS_OF: &str = "Operations of ";
 
 /// Something the job still needs, shown as a placeholder row where it will be (M2b.18).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,14 +173,6 @@ impl Todo {
             _ => false,
         }
     }
-
-    /// The row that stands for it while it is folded away: the node it is under.
-    fn folded_under(&self) -> Option<Selection> {
-        match self {
-            Todo::Operation(s) | Todo::Calculate(s) => Some(Selection::Setup(s.clone())),
-            Todo::Machine | Todo::Part | Todo::Setup => None,
-        }
-    }
 }
 
 /// A placeholder as the tree shows it.
@@ -211,6 +227,8 @@ pub const ROW_LABELS: &[&str] = &[
     "Part ",
     "Setup ",
     NEW_SETUP,
+    PROPERTIES_OF,
+    OPERATIONS_OF,
     "Stock of ",
     "Origin of ",
     "Workholding of ",
@@ -219,6 +237,15 @@ pub const ROW_LABELS: &[&str] = &[
     NEW_OPERATION,
     "Program of ",
 ];
+
+/// The label of the properties group that holds the row labelled `label` (M2c.6), for a row
+/// of a setup's properties: "Properties of top" for "Stock of top".
+pub fn properties_group(label: &str) -> Option<String> {
+    SetupItem::ALL.iter().find_map(|item| {
+        let setup = label.strip_prefix(item.label())?.strip_prefix(" of ")?;
+        Some(format!("{PROPERTIES_OF}{setup}"))
+    })
+}
 
 /// Whether `label` is the label of a row of the job tree (which only selects) or of its fold
 /// button (which only folds).
@@ -242,6 +269,7 @@ pub fn label(node: &Selection) -> Option<String> {
         Selection::Part(id) => format!("Part {id}"),
         Selection::Setup(id) => format!("Setup {id}"),
         Selection::SetupItem(id, item) => format!("{} of {id}", item.label()),
+        Selection::Group(id, group) => format!("{} of {id}", group.label()),
         Selection::NewSetup => NEW_SETUP.to_owned(),
         Selection::Op(id) => format!("Operation {id}"),
         Selection::NewOp(_) => NEW_OPERATION.to_owned(),
@@ -261,8 +289,11 @@ pub struct Status {
 /// One row of the tree.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
-    /// How deep it is: 0 for the machine, the groups and the setups.
+    /// How deep it is: 0 for the machine, the tools, the parts and the setups.
     pub depth: u8,
+    /// A top-level node (M2c.6: the machine, the tools, the parts, a setup, a new setup),
+    /// drawn as a heading.
+    pub heading: bool,
     /// What selecting it selects.
     pub node: Selection,
     /// Its accessibility label ([`label`]).
@@ -289,6 +320,7 @@ impl Row {
     fn new(depth: u8, node: Selection, icon: Icon, name: impl Into<String>) -> Row {
         Row {
             depth,
+            heading: false,
             label: label(&node).unwrap_or_default(),
             node,
             icon,
@@ -323,6 +355,12 @@ impl Row {
 
     fn value(mut self, value: impl Into<String>) -> Row {
         self.value = value.into();
+        self
+    }
+
+    /// A top-level node's row (M2c.6).
+    fn heading(mut self) -> Row {
+        self.heading = true;
         self
     }
 
@@ -687,9 +725,58 @@ impl Shell {
         }
     }
 
-    /// Whether the row labelled `label` is folded; the tool library starts folded.
+    /// Whether the row labelled `label` is folded; the tool library and a setup's properties
+    /// start folded.
     fn folded(&self, label: &str) -> bool {
-        (label == LIBRARY) != self.ws.fold_toggled.contains(label)
+        let starts_folded = label == LIBRARY || label.starts_with(PROPERTIES_OF);
+        starts_folded != self.ws.fold_toggled.contains(label)
+    }
+
+    /// The labels of the rows above `node`'s that fold, outermost first: those that hide it
+    /// while one of them is folded ("Setup top", "Operations of top" for an operation of
+    /// setup top).
+    pub fn tree_ancestors(&self, node: &Selection) -> Vec<String> {
+        let setup = |s: &str, group: Option<SetupGroup>| -> Vec<String> {
+            let mut out = vec![format!("Setup {s}")];
+            if let Some(g) = group {
+                out.push(format!("{} of {s}", g.label()));
+            }
+            out
+        };
+        match node {
+            Selection::Tool(_) | Selection::NewTool | Selection::Library => vec![TOOLS.to_owned()],
+            Selection::LibraryTool(_) => vec![TOOLS.to_owned(), LIBRARY.to_owned()],
+            Selection::Part(_) => vec![PARTS.to_owned()],
+            Selection::SetupItem(s, _) => setup(s, Some(SetupGroup::Properties)),
+            Selection::Group(s, _) | Selection::Program(s) => setup(s, None),
+            Selection::Todo(Todo::Calculate(s)) => setup(s, None),
+            Selection::Todo(Todo::Operation(s)) => setup(s, Some(SetupGroup::Operations)),
+            Selection::Op(_) => match node.setup(self.ws.job.as_ref()) {
+                Some(s) => setup(s, Some(SetupGroup::Operations)),
+                None => Vec::new(),
+            },
+            // A new operation goes into the active setup.
+            Selection::NewOp(_) => match self.setup.as_deref() {
+                Some(s) => setup(s, Some(SetupGroup::Operations)),
+                None => Vec::new(),
+            },
+            Selection::None
+            | Selection::Machine
+            | Selection::Tools
+            | Selection::Parts
+            | Selection::Setup(_)
+            | Selection::NewSetup
+            | Selection::Todo(Todo::Machine | Todo::Part | Todo::Setup) => Vec::new(),
+        }
+    }
+
+    /// The rows above `node` unfolded, so that its row shows.
+    pub(crate) fn unfold_to(&mut self, node: &Selection) {
+        for label in self.tree_ancestors(node) {
+            if self.folded(&label) && !self.ws.fold_toggled.remove(&label) {
+                self.ws.fold_toggled.insert(label);
+            }
+        }
     }
 
     /// The rows of the job tree, top to bottom, without those of folded nodes. Empty without
@@ -721,7 +808,9 @@ impl Shell {
         // The machine.
         let machine = j.machine_id().unwrap_or("none").to_owned();
         let inline = job["machine"].get("inline").is_some();
-        let mut m = Row::new(0, Selection::Machine, Icon::Machine, "Machine").value(&machine);
+        let mut m = Row::new(0, Selection::Machine, Icon::Machine, "Machine")
+            .value(&machine)
+            .heading();
         if inline {
             m.tooltip = Some(format!("{machine} (inline in the job)"));
         }
@@ -740,8 +829,9 @@ impl Shell {
 
         // The tools, and the user's library.
         let tools = job["tools"].as_array().cloned().unwrap_or_default();
-        let mut t =
-            Row::new(0, Selection::Tools, Icon::Tool, "Tools").value(count(tools.len(), "tool"));
+        let mut t = Row::new(0, Selection::Tools, Icon::Tool, "Tools")
+            .value(count(tools.len(), "tool"))
+            .heading();
         if fold(&mut t, true) {
             rows.push(t);
             for tool in &tools {
@@ -786,8 +876,9 @@ impl Shell {
 
         // The parts.
         let parts = job["parts"].as_array().cloned().unwrap_or_default();
-        let mut p =
-            Row::new(0, Selection::Parts, Icon::Part, "Parts").value(count(parts.len(), "part"));
+        let mut p = Row::new(0, Selection::Parts, Icon::Part, "Parts")
+            .value(count(parts.len(), "part"))
+            .heading();
         let open = fold(&mut p, !parts.is_empty());
         rows.push(p);
         if let Some(i) = todo(&|t| *t == Todo::Part) {
@@ -810,7 +901,8 @@ impl Shell {
             }
         }
 
-        // The setups, each with what it holds, its operations and its program.
+        // The setups, each a heading with its properties and its operations in two groups,
+        // then its program (M2c.6).
         for (s, setup) in j.setups().iter().enumerate() {
             let id = setup["id"].as_str().unwrap_or_default().to_owned();
             let mut r = Row::new(
@@ -819,7 +911,8 @@ impl Shell {
                 Icon::Setup,
                 format!("Setup {id}"),
             )
-            .value(setup["name"].as_str().unwrap_or_default());
+            .value(setup["name"].as_str().unwrap_or_default())
+            .heading();
             r.active = self.setup.as_deref() == Some(id.as_str());
             if r.active {
                 r.tooltip = Some(format!(
@@ -836,27 +929,50 @@ impl Shell {
             if !open {
                 continue;
             }
-            for item in SetupItem::ALL {
-                let (icon, value) = match item {
-                    SetupItem::Stock => (Icon::Stock, stock_text(&setup["stock"])),
-                    SetupItem::Origin => (Icon::Origin, origin_text(&setup["wcs"])),
-                    SetupItem::Workholding => (Icon::Workholding, workholding_text(setup)),
-                    SetupItem::Clearance => (Icon::Clearance, clearance_text(setup)),
-                };
-                rows.push(
-                    Row::new(
-                        1,
-                        Selection::SetupItem(id.clone(), item),
-                        icon,
-                        item.label(),
-                    )
-                    .value(value),
-                );
+            // Its properties: one group, folded at the start; folded, it shows the stock.
+            let stock = stock_text(&setup["stock"]);
+            let mut g = Row::new(
+                1,
+                Selection::Group(id.clone(), SetupGroup::Properties),
+                Icon::Stock,
+                SetupGroup::Properties.label(),
+            );
+            g.tooltip = Some(
+                "The setup's stock, origin, workholding and clearance, edited in its editor"
+                    .to_owned(),
+            );
+            let open = fold(&mut g, true);
+            if !open {
+                g.value = stock.clone();
             }
-            for op in j.ops(s) {
+            rows.push(g);
+            if open {
+                for item in SetupItem::ALL {
+                    let (icon, value) = match item {
+                        SetupItem::Stock => (Icon::Stock, stock.clone()),
+                        SetupItem::Origin => (Icon::Origin, origin_text(&setup["wcs"])),
+                        SetupItem::Workholding => (Icon::Workholding, workholding_text(setup)),
+                        SetupItem::Clearance => (Icon::Clearance, clearance_text(setup)),
+                    };
+                    rows.push(
+                        Row::new(
+                            2,
+                            Selection::SetupItem(id.clone(), item),
+                            icon,
+                            item.label(),
+                        )
+                        .value(value),
+                    );
+                }
+            }
+            // Its operations: a group of their own, with the new operation's row and the
+            // placeholder for one.
+            let ops = j.ops(s);
+            let mut under = Vec::new();
+            for op in ops {
                 let op_id = op["id"].as_str().unwrap_or_default();
                 let kind = op_kind(op);
-                let mut r = Row::new(1, Selection::Op(op_id.to_owned()), kind_icon(&kind), op_id)
+                let mut r = Row::new(2, Selection::Op(op_id.to_owned()), kind_icon(&kind), op_id)
                     .value(op_value(job, op, op_id, &kind));
                 r.status = self.op_status_view(op_id);
                 r.tooltip = Some(format!(
@@ -864,21 +980,35 @@ impl Shell {
                     labels::op_name(op_id, &kind)
                 ));
                 r.picked = self.picked_note_for_op(op_id);
-                rows.push(r);
+                under.push(r);
             }
             if let Selection::NewOp(kind) = &self.ws.selection
                 && self.setup.as_deref() == Some(id.as_str())
             {
-                rows.push(Row::new(
-                    1,
+                under.push(Row::new(
+                    2,
                     self.ws.selection.clone(),
                     kind_icon(kind),
                     format!("New {}…", labels::op_kind(kind).to_lowercase()),
                 ));
             }
             if let Some(i) = todo(&|t| *t == Todo::Operation(id.clone())) {
-                rows.push(Row::todo(1, i));
+                under.push(Row::todo(2, i));
             }
+            let mut g = Row::new(
+                1,
+                Selection::Group(id.clone(), SetupGroup::Operations),
+                Icon::Operation,
+                SetupGroup::Operations.label(),
+            )
+            .value(count(ops.len(), "operation"));
+            g.tooltip = Some("The setup's operations, in the order they run".to_owned());
+            let open = fold(&mut g, !under.is_empty());
+            rows.push(g);
+            if open {
+                rows.extend(under);
+            }
+            // Its program, after both groups: the result of the whole setup.
             let lines: usize = self
                 .program_files(&id)
                 .iter()
@@ -898,12 +1028,7 @@ impl Shell {
             }
         }
         if self.ws.selection == Selection::NewSetup {
-            rows.push(Row::new(
-                0,
-                Selection::NewSetup,
-                Icon::AddSetup,
-                "New setup…",
-            ));
+            rows.push(Row::new(0, Selection::NewSetup, Icon::AddSetup, "New setup…").heading());
         }
         if let Some(i) = todo(&|t| *t == Todo::Setup) {
             rows.push(Row::todo(0, i));
@@ -914,9 +1039,9 @@ impl Shell {
                 r.node == Selection::Todo(first.todo.clone())
                     || first.todo.new_item(&r.node, self.setup.as_deref())
             };
-            let folded = |r: &Row| {
-                r.folded == Some(true) && first.todo.folded_under().as_ref() == Some(&r.node)
-            };
+            // Hidden by a fold: the folded row above it (the setup, or its operations).
+            let above = self.tree_ancestors(&Selection::Todo(first.todo.clone()));
+            let folded = |r: &Row| r.folded == Some(true) && above.contains(&r.label);
             let at = rows
                 .iter()
                 .position(stand_in)
@@ -940,6 +1065,14 @@ impl Shell {
         }
         // A placeholder whose step was done gives way to the node in its place (M2b.18).
         self.settle_todo();
+        // A node selected from elsewhere (Locate, a pick in the 3D view, a ribbon button, a
+        // new item) unfolds the rows above it (M2c.6) and is scrolled into view once.
+        let reveal = self.ws.tree_shown != self.ws.selection;
+        if reveal {
+            let node = self.ws.selection.clone();
+            self.unfold_to(&node);
+        }
+        self.ws.tree_shown = self.ws.selection.clone();
         let rows = self.tree_rows();
         // One Tab stop (M2b.24): the selected row takes the keyboard focus, or the first row
         // while none is selected; the arrow keys move from there.
@@ -958,16 +1091,15 @@ impl Shell {
             .collect();
         let focused = self.view.focus().cloned();
         let mut focus = None;
-        // A node selected from elsewhere (Locate, a pick in the 3D view, a ribbon button) is
-        // scrolled into view once.
-        let reveal = self.ws.tree_shown != self.ws.selection;
-        self.ws.tree_shown = self.ws.selection.clone();
         egui::ScrollArea::vertical()
             .id_salt("tree_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 for (i, row) in rows.iter().enumerate() {
+                    if i > 0 && row.depth == 0 {
+                        heading_gap(ui);
+                    }
                     let selected = self.row_selected(row);
                     let (clicked, folded, response) = row_ui(ui, row, selected, i == focus_at);
                     if let Selection::Op(op) = &row.node {
@@ -1334,13 +1466,19 @@ fn row_ui(ui: &mut Ui, row: &Row, selected: bool, focusable: bool) -> (bool, boo
         theme::color::ACCENT_HIGHLIGHT
     } else if todo {
         theme::color::LABEL
-    } else if selected || row.active {
+    } else if selected || row.active || row.heading {
         theme::color::HEADING
     } else {
         theme::color::TEXT
     };
     let mut job = egui::text::LayoutJob::default();
-    let font = egui::FontId::proportional(theme::size::BODY);
+    // A heading (M2c.6) in the title size.
+    let size = if row.heading {
+        theme::size::TITLE
+    } else {
+        theme::size::BODY
+    };
+    let font = egui::FontId::proportional(size);
     job.append(
         &row.name,
         0.0,
@@ -1385,6 +1523,20 @@ fn row_ui(ui: &mut Ui, row: &Row, selected: bool, focusable: bool) -> (bool, boo
     (clicked, folded_clicked, response)
 }
 
+/// The room above a heading but the first (M2c.6): a gap with a thin line across it.
+fn heading_gap(ui: &mut Ui) {
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, HEADING_GAP), egui::Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let y = rect.center().y;
+        ui.painter().hline(
+            rect.x_range().shrink(theme::space::XS),
+            y,
+            egui::Stroke::new(1.0, theme::color::GROUP_STROKE),
+        );
+    }
+}
+
 /// One line of text in `color`, cut to `width` with an ellipsis.
 fn line_galley(ui: &Ui, text: &str, color: Color32, width: f32) -> std::sync::Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::simple_singleline(
@@ -1406,6 +1558,8 @@ fn picked_note(ui: &mut Ui, depth: u8, note: &str) {
     });
 }
 
+#[cfg(test)]
+mod group_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

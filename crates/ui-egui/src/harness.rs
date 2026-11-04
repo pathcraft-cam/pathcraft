@@ -366,7 +366,24 @@ impl<'h, 'a> Script<'h, 'a> {
     /// selected ribbon tab's popover for a typed path (M2b.19) and that popover is closed: a
     /// user opens it to type the path, so the scripts keep typing into "Part file" and
     /// clicking "Import part".
+    ///
+    /// The same for a row of a setup's properties in the job tree, which start folded
+    /// (M2c.6): a user unfolds the group first, a step of its own, so the scripts keep clicking
+    /// "Stock of top".
     fn reveal(&mut self, label: &str) {
+        if let Some(group) = crate::job_tree::properties_group(label)
+            && self.h.state().tree_row(label).is_none()
+            && self
+                .h
+                .state()
+                .tree_row(&group)
+                .is_some_and(|r| r.folded == Some(true))
+        {
+            let unfold = format!("{}{group}", crate::job_tree::UNFOLD);
+            let from = self.h.state().log().len();
+            self.press(&unfold);
+            self.record(&unfold, from);
+        }
         let tab = self.h.state().ribbon_tab();
         let in_popover = crate::ribbon::IN_POPOVER
             .iter()
