@@ -264,6 +264,33 @@ Exit criteria:
 - [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id` and the byte-identical pocket script pass.
 - [ ] The owner's walkthrough of the review's points, signed off in the pull request that closes M2c.
 
+## M2d — UI review 3 (≈ 58 h)
+
+Blocked by: —
+
+Goal: the owner's third UI review (2026-11-04), before M2c's last packages: geometry selection
+first (the owner's priority: an operation's contours are chosen in the 3D view, never typed),
+then a quieter ribbon and inspector, an operation switched on and off from the job tree, the
+changed values of an editor marked where they are, and a tool library that lives in files and
+in the operations that use it rather than in the job tree. Every action stays a registry command
+(architecture §9.1).
+
+| ID | Work package | h | Done |
+|---|---|---|---|
+| M2d.1 | Geometry selection mode: *Select geometry* in an operation's editor starts a mode in the 3D view in which a click on a contour adds it to the operation's selection and a click on a selected one removes it, the selected ones drawn in the accent; *Done* and *Cancel* end it (Escape cancels); the editor shows what is selected (a short list or a count), never a typed list of numbers; applied with the editor's Apply, one undo step. M2c.12's selection filter switches to what the operation can use while this mode is on | 10 | |
+| M2d.2 | The cut region while choosing: the area an operation would cut (a pocket's region, a profile's side) shaded in the 3D view while its geometry is chosen, from a read-only engine command | 8 | |
+| M2d.3 | A quieter ribbon and inspector: notes under buttons and fields (e.g. *New job*'s machine, *Import*'s formats) go into tooltips; no *Show parts* or other ribbon buttons that only select a job tree node | 4 | |
+| M2d.4 | Switch an operation on and off from the job tree: an eye beside the bin; switched off, the operation is hidden in the 3D view at once and its setup is out of date, so export runs the "Program out of date – recalculate?" prompt (D61) and the exported program is one the oracle verified without it; the switch leaves the inspector | 5 | |
+| M2d.5 | Changed values marked where they are: a changed field is tinted with a dot and its tooltip names the saved value; the editor's status stays in its footer only | 5 | |
+| M2d.6 | Short editor buttons: *Apply*, *Cancel* and *Delete* (the bin's command, undoable) shown in the footer; their accessibility names stay specific ("Apply operation") so editors side by side and the tests keep them apart | 3 | |
+| M2d.7 | Tool library files: *Import library…* (merging, asking on clashing ids) and *Export library…*; a library tool's T number is optional (`pathcraft.tools/1`, additive); a job's tools have unique T numbers, and a tool copied into a job keeps its number if it is free there and gets the next free one otherwise | 8 | |
+| M2d.8 | Library tools beside the job's: the job tree's library node goes; a job tool copied from the library shows whether it still matches its library entry ("linked"), was changed in the job, or is not in the library; the library is browsed where a tool is chosen and managed in a library window (tools stay copied into the job, D58) | 8 | |
+| M2d.9 | Feeds and speeds against the library: where an operation's values differ from its library tool's preset for the stock material, *Load from library* and *Save to library* beside them (saving writes the user's library, outside the job's undo, after a confirmation); hidden where they match | 7 | |
+
+Exit criteria:
+- [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id` and the byte-identical pocket script pass.
+- [ ] The owner's walkthrough of the review's points, signed off in the pull request that closes M2d.
+
 ## M3 — 3D finishing and roughing (≈ 184 h)
 
 Blocked by: —
@@ -553,6 +580,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 ## Later (not scheduled)
 
+- Quick selection for an operation's geometry (all, outer, inner contours, by kind or size; the
+  owner, 2026-11-04): hard to get right, so the owner's feedback on a proposal comes before any
+  implementation.
 - 3+2 indexed 5-axis (two-joint `ik`, holder collision); then simultaneous 5-axis (research
   first).
 - Machine sender (post-1.0 at the earliest): a separate crate, not reachable from MCP, with its own

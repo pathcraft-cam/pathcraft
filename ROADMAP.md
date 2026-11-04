@@ -35,6 +35,7 @@ has every package done.
 | M2 | Desktop UI v1 | packages done; the exit criteria wait for the full CI (D46) and the reference-GPU frame rate | — |
 | M2b | UI usability, taken before the open M3 packages | packages done; closes with the owner's walkthrough sign-off | — |
 | M2c | UI review 2: names, stock by size, job tree structure and dragging, preferences, inch display, selection filter | under way | — |
+| M2d | UI review 3: geometry selection mode, quieter ribbon and inspector, operations switched on in the tree, tool library files | under way | — |
 | M3 | 3D finishing and roughing, STEP and 3MF import | under way | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | not started | — |
 | M5 | v1.0 release: v1 controllers, machine library, V-carving, nesting, laser engraving, unsigned installers | not started | — |
