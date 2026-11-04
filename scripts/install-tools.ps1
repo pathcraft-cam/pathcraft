@@ -1,8 +1,14 @@
-# Windows counterpart of install-tools.sh: installs the tools `cargo xtask ci` needs beyond Rust
-# itself, pinned and checksum-verified: cargo-deny (the `deny` gate) and wasmtime
-# (`cargo xtask golden --wasi`). Also installs the toolchain pinned in rust-toolchain.toml when
-# rustup is present. Works in Windows PowerShell 5.1 and PowerShell 7; uses the tar.exe that
-# Windows 10 and later ship.
+# Windows counterpart of install-tools.sh: sets up a fresh Windows machine to build PathCraft and
+# run `cargo xtask ci`:
+#   1. the MSVC build tools (C++ workload, Windows SDK), which Rust's Windows target links with;
+#      installed through winget when missing (a large download; Windows asks for administrator
+#      rights);
+#   2. rustup, when missing (rustup-init.exe from static.rust-lang.org, checked against the
+#      checksum published beside it), then the toolchain pinned in rust-toolchain.toml;
+#   3. cargo-deny (the `deny` gate) and wasmtime (`cargo xtask golden --wasi`), pinned and
+#      checksum-verified.
+# Works in Windows PowerShell 5.1 and PowerShell 7; uses the tar.exe that Windows 10 and later
+# ship. Running it again skips what is installed.
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File scripts\install-tools.ps1 [-Prefix <dir>]
 #         (default: %LOCALAPPDATA%\pathcraft-tools; binaries go to <prefix>\bin)
@@ -26,12 +32,6 @@ Set-Location (Split-Path -Parent $PSScriptRoot)
 $bin = Join-Path $Prefix 'bin'
 New-Item -ItemType Directory -Force -Path $bin | Out-Null
 
-if (Get-Command rustup -ErrorAction SilentlyContinue) {
-    # Installs the channel, components and targets from rust-toolchain.toml.
-    rustup toolchain install --no-self-update
-    if ($LASTEXITCODE -ne 0) { throw 'rustup toolchain install failed' }
-}
-
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('pathcraft-tools-' + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $tmp | Out-Null
 
@@ -47,6 +47,54 @@ function Get-Verified([string]$Url, [string]$Sha256, [string]$File) {
 }
 
 try {
+    # 1. The MSVC build tools: found through vswhere, which every Visual Studio installation ships.
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    $msvc = $null
+    if (Test-Path $vswhere) {
+        $msvc = & $vswhere -products * -latest -property installationPath `
+            -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64
+    }
+    if (-not $msvc) {
+        if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+            throw ('The MSVC build tools are missing and winget is not available. Install "Build Tools ' +
+                'for Visual Studio" with the "Desktop development with C++" workload ' +
+                '(https://visualstudio.microsoft.com/visual-cpp-build-tools/), then run this again.')
+        }
+        Write-Host 'install-tools: installing the MSVC build tools through winget (several GB; Windows asks for administrator rights)'
+        winget install --id Microsoft.VisualStudio.2022.BuildTools --exact --accept-source-agreements `
+            --accept-package-agreements --override `
+            '--passive --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended'
+        if ($LASTEXITCODE -ne 0) { throw 'winget could not install the MSVC build tools' }
+    }
+
+    # 2. rustup and the pinned toolchain.
+    $cargoBin = Join-Path $HOME '.cargo\bin'
+    if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
+        if (Test-Path (Join-Path $cargoBin 'rustup.exe')) {
+            $env:Path = "$cargoBin;$env:Path"
+        } else {
+            Write-Host 'install-tools: installing rustup'
+            $url = 'https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe'
+            $init = Join-Path $tmp 'rustup-init.exe'
+            Invoke-WebRequest -Uri $url -OutFile $init -UseBasicParsing
+            # Saved to a file: PowerShell 5.1 may hand a download's Content back as bytes.
+            Invoke-WebRequest -Uri "$url.sha256" -OutFile "$init.sha256" -UseBasicParsing
+            $expected = ((Get-Content -Raw "$init.sha256").Trim() -split '\s+')[0]
+            $actual = (Get-FileHash -Algorithm SHA256 -Path $init).Hash.ToLowerInvariant()
+            if ($actual -ne $expected.ToLowerInvariant()) {
+                throw "checksum mismatch for rustup-init.exe: expected $expected, got $actual"
+            }
+            # No default toolchain: rust-toolchain.toml names the one this repository uses.
+            & $init -y --default-toolchain none --profile minimal
+            if ($LASTEXITCODE -ne 0) { throw 'rustup-init failed' }
+            $env:Path = "$cargoBin;$env:Path"
+        }
+    }
+    # Installs the channel, components and targets from rust-toolchain.toml.
+    rustup toolchain install --no-self-update
+    if ($LASTEXITCODE -ne 0) { throw 'rustup toolchain install failed' }
+
+    # 3. cargo-deny and wasmtime.
     $name = "cargo-deny-$CargoDenyVersion-x86_64-pc-windows-msvc"
     $archive = Get-Verified `
         "https://github.com/EmbarkStudios/cargo-deny/releases/download/$CargoDenyVersion/$name.tar.gz" `
@@ -68,6 +116,9 @@ finally {
 
 & (Join-Path $bin 'cargo-deny.exe') --version
 & (Join-Path $bin 'wasmtime.exe') --version
+
+cargo --version
+Write-Host 'install-tools: done. Open a new terminal so that cargo and rustup are on its PATH.'
 
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 if (-not (($userPath -split ';') -contains $bin)) {
