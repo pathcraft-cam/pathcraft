@@ -203,6 +203,8 @@ pub struct PickFilter<'a> {
     /// Only this operation's preview segments are drawn (M2b.21: the others hidden); dimmed
     /// ones are drawn and picked.
     pub only_op: Option<&'a str>,
+    /// The operations switched off (M2d.4): their preview segments are hidden, and not picked.
+    pub off_ops: &'a [String],
     /// The playback path and the segments run so far.
     pub playback: Option<(&'a SimData, usize)>,
 }
@@ -477,6 +479,8 @@ impl PickScene {
                             t.classes.get(i).is_some_and(|&c| {
                                 MoveClass::from_byte(c).is_some_and(|c| !filter.hidden.contains(&c))
                             }) && filter.only_op.is_none_or(|op| t.op_of(i) == Some(op))
+                                && t.op_of(i)
+                                    .is_none_or(|op| !filter.off_ops.iter().any(|o| o == op))
                         })
                         .filter_map(|i| {
                             let a = t.points.get(i)?;

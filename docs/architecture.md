@@ -1118,9 +1118,14 @@ tab's words. The top-level nodes are headings; a node selected while a fold hide
 rows above it (M2c.6, details in `job_tree.rs`). Rows are built as data
 (`Shell::tree_rows`) and drawn after, so the tree is tested without drawing it; each row's
 accessibility label names its node ("Operation pocket"). A row only selects its node and runs no
-command, with one exception: the run order is edited in the tree, an operation's row dragged within
+command, with two exceptions: the run order is edited in the tree, an operation's row dragged within
 its setup and the bin on it each running the one command the keys run (`op.move`, `op.remove`; one
-undo step, no question), and the ribbon has no buttons for it (M2c.7, `job_tree/order_tests.rs`).
+undo step, no question), and the ribbon has no buttons for it (M2c.7, `job_tree/order_tests.rs`);
+and an operation is switched on and off only there, by the eye on its row (`op.update` of
+`enabled`, one undo step, no calculation). A switched-off operation's toolpath is hidden in the
+view at once by a mask, and its setup is out of date, so an export recalculates first (D61) and
+never drops an operation from a verified program without the oracle verifying the result
+(M2d.4, `job_tree/switch_tests.rs`).
 Any node of a setup makes it the active setup, which the view, the bottom panel, export and
 new operations follow. What points somewhere (*Locate*, a message, a pick, a ribbon button) selects
 a node. **Placeholders only navigate** (`job_tree::Todo`): what the job still needs (the machine, a

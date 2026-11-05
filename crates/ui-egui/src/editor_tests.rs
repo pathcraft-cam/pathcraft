@@ -187,10 +187,8 @@ fn calculate_marks_operations_and_edits_make_them_out_of_date() {
     click(&mut h, "Apply setup");
     assert_eq!(h.state().op_status("pocket"), Some(OpStatus::OutOfDate));
 
-    // A disabled operation is not calculated.
-    click(&mut h, "Operation pocket");
-    click(&mut h, "Enabled");
-    click(&mut h, "Apply operation");
+    // A switched-off operation is not calculated (M2d.4: its eye in the job tree).
+    click(&mut h, "Switch off operation pocket");
     assert_eq!(h.state().op_status("pocket"), Some(OpStatus::Disabled));
     assert!(
         h.get_by_label("Calculate all")

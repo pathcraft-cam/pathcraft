@@ -355,6 +355,7 @@ fn a_pick_over_a_million_segments_finds_the_segment() {
         solids: true,
         hidden: &[],
         only_op: None,
+        off_ops: &[],
         playback: None,
     };
     let got = s.pick(&c, 1.5, [x, y], 0.05, filter);
@@ -390,6 +391,7 @@ fn culling_never_changes_a_pick() {
         solids: true,
         hidden: &[MoveClass::Plunge],
         only_op: None,
+        off_ops: &[],
         playback: None,
     };
     let mut found = 0;

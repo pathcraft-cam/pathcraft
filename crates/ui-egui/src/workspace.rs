@@ -129,7 +129,7 @@ pub enum OpStatus {
     NotVerified(String),
     /// Never calculated, or changed since.
     OutOfDate,
-    /// Switched off; it is not calculated.
+    /// Switched off (the eye on its row in the job tree, M2d.4); it is not calculated.
     Disabled,
 }
 
@@ -140,7 +140,7 @@ impl OpStatus {
             OpStatus::Failed(code) => format!("failed: {code}"),
             OpStatus::NotVerified(_) => "not verified".to_owned(),
             OpStatus::OutOfDate => "out of date".to_owned(),
-            OpStatus::Disabled => "disabled".to_owned(),
+            OpStatus::Disabled => "switched off".to_owned(),
         }
     }
 }

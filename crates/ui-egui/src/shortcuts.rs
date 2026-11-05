@@ -9,8 +9,8 @@
 //! operation in its setup's run order, M2c.7) fire only while no text field has focus, where
 //! they would move the text cursor. The plain keys (*F*, *1*–*4*, *Space*, and the left and right
 //! arrows, which step an open playback back and on) fire only while no widget has keyboard
-//! focus, so a focused button keeps *Space* and *Enter*; *Delete* also while a row of the job
-//! tree has it, whose arrow keys, Home, End and Enter are the tree's (M2b.24). *Ctrl+,* opens
+//! focus, so a focused button keeps *Space* and *Enter*; *Delete* and *H* (which switches the
+//! selected operation off or on, M2d.4) also while a row of the job tree has it, whose arrow keys, Home, End and Enter are the tree's (M2b.24). *Ctrl+,* opens
 //! the Preferences (M2c.4) while no text field has focus. None fires while the unsaved edits
 //! prompt, the "Program out of date" prompt (D61) or the Preferences dialog is open.
 
@@ -89,6 +89,7 @@ impl Shell {
             crate::prefs::PREFERENCES => self.open_prefs(),
             "Redo" => self.redo(),
             crate::job_tree::REMOVE_OP => self.delete_selected(),
+            crate::job_tree::SWITCH_OFF_OP => self.switch_selected_operation(),
             crate::job_tree::MOVE_UP => self.step_operation(false),
             crate::job_tree::MOVE_DOWN => self.step_operation(true),
             "Fit" => self.view.fit(),

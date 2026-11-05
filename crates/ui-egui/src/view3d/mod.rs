@@ -292,6 +292,8 @@ pub struct View3d {
     notices: Vec<ViewNotice>,
     /// One operation's toolpath shown alone or with the others dimmed (M2b.21).
     focus: Option<OperationFocus>,
+    /// The operations switched off in the job tree (M2d.4), by id: their toolpath is hidden.
+    off: Vec<String>,
     /// The operations' names as the job names them (`rough · pocket · flat6`), by id.
     op_labels: Vec<(String, String)>,
     /// Fit the camera to the next scene loaded (the first calculation of a setup, M2b.21).
@@ -336,6 +338,7 @@ impl View3d {
             out_of_date: false,
             notices: Vec::new(),
             focus: None,
+            off: Vec::new(),
             op_labels: Vec::new(),
             fit_next: false,
         }
@@ -573,6 +576,7 @@ impl View3d {
             solids: self.show_part,
             hidden: &self.hidden,
             only_op: only,
+            off_ops: &self.off,
             playback: self
                 .playback
                 .as_deref()
@@ -669,22 +673,50 @@ impl View3d {
             .map_or_else(|| op.to_owned(), |(_, l)| l.clone())
     }
 
-    /// The focus as the shader takes it: the slot of the operation in focus, while the
-    /// preview is drawn and has it; otherwise none.
+    /// The operations switched off in the job (M2d.4), by id: the shell's, from the job, after
+    /// every edit. Their toolpath is hidden at once, a mask like the focus: nothing is rebuilt,
+    /// and nothing is calculated (the setup is out of date until it is).
+    pub fn set_ops_off(&mut self, off: Vec<String>) {
+        self.off = off;
+    }
+
+    /// The operations switched off, by id.
+    pub fn ops_off(&self) -> &[String] {
+        &self.off
+    }
+
+    /// The operations switched off whose toolpath the mask cannot hide (after the first
+    /// [`buffers::OFF_SLOTS`] of the toolpath): the view says so above the canvas.
+    pub fn ops_off_drawn(&self) -> Vec<String> {
+        self.operations()
+            .iter()
+            .skip(buffers::OFF_SLOTS)
+            .filter(|o| self.off.contains(&o.op))
+            .map(|o| o.op.clone())
+            .collect()
+    }
+
+    /// The focus as the shader takes it, while the preview is drawn: the slot of the operation
+    /// in focus, if it has one, and the slots of those switched off; otherwise none (a
+    /// playback and a failing program are drawn whole, as the oracle read them).
     pub fn op_focus(&self) -> OpFocus {
         if self.playback.is_some() || self.failed.is_some() {
             return OpFocus::default();
         }
-        let Some(f) = &self.focus else {
-            return OpFocus::default();
-        };
-        match self.operations().iter().position(|o| o.op == f.op) {
-            Some(i) => OpFocus {
-                slot: u32::try_from(i + 1).unwrap_or(0),
-                only: f.only,
-            },
-            None => OpFocus::default(),
+        let ops = self.operations();
+        let mut focus = OpFocus::default();
+        if let Some(f) = &self.focus
+            && let Some(i) = ops.iter().position(|o| o.op == f.op)
+        {
+            focus.slot = u32::try_from(i + 1).unwrap_or(0);
+            focus.only = f.only;
         }
+        for (i, o) in ops.iter().enumerate().take(buffers::OFF_SLOTS) {
+            if self.off.contains(&o.op) {
+                focus.set_off(u32::try_from(i + 1).unwrap_or(0));
+            }
+        }
+        focus
     }
 
     /// Fits the camera to the scene.
@@ -866,6 +898,14 @@ impl View3d {
         self.failed_ui(ui);
         for n in &self.notes {
             ui.weak(n);
+        }
+        // Never silently: a switched-off operation the mask cannot hide (M2d.4).
+        for op in self.ops_off_drawn() {
+            ui.weak(format!(
+                "Operation {op} is switched off, but its toolpath is drawn until the setup is \
+                 calculated again: the view hides at most {} operations",
+                buffers::OFF_SLOTS
+            ));
         }
         if !self.gpu {
             ui.colored_label(
@@ -1289,10 +1329,10 @@ pub use overlay::ViewNotice;
 mod tests;
 
 #[cfg(test)]
-mod playback_tests;
+pub(crate) mod playback_tests;
 
 #[cfg(test)]
 mod pick_tests;
 
 #[cfg(test)]
-mod readability_tests;
+pub(crate) mod readability_tests;

@@ -148,12 +148,6 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                      Z-level roughing, raster finishing and waterline also ball and bull-nose \
                      end mills.",
                 ),
-            Field::new("Enabled", "/enabled", Kind::Bool)
-                .hint("Only enabled operations are calculated and exported")
-                .tooltip(
-                    "Switch an operation off to keep it in the job without cutting it. A \
-                     disabled operation leaves its stock to the next one uncut.",
-                ),
         ],
     );
 

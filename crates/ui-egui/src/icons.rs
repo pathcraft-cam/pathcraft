@@ -85,6 +85,9 @@ pub enum Icon {
     Info,
     OutOfDate,
     Disabled,
+    // An operation switched on and off in the job tree (M2d.4): an open eye, and a struck one.
+    Shown,
+    Hidden,
     Locate,
     Copy,
     Close,
@@ -102,7 +105,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 61] = [
+    pub const ALL: [Icon; 63] = [
         Icon::NewJob,
         Icon::Open,
         Icon::Save,
@@ -154,6 +157,8 @@ impl Icon {
         Icon::Info,
         Icon::OutOfDate,
         Icon::Disabled,
+        Icon::Shown,
+        Icon::Hidden,
         Icon::Locate,
         Icon::Copy,
         Icon::Close,
@@ -515,6 +520,16 @@ impl Icon {
                 g.circle(8.0, 8.0, 6.5);
                 g.line((3.4, 12.6), (12.6, 3.4));
             }
+            Icon::Shown => {
+                // An open eye: its lids, and the pupil.
+                g.eye();
+                g.circle(8.0, 8.0, 2.2);
+            }
+            Icon::Hidden => {
+                // The eye struck through: the operation is switched off.
+                g.eye();
+                g.line((2.5, 14.0), (13.5, 2.0));
+            }
             Icon::Locate => {
                 g.circle(8.0, 8.0, 4.5);
                 g.line((8.0, 0.5), (8.0, 4.5));
@@ -712,6 +727,16 @@ impl Grid {
         self.poly(&pts);
         self.poly(&[(m(5.0), 2.5), (m(2.5), 5.0), (m(5.0), 7.5)]);
         self.line((m(8.5), 14.0), (m(5.0), 14.0));
+    }
+
+    /// An eye's outline (M2d.4): two arcs meeting at its corners, (1.5, 8) and (14.5, 8), the
+    /// lids 5 units above and below the middle.
+    fn eye(&mut self) {
+        // A chord of 13 with a sagitta of 5: radius 6.725, the corners 0.2595 rad from the
+        // horizontal as seen from the centre.
+        let (r, a) = (6.725, 0.2595);
+        self.arc(8.0, 3.0 + r, r, -PI + a, -a);
+        self.arc(8.0, 13.0 - r, r, a, PI - a);
     }
 
     /// A stock block in isometric view, shifted by `dx`.
