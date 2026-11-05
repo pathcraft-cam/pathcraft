@@ -64,6 +64,11 @@ pub mod color {
     pub const FIELD: Color32 = Color32::from_rgb(18, 20, 24);
     pub const FIELD_HOVER: Color32 = Color32::from_rgb(22, 25, 30);
     pub const FIELD_STROKE: Color32 = Color32::from_rgb(64, 71, 82);
+    /// A field whose value differs from the saved one (M2d.5): a dark amber, the colour of
+    /// the footer's "Unsaved changes" dimmed, on which text and hints read at 4.5 : 1.
+    pub const CHANGED: Color32 = Color32::from_rgb(54, 44, 20);
+    pub const CHANGED_HOVER: Color32 = Color32::from_rgb(62, 51, 24);
+    pub const CHANGED_STROKE: Color32 = Color32::from_rgb(132, 100, 42);
     /// Buttons: raised above the surface.
     pub const BUTTON: Color32 = Color32::from_rgb(64, 72, 84);
     pub const BUTTON_HOVER: Color32 = Color32::from_rgb(78, 88, 102);
@@ -262,6 +267,15 @@ pub fn text_pairs() -> Vec<(String, Color32, Color32)> {
         add(&format!("text on a {s}"), Color32::WHITE, bg);
     }
     add("label on a hovered tab", LABEL, BUTTON_PRESSED);
+    // A changed field (M2d.5): its value, a combo's hovered text and an empty field's default.
+    for (s, bg) in [
+        ("changed field", CHANGED),
+        ("hovered changed field", CHANGED_HOVER),
+    ] {
+        for (t, fg) in [("heading", HEADING), ("text", TEXT), ("hint", HINT)] {
+            add(&format!("{t} on a {s}"), fg, bg);
+        }
+    }
     add("a picked item's note on a panel", ACCENT_HIGHLIGHT, PANEL);
     add("an inspector's title on a panel", HEADING, PANEL);
     v
@@ -603,19 +617,34 @@ pub fn advanced<R>(
     open: bool,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> Option<R> {
-    advanced_labelled(ui, "Advanced", id_salt, open, add)
+    advanced_labelled(ui, "Advanced", id_salt, open, None, add)
 }
 
 /// [`advanced`] whose header has `label` as its accessibility label ("Advanced operation
-/// fields"); it still reads "Advanced".
+/// fields"); it still reads "Advanced". While it is folded and `changed` holds a note
+/// ("Changed fields inside: Step down, Entry", M2d.5), its header has the changed dot before
+/// its text and the note as its tooltip and accessibility description, so that a change is
+/// never hidden; unfolded, the fields show their own marks. The header's text keeps the room
+/// for the dot either way, so it does not move.
 pub fn advanced_labelled<R>(
     ui: &mut Ui,
     label: &str,
     id_salt: impl std::hash::Hash + std::fmt::Debug,
     open: bool,
+    changed: Option<&str>,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> Option<R> {
-    let header = egui::CollapsingHeader::new(RichText::new("Advanced").color(color::LABEL))
+    let mut text = egui::text::LayoutJob::default();
+    text.append(
+        "Advanced",
+        CHANGED_GUTTER,
+        egui::TextFormat {
+            font_id: FontId::proportional(size::BODY),
+            color: color::LABEL,
+            ..Default::default()
+        },
+    );
+    let header = egui::CollapsingHeader::new(text)
         .id_salt(("advanced", id_salt))
         .default_open(false);
     let header = if open {
@@ -627,6 +656,13 @@ pub fn advanced_labelled<R>(
     let label = label.to_owned();
     r.header_response
         .widget_info(move || WidgetInfo::labeled(Role::DisclosureTriangle, true, label.clone()));
+    let folded = r.body_returned.is_none();
+    if folded && changed.is_some() {
+        // The header's text starts one indent in (egui's collapsing header), after the room.
+        let rect = r.header_response.rect;
+        changed_dot(ui, rect.left() + ui.spacing().indent, rect.center().y);
+        mark_changed(ui, r.header_response, changed);
+    }
     r.body_returned
 }
 
@@ -1173,6 +1209,12 @@ pub struct FieldRow<'a> {
     pub error: Option<&'a str>,
     /// A dot after the label: the field must be filled in.
     pub required: bool,
+    /// The field's value differs from the saved one (M2d.5): a dot before the label, and this
+    /// note ("Changed: was 2 mm") after the label's tooltip.
+    pub changed: Option<&'a str>,
+    /// With `changed`, the whole field is tinted ([`tint_changed`]); a caller that tints the
+    /// changed parts of a field itself (a point's) leaves it off.
+    pub tint: bool,
 }
 
 impl<'a> FieldRow<'a> {
@@ -1205,6 +1247,73 @@ impl<'a> FieldRow<'a> {
         self.required = required;
         self
     }
+
+    /// Marked as changed with `note` ([`FieldRow::changed`]), the field tinted; `None` leaves
+    /// it unmarked.
+    pub fn changed(mut self, note: Option<&'a str>) -> Self {
+        self.changed = note;
+        self.tint = note.is_some();
+        self
+    }
+}
+
+/// The room before a field's label for the dot of a changed field (M2d.5), kept on every
+/// label so that labels line up and do not move when a value changes.
+pub const CHANGED_GUTTER: f32 = 9.0;
+
+/// The dot before the label of a changed field (M2d.5), drawn in code (not a glyph) so that
+/// a change is not shown by colour alone; `y` is the middle of the label's first line.
+pub fn changed_dot(ui: &Ui, left: f32, y: f32) {
+    ui.painter()
+        .circle_filled(egui::pos2(left + 3.5, y), 3.0, color::WARNING);
+}
+
+/// Paints the fields drawn in `ui` from here on as changed (M2d.5): text fields, choices and
+/// check boxes take the [`color::CHANGED`] fill and edge.
+pub fn tint_changed(ui: &mut Ui) {
+    let v = ui.visuals_mut();
+    v.extreme_bg_color = color::CHANGED;
+    v.text_edit_bg_color = Some(color::CHANGED);
+    let w = &mut v.widgets;
+    for (state, fill) in [
+        (&mut w.inactive, color::CHANGED),
+        (&mut w.hovered, color::CHANGED_HOVER),
+        (&mut w.active, color::CHANGED),
+        (&mut w.open, color::CHANGED),
+    ] {
+        state.bg_fill = fill;
+        state.weak_bg_fill = fill;
+    }
+    w.inactive.bg_stroke = Stroke::new(1.0, color::CHANGED_STROKE);
+}
+
+/// Field `r` marked as changed with `note` (M2d.5): the note is its accessibility description
+/// (its label stays its name, its value its value) and its tooltip. Without a note `r` is
+/// returned as it is.
+pub fn mark_changed(ui: &Ui, r: Response, note: Option<&str>) -> Response {
+    let Some(note) = note else {
+        return r;
+    };
+    let text = note.to_owned();
+    ui.ctx()
+        .accesskit_node_builder(r.id, |node| node.set_description(text));
+    r.on_hover_text(note)
+}
+
+/// The label of a field that is not a [`field_row`] (a list, a matrix): `name` in the label
+/// colour after the [`CHANGED_GUTTER`], with the changed dot while `changed` holds a note;
+/// its tooltip `tooltip` and then the note.
+pub fn block_label(ui: &mut Ui, name: &str, tooltip: &str, changed: Option<&str>) -> Response {
+    let row = ui.horizontal(|ui| {
+        ui.add_space(CHANGED_GUTTER);
+        ui.label(RichText::new(name).color(color::LABEL))
+    });
+    let r = row.inner;
+    if changed.is_some() {
+        changed_dot(ui, row.response.rect.left(), r.rect.center().y);
+    }
+    let r = r.on_hover_text(tooltip);
+    mark_changed(ui, r, changed)
 }
 
 /// The width of the label column in a panel `available` points wide.
@@ -1314,15 +1423,22 @@ pub fn field_row<R>(ui: &mut Ui, row: FieldRow<'_>, add: impl FnOnce(&mut Ui, f3
             row.label.to_owned(),
             FontId::proportional(size::BODY),
             color::LABEL,
-            lw - 8.0,
+            lw - 8.0 - CHANGED_GUTTER,
         );
         let galley = ui.painter().layout_job(job);
         let height = galley.size().y.max(if stack { 0.0 } else { h });
         let (rect, label_resp) = ui.allocate_exact_size(vec2(lw, height), Sense::hover());
         if ui.is_rect_visible(rect) {
-            let pos = egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
+            let pos = egui::pos2(
+                rect.left() + CHANGED_GUTTER,
+                rect.center().y - galley.size().y / 2.0,
+            );
             let last = galley.rows.last().map(|r| r.rect());
             let end = last.map_or(pos, |r| pos + vec2(r.right(), r.center().y));
+            if row.changed.is_some() {
+                let first = galley.rows.first().map_or(0.0, |r| r.rect().center().y);
+                changed_dot(ui, rect.left(), pos.y + first);
+            }
             ui.painter().galley(pos, galley, color::LABEL);
             if row.required {
                 ui.painter().circle_filled(
@@ -1332,8 +1448,14 @@ pub fn field_row<R>(ui: &mut Ui, row: FieldRow<'_>, add: impl FnOnce(&mut Ui, f3
                 );
             }
         }
-        if let Some(t) = row.tooltip {
-            label_resp.on_hover_text(t);
+        match (row.tooltip, row.changed) {
+            (Some(t), Some(c)) => {
+                label_resp.on_hover_text(format!("{t}\n\n{c}"));
+            }
+            (Some(t), None) | (None, Some(t)) => {
+                label_resp.on_hover_text(t);
+            }
+            (None, None) => {}
         }
     };
     // The field, then the unit in a column of its own width, so that units line up and never
@@ -1348,6 +1470,9 @@ pub fn field_row<R>(ui: &mut Ui, row: FieldRow<'_>, add: impl FnOnce(&mut Ui, f3
                 w.hovered.weak_bg_fill = color::FIELD_HOVER;
                 w.active.weak_bg_fill = color::FIELD;
                 w.open.weak_bg_fill = color::FIELD;
+                if row.tint {
+                    tint_changed(ui);
+                }
                 add(ui, width)
             })
             .inner;

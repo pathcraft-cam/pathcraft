@@ -64,7 +64,7 @@ impl Shell {
             return;
         }
         let key = "job".to_owned();
-        editor_heading(ui, Icon::NewJob, "Job", self.form_changed(&key));
+        editor_heading(ui, Icon::NewJob, "Job");
         ui.add_space(theme::space::XS);
         let fields = vec![
             Field::new("Job name", "/name", Kind::Text { required: false })
@@ -179,8 +179,7 @@ impl Shell {
             return;
         };
         let key = format!("setup:{id}");
-        let changed = self.form_changed(&key);
-        editor_heading(ui, Icon::Setup, &format!("Setup {id}"), changed);
+        editor_heading(ui, Icon::Setup, &format!("Setup {id}"));
         theme::hint(
             ui,
             "One clamping of the stock: its workholding, stock, coordinate origin and \
@@ -223,8 +222,7 @@ impl Shell {
         if let Some(m) = self.default_material() {
             template["stock"]["material"] = m;
         }
-        let changed = self.form_changed("new-setup");
-        editor_heading(ui, Icon::AddSetup, "New setup", changed);
+        editor_heading(ui, Icon::AddSetup, "New setup");
         let around = self.stock_around(None);
         let fields = setup_fields(&parts, &around);
         let place = Place::Append("/setups".to_owned());

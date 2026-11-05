@@ -25,6 +25,25 @@
 //! it when the form is next drawn. A section adds no pointer level, so a field in one is found
 //! like any other; a collapsed "Advanced" section holding a marked field opens, whether the
 //! mark came from the validator or from a located message.
+//!
+//! Changed values are marked where they are (M2d.5): a field whose value differs from the saved
+//! one ([`Form::loaded`]: the job's, or for a new item its starting template and the tool
+//! preset that filled it) has a dot before its label ([`theme::changed_dot`], drawn in code, so
+//! the mark is not colour alone) and a tinted fill ([`theme::color::CHANGED`]); the label's and
+//! the field's tooltips add "Changed: was <saved value>" with the unit, and the field's
+//! accessibility node carries the same note as its *description* (its label stays the test
+//! handle, its value the value), so the tests and screen readers find a changed field by it. A
+//! value changed back is no longer marked (values compare trimmed, as they are read). Every
+//! field kind is marked: a point's parts and a matrix's numbers one by one (the dot and the
+//! note on the row), a variant by its choice (a corner picked on the drawing counts as its
+//! choice), a list by its items (one added or removed marks the list; an added item's fields
+//! are new). A field of a list item compares with the item it was when loaded, so removing an
+//! item marks no field of the items after it. A field with a problem shows both: the problem
+//! under it in place of the hint, as before, and the dot, tint and note of the change; neither
+//! hides the other. A folded "Advanced" section holding changed fields says so on its header
+//! (the dot, and "Changed fields inside: Step down, Entry" as its tooltip and description), so
+//! a change is never hidden; unfolded, the fields show their own marks. The editor's state as a
+//! whole is said in its footer only.
 
 use crate::corner_picker;
 use crate::corner_picker::Spot;
@@ -457,6 +476,204 @@ impl Form {
         self.loaded.insert(key.to_owned(), value.clone());
         self.checked.insert(key.to_owned(), value.clone());
         self.values.insert(key.to_owned(), value);
+    }
+
+    /// The key field `key` had when the form was loaded: a list item's fields at the index the
+    /// item had then (its `{item}#`), as items move up when one before them is removed. `None`
+    /// for a field of an item added since.
+    fn saved_key(&self, key: &str) -> Option<String> {
+        let (mut now, mut then) = (String::new(), String::new());
+        for (i, t) in key.split('/').enumerate() {
+            if i > 0 {
+                now.push('/');
+                then.push('/');
+            }
+            now.push_str(t);
+            let item = (i > 0 && t.parse::<usize>().is_ok())
+                .then(|| self.values.get(&format!("{now}#")))
+                .flatten();
+            match item {
+                Some(was) => then.push_str(&was.trim().parse::<usize>().ok()?.to_string()),
+                None => then.push_str(t),
+            }
+        }
+        Some(then)
+    }
+
+    /// The text field `key` was saved with (trimmed); `None` for a field that was not there.
+    fn saved(&self, key: &str) -> Option<&str> {
+        let k = self.saved_key(key)?;
+        self.loaded.get(&k).map(|s| s.trim())
+    }
+
+    /// Whether field `key`'s value differs from the saved one (M2d.5): the field is marked
+    /// as changed. A field that was not there (an added list item's) differs.
+    pub fn differs(&self, key: &str) -> bool {
+        self.saved(key) != Some(self.text(key))
+    }
+
+    /// The note of changed field `key` ("Changed: was 2 mm"), the saved text said by `words`;
+    /// `None` while the field holds its saved value.
+    fn note(&self, key: &str, words: impl FnOnce(&str) -> String) -> Option<String> {
+        if !self.differs(key) {
+            return None;
+        }
+        Some(match self.saved(key) {
+            Some(was) => format!("{CHANGED}: was {}", words(was)),
+            None => NEW_NOTE.to_owned(),
+        })
+    }
+
+    /// The note of a field of several parts (a point, a matrix column, a stock size) while any
+    /// part is changed: every part's saved value, "Changed: was x 1, y 2, z 0 mm".
+    fn parts_note(&self, names: &[&str], keys: &[String], unit: Option<&str>) -> Option<String> {
+        if !keys.iter().any(|k| self.differs(k)) {
+            return None;
+        }
+        if keys.iter().all(|k| self.saved(k).is_none()) {
+            return Some(NEW_NOTE.to_owned());
+        }
+        let parts: Vec<String> = names
+            .iter()
+            .zip(keys)
+            .map(|(n, k)| {
+                let was = self.saved(k).filter(|s| !s.is_empty()).unwrap_or("empty");
+                format!("{n} {was}")
+            })
+            .collect();
+        Some(format!(
+            "{CHANGED}: was {}",
+            with_unit(&parts.join(", "), unit)
+        ))
+    }
+
+    /// The note of list `key` while its items are not those loaded, in their order (one added
+    /// or removed): "Changed: was 2 presets".
+    fn list_note(&self, key: &str, item: &str) -> Option<String> {
+        let count = format!("{key}#");
+        let Some(was) = self.saved(&count) else {
+            return Some(NEW_NOTE.to_owned());
+        };
+        let was: usize = was.parse().unwrap_or(0);
+        let n = self.count(key);
+        let same = n == was && (0..n).all(|i| self.text(&format!("{key}/{i}#")) == i.to_string());
+        if same {
+            return None;
+        }
+        Some(match was {
+            0 => format!("{CHANGED}: was no {item}s"),
+            1 => format!("{CHANGED}: was 1 {item}"),
+            n => format!("{CHANGED}: was {n} {item}s"),
+        })
+    }
+
+    /// The note of variant `key` while its choice is changed or, with a corner picker, while
+    /// another corner is picked on the drawing (the corner's side choices).
+    fn variant_note(
+        &self,
+        field: &Field,
+        key: &str,
+        absent: &Absent,
+        variants: &[Variant],
+        none: &str,
+    ) -> Option<String> {
+        let ckey = format!("{key}#");
+        let corner = field
+            .picker
+            .as_ref()
+            .map(|p| p.corner.as_str())
+            .filter(|c| variants.iter().any(|v| v.name == *c));
+        let sides = |c: &str| ["x", "y", "z"].map(|a| format!("{key}/{}/{a}", escape(c)));
+        let words = |was: &str| -> String {
+            if let Some(c) = corner.filter(|c| *c == was) {
+                let [x, y, z] = sides(c).map(|k| self.saved(&k).unwrap_or_default().to_owned());
+                if let Some(Spot::Corner { x, y, z }) = Spot::corner(&x, &y, &z) {
+                    return format!("the {}", crate::labels::corner(x, y, z));
+                }
+            }
+            match (was.is_empty(), absent) {
+                (false, _) => field.words(was).to_owned(),
+                (true, Absent::Ask) => "not chosen".to_owned(),
+                (true, _) => none.to_owned(),
+            }
+        };
+        if self.differs(&ckey) {
+            return self.note(&ckey, words);
+        }
+        // The same choice, the corner: another one picked on the drawing.
+        let c = corner.filter(|c| self.text(&ckey) == *c)?;
+        if !sides(c).iter().any(|k| self.differs(k)) {
+            return None;
+        }
+        let was = self.saved(&ckey)?;
+        Some(format!("{CHANGED}: was {}", words(was)))
+    }
+
+    /// The labels of the changed fields among `fields` (at `base`) as they are drawn: in the
+    /// chosen variant, an optional group switched on, every list item (M2d.5: a folded section
+    /// names them on its header). Each label once, in form order.
+    fn changed_labels(&self, fields: &[Field], base: &str, out: &mut Vec<String>) {
+        for field in fields {
+            let key = format!("{base}{}", field.ptr);
+            let ckey = format!("{key}#");
+            let mut add = |changed: bool| {
+                if changed && !out.contains(&field.label) {
+                    out.push(field.label.clone());
+                }
+            };
+            match &field.kind {
+                Kind::Num { .. }
+                | Kind::Int { .. }
+                | Kind::Text { .. }
+                | Kind::Bool
+                | Kind::Choice(_)
+                | Kind::IntList { .. } => add(self.differs(&key)),
+                // A button, no value of its own (M2d.1).
+                Kind::Request { .. } => {}
+                Kind::Nums { n, .. } => add((0..*n).any(|i| self.differs(&format!("{key}/{i}")))),
+                Kind::Matrix { rows, cols, .. } => add((0..*rows).any(|r| {
+                    cols.clone()
+                        .any(|c| self.differs(&format!("{key}/{r}/{c}")))
+                })),
+                Kind::SizedBox { .. } => add((0..3).any(|i| {
+                    self.differs(&format!("{key}/size/{i}"))
+                        || self.differs(&format!("{key}/at/{i}"))
+                })),
+                Kind::Variant { absent, variants } => {
+                    let none = field.placeholder.as_deref().unwrap_or("none");
+                    add(self
+                        .variant_note(field, &key, absent, variants, none)
+                        .is_some());
+                    let chosen = self.text(&ckey);
+                    if let Some(var) = variants.iter().find(|v| v.name == chosen) {
+                        let vbase = format!("{key}/{}", escape(&var.name));
+                        self.changed_labels(&var.fields, &vbase, out);
+                    }
+                }
+                Kind::Tagged { variants, .. } => {
+                    add(self.differs(&ckey));
+                    let chosen = self.text(&ckey);
+                    if let Some(var) = variants.iter().find(|v| v.name == chosen) {
+                        self.changed_labels(&var.fields, &key, out);
+                    }
+                }
+                Kind::Group { optional, fields } => {
+                    if *optional {
+                        add(self.differs(&ckey));
+                    }
+                    if !*optional || self.text(&ckey) == "true" {
+                        self.changed_labels(fields, &key, out);
+                    }
+                }
+                Kind::Section { fields, .. } => self.changed_labels(fields, base, out),
+                Kind::List { item, fields } => {
+                    add(self.list_note(&key, item).is_some());
+                    for i in 0..self.count(&key) {
+                        self.changed_labels(fields, &format!("{key}/{i}"), out);
+                    }
+                }
+            }
+        }
     }
 
     fn load_field(&mut self, field: &Field, base: &str, root: &Value) {
@@ -1281,12 +1498,15 @@ impl Form {
                     Some(longer.as_str())
                 };
                 let error = self.error_text(&key);
-                let row =
-                    Self::row(field, &field.label, hint, error.as_deref()).required(*required);
+                let note = self.note(&key, |was| saved_text(field, was, *required));
+                let row = Self::row(field, &field.label, hint, error.as_deref())
+                    .required(*required)
+                    .changed(note.as_deref());
                 let mut s = self.values.get(&key).cloned().unwrap_or_default();
                 let r = theme::field_row(ui, row, |ui, w| {
                     theme::text_edit(ui, &mut s, &field.label, shown, w)
                 });
+                let r = describe(ui, r, note.as_deref());
                 self.take_focus(&key, &r);
                 self.left |= r.lost_focus();
                 self.values.insert(key, s);
@@ -1294,8 +1514,11 @@ impl Form {
             Kind::Bool => {
                 let mut b = self.text(&key) == "true";
                 let error = self.error_text(&key);
-                let row = Self::row(field, &field.label, hint, error.as_deref());
+                let note = self.note(&key, on_off);
+                let row =
+                    Self::row(field, &field.label, hint, error.as_deref()).changed(note.as_deref());
                 let r = check_row(ui, row, &field.label, &mut b);
+                let r = describe(ui, r, note.as_deref());
                 self.take_focus(&key, &r);
                 if r.changed() {
                     self.values.insert(key, b.to_string());
@@ -1313,7 +1536,19 @@ impl Form {
                     (true, false) => default,
                 };
                 let error = self.error_text(&key);
-                let row = Self::row(field, &field.label, hint, error.as_deref()).required(required);
+                let note = self.note(&key, |was| match (was.is_empty(), required) {
+                    (false, _) => field.words(was).to_owned(),
+                    (true, true) => "not chosen".to_owned(),
+                    // The words the empty choice shows ("default (Climb)").
+                    (true, false) => match &field.placeholder {
+                        Some(p) if p.starts_with("default") => p.clone(),
+                        Some(p) => format!("{p} (the default)"),
+                        None => "the default".to_owned(),
+                    },
+                });
+                let row = Self::row(field, &field.label, hint, error.as_deref())
+                    .required(required)
+                    .changed(note.as_deref());
                 let options: Vec<(String, &str)> = options
                     .iter()
                     .map(|o| {
@@ -1329,6 +1564,7 @@ impl Form {
                     let id = format!("{salt}{key}");
                     combo(ui, &id, &field.label, shown, w, &options, &mut chosen)
                 });
+                let r = describe(ui, r, note.as_deref());
                 self.take_focus(&key, &r);
                 if chosen != current {
                     self.values.insert(key.clone(), chosen);
@@ -1338,7 +1574,10 @@ impl Form {
             Kind::IntList { one, many, .. } => {
                 // Read only (M2d.1): what is chosen, never a typed list.
                 let error = self.error_text(&key);
-                let row = Self::row(field, &field.label, hint, error.as_deref());
+                // The change mark of M2d.5 names what was chosen before, in the summary's words.
+                let note = self.note(&key, |was| crate::labels::chosen_summary(was, one, many));
+                let row =
+                    Self::row(field, &field.label, hint, error.as_deref()).changed(note.as_deref());
                 let summary = crate::labels::chosen_summary(self.text(&key), one, many);
                 let r = theme::field_row(ui, row, |ui, w| {
                     ui.add_sized(
@@ -1347,6 +1586,7 @@ impl Form {
                             .wrap(),
                     )
                 });
+                let r = describe(ui, r, note.as_deref());
                 self.take_focus(&key, &r);
             }
             Kind::Request { why_not } => {
@@ -1380,9 +1620,29 @@ impl Form {
                 self.parts_ui(ui, field, hint, true, &["x", "y", "z", "w"], &keys);
             }
             Kind::Matrix { rows, cols, .. } => {
-                let (name, _) = theme::split_unit(&field.label);
-                ui.label(egui::RichText::new(name).color(theme::color::LABEL))
-                    .on_hover_text(field.tooltip.as_deref().unwrap_or(name));
+                let (name, unit) = theme::split_unit(&field.label);
+                let keys: Vec<String> = (0..*rows)
+                    .flat_map(|r| cols.clone().map(move |c| (r, c)))
+                    .map(|(r, c)| format!("{key}/{r}/{c}"))
+                    .collect();
+                // The matrix as saved, row by row: "1 0 0; 0 1 0; 0 0 1".
+                let note = keys.iter().any(|k| self.differs(k)).then(|| {
+                    let rows: Vec<String> = (0..*rows)
+                        .map(|r| {
+                            let row: Vec<&str> = cols
+                                .clone()
+                                .map(|c| {
+                                    let k = format!("{key}/{r}/{c}");
+                                    self.saved(&k).filter(|s| !s.is_empty()).unwrap_or("empty")
+                                })
+                                .collect();
+                            row.join(" ")
+                        })
+                        .collect();
+                    format!("{CHANGED}: was {}", with_unit(&rows.join("; "), unit))
+                });
+                let tip = field.tooltip.as_deref().unwrap_or(name);
+                theme::block_label(ui, name, tip, note.as_deref());
                 let gap = ui.spacing().item_spacing.x;
                 let n = cols.len().max(1) as f32;
                 let each = ((ui.available_width() - gap * (n - 1.0)) / n).max(30.0);
@@ -1392,7 +1652,16 @@ impl Form {
                             let label = format!("{} row {} column {}", field.label, r + 1, c + 1);
                             let k = format!("{key}/{r}/{c}");
                             let mut s = self.values.get(&k).cloned().unwrap_or_default();
-                            let r = theme::text_edit(ui, &mut s, &label, "", each);
+                            let note = self.note(&k, |was| part_text(was, unit));
+                            let r = ui
+                                .scope(|ui| {
+                                    if note.is_some() {
+                                        theme::tint_changed(ui);
+                                    }
+                                    theme::text_edit(ui, &mut s, &label, "", each)
+                                })
+                                .inner;
+                            let r = describe(ui, r, note.as_deref());
                             self.take_focus(&k, &r);
                             self.left |= r.lost_focus();
                             self.values.insert(k, s);
@@ -1426,6 +1695,8 @@ impl Form {
                 }
                 let mut chosen = current.clone();
                 let none = field.placeholder.as_deref().unwrap_or("none");
+                let note = self.variant_note(field, &key, absent, variants, none);
+                let row = row.changed(note.as_deref());
                 let shown = match (current.is_empty(), absent) {
                     (false, _) => field.words(&current),
                     (true, Absent::Ask) => "choose one",
@@ -1444,6 +1715,7 @@ impl Form {
                     let id = format!("{salt}{ckey}");
                     combo(ui, &id, &field.label, shown, w, &options, &mut chosen)
                 });
+                let r = describe(ui, r, note.as_deref());
                 self.take_focus(&ckey, &r);
                 if chosen != current {
                     self.values.insert(ckey.clone(), chosen.clone());
@@ -1470,7 +1742,9 @@ impl Form {
                 let current = self.text(&ckey).to_owned();
                 let mut chosen = current.clone();
                 let error = self.error_text(&ckey);
-                let row = Self::row(field, &field.label, hint, error.as_deref());
+                let note = self.note(&ckey, |was| field.words(was).to_owned());
+                let row =
+                    Self::row(field, &field.label, hint, error.as_deref()).changed(note.as_deref());
                 let options: Vec<(String, &str)> = variants
                     .iter()
                     .map(|v| (v.name.clone(), field.words(&v.name)))
@@ -1480,6 +1754,7 @@ impl Form {
                     let shown = field.words(&current);
                     combo(ui, &id, &field.label, shown, w, &options, &mut chosen)
                 });
+                let r = describe(ui, r, note.as_deref());
                 self.take_focus(&ckey, &r);
                 if chosen != current {
                     self.values.insert(ckey.clone(), chosen.clone());
@@ -1498,8 +1773,11 @@ impl Form {
                 let mut on = !*optional || self.text(&ckey) == "true";
                 if *optional {
                     let error = self.error_text(&ckey);
-                    let row = Self::row(field, &field.label, hint, error.as_deref());
+                    let note = self.note(&ckey, on_off);
+                    let row = Self::row(field, &field.label, hint, error.as_deref())
+                        .changed(note.as_deref());
                     let r = check_row(ui, row, &field.label, &mut on);
+                    let r = describe(ui, r, note.as_deref());
                     self.take_focus(&ckey, &r);
                     if r.changed() {
                         self.values.insert(ckey, on.to_string());
@@ -1524,6 +1802,12 @@ impl Form {
                     .clone()
                     .is_some_and(|f| self.holds(field, base, |k| k == f.as_str()));
                 let open = *advanced && (self.has_error(field, base) || revealed);
+                // Shown on the header while it is folded (M2d.5).
+                let mut inside = Vec::new();
+                if *advanced {
+                    self.changed_labels(fields, base, &mut inside);
+                }
+                let note = (!inside.is_empty()).then(|| format!("{INSIDE}: {}", inside.join(", ")));
                 let draw = |ui: &mut Ui| {
                     for sub in fields {
                         self.field_ui(ui, salt, sub, base);
@@ -1531,7 +1815,7 @@ impl Form {
                 };
                 if *advanced {
                     let id = format!("{salt}{key}/{title}");
-                    theme::advanced_labelled(ui, &field.label, id, open, draw);
+                    theme::advanced_labelled(ui, &field.label, id, open, note.as_deref(), draw);
                 } else {
                     theme::group(ui, title, draw);
                 }
@@ -1539,8 +1823,9 @@ impl Form {
             Kind::SizedBox { around } => self.sized_ui(ui, salt, field, &key, hint, around),
             Kind::List { item, fields } => {
                 let (name, _) = theme::split_unit(&field.label);
-                ui.label(egui::RichText::new(name).color(theme::color::LABEL))
-                    .on_hover_text(field.tooltip.as_deref().unwrap_or(name));
+                let note = self.list_note(&key, item);
+                let tip = field.tooltip.as_deref().unwrap_or(name);
+                theme::block_label(ui, name, tip, note.as_deref());
                 if let Some(h) = hint {
                     theme::hint(ui, h);
                 }
@@ -1605,7 +1890,15 @@ impl Form {
                 }
                 let shown = At::from_name(&current).map_or("not known yet", |a| a.words(i));
                 let error = self.error_text(&k);
-                let mut row = FieldRow::new(label).error(error.as_deref()).required(true);
+                let note = self.note(&k, |was| {
+                    At::from_name(was)
+                        .map_or("not known yet", |a| a.words(i))
+                        .to_owned()
+                });
+                let mut row = FieldRow::new(label)
+                    .error(error.as_deref())
+                    .required(true)
+                    .changed(note.as_deref());
                 row.tooltip = Some(PLACEMENT_TIP);
                 let r = theme::field_row(ui, row, |ui, w| {
                     combo(
@@ -1618,6 +1911,7 @@ impl Form {
                         &mut chosen,
                     )
                 });
+                let r = describe(ui, r, note.as_deref());
                 self.take_focus(&k, &r);
                 if chosen != current {
                     self.values.insert(k, chosen);
@@ -1643,7 +1937,17 @@ impl Form {
         let n = keys.len();
         let shown = if required { "required" } else { "default" };
         let error = keys.iter().find_map(|k| self.error_text(k));
-        let row = Self::row(field, &field.label, hint, error.as_deref()).required(required);
+        let unit = theme::split_unit(&field.label).1;
+        // The dot and the note on the row, the tint on each changed part (M2d.5).
+        let note = self.parts_note(names, keys, unit);
+        let notes: Vec<Option<String>> = keys
+            .iter()
+            .map(|k| self.note(k, |was| part_text(was, unit)))
+            .collect();
+        let mut row = Self::row(field, &field.label, hint, error.as_deref())
+            .required(required)
+            .changed(note.as_deref());
+        row.tint = false;
         let mut texts: Vec<String> = keys
             .iter()
             .map(|k| self.values.get(k).cloned().unwrap_or_default())
@@ -1667,7 +1971,16 @@ impl Form {
                     } else {
                         ""
                     };
-                    responses.push(theme::text_edit(ui, t, &label, shown, each));
+                    let note = notes.get(i).and_then(Option::as_deref);
+                    let r = ui
+                        .scope(|ui| {
+                            if note.is_some() {
+                                theme::tint_changed(ui);
+                            }
+                            theme::text_edit(ui, t, &label, shown, each)
+                        })
+                        .inner;
+                    responses.push(describe(ui, r, note));
                 }
             }
             responses
@@ -1718,6 +2031,60 @@ impl Form {
         self.problems.push((key, format!("{label}: {message}")));
         true
     }
+}
+
+/// How the note of a changed field starts (M2d.5): "Changed: was 2 mm".
+pub(crate) const CHANGED: &str = "Changed";
+
+/// How the note of a folded section holding changed fields starts (M2d.5): "Changed fields
+/// inside: Step down, Entry".
+pub(crate) const INSIDE: &str = "Changed fields inside";
+
+/// The note of a changed field that was not there when the form was loaded (a field of an
+/// added list item).
+pub(crate) const NEW_NOTE: &str = "Changed: new, not saved yet";
+
+/// `text` with `unit` after it.
+fn with_unit(text: &str, unit: Option<&str>) -> String {
+    match unit {
+        Some(u) => format!("{text} {u}"),
+        None => text.to_owned(),
+    }
+}
+
+/// A saved switch: "on" or "off".
+fn on_off(was: &str) -> String {
+    if was == "true" { "on" } else { "off" }.to_owned()
+}
+
+/// A saved part of a point or matrix, with its unit; "empty" for none.
+fn part_text(was: &str, unit: Option<&str>) -> String {
+    match was {
+        "" => "empty".to_owned(),
+        w => with_unit(w, unit),
+    }
+}
+
+/// The saved text of a number or text field, with its unit: an empty one says what it stood
+/// for (the default the field showed).
+fn saved_text(field: &Field, was: &str, required: bool) -> String {
+    let unit = theme::split_unit(&field.label).1;
+    if !was.is_empty() {
+        return with_unit(was, unit);
+    }
+    match (&field.placeholder, required) {
+        (_, true) => "empty".to_owned(),
+        (Some(p), false) if p.parse::<f64>().is_ok() => {
+            format!("empty (the default: {})", with_unit(p, unit))
+        }
+        (Some(p), false) => format!("empty (the default: {p})"),
+        (None, false) => "empty (the default)".to_owned(),
+    }
+}
+
+/// `r` marked as changed with `note` ([`theme::mark_changed`]).
+fn describe(ui: &Ui, r: egui::Response, note: Option<&str>) -> egui::Response {
+    theme::mark_changed(ui, r, note)
 }
 
 /// The tooltip of a [`Kind::SizedBox`]'s placement choices.

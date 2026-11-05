@@ -123,7 +123,7 @@ fn choosing_reads_the_cut_region_once_per_change_with_the_chosen_contours() {
     assert!(s.shell().view().cut_region().is_none());
     assert!(s.shell().geometry_mode().unwrap().region_note.is_none());
     // Every read changed nothing: no edit, the form as it was.
-    assert!(!s.shell().form_changed("op:outer"));
+    assert!(!unsaved(s.h));
     // Ending the mode takes the area away.
     click_contour(&mut s, 0);
     assert!(s.shell().view().cut_region().is_some());
@@ -193,7 +193,7 @@ fn a_failure_is_a_note_in_the_banner_and_the_mode_goes_on() {
     assert_eq!(s.shell().geometry_mode().unwrap().chosen, vec![0usize, 1]);
     assert_eq!(region_calls(s.h).len(), 2);
     s.click(DONE);
-    assert!(s.shell().form_changed("op:outer"));
+    assert!(unsaved(s.h));
 }
 
 #[test]
@@ -241,4 +241,10 @@ fn a_bad_region_does_not_decode() {
         assert!(CutRegion::from_value(&v).is_err(), "{pointer}");
     }
     assert!(CutRegion::from_value(&Value::Null).is_err());
+}
+
+/// Whether the operation editor's footer says it has unsaved changes (M2d.5: the footer is the
+/// one place for the editor's state).
+fn unsaved(h: &Harness<'_, Shell>) -> bool {
+    h.query_by_label(crate::editors::UNSAVED).is_some()
 }
