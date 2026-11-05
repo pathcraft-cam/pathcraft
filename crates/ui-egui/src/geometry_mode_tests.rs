@@ -5,7 +5,6 @@
 
 use crate::Selection;
 use crate::Shell;
-use crate::editors::MARK;
 use crate::geometry_mode::CANCEL;
 use crate::geometry_mode::DONE;
 use crate::geometry_mode::SELECT_GEOMETRY;
@@ -170,7 +169,7 @@ fn the_keyboard_moves_through_the_contours_and_adds_or_removes_them() {
     s.key("cancel", Modifiers::NONE, Key::Escape);
     assert!(s.shell().geometry_mode().is_none());
     assert!(s.shell().view().choosing().is_none());
-    assert!(!s.shell().form_changed("op:outer"));
+    assert!(!unsaved(s.h));
 }
 
 #[test]
@@ -181,10 +180,14 @@ fn done_marks_the_editor_changed_and_apply_sends_one_command() {
     click_contour(&mut s, 1);
     click_contour(&mut s, 0);
     s.click(DONE);
-    // In the form, not sent: the heading is marked, the summary shows the choice.
+    // In the form, not sent: the footer says so, the contours' summary is marked as changed
+    // (M2d.5) and shows the choice.
     assert!(s.shell().geometry_mode().is_none());
-    assert!(s.shell().form_changed("op:outer"));
-    s.h.get_by_label(&format!("● {MARK}"));
+    assert!(unsaved(s.h));
+    assert!(
+        contours_marked(s.h),
+        "the contours' summary is not marked as changed"
+    );
     s.h.get_by_label("1 contour: 2");
     assert!(edits(s.h).is_empty());
     assert_eq!(op(s.h, 0)["geometry"]["select"], json!({ "curves": [0] }));
@@ -224,7 +227,7 @@ fn all_of_the_part_starts_with_every_contour_and_the_same_choice_changes_nothing
     click_contour(&mut s, 0);
     click_contour(&mut s, 0);
     s.click(DONE);
-    assert!(!s.shell().form_changed("op:outer"));
+    assert!(!unsaved(s.h));
     // One removed: the other as Contours.
     crate::harness::choose_contours(&mut s, "plate", &[1]).unwrap();
     s.h.get_by_label("1 contour: 2");
@@ -236,7 +239,7 @@ fn all_of_the_part_starts_with_every_contour_and_the_same_choice_changes_nothing
     assert_eq!(chosen(s.h), Some(vec![]));
     assert!(s.h.get_by_label(DONE).accesskit_node().is_disabled());
     s.click(CANCEL);
-    assert!(!s.shell().form_changed("op:outer"));
+    assert!(!unsaved(s.h));
 }
 
 #[test]
@@ -247,7 +250,7 @@ fn cancel_keeps_what_the_operation_chose() {
     click_contour(&mut s, 1);
     s.click(CANCEL);
     assert!(s.shell().geometry_mode().is_none());
-    assert!(!s.shell().form_changed("op:outer"));
+    assert!(!unsaved(s.h));
     s.h.get_by_label("1 contour: 1");
     // The next mode starts from the form again.
     s.click(SELECT_GEOMETRY);
@@ -264,8 +267,7 @@ fn leaving_the_operation_ends_the_mode_as_cancel() {
     s.click("Operation inner");
     assert!(s.shell().geometry_mode().is_none());
     assert!(s.shell().view().choosing().is_none());
-    assert!(!s.shell().form_changed("op:outer"));
-    assert!(!s.shell().form_changed("op:inner"));
+    assert!(!unsaved(s.h));
     // The editor's Cancel.
     s.click(SELECT_GEOMETRY);
     assert_eq!(chosen(s.h), Some(vec![1]));
@@ -417,4 +419,21 @@ fn the_banner_leaves_the_corner_triad_free() {
         );
         s.h.get_by_label(DONE);
     }
+}
+
+/// Whether the operation editor's footer says it has unsaved changes (M2d.5: the footer is the
+/// one place for the editor's state).
+fn unsaved(h: &Harness<'_, Shell>) -> bool {
+    h.query_by_label(crate::editors::UNSAVED).is_some()
+}
+
+/// Whether the geometry's contours summary ("1 contour: 2") carries the change mark of M2d.5.
+fn contours_marked(h: &Harness<'_, Shell>) -> bool {
+    use crate::harness::egui_kittest::kittest::by;
+    h.query_all(by().predicate(|n| {
+        n.description()
+            .is_some_and(|d| d.starts_with(crate::form::CHANGED) && d.contains("contour"))
+    }))
+    .next()
+    .is_some()
 }

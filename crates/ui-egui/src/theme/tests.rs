@@ -64,6 +64,16 @@ fn every_text_reads_at_wcag_aa() {
             );
         }
     }
+    // A changed field's tint (M2d.5), at rest and hovered: its value, a combo's hovered text
+    // and an empty field's default read on it.
+    for bg in [color::CHANGED, color::CHANGED_HOVER] {
+        for fg in [color::HEADING, color::TEXT, color::HINT] {
+            assert!(
+                pairs.iter().any(|(_, f, b)| *f == fg && *b == bg),
+                "{fg:?} on {bg:?}"
+            );
+        }
+    }
     // The hierarchy stays ordered: heading, text, label, hint from the lightest.
     let l = [color::HEADING, color::TEXT, color::LABEL, color::HINT].map(luminance);
     assert!(l.windows(2).all(|w| w[0] > w[1]), "{l:?}");
