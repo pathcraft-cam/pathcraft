@@ -130,12 +130,14 @@ fn isolating_or_dimming_an_operation_is_a_mask_counted_per_operation() {
     let dim_a = OpFocus {
         slot: 1,
         only: false,
+        ..OpFocus::default()
     };
     assert_eq!(shades(&b, 6, all, dim_a), [[0; 3], [3, 0, 0], [0, 3, 0]]);
     // Operation b alone: a's segments hidden.
     let only_b = OpFocus {
         slot: 2,
         only: true,
+        ..OpFocus::default()
     };
     assert_eq!(shades(&b, 6, all, only_b), [[0; 3], [0, 0, 3], [3, 0, 0]]);
     // The legend's mask and the focus together: rapids hidden as well.
@@ -260,7 +262,7 @@ fn rapids_are_dashed_and_the_legend_hides_and_shows_them() {
 
 /// The segments of each operation as the view draws them now: `[full, dimmed, hidden]` by
 /// slot.
-fn drawn(h: &Harness<'_, Shell>) -> Vec<[usize; 3]> {
+pub(crate) fn drawn(h: &Harness<'_, Shell>) -> Vec<[usize; 3]> {
     let v = h.state().view();
     let ViewState::Ready(l) = v.state() else {
         panic!("{:?}", v.state());

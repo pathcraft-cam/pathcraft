@@ -350,6 +350,7 @@ impl Shell {
         // found as the validator's problems are (`Form::locate`, `Form::mark`), and a collapsed
         // "Advanced" section holding it opens as for them.
         let focus = self.ws.focus.take_if(|f| f.editor == key);
+        let choosing = self.geometry_mode.as_ref().is_some_and(|m| m.form == key);
         let form = form_in(&mut self.ws.forms, key, source, fields);
         if let Some(f) = focus {
             // A setup's node in the job tree only scrolls to its field (M2b.17).
@@ -363,6 +364,8 @@ impl Shell {
         // A located field is centred in the view by the form itself.
         let locating = form.focus.is_some();
         form.ui(ui, key, fields);
+        // *Select geometry* (M2d.1), the one button a form asks its editor for.
+        let requested = form.requested.take();
         // Enter in one of the form's fields applies it (M2b.14).
         let drawn = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top());
         let entered = crate::shortcuts::enter_in(&mut self.basics.enter, ui, drawn);
@@ -370,9 +373,21 @@ impl Shell {
             changed: form.changed(),
             elsewhere: form.elsewhere,
             locating,
+            choosing,
         };
         let clicked = footer_ui(ui, key, top, state, apply, close);
         let left = std::mem::take(&mut form.left);
+        if requested.is_some() {
+            self.start_geometry_mode(key);
+            return (None, false);
+        }
+        if clicked.cancel {
+            // Choosing the operation's contours ends as Cancel (M2d.1).
+            self.cancel_geometry_mode_of(key);
+        }
+        let Some(form) = self.ws.forms.get_mut(key) else {
+            return (None, false);
+        };
         if clicked.cancel {
             if close.is_some() {
                 return (None, true);
@@ -664,8 +679,7 @@ impl Shell {
             .id_salt(("inspector_scroll", overview))
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                // The 3D view's picks (M2b.6) first, so Use picked contours sits above the
-                // operation it applies to.
+                // The 3D view's picks (M2b.6) first, above the node they point to.
                 self.picks_ui(ui);
                 // Any node of the job tree (M2b.17), with the editor that edits it.
                 match self.ws.selection.clone() {
@@ -727,7 +741,15 @@ impl Shell {
             parts: j.ids("parts"),
             tool_d,
             stock_top,
+            ..OpContext::default()
         }
+    }
+
+    /// What an operation's geometry selection shows besides the operation (M2d.1): its regions
+    /// when it has them, and whether *Select geometry* can start for its form `key` over `op`.
+    fn choice_context(&self, ctx: &mut OpContext, key: &str, op: &Value) {
+        ctx.regions = op["geometry"]["select"].get("regions").is_some();
+        ctx.choose = self.choose_why_not(key, op);
     }
 
     fn op_editor(&mut self, ui: &mut Ui, id: &str) {
@@ -746,6 +768,14 @@ impl Shell {
         );
         if let Some(st) = self.op_status_view(id) {
             theme::icon_text(ui, st.icon, st.color, format!("Status: {}", st.text));
+            // The switch is the eye on the operation's row in the job tree (M2d.4), not here.
+            if self.op_status(id) == Some(crate::OpStatus::Disabled) {
+                theme::hint(
+                    ui,
+                    "Not calculated and not in the program; its stock is left to the next \
+                     operation uncut. The eye on its row in the job tree switches it on.",
+                );
+            }
             if matches!(self.op_status(id), Some(crate::OpStatus::NotVerified(_))) {
                 theme::hint(
                     ui,
@@ -766,7 +796,8 @@ impl Shell {
             serde_json::to_string(&op["tool_axis"]).unwrap_or_default()
         ));
         ui.add_space(theme::space::XS);
-        let ctx = self.op_context(s, op["tool"].as_str().unwrap_or_default());
+        let mut ctx = self.op_context(s, op["tool"].as_str().unwrap_or_default());
+        self.choice_context(&mut ctx, &key, &op);
         let fields = op_fields(&kind, &ctx);
         let place = Place::At(format!("/setups/{s}/operations/{o}"));
         let Some(new) = self.form_ui(ui, &key, &op, &fields, &place, "Apply operation") else {
@@ -856,7 +887,8 @@ impl Shell {
             .filter(|f| f.source == template)
             .and_then(|f| f.values.get("/tool").cloned())
             .unwrap_or_else(|| tool.as_str().unwrap_or_default().to_owned());
-        let ctx = self.op_context(s, &chosen);
+        let mut ctx = self.op_context(s, &chosen);
+        self.choice_context(&mut ctx, "new-op", &template);
         let mut fields = op_fields(kind, &ctx);
         // A new operation's name may be left empty: the engine gives it the first free one.
         fields::new_op_name(&mut fields);
@@ -1346,6 +1378,8 @@ struct FooterState {
     elsewhere: usize,
     /// The form focuses a located field this frame (and scrolls to it itself).
     locating: bool,
+    /// The operation's contours are being chosen in the 3D view (M2d.1): *Cancel* ends that.
+    choosing: bool,
 }
 
 /// What was clicked in an editor's footer.
@@ -1468,7 +1502,7 @@ fn footer_ui(
                 ))
                 .clicked()
         } else {
-            ui.add_enabled(state.changed, button)
+            ui.add_enabled(state.changed || state.choosing, button)
                 .on_hover_text(format!(
                     "{label}: drops the edits not applied yet; the fields show the values as \
                      they are in the job (runs no command)"

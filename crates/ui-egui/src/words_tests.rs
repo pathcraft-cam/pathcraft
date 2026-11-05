@@ -186,24 +186,26 @@ fn choices_show_words_and_write_the_formats_values() {
 fn contours_are_numbered_from_one_and_written_from_zero() {
     let mut h = pocket_job();
     click(&mut h, "Operation pocket");
+    // Contours with none chosen (M2d.1): an error beside the summary, nothing sent.
     choose(&mut h, "Selection", "Contours");
-    type_into(&mut h, "Contours", "1");
+    assert!(h.query_by_label("No contours").is_some());
+    let sent = edits_sent(&h);
+    click(&mut h, "Apply operation");
+    assert_eq!(edits_sent(&h), sent);
+    assert!(
+        h.query_by_label("⚠ none chosen: choose them in the 3D view")
+            .is_some(),
+        "{:?}",
+        h.state().problem_lines()
+    );
+    // Chosen in the 3D view: Contour 1 there, 1 in the editor, 0 in the job.
+    crate::harness::choose_contours(&mut Script::new(&mut h), "plate", &[0]).unwrap();
+    assert!(h.query_by_label("1 contour: 1").is_some());
     click(&mut h, "Apply operation");
     let op = &job(&h)["setups"][0]["operations"][0];
     assert_eq!(
         op["geometry"]["select"],
         json!({ "curves": [0] }),
-        "{:?}",
-        h.state().problem_lines()
-    );
-    assert_eq!(value(&h, "Contours").as_deref(), Some("1"));
-    // 0 is no contour number: an error beside the field, nothing sent.
-    let sent = edits_sent(&h);
-    type_into(&mut h, "Contours", "0");
-    click(&mut h, "Apply operation");
-    assert_eq!(edits_sent(&h), sent);
-    assert!(
-        h.query_by_label("⚠ not a whole number ≥ 1: 0").is_some(),
         "{:?}",
         h.state().problem_lines()
     );

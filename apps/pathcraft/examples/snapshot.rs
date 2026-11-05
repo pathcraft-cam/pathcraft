@@ -45,6 +45,10 @@ use pathcraft_ui_egui::harness::TALL;
 use std::process::ExitCode;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
+/// Two pockets of one drawing of two contours, by curve index (M2d.1's screens).
+const NESTED_JOB: &[u8] = include_bytes!("../../../corpus/12-nested-pockets/job.json");
+const NESTED_DXF: &[u8] = include_bytes!("../../../corpus/12-nested-pockets/part.dxf");
+const NESTED_PATH: &str = "/w/nested/job.json";
 const BLOCK_STL: &[u8] = include_bytes!("../../../corpus/01-block/part.stl");
 const PART_PATH: &str = "/w/plate.dxf";
 const BLOCK_PATH: &str = "/w/block.stl";
@@ -179,6 +183,11 @@ const SCREENS: &[&str] = &[
     // the facing's row dragged above the pocket, the line showing where it goes.
     "tree-bin",
     "tree-drag",
+    // An operation switched off from the job tree (M2d.4): the pocket job with a facing pass,
+    // calculated, then the facing switched off with its eye: its row dimmed with the eye
+    // struck, its toolpath hidden in the 3D view, the setup out of date; the facing selected,
+    // its editor saying where the switch is.
+    "tree-switched-off",
     // The stock by its size (M2c.3): the pocket's stock as its sizes and where the part sits
     // in it (no corners shown), and a new setup's stock as the part plus a margin.
     "stock-size",
@@ -187,6 +196,12 @@ const SCREENS: &[&str] = &[
     // empty space, the inspector showing the job's overview (its name, machine, part, the
     // setup's program passed, nothing missing).
     "job-overview",
+    // Geometry selection (M2d.1), on the corpus job of two pockets of one drawing: the outer
+    // pocket's editor with its chosen contours summed up and Select geometry; the selection
+    // mode, its banner over the canvas, the rectangle removed and the circle added by clicks,
+    // the keyboard's current contour on the rectangle.
+    "geometry-summary",
+    "geometry-mode",
     // Library files (M2d.7): the tool library's node with Import library… and Export
     // library…; an import whose file has a tool of the library's id with other values (the
     // demo flat3 without a T number) and a new one, the prompt asking what to do.
@@ -252,6 +267,25 @@ fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         "tree-drag" => {
             let to = s.tree_drop_point("Operation pocket", false);
             s.hold("Operation face", to);
+        }
+        // The contours where the window has drawn them.
+        "geometry-mode" => {
+            for curve in [0, 1] {
+                let pos = pathcraft_ui_egui::harness::contour_pos(s.shell(), "plate", curve)
+                    .ok_or("the drawing's contour is not on the canvas")?;
+                s.click_at("3D view", pos, Modifiers::NONE);
+            }
+            s.key("next contour", Modifiers::NONE, Key::ArrowDown);
+            let away = pathcraft_ui_egui::harness::empty_view_pos(s.shell()).ok_or("no canvas")?;
+            s.hover_at("3D view", away);
+            s.h.get_by_label(pathcraft_ui_egui::geometry_mode::SELECT_GEOMETRY)
+                .scroll_to_me();
+            s.h.run();
+        }
+        "geometry-summary" => {
+            s.h.get_by_label(pathcraft_ui_egui::geometry_mode::SELECT_GEOMETRY)
+                .scroll_to_me();
+            s.h.run();
         }
         // The click lands below the tree's rows, where the window has drawn them.
         "job-overview" => pathcraft_ui_egui::harness::click_tree_space(s),
@@ -339,6 +373,14 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         }
         "placement" | "placed" | "part-outside" | "placement-picker" | "op-library-tool"
         | "tree-folded-group" => PocketStage::Setup,
+        "geometry-summary" | "geometry-mode" => {
+            s.pick_file("Open…", NESTED_PATH);
+            s.click("Operation outer");
+            if name == "geometry-mode" {
+                s.click(pathcraft_ui_egui::geometry_mode::SELECT_GEOMETRY);
+            }
+            return Ok(());
+        }
         "tree-placeholders" => {
             s.click("New job");
             s.click("To do: import a part");
@@ -382,7 +424,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Setup top");
             s.click("Fold Operations of top");
         }
-        "tree-bin" | "tree-drag" => {
+        "tree-bin" | "tree-drag" | "tree-switched-off" => {
             s.click("Add facing");
             for (label, text) in [
                 ("Operation name", "face"),
@@ -393,6 +435,10 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
                 s.type_into(label, text);
             }
             s.click("Add the operation");
+            if name == "tree-switched-off" {
+                s.click("Calculate all");
+                s.click("Switch off operation face");
+            }
             s.click("Operation face");
         }
         "tree-failed-operation" => {
@@ -691,6 +737,10 @@ fn render(name: &str, out: &str, size: [f32; 2]) -> Result<(), String> {
         .insert(BROKEN_PATH.to_owned(), BROKEN_STL.to_vec());
     host.files
         .insert(THEIR_TOOLS.to_owned(), their_tools().into_bytes());
+    host.files
+        .insert(NESTED_PATH.to_owned(), NESTED_JOB.to_vec());
+    host.files
+        .insert("/w/nested/part.dxf".to_owned(), NESTED_DXF.to_vec());
     let mut shell = pathcraft_ui_egui::harness::shell_with(host).with_gpu_view();
     // The import's screen picks the library file through a dialog (M2d.7).
     if name == "tools-import-clash" {
