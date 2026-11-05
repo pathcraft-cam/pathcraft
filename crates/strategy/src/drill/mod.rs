@@ -42,7 +42,7 @@ pub const MAX_PECKS: usize = 10_000;
 
 /// The selected circles, filtered by diameter, with diagnostics for what was left out.
 #[allow(clippy::type_complexity)]
-fn holes(
+pub(crate) fn holes(
     drill: &Drill,
     ctx: &Context,
 ) -> Result<(Vec<(usize, Vec3, f64)>, Vec<Diagnostic>), StrategyError> {

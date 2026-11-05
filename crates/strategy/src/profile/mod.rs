@@ -203,6 +203,28 @@ fn traced(
     Traced::new(&pl, avoid, true, budget)
 }
 
+/// The area the centre of the tool of diameter `d` bounds on region `ri`: the region grown
+/// (`outside`) or shrunk by the tool radius, `allowance_xy` and the wall margin. Its boundaries
+/// are the paths of an outside or inside profile; it is empty when the region is too narrow
+/// for the tool inside it.
+pub(crate) fn centre_area(
+    ctx: &Context,
+    r: &Region,
+    ri: usize,
+    outside: bool,
+    d: f64,
+) -> Result<Vec<Region>, StrategyError> {
+    let off = d / 2.0 + ctx.heights.allowance_xy.unwrap_or(0.0) + crate::WALL_MARGIN;
+    r.offset(if outside { off } else { -off }, OffsetLimits::default())
+        .map_err(|e| {
+            StrategyError::new(
+                code::INVALID_VALUE,
+                format!("{}/geometry", ctx.op_pointer),
+                format!("region {ri}: {e}"),
+            )
+        })
+}
+
 impl Strategy for Profile {
     fn plan(&self, ctx: &Context) -> Result<Plan, StrategyError> {
         let op = ctx.op_pointer.as_str();
@@ -286,18 +308,9 @@ impl Strategy for Profile {
         match self.side {
             ProfileSide::Outside | ProfileSide::Inside => {
                 let regions = planar::selected_regions(ctx, &ctx.select)?;
-                let off = d / 2.0 + h.allowance_xy.unwrap_or(0.0) + crate::WALL_MARGIN;
                 let outside = self.side == ProfileSide::Outside;
                 for (ri, r) in regions.iter().enumerate() {
-                    let grown = r
-                        .offset(if outside { off } else { -off }, OffsetLimits::default())
-                        .map_err(|e| {
-                            StrategyError::new(
-                                code::INVALID_VALUE,
-                                format!("{op}/geometry"),
-                                format!("region {ri}: {e}"),
-                            )
-                        })?;
+                    let grown = centre_area(ctx, r, ri, outside, d)?;
                     if grown.is_empty() {
                         let b = r.bbox();
                         diagnostics.push(Diagnostic {

@@ -49,6 +49,10 @@ const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dx
 const NESTED_JOB: &[u8] = include_bytes!("../../../corpus/12-nested-pockets/job.json");
 const NESTED_DXF: &[u8] = include_bytes!("../../../corpus/12-nested-pockets/part.dxf");
 const NESTED_PATH: &str = "/w/nested/job.json";
+/// An 80 × 50 mm plate profiled outside (M2d.2's band).
+const PROFILE_JOB: &[u8] = include_bytes!("../../../corpus/06-profile-plate/job.json");
+const PROFILE_DXF: &[u8] = include_bytes!("../../../corpus/06-profile-plate/part.dxf");
+const PROFILE_PATH: &str = "/w/profile/job.json";
 const BLOCK_STL: &[u8] = include_bytes!("../../../corpus/01-block/part.stl");
 const PART_PATH: &str = "/w/plate.dxf";
 const BLOCK_PATH: &str = "/w/block.stl";
@@ -207,6 +211,11 @@ const SCREENS: &[&str] = &[
     // demo flat3 without a T number) and a new one, the prompt asking what to do.
     "tools-overview",
     "tools-import-clash",
+    // The cut region while choosing (M2d.2): the outer pocket of the nested job with the
+    // circle added, the rectangle shaded less the island in the accent; the plate's outside
+    // profile, the band the tool sweeps around it in blue.
+    "geometry-region",
+    "geometry-region-profile",
 ];
 
 /// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
@@ -281,6 +290,15 @@ fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.h.get_by_label(pathcraft_ui_egui::geometry_mode::SELECT_GEOMETRY)
                 .scroll_to_me();
             s.h.run();
+        }
+        "geometry-region" | "geometry-region-profile" => {
+            if name == "geometry-region" {
+                let pos = pathcraft_ui_egui::harness::contour_pos(s.shell(), "plate", 1)
+                    .ok_or("the drawing's contour is not on the canvas")?;
+                s.click_at("3D view", pos, Modifiers::NONE);
+            }
+            let away = pathcraft_ui_egui::harness::empty_view_pos(s.shell()).ok_or("no canvas")?;
+            s.hover_at("3D view", away);
         }
         "geometry-summary" => {
             s.h.get_by_label(pathcraft_ui_egui::geometry_mode::SELECT_GEOMETRY)
@@ -373,10 +391,16 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         }
         "placement" | "placed" | "part-outside" | "placement-picker" | "op-library-tool"
         | "tree-folded-group" => PocketStage::Setup,
-        "geometry-summary" | "geometry-mode" => {
+        "geometry-region-profile" => {
+            s.pick_file("Open…", PROFILE_PATH);
+            s.click("Operation profile");
+            s.click(pathcraft_ui_egui::geometry_mode::SELECT_GEOMETRY);
+            return Ok(());
+        }
+        "geometry-summary" | "geometry-mode" | "geometry-region" => {
             s.pick_file("Open…", NESTED_PATH);
             s.click("Operation outer");
-            if name == "geometry-mode" {
+            if name != "geometry-summary" {
                 s.click(pathcraft_ui_egui::geometry_mode::SELECT_GEOMETRY);
             }
             return Ok(());
@@ -741,6 +765,10 @@ fn render(name: &str, out: &str, size: [f32; 2]) -> Result<(), String> {
         .insert(NESTED_PATH.to_owned(), NESTED_JOB.to_vec());
     host.files
         .insert("/w/nested/part.dxf".to_owned(), NESTED_DXF.to_vec());
+    host.files
+        .insert(PROFILE_PATH.to_owned(), PROFILE_JOB.to_vec());
+    host.files
+        .insert("/w/profile/part.dxf".to_owned(), PROFILE_DXF.to_vec());
     let mut shell = pathcraft_ui_egui::harness::shell_with(host).with_gpu_view();
     // The import's screen picks the library file through a dialog (M2d.7).
     if name == "tools-import-clash" {

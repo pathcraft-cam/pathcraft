@@ -168,6 +168,7 @@ fn command_list_and_describe() {
             "machine.list",
             "op.add",
             "op.move",
+            "op.region",
             "op.remove",
             "op.update",
             "part.import",

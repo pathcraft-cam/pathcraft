@@ -961,6 +961,10 @@ failing ones included, and write no G-code:
   workpiece frame, each point with tip and tool axis (rule 7), each segment with its move class
   and, for a posted program, its G-code line (`engine::preview`). It regenerates nothing. The
   preview is only for looking: the oracle judges the posted program, never this.
+* `op.region` is the area an operation would cut, seen along its tool axis (a pocket's cleared
+  area, a profile's band on its side, drilling's holes), from the strategies' own regions
+  (`strategy::area`) with the operation as given in place; the 3D view shades it while the
+  operation's geometry is chosen. It plans nothing.
 * `sim.stock` is simulation playback from the oracle's stock model, never from the preview: the
   stock after the first k steps of the program the oracle judged is the oracle's own
   (`stock_snapshots`; oracle.md §2 step 3, "Snapshots"), with the path as the oracle reads it
@@ -1065,9 +1069,10 @@ the reason.
 give each action's label and the registry ids it runs (with `on_failure` after
 `verification_failed`). Everything else is classified too: `OPENERS` (open an editor), `PLAYBACK`,
 `READS` (`job.get`, `view.scene`), `ON_LEAVE` (`job.validate`), `FOLLOW` (`sim.stock` for a
-playback's stocks), `START`, and the host-local actions in `LOCAL` and `LOCAL_PREFIXES`. A local
-action changes only what is shown or held in a form (selection, the job tree's rows and
-placeholders, the camera, masks, panels, Cancel, Acknowledge, copy), or asks the desktop for
+playback's stocks), `CUT_REGION` (`op.region` while an operation's geometry is chosen), `START`,
+and the host-local actions in `LOCAL` and `LOCAL_PREFIXES`. A local action changes only what is
+shown or held in a form (selection, the job tree's rows and placeholders, the camera, masks,
+panels, Cancel, Acknowledge, copy), or asks the desktop for
 something outside the registry (*Show folder* through `FileManager`, like the file dialog); it never
 changes the job or writes a file. Each command the shell runs is logged in the Commands tab as
 `pathcraft-cli call <id> '<params>'` and as MCP `tools/call` params, copyable; that tab and the
@@ -1217,7 +1222,9 @@ along the view direction, the origin and triad follow the frame's axes, the tool
 own axis (rule 7). Picking runs no command. An operation's geometry is never typed: *Select
 geometry* in its editor starts a selection mode in which a click on a contour of its part adds or
 removes it, and the mode's *Done* puts the choice into the editor's form, which the editor's
-*Apply* sends as one edit, one undo step; the mode itself sends nothing (`geometry_mode.rs`).
+*Apply* sends as one edit, one undo step; the mode itself changes nothing. While it is on, the
+area the operation would cut with the contours chosen is shaded under them, read with `op.region`
+once per change of the choice, never every frame (`geometry_mode.rs`).
 **Playback shows what the oracle checked:** the stock comes from `sim.stock`, the oracle's stock
 model, never from the toolpath preview, and the path is the program as the oracle read it. Stocks are fetched in batches and cached (`view3d/playback.rs`,
 `StockPolicy`), timed by egui's clock, never a wall clock. The G-code tab's current line follows

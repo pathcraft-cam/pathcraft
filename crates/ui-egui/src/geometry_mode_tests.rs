@@ -62,6 +62,15 @@ fn click_contour(s: &mut Script<'_, '_>, curve: usize) {
     s.click_at("click a contour in the 3D view", pos, Modifiers::NONE);
 }
 
+/// How many commands ran since log entry `before`, all of them the cut region's read (M2d.2).
+fn reads_since(h: &Harness<'_, Shell>, before: usize) -> usize {
+    let log = &h.state().log()[before..];
+    for r in log {
+        assert_eq!(r.id, crate::actions::CUT_REGION, "{:?}", r.params);
+    }
+    log.len()
+}
+
 fn edits(h: &Harness<'_, Shell>) -> Vec<(String, Value)> {
     let ids = ["job.edit", "op.update", "op.add"];
     h.state()
@@ -103,7 +112,11 @@ fn the_editor_shows_what_is_chosen_and_select_geometry_starts_the_mode() {
             .accesskit_node()
             .is_disabled()
     );
-    assert_eq!(s.shell().log().len(), before, "the mode runs no command");
+    assert_eq!(
+        reads_since(s.h, before),
+        1,
+        "the mode runs no command but the cut region's read"
+    );
 }
 
 #[test]
@@ -134,9 +147,10 @@ fn a_click_adds_or_removes_a_contour_and_clicks_elsewhere_do_nothing() {
     s.click_at("ctrl-click beside the contours", empty, Modifiers::COMMAND);
     assert_eq!(chosen(s.h), Some(vec![1]));
     assert_eq!(s.shell().selection(), &Selection::Op("outer".into()));
-    // The view's own picks are untouched, and nothing was sent.
+    // The view's own picks are untouched, and nothing was sent: the cut region was read
+    // when the mode started and after each change (M2d.2).
     assert!(s.shell().view().selection().is_empty());
-    assert_eq!(s.shell().log().len(), before);
+    assert_eq!(reads_since(s.h, before), 3);
 }
 
 #[test]
@@ -369,6 +383,8 @@ fn the_mode_state_stays_within_the_drawing() {
         replaces: None,
         from_all: false,
         banner: None,
+        asked: None,
+        region_note: None,
     };
     m.toggle(7);
     m.toggle(usize::MAX);
