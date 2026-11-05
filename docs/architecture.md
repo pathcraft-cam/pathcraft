@@ -1148,7 +1148,8 @@ it, and nothing is sent. What values mean is the job validator's alone: the edit
 `job.validate` through the `Dispatch` on the job as the edit would leave it, so there is no second
 set of rules in the UI. Each problem is marked beside its field (`Form::mark`, by pointer) and
 listed in the Messages tab, and nothing is sent while there is one; leaving a field runs the same
-check once per change, sending nothing. A required field is never hidden under "Advanced", and a
+check once per change, sending nothing. An existing item's editor deletes it with *Delete* in its
+footer, the command its other remove actions run (one undo step, no question). A required field is never hidden under "Advanced", and a
 collapsed section opens while a field in it is marked. Defaults are never made up: a new operation's
 feeds, step down and stepover come from its tool's preset for the stock's material, saying so, or
 stay empty and required; an empty field shows the default it stands for (tested against the
@@ -1257,7 +1258,9 @@ place. Every text colour reads at WCAG 2.2 AA (4.5 : 1) on every surface it is d
 (`theme/tests.rs`). A visible ring (`theme::focus_ring`) marks the keyboard focus while the keyboard
 was used last. The job tree is one Tab stop walked with the arrows, Home, End and Enter
 (`job_tree::tree_move`, selecting only); Tab reaches the ribbon in order. Accessibility labels are a
-button's text and a field's whole label with its unit ("Cut feed (mm/min)"). Icons are drawn in
+button's text and a field's whole label with its unit ("Cut feed (mm/min)"); a button whose short
+text needs its context keeps a specific name that contains the text (an editor's *Apply* is
+"Apply operation"), so that tests and agents tell the editors' buttons apart. Icons are drawn in
 code. Text uses egui's bundled fonts, the one font exception of rule 8 (D45), so there is always a
 font; fonts in `PATHCRAFT_FONTS_DIR` (at most 32) go in front, each parsed with skrifa first because
 egui panics on a font it cannot parse. Screen-reader support (`accesskit`) is off (roadmap, "Open").

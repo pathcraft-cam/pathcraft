@@ -13,7 +13,8 @@
 //! * structure: [`group`] (a framed, titled group of what belongs together), [`advanced`] (a
 //!   collapsed "Advanced" section inside an editor), [`ribbon_group`] (a ribbon group with its
 //!   name under its buttons), [`tab`] and [`tabs`] (tab strips, with an optional [`Badge`]);
-//! * actions: [`ActionButton`] (filled and raised; [`Tone::Primary`] for the accent;
+//! * actions: [`ActionButton`] (filled and raised; [`Tone::Primary`] for the accent,
+//!   [`Tone::Quiet`] for a flat destructive one;
 //!   [`IconSize::Small`] puts the icon before the text, [`IconSize::Large`] above it, for the
 //!   ribbon), with the shortcuts [`button`], [`primary`] and [`icon_button`];
 //! * fields: [`field_row`] lays out any field widget with its label, unit, hint, tooltip and
@@ -24,7 +25,9 @@
 //!
 //! Widgets keep egui's accessibility labels: a button's label is its text, a field's is its full
 //! label with the unit ("Cut feed (mm/min)"), so the UI tests and the control channel find them
-//! by the same names as before.
+//! by the same names as before. A button whose short text needs its context to be told apart
+//! is named apart from it ([`ActionButton::named`]): an editor's *Apply* is "Apply operation"
+//! (M2d.6).
 
 use crate::icons::Icon;
 use egui::Color32;
@@ -265,6 +268,11 @@ pub fn text_pairs() -> Vec<(String, Color32, Color32)> {
         ("pressed primary button", ACCENT_PRESSED),
     ] {
         add(&format!("text on a {s}"), Color32::WHITE, bg);
+    }
+    // A quiet button (M2d.6, an editor's *Delete*): flat on the panel, a group's fill while
+    // hovered or pressed.
+    for (s, bg) in [("quiet button", PANEL), ("hovered quiet button", GROUP)] {
+        add(&format!("text on a {s}"), ERROR, bg);
     }
     add("label on a hovered tab", LABEL, BUTTON_PRESSED);
     // A changed field (M2d.5): its value, a combo's hovered text and an empty field's default.
@@ -910,6 +918,9 @@ pub enum Tone {
     Normal,
     /// The accent: the one main action of a group (Calculate, Apply, Export).
     Primary,
+    /// Quiet and destructive: flat, its text and icon in the error colour, filled only while
+    /// hovered or pressed; an editor's *Delete* (M2d.6), set apart from its *Apply*.
+    Quiet,
 }
 
 /// Where a button's icon goes.
@@ -1015,6 +1026,7 @@ impl Widget for ActionButton<'_> {
         let text_color = match self.tone {
             Tone::Primary => Color32::WHITE,
             Tone::Normal => color::TEXT,
+            Tone::Quiet => color::ERROR,
         };
         let galley = self.show_text.then(|| {
             ui.painter()
@@ -1088,7 +1100,13 @@ impl Widget for ActionButton<'_> {
                     color::BUTTON_STROKE,
                     Some(color::BUTTON_HIGHLIGHT),
                 ),
+                // Flat: the surface's colour at rest, a group's while hovered or pressed.
+                (Tone::Quiet, true, _) | (Tone::Quiet, false, true) => {
+                    (color::GROUP, color::GROUP_STROKE, None)
+                }
+                (Tone::Quiet, false, false) => (Color32::TRANSPARENT, color::GROUP_STROKE, None),
             };
+            let raised = self.tone != Tone::Quiet;
             let r = CornerRadius::same(RADIUS);
             // Raised: a shadow under it while it is not pressed, a light top edge.
             let body = if pressed {
@@ -1096,7 +1114,7 @@ impl Widget for ActionButton<'_> {
             } else {
                 rect
             };
-            if !pressed {
+            if !pressed && raised {
                 painter.rect_filled(rect.translate(vec2(0.0, 1.5)), r, color::SHADOW);
             }
             painter.rect(
