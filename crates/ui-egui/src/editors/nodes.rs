@@ -5,6 +5,7 @@
 
 use super::Place;
 use super::editor_heading;
+use super::editor_heading_about;
 use super::selection_header;
 use super::setup_fields;
 use crate::BottomTab;
@@ -86,11 +87,14 @@ impl Shell {
     /// the library, one `job.edit` of `/machine`.
     pub(super) fn machine_editor(&mut self, ui: &mut Ui) {
         let Some(j) = &self.ws.job else { return };
-        selection_header(ui, Icon::Machine, "Machine and controller");
-        theme::hint(
+        selection_header(
             ui,
-            "One machine for the whole job: every setup is cut on it, and its controller's \
-             dialect writes the G-code.",
+            Icon::Machine,
+            "Machine and controller",
+            Some(
+                "One machine for the whole job: every setup is cut on it, and its controller's \
+                 dialect writes the G-code.",
+            ),
         );
         ui.add_space(theme::space::XS);
         let current = j.machine_id().unwrap_or_default().to_owned();
@@ -179,12 +183,15 @@ impl Shell {
             return;
         };
         let key = format!("setup:{id}");
-        editor_heading(ui, Icon::Setup, &format!("Setup {id}"));
-        theme::hint(
+        editor_heading_about(
             ui,
-            "One clamping of the stock: its workholding, stock, coordinate origin and \
-             clearance, and the operations cut in it. It is the active setup: the 3D view and \
-             the bottom panel show it.",
+            Icon::Setup,
+            &format!("Setup {id}"),
+            Some(
+                "One clamping of the stock: its workholding, stock, coordinate origin and \
+                 clearance, and the operations cut in it. It is the active setup: the 3D view \
+                 and the bottom panel show it.",
+            ),
         );
         if let Some(n) = setup["fixtures"].as_array().map(Vec::len) {
             theme::hint(ui, format!("Fixtures: {n} (kept; edited with job.edit)"));
@@ -266,13 +273,15 @@ impl Shell {
         if let Some(i) = &item
             && !matches!(todo, Todo::Setup)
         {
+            // Where the step is done, in the line's tooltip (M2d.3): the editor below is that
+            // place.
             theme::icon_text(
                 ui,
                 Icon::Info,
                 theme::color::ACCENT_HIGHLIGHT,
                 format!("To do: {} ({})", i.what, i.why),
-            );
-            theme::hint(ui, &i.place);
+            )
+            .on_hover_text(&i.place);
             ui.add_space(theme::space::XS);
         }
         match todo {
@@ -288,12 +297,15 @@ impl Shell {
     /// placeholder for one): where one is added, and the operations in run order with their
     /// status.
     pub(super) fn operations_overview(&mut self, ui: &mut Ui, setup: &str) {
-        selection_header(ui, Icon::Operation, &format!("Operations of setup {setup}"));
-        theme::hint(
+        selection_header(
             ui,
-            "Facing, Profile, Pocket and Drill for drawings and flat work, Z-level \
-             roughing, Raster finishing and Waterline for 3D parts: each Add button of \
-             the Toolpaths tab opens the new operation's editor here.",
+            Icon::Operation,
+            &format!("Operations of setup {setup}"),
+            Some(
+                "Facing, Profile, Pocket and Drill for drawings and flat work, Z-level \
+                 roughing, Raster finishing and Waterline for 3D parts: each Add button of \
+                 the Toolpaths tab opens the new operation's editor here.",
+            ),
         );
         let Some(j) = &self.ws.job else { return };
         let Some(i) = j.setup_index(setup) else {
@@ -323,16 +335,20 @@ impl Shell {
     /// The job's tools as a group: what they are, and where a tool is added.
     pub(super) fn tools_overview(&mut self, ui: &mut Ui) {
         let Some(j) = &self.ws.job else { return };
-        selection_header(ui, Icon::Tool, "Tools of the job");
-        let tools = j.job["tools"].as_array().cloned().unwrap_or_default();
-        theme::hint(
+        selection_header(
             ui,
-            "The job keeps its own copy of every tool it uses, so it stays complete on its own. \
-             An operation's Tool choice offers the tools of your tool library too, and copies \
-             the one chosen into the job; the tool library's window manages your library and \
-             copies one beforehand (Add to job), Add tool (Job tab) makes a new one. A tool's \
-             row says whether it is linked to your library's, changed, or not in the library.",
+            Icon::Tool,
+            "Tools of the job",
+            Some(
+                "The job keeps its own copy of every tool it uses, so it stays complete on its \
+                 own. An operation's Tool choice offers the tools of your tool library too, and \
+                 copies the one chosen into the job; the tool library's window manages your \
+                 library and copies one beforehand (Add to job), Add tool (Job tab) makes a new \
+                 one. A tool's row says whether it is linked to your library's, changed, or not \
+                 in the library.",
+            ),
         );
+        let tools = j.job["tools"].as_array().cloned().unwrap_or_default();
         if ui
             .add(ActionButton::new(crate::tool_library::OPEN_FROM_TOOLS).icon(Icon::Library))
             .on_hover_text(
@@ -362,13 +378,16 @@ impl Shell {
     /// The job's parts as a group: what they are, and where one is imported and moved.
     pub(super) fn parts_overview(&mut self, ui: &mut Ui) {
         let Some(j) = &self.ws.job else { return };
-        selection_header(ui, Icon::Part, "Parts of the job");
-        let parts = j.job["parts"].as_array().cloned().unwrap_or_default();
-        theme::hint(
+        selection_header(
             ui,
-            "Import part (Geometry tab) adds one; select a part to move, rotate, scale or \
-             mirror it.",
+            Icon::Part,
+            "Parts of the job",
+            Some(
+                "Import part (Geometry tab) adds one; select a part to move, rotate, scale or \
+                 mirror it.",
+            ),
         );
+        let parts = j.job["parts"].as_array().cloned().unwrap_or_default();
         if parts.is_empty() {
             theme::label(ui, "No parts yet");
         }
@@ -390,10 +409,9 @@ impl Shell {
     /// A setup's program: the state of its calculation, its files, and whether it can be
     /// exported, with the bottom panel's G-code and Verify tabs a click away.
     pub(super) fn program_inspector(&mut self, ui: &mut Ui, id: &str) {
-        selection_header(ui, Icon::Program, &format!("Program of setup {id}"));
+        selection_header(ui, Icon::Program, &format!("Program of setup {id}"), None);
         let state = self.program_state(id);
         let st = state.status();
-        theme::icon_text(ui, st.icon, st.color, format!("Status: {}", st.text));
         let what = match &state {
             ProgramState::NoOperations => "Add an operation to the setup (Toolpaths tab) first.",
             ProgramState::NotCalculated => {
@@ -411,7 +429,8 @@ impl Shell {
                 "The last calculation failed: the Verify tab and the Messages tab say why."
             }
         };
-        theme::hint(ui, what);
+        // The state stays in view; what it means and what to do, in its tooltip (M2d.3).
+        theme::icon_text(ui, st.icon, st.color, format!("Status: {}", st.text)).on_hover_text(what);
         ui.add_space(theme::space::XS);
         let files: Vec<(u64, usize)> = self
             .program_files(id)

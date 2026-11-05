@@ -74,7 +74,8 @@ fn changed_fields(h: &Harness<'_, Shell>) -> Vec<String> {
     changed_notes(h).into_iter().map(|(l, _)| l).collect()
 }
 
-/// The fields marked as changed with their notes: (label, "Changed: was …").
+/// The fields marked as changed with their notes: (label, "Changed: was …"), the first
+/// paragraph of their descriptions.
 fn changed_notes(h: &Harness<'_, Shell>) -> Vec<(String, String)> {
     use crate::harness::NodeT;
     use crate::harness::egui_kittest::kittest::by;
@@ -86,10 +87,11 @@ fn changed_notes(h: &Harness<'_, Shell>) -> Vec<(String, String)> {
         let n = n.accesskit_node();
         // A label's text is its value (a list's name).
         let label = n.label().filter(|l| !l.is_empty()).or_else(|| n.value());
-        (
-            label.unwrap_or_default(),
-            n.description().unwrap_or_default(),
-        )
+        // The note is the description's first paragraph; what the field is for follows it
+        // (M2d.3).
+        let d = n.description().unwrap_or_default();
+        let note = d.split("\n\n").next().unwrap_or_default().to_owned();
+        (label.unwrap_or_default(), note)
     })
     .collect()
 }

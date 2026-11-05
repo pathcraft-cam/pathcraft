@@ -73,8 +73,18 @@ fn a_picked_contour_keeps_the_operation_and_runs_nothing() {
     s.h.get_by_label("Picked in the 3D view: Contour 1");
     s.h.get_by_label("Contour 1 of plate");
 
-    // The inspector says where the operation's contours are chosen; nothing ran.
-    s.h.get_by_label("Select geometry in the operation's editor chooses its contours.");
+    // The inspector says where the operation's contours are chosen, in its title's tooltip
+    // (M2d.3); nothing ran.
+    let about = crate::harness::description(s.h, "Picked in the 3D view");
+    assert!(
+        about.contains("Select geometry in the operation's editor chooses its contours."),
+        "{about}"
+    );
+    assert!(
+        s.h.query_by_label("Select geometry in the operation's editor chooses its contours.")
+            .is_none(),
+        "no note under the picks"
+    );
     assert_eq!(s.shell().log().len(), before);
 
     // Ctrl-click removes it again; Clear picks and a click on empty space empty the selection.
@@ -107,8 +117,12 @@ fn a_picked_contour_with_no_operation_selected_selects_its_drawing() {
         s.h.get_by_label("Part plate").accesskit_node().toggled(),
         Some(egui::accesskit::Toggled::True)
     );
-    // The inspector says where an operation's contours are chosen.
-    s.h.get_by_label("An operation's contours are chosen with Select geometry in its editor.");
+    // The inspector says where an operation's contours are chosen, in its title's tooltip.
+    let about = crate::harness::description(s.h, "Picked in the 3D view");
+    assert!(
+        about.contains("An operation's contours are chosen with Select geometry in its editor."),
+        "{about}"
+    );
 }
 
 /// The first cut segment that a click at its middle picks (not a drawing chord beside it).

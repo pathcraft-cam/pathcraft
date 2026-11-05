@@ -6,7 +6,8 @@
 //!   tabs) or its key ([`crate::actions::SHORTCUTS`]), and opens again with its strip, its
 //!   key, or (the bottom panel) a click on one of its tabs. Buttons that show something in a
 //!   collapsed panel open it: a tab's *Show …* buttons the bottom panel, a new item's editor
-//!   and a message's field the inspector, *Show parts* the job tree.
+//!   and a message's field the inspector. No button opens the job tree but its own strip and
+//!   key: the ribbon has no button that only selects a node of it (M2d.3).
 //! * The bottom panel opens by itself on a blocking finding of the active setup's calculation
 //!   (on the Verify tab) and on a new error (on the Messages tab, which then takes the toast's
 //!   place); nothing else opens or collapses it (D55: no results bar).

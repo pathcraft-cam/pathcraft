@@ -234,6 +234,8 @@ fn the_validators_marks_land_on_the_size_fields() {
         BTreeMap::from([(size(2), "must be above 0 mm".to_owned())])
     );
     type_into(&mut h, "Stock size (mm) z", "15");
+    // Left, its problem gone: the rows under it move up before the next is clicked.
+    Script::new(&mut h).leave();
     type_into(&mut h, "Stock size (mm) y", "0");
     click(&mut h, "Apply setup");
     assert_eq!(edits_sent(&h), sent, "nothing was sent");

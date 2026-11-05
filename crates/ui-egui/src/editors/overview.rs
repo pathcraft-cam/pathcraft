@@ -13,7 +13,11 @@
 //!   calculated`, `out of date`, `passed with 2 warnings`, `failed with 20 blocking findings`;
 //!   [`crate::job_tree::ProgramState::status`]);
 //! * the next step: the job tree's next placeholder (M2b.18) as a button that selects it, as
-//!   its row does (the inspector shows where the step is done, the ribbon its tab).
+//!   its row does (the inspector shows where the step is done, the ribbon its tab); why it is
+//!   needed and where it is done are in the button's tooltip.
+//!
+//! The view carries no notes (M2d.3): how the inspector is used is the tooltip of the
+//! Overview group's title.
 //!
 //! Everything but the name is read-only and comes from what the shell holds already (the job
 //! as `job.get` returned it, the machine library, the calculations): the view runs no command
@@ -143,7 +147,11 @@ impl Shell {
         };
         self.job_editor(ui);
         let mut select = None;
-        theme::group_with(ui, Some(Icon::Info), "Overview", |ui| {
+        // How the inspector is used, in the title's tooltip (M2d.3).
+        let about = "Select a node of the job tree, or click a part, a contour or a toolpath \
+                     segment in the 3D view, to see it here; a click into empty space comes back \
+                     to this overview.";
+        theme::group_about(ui, Some(Icon::Info), "Overview", Some(about), |ui| {
             theme::icon_text(ui, Icon::Machine, theme::color::LABEL, &o.machine);
             theme::icon_text(ui, Icon::Part, theme::color::LABEL, &o.parts);
             theme::icon_text(ui, Icon::Setup, theme::color::LABEL, &o.setups);
@@ -161,25 +169,19 @@ impl Shell {
                     if ui
                         .add(ActionButton::new(&label).icon(i.icon()).primary())
                         .on_hover_text(format!(
-                            "{}\nSelects its place in the job tree (runs no command)",
-                            i.place
+                            "{}\n{}\nSelects its place in the job tree (runs no command)",
+                            i.why, i.place
                         ))
                         .clicked()
                     {
                         select = Some(Selection::Todo(i.todo.clone()));
                     }
-                    theme::hint(ui, &i.why);
                 }
                 None => {
                     theme::label(ui, NOTHING_MISSING);
                 }
             }
         });
-        theme::hint(
-            ui,
-            "Select a node of the job tree, or click a part, a contour or a toolpath segment in \
-             the 3D view, to see it here; a click into empty space comes back to this overview.",
-        );
         if let Some(s) = select {
             self.select(s);
         }

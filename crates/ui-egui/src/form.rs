@@ -11,8 +11,13 @@
 //! form. A variant's choice is kept under its pointer with `#` appended, as is a group's switch.
 //!
 //! Fields are drawn with the theme ([`crate::theme::field_row`]): the label in a column on the
-//! left, the unit after the field, the hint or the error under it, and the field's tooltip on
-//! hovering its label. An empty optional field shows the default it stands for. A
+//! left, the unit after the field, and the error under it. What a field means (its hint) is
+//! no line under it but the first paragraph of its label's tooltip, before the longer
+//! tooltip, and the field's accessibility description (M2d.3: the inspector crowded with
+//! notes otherwise; the preferences can leave hints out). Under a field stays only what the
+//! user must see while editing: an error, a note on its state ([`Field::note`]), where its
+//! value came from, its value in a second unit, and the default too long for the field. An
+//! empty optional field shows the default it stands for. A
 //! [`Kind::Section`] groups fields under a title, or under a collapsed "Advanced" header; it
 //! adds no level to the value, so grouping never changes what a form reads or writes.
 //!
@@ -96,7 +101,7 @@ pub(crate) enum Kind {
     /// Buttons on one row that ask the editor for what the form cannot do itself (M2d.9: an
     /// operation's *Load from library* and *Save to library*, `editors::library_feeds`): no
     /// value; a click sets [`Form::pressed`] to the button's accessibility name. The field's
-    /// hint is the row's note; a row with no buttons and no hint shown is not drawn.
+    /// note ([`Field::note`]) is the row's; a row with no buttons and no note is not drawn.
     Buttons(Vec<FormButton>),
     /// `n` numbers in an array (a point). Not required: all empty leaves it out.
     Nums {
@@ -210,8 +215,12 @@ pub(crate) struct Field {
     /// Relative JSON pointer (`/heights/bottom`).
     pub ptr: String,
     pub kind: Kind,
-    /// One line under the field: what it means.
+    /// What it means, in a few words: first in its label's tooltip and its accessibility
+    /// description, never a line under it (M2d.3), while the preferences show hints.
     pub hint: Option<String>,
+    /// A line under the field that states something the user must see while editing (the
+    /// feeds' difference from the library preset, M2d.9), always shown.
+    pub note: Option<String>,
     /// More on hovering its label.
     pub tooltip: Option<String>,
     /// What an empty optional field stands for, shown in it: the format's default
@@ -278,6 +287,7 @@ impl Field {
             ptr: ptr.to_owned(),
             kind,
             hint: None,
+            note: None,
             tooltip: None,
             placeholder: None,
             labels: None,
@@ -366,10 +376,30 @@ impl Field {
         )
     }
 
-    /// With a one-line hint under the field.
+    /// With what it means ([`Field::hint`]): in its label's tooltip.
     pub fn hint(mut self, hint: &str) -> Self {
         self.hint = Some(hint.to_owned());
         self
+    }
+
+    /// With a line under it that states something the user must see ([`Field::note`]).
+    pub fn note(mut self, note: &str) -> Self {
+        self.note = Some(note.to_owned());
+        self
+    }
+
+    /// The tooltip of a label drawn without a [`FieldRow`] (a list's, a matrix's): its hint,
+    /// then its tooltip, else its name.
+    fn block_tip(&self, name: &str) -> String {
+        let parts: Vec<&str> = [self.hint.as_deref(), self.tooltip.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect();
+        if parts.is_empty() {
+            name.to_owned()
+        } else {
+            parts.join("\n\n")
+        }
     }
 
     /// With a tooltip on its label.
@@ -1342,6 +1372,15 @@ impl Form {
     /// Draws the fields; `salt` keeps widget ids apart between forms. A field to focus that is
     /// not drawn (in a variant not chosen) is not focused later.
     pub fn ui(&mut self, ui: &mut Ui, salt: &str, fields: &[Field]) {
+        // The fields' hints only while the preferences show hints (M2c.4); they are in the
+        // labels' tooltips (M2d.3).
+        let quiet;
+        let fields = if crate::prefs::hints_shown(ui.ctx()) {
+            fields
+        } else {
+            quiet = without_hints(fields);
+            &quiet
+        };
         for field in fields {
             self.field_ui(ui, salt, field, "");
         }
@@ -1353,17 +1392,16 @@ impl Form {
         self.errors.get(key).map(|e| format!("⚠ {e}"))
     }
 
-    /// The line under field `key`: its hint (while `hints` show), and where its value came
-    /// from while it is the value that came from there.
-    fn hint_text(&self, field: &Field, key: &str, hints: bool) -> Option<String> {
+    /// The line under field `key`: its note, and where its value came from while it is the
+    /// value that came from there. Its hint is in its label's tooltip (M2d.3).
+    fn hint_text(&self, field: &Field, key: &str) -> Option<String> {
         let source = self
             .sources
             .get(key)
             .filter(|(v, _)| self.text(key) == v.trim())
             .map(|(_, s)| s.as_str());
-        // The field's own hint only while the preferences show hints (M2c.4); where its value
-        // came from and its second unit always.
-        let own = field.hint.as_deref().filter(|_| hints);
+        // The note, where its value came from and its second unit always.
+        let own = field.note.as_deref();
         let hint = match (own, source) {
             (Some(h), Some(s)) => Some(format!("{h} · {s}")),
             (Some(h), None) => Some(h.to_owned()),
@@ -1490,13 +1528,14 @@ impl Form {
     ) -> FieldRow<'a> {
         let mut row = FieldRow::new(label).error(error);
         row.hint = hint;
+        row.about = field.hint.as_deref();
         row.tooltip = field.tooltip.as_deref();
         row
     }
 
     fn field_ui(&mut self, ui: &mut Ui, salt: &str, field: &Field, base: &str) {
         let key = format!("{base}{}", field.ptr);
-        let hint = self.hint_text(field, &key, crate::prefs::hints_shown(ui.ctx()));
+        let hint = self.hint_text(field, &key);
         let hint = hint.as_deref();
         match &field.kind {
             Kind::Num { required } | Kind::Int { required } | Kind::Text { required } => {
@@ -1528,7 +1567,7 @@ impl Form {
                 let r = theme::field_row(ui, row, |ui, w| {
                     theme::text_edit(ui, &mut s, &field.label, shown, w)
                 });
-                let r = describe(ui, r, note.as_deref());
+                let r = describe(ui, r, note.as_deref(), field);
                 self.take_focus(&key, &r);
                 self.left |= r.lost_focus();
                 self.values.insert(key, s);
@@ -1540,7 +1579,7 @@ impl Form {
                 let row =
                     Self::row(field, &field.label, hint, error.as_deref()).changed(note.as_deref());
                 let r = check_row(ui, row, &field.label, &mut b);
-                let r = describe(ui, r, note.as_deref());
+                let r = describe(ui, r, note.as_deref(), field);
                 self.take_focus(&key, &r);
                 if r.changed() {
                     self.values.insert(key, b.to_string());
@@ -1586,7 +1625,7 @@ impl Form {
                     let id = format!("{salt}{key}");
                     combo(ui, &id, &field.label, shown, w, &options, &mut chosen)
                 });
-                let r = describe(ui, r, note.as_deref());
+                let r = describe(ui, r, note.as_deref(), field);
                 self.take_focus(&key, &r);
                 if chosen != current {
                     self.values.insert(key.clone(), chosen);
@@ -1608,7 +1647,7 @@ impl Form {
                             .wrap(),
                     )
                 });
-                let r = describe(ui, r, note.as_deref());
+                let r = describe(ui, r, note.as_deref(), field);
                 self.take_focus(&key, &r);
             }
             Kind::Request { why_not } => {
@@ -1690,8 +1729,8 @@ impl Form {
                         .collect();
                     format!("{CHANGED}: was {}", with_unit(&rows.join("; "), unit))
                 });
-                let tip = field.tooltip.as_deref().unwrap_or(name);
-                theme::block_label(ui, name, tip, note.as_deref());
+                let tip = field.block_tip(name);
+                theme::block_label(ui, name, &tip, note.as_deref());
                 let gap = ui.spacing().item_spacing.x;
                 let n = cols.len().max(1) as f32;
                 let each = ((ui.available_width() - gap * (n - 1.0)) / n).max(30.0);
@@ -1710,7 +1749,7 @@ impl Form {
                                     theme::text_edit(ui, &mut s, &label, "", each)
                                 })
                                 .inner;
-                            let r = describe(ui, r, note.as_deref());
+                            let r = describe(ui, r, note.as_deref(), field);
                             self.take_focus(&k, &r);
                             self.left |= r.lost_focus();
                             self.values.insert(k, s);
@@ -1764,7 +1803,7 @@ impl Form {
                     let id = format!("{salt}{ckey}");
                     combo(ui, &id, &field.label, shown, w, &options, &mut chosen)
                 });
-                let r = describe(ui, r, note.as_deref());
+                let r = describe(ui, r, note.as_deref(), field);
                 self.take_focus(&ckey, &r);
                 if chosen != current {
                     self.values.insert(ckey.clone(), chosen.clone());
@@ -1803,7 +1842,7 @@ impl Form {
                     let shown = field.words(&current);
                     combo(ui, &id, &field.label, shown, w, &options, &mut chosen)
                 });
-                let r = describe(ui, r, note.as_deref());
+                let r = describe(ui, r, note.as_deref(), field);
                 self.take_focus(&ckey, &r);
                 if chosen != current {
                     self.values.insert(ckey.clone(), chosen.clone());
@@ -1826,7 +1865,7 @@ impl Form {
                     let row = Self::row(field, &field.label, hint, error.as_deref())
                         .changed(note.as_deref());
                     let r = check_row(ui, row, &field.label, &mut on);
-                    let r = describe(ui, r, note.as_deref());
+                    let r = describe(ui, r, note.as_deref(), field);
                     self.take_focus(&ckey, &r);
                     if r.changed() {
                         self.values.insert(ckey, on.to_string());
@@ -1873,8 +1912,8 @@ impl Form {
             Kind::List { item, fields } => {
                 let (name, _) = theme::split_unit(&field.label);
                 let note = self.list_note(&key, item);
-                let tip = field.tooltip.as_deref().unwrap_or(name);
-                theme::block_label(ui, name, tip, note.as_deref());
+                let tip = field.block_tip(name);
+                theme::block_label(ui, name, &tip, note.as_deref());
                 if let Some(h) = hint {
                     theme::hint(ui, h);
                 }
@@ -1960,7 +1999,7 @@ impl Form {
                         &mut chosen,
                     )
                 });
-                let r = describe(ui, r, note.as_deref());
+                let r = describe(ui, r, note.as_deref(), field);
                 self.take_focus(&k, &r);
                 if chosen != current {
                     self.values.insert(k, chosen);
@@ -2029,7 +2068,7 @@ impl Form {
                             theme::text_edit(ui, t, &label, shown, each)
                         })
                         .inner;
-                    responses.push(describe(ui, r, note));
+                    responses.push(describe(ui, r, note, field));
                 }
             }
             responses
@@ -2131,9 +2170,35 @@ fn saved_text(field: &Field, was: &str, required: bool) -> String {
     }
 }
 
-/// `r` marked as changed with `note` ([`theme::mark_changed`]).
-fn describe(ui: &Ui, r: egui::Response, note: Option<&str>) -> egui::Response {
-    theme::mark_changed(ui, r, note)
+/// `r` marked as changed with `note` ([`theme::mark_changed`]), and described by what field
+/// `about` means (its hint, M2d.3: the note in its label's tooltip reaches screen readers as
+/// the field's description).
+fn describe(ui: &Ui, r: egui::Response, note: Option<&str>, about: &Field) -> egui::Response {
+    theme::describe_field(ui, r, note, about.hint.as_deref())
+}
+
+/// `fields` without their hints, in sections, variants, groups and lists too: the preferences
+/// hide them (M2c.4).
+fn without_hints(fields: &[Field]) -> Vec<Field> {
+    fields
+        .iter()
+        .map(|f| {
+            let mut f = f.clone();
+            f.hint = None;
+            match &mut f.kind {
+                Kind::Section { fields, .. }
+                | Kind::Group { fields, .. }
+                | Kind::List { fields, .. } => *fields = without_hints(fields),
+                Kind::Variant { variants, .. } | Kind::Tagged { variants, .. } => {
+                    for v in variants.iter_mut() {
+                        v.fields = without_hints(&v.fields);
+                    }
+                }
+                _ => {}
+            }
+            f
+        })
+        .collect()
 }
 
 /// The tooltip of a [`Kind::SizedBox`]'s placement choices.

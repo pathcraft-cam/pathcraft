@@ -506,24 +506,6 @@ pub fn status(ui: &mut Ui, severity: Severity, text: impl Into<String>) -> Respo
     icon_text(ui, severity.icon(), severity.color(), text)
 }
 
-/// A hint on one line in a ribbon group, cut at [`ribbon_text_width`] with the whole text in
-/// its tooltip. Below [`size::RIBBON_COMPACT`] the ribbon shows no hints (the buttons'
-/// tooltips say what they do): `None` then.
-pub fn hint_line(ui: &mut Ui, text: impl Into<String>) -> Option<Response> {
-    if ribbon_compact(ui.ctx()) {
-        return None;
-    }
-    let text = RichText::new(text).size(size::SMALL).color(color::HINT);
-    let width = ribbon_text_width(ui.ctx());
-    Some(
-        ui.scope(|ui| {
-            ui.set_max_width(width);
-            ui.add(egui::Label::new(text).truncate())
-        })
-        .inner,
-    )
-}
-
 /// [`status`] on one line in a ribbon group, cut at [`ribbon_text_width`] with the whole text
 /// in its tooltip.
 pub fn status_line(ui: &mut Ui, severity: Severity, text: impl Into<String>) -> Response {
@@ -598,6 +580,18 @@ pub fn group_with<R>(
     title_: &str,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> InnerResponse<R> {
+    group_about(ui, icon_, title_, None, add)
+}
+
+/// [`group_with`] whose title says in its tooltip (and accessibility description) what the
+/// group is for: `about`, the note that would otherwise crowd the group (M2d.3).
+pub fn group_about<R>(
+    ui: &mut Ui,
+    icon_: Option<Icon>,
+    title_: &str,
+    about: Option<&str>,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> InnerResponse<R> {
     let r = group_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
         if !title_.is_empty() {
@@ -606,7 +600,10 @@ pub fn group_with<R>(
                 if let Some(i) = icon_ {
                     icon(ui, i, size::ICON, color::LABEL);
                 }
-                title(ui, title_);
+                let t = title(ui, title_);
+                if let Some(a) = about {
+                    t.on_hover_text(a);
+                }
             });
             ui.add_space(space::XS);
         }
@@ -724,7 +721,8 @@ pub fn ribbon_group<R>(
 }
 
 /// A column of a ribbon group: small buttons (or fields) stacked, up to three in its height.
-/// Its text is not wrapped, so the group keeps its width ([`hint_line`], [`status_line`]).
+/// Its text is not wrapped, so the group keeps its width ([`status_line`]). It holds no
+/// notes (M2d.3): what a button is for is in its tooltip.
 pub fn ribbon_stack<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
@@ -1219,9 +1217,14 @@ pub struct FieldRow<'a> {
     pub label: &'a str,
     /// Shown after the field, dimmed.
     pub unit: Option<&'a str>,
-    /// One line under the field, dimmed.
+    /// One line under the field, dimmed: a state the user must see while working (where a
+    /// value came from, the value in a second unit), never an explanation (M2d.3: those are
+    /// [`FieldRow::about`]).
     pub hint: Option<&'a str>,
-    /// On hovering the label or the field.
+    /// What the field is for, in a few words: first in the label's tooltip, never drawn under
+    /// the field (M2d.3); the form also makes it the field's accessibility description.
+    pub about: Option<&'a str>,
+    /// On hovering the label, after [`FieldRow::about`].
     pub tooltip: Option<&'a str>,
     /// Under the field in the error colour; it replaces the hint.
     pub error: Option<&'a str>,
@@ -1251,9 +1254,25 @@ impl<'a> FieldRow<'a> {
         self
     }
 
+    /// What the field is for ([`FieldRow::about`]): in the label's tooltip.
+    pub fn about(mut self, about: &'a str) -> Self {
+        self.about = Some(about);
+        self
+    }
+
     pub fn tooltip(mut self, tooltip: &'a str) -> Self {
         self.tooltip = Some(tooltip);
         self
+    }
+
+    /// The label's tooltip: what the field is for, the longer tooltip, then the changed note,
+    /// each a paragraph; `None` when there is none of them.
+    pub fn label_tooltip(&self) -> Option<String> {
+        let parts: Vec<&str> = [self.about, self.tooltip, self.changed]
+            .into_iter()
+            .flatten()
+            .collect();
+        (!parts.is_empty()).then(|| parts.join("\n\n"))
     }
 
     pub fn error(mut self, error: Option<&'a str>) -> Self {
@@ -1316,6 +1335,27 @@ pub fn mark_changed(ui: &Ui, r: Response, note: Option<&str>) -> Response {
     ui.ctx()
         .accesskit_node_builder(r.id, |node| node.set_description(text));
     r.on_hover_text(note)
+}
+
+/// Field `r` with what it is for (`about`, M2d.3: in its label's tooltip, no line under it)
+/// and, when it is changed, its changed note ([`mark_changed`]) as its accessibility
+/// description: the note first, so that "Changed: …" starts it.
+pub fn describe_field(
+    ui: &Ui,
+    r: Response,
+    changed: Option<&str>,
+    about: Option<&str>,
+) -> Response {
+    let r = mark_changed(ui, r, changed);
+    if let Some(a) = about {
+        let text = match changed {
+            Some(c) => format!("{c}\n\n{a}"),
+            None => a.to_owned(),
+        };
+        ui.ctx()
+            .accesskit_node_builder(r.id, |node| node.set_description(text));
+    }
+    r
 }
 
 /// The label of a field that is not a [`field_row`] (a list, a matrix): `name` in the label
@@ -1415,8 +1455,8 @@ pub fn take_cuts(ctx: &egui::Context) -> Vec<String> {
 }
 
 /// Lays out one field: its label in the left column (painted; the field carries the label for
-/// accessibility), then `add` with the width the field may take, the unit, and the hint or the
-/// error underneath. Combo boxes inside `add` look like fields (sunk), not like buttons.
+/// accessibility), then `add` with the width the field may take, the unit, and the error or the
+/// state line ([`FieldRow::hint`]) underneath; what the field is for is in the label's tooltip. Combo boxes inside `add` look like fields (sunk), not like buttons.
 ///
 /// Nothing is cut short (M2b.20): a label too long for its column wraps in it, and in a panel
 /// narrower than [`STACK_BELOW`] the label stands on a line of its own above the field, which
@@ -1466,14 +1506,8 @@ pub fn field_row<R>(ui: &mut Ui, row: FieldRow<'_>, add: impl FnOnce(&mut Ui, f3
                 );
             }
         }
-        match (row.tooltip, row.changed) {
-            (Some(t), Some(c)) => {
-                label_resp.on_hover_text(format!("{t}\n\n{c}"));
-            }
-            (Some(t), None) | (None, Some(t)) => {
-                label_resp.on_hover_text(t);
-            }
-            (None, None) => {}
+        if let Some(t) = row.label_tooltip() {
+            label_resp.on_hover_text(t);
         }
     };
     // The field, then the unit in a column of its own width, so that units line up and never

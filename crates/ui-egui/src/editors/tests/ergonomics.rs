@@ -503,7 +503,12 @@ fn leaving_a_field_of_a_new_operation_marks_only_what_was_changed() {
 #[test]
 fn the_stepover_shows_in_both_units() {
     let mut h = pocket_job();
-    h.get_by_label_contains("0.4 × Ø = 2.4 mm · Distance between passes");
+    // The second unit under the field; what the field is for is in its tooltip (M2d.3).
+    h.get_by_label("0.4 × Ø = 2.4 mm");
+    assert!(
+        h.query_by_label_contains("Distance between passes")
+            .is_none()
+    );
     type_into(&mut h, "Stepover (× Ø)", "0.5");
     h.get_by_label_contains("0.5 × Ø = 3 mm");
     // Empty, the format's default.
