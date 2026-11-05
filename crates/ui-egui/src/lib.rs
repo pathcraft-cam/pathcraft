@@ -282,6 +282,8 @@ impl Shell {
     /// it after anything that changes what the view shows: opening a job, an edit, a
     /// Calculate.
     pub fn refresh_view(&mut self) {
+        // The area an operation whose contours are chosen would cut follows the job (M2d.2).
+        self.job_changed_while_choosing();
         let mut params = json!({ "session": true });
         if let Some(s) = &self.setup {
             params["setup"] = json!(s);
@@ -629,6 +631,9 @@ mod failed_view_tests;
 mod file_tests;
 #[cfg(test)]
 mod geometry_mode_tests;
+
+#[cfg(test)]
+mod cut_region_tests;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]

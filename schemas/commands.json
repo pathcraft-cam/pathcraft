@@ -7724,6 +7724,794 @@
   },
   {
     "docs": {
+      "body": "For a profile, a pocket or drilling on a 2D drawing, without planning or changing anything: the operation is given as it would be (an operation of the setup with its `id` is replaced by it for this call, otherwise it is added), the job is validated as a whole, and the area comes from the strategies' own regions, in the setup's workpiece frame. A pocket clears its regions (islands left standing) less the corners the round tool cannot reach; a profile sweeps a band as wide as the tool outside or inside its regions (allowance_xy away from them), or on both sides of its curves; drilling cuts the tool's disc at each selected circle. What the operation cannot cut (a region narrower than the tool, a curve that is not a circle) is a warning; what it cannot work on (an open curve in a pocket, crossing curves) is the error its calculation would give. Problems are located in the job with the operation in place. A tool axis other than +Z is `unsupported_axis_mode`. The 3D view shades it while the operation's geometry is chosen.",
+      "examples": [
+        {
+          "expect": {
+            "error": "no_open_job"
+          },
+          "params": {
+            "op": {
+              "id": "pocket"
+            },
+            "session": true
+          },
+          "title": "No job open in the session"
+        },
+        {
+          "expect": {
+            "error": "unsupported"
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "block",
+                  "source": {
+                    "format": "stl",
+                    "path": "part.stl",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "facing": {}
+                      },
+                      "tool": "flat6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            },
+            "op": {
+              "feeds": {
+                "cut": 1200,
+                "plunge": 300,
+                "rpm": 18000
+              },
+              "id": "op-1",
+              "kind": {
+                "facing": {}
+              },
+              "tool": "flat6"
+            }
+          },
+          "title": "Facing has no area of its own to show"
+        },
+        {
+          "expect": {
+            "error": "invalid_job"
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "block",
+                  "source": {
+                    "format": "stl",
+                    "path": "part.stl",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "facing": {}
+                      },
+                      "tool": "flat6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            },
+            "op": {
+              "feeds": {
+                "cut": 1200,
+                "plunge": 300,
+                "rpm": 18000
+              },
+              "heights": {
+                "bottom": -3
+              },
+              "kind": {
+                "pocket": {}
+              },
+              "tool": "nope"
+            }
+          },
+          "title": "A pocket with a tool the job does not have"
+        },
+        {
+          "expect": {
+            "error": "invalid_params"
+          },
+          "params": {
+            "op": {},
+            "session": true,
+            "tolerance": 0
+          },
+          "title": "A tolerance out of range"
+        },
+        {
+          "expect": {
+            "error": "invalid_job"
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "block",
+                  "source": {
+                    "format": "stl",
+                    "path": "part.stl",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "facing": {}
+                      },
+                      "tool": "flat6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            },
+            "op": {
+              "feeds": {
+                "cut": 1200,
+                "plunge": 300,
+                "rpm": 18000
+              },
+              "heights": {
+                "bottom": -3
+              },
+              "kind": {
+                "pocket": {}
+              },
+              "tool": "flat6"
+            }
+          },
+          "title": "A pocket on a 3D part: profile, pocket and drilling read a drawing"
+        }
+      ],
+      "read_only": true,
+      "summary": "The area an operation would cut, seen along its tool axis: a pocket's cleared area, a profile's band on its side, drilling's holes."
+    },
+    "id": "op.region",
+    "output_schema": {
+      "$defs": {
+        "AreaView": {
+          "description": "A closed area with holes: the outer boundary counter-clockwise, each hole clockwise (seen\nalong the tool axis), as points (x, y) of the workpiece frame, arcs as chords, the first\npoint not repeated at the end.",
+          "properties": {
+            "holes": {
+              "items": {
+                "items": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "outer": {
+              "items": {
+                "items": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "outer",
+            "holes"
+          ],
+          "type": "object"
+        },
+        "Diagnostic": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Location"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            }
+          },
+          "required": [
+            "severity",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "HoleView": {
+          "description": "A hole drilling makes: a selected circle of the drawing.",
+          "properties": {
+            "at": {
+              "description": "Its centre (x, y) in the workpiece frame.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "curve": {
+              "description": "The curve's index (`geometry.select.curves`).",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "diameter": {
+              "description": "The circle's diameter in the drawing, mm (the tool cuts `tool_diameter`).",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "curve",
+            "at",
+            "diameter"
+          ],
+          "type": "object"
+        },
+        "Location": {
+          "description": "Where a diagnostic points.",
+          "oneOf": [
+            {
+              "description": "A JSON pointer into the command's params.",
+              "properties": {
+                "kind": {
+                  "const": "param",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A place in a file: a JSON pointer, or a line and column.",
+              "properties": {
+                "column": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "file",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An operation by id.",
+              "properties": {
+                "kind": {
+                  "const": "op",
+                  "type": "string"
+                },
+                "op_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "op_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A point in the workpiece frame (mm).",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "point",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A line of a G-code program (1-based).",
+              "properties": {
+                "kind": {
+                  "const": "gcode_line",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "line"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "ProfileSide": {
+          "oneOf": [
+            {
+              "const": "outside",
+              "description": "The tool stays outside the regions: the regions are the part that remains, so outer\nboundaries are cut outside and holes inside.",
+              "type": "string"
+            },
+            {
+              "const": "inside",
+              "description": "The tool stays inside the regions: they are cut out.",
+              "type": "string"
+            },
+            {
+              "const": "on",
+              "description": "The tool centre follows the curves (also open ones).",
+              "type": "string"
+            }
+          ]
+        },
+        "RegionView": {
+          "properties": {
+            "areas": {
+              "description": "What the tool sweeps: a pocket's cleared area (its regions less the corners the round\ntool cannot reach, islands left standing), a profile's band as wide as the tool on its\nside (`on`: on both sides of the curves). Empty for drilling.",
+              "items": {
+                "$ref": "#/$defs/AreaView"
+              },
+              "type": "array"
+            },
+            "axis": {
+              "description": "The tool axis the area is seen along, in the workpiece frame (v1: +Z only).",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "holes": {
+              "description": "Drilling: each circle drilled; the tool cuts a disc of `tool_diameter` there.",
+              "items": {
+                "$ref": "#/$defs/HoleView"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "description": "`pocket`, `profile` or `drill`.",
+              "type": "string"
+            },
+            "op": {
+              "description": "The operation's id.",
+              "type": "string"
+            },
+            "points": {
+              "description": "Points in `areas`, at most `max_points`.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "setup": {
+              "type": "string"
+            },
+            "side": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ProfileSide"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A profile's side: `outside`, `inside` or `on`."
+            },
+            "tolerance": {
+              "description": "The chord tolerance used, mm.",
+              "format": "double",
+              "type": "number"
+            },
+            "tool_diameter": {
+              "description": "The diameter the tool cuts, mm.",
+              "format": "double",
+              "type": "number"
+            },
+            "z": {
+              "description": "The height of the area along the axis, mm: the operation's bottom with `allowance_z`,\nor its top when it has no bottom yet.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "setup",
+            "op",
+            "kind",
+            "axis",
+            "z",
+            "tool_diameter",
+            "areas",
+            "holes",
+            "points",
+            "tolerance"
+          ],
+          "type": "object"
+        },
+        "Severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A command's result: the value plus every warning (warnings never vanish).",
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "type": "array"
+        },
+        "value": {
+          "$ref": "#/$defs/RegionView"
+        }
+      },
+      "required": [
+        "value",
+        "diagnostics"
+      ],
+      "title": "Output",
+      "type": "object"
+    },
+    "params_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "job": {
+          "default": null,
+          "description": "The job itself."
+        },
+        "max_points": {
+          "default": null,
+          "description": "Most points of the area's boundaries together (1 to 200 000); a larger area is an\nerror, never cut short. Default 200 000.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "op": {
+          "description": "The operation as in the job file, as it would be: an operation of the setup with the\nsame `id` is replaced by it, otherwise it is added after the setup's operations (without\nan `id` it gets the first free `op-<n>`). Nothing is changed in the job."
+        },
+        "path": {
+          "default": null,
+          "description": "Path of the job file. Give this, `session` or `job`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session": {
+          "default": false,
+          "description": "True: the job open in the session, with its unsaved edits.",
+          "type": "boolean"
+        },
+        "setup": {
+          "default": null,
+          "description": "The setup id. Default: the job's only setup.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tolerance": {
+          "default": null,
+          "description": "Chord tolerance for arcs, mm (0.0001 to 10). Default 0.01, the 3D view's.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "tools": {
+          "default": [],
+          "description": "Tools to add to the job's tools for this call, as in the job file (`{ \"id\", \"tool\" }`):\na tool the operation names that the job does not have yet (one of the user's library).",
+          "items": true,
+          "type": "array"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "title": "RegionParams",
+      "type": "object"
+    }
+  },
+  {
+    "docs": {
       "body": "The other operations keep their ids.",
       "examples": [
         {

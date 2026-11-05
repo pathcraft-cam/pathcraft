@@ -387,6 +387,12 @@ pub const LOCAL_PREFIXES: &[&str] = &[
 /// the 3D view (`view.scene`). They change nothing.
 pub const READS: [&str; 2] = ["job.get", "view.scene"];
 
+/// What the geometry selection mode reads while an operation's contours are chosen (M2d.2,
+/// `crate::geometry_mode`): the area the operation would cut, when the mode starts and once
+/// after each change of the choice, the editor's form or the job. It changes nothing, and may
+/// follow any step that changes what is chosen.
+pub const CUT_REGION: &str = "op.region";
+
 /// What an editor runs when the user leaves one of its fields (M2b.20): the job validator on
 /// the job as the edit would leave it, at most once per change, sending no edit. It changes
 /// nothing, and may follow any step, since leaving a field is a part of the next one.
