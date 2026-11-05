@@ -40,6 +40,9 @@ pub(crate) struct OpContext {
     /// Why *Select geometry* cannot start now (M2d.1): no drawing to choose from, or the
     /// choosing is on already. `None`: it can.
     pub choose: Option<String>,
+    /// The row under the Feeds and speeds fields that compares them with the tool's library
+    /// preset for the stock material (M2d.9, `library_feeds`); `None`: no row.
+    pub library_feeds: Option<Field>,
 }
 
 /// The format's default step down: a quarter of the effective diameter (architecture §3).
@@ -602,7 +605,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         "Plunge: straight down (needs a centre-cutting tool). Ramp: down along the path. \
          Helix: down a spiral. A tool that does not cut at its centre needs a ramp or a helix.",
     );
-    let feeds = vec![
+    let mut feeds = vec![
         Field::req("Spindle (rpm)", "/feeds/rpm")
             .hint("Spindle speed")
             .tooltip(
@@ -663,6 +666,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         depth.push(entry.clone());
     }
     out.push(Field::section("Depth", depth));
+    feeds.extend(c.library_feeds.clone());
     out.push(Field::section("Feeds and speeds", feeds));
 
     // Advanced: everything with a good default.

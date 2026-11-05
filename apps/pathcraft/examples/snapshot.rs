@@ -219,6 +219,10 @@ const SCREENS: &[&str] = &[
     // "In this job as T2 flat6.35: linked".
     "tree-tool-links",
     "library-window",
+    // Feeds and speeds against the library (M2d.9): the pocket with the demo flat6.35 copied
+    // into the job, its feeds (the corpus job's) not the tool's library preset for aluminium,
+    // Load from library and Save to library under them with the note naming what differs.
+    "feeds-library",
 ];
 
 /// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
@@ -228,7 +232,8 @@ const SCREENS: &[&str] = &[
 /// its line in the G-code tab, the pointer over it. The setup screens scroll the origin's
 /// corner picker into view. `tree-bin` hovers the facing's bin in the job tree, `tree-drag`
 /// holds the facing's row dragged above it (M2c.7). `changed-fields` hovers the changed step
-/// down, for its tooltip (M2d.5).
+/// down, for its tooltip (M2d.5); `feeds-library` scrolls the feeds' library buttons into
+/// view (M2d.9).
 fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
     match name {
         "placement-picker" => {
@@ -307,6 +312,11 @@ fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.h.get_by_label("Step down (mm)").scroll_to_me();
             s.h.run();
             s.h.get_by_label("Step down (mm)").hover();
+            s.h.run();
+        }
+        // The feeds' library buttons in view (M2d.9).
+        "feeds-library" => {
+            s.h.get_by_label("Load feeds from library").scroll_to_me();
             s.h.run();
         }
         // The marked stepover in view, the footer below it.
@@ -433,6 +443,17 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
                 s.click(OPEN);
                 s.click(&format!("{TOOL_ROW}flat6.35"));
             }
+        }
+        "feeds-library" => {
+            use pathcraft_ui_egui::tool_library::*;
+            s.click("Job");
+            s.click(OPEN);
+            s.click(&format!("{TOOL_ROW}flat6.35"));
+            s.click("Add to job");
+            s.click(CLOSE);
+            s.click("Operation pocket");
+            s.choose("Tool", "flat6.35");
+            s.click("Apply operation");
         }
         "tools-overview" | "tools-import-clash" => {
             s.click("Job");
@@ -789,8 +810,9 @@ fn render(name: &str, out: &str, size: [f32; 2]) -> Result<(), String> {
     }
     // The tool library's screens with a settings store, as the app has, where the library is
     // kept (M2b.25); empty, so the demo tools show.
-    // The preferences' screen with one too (M2c.4), where the preferences are kept.
-    if name.contains("tool") || name == "preferences" {
+    // The preferences' screen with one too (M2c.4), where the preferences are kept, and the
+    // feeds against the library (M2d.9), whose Save to library keeps it.
+    if name.contains("tool") || name.contains("library") || name == "preferences" {
         shell = shell.with_settings(Box::new(pathcraft_ui_egui::harness::MemSettings::default()));
     }
     // A file manager, as the app has, for the export toast's Show folder (M2b.23).

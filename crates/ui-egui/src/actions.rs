@@ -130,6 +130,9 @@ pub const ACTIONS: &[Action] = &[
     act("Remove from library", &["tools.check"]),
     act(crate::tool_library::CONFIRM_UPDATE, &["tools.check"]),
     act(crate::tool_library::RESET, &["job.edit"]),
+    // An operation's feeds saved as its library tool's preset for the stock material (M2d.9),
+    // after the prompt (*Save feeds to library* opens it, [`OPENERS`]); the job is unchanged.
+    act(crate::editors::CONFIRM_SAVE_FEEDS, &["tools.check"]),
     // Library files (M2d.7): the dialog picks the file; an import reads and checks it, then
     // stores the merged library at once, or after the prompt's answer when tools of the file
     // clash with the user's (its Cancel imports nothing and runs nothing); an export writes
@@ -171,8 +174,7 @@ pub const ACTIONS: &[Action] = &[
 /// Buttons whose label ends in data, by the prefix of their label: the rows of the start
 /// screen and the *Open recent* menu (M2b.5; the rest is the file,
 /// [`crate::files::recent_label`]): a recent job opens, a recent part is imported into the
-/// open job or a new one, an example job opens; a job tool's *Save as preset for
-/// <material>* (M2b.25), the active setup's stock material; and the bin on an operation's row
+/// open job or a new one, an example job opens; and the bin on an operation's row
 /// in the job tree (M2c.7, *Remove operation pocket*), which removes it with no question (Undo
 /// brings it back), and the eye beside it (M2d.4, *Switch off operation pocket*, *Switch on
 /// operation pocket*), which switches it off or on with one `op.update` of its `enabled`.
@@ -186,11 +188,7 @@ pub const ROWS: &[Action] = &[
         &["part.import", "job.new", "job.edit"],
     ),
     act(crate::files::EXAMPLE, &["job.open"]),
-    act(SAVE_PRESET, &["tools.check"]),
 ];
-
-/// The start of the label of *Save as preset for <material>* ([`ROWS`]).
-pub const SAVE_PRESET: &str = "Save as preset for ";
 
 /// Files dropped onto the window (M2b.5), no button: a job file opens; a part is imported into
 /// the open job, or into a new one. The UI tests drop them by these names.
@@ -249,6 +247,11 @@ pub const OPENERS: &[(&str, &str)] = &[
     (
         crate::tool_library::UPDATE,
         crate::tool_library::CONFIRM_UPDATE,
+    ),
+    // An operation's *Save to library* of its feeds (M2d.9): the prompt, for the same reason.
+    (
+        crate::editors::SAVE_FEEDS,
+        crate::editors::CONFIRM_SAVE_FEEDS,
     ),
 ];
 
@@ -313,6 +316,10 @@ pub const LOCAL: &[&str] = &[
     crate::tool_library::FROM_LIBRARY,
     crate::tool_library::CLOSE,
     crate::tool_library::CANCEL_UPDATE,
+    // An operation's *Load from library* (M2d.9) puts its library tool's preset into the
+    // editor's fields, which *Apply operation* sends; the feeds prompt's Cancel saves nothing.
+    crate::editors::LOAD_FEEDS,
+    crate::editors::CANCEL_SAVE_FEEDS,
     // The Program node's buttons that show the bottom panel's G-code and Verify tabs
     // (M2b.17); the Simulation tab's shows the Verify tab under the same name (M2b.19).
     crate::editors::SHOW_GCODE,

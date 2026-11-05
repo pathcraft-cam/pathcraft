@@ -1232,7 +1232,11 @@ live link (`tool_library::Link`: the same id and values, the T number aside), an
 updated into the library (after a prompt, outside the job's undo) or reset from it (one `job.edit`)
 by the user. The library is browsed where a tool is chosen and managed in its own modal window
 (Job tab, *Tool library…*), never as a node of the job tree, since a library gets long (M2d.8,
-`tool_library/link_tests.rs`). Library files of the user's
+`tool_library/link_tests.rs`). An operation's editor compares its feeds and speeds with its
+library tool's preset for the stock material and, where they differ, loads the preset into its
+fields (applied as any edit) or saves its values as that preset (after a prompt, outside the job's
+undo; the job does not change), the one place a single preset is saved (M2d.9,
+`editors/library_feeds.rs`). Library files of the user's
 are imported with `tools.load` and merged (a clash of ids asks once per import) and exported with
 `tools.save`, which writes through the host (`tool_library.rs`). The demo tools of a fresh
 installation take their presets from cited public sources (`crates/job/src/demo_tools.rs`,

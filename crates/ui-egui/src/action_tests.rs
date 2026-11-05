@@ -187,10 +187,10 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Add tool");
     s.click(crate::editors::CANCEL_NEW_TOOL);
     // The user's library (M2b.25) in its window (M2d.8): a demo tool copied into the job and
-    // removed from the library; the job's copy, not in the library now, saved back by its
-    // aluminium preset (changed then: the library's has one preset), reset from the library
-    // and undone, then updated into the library after the prompt's Cancel; the job's own tool
-    // saved to the library.
+    // removed from the library; the job's copy, not in the library then, saved back; an
+    // operation's feeds loaded from and saved to its preset (changing the library tool), the
+    // job tool reset from the library and undone, then updated into the library after the
+    // prompt's Cancel; the job's own tool saved to the library.
     {
         use crate::tool_library::*;
         s.click(OPEN);
@@ -199,7 +199,32 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         s.click("Remove from library");
         s.click(CLOSE);
         s.click("Tool flat6.35");
-        s.click("Save as preset for aluminium");
+        s.click("Save to library");
+        // The pocket with the library's tool (M2d.9): its feeds differ from the tool's library
+        // preset for aluminium; loaded and applied, then a cut feed of its own saved to the
+        // library after the prompt's Cancel (the job unchanged, its pending edit cancelled);
+        // the two applies undone.
+        {
+            use crate::editors::*;
+            s.click("Operation pocket");
+            s.choose("Tool", "flat6.35");
+            s.click("Apply operation");
+            s.click(LOAD_FEEDS);
+            s.click("Apply operation");
+            s.type_into("Cut feed (mm/min)", "1700");
+            // Leaving the field checks it (`job.validate`), before the prompt opens.
+            s.key("leave the cut feed", egui::Modifiers::NONE, egui::Key::Tab);
+            s.click(SAVE_FEEDS);
+            s.click(CANCEL_SAVE_FEEDS);
+            s.click(SAVE_FEEDS);
+            s.click(CONFIRM_SAVE_FEEDS);
+            s.click("Cancel operation");
+            s.click("Job");
+            s.click("Undo");
+            s.click("Undo");
+            s.click("Tool flat6.35");
+        }
+        assert_eq!(s.shell().tool_link("flat6.35"), Some(Link::Changed));
         s.click(RESET);
         s.click("Undo");
         s.click(UPDATE);

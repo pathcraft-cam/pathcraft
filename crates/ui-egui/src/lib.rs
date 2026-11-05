@@ -558,6 +558,7 @@ impl Shell {
         self.library_window_ui(ui.ctx());
         self.import_prompt_ui(ui.ctx());
         self.update_prompt_ui(ui.ctx());
+        self.feeds_prompt_ui(ui.ctx());
         self.prefs_ui(ui.ctx());
         self.title_ui(ui.ctx());
         // The keyboard focus, visible on whatever widget has it (M2b.24).
