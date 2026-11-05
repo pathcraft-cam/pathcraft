@@ -302,11 +302,6 @@ impl Shell {
         form_in(&mut self.ws.forms, key, source, fields)
     }
 
-    /// Whether form `key` has unsaved changes (M2b.20): its heading is marked.
-    pub(crate) fn form_changed(&self, key: &str) -> bool {
-        self.ws.forms.get(key).is_some_and(Form::changed)
-    }
-
     /// Draws the editor of an existing item: form `key` over `source` (the value at `place` in
     /// the job) and its footer with the apply button and *Cancel* (M2c.2), which drops the edits
     /// not applied yet and leaves the editor open on the item's values. Returns the edited
@@ -742,7 +737,6 @@ impl Shell {
             ui,
             kind_icon(&kind),
             &format!("Operation {}", crate::labels::op_name(id, &kind)),
-            self.form_changed(&key),
         );
         if let Some(st) = self.op_status_view(id) {
             theme::icon_text(ui, st.icon, st.color, format!("Status: {}", st.text));
@@ -837,7 +831,6 @@ impl Shell {
                 "New operation · {} · setup {setup_id}",
                 crate::labels::op_kind(kind)
             ),
-            self.form_changed("new-op"),
         );
         if no_tools {
             theme::status(
@@ -952,12 +945,7 @@ impl Shell {
         };
         let part = j.job["parts"][i].clone();
         let key = format!("part:{id}");
-        editor_heading(
-            ui,
-            Icon::Part,
-            &format!("Part {id}"),
-            self.form_changed(&key),
-        );
+        editor_heading(ui, Icon::Part, &format!("Part {id}"));
         // The file's name; its whole path on hovering it.
         let path = part["source"]["path"].as_str().unwrap_or_default();
         let format = part["source"]["format"].as_str().unwrap_or_default();
@@ -974,8 +962,8 @@ impl Shell {
         let fields = part_fields();
         let place = Place::At(format!("/parts/{i}"));
         // The presets (M2b.16) first: placing the part on the stock is what most imports need.
-        // They wait while the editor holds values not applied, the unsaved changes its heading
-        // marks (a preset would replace them).
+        // They wait while the editor holds values not applied, the unsaved changes its footer
+        // states (a preset would replace them).
         let dirty = self
             .ws
             .forms
@@ -1155,12 +1143,7 @@ impl Shell {
         let fields = tool_fields();
         let old = tools.get(i).cloned().unwrap_or_default();
         let key = format!("tool:{id}");
-        editor_heading(
-            ui,
-            Icon::Tool,
-            &format!("Tool {id}"),
-            self.form_changed(&key),
-        );
+        editor_heading(ui, Icon::Tool, &format!("Tool {id}"));
         demo_presets_note(ui, &old);
         self.save_back_ui(ui, id, &old);
         let place = Place::At(format!("/tools/{i}"));
@@ -1219,7 +1202,7 @@ impl Shell {
                 "center_cutting": false,
             }
         });
-        editor_heading(ui, Icon::Tool, "New tool", self.form_changed("new-tool"));
+        editor_heading(ui, Icon::Tool, "New tool");
         theme::hint(
             ui,
             "Or copy one from your tool library: select it under Tools, Tool library in the \
@@ -1369,8 +1352,6 @@ pub(crate) fn cancel_label(apply: &str) -> String {
 pub(crate) const UNSAVED: &str = "Unsaved changes";
 /// The status line of an unchanged editor's footer.
 pub(crate) const SAVED: &str = "No unsaved changes";
-/// The mark beside a changed editor's heading.
-pub(crate) const MARK: &str = "unsaved";
 
 /// An editor's footer (M2b.20, review E3): whether the form has unsaved changes, then its
 /// apply button and *Cancel* (M2c.2): labelled `close` in a new item's editor, where it closes
@@ -1506,10 +1487,11 @@ fn footer_ui(
     clicked
 }
 
-/// The title above an editor: what is selected, with its icon, and a mark while its form has
-/// unsaved changes (M2b.20). Its accessibility label is "Inspector: <text>", apart from the
-/// job tree's row of the same node ("Setup top", M2b.17).
-pub(crate) fn editor_heading(ui: &mut Ui, icon: Icon, text: &str, changed: bool) {
+/// The title above an editor: what is selected, with its icon. Its accessibility label is
+/// "Inspector: <text>", apart from the job tree's row of the same node ("Setup top", M2b.17).
+/// It carries no mark of unsaved changes: the editor's footer says whether there are any, and
+/// each changed field is marked where it is (M2d.5, [`crate::form`]).
+pub(crate) fn editor_heading(ui: &mut Ui, icon: Icon, text: &str) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = theme::space::S;
         theme::icon(
@@ -1521,35 +1503,13 @@ pub(crate) fn editor_heading(ui: &mut Ui, icon: Icon, text: &str, changed: bool)
         let label = format!("Inspector: {text}");
         theme::title(ui, text)
             .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label.clone()));
-        if changed {
-            // The dot comes from the monospace font: of egui's bundled fonts only Hack has
-            // "●", so in the proportional family it would be a missing-glyph box.
-            let format = |font: egui::FontId| egui::TextFormat {
-                font_id: font,
-                color: theme::color::WARNING,
-                ..Default::default()
-            };
-            let mut mark = egui::text::LayoutJob::default();
-            mark.append(
-                "●",
-                0.0,
-                format(egui::FontId::monospace(theme::size::SMALL)),
-            );
-            mark.append(
-                &format!(" {MARK}"),
-                0.0,
-                format(egui::FontId::proportional(theme::size::SMALL)),
-            );
-            ui.label(mark)
-                .on_hover_text("This editor has changes not applied yet");
-        }
     });
 }
 
 /// The title above an inspector that edits nothing in a form (M2b.17): the machine, whose
 /// choice applies at once, a library tool, the groups of tools and parts, a program.
 pub(crate) fn selection_header(ui: &mut Ui, icon: Icon, text: &str) {
-    editor_heading(ui, icon, text, false);
+    editor_heading(ui, icon, text);
 }
 
 #[cfg(test)]

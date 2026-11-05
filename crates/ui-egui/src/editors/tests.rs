@@ -18,6 +18,7 @@ use crate::harness::library;
 use crate::harness::shell_with;
 use pathcraft_job::Job;
 
+mod changed;
 mod ergonomics;
 mod names;
 mod stock;
@@ -61,6 +62,35 @@ fn choose(h: &mut Harness<'_, Shell>, label: &str, option: &str) {
 
 fn shown(h: &Harness<'_, Shell>, label: &str) -> bool {
     h.query_by_label(label).is_some()
+}
+
+/// The mark a changed editor's heading had before M2d.5.
+const OLD_MARK: &str = "● unsaved";
+
+/// The accessibility labels of the fields marked as changed (M2d.5: their description is
+/// the "Changed: was …" note), in the order drawn.
+fn changed_fields(h: &Harness<'_, Shell>) -> Vec<String> {
+    changed_notes(h).into_iter().map(|(l, _)| l).collect()
+}
+
+/// The fields marked as changed with their notes: (label, "Changed: was …").
+fn changed_notes(h: &Harness<'_, Shell>) -> Vec<(String, String)> {
+    use crate::harness::NodeT;
+    use crate::harness::egui_kittest::kittest::by;
+    h.query_all(by().predicate(|n| {
+        n.description()
+            .is_some_and(|d| d.starts_with(crate::form::CHANGED))
+    }))
+    .map(|n| {
+        let n = n.accesskit_node();
+        // A label's text is its value (a list's name).
+        let label = n.label().filter(|l| !l.is_empty()).or_else(|| n.value());
+        (
+            label.unwrap_or_default(),
+            n.description().unwrap_or_default(),
+        )
+    })
+    .collect()
 }
 
 /// The commands that change the job, as many as the shell sent.
