@@ -617,19 +617,34 @@ pub fn advanced<R>(
     open: bool,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> Option<R> {
-    advanced_labelled(ui, "Advanced", id_salt, open, add)
+    advanced_labelled(ui, "Advanced", id_salt, open, None, add)
 }
 
 /// [`advanced`] whose header has `label` as its accessibility label ("Advanced operation
-/// fields"); it still reads "Advanced".
+/// fields"); it still reads "Advanced". While it is folded and `changed` holds a note
+/// ("Changed fields inside: Step down, Entry", M2d.5), its header has the changed dot before
+/// its text and the note as its tooltip and accessibility description, so that a change is
+/// never hidden; unfolded, the fields show their own marks. The header's text keeps the room
+/// for the dot either way, so it does not move.
 pub fn advanced_labelled<R>(
     ui: &mut Ui,
     label: &str,
     id_salt: impl std::hash::Hash + std::fmt::Debug,
     open: bool,
+    changed: Option<&str>,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> Option<R> {
-    let header = egui::CollapsingHeader::new(RichText::new("Advanced").color(color::LABEL))
+    let mut text = egui::text::LayoutJob::default();
+    text.append(
+        "Advanced",
+        CHANGED_GUTTER,
+        egui::TextFormat {
+            font_id: FontId::proportional(size::BODY),
+            color: color::LABEL,
+            ..Default::default()
+        },
+    );
+    let header = egui::CollapsingHeader::new(text)
         .id_salt(("advanced", id_salt))
         .default_open(false);
     let header = if open {
@@ -641,6 +656,13 @@ pub fn advanced_labelled<R>(
     let label = label.to_owned();
     r.header_response
         .widget_info(move || WidgetInfo::labeled(Role::DisclosureTriangle, true, label.clone()));
+    let folded = r.body_returned.is_none();
+    if folded && changed.is_some() {
+        // The header's text starts one indent in (egui's collapsing header), after the room.
+        let rect = r.header_response.rect;
+        changed_dot(ui, rect.left() + ui.spacing().indent, rect.center().y);
+        mark_changed(ui, r.header_response, changed);
+    }
     r.body_returned
 }
 

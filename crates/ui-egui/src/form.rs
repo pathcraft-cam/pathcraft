@@ -40,7 +40,10 @@
 //! are new). A field of a list item compares with the item it was when loaded, so removing an
 //! item marks no field of the items after it. A field with a problem shows both: the problem
 //! under it in place of the hint, as before, and the dot, tint and note of the change; neither
-//! hides the other. The editor's state as a whole is said in its footer only.
+//! hides the other. A folded "Advanced" section holding changed fields says so on its header
+//! (the dot, and "Changed fields inside: Step down, Entry" as its tooltip and description), so
+//! a change is never hidden; unfolded, the fields show their own marks. The editor's state as a
+//! whole is said in its footer only.
 
 use crate::corner_picker;
 use crate::corner_picker::Spot;
@@ -589,6 +592,71 @@ impl Form {
         }
         let was = self.saved(&ckey)?;
         Some(format!("{CHANGED}: was {}", words(was)))
+    }
+
+    /// The labels of the changed fields among `fields` (at `base`) as they are drawn: in the
+    /// chosen variant, an optional group switched on, every list item (M2d.5: a folded section
+    /// names them on its header). Each label once, in form order.
+    fn changed_labels(&self, fields: &[Field], base: &str, out: &mut Vec<String>) {
+        for field in fields {
+            let key = format!("{base}{}", field.ptr);
+            let ckey = format!("{key}#");
+            let mut add = |changed: bool| {
+                if changed && !out.contains(&field.label) {
+                    out.push(field.label.clone());
+                }
+            };
+            match &field.kind {
+                Kind::Num { .. }
+                | Kind::Int { .. }
+                | Kind::Text { .. }
+                | Kind::Bool
+                | Kind::Choice(_)
+                | Kind::IntList { .. } => add(self.differs(&key)),
+                Kind::Nums { n, .. } => add((0..*n).any(|i| self.differs(&format!("{key}/{i}")))),
+                Kind::Matrix { rows, cols, .. } => add((0..*rows).any(|r| {
+                    cols.clone()
+                        .any(|c| self.differs(&format!("{key}/{r}/{c}")))
+                })),
+                Kind::SizedBox { .. } => add((0..3).any(|i| {
+                    self.differs(&format!("{key}/size/{i}"))
+                        || self.differs(&format!("{key}/at/{i}"))
+                })),
+                Kind::Variant { absent, variants } => {
+                    let none = field.placeholder.as_deref().unwrap_or("none");
+                    add(self
+                        .variant_note(field, &key, absent, variants, none)
+                        .is_some());
+                    let chosen = self.text(&ckey);
+                    if let Some(var) = variants.iter().find(|v| v.name == chosen) {
+                        let vbase = format!("{key}/{}", escape(&var.name));
+                        self.changed_labels(&var.fields, &vbase, out);
+                    }
+                }
+                Kind::Tagged { variants, .. } => {
+                    add(self.differs(&ckey));
+                    let chosen = self.text(&ckey);
+                    if let Some(var) = variants.iter().find(|v| v.name == chosen) {
+                        self.changed_labels(&var.fields, &key, out);
+                    }
+                }
+                Kind::Group { optional, fields } => {
+                    if *optional {
+                        add(self.differs(&ckey));
+                    }
+                    if !*optional || self.text(&ckey) == "true" {
+                        self.changed_labels(fields, &key, out);
+                    }
+                }
+                Kind::Section { fields, .. } => self.changed_labels(fields, base, out),
+                Kind::List { item, fields } => {
+                    add(self.list_note(&key, item).is_some());
+                    for i in 0..self.count(&key) {
+                        self.changed_labels(fields, &format!("{key}/{i}"), out);
+                    }
+                }
+            }
+        }
     }
 
     fn load_field(&mut self, field: &Field, base: &str, root: &Value) {
@@ -1690,6 +1758,12 @@ impl Form {
                     .clone()
                     .is_some_and(|f| self.holds(field, base, |k| k == f.as_str()));
                 let open = *advanced && (self.has_error(field, base) || revealed);
+                // Shown on the header while it is folded (M2d.5).
+                let mut inside = Vec::new();
+                if *advanced {
+                    self.changed_labels(fields, base, &mut inside);
+                }
+                let note = (!inside.is_empty()).then(|| format!("{INSIDE}: {}", inside.join(", ")));
                 let draw = |ui: &mut Ui| {
                     for sub in fields {
                         self.field_ui(ui, salt, sub, base);
@@ -1697,7 +1771,7 @@ impl Form {
                 };
                 if *advanced {
                     let id = format!("{salt}{key}/{title}");
-                    theme::advanced_labelled(ui, &field.label, id, open, draw);
+                    theme::advanced_labelled(ui, &field.label, id, open, note.as_deref(), draw);
                 } else {
                     theme::group(ui, title, draw);
                 }
@@ -1917,6 +1991,10 @@ impl Form {
 
 /// How the note of a changed field starts (M2d.5): "Changed: was 2 mm".
 pub(crate) const CHANGED: &str = "Changed";
+
+/// How the note of a folded section holding changed fields starts (M2d.5): "Changed fields
+/// inside: Step down, Entry".
+pub(crate) const INSIDE: &str = "Changed fields inside";
 
 /// The note of a changed field that was not there when the form was loaded (a field of an
 /// added list item).

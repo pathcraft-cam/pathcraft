@@ -340,3 +340,58 @@ fn the_job_and_new_item_editors_mark_their_changed_fields() {
     assert_eq!(marked(&h), ["Cut feed (mm/min)"]);
     h.get_by_label(UNSAVED);
 }
+
+/// A folded "Advanced" section holding changed fields shows it on its header (the dot, and
+/// "Changed fields inside: …" as its description and tooltip), so a change is never hidden;
+/// unfolded, the header carries no mark (the fields show theirs); with the fields changed back,
+/// the folded header is unmarked.
+#[test]
+fn a_folded_section_names_the_changed_fields_inside() {
+    let header = "Advanced operation fields";
+    let mut h = pocket_job();
+    let description = |h: &Harness<'_, Shell>| {
+        use crate::harness::NodeT;
+        h.get_by_label(header).accesskit_node().description()
+    };
+    let dot = |h: &Harness<'_, Shell>| {
+        let r = h.get_by_label(header).rect();
+        shapes(h).iter().any(|s| match s {
+            Shape::Circle(c) => c.fill == theme::color::WARNING && r.contains(c.center),
+            _ => false,
+        })
+    };
+    open_advanced(&mut h, header);
+    let ramp = "Ramp feed (mm/min)";
+    let saved = h.state().ws.forms["op:pocket"].values["/feeds/ramp"].clone();
+    choose(&mut h, "Direction", "Conventional");
+    type_into(&mut h, ramp, "321");
+    // Unfolded: the fields are marked, the header is not.
+    assert_eq!(marked(&h), sorted(&["Direction", ramp]));
+    assert_eq!(description(&h), None);
+    assert!(!dot(&h));
+
+    click(&mut h, header);
+    assert!(!shown(&h, "Retract"), "folded");
+    let note = description(&h).unwrap_or_default();
+    let inside = note
+        .strip_prefix(&format!("{}: ", crate::form::INSIDE))
+        .unwrap_or_default();
+    let mut names: Vec<&str> = inside.split(", ").collect();
+    names.sort_unstable();
+    assert_eq!(names, ["Direction", ramp], "{note}");
+    assert!(dot(&h), "the header's dot");
+    h.get_by_label(header).hover();
+    h.run();
+    h.get_by_label(&note);
+
+    // Unfolded, changed back, folded: no mark.
+    click(&mut h, header);
+    assert_eq!(description(&h), None);
+    choose(&mut h, "Direction", "Climb");
+    type_into(&mut h, ramp, &saved);
+    click(&mut h, header);
+    assert!(!shown(&h, "Retract"), "folded");
+    assert_eq!(description(&h), None);
+    assert!(!dot(&h));
+    assert_eq!(marked(&h), Vec::<String>::new());
+}
