@@ -207,6 +207,11 @@ const SCREENS: &[&str] = &[
     // demo flat3 without a T number) and a new one, the prompt asking what to do.
     "tools-overview",
     "tools-import-clash",
+    // Changed values marked where they are (M2d.5): the pocket's editor with two changed
+    // fields, the bottom and the step down, each with its dot and tint, the pointer on the
+    // step down with its tooltip naming the saved value; the heading unmarked, the footer
+    // saying "Unsaved changes".
+    "changed-fields",
 ];
 
 /// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
@@ -215,7 +220,8 @@ const SCREENS: &[&str] = &[
 /// edited, the pointer over it; `picked-segment`: a cut segment of the calculated job picked,
 /// its line in the G-code tab, the pointer over it. The setup screens scroll the origin's
 /// corner picker into view. `tree-bin` hovers the facing's bin in the job tree, `tree-drag`
-/// holds the facing's row dragged above it (M2c.7).
+/// holds the facing's row dragged above it (M2c.7). `changed-fields` hovers the changed step
+/// down, for its tooltip (M2d.5).
 fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
     match name {
         "placement-picker" => {
@@ -289,6 +295,13 @@ fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         }
         // The click lands below the tree's rows, where the window has drawn them.
         "job-overview" => pathcraft_ui_egui::harness::click_tree_space(s),
+        // The step down in view, its tooltip shown.
+        "changed-fields" => {
+            s.h.get_by_label("Step down (mm)").scroll_to_me();
+            s.h.run();
+            s.h.get_by_label("Step down (mm)").hover();
+            s.h.run();
+        }
         // The marked stepover in view, the footer below it.
         "editor-changed" => {
             s.h.get_by_label("Stepover (× Ø)").scroll_to_me();
@@ -648,6 +661,11 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         "new-setup" => {
             s.click("Job");
             s.click("Add setup");
+        }
+        "changed-fields" => {
+            s.type_into("Bottom (mm)", "-5");
+            s.type_into("Step down (mm)", "1.5");
+            s.click("Plunge feed (mm/min)");
         }
         "editor-changed" => {
             s.type_into("Stepover (× Ø)", "1.5");

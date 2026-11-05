@@ -1,5 +1,6 @@
 //! M2b.20, editor ergonomics (review E2–E5): *Apply* and *Cancel* stay in view below a long
-//! editor, a changed editor is marked, Enter applies, leaving a field checks its value with
+//! editor, a changed editor says so in its footer and marks its changed fields (M2d.5), Enter
+//! applies, leaving a field checks its value with
 //! `job.validate` once per change and sends no edit, the stepover shows in both units, and no
 //! label, unit or default is cut short. M2c.2: there is no *Revert*; an existing item's
 //! *Cancel* drops its edits, a new item's editor has *Add* and *Cancel*, which closes it.
@@ -90,21 +91,23 @@ fn the_buttons_stay_in_view_in_a_long_editor_at_800x600() {
     }
 }
 
-/// A changed editor is marked on its heading and in its footer; an existing item's *Cancel*
+/// A changed editor says so in its footer and marks the changed field (M2d.5; its heading
+/// carries no mark); an existing item's *Cancel*
 /// (M2c.2, *Revert* before) drops the edits without a command and leaves the editor open on
 /// the item's values; an apply clears the mark, and so does one that changes nothing ("2.0"
 /// for 2 is no change).
 #[test]
 fn an_existing_items_cancel_drops_the_edits_and_runs_no_command() {
     let mut h = pocket_job();
-    assert!(!shown(&h, MARK));
+    assert_eq!(changed_fields(&h), Vec::<String>::new());
     h.get_by_label(SAVED);
     let cancel = h.get_by_label("Cancel operation");
     assert!(cancel.accesskit_node().is_disabled(), "nothing to cancel");
     assert!(h.query_by_label_contains("Revert").is_none());
 
     type_into(&mut h, "Step down (mm)", "1.5");
-    h.get_by_label(&format!("● {MARK}"));
+    assert_eq!(changed_fields(&h), ["Step down (mm)"]);
+    assert!(!shown(&h, OLD_MARK));
     h.get_by_label(UNSAVED);
     assert!(
         !h.get_by_label("Cancel operation")
@@ -119,7 +122,7 @@ fn an_existing_items_cancel_drops_the_edits_and_runs_no_command() {
         h.state().ws.forms["op:pocket"].values["/heights/step_down"],
         "2"
     );
-    assert!(!shown(&h, &format!("● {MARK}")));
+    assert_eq!(changed_fields(&h), Vec::<String>::new());
     h.get_by_label(SAVED);
     assert_eq!(pocket_value(&h, "/heights/step_down"), json!(2.0));
     // The editor stays open on the operation, still selected.
@@ -134,15 +137,16 @@ fn an_existing_items_cancel_drops_the_edits_and_runs_no_command() {
     type_into(&mut h, "Step down (mm)", "1.5");
     click(&mut h, "Apply operation");
     assert_eq!(pocket_value(&h, "/heights/step_down"), json!(1.5));
-    assert!(!shown(&h, &format!("● {MARK}")));
+    assert_eq!(changed_fields(&h), Vec::<String>::new());
+    h.get_by_label(SAVED);
 
     // The same value typed another way changes nothing, and the mark goes with the apply.
     type_into(&mut h, "Step down (mm)", "1.50");
-    h.get_by_label(&format!("● {MARK}"));
+    assert_eq!(changed_fields(&h), ["Step down (mm)"]);
     let sent = edits_sent(&h);
     click(&mut h, "Apply operation");
     assert_eq!(edits_sent(&h), sent);
-    assert!(!shown(&h, &format!("● {MARK}")));
+    assert_eq!(changed_fields(&h), Vec::<String>::new());
 
     // Every editor of an existing item names its own Cancel, and every Cancel is local.
     for (apply, cancel) in [
@@ -192,7 +196,6 @@ fn a_new_items_editor_has_add_and_cancel_and_cancel_closes_it() {
             "Cutter diameter (mm)",
         ),
     ];
-    let mark = format!("● {MARK}");
     for (open, heading, add, cancel, field) in cases {
         let open_editor = |h: &mut Harness<'_, Shell>| {
             for label in open {
@@ -213,7 +216,9 @@ fn a_new_items_editor_has_add_and_cancel_and_cancel_closes_it() {
         assert!(h.query_by_label_contains("Revert").is_none(), "{heading}");
 
         type_into(&mut h, field, "17");
-        h.get_by_label(&mark);
+        assert_eq!(changed_fields(&h), [field], "{heading}");
+        assert!(!shown(&h, OLD_MARK));
+        h.get_by_label(UNSAVED);
         let n = h.state().log().len();
         click(&mut h, cancel);
         assert_eq!(h.state().log().len(), n, "{cancel} runs no command");
@@ -225,16 +230,20 @@ fn a_new_items_editor_has_add_and_cancel_and_cancel_closes_it() {
 
         // Opened again, the edit is gone.
         open_editor(&mut h);
-        assert!(!shown(&h, &mark), "{heading}: marked after {cancel}");
+        assert!(
+            changed_fields(&h).is_empty(),
+            "{heading}: marked after {cancel}"
+        );
         h.get_by_label(SAVED);
         click(&mut h, cancel);
     }
 }
 
-/// Every editor the job tree opens in the inspector (M2b.17) has the footer, the mark and the
-/// on-leave check: an operation, the part, a tool, the setup (from its node and from its
-/// origin's), and a new operation, setup and tool. A value that does not read is marked on
-/// leaving its field; the heading ("Inspector: …") carries the mark; *Cancel*, the editor's
+/// Every editor the job tree opens in the inspector (M2b.17) has the footer, the marks of
+/// changed fields (M2d.5) and the on-leave check: an operation, the part, a tool, the setup
+/// (from its node and from its origin's), and a new operation, setup and tool. A value that
+/// does not read is marked on leaving its field, and marked as changed; the heading
+/// ("Inspector: …") carries no mark; *Cancel*, the editor's
 /// own, runs no command and drops the edits (an existing item's, M2c.2) or closes the editor
 /// (a new item's); in an editor of the job, leaving a changed field runs one `job.validate`.
 /// No editor has a *Revert*. The machine's node, whose choice applies at once, has neither.
@@ -326,7 +335,6 @@ fn every_editor_of_the_job_tree_has_the_footer_mark_and_checks() {
             true,
         ),
     ];
-    let mark = format!("● {MARK}");
     for (open, heading, field, other, valid, cancel, closes) in cases {
         for label in open {
             click(&mut h, label);
@@ -336,7 +344,10 @@ fn every_editor_of_the_job_tree_has_the_footer_mark_and_checks() {
                 .is_some(),
             "{open:?}: no heading {heading}"
         );
-        assert!(!shown(&h, &mark), "{heading}: marked before a change");
+        assert!(
+            changed_fields(&h).is_empty(),
+            "{heading}: marked before a change"
+        );
         h.get_by_label(SAVED);
         assert!(h.query_by_label_contains("Revert").is_none(), "{heading}");
         // An existing item's Cancel has nothing to drop yet; a new item's closes it any time.
@@ -356,7 +367,8 @@ fn every_editor_of_the_job_tree_has_the_footer_mark_and_checks() {
             n,
             "{heading}: a check that cannot read ran"
         );
-        h.get_by_label(&mark);
+        assert_eq!(changed_fields(&h), [field], "{heading}");
+        assert!(!shown(&h, OLD_MARK));
         h.get_by_label(UNSAVED);
         assert!(
             !h.get_by_label(cancel).accesskit_node().is_disabled(),
@@ -366,7 +378,10 @@ fn every_editor_of_the_job_tree_has_the_footer_mark_and_checks() {
         // Cancel: the edits and their marks gone, no command.
         click(&mut h, cancel);
         assert_eq!(h.state().log().len(), n, "{cancel} runs no command");
-        assert!(!shown(&h, &mark), "{heading}: marked after {cancel}");
+        assert!(
+            changed_fields(&h).is_empty(),
+            "{heading}: marked after {cancel}"
+        );
         assert!(h.query_by_label_contains("not a number: abc").is_none());
         if closes {
             assert!(
@@ -394,7 +409,7 @@ fn every_editor_of_the_job_tree_has_the_footer_mark_and_checks() {
     assert!(h.query_by_label_contains("Inspector: Machine").is_some());
     assert!(h.query_by_label_contains("Cancel").is_none());
     assert!(!shown(&h, SAVED));
-    assert!(!shown(&h, &mark));
+    assert!(changed_fields(&h).is_empty());
 }
 
 /// Enter in a field applies the editor (M2b.14), also at 800 × 600 where the footer sits over
@@ -410,7 +425,7 @@ fn enter_applies_with_the_footer_in_view() {
     h.run();
     assert_eq!(edits_sent(&h), sent + 1);
     assert_eq!(pocket_value(&h, "/feeds/plunge"), json!(250.0));
-    assert!(!shown(&h, &format!("● {MARK}")));
+    assert!(changed_fields(&h).is_empty());
 }
 
 /// Leaving a field checks the values: once every field reads, `job.validate` runs on the job
@@ -567,7 +582,7 @@ fn no_label_unit_or_default_is_cut_in_the_editors() {
 }
 
 /// Opens the collapsed Advanced section labelled `label` unless a field in it shows.
-fn open_advanced(h: &mut Harness<'_, Shell>, label: &str) {
+pub(super) fn open_advanced(h: &mut Harness<'_, Shell>, label: &str) {
     let inside = match label {
         "Advanced operation fields" => "Retract",
         "Advanced setup fields" => "Workholding",
