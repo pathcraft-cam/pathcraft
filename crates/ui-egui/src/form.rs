@@ -76,10 +76,22 @@ pub(crate) enum Kind {
     Bool,
     /// One of these strings (a unit enum, or an id from the job).
     Choice(Vec<String>),
-    /// Indices: `0, 2, 5`, shown counted from `first` (contours from 1, M2b.15) and written
-    /// counted from 0.
+    /// Indices: `0, 2, 5`, kept counted from `first` (contours from 1, M2b.15) and written
+    /// counted from 0. Never typed (M2d.1): the field shows a summary ("3 contours: 1, 2, 5",
+    /// [`crate::labels::chosen_summary`], `one` and `many` naming an item), and the list is
+    /// chosen elsewhere (an operation's contours in the 3D view, `crate::geometry_mode`). An
+    /// empty list is an error: it would select nothing.
     IntList {
         first: u32,
+        one: &'static str,
+        many: &'static str,
+    },
+    /// A button in the form that asks its editor for what the form cannot do itself (M2d.1:
+    /// *Select geometry*, choosing an operation's contours in the 3D view): it has no value,
+    /// and a click sets [`Form::requested`] to the field's label. `why_not` says why it cannot
+    /// be used now (it is then disabled, with that tooltip).
+    Request {
+        why_not: Option<String>,
     },
     /// `n` numbers in an array (a point). Not required: all empty leaves it out.
     Nums {
@@ -419,6 +431,9 @@ pub(crate) struct Form {
     pub reveal: bool,
     /// The keys of the form's [`Kind::SizedBox`] fields, for [`Form::field_key`].
     pub sized: Vec<String>,
+    /// The label of the [`Kind::Request`] button clicked this frame, for the editor to act on
+    /// (it takes it).
+    pub requested: Option<String>,
 }
 
 impl Form {
@@ -613,6 +628,8 @@ impl Form {
                 | Kind::Bool
                 | Kind::Choice(_)
                 | Kind::IntList { .. } => add(self.differs(&key)),
+                // A button, no value of its own (M2d.1).
+                Kind::Request { .. } => {}
                 Kind::Nums { n, .. } => add((0..*n).any(|i| self.differs(&format!("{key}/{i}")))),
                 Kind::Matrix { rows, cols, .. } => add((0..*rows).any(|r| {
                     cols.clone()
@@ -675,7 +692,9 @@ impl Form {
                 let b = v.and_then(Value::as_bool).unwrap_or(false);
                 self.values.insert(key, b.to_string());
             }
-            Kind::IntList { first } => {
+            // A button has no value.
+            Kind::Request { .. } => {}
+            Kind::IntList { first, .. } => {
                 let shown = |n: &Value| match n.as_u64() {
                     Some(i) => i.saturating_add(u64::from(*first)).to_string(),
                     None => number_text(n),
@@ -915,7 +934,15 @@ impl Form {
                     self.fail(&field.label, &key, "choose one");
                 }
             }
-            Kind::IntList { first } => {
+            Kind::Request { .. } => {}
+            Kind::IntList { .. } if s.is_empty() => {
+                self.fail(
+                    &field.label,
+                    &key,
+                    "none chosen: choose them in the 3D view",
+                );
+            }
+            Kind::IntList { first, .. } => {
                 let mut list = Vec::new();
                 for part in s.split([',', ' ']).filter(|p| !p.is_empty()) {
                     match part.parse::<u32>().ok().and_then(|n| n.checked_sub(*first)) {
@@ -996,7 +1023,12 @@ impl Form {
                         let k = format!("{key}#");
                         return self.fail(&field.label, &k, "required: choose one");
                     }
-                    return remove(out, &key);
+                    // A value this editor does not offer (from a file) stays as it is, as the
+                    // field says ("not editable here"); nothing chosen leaves the value out.
+                    if chosen.is_empty() {
+                        remove(out, &key);
+                    }
+                    return;
                 };
                 if var.fields.is_empty() {
                     return set(out, &key, Value::String(var.name.clone()));
@@ -1539,26 +1571,38 @@ impl Form {
                     self.left = true;
                 }
             }
-            Kind::IntList { first } => {
+            Kind::IntList { one, many, .. } => {
+                // Read only (M2d.1): what is chosen, never a typed list.
                 let error = self.error_text(&key);
-                let note = self.note(&key, |was| match was {
-                    "" => "empty".to_owned(),
-                    w => w.to_owned(),
-                });
+                // The change mark of M2d.5 names what was chosen before, in the summary's words.
+                let note = self.note(&key, |was| crate::labels::chosen_summary(was, one, many));
                 let row =
                     Self::row(field, &field.label, hint, error.as_deref()).changed(note.as_deref());
-                let mut s = self.values.get(&key).cloned().unwrap_or_default();
-                let example: Vec<String> = (0..3u32)
-                    .map(|i| first.saturating_add(i).to_string())
-                    .collect();
-                let example = example.join(", ");
+                let summary = crate::labels::chosen_summary(self.text(&key), one, many);
                 let r = theme::field_row(ui, row, |ui, w| {
-                    theme::text_edit(ui, &mut s, &field.label, &example, w)
+                    ui.add_sized(
+                        [w, ui.spacing().interact_size.y],
+                        egui::Label::new(egui::RichText::new(summary).color(theme::color::TEXT))
+                            .wrap(),
+                    )
                 });
                 let r = describe(ui, r, note.as_deref());
                 self.take_focus(&key, &r);
-                self.left |= r.lost_focus();
-                self.values.insert(key, s);
+            }
+            Kind::Request { why_not } => {
+                let row = Self::row(field, "", hint, None);
+                let r = theme::field_row(ui, row, |ui, _| {
+                    let b = theme::ActionButton::new(&field.label).icon(Icon::ViewIso);
+                    let r = ui.add_enabled(why_not.is_none(), b);
+                    match (why_not, &field.tooltip) {
+                        (Some(why), _) => r.on_disabled_hover_text(why.as_str()),
+                        (None, Some(tip)) => r.on_hover_text(tip.as_str()),
+                        (None, None) => r,
+                    }
+                });
+                if r.clicked() {
+                    self.requested = Some(field.label.clone());
+                }
             }
             Kind::Nums { n, required } => {
                 let names: &[&str] = if *n == 2 {

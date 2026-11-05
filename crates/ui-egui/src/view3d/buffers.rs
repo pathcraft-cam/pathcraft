@@ -44,14 +44,50 @@ pub fn split_code(code: u32) -> (u32, u32) {
     (code & ((1 << CLASS_BITS) - 1), code >> CLASS_BITS)
 }
 
+/// The operations a switched-off mask tells apart (M2d.4): the first [`OFF_SLOTS`] of a
+/// toolpath; a switched-off operation after them stays drawn, and the view says so.
+pub const OFF_SLOTS: usize = 1024;
+/// The 32-bit words of that mask ([`OpFocus::off`]).
+pub const OFF_WORDS: usize = OFF_SLOTS / 32;
+
 /// How the toolpath's operations are shown (M2b.21): all of them, or one in focus with the
-/// others dimmed or hidden. A mask in the uniforms; the buffers stay as they are.
+/// others dimmed or hidden; and those switched off in the job tree hidden (M2d.4) until the
+/// setup is calculated again without them. A mask in the uniforms; the buffers stay as they
+/// are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct OpFocus {
     /// The slot in focus (an index into [`SceneBuffers::ops`] plus one); 0 shows all.
     pub slot: u32,
     /// The others hidden (true) or dimmed (false).
     pub only: bool,
+    /// The slots switched off: bit `n % 32` of word `n / 32` for slot `n + 1`.
+    pub off: [u32; OFF_WORDS],
+}
+
+impl OpFocus {
+    /// Marks slot `slot` switched off; false (and nothing marked) for slot 0 or one past
+    /// [`OFF_SLOTS`].
+    pub fn set_off(&mut self, slot: u32) -> bool {
+        let Some(n) = slot.checked_sub(1) else {
+            return false;
+        };
+        match self.off.get_mut((n / 32) as usize) {
+            Some(w) => {
+                *w |= 1 << (n % 32);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Whether slot `slot` is switched off.
+    pub fn is_off(&self, slot: u32) -> bool {
+        slot.checked_sub(1).is_some_and(|n| {
+            self.off
+                .get((n / 32) as usize)
+                .is_some_and(|w| w >> (n % 32) & 1 == 1)
+        })
+    }
 }
 
 /// What the line shader does with a segment.
@@ -63,12 +99,12 @@ pub enum Shade {
 }
 
 /// The line shader's rule (`fs_line` in `view3d.wgsl`), for a segment whose first vertex has
-/// `code`: hidden when its class is not in `visible`; with an operation in focus, a segment of
-/// another operation is hidden or dimmed. Lines of no operation (drawings, stock, the playback
-/// path) are never dimmed or hidden by the focus.
+/// `code`: hidden when its class is not in `visible`, or its operation is switched off (M2d.4);
+/// with an operation in focus, a segment of another operation is hidden or dimmed. Lines of no
+/// operation (drawings, stock, the playback path) are never dimmed or hidden by the focus.
 pub fn shade(code: u32, visible: u32, focus: OpFocus) -> Shade {
     let (class, slot) = split_code(code);
-    if visible >> class & 1 == 0 {
+    if visible >> class & 1 == 0 || focus.is_off(slot) {
         return Shade::Hidden;
     }
     if focus.slot == 0 || slot == 0 || slot == focus.slot {

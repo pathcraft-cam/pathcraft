@@ -933,12 +933,15 @@ pub struct ActionButton<'a> {
     show_text: bool,
     small: bool,
     min_height: f32,
+    /// The accessibility name when it differs from the text shown.
+    name: Option<&'a str>,
 }
 
 impl<'a> ActionButton<'a> {
     pub fn new(text: &'a str) -> Self {
         ActionButton {
             text,
+            name: None,
             icon: None,
             size: IconSize::Small,
             tone: Tone::Normal,
@@ -958,6 +961,13 @@ impl<'a> ActionButton<'a> {
 
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// Named `name` for the accessibility tree (and the tests) while it shows its short text:
+    /// the selection mode's *Done* is "Done choosing geometry" (M2d.1).
+    pub fn named(mut self, name: &'a str) -> Self {
+        self.name = Some(name);
         self
     }
 
@@ -1141,7 +1151,7 @@ impl Widget for ActionButton<'_> {
                 }
             }
         }
-        let text = self.text.to_owned();
+        let text = self.name.unwrap_or(self.text).to_owned();
         response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), text.clone()));
         response
     }

@@ -77,6 +77,18 @@
 //! `op.remove` at once, with no question, since Undo brings the operation back; *Delete* on
 //! the selected or focused row does the same (M2b.24). The ribbon has no buttons for these.
 //!
+//! **Switched on and off** (M2d.4, the owner's review 3): every operation's row has an eye left
+//! of the bin's place, always shown since it shows the state: open while the operation is on
+//! ([`SWITCH_OFF_OP`], "Switch off operation pocket", toggled), struck while it is off
+//! ([`SWITCH_ON_OP`], not toggled); *H* on the selected operation, with the tree's row or
+//! nothing focused, does the same. Each runs one `op.update` of the operation's `enabled`, one
+//! undo step, and nothing else: no calculation. A switched-off operation's row is dimmed and
+//! reads "switched off"; the 3D view hides its toolpath at once by a mask
+//! ([`crate::view3d::View3d::set_ops_off`]); its setup is out of date, so export asks
+//! "Program out of date – recalculate?" (D61) and writes only a program the oracle verified
+//! without it. The operation's editor has no switch of its own; unapplied edits in it stay
+//! when the eye is clicked.
+//!
 //! Each row's accessibility label names its node ("Setup top", "Operation pocket",
 //! "Library tool flat6.35"; [`Row::label`]), which tests and agents click; its text shows the
 //! node's name, one key value and its status (review finding E9), cut to the panel's width,
@@ -132,6 +144,11 @@ pub const OPERATIONS_OF: &str = "Operations of ";
 
 /// The start of the label of an operation row's bin (M2c.7): "Remove operation pocket".
 pub const REMOVE_OP: &str = "Remove operation ";
+/// The starts of the labels of an operation row's eye (M2d.4), by what a click does: "Switch
+/// off operation pocket" while it is on (the eye open), "Switch on operation pocket" while it
+/// is off (the eye struck).
+pub const SWITCH_OFF_OP: &str = "Switch off operation ";
+pub const SWITCH_ON_OP: &str = "Switch on operation ";
 /// The keys' actions (M2c.7, no button): the selected operation one place earlier or later in
 /// its setup's run order, *Alt+Up* and *Alt+Down*.
 pub const MOVE_UP: &str = "Move operation up";
@@ -339,6 +356,8 @@ pub struct Row {
     pub folded: Option<bool>,
     /// The active setup (D56: the setup every panel shows).
     pub active: bool,
+    /// An operation switched off (M2d.4): its row is dimmed and its eye struck.
+    pub off: bool,
     /// The whole text and more, on hovering it.
     pub tooltip: Option<String>,
     /// What the 3D view picked of it (M2b.6), shown under the row.
@@ -361,6 +380,7 @@ impl Row {
             status: None,
             folded: None,
             active: false,
+            off: false,
             tooltip: None,
             picked: None,
             next: None,
@@ -1006,6 +1026,7 @@ impl Shell {
                 let mut r = Row::new(2, Selection::Op(op_id.to_owned()), kind_icon(&kind), op_id)
                     .value(op_value(job, op, op_id, &kind));
                 r.status = self.op_status_view(op_id);
+                r.off = op["enabled"] == false;
                 r.tooltip = Some(format!(
                     "{}\nRight-click: show it alone or dim the others in the 3D view",
                     labels::op_name(op_id, &kind)
@@ -1124,6 +1145,7 @@ impl Shell {
         let mut focus = None;
         // The run order (M2c.7): the operation removed with its bin, or dropped in a new place.
         let mut remove = None;
+        let mut switch = None;
         let mut drop = None;
         let dragging = ui.ctx().dragged_id().is_some();
         let order = order_hint(ui.ctx());
@@ -1159,6 +1181,7 @@ impl Shell {
                         clicked,
                         fold: folded,
                         remove: removed,
+                        switch: switched,
                         response,
                     } = row_ui(ui, row, &look);
                     rects.push(response.rect);
@@ -1171,6 +1194,9 @@ impl Shell {
                         }
                         if removed {
                             remove = Some(op.clone());
+                        }
+                        if switched {
+                            switch = Some(op.clone());
                         }
                     }
                     if selected && reveal {
@@ -1254,6 +1280,8 @@ impl Shell {
         }
         if let Some(op) = remove {
             self.remove_operation(&op);
+        } else if let Some(op) = switch {
+            self.switch_operation(&op);
         } else if let Some((op, to)) = drop {
             self.move_operation(&op, to);
             let node = Selection::Op(op);
@@ -1525,20 +1553,24 @@ struct RowLook<'a> {
     order: &'a str,
 }
 
-/// What a row did this frame: clicked, its chevron clicked, its bin clicked (M2c.7), and the
-/// row's response (an operation's row has a menu, M2b.21, and is dragged, M2c.7).
+/// What a row did this frame: clicked, its chevron clicked, its bin clicked (M2c.7), its eye
+/// clicked (M2d.4), and the row's response (an operation's row has a menu, M2b.21, and is
+/// dragged, M2c.7).
 struct RowEvents {
     clicked: bool,
     fold: bool,
     remove: bool,
+    switch: bool,
     response: egui::Response,
 }
 
 /// Draws one row: the fold chevron, the icon, the name and value cut to the room left, the
-/// status at the right end, and an operation's bin after it while the row is hovered or
-/// selected. Only the row that takes the keyboard focus (`focusable`) is in the Tab order; its
-/// chevron and bin never are (Left and Right fold, Delete removes). An operation's row senses
-/// a drag (M2c.7).
+/// status at the right end, and on an operation's row its eye (M2d.4, always) and its bin
+/// after it, the bin while the row is hovered or selected (its place is kept, so the eye never
+/// moves under the pointer). A switched-off operation's row is dimmed. Only the row that takes
+/// the keyboard focus (`focusable`) is in the Tab order; its chevron, eye and bin never are
+/// (Left and Right fold, H switches, Delete removes). An operation's row senses a drag
+/// (M2c.7).
 fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
     let selected = look.selected;
     let width = ui.available_width();
@@ -1597,6 +1629,31 @@ fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
     );
     let mut remove = false;
     let mut bin_hovered = false;
+    // An operation's eye (M2d.4), left of the bin's place: it shows the state, so it is always
+    // there.
+    let eye_rect = bin_rect.translate(egui::vec2(-(BIN + 2.0), 0.0));
+    let mut switch = false;
+    let mut eye_hovered = false;
+    if let Some(id) = op {
+        let r = ui.interact(eye_rect, response.id.with("eye"), egui::Sense::CLICK);
+        let start = if row.off { SWITCH_ON_OP } else { SWITCH_OFF_OP };
+        let text = format!("{start}{id}");
+        let on = !row.off;
+        r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &text));
+        switch = r.clicked();
+        eye_hovered = r.hovered();
+        let what = if row.off {
+            "Switched off: its toolpath is hidden and the next calculation leaves it out of the \
+             program. Click to switch it on again"
+        } else {
+            "Switch it off to keep it in the job without cutting it: its toolpath is hidden at \
+             once, and the next calculation leaves it out of the program (export asks to \
+             recalculate first)"
+        };
+        let what = crate::actions::with_shortcut(ui.ctx(), what, start);
+        let runs = crate::actions::tooltip(&text).unwrap_or_default();
+        r.on_hover_text(format!("{text}\n{what}\n{runs}"));
+    }
     if let Some(id) = bin {
         let r = ui.interact(bin_rect, response.id.with("bin"), egui::Sense::CLICK);
         let text = format!("{REMOVE_OP}{id}");
@@ -1611,11 +1668,12 @@ fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
         let runs = crate::actions::tooltip(&text).unwrap_or_default();
         r.on_hover_text(format!("{text}\n{what}\n{runs}"));
     }
-    let clicked = response.clicked() && !folded_clicked && !remove;
+    let clicked = response.clicked() && !folded_clicked && !remove && !switch;
     let events = |response| RowEvents {
         clicked,
         fold: folded_clicked,
         remove,
+        switch,
         response,
     };
     if !ui.is_rect_visible(rect) {
@@ -1624,7 +1682,7 @@ fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
     let painter = ui.painter();
     let fill = if selected {
         Some(theme::color::SELECTION)
-    } else if response.hovered() || bin_hovered || response.dragged() {
+    } else if response.hovered() || bin_hovered || eye_hovered || response.dragged() {
         Some(theme::color::GROUP)
     } else {
         None
@@ -1669,7 +1727,10 @@ fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
     );
     // A placeholder is quieter than a node, the next one in the accent (M2b.18).
     let todo = row.is_todo();
-    let icon_color = if row.active || selected || (todo && row.next.is_some()) {
+    let icon_color = if row.off {
+        // Switched off (M2d.4): dimmed.
+        theme::color::HINT
+    } else if row.active || selected || (todo && row.next.is_some()) {
         theme::color::ACCENT_HIGHLIGHT
     } else if todo {
         theme::color::HINT
@@ -1679,6 +1740,30 @@ fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
     row.icon.paint(painter, icon_rect, icon_color);
     let text_left = icon_rect.right() + theme::space::S;
     let mut right = rect.right() - theme::space::XS;
+    if op.is_some() {
+        // The eye, open or struck, the bin's place after it.
+        if eye_hovered {
+            painter.rect_filled(
+                eye_rect,
+                egui::CornerRadius::same(theme::RADIUS),
+                theme::color::GROUP_STROKE,
+            );
+        }
+        let color = if eye_hovered {
+            theme::color::TEXT
+        } else if row.off {
+            theme::color::HINT
+        } else {
+            theme::color::LABEL
+        };
+        let icon = egui::Rect::from_center_size(
+            eye_rect.center(),
+            egui::Vec2::splat(theme::size::ICON - 2.0),
+        );
+        let eye = if row.off { Icon::Hidden } else { Icon::Shown };
+        eye.paint(painter, icon, color);
+        right = eye_rect.left() - theme::space::XS;
+    }
     if bin.is_some() {
         // The bin at the right end, the status before it.
         if bin_hovered {
@@ -1698,7 +1783,6 @@ fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
             egui::Vec2::splat(theme::size::ICON - 2.0),
         );
         Icon::Remove.paint(painter, icon, color);
-        right = bin_rect.left() - theme::space::XS;
     }
     // The status at the right end: the room the name leaves, and at least two fifths of the
     // row (the value is cut first).
@@ -1723,7 +1807,9 @@ fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
         text_right = icon.left() - theme::space::S;
     }
     // The name, then the value in the hint colour, cut together to the room left.
-    let name_color = if todo && row.next.is_some() {
+    let name_color = if row.off {
+        theme::color::HINT
+    } else if todo && row.next.is_some() {
         theme::color::ACCENT_HIGHLIGHT
     } else if todo {
         theme::color::LABEL
@@ -1779,7 +1865,7 @@ fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
     if op.is_some() {
         tip.push(look.order.to_owned());
     }
-    let response = if tip.is_empty() || bin_hovered {
+    let response = if tip.is_empty() || bin_hovered || eye_hovered {
         response
     } else {
         response.on_hover_text(tip.join("\n"))
@@ -1826,6 +1912,8 @@ fn picked_note(ui: &mut Ui, depth: u8, note: &str) {
 mod group_tests;
 #[cfg(test)]
 mod order_tests;
+#[cfg(test)]
+mod switch_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

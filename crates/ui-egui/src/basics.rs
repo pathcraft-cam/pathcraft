@@ -22,6 +22,7 @@ use crate::messages::Scope;
 use crate::theme;
 use crate::theme::ActionButton;
 use crate::workspace::Selection;
+use serde_json::Value;
 use serde_json::json;
 
 /// The prompt's buttons.
@@ -213,6 +214,51 @@ impl Shell {
     pub(crate) fn move_operation(&mut self, id: &str, index: usize) {
         self.begin(Scope::Edit(format!("op:{id}")));
         self.edit("op.move", json!({ "id": id, "index": index }));
+    }
+
+    /// The eye on an operation's row in the job tree, and *H* on the selected operation
+    /// (M2d.4): the operation switched off, or on again, with one `op.update` of its `enabled`
+    /// (one undo step). The setup is out of date then; the 3D view hides a switched-off
+    /// operation's toolpath at once by a mask ([`crate::view3d::View3d::set_ops_off`]), and the
+    /// next calculation leaves it out. Unapplied edits in the operation's editor stay: its form
+    /// takes the new `enabled` into the value it edits (the form has no field for it).
+    pub(crate) fn switch_operation(&mut self, id: &str) {
+        let op_of = |s: &Self| -> Option<Value> {
+            let j = s.ws.job.as_ref()?;
+            let (s, o) = j.find_op(id)?;
+            j.ops(s).get(o).cloned()
+        };
+        let Some(op) = op_of(self) else {
+            return;
+        };
+        let on = op["enabled"] != false;
+        let key = format!("op:{id}");
+        self.begin(Scope::Edit(key.clone()));
+        if self
+            .edit(
+                "op.update",
+                json!({ "id": id, "changes": { "enabled": !on } }),
+            )
+            .is_none()
+        {
+            return;
+        }
+        let new = op_of(self);
+        if let (Some(form), Some(new)) = (self.ws.forms.get_mut(&key), new) {
+            let mut was = form.source.clone();
+            was["enabled"] = json!(!on);
+            if was == new {
+                form.source = new;
+            }
+        }
+    }
+
+    /// *H* (M2d.4): the selected operation switched off or on ([`Shell::switch_operation`]);
+    /// nothing with no operation selected.
+    pub(crate) fn switch_selected_operation(&mut self) {
+        if let Selection::Op(id) = self.ws.selection.clone() {
+            self.switch_operation(&id);
+        }
     }
 
     /// *Alt+Up* and *Alt+Down* (M2c.7): the selected operation one place earlier, or `later`;

@@ -33,6 +33,13 @@ pub(crate) struct OpContext {
     pub tool_d: Option<f64>,
     /// The stock top in the setup's workpiece frame, from the 3D view's scene of the setup.
     pub stock_top: Option<f64>,
+    /// The operation selects regions (from a job file): the Selection offers them, shown, as
+    /// a choice (M2d.1: regions are not chosen in the editor, so a new choice of them is not
+    /// offered).
+    pub regions: bool,
+    /// Why *Select geometry* cannot start now (M2d.1): no drawing to choose from, or the
+    /// choosing is on already. `None`: it can.
+    pub choose: Option<String>,
 }
 
 /// The format's default step down: a quarter of the effective diameter (architecture §3).
@@ -148,53 +155,89 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                      Z-level roughing, raster finishing and waterline also ball and bull-nose \
                      end mills.",
                 ),
-            Field::new("Enabled", "/enabled", Kind::Bool)
-                .hint("Only enabled operations are calculated and exported")
-                .tooltip(
-                    "Switch an operation off to keep it in the job without cutting it. A \
-                     disabled operation leaves its stock to the next one uncut.",
-                ),
         ],
     );
 
-    let selection =
-        Field::new(
-            "Selection",
-            "/geometry/select",
-            Kind::Variant {
-                absent: Absent::First,
-                variants: vec![
-                    Variant::unit("all"),
-                    Variant::with(
-                        "curves",
-                        vec![Field::new("Contours", "", Kind::IntList { first: 1 })
-                        .hint("Contour numbers, from 1: 1, 3, 6")
-                        .tooltip(
-                            "Every contour (curve) of the drawing, closed and open, numbered \
-                             from 1 in the order it starts in the file, as the 3D view names \
-                             them (Contour 1). The job file counts them from 0.",
-                        )],
-                    ),
-                    Variant::with(
-                        "regions",
-                        vec![Field::new("Regions", "", Kind::IntList { first: 1 })
-                        .hint("Region numbers, from 1: 1, 2")
-                        .tooltip(
-                            "The regions the closed contours nest into (even-odd: a contour \
-                             inside another is a hole), numbered from 1 in the order of their \
-                             outer contours in the file. The job file counts them from 0.",
-                        )],
-                    ),
-                ],
-            },
-        )
-        .labels(&labels::SELECTION)
-        .hint("What of the part this operation works on")
-        .tooltip(
-            "All of the part: every contour or region. Contours: by number (open ones too). \
-         Regions: closed areas by number, each with its holes. Facing, Z-level roughing, \
-         raster finishing and waterline work on the whole part only.",
-        );
+    // The contours are chosen in the 3D view (M2d.1, *Select geometry*), never typed; the
+    // field shows what is chosen. Regions are shown when the operation has them (a job file's),
+    // and are not offered otherwise: nothing in the editor chooses them.
+    let mut variants = vec![
+        Variant::unit("all"),
+        Variant::with(
+            "curves",
+            vec![
+                Field::new(
+                    "Contours",
+                    "",
+                    Kind::IntList {
+                        first: 1,
+                        one: "contour",
+                        many: "contours",
+                    },
+                )
+                .hint("Chosen in the 3D view with Select geometry")
+                .tooltip(
+                    "The contours (curves) of the drawing this operation works on, closed and \
+                 open, numbered from 1 in the order they start in the file, as the 3D view \
+                 names them (Contour 1). Select geometry chooses them in the 3D view. The job \
+                 file counts them from 0.",
+                ),
+            ],
+        ),
+    ];
+    if c.regions {
+        variants.push(Variant::with(
+            "regions",
+            vec![
+                Field::new(
+                    "Regions",
+                    "",
+                    Kind::IntList {
+                        first: 1,
+                        one: "region",
+                        many: "regions",
+                    },
+                )
+                .hint("From the job file; Select geometry chooses contours instead")
+                .tooltip(
+                    "The regions the closed contours nest into (even-odd: a contour inside \
+                 another is a hole), numbered from 1 in the order of their outer contours in \
+                 the file. The job file counts them from 0. Select geometry replaces them with \
+                 the contours chosen in the 3D view.",
+                ),
+            ],
+        ));
+    }
+    let selection = Field::new(
+        "Selection",
+        "/geometry/select",
+        Kind::Variant {
+            absent: Absent::First,
+            variants,
+        },
+    )
+    .labels(&labels::SELECTION)
+    .hint("What of the part this operation works on")
+    .tooltip(
+        "All of the part: every contour or region. Contours: the ones chosen in the 3D view \
+         with Select geometry (open ones too). Facing, Z-level roughing, raster finishing and \
+         waterline work on the whole part only.",
+    );
+    // Profile, pocket and drill choose their contours in the 3D view (M2d.1).
+    let select_geometry = Field::new(
+        crate::geometry_mode::SELECT_GEOMETRY,
+        "",
+        Kind::Request {
+            why_not: c.choose.clone(),
+        },
+    )
+    .hint("Click contours in the 3D view to add or remove them")
+    .tooltip(
+        "Starts choosing in the 3D view: a click on a contour of the part adds it, a click on \
+         a chosen one removes it; Done puts the choice into this editor and its Apply sends \
+         it, Cancel or Escape keeps what was chosen before. A drill drills the full circles \
+         among them.",
+    );
     let part = Field::new(
         "Geometry part",
         "/geometry/part",
@@ -604,7 +647,10 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
             out.push(Field::section("Geometry selection", vec![part]));
             geometry_advanced.push(selection);
         }
-        _ => out.push(Field::section("Geometry selection", vec![part, selection])),
+        _ => out.push(Field::section(
+            "Geometry selection",
+            vec![part, selection, select_geometry],
+        )),
     }
     if !own.is_empty() {
         out.push(Field::section(&super::kind_title(kind), own));

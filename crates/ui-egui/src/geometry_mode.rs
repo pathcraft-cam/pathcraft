@@ -1,0 +1,470 @@
+//! Choosing an operation's geometry in the 3D view (M2d.1, architecture §9.1): the selection
+//! mode that *Select geometry* in a profile's, pocket's or drill's editor starts. Contours are
+//! never typed into the editor; it shows what is chosen ("3 contours: 1, 2, 5").
+//!
+//! While the mode is on ([`GeometryMode`], shell state), the 3D view draws every contour of the
+//! operation's drawing, the chosen ones in the accent and the hovered one highlighted
+//! ([`crate::view3d::Choosing`]), and a banner over the canvas names the mode and the
+//! operation, with *Done* and *Cancel*. A click on a contour of the drawing adds it, a click on
+//! a chosen one removes it; a click on anything else (a part, a toolpath segment, another
+//! drawing, empty space) does nothing: it neither selects nor deselects (M2c.11's click into
+//! empty space does not end the mode). What can be picked is decided in one place,
+//! [`crate::view3d::Choosing::pick`], which M2c.12's selection filter narrows.
+//!
+//! The keyboard (the banner's tooltip says so): Up and Down move a current contour, drawn with
+//! a halo, through the drawing's contours; Space or Enter adds or removes it; Escape cancels.
+//! These keys go to the mode before any shortcut while no text field has the focus (Space and
+//! Enter while no widget has it, so a focused button keeps them).
+//!
+//! The mode runs no command. *Done* writes the choice into the editor's form as a change not
+//! applied yet (its heading is marked, M2b.20): the Selection becomes *Contours* with the
+//! chosen ones (it stays *All of the part* when the mode started from it and every contour is
+//! still chosen); a choice equal to the one the mode started with changes nothing. The editor's *Apply* sends it, one `op.update` (or
+//! the new operation's `op.add`), one undo step. *Cancel* and Escape keep the form as it was.
+//! Leaving the operation (another node selected, the editor's *Cancel*, its values loaded again
+//! after an apply or an undo, another geometry part chosen) ends the mode as *Cancel*.
+//!
+//! What the mode starts with: the contours of a *Contours* selection; every contour for *All of
+//! the part*; none for a job file's regions, which the editor does not map to contours (the
+//! banner says that the contours chosen replace them).
+//!
+//! Rule 7: picking casts along the view direction in the workpiece frame
+//! (`view3d::pick`); nothing here assumes a tool axis.
+
+use crate::Shell;
+use crate::form::Form;
+use crate::theme;
+use crate::theme::ActionButton;
+use crate::view3d::Choosing;
+use crate::view3d::pick::Picked;
+use crate::workspace::Selection;
+use serde_json::Value;
+
+/// The operation editor's button that starts the mode.
+pub const SELECT_GEOMETRY: &str = "Select geometry";
+/// The banner's buttons, as the accessibility tree names them; they show "Done" and "Cancel".
+pub const DONE: &str = "Done choosing geometry";
+pub const CANCEL: &str = "Cancel choosing geometry";
+
+/// The form keys the mode writes: the Selection's choice and its contour list (as the editor
+/// shows them, from 1).
+const SELECT_CHOICE: &str = "/geometry/select#";
+const SELECT_CURVES: &str = "/geometry/select/curves";
+const PART: &str = "/geometry/part";
+
+/// An operation's contours being chosen in the 3D view.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GeometryMode {
+    /// The editor's form (`op:<id>`, `new-op`).
+    pub form: String,
+    /// The operation as the banner names it: `pocket`, `the new drill`.
+    pub op: String,
+    /// The form's source when the mode started: a new one ends the mode.
+    pub source: Value,
+    /// The drawing whose contours are chosen, and how many it has.
+    pub part: String,
+    pub count: usize,
+    /// What the mode started with, and what is chosen now, ascending.
+    pub start: Vec<usize>,
+    pub chosen: Vec<usize>,
+    /// The contour the keyboard is on.
+    pub current: Option<usize>,
+    /// The regions the contours chosen replace (from a job file), in the editor's words.
+    pub replaces: Option<String>,
+    /// The mode started from *All of the part*.
+    pub from_all: bool,
+    /// Where the banner was drawn last frame.
+    pub banner: Option<egui::Rect>,
+}
+
+impl GeometryMode {
+    /// Adds contour `curve` to the choice, or removes it when it is chosen.
+    pub fn toggle(&mut self, curve: usize) {
+        if curve >= self.count {
+            return;
+        }
+        match self.chosen.binary_search(&curve) {
+            Ok(i) => {
+                self.chosen.remove(i);
+            }
+            Err(i) => self.chosen.insert(i, curve),
+        }
+    }
+
+    /// Moves the keyboard's current contour to the next one (`forward`) or the previous one,
+    /// around the end; from none, to the first or the last.
+    pub fn step(&mut self, forward: bool) {
+        let n = self.count;
+        if n == 0 {
+            return;
+        }
+        self.current = Some(match (self.current.filter(|&c| c < n), forward) {
+            (None, true) => 0,
+            (None, false) => n - 1,
+            (Some(c), true) => (c + 1) % n,
+            (Some(c), false) => (c + n - 1) % n,
+        });
+    }
+
+    /// The banner's headline: "Choose the contours of pocket: click to add or remove".
+    pub fn headline(&self) -> String {
+        format!("Choose the contours of {}: click to add or remove", self.op)
+    }
+
+    /// The banner's second line: how many are chosen, and what they replace.
+    pub fn status(&self) -> String {
+        let mut t = format!(
+            "{} of {} contours of {} chosen",
+            self.chosen.len(),
+            self.count,
+            self.part
+        );
+        if let Some(r) = &self.replaces {
+            t.push_str(&format!("; they replace {r}"));
+        }
+        t
+    }
+
+    /// What the view draws and picks while the mode is on.
+    pub fn choosing(&self) -> Choosing {
+        Choosing {
+            part: self.part.clone(),
+            chosen: self.chosen.clone(),
+            current: self.current,
+        }
+    }
+}
+
+/// The banner's tooltip: the pointer's and the keyboard's ways to choose.
+pub const KEYS: &str = "Click a contour to add it, a chosen one to remove it; clicks elsewhere do \
+                        nothing. Keyboard: Up and Down move to the previous or next contour (drawn \
+                        with a halo), Space or Enter adds or removes it, Escape cancels. Done puts \
+                        the choice into the editor; its Apply sends it.";
+
+/// The contour indices (from 0) of the list `text` shows from 1; `None` when it does not read.
+fn shown_curves(text: &str) -> Option<Vec<usize>> {
+    text.split([',', ' '])
+        .filter(|p| !p.is_empty())
+        .map(|p| p.parse::<usize>().ok()?.checked_sub(1))
+        .collect()
+}
+
+impl Shell {
+    /// The selection mode, while an operation's contours are chosen.
+    pub fn geometry_mode(&self) -> Option<&GeometryMode> {
+        self.geometry_mode.as_ref()
+    }
+
+    /// The drawing an operation's contours come from, by the part chosen in its form (`part`,
+    /// empty for the job's only part), and how many contours the 3D view shows of it; why
+    /// there is none.
+    fn mode_part(&self, part: &str) -> Result<(String, usize), String> {
+        let part = match part {
+            "" => {
+                let parts = self
+                    .ws
+                    .job
+                    .as_ref()
+                    .map(|j| j.ids("parts"))
+                    .unwrap_or_default();
+                match parts.as_slice() {
+                    [one] => one.clone(),
+                    _ => return Err("Choose the geometry part first".to_owned()),
+                }
+            }
+            p => p.to_owned(),
+        };
+        let count = self
+            .view
+            .pick_scene()
+            .and_then(|s| s.drawing(&part))
+            .map_or(0, |d| d.curves.len());
+        if count == 0 {
+            return Err(format!(
+                "The 3D view shows no contours of {part}: profile, pocket and drill read a 2D \
+                 drawing (DXF or SVG)"
+            ));
+        }
+        Ok((part, count))
+    }
+
+    /// The form `key` over `source`'s values as they stand (the editor's form while it is over
+    /// `source`, else the values `source` loads with).
+    fn form_part(&self, key: &str, source: &Value) -> String {
+        match self.ws.forms.get(key).filter(|f| f.source == *source) {
+            Some(f) => f.values.get(PART).map(|s| s.trim().to_owned()),
+            None => source["geometry"]["part"].as_str().map(str::to_owned),
+        }
+        .unwrap_or_default()
+    }
+
+    /// Why *Select geometry* cannot start for the editor of form `key` over `source` (an
+    /// operation); `None` when it can.
+    pub(crate) fn choose_why_not(&self, key: &str, source: &Value) -> Option<String> {
+        if self.geometry_mode.as_ref().is_some_and(|m| m.form == key) {
+            return Some(
+                "Choosing in the 3D view now: Done or Cancel over the view ends it".to_owned(),
+            );
+        }
+        self.mode_part(&self.form_part(key, source)).err()
+    }
+
+    /// *Select geometry* in the editor of form `key`: starts the mode on its operation's
+    /// drawing with what the form chooses now. Nothing is sent.
+    pub(crate) fn start_geometry_mode(&mut self, key: &str) {
+        let Some(form) = self.ws.forms.get(key) else {
+            return;
+        };
+        let source = form.source.clone();
+        let part = form.values.get(PART).map(|s| s.trim().to_owned());
+        let Ok((part, count)) = self.mode_part(part.as_deref().unwrap_or_default()) else {
+            return;
+        };
+        let (start, replaces) = start_of(form, count);
+        let from_all = !matches!(
+            form.values.get(SELECT_CHOICE).map(|s| s.trim()),
+            Some("curves" | "regions")
+        );
+        let op = match &self.ws.selection {
+            Selection::Op(id) => id.clone(),
+            Selection::NewOp(kind) => {
+                format!("the new {}", crate::labels::op_kind(kind).to_lowercase())
+            }
+            _ => return,
+        };
+        self.geometry_mode = Some(GeometryMode {
+            form: key.to_owned(),
+            op,
+            source,
+            part,
+            count,
+            chosen: start.clone(),
+            start,
+            current: None,
+            replaces,
+            from_all,
+            banner: None,
+        });
+        self.repaint = true;
+    }
+
+    /// Ends the mode: with `done`, the choice goes into the editor's form as a change not
+    /// applied yet; otherwise the form stays as it was.
+    pub(crate) fn end_geometry_mode(&mut self, done: bool) {
+        let Some(m) = self.geometry_mode.take() else {
+            return;
+        };
+        self.view.set_choosing(None);
+        self.repaint = true;
+        if !done || m.chosen == m.start || m.chosen.is_empty() {
+            return;
+        }
+        let Some(form) = self.ws.forms.get_mut(&m.form) else {
+            return;
+        };
+        if m.from_all && m.chosen.len() == m.count {
+            form.values
+                .insert(SELECT_CHOICE.to_owned(), "all".to_owned());
+        } else {
+            form.values
+                .insert(SELECT_CHOICE.to_owned(), "curves".to_owned());
+            form.values.insert(
+                SELECT_CURVES.to_owned(),
+                crate::labels::contour_list(&m.chosen),
+            );
+        }
+    }
+
+    /// Ends the mode as *Cancel* when it chooses for the form `key` (the editor's *Cancel*).
+    pub(crate) fn cancel_geometry_mode_of(&mut self, key: &str) {
+        if self.geometry_mode.as_ref().is_some_and(|m| m.form == key) {
+            self.end_geometry_mode(false);
+        }
+    }
+
+    /// Before the 3D view is drawn: the mode ends as *Cancel* when its operation is no longer
+    /// the one edited (another node selected, the form loaded again, another part chosen);
+    /// otherwise the view is told what to draw and pick.
+    pub(crate) fn sync_geometry_mode(&mut self) {
+        let Some(m) = &self.geometry_mode else {
+            self.view.set_choosing(None);
+            return;
+        };
+        let editing = match &self.ws.selection {
+            Selection::Op(id) => m.form == format!("op:{id}"),
+            Selection::NewOp(_) => m.form == "new-op",
+            _ => false,
+        };
+        let same = self.ws.forms.get(&m.form).is_some_and(|f| {
+            f.source == m.source
+                && self
+                    .mode_part(f.values.get(PART).map_or("", |s| s.trim()))
+                    .is_ok_and(|(p, n)| p == m.part && n == m.count)
+        });
+        if editing && same {
+            let c = m.choosing();
+            self.view.set_choosing(Some(c));
+        } else {
+            self.end_geometry_mode(false);
+        }
+    }
+
+    /// A click in the 3D view while the mode is on: a contour of its drawing is added or
+    /// removed; anything else does nothing.
+    pub(crate) fn geometry_mode_click(&mut self, picked: Option<&Picked>) {
+        let Some(m) = &mut self.geometry_mode else {
+            return;
+        };
+        let Some(p @ Picked::Contour { curve, .. }) = picked else {
+            return;
+        };
+        if m.choosing().pickable(p) {
+            m.toggle(*curve);
+            m.current = Some(*curve);
+        }
+    }
+
+    /// The mode's keys, before any shortcut (see the module docs).
+    pub(crate) fn geometry_mode_keys(&mut self, ctx: &egui::Context) {
+        if self.geometry_mode.is_none() || ctx.text_edit_focused() {
+            return;
+        }
+        let unfocused = ctx.memory(|m| m.focused()).is_none();
+        let none = egui::Modifiers::NONE;
+        let (escape, up, down, toggle) = ctx.input_mut(|i| {
+            let escape = i.consume_key(none, egui::Key::Escape);
+            let up = i.consume_key(none, egui::Key::ArrowUp);
+            let down = i.consume_key(none, egui::Key::ArrowDown);
+            let toggle = unfocused
+                && (i.consume_key(none, egui::Key::Space) | i.consume_key(none, egui::Key::Enter));
+            (escape, up, down, toggle)
+        });
+        if escape {
+            self.end_geometry_mode(false);
+            return;
+        }
+        let Some(m) = &mut self.geometry_mode else {
+            return;
+        };
+        if up {
+            m.step(false);
+        }
+        if down {
+            m.step(true);
+        }
+        if toggle && let Some(c) = m.current {
+            m.toggle(c);
+        }
+        if up || down || toggle {
+            self.repaint = true;
+        }
+    }
+
+    /// The banner over the top of the 3D view's canvas while the mode is on: what is chosen
+    /// for which operation, and *Done* and *Cancel*. It is drawn after the canvas, so it takes
+    /// the clicks over it.
+    pub(crate) fn geometry_banner_ui(&mut self, ui: &mut egui::Ui) {
+        let (Some(m), Some(canvas)) = (&self.geometry_mode, self.view.canvas()) else {
+            return;
+        };
+        let (headline, status, empty) = (m.headline(), m.status(), m.chosen.is_empty());
+        // Along the top, right of the corner triad (it stays in view), centred in the room
+        // left there.
+        let inner = canvas.shrink(theme::space::M);
+        let triad = crate::view3d::triad_rect(canvas);
+        let left = inner.left().max(triad.right() + theme::space::M);
+        let room = (inner.right() - left).max(0.0);
+        let width = room.min(640.0);
+        let x = left + (room - width) / 2.0;
+        let builder = egui::UiBuilder::new()
+            .max_rect(egui::Rect::from_min_max(
+                egui::pos2(x, inner.top()),
+                egui::pos2(x + width, inner.bottom()),
+            ))
+            .layout(egui::Layout::top_down(egui::Align::Min));
+        let (mut done, mut cancel) = (false, false);
+        let shown = ui.scope_builder(builder, |ui| {
+            ui.set_clip_rect(canvas.intersect(ui.clip_rect()));
+            let frame = theme::group_frame()
+                .fill(theme::color::RIBBON)
+                .stroke(egui::Stroke::new(1.0, theme::color::ACCENT_STROKE));
+            frame.show(ui, |ui| {
+                ui.set_width((ui.max_rect().width() - 2.0 * theme::space::L).max(0.0));
+                ui.horizontal(|ui| {
+                    theme::icon(
+                        ui,
+                        crate::icons::Icon::ViewIso,
+                        theme::size::ICON,
+                        theme::color::ACCENT_HIGHLIGHT,
+                    );
+                    ui.vertical(|ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(&headline)
+                                    .color(theme::color::HEADING)
+                                    .size(theme::size::BODY),
+                            )
+                            .wrap()
+                            .sense(egui::Sense::hover()),
+                        )
+                        .on_hover_text(KEYS);
+                        theme::hint(ui, &status);
+                    });
+                });
+                ui.horizontal(|ui| {
+                    let d = ui
+                        .add_enabled(
+                            !empty,
+                            ActionButton::new("Done")
+                                .named(DONE)
+                                .icon(crate::icons::Icon::Verified)
+                                .primary(),
+                        )
+                        .on_hover_text(
+                            "Puts the contours chosen into the operation's editor; its Apply \
+                             sends them (runs no command)",
+                        )
+                        .on_disabled_hover_text("Choose at least one contour, or Cancel");
+                    done = d.clicked();
+                    let c = ui
+                        .add(ActionButton::new("Cancel").named(CANCEL))
+                        .on_hover_text("Keeps what the operation chose before (Escape)");
+                    cancel = c.clicked();
+                });
+            });
+        });
+        if let Some(m) = &mut self.geometry_mode {
+            m.banner = Some(shown.response.rect);
+        }
+        if done || cancel {
+            self.end_geometry_mode(done);
+        }
+    }
+}
+
+/// What the mode starts with for a form over a drawing of `count` contours: its contours,
+/// every contour for *All of the part*, none for regions (which they replace, named).
+fn start_of(form: &Form, count: usize) -> (Vec<usize>, Option<String>) {
+    let text = |k: &str| form.values.get(k).map_or("", |s| s.trim());
+    match text(SELECT_CHOICE) {
+        "curves" => {
+            let mut c: Vec<usize> = shown_curves(text(SELECT_CURVES))
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|&i| i < count)
+                .collect();
+            c.sort_unstable();
+            c.dedup();
+            (c, None)
+        }
+        "regions" => {
+            let list = text("/geometry/select/regions");
+            (
+                Vec::new(),
+                Some(crate::labels::chosen_summary(list, "region", "regions").to_lowercase()),
+            )
+        }
+        // All of the part (or nothing chosen, the format's default): every contour.
+        _ => ((0..count).collect(), None),
+    }
+}

@@ -19,6 +19,9 @@ struct Uniforms {
     dash: vec4<f32>,
     // The view's background (rgb) and, in w, how much of its colour a dimmed line keeps.
     background: vec4<f32>,
+    // The operation slots switched off (M2d.4): bit n % 32 of word n / 32 for slot n + 1, four
+    // words to a vector (buffers.rs, `OpFocus::off`).
+    off: array<vec4<u32>, 8>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -50,6 +53,14 @@ fn fs_line(i: LineOut) -> @location(0) vec4<f32> {
     let slot = i.cls >> 4u;
     if ((u.flags.x >> c) & 1u) == 0u {
         discard;
+    }
+    // An operation switched off (buffers.rs, `shade`): hidden until it is calculated again.
+    if slot != 0u && slot <= 1024u {
+        let n = slot - 1u;
+        let w = n / 32u;
+        if ((u.off[w / 4u][w % 4u] >> (n % 32u)) & 1u) == 1u {
+            discard;
+        }
     }
     // One operation in focus (buffers.rs, `shade`): the others dimmed or hidden; lines of no
     // operation (drawings, stock, the playback) stay as they are.

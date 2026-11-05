@@ -187,10 +187,8 @@ fn calculate_marks_operations_and_edits_make_them_out_of_date() {
     click(&mut h, "Apply setup");
     assert_eq!(h.state().op_status("pocket"), Some(OpStatus::OutOfDate));
 
-    // A disabled operation is not calculated.
-    click(&mut h, "Operation pocket");
-    click(&mut h, "Enabled");
-    click(&mut h, "Apply operation");
+    // A switched-off operation is not calculated (M2d.4: its eye in the job tree).
+    click(&mut h, "Switch off operation pocket");
     assert_eq!(h.state().op_status("pocket"), Some(OpStatus::Disabled));
     assert!(
         h.get_by_label("Calculate all")
@@ -615,9 +613,8 @@ fn profile_drill_and_rotary_values_go_through_the_engine() {
     type_into(&mut h, "Hole diameters (mm) max", "8");
     choose(&mut h, "Cycle", "Peck (G83)");
     type_into(&mut h, "Peck depth (mm)", "2");
-    choose(&mut h, "Selection", "Contours");
-    // Numbered from 1 in the UI, written from 0 (M2b.15).
-    type_into(&mut h, "Contours", "1, 2");
+    // Its contours are chosen in the 3D view (M2d.1, `geometry_mode_tests`); the drawing's
+    // one contour is all of it, the default.
     click(&mut h, "Add the operation");
     let op = &h.state().job().unwrap()["setups"][0]["operations"][2];
     assert_eq!(op["id"], "holes", "{:?}", h.state().problem_lines());
@@ -625,7 +622,7 @@ fn profile_drill_and_rotary_values_go_through_the_engine() {
         op["kind"],
         json!({ "drill": { "cycle": { "peck": { "depth": 2.0 } }, "diameters": [3.0, 8.0] } })
     );
-    assert_eq!(op["geometry"]["select"], json!({ "curves": [0, 1] }));
+    assert_eq!(op["geometry"]["select"], "all");
 
     // Rotary workholding is in the format (golden rule 7) but not machinable in v1.
     let before = h.state().job().cloned();
@@ -698,12 +695,42 @@ fn a_form_reads_back_what_it_loaded() {
     assert_eq!(merge_diff(&v, &v), None);
 }
 
+/// A variant the editor does not offer (a job file's `faces` in a drawing's Selection) is
+/// shown as it is and written back unchanged, never dropped (M2d.1: the editors offer only what
+/// they can choose).
+#[test]
+fn a_variant_the_editor_does_not_offer_is_kept() {
+    let fields = vec![Field::new(
+        "Selection",
+        "/select",
+        Kind::Variant {
+            absent: Absent::First,
+            variants: vec![Variant::unit("all")],
+        },
+    )];
+    let v = json!({ "select": { "faces": [3] } });
+    let mut f = Form::load(&fields, &v);
+    assert_eq!(f.values["/select#"], "faces");
+    assert_eq!(f.build(&fields), Some(v));
+    // Absent, the first variant is the default and is written.
+    let mut f = Form::load(&fields, &json!({}));
+    assert_eq!(f.build(&fields), Some(json!({ "select": "all" })));
+}
+
 #[test]
 fn hostile_numbers_are_errors_not_panics() {
     let fields = vec![
         Field::req("n", "/n"),
         Field::new("i", "/i", Kind::Int { required: false }),
-        Field::new("l", "/l", Kind::IntList { first: 0 }),
+        Field::new(
+            "l",
+            "/l",
+            Kind::IntList {
+                first: 0,
+                one: "item",
+                many: "items",
+            },
+        ),
         Field::new(
             "m",
             "/m",

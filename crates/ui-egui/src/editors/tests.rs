@@ -115,6 +115,9 @@ fn every_editor() -> Vec<(String, Vec<Field>)> {
         parts: vec!["plate".into()],
         tool_d: Some(6.0),
         stock_top: Some(0.0),
+        // A job file's regions: their field is shown too.
+        regions: true,
+        ..OpContext::default()
     };
     let parts = ["plate".to_owned()];
     let mut out: Vec<(String, Vec<Field>)> = KINDS
@@ -245,6 +248,7 @@ fn shown_defaults_come_from_the_tool_and_the_stock() {
         parts: vec![],
         tool_d: Some(6.0),
         stock_top: Some(0.0),
+        ..OpContext::default()
     };
     let without = OpContext::default();
     let facing = op_fields("facing", &with);

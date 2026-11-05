@@ -99,12 +99,38 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Operation pocket");
 
     // 3D selection (M2b.6): the drawing's contour picked in the view (a click on the canvas,
-    // which runs nothing) becomes the pocket's geometry selection; Clear picks runs nothing.
+    // which runs nothing); Clear picks runs nothing.
     let pos = crate::harness::contour_pos(s.shell(), "plate", 0).unwrap();
     s.hover_at("hover in the 3D view", pos);
     s.click_at("click in the 3D view", pos, egui::Modifiers::NONE);
-    s.click(crate::selection::USE_PICKED_CONTOURS);
     s.click(crate::selection::CLEAR_PICKS);
+    // The pocket's geometry chosen in the selection mode (M2d.1), which runs nothing: Select
+    // geometry, the drawing's one contour removed by a click and added again by the keyboard,
+    // a click beside it that does nothing, Cancel; again, removed and added by clicks, Done;
+    // the editor's Apply sends what Done put into its form (here: what it had, all of the
+    // drawing, so nothing).
+    {
+        use crate::geometry_mode::*;
+        s.click(SELECT_GEOMETRY);
+        let pos = crate::harness::contour_pos(s.shell(), "plate", 0).unwrap();
+        s.click_at("click a contour in the 3D view", pos, egui::Modifiers::NONE);
+        assert_eq!(
+            s.shell().geometry_mode().unwrap().chosen,
+            Vec::<usize>::new()
+        );
+        let empty = crate::harness::empty_view_pos(s.shell()).unwrap();
+        s.click_at("click beside the contours", empty, egui::Modifiers::NONE);
+        s.key("next contour", egui::Modifiers::NONE, egui::Key::ArrowDown);
+        s.key("add the contour", egui::Modifiers::NONE, egui::Key::Space);
+        assert_eq!(s.shell().geometry_mode().unwrap().chosen, [0]);
+        s.click(CANCEL);
+        s.click(SELECT_GEOMETRY);
+        s.click_at("click a contour in the 3D view", pos, egui::Modifiers::NONE);
+        s.click_at("click a contour in the 3D view", pos, egui::Modifiers::NONE);
+        s.click(DONE);
+        assert!(s.shell().geometry_mode().is_none());
+        s.click("Apply operation");
+    }
 
     // The part's placement presets (M2b.16), on the picker (M2c.8): each moves the drawing on
     // the 80 × 60 × 15 mm stock, the last back to (10, 10, 15) where the pocket job has it.
@@ -245,6 +271,13 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Apply operation");
     s.choose("Tool", FLAT3);
     s.click("Apply operation");
+    // Its eye (M2d.4): switched off, and on again with H on the selected operation.
+    s.click("Switch off operation op-1");
+    s.key(
+        crate::job_tree::SWITCH_ON_OP,
+        egui::Modifiers::NONE,
+        egui::Key::H,
+    );
     // The bin on its row.
     s.click("Remove operation op-1");
 

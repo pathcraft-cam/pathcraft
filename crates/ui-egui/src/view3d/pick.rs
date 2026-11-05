@@ -203,6 +203,8 @@ pub struct PickFilter<'a> {
     /// Only this operation's preview segments are drawn (M2b.21: the others hidden); dimmed
     /// ones are drawn and picked.
     pub only_op: Option<&'a str>,
+    /// The operations switched off (M2d.4): their preview segments are hidden, and not picked.
+    pub off_ops: &'a [String],
     /// The playback path and the segments run so far.
     pub playback: Option<(&'a SimData, usize)>,
 }
@@ -477,6 +479,8 @@ impl PickScene {
                             t.classes.get(i).is_some_and(|&c| {
                                 MoveClass::from_byte(c).is_some_and(|c| !filter.hidden.contains(&c))
                             }) && filter.only_op.is_none_or(|op| t.op_of(i) == Some(op))
+                                && t.op_of(i)
+                                    .is_none_or(|op| !filter.off_ops.iter().any(|o| o == op))
                         })
                         .filter_map(|i| {
                             let a = t.points.get(i)?;
@@ -511,6 +515,50 @@ impl PickScene {
             }),
             (None, None) => None,
         }
+    }
+
+    /// The contour of drawing `part` under normalised device point `ndc`, as [`PickScene::pick`]
+    /// finds lines, looking at that drawing alone: no solid, no toolpath and no other drawing
+    /// is picked or hides it. What a click and the hover pick while an operation's contours are
+    /// chosen (M2d.1, [`super::Choosing`]). `None` for anything else, a hostile query or a
+    /// drawing whose scene does not say which chords make which curve.
+    pub fn pick_contour(
+        &self,
+        camera: &Camera,
+        aspect: f64,
+        ndc: [f64; 2],
+        tol: f64,
+        part: &str,
+    ) -> Option<Picked> {
+        if !(ndc.iter().all(|x| x.is_finite())
+            && aspect.is_finite()
+            && aspect > 0.0
+            && tol.is_finite()
+            && tol >= 0.0)
+        {
+            return None;
+        }
+        let plane = Plane::of(camera);
+        let p = [
+            ndc[0] * camera.half_height * aspect,
+            ndc[1] * camera.half_height,
+        ];
+        let (k, d) = self
+            .drawings
+            .iter()
+            .enumerate()
+            .find(|(_, d)| d.id == part && !d.curves.is_empty())?;
+        let boxes = self.drawing_boxes.get(k).map_or(&[][..], Vec::as_slice);
+        let lines = near_lines(boxes, &plane, p, tol, d.lines.len()).filter_map(|i| {
+            let [a, b] = d.lines.get(i)?;
+            Some((i, f(a), f(b)))
+        });
+        let mut best: Option<Near> = None;
+        scan(&plane, p, tol, lines, 0, k, &mut best);
+        Some(Picked::Contour {
+            part: d.id.clone(),
+            curve: d.curve_of(best?.index)?,
+        })
     }
 
     /// The chords that outline `p` (3D, workpiece frame): a contour's chords, a segment, a

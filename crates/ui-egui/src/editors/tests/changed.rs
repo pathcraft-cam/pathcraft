@@ -104,14 +104,12 @@ fn a_change_marks_exactly_its_field_and_changing_it_back_unmarks_it() {
     h.get_by_label(UNSAVED);
 
     choose(&mut h, "Direction", "Conventional");
-    click(&mut h, "Enabled");
     choose(&mut h, "Entry", "Ramp");
-    let all = ["Step down (mm)", "Direction", "Enabled", "Entry"];
+    let all = ["Step down (mm)", "Direction", "Entry"];
     assert_eq!(marked(&h), sorted(&all));
     for label in ["Direction", "Entry"] {
         assert_eq!(tint_and_dot(&h, label), (true, true), "{label}");
     }
-    assert!(tint_and_dot(&h, "Enabled").1, "the switch's dot");
     // The ramp's angle, shown with the new choice, is not changed itself.
     h.get_by_label("Ramp angle (deg)");
     heading_unmarked(&h, "Operation pocket");
@@ -121,7 +119,6 @@ fn a_change_marks_exactly_its_field_and_changing_it_back_unmarks_it() {
     assert_eq!(marked(&h), sorted(&all[1..]));
     assert_eq!(tint_and_dot(&h, "Step down (mm)"), (false, false));
     choose(&mut h, "Direction", "Climb");
-    click(&mut h, "Enabled");
     assert_eq!(marked(&h), ["Entry"]);
     h.get_by_label(UNSAVED);
     choose(&mut h, "Entry", "Helix");
@@ -144,8 +141,6 @@ fn the_note_names_the_saved_value() {
         feed.starts_with("Changed: was ") && feed.ends_with(" mm/min"),
         "{feed}"
     );
-    click(&mut h, "Enabled");
-    assert_eq!(was(&h, "Enabled"), "Changed: was on");
     choose(&mut h, "Entry", "Plunge");
     assert_eq!(was(&h, "Entry"), "Changed: was Helix");
     choose(&mut h, "Direction", "Conventional");

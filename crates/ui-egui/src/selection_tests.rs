@@ -1,6 +1,7 @@
 //! M2b.6 through the headless harness: hovering and clicking in the 3D view, the selection in
-//! the inspector and the left panel, "Use picked contours" as one `op.update`, a picked
-//! segment's G-code line, playback, and scenes where there is nothing to pick.
+//! the inspector and the left panel, a picked segment's G-code line, playback, and scenes where
+//! there is nothing to pick. Picks change no operation: its contours are chosen in the
+//! selection mode (M2d.1, `geometry_mode_tests`).
 
 use crate::BottomTab;
 
@@ -15,8 +16,6 @@ use crate::harness::TALL;
 use crate::harness::harness_sized;
 use crate::harness::shell_with;
 use crate::selection::CLEAR_PICKS;
-use crate::selection::USE_PICKED_CONTOURS;
-use crate::selection::contour_changes;
 use crate::view3d::pick::Picked;
 use egui::Modifiers;
 use pathcraft_engine::preview::MoveClass;
@@ -45,7 +44,7 @@ fn contour_pos(h: &Harness<'_, Shell>, part: &str, curve: usize) -> egui::Pos2 {
 }
 
 #[test]
-fn a_picked_contour_becomes_the_operations_geometry_selection() {
+fn a_picked_contour_keeps_the_operation_and_runs_nothing() {
     let mut h = pocket();
     let mut s = Script::new(&mut h);
     s.click("Operation pocket");
@@ -74,43 +73,9 @@ fn a_picked_contour_becomes_the_operations_geometry_selection() {
     s.h.get_by_label("Picked in the 3D view: Contour 1");
     s.h.get_by_label("Contour 1 of plate");
 
-    // Use picked contours: one op.update with the part and the curves, one undo step.
-    let op = s.shell().job().unwrap()["setups"][0]["operations"][0].clone();
-    let want = contour_changes(&op, "plate", &[0]).unwrap();
-    assert_eq!(
-        want,
-        json!({ "geometry": { "part": "plate", "select": { "curves": [0] } } })
-    );
-    s.click(USE_PICKED_CONTOURS);
-    let last = s
-        .shell()
-        .log()
-        .iter()
-        .rev()
-        .find(|r| r.id == "op.update")
-        .unwrap();
-    assert_eq!(last.params, json!({ "id": "pocket", "changes": want }));
-    assert_eq!(last.error, None);
-    assert_eq!(
-        s.shell().job().unwrap()["setups"][0]["operations"][0]["geometry"],
-        json!({ "part": "plate", "select": { "curves": [0] } })
-    );
-    // The view reloaded after the edit and kept the pick.
-    assert_eq!(
-        s.shell().view().selection().contours,
-        Some(("plate".into(), vec![0]))
-    );
-    // Again: nothing changes, nothing is sent.
-    let n = s.shell().log().len();
-    s.click(USE_PICKED_CONTOURS);
-    assert_eq!(s.shell().log().len(), n);
-    let note = s.shell().messages().current().last().cloned().unwrap();
-    assert_eq!(note.code, crate::messages::code::NOTHING_CHANGED);
-    assert!(
-        note.text.contains("already cuts contour 1"),
-        "{}",
-        note.text
-    );
+    // The inspector says where the operation's contours are chosen; nothing ran.
+    s.h.get_by_label("Select geometry in the operation's editor chooses its contours.");
+    assert_eq!(s.shell().log().len(), before);
 
     // Ctrl-click removes it again; Clear picks and a click on empty space empty the selection.
     // (Find the contour again: the layout may have moved the canvas.)
@@ -142,11 +107,8 @@ fn a_picked_contour_with_no_operation_selected_selects_its_drawing() {
         s.h.get_by_label("Part plate").accesskit_node().toggled(),
         Some(egui::accesskit::Toggled::True)
     );
-    // The inspector says how to use the contours; there is no operation to use them for.
-    s.h.get_by_label(
-        "Select an operation in the job tree to use these contours as its geometry selection.",
-    );
-    assert!(s.h.query_by_label(USE_PICKED_CONTOURS).is_none());
+    // The inspector says where an operation's contours are chosen.
+    s.h.get_by_label("An operation's contours are chosen with Select geometry in its editor.");
 }
 
 /// The first cut segment that a click at its middle picks (not a drawing chord beside it).
