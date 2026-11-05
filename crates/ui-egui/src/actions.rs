@@ -126,11 +126,16 @@ pub const ACTIONS: &[Action] = &[
     act("Add the tool", &["job.validate", "job.edit"]),
     act("Apply tool", &["job.validate", "job.edit"]),
     act("Delete tool", &["job.edit"]),
-    // The user's tool library (M2b.25): a library tool copied into the job; a job tool saved
-    // to the library, which the engine checks before the shell stores it in its settings.
+    // The user's tool library (M2b.25), managed in its window (M2d.8): a library tool copied
+    // into the job; a job tool not in the library saved to it, which the engine checks before
+    // the shell stores it in its settings. A changed job tool (M2d.8): its values saved over
+    // its library tool's after the prompt (*Update library tool* opens it, [`OPENERS`]), or
+    // the library tool's copied into it, one `job.edit` that Undo takes back.
     act("Add to job", &["job.edit"]),
     act("Save to library", &["tools.check"]),
     act("Remove from library", &["tools.check"]),
+    act(crate::tool_library::CONFIRM_UPDATE, &["tools.check"]),
+    act(crate::tool_library::RESET, &["job.edit"]),
     // Library files (M2d.7): the dialog picks the file; an import reads and checks it, then
     // stores the merged library at once, or after the prompt's answer when tools of the file
     // clash with the user's (its Cancel imports nothing and runs nothing); an export writes
@@ -230,7 +235,8 @@ pub const PLAYBACK: &[&str] = &[
 /// shell's stock policy while a playback is open and by *Refresh stock*. It changes nothing.
 pub const FOLLOW: &str = "sim.stock";
 
-/// Buttons that open an editor and run nothing themselves, with the action that applies it.
+/// Buttons that open an editor or a prompt and run nothing themselves, with the action that
+/// applies it.
 pub const OPENERS: &[(&str, &str)] = &[
     ("Add setup", "Add the setup"),
     // The 3D view's empty state for a job without a setup (M2b.10), as Add setup.
@@ -244,6 +250,12 @@ pub const OPENERS: &[(&str, &str)] = &[
     ("Add waterline", "Add the operation"),
     // The Job tab's Tools group (M2b.17): the new tool's editor in the inspector.
     ("Add tool", "Add the tool"),
+    // A changed job tool's *Update library tool* (M2d.8): the prompt, since the library is
+    // outside the job's undo.
+    (
+        crate::tool_library::UPDATE,
+        crate::tool_library::CONFIRM_UPDATE,
+    ),
 ];
 
 /// Buttons that run no command: they cancel an editor, move the 3D view, acknowledge a finding,
@@ -299,7 +311,14 @@ pub const LOCAL: &[&str] = &[
     crate::job_tree::SPACE,
     // The ribbon's buttons that select a node of the job tree (M2b.17).
     "Show parts",
-    crate::ribbon::SHOW_LIBRARY,
+    // The tool library window (M2d.8): opened from the Job tab, the Tools node and the new tool
+    // editor, closed with its button (or Escape, or a click beside it); its rows show a
+    // library tool ([`LOCAL_PREFIXES`]). The update prompt's *Cancel update* saves nothing.
+    crate::tool_library::OPEN,
+    crate::tool_library::OPEN_FROM_TOOLS,
+    crate::tool_library::FROM_LIBRARY,
+    crate::tool_library::CLOSE,
+    crate::tool_library::CANCEL_UPDATE,
     // The Program node's buttons that show the bottom panel's G-code and Verify tabs
     // (M2b.17); the Simulation tab's shows the Verify tab under the same name (M2b.19).
     crate::editors::SHOW_GCODE,
@@ -361,11 +380,13 @@ pub const LOCAL: &[&str] = &[
 /// (`Remove preset 2`), which *Apply tool* sends, the job tree's placeholder rows (M2b.18,
 /// `To do: import a part`) and the job overview's next step (M2c.11, `Next: import a part`),
 /// which selects that placeholder: they select where their step is done (an editor in the
-/// inspector, a ribbon tab) and run nothing.
+/// inspector, a ribbon tab) and run nothing; and a row of the tool library window (M2d.8,
+/// `Library tool flat6.35`), which shows that tool beside the list.
 pub const LOCAL_PREFIXES: &[&str] = &[
     "Remove preset ",
     crate::job_tree::TODO,
     crate::editors::NEXT,
+    crate::tool_library::TOOL_ROW,
 ];
 
 /// What the shell reads back after an action changed what it shows: the job (`job.get`) and

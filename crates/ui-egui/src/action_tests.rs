@@ -186,33 +186,39 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Delete tool");
     s.click("Add tool");
     s.click(crate::editors::CANCEL_NEW_TOOL);
-    // The user's library (M2b.25), a node of the job tree: a demo tool copied into the job
-    // and removed from the library, then the job's copy saved back, its aluminium preset
-    // first. The library folds and unfolds.
-    s.click(crate::ribbon::SHOW_LIBRARY);
-    s.click(&format!(
-        "{}{}",
-        crate::job_tree::FOLD,
-        crate::job_tree::LIBRARY
-    ));
-    s.click(&format!(
-        "{}{}",
-        crate::job_tree::UNFOLD,
-        crate::job_tree::LIBRARY
-    ));
-    s.click("Library tool flat6.35");
-    s.click("Add to job");
-    s.click("Library tool flat6.35");
-    s.click("Remove from library");
-    s.click("Tool flat6.35");
-    s.click("Save as preset for aluminium");
-    s.click("Save to library");
-    // Library files (M2d.7): the library exported; imported with a tool removed (merged at
-    // once); with a tool's T number cleared or changed, imported again: the prompt's answers,
-    // each with a new tool where it needs one to store anything, and its Cancel.
+    // The user's library (M2b.25) in its window (M2d.8): a demo tool copied into the job and
+    // removed from the library; the job's copy, not in the library now, saved back by its
+    // aluminium preset (changed then: the library's has one preset), reset from the library
+    // and undone, then updated into the library after the prompt's Cancel; the job's own tool
+    // saved to the library.
     {
         use crate::tool_library::*;
-        s.click(crate::job_tree::LIBRARY);
+        s.click(OPEN);
+        s.click("Library tool flat6.35");
+        s.click("Add to job");
+        s.click("Remove from library");
+        s.click(CLOSE);
+        s.click("Tool flat6.35");
+        s.click("Save as preset for aluminium");
+        s.click(RESET);
+        s.click("Undo");
+        s.click(UPDATE);
+        s.click(CANCEL_UPDATE);
+        s.click(UPDATE);
+        s.click(CONFIRM_UPDATE);
+        assert_eq!(s.shell().tool_link("flat6.35"), Some(Link::Linked));
+        s.click("Tool flat6");
+        s.click("Save to library");
+        assert_eq!(s.shell().tool_link("flat6"), Some(Link::Linked));
+    }
+    // Library files (M2d.7), in the window opened from the Tools node: the library exported;
+    // imported with a tool removed (merged at once); with a tool's T number cleared or
+    // changed, imported again: the prompt's answers, each with a new tool where it needs one
+    // to store anything, and its Cancel. Then the window from the new tool editor.
+    {
+        use crate::tool_library::*;
+        s.click(crate::job_tree::TOOLS);
+        s.click(OPEN_FROM_TOOLS);
         dialog.pick("/w/tools.json");
         s.click(EXPORT);
         s.click("Library tool ball6.35");
@@ -222,7 +228,6 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         s.click("Library tool flat3");
         s.type_into(NUMBER_FIELD, "");
         s.click(APPLY_NUMBER);
-        s.click(crate::job_tree::LIBRARY);
         dialog.pick("/w/tools.json");
         s.click(IMPORT);
         s.click(TAKE_THEIRS);
@@ -240,6 +245,11 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         dialog.pick("/w/tools.json");
         s.click(IMPORT);
         s.click(crate::basics::CANCEL);
+        s.click(CLOSE);
+        s.click("Add tool");
+        s.click(FROM_LIBRARY);
+        s.click(CLOSE);
+        s.click(crate::editors::CANCEL_NEW_TOOL);
     }
 
     // The machine: another one from the library, undone, redone and undone.

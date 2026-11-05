@@ -128,20 +128,19 @@ fn placeholders_come_and_go_as_the_job_fills() {
     );
     assert_eq!(todos(&h), ["To do: import a part", "To do: add a setup"]);
     // Each in its place: the part under Parts, the setup where the setups go; nothing under
-    // Tools but the library.
+    // Tools (the user's library is no node of the tree, M2d.8).
     assert_eq!(
         labels(&h),
         [
             MACHINE,
             TOOLS,
-            LIBRARY,
             PARTS,
             "To do: import a part",
             "To do: add a setup",
         ]
     );
     let depths: Vec<u8> = h.state().tree_rows().iter().map(|r| r.depth).collect();
-    assert_eq!(depths, [0, 0, 1, 0, 1, 0]);
+    assert_eq!(depths, [0, 0, 0, 1, 0]);
     assert_eq!(
         row(&h, "To do: import a part").text(),
         "Next: import a part, STL, 3MF, STEP, DXF or SVG"

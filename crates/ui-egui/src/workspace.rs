@@ -159,10 +159,6 @@ pub enum Selection {
     Tool(String),
     /// A new tool of the job, not yet added.
     NewTool,
-    /// The user's tool library (M2b.25).
-    Library,
-    /// A tool of the user's library, by id.
-    LibraryTool(String),
     /// The job's parts.
     Parts,
     Part(String),
@@ -460,14 +456,12 @@ impl Shell {
                 | Selection::Program(id),
                 Some(j),
             ) => j.setup_index(id).is_none(),
-            (Selection::LibraryTool(id), Some(_)) => self.library.tool(id).is_none(),
             (
                 Selection::NewOp(_)
                 | Selection::NewSetup
                 | Selection::NewTool
                 | Selection::Machine
                 | Selection::Tools
-                | Selection::Library
                 | Selection::Parts,
                 Some(_),
             ) => false,

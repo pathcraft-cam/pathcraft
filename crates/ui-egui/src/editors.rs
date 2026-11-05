@@ -703,8 +703,6 @@ impl Shell {
                     Selection::Tools => self.tools_overview(ui),
                     Selection::Tool(id) => self.tool_editor(ui, &id),
                     Selection::NewTool => self.new_tool_editor(ui),
-                    Selection::Library => self.library_overview(ui),
-                    Selection::LibraryTool(id) => self.library_tool_ui(ui, &id),
                     Selection::Parts => self.parts_overview(ui),
                     Selection::Part(id) => self.part_editor(ui, &id),
                     Selection::Setup(id)
@@ -1171,9 +1169,9 @@ impl Shell {
         self.ws.forms.remove(&format!("{prefix}:{from}"));
     }
 
-    /// A tool of the job (a node of the job tree, M2b.17): *Save to library* and *Save as
-    /// preset for <material>* (M2b.25), its editor (`job.edit`), whose footer's *Delete*
-    /// removes it (M2d.6).
+    /// A tool of the job (a node of the job tree, M2b.17): how it stands to the user's library
+    /// and what can be done about it (M2b.25, M2d.8), its editor (`job.edit`), whose footer's
+    /// *Delete* removes it (M2d.6).
     fn tool_editor(&mut self, ui: &mut Ui, id: &str) {
         let Some(j) = &self.ws.job else { return };
         let tools = j.job["tools"].as_array().cloned().unwrap_or_default();
@@ -1185,7 +1183,7 @@ impl Shell {
         let key = format!("tool:{id}");
         editor_heading(ui, Icon::Tool, &format!("Tool {id}"));
         demo_presets_note(ui, &old);
-        self.save_back_ui(ui, id, &old);
+        self.library_link_ui(ui, id, &old);
         let place = Place::At(format!("/tools/{i}"));
         if let Some(new) = self.form_ui(ui, &key, &old, &fields, &place, "Apply tool") {
             // A demo preset whose numbers the user changed is no longer demo data.
@@ -1244,11 +1242,21 @@ impl Shell {
             }
         });
         editor_heading(ui, Icon::Tool, "New tool");
-        theme::hint(
-            ui,
-            "Or copy one from your tool library: select it under Tools, Tool library in the \
-             job tree.",
-        );
+        // Or a copy of one of the user's library (M2d.8): its window, where Add to job copies
+        // it.
+        ui.horizontal_wrapped(|ui| {
+            theme::hint(ui, "Or copy one of your library's:");
+            if ui
+                .add(ActionButton::new(crate::tool_library::FROM_LIBRARY).icon(Icon::Library))
+                .on_hover_text(
+                    "Opens your tool library: Add to job copies a tool from it into the job \
+                     (runs nothing itself)",
+                )
+                .clicked()
+            {
+                self.open_library_window();
+            }
+        });
         let place = Place::Append("/tools".to_owned());
         let (built, cancel) = self.form_ui_with(
             ui,

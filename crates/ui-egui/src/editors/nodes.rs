@@ -329,9 +329,20 @@ impl Shell {
             ui,
             "The job keeps its own copy of every tool it uses, so it stays complete on its own. \
              An operation's Tool choice offers the tools of your tool library too, and copies \
-             the one chosen into the job; Add to job copies one beforehand, Add tool (Job tab) \
-             makes a new one.",
+             the one chosen into the job; the tool library's window manages your library and \
+             copies one beforehand (Add to job), Add tool (Job tab) makes a new one. A tool's \
+             row says whether it is linked to your library's, changed, or not in the library.",
         );
+        if ui
+            .add(ActionButton::new(crate::tool_library::OPEN_FROM_TOOLS).icon(Icon::Library))
+            .on_hover_text(
+                "Opens your tool library: its tools, Add to job, their T numbers, and the \
+                 library's import and export (runs nothing itself)",
+            )
+            .clicked()
+        {
+            self.open_library_window();
+        }
         if tools.is_empty() {
             theme::label(ui, "No tools yet");
         }

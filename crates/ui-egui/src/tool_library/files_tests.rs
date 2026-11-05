@@ -168,8 +168,10 @@ impl Fixture {
             settings,
             dialog,
         };
+        // The tool library window (M2d.8), where the library's files are imported and
+        // exported.
         f.click("Job");
-        f.click(crate::ribbon::SHOW_LIBRARY);
+        f.click(OPEN);
         f
     }
 
@@ -206,7 +208,7 @@ impl Fixture {
     }
 
     fn import(&mut self, path: &str) {
-        self.click(crate::job_tree::LIBRARY);
+        assert!(self.h.state().library_window_open());
         self.dialog.pick(path);
         self.click(IMPORT);
     }

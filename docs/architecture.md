@@ -1114,7 +1114,8 @@ never a disabled one. Every tooltip says in plain words what the action does, th
 disabled, its keys, and last, dimmed, the commands it runs (D60).
 
 **The job tree** (`job_tree.rs`, D56) is the navigation model and the setup selector, in the order
-work is done in the shop: Machine; Tools, with the user's tool library under them; Parts; then each
+work is done in the shop: Machine; Tools, each marked linked to the user's tool library, changed, or
+not in it (the library itself is no node: M2d.8); Parts; then each
 setup with its properties (Stock, Origin, Workholding, Clearance) in one group, its operations in run
 order in a group of their own, and its Program after both, each row with its status in the Verify
 tab's words. The top-level nodes are headings; a node selected while a fold hides it unfolds the
@@ -1227,7 +1228,12 @@ playback.
 **The tool library** (D58). Tools live in a persistent library in the user's configuration directory
 (`pathcraft.tools/1`, `pathcraft_job::ToolLibrary`, §3), read with caps and checked with the job
 validator's tool checks through `tools.load` and `tools.check`, the parser CLI and MCP share. A tool
-added to a job is copied into it, so a job stays complete on its own. Library files of the user's
+added to a job is copied into it, so a job stays complete on its own; "linked" is a status, not a
+live link (`tool_library::Link`: the same id and values, the T number aside), and a changed tool is
+updated into the library (after a prompt, outside the job's undo) or reset from it (one `job.edit`)
+by the user. The library is browsed where a tool is chosen and managed in its own modal window
+(Job tab, *Tool library…*), never as a node of the job tree, since a library gets long (M2d.8,
+`tool_library/link_tests.rs`). Library files of the user's
 are imported with `tools.load` and merged (a clash of ids asks once per import) and exported with
 `tools.save`, which writes through the host (`tool_library.rs`). The demo tools of a fresh
 installation take their presets from cited public sources (`crates/job/src/demo_tools.rs`,
