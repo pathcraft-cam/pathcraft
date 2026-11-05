@@ -2,7 +2,7 @@
 //! work is done in the shop.
 //!
 //! * **Machine**: the job's machine.
-//! * **Tools**: the job's tools, and the user's **tool library** (M2b.25) with its tools.
+//! * **Tools**: the job's tools, each with its link to the user's tool library (M2d.8).
 //! * **Parts**: the job's parts.
 //! * **Each setup**, in two groups and its program (M2c.6): its **properties** (its **stock**,
 //!   **origin**, **workholding** and **clearance**), its **operations** in run order, and its
@@ -89,11 +89,23 @@
 //! without it. The operation's editor has no switch of its own; unapplied edits in it stay
 //! when the eye is clicked.
 //!
+//! **Library tools beside the job's** (M2d.8, the owner's review 3): the user's tool library
+//! is no node of the tree, since a library gets long; it is browsed where a tool is chosen (an
+//! operation's Tool choice, M2b.18) and managed in its own window ([`crate::tool_library`]:
+//! the Job tab's *Tool library…*, the Tools node's *Open tool library…*, the new tool editor's
+//! *From your tool library…*). A job keeps its own copy of every tool (D58), so a tool's row
+//! shows how that copy stands to the library, as a status with an icon drawn in code
+//! ([`crate::tool_library::Link`]): **linked** (a chain: the library has a tool with its id and
+//! the same values, the T number aside, since a library tool's number is optional), **changed**
+//! (the chain with a dot: the same id, other values; the tool's inspector updates the library
+//! tool or resets the job's from it) or **not in the library** (the chain broken). The word is
+//! the row's accessibility text and its tooltip says what it means.
+//!
 //! Each row's accessibility label names its node ("Setup top", "Operation pocket",
-//! "Library tool flat6.35"; [`Row::label`]), which tests and agents click; its text shows the
-//! node's name, one key value and its status (review finding E9), cut to the panel's width,
-//! never wrapped. Nodes with children fold and unfold with the chevron before them
-//! ("Fold Tool library"); the tool library and each setup's properties start folded.
+//! "Tool flat6"; [`Row::label`]), which tests and agents click; its text shows the node's name,
+//! one key value and its status (review finding E9), cut to the panel's width, never wrapped.
+//! Nodes with children fold and unfold with the chevron before them ("Fold Tools of the
+//! job"); each setup's properties start folded.
 
 use crate::Shell;
 use crate::editors::kind_icon;
@@ -122,13 +134,12 @@ pub const HEADING_GAP: f32 = 9.0;
 pub const MACHINE: &str = "Machine of the job";
 /// The labels of the rows that stand for a group of nodes.
 pub const TOOLS: &str = "Tools of the job";
-pub const LIBRARY: &str = "Tool library";
 pub const PARTS: &str = "Parts of the job";
 /// The rows of items being added (selected while their editor is open).
 pub const NEW_TOOL: &str = "New tool";
 pub const NEW_SETUP: &str = "New setup";
 pub const NEW_OPERATION: &str = "New operation";
-/// The start of the label of a row's fold button: "Fold Tool library", "Unfold Setup top".
+/// The start of the label of a row's fold button: "Fold Tools of the job", "Unfold Setup top".
 pub const FOLD: &str = "Fold ";
 pub const UNFOLD: &str = "Unfold ";
 /// The start of a placeholder row's label (M2b.18): "To do: import a part".
@@ -270,8 +281,6 @@ pub const ROW_LABELS: &[&str] = &[
     TOOLS,
     "Tool ",
     NEW_TOOL,
-    LIBRARY,
-    "Library tool ",
     PARTS,
     "Part ",
     "Setup ",
@@ -312,8 +321,6 @@ pub fn label(node: &Selection) -> Option<String> {
         Selection::Tools => TOOLS.to_owned(),
         Selection::Tool(id) => format!("Tool {id}"),
         Selection::NewTool => NEW_TOOL.to_owned(),
-        Selection::Library => LIBRARY.to_owned(),
-        Selection::LibraryTool(id) => format!("Library tool {id}"),
         Selection::Parts => PARTS.to_owned(),
         Selection::Part(id) => format!("Part {id}"),
         Selection::Setup(id) => format!("Setup {id}"),
@@ -770,17 +777,9 @@ impl Shell {
         Some(Status { icon, color, text })
     }
 
-    /// The tool library's node unfolded (it starts folded).
-    pub(crate) fn unfold_library(&mut self) {
-        if self.folded(LIBRARY) && !self.ws.fold_toggled.remove(LIBRARY) {
-            self.ws.fold_toggled.insert(LIBRARY.to_owned());
-        }
-    }
-
-    /// Whether the row labelled `label` is folded; the tool library and a setup's properties
-    /// start folded.
+    /// Whether the row labelled `label` is folded; a setup's properties start folded.
     fn folded(&self, label: &str) -> bool {
-        let starts_folded = label == LIBRARY || label.starts_with(PROPERTIES_OF);
+        let starts_folded = label.starts_with(PROPERTIES_OF);
         starts_folded != self.ws.fold_toggled.contains(label)
     }
 
@@ -796,8 +795,7 @@ impl Shell {
             out
         };
         match node {
-            Selection::Tool(_) | Selection::NewTool | Selection::Library => vec![TOOLS.to_owned()],
-            Selection::LibraryTool(_) => vec![TOOLS.to_owned(), LIBRARY.to_owned()],
+            Selection::Tool(_) | Selection::NewTool => vec![TOOLS.to_owned()],
             Selection::Part(_) => vec![PARTS.to_owned()],
             Selection::SetupItem(s, _) => setup(s, Some(SetupGroup::Properties)),
             Selection::Group(s, _) | Selection::Program(s) => setup(s, None),
@@ -879,13 +877,15 @@ impl Shell {
             rows.push(Row::todo(1, i));
         }
 
-        // The tools, and the user's library.
+        // The tools, each with its link to the user's library (M2d.8).
         let tools = job["tools"].as_array().cloned().unwrap_or_default();
+        let new_tool = self.ws.selection == Selection::NewTool;
         let mut t = Row::new(0, Selection::Tools, Icon::Tool, "Tools")
             .value(count(tools.len(), "tool"))
             .heading();
-        if fold(&mut t, true) {
-            rows.push(t);
+        let open = fold(&mut t, !tools.is_empty() || new_tool);
+        rows.push(t);
+        if open {
             for tool in &tools {
                 let id = tool["id"].as_str().unwrap_or_default();
                 let name = match tool["tool"]["number"].as_u64() {
@@ -893,37 +893,20 @@ impl Shell {
                     None => id.to_owned(),
                 };
                 let value = tool["tool"]["name"].as_str().unwrap_or_default();
-                rows.push(
-                    Row::new(1, Selection::Tool(id.to_owned()), Icon::Tool, name).value(value),
-                );
+                let mut r =
+                    Row::new(1, Selection::Tool(id.to_owned()), Icon::Tool, name).value(value);
+                let link = crate::tool_library::link_status(&self.library.tools, tool);
+                r.status = Some(Status {
+                    icon: link.icon(),
+                    color: link.color(),
+                    text: link.text().to_owned(),
+                });
+                r.tooltip = Some(link.meaning(id));
+                rows.push(r);
             }
-            if self.ws.selection == Selection::NewTool {
+            if new_tool {
                 rows.push(Row::new(1, Selection::NewTool, Icon::Add, "New tool…"));
             }
-            let lib = &self.library;
-            let mut l = Row::new(1, Selection::Library, Icon::Library, "Tool library")
-                .value(count(lib.tools.len(), "tool"));
-            l.tooltip = Some(
-                "Your tools, kept from job to job: Add to job copies one into this job".to_owned(),
-            );
-            let open = fold(&mut l, !lib.tools.is_empty());
-            rows.push(l);
-            if open {
-                for tool in &lib.tools {
-                    let id = tool["id"].as_str().unwrap_or_default();
-                    let mut value = tool["tool"]["name"].as_str().unwrap_or_default().to_owned();
-                    // A demo tool says so, where its name does not.
-                    if crate::tool_library::is_demo(tool) && !value.contains("demo") {
-                        value.push_str(" (demo)");
-                    }
-                    rows.push(
-                        Row::new(2, Selection::LibraryTool(id.to_owned()), Icon::Tool, id)
-                            .value(value),
-                    );
-                }
-            }
-        } else {
-            rows.push(t);
         }
 
         // The parts.
@@ -1333,13 +1316,6 @@ impl Shell {
     /// The row labelled `label`, if the tree shows it.
     pub fn tree_row(&self, label: &str) -> Option<Row> {
         self.tree_rows().into_iter().find(|r| r.label == label)
-    }
-
-    /// *Show tool library*: the library's node selected and unfolded.
-    pub(crate) fn show_library(&mut self) {
-        self.unfold_library();
-        self.expand(crate::panels::Pane::Tree);
-        self.select(Selection::Library);
     }
 
     /// The label of the selected node's row (for `ui.state` and tests); `None` with nothing

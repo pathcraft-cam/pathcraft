@@ -1,6 +1,6 @@
 //! The job tree (M2b.17): its rows in shop order with their values and statuses, every node
 //! selected by its label with its editor in the inspector, the tree as the setup selector, the
-//! library folding, rows that run no command and are never wrapped.
+//! rows that run no command and are never wrapped.
 
 use super::*;
 use crate::Shell;
@@ -69,7 +69,6 @@ fn the_tree_shows_the_job_in_shop_order() {
             MACHINE,
             TOOLS,
             "Tool flat6",
-            LIBRARY,
             PARTS,
             "Part plate",
             "Setup top",
@@ -88,8 +87,8 @@ fn the_tree_shows_the_job_in_shop_order() {
         [
             "Machine, generic-grbl-300x300",
             "Tools, 1 tool",
-            "T1 flat6, 6 mm flat",
-            "Tool library, 4 tools",
+            // The corpus job's flat6 is none of the demo library's (M2d.8).
+            "T1 flat6, 6 mm flat, not in the library",
             "Parts, 1 part",
             "plate, DXF drawing · mm",
             "Setup top",
@@ -103,7 +102,7 @@ fn the_tree_shows_the_job_in_shop_order() {
     // The depths: the headings at the top level, their nodes under them, a setup's groups
     // and program under it and the groups' rows under them.
     let depths: Vec<u8> = h.state().tree_rows().iter().map(|r| r.depth).collect();
-    assert_eq!(depths, [0, 0, 1, 1, 0, 1, 0, 1, 1, 2, 1, 2]);
+    assert_eq!(depths, [0, 0, 1, 0, 1, 0, 1, 1, 2, 1, 2]);
     // Unfolded, the setup's properties with their values.
     click(&mut h, &format!("{UNFOLD}Properties of top"));
     let texts: Vec<String> = h
@@ -122,9 +121,9 @@ fn the_tree_shows_the_job_in_shop_order() {
             "Clearance, default safe height",
         ]
     );
-    // The setup is the active one, and the library starts folded.
+    // The setup is the active one; the tools are unfolded.
     assert!(row(&h, "Setup top").active);
-    assert_eq!(row(&h, LIBRARY).folded, Some(true));
+    assert_eq!(row(&h, TOOLS).folded, Some(false));
     assert_eq!(row(&h, "Setup top").folded, Some(false));
     // Each row is in the accessibility tree by its label, its text as its value.
     for r in h.state().tree_rows() {
@@ -214,19 +213,11 @@ fn the_tree_shows_each_nodes_status() {
 #[test]
 fn every_node_opens_its_editor_in_the_inspector() {
     let mut h = pocket_job();
-    click(&mut h, "Job");
-    click(&mut h, crate::ribbon::SHOW_LIBRARY);
     let n = h.state().log().len();
     for (row_label, node, heading) in [
         (MACHINE, Selection::Machine, "Machine and controller"),
         (TOOLS, Selection::Tools, "Tools of the job"),
         ("Tool flat6", Selection::Tool("flat6".into()), "Tool flat6"),
-        (LIBRARY, Selection::Library, "Your tool library"),
-        (
-            "Library tool flat6.35",
-            Selection::LibraryTool("flat6.35".into()),
-            "Library tool flat6.35",
-        ),
         (PARTS, Selection::Parts, "Parts of the job"),
         ("Part plate", Selection::Part("plate".into()), "Part plate"),
         ("Setup top", Selection::Setup("top".into()), "Setup top"),
@@ -289,8 +280,6 @@ fn every_node_opens_its_editor_in_the_inspector() {
     h.get_by_label("Machine");
     click(&mut h, "Tool flat6");
     h.get_by_label("Apply tool");
-    click(&mut h, "Library tool flat6.35");
-    h.get_by_label("Add to job");
     click(&mut h, "Part plate");
     h.get_by_label("Apply part");
     click(&mut h, "Setup top");
@@ -380,26 +369,18 @@ fn new_items_show_in_the_tree_while_their_editor_is_open() {
     assert!(!labels(&h).contains(&NEW_SETUP.to_owned()));
 }
 
-/// The library folds and unfolds with its chevron, and Show tool library unfolds it; the
-/// other nodes fold too. Folding runs nothing.
+/// The tools fold and unfold with their chevron, the other nodes too; the user's tool library
+/// is no node of the tree (M2d.8). Folding runs nothing.
 #[test]
 fn nodes_fold_and_unfold() {
     let mut h = pocket_job();
     click(&mut h, "Job");
     let n = h.state().log().len();
     assert!(!labels(&h).iter().any(|l| l.starts_with("Library tool ")));
-    click(&mut h, &format!("{UNFOLD}{LIBRARY}"));
-    let lib: Vec<String> = labels(&h)
-        .into_iter()
-        .filter(|l| l.starts_with("Library tool "))
-        .collect();
-    assert_eq!(lib.len(), 4, "{lib:?}");
-    assert_eq!(
-        row(&h, "Library tool flat6.35").text(),
-        "flat6.35, 6.35 mm (1/4 in) flat end mill, 2 flutes (demo)"
-    );
-    click(&mut h, &format!("{FOLD}{LIBRARY}"));
-    assert!(!labels(&h).iter().any(|l| l.starts_with("Library tool ")));
+    click(&mut h, &format!("{FOLD}{TOOLS}"));
+    assert!(!labels(&h).contains(&"Tool flat6".to_owned()));
+    click(&mut h, &format!("{UNFOLD}{TOOLS}"));
+    assert!(labels(&h).contains(&"Tool flat6".to_owned()));
     // A setup folds away its nodes, the selection stays.
     click(&mut h, "Operation pocket");
     click(&mut h, &format!("{FOLD}Setup top"));
@@ -408,11 +389,6 @@ fn nodes_fold_and_unfold() {
     click(&mut h, &format!("{UNFOLD}Setup top"));
     assert!(labels(&h).contains(&"Operation pocket".to_owned()));
     assert_eq!(h.state().log().len(), n, "folding ran a command");
-    // Show tool library unfolds it and selects it.
-    click(&mut h, "Job");
-    click(&mut h, crate::ribbon::SHOW_LIBRARY);
-    assert_eq!(h.state().selection(), &Selection::Library);
-    assert!(labels(&h).contains(&"Library tool flat6.35".to_owned()));
 }
 
 /// A node removed from the job leaves the tree and the selection; an undo brings it back.
@@ -456,9 +432,10 @@ fn rows_are_one_line_at_800_by_600() {
             r.label
         );
     }
-    // With the library unfolded the tree is taller than the panel: a node selected from
-    // elsewhere (here the program, as the Verify tab's Locate selects it) scrolls into view.
-    click(&mut h, &format!("{UNFOLD}{LIBRARY}"));
+    // With the setup's properties unfolded the tree is taller than the panel: a node selected
+    // from elsewhere (here the program, as the Verify tab's Locate selects it) scrolls into
+    // view.
+    click(&mut h, &format!("{UNFOLD}Properties of top"));
     click(&mut h, MACHINE);
     h.state_mut().select(Selection::Program("top".into()));
     h.run();

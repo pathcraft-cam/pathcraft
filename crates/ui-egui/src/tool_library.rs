@@ -2,10 +2,10 @@
 //! in the front end's settings store ([`crate::files::Settings`], the desktop app's
 //! configuration directory) as `tools.json`, a `pathcraft.tools/1` file.
 //!
-//! The library logic lives here, apart from the inspector that shows it from the job tree
-//! (M2b.17, `editors::library_ui`): what a library tool becomes in a job
-//! ([`entry_for_job`]), what a job tool does to the library when it is saved back
-//! ([`with_tool_saved`], [`with_preset_saved`]), and the shell's actions over them. The file is
+//! The library logic lives here, apart from the window and the inspector that show it
+//! (`editors::library_ui`): what a library tool becomes in a job ([`entry_for_job`]), what a
+//! job tool does to the library when it is saved back ([`with_tool_saved`],
+//! [`with_preset_saved`]), and the shell's actions over them. The file is
 //! read and checked by the engine (`tools.load`, which also hands out the demo tools of a fresh
 //! installation) and checked again before every store (`tools.check`), so every front end reads
 //! it with the one parser; adding a tool to the job is `job.edit`.
@@ -25,8 +25,23 @@
 //! A library tool's T number is optional (`pathcraft.tools/1`, M2d.7) and may repeat: only a
 //! job's tools need unique numbers (the job validator's `duplicate_id`). A copy into a job
 //! keeps its number where no job tool has it and gets the next one after the job's highest
-//! otherwise, as does a tool without one ([`entry_for_job`]). A library tool's inspector shows
-//! its number or "no T number", and sets or clears it (*Apply T number*).
+//! otherwise, as does a tool without one ([`entry_for_job`]). The window shows a library tool's number
+//! or "no T number", and sets or clears it (*Apply T number*).
+//!
+//! Library tools beside the job's (M2d.8, the owner's UI review 3): the library is no node of
+//! the job tree, since a library gets long. It is browsed where a tool is chosen (an
+//! operation's Tool choice, M2b.18) and managed in the **tool library window**, opened from the
+//! Job tab's *Tool library…* ([`OPEN`]), the Tools node's *Open tool library…* and the new tool
+//! editor's *From your tool library…*: modal like the Preferences dialog, its tools listed
+//! with the one shown beside them (*Add to job*, *Remove from library*, the T number) under
+//! *Import library…* and *Export library…*. A job keeps copies of its tools (D58), so "linked"
+//! is a status, not a live link ([`Link`], [`link_status`]): a job tool is **linked** while
+//! the library has a tool with its id and the same values, its T number aside; **changed**
+//! while the library's tool with its id has other values; or **not in the library**. A changed
+//! tool's inspector offers *Update library tool* (its values saved over the library tool's,
+//! which keeps its T number and notes, after one prompt since the library is outside the job's
+//! undo: [`update_entry`]) and *Reset from library* (the library's values copied into the job
+//! tool, which keeps its id and T number: [`reset_entry`], one `job.edit`, undoable).
 //!
 //! What can go wrong is reported, never a panic: a stored library that is not one (not text,
 //! larger than [`MAX_LIBRARY_BYTES`], not JSON, another schema, a bad tool) is a start-up
@@ -64,7 +79,7 @@ pub const LIBRARY_FILTERS: &[crate::files::Filter] = &[crate::files::Filter {
     extensions: &["json"],
 }];
 
-/// The library overview's buttons (M2d.7).
+/// The library window's file buttons (M2d.7).
 pub const IMPORT: &str = "Import library…";
 pub const EXPORT: &str = "Export library…";
 
@@ -79,6 +94,26 @@ pub const MAX_NAMED: usize = 8;
 /// A library tool's T number field and its button (M2d.7).
 pub const NUMBER_FIELD: &str = "Library tool number (T)";
 pub const APPLY_NUMBER: &str = "Apply T number";
+
+/// The buttons that open the tool library window (M2d.8): the Job tab's, the Tools node's in
+/// the inspector, and the new tool editor's.
+pub const OPEN: &str = "Tool library…";
+pub const OPEN_FROM_TOOLS: &str = "Open tool library…";
+pub const FROM_LIBRARY: &str = "From your tool library…";
+/// The window's button that closes it (Escape and a click beside it do too).
+pub const CLOSE: &str = "Close tool library";
+/// The start of the label of a library tool's row in the window: "Library tool flat6.35".
+pub const TOOL_ROW: &str = "Library tool ";
+/// The start of the label of the title of the tool shown beside the window's list: "Shown in
+/// the tool library: flat6.35".
+pub const SHOWN: &str = "Shown in the tool library: ";
+/// A changed job tool's buttons (M2d.8): *Update library tool* asks first, since the library
+/// is outside the job's undo; the prompt's *Update the library tool* saves, *Cancel update*
+/// saves nothing. *Reset from library* copies the library's values into the job tool.
+pub const UPDATE: &str = "Update library tool";
+pub const CONFIRM_UPDATE: &str = "Update the library tool";
+pub const CANCEL_UPDATE: &str = "Cancel update";
+pub const RESET: &str = "Reset from library";
 
 /// What an import does with the tools of the file whose ids are the user's but whose values
 /// are not.
@@ -231,6 +266,11 @@ pub struct ToolLibrary {
     /// The T number field of the library tool shown (M2d.7): its id, the number stored when
     /// the text was started from it, and the text typed.
     pub number_edit: Option<(String, Option<u64>, String)>,
+    /// The tool library window (M2d.8), while it is open: the library tool shown beside the
+    /// list, if one is.
+    pub window: Option<Option<String>>,
+    /// The job tool whose values wait on the prompt before they replace its library tool's.
+    pub update: Option<String>,
 }
 
 impl ToolLibrary {
@@ -242,6 +282,131 @@ impl ToolLibrary {
 /// Whether a library tool or a preset is demo data.
 pub fn is_demo(v: &Value) -> bool {
     v["demo"] == json!(true)
+}
+
+/// How a job's tool stands to the user's library (M2d.8): a status, not a live link, since a
+/// job keeps its own copy of every tool (D58).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Link {
+    /// The library has a tool with its id and the same values, the T number aside (a library
+    /// tool's number is optional and a copy may get another one, M2d.7).
+    Linked,
+    /// The library has a tool with its id but other values: one of the two was changed since
+    /// the copy.
+    Changed,
+    /// The library has no tool with its id.
+    NotInLibrary,
+}
+
+impl Link {
+    /// The word its row in the job tree shows, also its accessibility text there.
+    pub fn text(self) -> &'static str {
+        match self {
+            Link::Linked => "linked",
+            Link::Changed => "changed",
+            Link::NotInLibrary => "not in the library",
+        }
+    }
+
+    /// What it means, for the row's tooltip and the tool's inspector.
+    pub fn meaning(self, id: &str) -> String {
+        match self {
+            Link::Linked => format!(
+                "Linked: your tool library has {id} with the same values (the T number \
+                 aside). The job keeps its own copy."
+            ),
+            Link::Changed => format!(
+                "Changed: your tool library has {id} with other values. The tool's inspector \
+                 updates the library tool from the job's, or resets the job's from the library."
+            ),
+            Link::NotInLibrary => format!(
+                "Not in the library: your tool library has no tool {id}; the tool is this \
+                 job's alone. Save to library in its inspector keeps it for other jobs."
+            ),
+        }
+    }
+
+    pub(crate) fn icon(self) -> crate::icons::Icon {
+        match self {
+            Link::Linked => crate::icons::Icon::Linked,
+            Link::Changed => crate::icons::Icon::LinkChanged,
+            Link::NotInLibrary => crate::icons::Icon::Unlinked,
+        }
+    }
+
+    pub(crate) fn color(self) -> egui::Color32 {
+        match self {
+            Link::Linked | Link::NotInLibrary => theme::color::HINT,
+            Link::Changed => theme::color::INFO,
+        }
+    }
+}
+
+/// What a tool's link status compares (M2d.8): its physical data without the T number, and
+/// its presets' numbers and materials without their demo marks, in any order.
+fn linked_values(t: &Value) -> (Value, Vec<Value>) {
+    let mut tool = t["tool"].clone();
+    if let Some(m) = tool.as_object_mut() {
+        m.remove("number");
+    }
+    // A preset is one material's: their order says nothing (a preset saved back goes last).
+    let mut presets: Vec<Value> = t["presets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(preset_values)
+        .collect();
+    presets.sort_by_cached_key(Value::to_string);
+    (tool, presets)
+}
+
+/// How the job tool `entry` stands to the library's `tools` ([`Link`]).
+pub fn link_status(tools: &[Value], entry: &Value) -> Link {
+    match tools.iter().find(|t| t["id"] == entry["id"]) {
+        None => Link::NotInLibrary,
+        Some(t) if linked_values(t) == linked_values(entry) => Link::Linked,
+        Some(_) => Link::Changed,
+    }
+}
+
+/// The job tool `entry` with the values of the library tool `lib` (*Reset from library*,
+/// M2d.8): its id and T number stay the job's, its tool data and presets (with their demo
+/// marks) are the library's.
+pub fn reset_entry(entry: &Value, lib: &Value) -> Value {
+    let mut physical = lib["tool"].clone();
+    if let Some(m) = physical.as_object_mut() {
+        match entry["tool"]["number"].as_u64() {
+            Some(n) => {
+                m.insert("number".to_owned(), json!(n));
+            }
+            None => {
+                m.remove("number");
+            }
+        }
+    }
+    let mut out = json!({ "id": entry["id"], "tool": physical });
+    if let Some(p) = lib["presets"].as_array().filter(|p| !p.is_empty()) {
+        out["presets"] = Value::Array(p.clone());
+    }
+    out
+}
+
+/// The job tool `entry` as *Update library tool* saves it over the library tool `lib`
+/// (M2d.8): the job's values with the library tool's own T number (or none), which the
+/// library window manages.
+pub fn update_entry(entry: &Value, lib: &Value) -> Value {
+    let mut out = entry.clone();
+    if let Some(m) = out.get_mut("tool").and_then(Value::as_object_mut) {
+        match lib["tool"]["number"].as_u64() {
+            Some(n) => {
+                m.insert("number".to_owned(), json!(n));
+            }
+            None => {
+                m.remove("number");
+            }
+        }
+    }
+    out
 }
 
 /// The tool `tool` of the library as a new entry of `job`'s tool list: its id, or the first of
@@ -374,6 +539,15 @@ pub fn with_preset_saved(
         }
     }
     Ok(Some(out))
+}
+
+/// The frame of the library's prompts and window, as the Preferences dialog's.
+pub(crate) fn prompt_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(theme::color::PANEL)
+        .stroke(egui::Stroke::new(1.0, theme::color::GROUP_STROKE))
+        .corner_radius(egui::CornerRadius::same(theme::GROUP_RADIUS))
+        .inner_margin(egui::Margin::same(theme::space::L as i8))
 }
 
 /// The scope of the library's actions in the Messages tab ("tool library").
@@ -555,8 +729,161 @@ impl Shell {
             .filter(|t| t["id"] != id)
             .cloned()
             .collect();
-        if self.store_library(tools, format!("tool {id} removed from the tool library")) {
-            self.select(crate::workspace::Selection::Library);
+        if self.store_library(tools, format!("tool {id} removed from the tool library"))
+            && let Some(shown) = self.library.window.as_mut()
+        {
+            *shown = None;
+        }
+    }
+
+    /// Whether the tool library window is open (M2d.8).
+    pub fn library_window_open(&self) -> bool {
+        self.library.window.is_some()
+    }
+
+    /// The library tool the window shows beside its list.
+    pub fn library_window_tool(&self) -> Option<&str> {
+        self.library.window.as_ref()?.as_deref()
+    }
+
+    /// *Tool library…* (the Job tab, the Tools node, the new tool editor): the window, showing
+    /// the library's first tool.
+    pub(crate) fn open_library_window(&mut self) {
+        if self.library.window.is_none() {
+            let first = self
+                .library
+                .tools
+                .first()
+                .and_then(|t| t["id"].as_str())
+                .map(str::to_owned);
+            self.library.window = Some(first);
+        }
+        self.repaint = true;
+    }
+
+    /// *Close tool library*, Escape or a click beside the window.
+    pub(crate) fn close_library_window(&mut self) {
+        self.library.window = None;
+        self.library.number_edit = None;
+        self.repaint = true;
+    }
+
+    /// How the job tool `id` stands to the library ([`Link`]); `None` without such a tool.
+    pub fn tool_link(&self, id: &str) -> Option<Link> {
+        self.job_tool(id)
+            .map(|t| link_status(&self.library.tools, &t))
+    }
+
+    /// *Update library tool*: the prompt asks before the job tool `id`'s values replace its
+    /// library tool's.
+    pub(crate) fn ask_update_library_tool(&mut self, id: &str) {
+        self.library.update = Some(id.to_owned());
+        self.repaint = true;
+    }
+
+    /// The update prompt's answer: the library tool updated (`true`), or nothing.
+    pub(crate) fn answer_update(&mut self, update: bool) {
+        let Some(id) = self.library.update.take() else {
+            return;
+        };
+        self.repaint = true;
+        if update {
+            self.update_library_tool(&id);
+        }
+    }
+
+    /// The job tool `id`'s values saved over its library tool's, which keeps its own T number
+    /// (or none) and notes; outside the job's undo.
+    pub(crate) fn update_library_tool(&mut self, id: &str) {
+        let (Some(entry), Some(lib)) = (self.job_tool(id), self.library.tool(id).cloned()) else {
+            return;
+        };
+        self.begin(scope());
+        match with_tool_saved(&self.library.tools, &update_entry(&entry, &lib)) {
+            None => self.nothing_to_save(format!("the library holds tool {id} as it is")),
+            Some(tools) => {
+                self.store_library(tools, format!("library tool {id} updated from the job"));
+            }
+        }
+    }
+
+    /// *Reset from library*: the job tool `id` takes its library tool's values, keeping its id
+    /// and T number; one `job.edit`, which Undo takes back.
+    pub(crate) fn reset_from_library(&mut self, id: &str) {
+        let Some(lib) = self.library.tool(id).cloned() else {
+            return;
+        };
+        let Some((i, entry)) = self.ws.job.as_ref().and_then(|j| {
+            let i = j.position("tools", id)?;
+            Some((i, j.job["tools"].get(i)?.clone()))
+        }) else {
+            return;
+        };
+        let key = format!("tool:{id}");
+        self.begin(crate::messages::Scope::Edit(key.clone()));
+        let new = reset_entry(&entry, &lib);
+        if new == entry {
+            self.nothing_to_save(format!("tool {id} has its library tool's values"));
+            return;
+        }
+        if self
+            .edit(
+                "job.edit",
+                json!({
+                    "patch": [{ "op": "replace", "path": format!("/tools/{i}"), "value": new }],
+                    "summary": format!("reset tool {id} from the tool library"),
+                }),
+            )
+            .is_some()
+        {
+            // The editor shows the tool as the job holds it now.
+            self.ws.forms.remove(&key);
+        }
+    }
+
+    /// The update's prompt, while it waits: modal, over the whole window.
+    pub(crate) fn update_prompt_ui(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.library.update.clone() else {
+            return;
+        };
+        let mut answer = None;
+        let modal = egui::Modal::new(egui::Id::unique("update_library_tool_prompt"))
+            .frame(prompt_frame())
+            .show(ctx, |ui| {
+                ui.set_max_width(440.0);
+                theme::heading(ui, format!("Update library tool {id}?"));
+                ui.add_space(theme::space::S);
+                ui.label(format!(
+                    "Your tool library's {id} takes this job's values: its cutter, sizes and \
+                     presets. Its T number and notes stay."
+                ));
+                theme::hint(
+                    ui,
+                    "Your library is outside the job's undo: Undo does not take this back. \
+                     Other jobs keep their own copies.",
+                );
+                ui.add_space(theme::space::M);
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add(ActionButton::new(CONFIRM_UPDATE).icon(crate::icons::Icon::Save))
+                        .on_hover_text("Saves the job's values to your library (runs tools.check)")
+                        .clicked()
+                    {
+                        answer = Some(true);
+                    }
+                    if theme::button(ui, CANCEL_UPDATE)
+                        .on_hover_text("Your library stays as it is; nothing runs")
+                        .clicked()
+                    {
+                        answer = Some(false);
+                    }
+                });
+            });
+        if answer.is_none() && modal.should_close() {
+            answer = Some(false);
+        }
+        if let Some(a) = answer {
+            self.answer_update(a);
         }
     }
 
@@ -631,13 +958,7 @@ impl Shell {
         }
         let mut answer = None;
         let modal = egui::Modal::new(egui::Id::unique("import_library_prompt"))
-            .frame(
-                egui::Frame::new()
-                    .fill(theme::color::PANEL)
-                    .stroke(egui::Stroke::new(1.0, theme::color::GROUP_STROKE))
-                    .corner_radius(egui::CornerRadius::same(theme::GROUP_RADIUS))
-                    .inner_margin(egui::Margin::same(theme::space::L as i8)),
-            )
+            .frame(prompt_frame())
             .show(ctx, |ui| {
                 ui.set_max_width(440.0);
                 theme::heading(ui, format!("Tools of {file} differ from yours"));
@@ -888,3 +1209,6 @@ mod tests;
 
 #[cfg(test)]
 mod files_tests;
+
+#[cfg(test)]
+mod link_tests;

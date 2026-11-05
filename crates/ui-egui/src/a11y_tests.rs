@@ -15,7 +15,6 @@ use crate::harness::TALL;
 use crate::harness::egui_kittest::kittest::by;
 use crate::harness::harness_sized;
 use crate::harness::shell_with;
-use crate::job_tree::LIBRARY;
 use crate::job_tree::MACHINE;
 use crate::job_tree::TreeKey;
 use crate::job_tree::TreeMove;
@@ -90,8 +89,8 @@ fn the_tree_keys_move_fold_and_open() {
     assert_eq!(tree_move(&rows, props, End), TreeMove::Select(last));
     // Right unfolds a folded node, then moves into it; Left folds, then moves out.
     assert_eq!(
-        tree_move(&rows, at(LIBRARY), Right),
-        TreeMove::Toggle(LIBRARY.into())
+        tree_move(&rows, props, Right),
+        TreeMove::Toggle("Properties of top".into())
     );
     assert_eq!(tree_move(&rows, setup, Right), TreeMove::Select(props));
     assert_eq!(
@@ -155,13 +154,24 @@ fn the_keyboard_walks_the_tree() {
         h.state().selection(),
         &Selection::Todo(crate::job_tree::Todo::Calculate("top".into()))
     );
-    // The library: Right unfolds it.
-    while focused_label(&h) != LIBRARY {
+    // The tools: Left folds them, Right unfolds them.
+    while focused_label(&h) != crate::job_tree::TOOLS {
         key(&mut h, Key::ArrowUp);
     }
-    assert_eq!(h.state().tree_row(LIBRARY).unwrap().folded, Some(true));
+    assert_eq!(
+        h.state().tree_row(crate::job_tree::TOOLS).unwrap().folded,
+        Some(false)
+    );
+    key(&mut h, Key::ArrowLeft);
+    assert_eq!(
+        h.state().tree_row(crate::job_tree::TOOLS).unwrap().folded,
+        Some(true)
+    );
     key(&mut h, Key::ArrowRight);
-    assert_eq!(h.state().tree_row(LIBRARY).unwrap().folded, Some(false));
+    assert_eq!(
+        h.state().tree_row(crate::job_tree::TOOLS).unwrap().folded,
+        Some(false)
+    );
     assert!(
         h.state().log()[from..]
             .iter()

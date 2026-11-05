@@ -35,8 +35,16 @@ impl Shell {
         self.basics.enter = None;
         ctx.data_mut(|d| d.insert_temp(history_id(), self.history_next()));
         // Nor while Export asks to recalculate (D61, M2b.23).
-        // Nor while the Preferences dialog is open (M2c.4).
-        if self.basics.prompt.is_some() || self.export_ui.ask.is_some() || self.prefs_open() {
+        // Nor while the Preferences dialog is open (M2c.4), nor the tool library's window or
+        // its prompts (M2d.7, M2d.8).
+        let library = &self.library;
+        let library_open =
+            library.window.is_some() || library.import.is_some() || library.update.is_some();
+        if self.basics.prompt.is_some()
+            || self.export_ui.ask.is_some()
+            || self.prefs_open()
+            || library_open
+        {
             return;
         }
         // While an operation's contours are chosen (M2d.1), its keys come first.
