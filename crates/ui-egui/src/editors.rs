@@ -768,6 +768,14 @@ impl Shell {
         );
         if let Some(st) = self.op_status_view(id) {
             theme::icon_text(ui, st.icon, st.color, format!("Status: {}", st.text));
+            // The switch is the eye on the operation's row in the job tree (M2d.4), not here.
+            if self.op_status(id) == Some(crate::OpStatus::Disabled) {
+                theme::hint(
+                    ui,
+                    "Not calculated and not in the program; its stock is left to the next \
+                     operation uncut. The eye on its row in the job tree switches it on.",
+                );
+            }
             if matches!(self.op_status(id), Some(crate::OpStatus::NotVerified(_))) {
                 theme::hint(
                     ui,

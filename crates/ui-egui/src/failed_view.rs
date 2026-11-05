@@ -89,6 +89,20 @@ impl Shell {
             })
             .unwrap_or_default();
         self.view.set_op_labels(labels);
+        // The operations switched off in the job tree (M2d.4): hidden at once, by a mask.
+        let off = self
+            .ws
+            .job
+            .as_ref()
+            .map(|j| {
+                (0..j.setups().len())
+                    .flat_map(|s| j.ops(s))
+                    .filter(|o| o["enabled"] == false)
+                    .filter_map(|o| o["id"].as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.view.set_ops_off(off);
     }
 
     /// *Locate* into playback: opens the selected setup's program paused at the step of oracle

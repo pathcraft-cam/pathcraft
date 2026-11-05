@@ -181,6 +181,11 @@ const SCREENS: &[&str] = &[
     // the facing's row dragged above the pocket, the line showing where it goes.
     "tree-bin",
     "tree-drag",
+    // An operation switched off from the job tree (M2d.4): the pocket job with a facing pass,
+    // calculated, then the facing switched off with its eye: its row dimmed with the eye
+    // struck, its toolpath hidden in the 3D view, the setup out of date; the facing selected,
+    // its editor saying where the switch is.
+    "tree-switched-off",
     // The stock by its size (M2c.3): the pocket's stock as its sizes and where the part sits
     // in it (no corners shown), and a new setup's stock as the part plus a margin.
     "stock-size",
@@ -404,7 +409,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Setup top");
             s.click("Fold Operations of top");
         }
-        "tree-bin" | "tree-drag" => {
+        "tree-bin" | "tree-drag" | "tree-switched-off" => {
             s.click("Add facing");
             for (label, text) in [
                 ("Operation name", "face"),
@@ -415,6 +420,10 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
                 s.type_into(label, text);
             }
             s.click("Add the operation");
+            if name == "tree-switched-off" {
+                s.click("Calculate all");
+                s.click("Switch off operation face");
+            }
             s.click("Operation face");
         }
         "tree-failed-operation" => {

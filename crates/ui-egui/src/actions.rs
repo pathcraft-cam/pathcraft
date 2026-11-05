@@ -158,9 +158,12 @@ pub const ACTIONS: &[Action] = &[
 /// open job or a new one, an example job opens; a job tool's *Save as preset for
 /// <material>* (M2b.25), the active setup's stock material; and the bin on an operation's row
 /// in the job tree (M2c.7, *Remove operation pocket*), which removes it with no question (Undo
-/// brings it back).
+/// brings it back), and the eye beside it (M2d.4, *Switch off operation pocket*, *Switch on
+/// operation pocket*), which switches it off or on with one `op.update` of its `enabled`.
 pub const ROWS: &[Action] = &[
     act(crate::job_tree::REMOVE_OP, &["op.remove"]),
+    act(crate::job_tree::SWITCH_OFF_OP, &["op.update"]),
+    act(crate::job_tree::SWITCH_ON_OP, &["op.update"]),
     act(crate::files::RECENT_JOB, &["job.open"]),
     act(
         crate::files::RECENT_PART,
@@ -397,7 +400,8 @@ pub enum When {
     /// (M2b.24).
     Unfocused,
     /// While no widget has keyboard focus, or a row of the job tree has it (*Delete*: it
-    /// removes the selected node, which is the focused row, M2b.24).
+    /// removes the selected node, which is the focused row, M2b.24; *H* switches the selected
+    /// operation off or on, M2d.4).
     UnfocusedOrTree,
     /// Only in a text field of an editor: *Enter* applies that editor.
     InEditorField,
@@ -458,6 +462,16 @@ pub const SHORTCUTS: &[Shortcut] = &[
             "Remove part",
             "Remove tool",
             "Remove setup",
+        ],
+        When::UnfocusedOrTree,
+    ),
+    // The selected operation switched off or on (M2d.4), as its eye does.
+    key(
+        PLAIN,
+        egui::Key::H,
+        &[
+            crate::job_tree::SWITCH_OFF_OP,
+            crate::job_tree::SWITCH_ON_OP,
         ],
         When::UnfocusedOrTree,
     ),
@@ -650,6 +664,13 @@ mod tests {
             Some("Alt+Down")
         );
         assert_eq!(text(crate::job_tree::REMOVE_OP).as_deref(), Some("Delete"));
+        // The eye's key (M2d.4), for both of its labels.
+        assert_eq!(text(crate::job_tree::SWITCH_OFF_OP).as_deref(), Some("H"));
+        assert_eq!(text(crate::job_tree::SWITCH_ON_OP).as_deref(), Some("H"));
+        assert_eq!(
+            tooltip("Switch off operation pocket").as_deref(),
+            Some("Runs op.update")
+        );
         assert_eq!(
             tooltip("Remove operation pocket").as_deref(),
             Some("Runs op.remove")

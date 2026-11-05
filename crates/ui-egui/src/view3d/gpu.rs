@@ -25,7 +25,8 @@ use std::sync::Mutex;
 /// The offscreen colour format; the colours in it are sRGB-encoded.
 pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-const UNIFORM_BYTES: usize = 64 + 16 + 16 + PALETTE_LEN * 16 + 16 + 16 + 16 + 16 + 16;
+const UNIFORM_BYTES: usize =
+    64 + 16 + 16 + PALETTE_LEN * 16 + 16 + 16 + 16 + 16 + 16 + super::buffers::OFF_WORDS * 4;
 
 /// What one frame of the view draws with.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -102,6 +103,9 @@ impl Uniforms {
         let [r, g, b, _] = self.background;
         for v in [r, g, b, super::failed::DIM] {
             out.extend_from_slice(&v.to_le_bytes());
+        }
+        for w in self.focus.off {
+            out.extend_from_slice(&w.to_le_bytes());
         }
         out
     }
@@ -895,6 +899,7 @@ mod tests {
             focus: super::OpFocus {
                 slot: 2,
                 only: true,
+                ..Default::default()
             },
             dashed: 1,
             dash_px: 18.0,
@@ -902,10 +907,10 @@ mod tests {
         };
         // mat4 + 2 × vec4 + 16 × vec4 + vec4<u32> + vec4 (the simulated stock) + vec4<u32>
         // (the focus and the dashed classes) + vec4 (the target and the dashes) + vec4 (the
-        // background and the dimming).
+        // background and the dimming) + 8 × vec4<u32> (the operations switched off, M2d.4).
         assert_eq!(
             u.bytes([8, 6]).len(),
-            64 + 32 + 256 + 16 + 16 + 16 + 16 + 16
+            64 + 32 + 256 + 16 + 16 + 16 + 16 + 16 + 128
         );
         assert_eq!(u.bytes([8, 6]).len(), super::UNIFORM_BYTES);
         let with = u.bytes_with_stock(Some([1.0, -2.0]), [640, 480]);
@@ -916,7 +921,8 @@ mod tests {
                 .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
                 .collect()
         };
-        let stock = super::UNIFORM_BYTES - 64;
+        let off = super::UNIFORM_BYTES - super::super::buffers::OFF_WORDS * 4;
+        let stock = off - 64;
         assert_eq!(f32s(stock), [1.0, -2.0, 1.0, 0.0]);
         let focus: Vec<u32> = with[stock + 16..stock + 32]
             .chunks(4)
@@ -929,5 +935,47 @@ mod tests {
             [640.0, 480.0, 18.0, super::super::buffers::DASH_ON]
         );
         assert_eq!(f32s(stock + 48)[3], super::super::failed::DIM);
+        // No operation switched off.
+        assert!(with[off..].iter().all(|b| *b == 0));
+    }
+
+    /// The operations switched off (M2d.4) are the block's last words, slot 1 in bit 0 of the
+    /// first; the shader declares as many and tests the slots up to [`OFF_SLOTS`].
+    #[test]
+    fn the_switched_off_slots_end_the_uniform_block() {
+        use super::super::buffers::OFF_SLOTS;
+        use super::super::buffers::OFF_WORDS;
+        let mut focus = super::OpFocus::default();
+        assert!(focus.set_off(1));
+        assert!(focus.set_off(34));
+        assert!(focus.set_off(OFF_SLOTS as u32));
+        assert!(!focus.set_off(0));
+        assert!(!focus.set_off(OFF_SLOTS as u32 + 1));
+        let u = super::Uniforms {
+            view_proj: [[0.0; 4]; 4],
+            eye: [0.0; 3],
+            palette: [[0.0; 4]; super::PALETTE_LEN],
+            part_color: [0.0; 4],
+            background: [0.0; 4],
+            visible: 0,
+            show_mesh: true,
+            focus,
+            dashed: 0,
+            dash_px: 0.0,
+            lod: None,
+        };
+        let bytes = u.bytes([8, 6]);
+        let words: Vec<u32> = bytes[super::UNIFORM_BYTES - OFF_WORDS * 4..]
+            .chunks(4)
+            .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        assert_eq!(words.len(), OFF_WORDS);
+        assert_eq!(words[0], 1);
+        assert_eq!(words[1], 1 << 1);
+        assert_eq!(words[OFF_WORDS - 1], 1 << 31);
+        assert!(words[2..OFF_WORDS - 1].iter().all(|w| *w == 0));
+        let src = include_str!("view3d.wgsl");
+        assert!(src.contains(&format!("off: array<vec4<u32>, {}>", OFF_WORDS / 4)));
+        assert!(src.contains(&format!("slot <= {OFF_SLOTS}u")));
     }
 }

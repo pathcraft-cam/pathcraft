@@ -377,3 +377,76 @@ fn a_failing_recalculation_exports_nothing_and_says_why() {
     h.get_by_label(&why);
     assert!(h.state().export_toast().is_none());
 }
+
+/// M2d.4: an operation switched off in the job tree makes its setup's program out of date, so
+/// export asks to recalculate first (D61) and never writes the program calculated with it: after
+/// *Recalculate* the file written is the program the oracle verified without the operation, its
+/// tool's file and lines gone. Switched on again, the next export asks again and writes both.
+#[test]
+fn a_switched_off_operation_is_left_out_of_the_exported_program() {
+    let files = block_files();
+    let dialog = FakeDialog::default();
+    let mut h = ui_with(&files, None, Some(&dialog));
+    open(&mut h, two_tool_job());
+    click(&mut h, "Calculate all");
+    assert_eq!(h.state().export_block(), None);
+    let before: Vec<String> = h
+        .state()
+        .program_files("top")
+        .into_iter()
+        .map(|(_, t)| t.to_owned())
+        .collect();
+    assert_eq!(before.len(), 2, "one file per tool");
+    assert!(before[1].contains("T2"), "{}", before[1]);
+
+    let from = h.state().log().len();
+    click(&mut h, "Switch off operation op-2");
+    assert_eq!(
+        commands(&h, from),
+        ["op.update"],
+        "no calculation, no export"
+    );
+    assert!(matches!(
+        h.state().export_block(),
+        Some(ExportBlock::OutOfDate(_))
+    ));
+    click(&mut h, "Export");
+    click(&mut h, "Export G-code…");
+    let ask = h.state().recalculate_prompt().cloned().unwrap();
+    assert_eq!(ask.setup, "top");
+    assert!(files.written().is_empty(), "nothing before the answer");
+    dialog.pick("/out/block.nc");
+    click(&mut h, RECALCULATE);
+    let runs: Vec<Value> = h.state().log()[from..]
+        .iter()
+        .filter(|r| r.id == "job.run")
+        .map(|r| r.params.clone())
+        .collect();
+    assert_eq!(
+        runs,
+        [
+            json!({ "session": true, "setup": "top" }),
+            json!({ "session": true, "setup": "top", "output": "/out/block.nc" }),
+        ]
+    );
+    // One tool left: one file, the newly verified program, without T2's lines.
+    assert_eq!(files.written(), ["/out/block.nc"]);
+    let shown = h.state().program_files("top");
+    assert_eq!(shown.len(), 1);
+    let written = String::from_utf8(files.get("/out/block.nc").unwrap()).unwrap();
+    assert_eq!(written, shown[0].1, "the program the oracle verified");
+    assert!(!written.contains("T2"), "{written}");
+    assert!(written.lines().count() < before.iter().map(|t| t.lines().count()).sum());
+    assert_eq!(h.state().export_block(), None);
+
+    // Switched on again: out of date, asked again, both tools written.
+    click(&mut h, "Switch on operation op-2");
+    click(&mut h, "Export G-code…");
+    assert!(h.state().recalculate_prompt().is_some());
+    dialog.pick("/out/again.nc");
+    click(&mut h, RECALCULATE);
+    assert_eq!(
+        files.written(),
+        ["/out/again.T1.nc", "/out/again.T2.nc", "/out/block.nc"]
+    );
+}
