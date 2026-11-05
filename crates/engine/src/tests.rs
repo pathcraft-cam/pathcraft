@@ -176,6 +176,7 @@ fn command_list_and_describe() {
             "toolpath.generate",
             "tools.check",
             "tools.load",
+            "tools.save",
             "view.scene"
         ]
     );

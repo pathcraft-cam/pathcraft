@@ -1,4 +1,4 @@
-//! Tests of `tools.load` and `tools.check` (M2b.25), and of the demo tools' numbers against
+//! Tests of `tools.load`, `tools.check` (M2b.25) and `tools.save` (M2d.7), and of the demo tools' numbers against
 //! their sources: every preset is worked out again here from the handbooks' values and the
 //! formulas of `pathcraft_job`'s `demo_tools` module.
 
@@ -123,6 +123,77 @@ fn check_points_into_the_library_param() {
     lib["tools"][1]["presets"][0]["cut"] = json!(1000);
     let v = call("tools.check", &[], json!({ "library": lib })).unwrap();
     assert_eq!(v["value"]["demo"], json!(false));
+}
+
+/// `tools.save` (M2d.7) writes the library as `tools.check` hands it out, through the host;
+/// `tools.load` reads the file back as the same library (an export and its import).
+#[test]
+fn save_writes_a_library_that_loads_back() {
+    let r = Registry::new();
+    let mut ctx = ctx_with(&[]);
+    let mut lib = serde_json::to_value(pathcraft_job::demo_library()).unwrap();
+    // A tool without a T number, another with one of a second tool's.
+    lib["tools"][0]["tool"]
+        .as_object_mut()
+        .unwrap()
+        .remove("number");
+    lib["tools"][2]["tool"]["number"] = json!(2);
+    let checked = r
+        .invoke(&mut ctx, "tools.check", json!({ "library": lib }))
+        .unwrap();
+    let saved = r
+        .invoke(
+            &mut ctx,
+            "tools.save",
+            json!({ "library": lib, "path": "out/my-tools.json" }),
+        )
+        .unwrap();
+    let text = checked["value"]["text"].as_str().unwrap();
+    assert_eq!(saved["value"]["path"], json!("out/my-tools.json"));
+    assert_eq!(saved["value"]["bytes"], json!(text.len()));
+    assert_eq!(saved["value"]["tools"], json!(4));
+    assert_eq!(
+        saved["value"]["sha256"],
+        json!(crate::sha256::hex(text.as_bytes()))
+    );
+    let back = r
+        .invoke(
+            &mut ctx,
+            "tools.load",
+            json!({ "path": "out/my-tools.json" }),
+        )
+        .unwrap();
+    assert_eq!(back["value"]["text"], json!(text));
+    assert_eq!(back["value"]["library"], checked["value"]["library"]);
+    assert!(back["value"]["library"]["tools"][0]["tool"]["number"].is_null());
+}
+
+/// A library with a problem is not written: the error points into the param, and the file
+/// is not there.
+#[test]
+fn save_refuses_a_bad_library_and_writes_nothing() {
+    let r = Registry::new();
+    let mut ctx = ctx_with(&[]);
+    let mut lib = serde_json::to_value(pathcraft_job::demo_library()).unwrap();
+    lib["tools"][1]["tool"]["cutter"]["d"] = json!(-1);
+    let e = r
+        .invoke(
+            &mut ctx,
+            "tools.save",
+            json!({ "library": lib, "path": "bad.json" }),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, code::INVALID_TOOL_LIBRARY);
+    assert_eq!(
+        e.location,
+        Some(crate::Location::Param {
+            pointer: "/library/tools/1/tool/cutter/d".into()
+        })
+    );
+    let e = r
+        .invoke(&mut ctx, "tools.load", json!({ "path": "bad.json" }))
+        .unwrap_err();
+    assert_eq!(e.code, code::IO);
 }
 
 // ---------------------------------------------------------------------------------------------
