@@ -543,6 +543,7 @@ impl Shell {
         self.note_ui(ui.ctx(), central);
         self.prompt_ui(ui.ctx());
         self.recalculate_prompt_ui(ui.ctx());
+        self.import_prompt_ui(ui.ctx());
         self.prefs_ui(ui.ctx());
         self.title_ui(ui.ctx());
         // The keyboard focus, visible on whatever widget has it (M2b.24).

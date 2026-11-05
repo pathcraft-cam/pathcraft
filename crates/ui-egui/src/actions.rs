@@ -127,6 +127,17 @@ pub const ACTIONS: &[Action] = &[
     act("Add to job", &["job.edit"]),
     act("Save to library", &["tools.check"]),
     act("Remove from library", &["tools.check"]),
+    // Library files (M2d.7): the dialog picks the file; an import reads and checks it, then
+    // stores the merged library at once, or after the prompt's answer when tools of the file
+    // clash with the user's (its Cancel imports nothing and runs nothing); an export writes
+    // the library through the engine's host. A library tool's T number is checked and stored
+    // as every change of the library.
+    act(crate::tool_library::IMPORT, &["tools.load", "tools.check"]),
+    act(crate::tool_library::KEEP_MINE, &["tools.check"]),
+    act(crate::tool_library::TAKE_THEIRS, &["tools.check"]),
+    act(crate::tool_library::KEEP_BOTH, &["tools.check"]),
+    act(crate::tool_library::EXPORT, &["tools.save"]),
+    act(crate::tool_library::APPLY_NUMBER, &["tools.check"]),
     // 3D view, and its playback bar (M2.6). Simulate is also the ribbon's Simulation tab's
     // button, under the same name (M2b.19).
     act(crate::ribbon::SIMULATE, &["sim.stock"]),

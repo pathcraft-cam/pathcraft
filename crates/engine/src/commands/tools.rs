@@ -1,9 +1,11 @@
-//! `tools.load` and `tools.check`: the user's tool library, `pathcraft.tools/1` (D58,
-//! architecture §3 and §9.1).
+//! `tools.load`, `tools.check` and `tools.save`: the user's tool library, `pathcraft.tools/1`
+//! (D58, architecture §3 and §9.1).
 //!
 //! The library is a file of the front end's (the desktop app keeps it in the user's
 //! configuration directory); these commands read and check its text, and hand out the demo
-//! tools of a fresh installation, so every front end reads it with the one parser. Copying a
+//! tools of a fresh installation, so every front end reads it with the one parser. A library
+//! file of the user's is imported with `tools.load` and its `path`, and exported with
+//! `tools.save` (M2d.7), which checks the library and writes it through the host. Copying a
 //! library tool into a job is `job.edit` with the tool's entry (`LibraryTool::entry`).
 
 use crate::Command;
@@ -27,6 +29,7 @@ use serde_json::json;
 
 pub struct Load;
 pub struct Check;
+pub struct Save;
 
 /// Where `tools.load` reads the library from: `text`, or a file at `path`; neither gives the
 /// demo tools.
@@ -49,6 +52,26 @@ pub struct LoadParams {
 pub struct CheckParams {
     /// The library, as `tools.load` hands it out, edited.
     pub library: Value,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SaveParams {
+    /// The library, as `tools.load` hands it out.
+    pub library: Value,
+    /// The file to write, through the host (atomically: nothing is left half written).
+    pub path: String,
+}
+
+/// A library file written.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct LibrarySaved {
+    pub path: String,
+    pub bytes: usize,
+    /// SHA-256 of the written bytes, hex.
+    pub sha256: String,
+    /// The number of tools written.
+    pub tools: usize,
 }
 
 /// A library that passed every check.
@@ -269,17 +292,91 @@ impl Command for Check {
     }
 
     fn run(_: &mut Ctx, p: CheckParams) -> Result<Output<LibraryOut>, CommandError> {
-        let param = |l: &pathcraft_job::Location| match l {
-            pathcraft_job::Location::Pointer(ptr) => Location::Param {
-                pointer: format!("/library{ptr}"),
-            },
-            pathcraft_job::Location::Line { .. } => Location::Param {
-                pointer: "/library".to_owned(),
-            },
-        };
         let library =
             ToolLibrary::from_json(&p.library.to_string()).map_err(|errs| invalid(&errs, param))?;
         Ok(Output::new(LibraryOut::new(library, false)))
+    }
+}
+
+/// The problems of the library param, under `/library`.
+fn param(l: &pathcraft_job::Location) -> Location {
+    match l {
+        pathcraft_job::Location::Pointer(ptr) => Location::Param {
+            pointer: format!("/library{ptr}"),
+        },
+        pathcraft_job::Location::Line { .. } => Location::Param {
+            pointer: "/library".to_owned(),
+        },
+    }
+}
+
+impl Command for Save {
+    const ID: &'static str = "tools.save";
+    type Params = SaveParams;
+    type Output = LibrarySaved;
+
+    fn docs() -> CommandDocs {
+        CommandDocs {
+            summary: "Check a tool library (pathcraft.tools/1) and write it to a file.".into(),
+            body: "Exports the library as a file another installation imports with                    `tools.load` and its `path`: checked as `tools.check` checks it, then                    written through the host as the file `tools.check` hands out (pretty JSON,                    keys in a fixed order, a final newline), atomically. A library with a                    problem is `invalid_tool_library` with every problem at its place under                    `/library`, and nothing is written; a file that cannot be written is `io`."
+                .into(),
+            read_only: false,
+            examples: vec![
+                Example {
+                    title: "Export a library with one tool".into(),
+                    before: vec![],
+                    params: json!({ "library": example_library(), "path": "my-tools.json" }),
+                    expect: Expect::Ok(None),
+                },
+                Example {
+                    title: "A library without T numbers: they are optional in a library".into(),
+                    before: vec![],
+                    params: json!({ "library": {
+                        "schema": "pathcraft.tools/1",
+                        "tools": [{
+                            "id": "flat3",
+                            "tool": {
+                                "name": "3 mm flat", "cutter": { "kind": "flat", "d": 3 },
+                                "flute_length": 12, "shank_d": 3, "stickout": 20,
+                                "gauge_length": 60, "flutes": 2, "center_cutting": true
+                            }
+                        }]
+                    }, "path": "small.json" }),
+                    expect: Expect::Ok(None),
+                },
+                Example {
+                    title: "A library with a broken tool is not written".into(),
+                    before: vec![],
+                    params: json!({ "library": {
+                        "schema": "pathcraft.tools/1",
+                        "tools": [{ "id": "flat6", "tool": { "name": "no dimensions" } }]
+                    }, "path": "broken.json" }),
+                    expect: Expect::Error(code::INVALID_TOOL_LIBRARY.into()),
+                },
+            ],
+        }
+    }
+
+    fn run(ctx: &mut Ctx, p: SaveParams) -> Result<Output<LibrarySaved>, CommandError> {
+        let library =
+            ToolLibrary::from_json(&p.library.to_string()).map_err(|errs| invalid(&errs, param))?;
+        let text = library.to_json();
+        ctx.host.write(&p.path, text.as_bytes()).map_err(|e| {
+            CommandError::new(code::IO, format!("cannot write {}: {e}", p.path)).at(
+                Location::File {
+                    path: p.path.clone(),
+                    pointer: None,
+                    line: None,
+                    column: None,
+                },
+            )
+        })?;
+        Ok(Output::new(LibrarySaved {
+            bytes: text.len(),
+            sha256: crate::sha256::hex(text.as_bytes()),
+            tools: library.tools.len(),
+            path: p.path,
+        }))
     }
 }
 

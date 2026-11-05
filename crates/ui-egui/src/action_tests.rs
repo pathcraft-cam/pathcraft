@@ -181,6 +181,40 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Tool flat6.35");
     s.click("Save as preset for aluminium");
     s.click("Save to library");
+    // Library files (M2d.7): the library exported; imported with a tool removed (merged at
+    // once); with a tool's T number cleared or changed, imported again: the prompt's answers,
+    // each with a new tool where it needs one to store anything, and its Cancel.
+    {
+        use crate::tool_library::*;
+        s.click(crate::job_tree::LIBRARY);
+        dialog.pick("/w/tools.json");
+        s.click(EXPORT);
+        s.click("Library tool ball6.35");
+        s.click("Remove from library");
+        dialog.pick("/w/tools.json");
+        s.click(IMPORT);
+        s.click("Library tool flat3");
+        s.type_into(NUMBER_FIELD, "");
+        s.click(APPLY_NUMBER);
+        s.click(crate::job_tree::LIBRARY);
+        dialog.pick("/w/tools.json");
+        s.click(IMPORT);
+        s.click(TAKE_THEIRS);
+        s.click("Library tool flat3");
+        s.type_into(NUMBER_FIELD, "9");
+        s.click(APPLY_NUMBER);
+        s.click("Library tool ball6.35");
+        s.click("Remove from library");
+        dialog.pick("/w/tools.json");
+        s.click(IMPORT);
+        s.click(KEEP_MINE);
+        dialog.pick("/w/tools.json");
+        s.click(IMPORT);
+        s.click(KEEP_BOTH);
+        dialog.pick("/w/tools.json");
+        s.click(IMPORT);
+        s.click(crate::basics::CANCEL);
+    }
 
     // The machine: another one from the library, undone, redone and undone.
     s.click(crate::job_tree::MACHINE);
@@ -713,6 +747,7 @@ fn every_ui_action_maps_to_a_registry_id() {
         "/w/job.json",
         "/w/job2.pcjob.json",
         "/w/job3.json",
+        "/w/tools.json",
     ] {
         assert!(main.files.contains_key(f), "{f}");
     }

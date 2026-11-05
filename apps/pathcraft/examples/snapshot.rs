@@ -51,6 +51,8 @@ const BLOCK_PATH: &str = "/w/block.stl";
 const STEP_PATH: &str = "/w/bracket.step";
 /// A file named `.stl` that is no STL (24 bytes, too short for the binary header).
 const BROKEN_PATH: &str = "/w/broken.stl";
+/// The library file the import's screen picks (M2d.7).
+const THEIR_TOOLS: &str = "/w/their-tools.json";
 const BROKEN_STL: &[u8] = b"this is not an STL file\n";
 
 /// The screens, by name.
@@ -185,6 +187,11 @@ const SCREENS: &[&str] = &[
     // empty space, the inspector showing the job's overview (its name, machine, part, the
     // setup's program passed, nothing missing).
     "job-overview",
+    // Library files (M2d.7): the tool library's node with Import library… and Export
+    // library…; an import whose file has a tool of the library's id with other values (the
+    // demo flat3 without a T number) and a new one, the prompt asking what to do.
+    "tools-overview",
+    "tools-import-clash",
 ];
 
 /// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
@@ -347,6 +354,14 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Job");
             s.click("Show tool library");
             s.click("Library tool flat6.35");
+        }
+        "tools-overview" | "tools-import-clash" => {
+            s.click("Job");
+            s.click("Show tool library");
+            s.click("Tool library");
+            if name == "tools-import-clash" {
+                s.click(pathcraft_ui_egui::tool_library::IMPORT);
+            }
         }
         "machine" => s.click("Machine of the job"),
         "op-library-tool" => {
@@ -642,6 +657,23 @@ fn render_state() -> Result<egui_wgpu::RenderState, String> {
     Ok(state)
 }
 
+/// A library file for the import's screen (M2d.7): the demo flat3 without its T number, and
+/// a tool the demo library does not have.
+fn their_tools() -> String {
+    let mut lib = pathcraft_job::demo_library();
+    lib.tools.truncate(1);
+    let mut new = lib.tools[0].clone();
+    lib.tools[0].tool.number = None;
+    new.id = "flat3-long".to_owned();
+    new.tool.name = "3 mm flat end mill, long reach".to_owned();
+    new.tool.stickout = 35.0;
+    new.tool.gauge_length = 75.0;
+    new.demo = false;
+    new.notes.clear();
+    lib.tools.push(new);
+    lib.to_json()
+}
+
 fn render(name: &str, out: &str, size: [f32; 2]) -> Result<(), String> {
     let state = render_state()?;
     let info = state.adapter.get_info();
@@ -657,7 +689,15 @@ fn render(name: &str, out: &str, size: [f32; 2]) -> Result<(), String> {
     host.files.insert(STEP_PATH.to_owned(), step.into_bytes());
     host.files
         .insert(BROKEN_PATH.to_owned(), BROKEN_STL.to_vec());
+    host.files
+        .insert(THEIR_TOOLS.to_owned(), their_tools().into_bytes());
     let mut shell = pathcraft_ui_egui::harness::shell_with(host).with_gpu_view();
+    // The import's screen picks the library file through a dialog (M2d.7).
+    if name == "tools-import-clash" {
+        let dialog = pathcraft_ui_egui::harness::FakeDialog::default();
+        dialog.pick(THEIR_TOOLS);
+        shell = shell.with_dialog(Box::new(dialog));
+    }
     // The tool library's screens with a settings store, as the app has, where the library is
     // kept (M2b.25); empty, so the demo tools show.
     // The preferences' screen with one too (M2c.4), where the preferences are kept.

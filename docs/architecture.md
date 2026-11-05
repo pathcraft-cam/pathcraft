@@ -250,7 +250,10 @@ Job { schema: "pathcraft.job/1", $schema }
 The user's tool library (`pathcraft.tools/1`, D58; `crates/job/src/library.rs`) holds the job's
 tool entries with a demo mark and notes. A tool added to a job is copied into it, so a job stays
 complete on its own. A preset marked `demo: true` is demo data PathCraft ships, to be checked
-against the tool maker's figures.
+against the tool maker's figures. T numbers are unique among a job's tools (`duplicate_id`); in
+the library a tool's `number` is optional and may repeat, since a T number is a slot of the
+machine a job runs on: a copy into a job keeps its number where no job tool has it and gets the
+next one after the job's highest otherwise (`pathcraft_job::job_number`).
 
 **Frames.** Three frames, each in mm:
 
@@ -1215,7 +1218,9 @@ playback.
 **The tool library** (D58). Tools live in a persistent library in the user's configuration directory
 (`pathcraft.tools/1`, `pathcraft_job::ToolLibrary`, §3), read with caps and checked with the job
 validator's tool checks through `tools.load` and `tools.check`, the parser CLI and MCP share. A tool
-added to a job is copied into it, so a job stays complete on its own. The demo tools of a fresh
+added to a job is copied into it, so a job stays complete on its own. Library files of the user's
+are imported with `tools.load` and merged (a clash of ids asks once per import) and exported with
+`tools.save`, which writes through the host (`tool_library.rs`). The demo tools of a fresh
 installation take their presets from cited public sources (`crates/job/src/demo_tools.rs`,
 `ATTRIBUTION.md`), never a vendor's library (rule 8), each marked as demo data to check against the
 tool maker's figures. An unreadable library is kept aside, never overwritten unread

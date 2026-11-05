@@ -76,7 +76,8 @@ fn field_pointer(base: &str, field: &str) -> String {
 }
 
 /// The problems of one tool entry at `at` (in a job or a tool library): its physical data, its
-/// T number and its feed presets. Ids and the uniqueness of T numbers are the caller's.
+/// T number and its feed presets. Ids and the uniqueness of T numbers are the caller's: a
+/// job's T numbers are unique ([`Job::validate`], `duplicate_id`), a library's need not be.
 pub(crate) fn tool_problems(at: &str, tool: &Tool, presets: &[FeedPreset]) -> Vec<DataError> {
     let mut e = Errors(Vec::new());
     let tool_at = ptr(at, "tool");

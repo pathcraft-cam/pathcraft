@@ -49,6 +49,7 @@
 
 use crate::FeedPreset;
 use crate::LibraryTool;
+use crate::LibraryToolData;
 use crate::Material;
 use crate::TOOLS_SCHEMA;
 use crate::ToolLibrary;
@@ -125,7 +126,7 @@ pub fn demo_library() -> ToolLibrary {
     let quarter = [19.0, 30.0, 70.0];
     let with_presets = |id: &str, t: Tool| LibraryTool {
         id: id.to_owned(),
-        tool: t,
+        tool: LibraryToolData::from_tool(t),
         presets: vec![aluminium(), acrylic()],
         demo: true,
         notes: PRESET_NOTES.to_owned(),
@@ -136,13 +137,13 @@ pub fn demo_library() -> ToolLibrary {
         tools: vec![
             LibraryTool {
                 id: "flat3".to_owned(),
-                tool: tool(
+                tool: LibraryToolData::from_tool(tool(
                     1,
                     "3 mm flat end mill, 2 flutes (demo)",
                     Cutter::Flat { d: 3.0 },
                     3.0,
                     [12.0, 20.0, 60.0],
-                ),
+                )),
                 presets: Vec::new(),
                 demo: true,
                 notes: "Demo tool (D58) without feed presets: the public tables PathCraft's \
