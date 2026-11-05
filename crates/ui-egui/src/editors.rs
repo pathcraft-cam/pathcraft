@@ -325,7 +325,9 @@ impl Shell {
     /// editor).
     ///
     /// The footer (M2b.20) holds *Apply* (or *Add*) and *Cancel* under a line that says whether
-    /// the form has unsaved changes; it stays at the bottom of the panel's view while the form
+    /// the form has unsaved changes, and in an existing item's editor *Delete* (M2d.6), which
+    /// runs what the item's other remove actions run (one undo step, no question) and drops
+    /// the form's edits with it; it stays at the bottom of the panel's view while the form
     /// runs on below it ([`footer_ui`]). There is no *Revert* (M2c.2): an existing item's
     /// *Cancel* loads the form again from `source`, runs no command and keeps the editor open;
     /// a new item's closes it. Leaving a field (a text field losing its focus, a choice or a
@@ -370,15 +372,32 @@ impl Shell {
             locating,
             choosing,
         };
-        let clicked = footer_ui(ui, key, top, state, apply, close);
+        // An existing item's editor deletes it (M2d.6); a new item's Cancel discards it, and
+        // the job's own editor has nothing to delete.
+        let item = match (place, close) {
+            (Place::At(ptr), None) => item_kind(ptr).zip(source["id"].as_str()),
+            _ => None,
+        };
+        let buttons = FooterButtons {
+            apply,
+            close,
+            delete: item.map(|(kind, _)| delete_label(kind)),
+        };
+        let clicked = footer_ui(ui, key, top, state, &buttons);
         let left = std::mem::take(&mut form.left);
         if requested.is_some() {
             self.start_geometry_mode(key);
             return (None, false);
         }
-        if clicked.cancel {
+        if clicked.cancel || clicked.delete {
             // Choosing the operation's contours ends as Cancel (M2d.1).
             self.cancel_geometry_mode_of(key);
+        }
+        if let (true, Some((kind, id))) = (clicked.delete, item) {
+            // Its edits go with it: an undo brings the item back as it was in the job.
+            self.ws.forms.remove(key);
+            self.delete_item(kind, id);
+            return (None, false);
         }
         let Some(form) = self.ws.forms.get_mut(key) else {
             return (None, false);
@@ -1039,18 +1058,6 @@ impl Shell {
         if let Some(new) = built {
             self.patch_checked(&key, &fields, &place, &part, &new, &format!("part {id}"));
         }
-        let hover = crate::actions::with_shortcut(
-            ui.ctx(),
-            "Removes the part from the job (runs job.edit)",
-            "Remove part",
-        );
-        if ui
-            .add(ActionButton::new("Remove part").icon(Icon::Remove))
-            .on_hover_text(hover)
-            .clicked()
-        {
-            self.remove_part(id);
-        }
     }
 
     /// An apply that changes nothing: said, and the form `key` loaded again from `source`, so
@@ -1198,8 +1205,8 @@ impl Shell {
     }
 
     /// A tool of the job (a node of the job tree, M2b.17): how it stands to the user's library
-    /// and what can be done about it (M2b.25, M2d.8), its editor (`job.edit`) and *Remove
-    /// tool*.
+    /// and what can be done about it (M2b.25, M2d.8), its editor (`job.edit`), whose footer's
+    /// *Delete* removes it (M2d.6).
     fn tool_editor(&mut self, ui: &mut Ui, id: &str) {
         let Some(j) = &self.ws.job else { return };
         let tools = j.job["tools"].as_array().cloned().unwrap_or_default();
@@ -1219,21 +1226,22 @@ impl Shell {
             // A renamed tool stays selected under its new Name (M2c.1).
             self.patch_checked(&key, &fields, &place, &old, &new, &format!("tool {id}"));
         }
-        let hover = crate::actions::with_shortcut(
-            ui.ctx(),
-            "Removes the tool from the job (runs job.edit)",
-            "Remove tool",
-        );
-        if ui
-            .add(ActionButton::new("Remove tool").icon(Icon::Remove))
-            .on_hover_text(hover)
-            .clicked()
-        {
-            self.remove_tool(id);
+    }
+
+    /// *Delete* in the footer of an existing item's editor (M2d.6): what the item's other
+    /// remove actions run, one undo step, no question. An operation as the bin on its row
+    /// (`op.remove`), a setup as *Remove setup*, a part and a tool with one `job.edit`.
+    fn delete_item(&mut self, kind: &str, id: &str) {
+        match kind {
+            "operation" => self.remove_operation(id),
+            "setup" => self.remove_setup_named(id),
+            "part" => self.remove_part(id),
+            "tool" => self.remove_tool(id),
+            _ => {}
         }
     }
 
-    /// *Remove tool* (the inspector's button and Delete): `job.edit` removing it.
+    /// *Delete tool* (the editor's footer and the Delete key): `job.edit` removing it.
     pub(crate) fn remove_tool(&mut self, id: &str) {
         let Some(i) = self.ws.job.as_ref().and_then(|j| j.position("tools", id)) else {
             return;
@@ -1414,6 +1422,35 @@ struct FooterState {
 struct FooterClicks {
     apply: bool,
     cancel: bool,
+    delete: bool,
+}
+
+/// The buttons of an editor's footer, by their accessibility names; each shows only the first
+/// word of its name ([`short_text`], M2d.6).
+#[derive(Debug, Clone)]
+struct FooterButtons<'a> {
+    /// "Apply operation", or a new item's "Add the operation".
+    apply: &'a str,
+    /// A new item's cancel button ("Cancel new tool"), which closes its editor; `None` for an
+    /// existing item's ([`cancel_label`]).
+    close: Option<&'a str>,
+    /// An existing item's *Delete* ([`delete_label`]); `None` where there is nothing to delete
+    /// (a new item, the job).
+    delete: Option<String>,
+}
+
+/// The text a footer button named `name` shows: its first word, "Apply" for "Apply
+/// operation", "Add" for "Add the operation", "Cancel" for "Cancel new tool" (M2d.6). The
+/// name stays its accessibility label and heads its tooltip, so that editors shown together
+/// and the tests keep the buttons apart.
+pub(crate) fn short_text(name: &str) -> &str {
+    name.split(' ').next().unwrap_or(name)
+}
+
+/// *Delete*'s label in the editor of an existing `kind` (`job.references`' word: operation,
+/// setup, part, tool; M2d.6): "Delete operation".
+pub(crate) fn delete_label(kind: &str) -> String {
+    format!("Delete {kind}")
 }
 
 /// *Cancel*'s label in the editor of an existing item whose apply button is `apply` (M2c.2):
@@ -1434,7 +1471,9 @@ pub(crate) const SAVED: &str = "No unsaved changes";
 /// An editor's footer (M2b.20, review E3): whether the form has unsaved changes, then its
 /// apply button and *Cancel* (M2c.2): labelled `close` in a new item's editor, where it closes
 /// the editor; in an existing item's ([`cancel_label`]) it drops the edits and is enabled while
-/// there are changes. Its
+/// there are changes. An existing item's has *Delete* at the row's other end ([`delete_label`],
+/// M2d.6). The buttons show one word each ("Apply", "Add", "Cancel", "Delete",
+/// [`short_text`]) and keep their specific names as accessibility labels. Its
 /// room is kept after the form; while that place lies below the view of the panel (`ui`'s clip
 /// rectangle, the scroll area's view), the footer is drawn at the bottom of the view instead,
 /// over the fields, never above the form's top `form_top`: the buttons stay in view however
@@ -1444,9 +1483,14 @@ fn footer_ui(
     key: &str,
     form_top: f32,
     state: FooterState,
-    apply: &str,
-    close: Option<&str>,
+    buttons: &FooterButtons<'_>,
 ) -> FooterClicks {
+    let FooterButtons {
+        apply,
+        close,
+        delete,
+    } = buttons;
+    let (apply, close) = (*apply, *close);
     let id = egui::Id::unique(("editor-footer", key));
     let gap = theme::space::S;
     let guess = 2.0 * ui.spacing().interact_size.y + 3.0 * gap;
@@ -1506,19 +1550,27 @@ fn footer_ui(
     child.add_space(theme::space::XS);
     let mut clicked = FooterClicks::default();
     let narrow = width < 290.0;
-    child.horizontal_wrapped(|ui| {
-        let hover = crate::actions::with_shortcut(ui.ctx(), "Applies the editor", apply);
+    child.horizontal(|ui| {
+        let hover =
+            crate::actions::with_shortcut(ui.ctx(), &format!("{apply}: applies the editor"), apply);
         clicked.apply = ui
-            .add(ActionButton::new(apply).icon(Icon::Verified).primary())
+            .add(
+                ActionButton::new(short_text(apply))
+                    .named(apply)
+                    .icon(Icon::Verified)
+                    .primary(),
+            )
             .on_hover_text(hover)
             .clicked();
-        // Its icon alone where a panel is too narrow for both buttons on one line; its label
+        // Its icon alone where a panel is too narrow for the buttons on one line; its label
         // stays its accessibility label and heads its tooltip.
         let label = close.map_or_else(|| cancel_label(apply), str::to_owned);
         let button = if narrow {
             ActionButton::icon_only(Icon::Close, &label)
         } else {
-            ActionButton::new(&label).icon(Icon::Close)
+            ActionButton::new(short_text(&label))
+                .named(&label)
+                .icon(Icon::Close)
         };
         clicked.cancel = if close.is_some() {
             ui.add(button)
@@ -1535,6 +1587,28 @@ fn footer_ui(
                 .on_disabled_hover_text(format!("{label}: nothing to cancel, no field was changed"))
                 .clicked()
         };
+        // *Delete* at the other end, quiet, away from *Apply* (M2d.6).
+        if let Some(name) = delete {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let button = if narrow {
+                    ActionButton::icon_only(Icon::Remove, name)
+                } else {
+                    ActionButton::new(short_text(name))
+                        .named(name)
+                        .icon(Icon::Remove)
+                };
+                let what = crate::actions::with_shortcut(
+                    ui.ctx(),
+                    "Removes it from the job, with no question: Undo brings it back",
+                    name,
+                );
+                let runs = crate::actions::tooltip(name).unwrap_or_default();
+                clicked.delete = ui
+                    .add(button.tone(theme::Tone::Quiet))
+                    .on_hover_text(format!("{name}\n{what}\n{runs}"))
+                    .clicked();
+            });
+        }
     });
     let used = child.min_rect().height() + gap;
     if (used - height).abs() > 0.5 {

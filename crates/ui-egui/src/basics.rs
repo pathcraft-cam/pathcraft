@@ -283,7 +283,7 @@ impl Shell {
         }
     }
 
-    /// *Remove part* (the inspector's button and Delete): `job.edit` removing it.
+    /// *Delete part* (the editor's footer, M2d.6, and the Delete key): `job.edit` removing it.
     pub(crate) fn remove_part(&mut self, id: &str) {
         let Some(i) = self.ws.job.as_ref().and_then(|j| j.position("parts", id)) else {
             return;
@@ -298,13 +298,20 @@ impl Shell {
         );
     }
 
-    /// *Remove setup* (the ribbon's button and Delete): `job.edit` removing the selected setup
-    /// and its operations.
+    /// *Remove setup* (the ribbon's button and Delete): `job.edit` removing the active setup
+    /// and its operations ([`Shell::remove_setup_named`]).
     pub(crate) fn remove_setup(&mut self) {
-        let Some(i) = self.setup_index() else {
+        if let Some(id) = self.setup.clone() {
+            self.remove_setup_named(&id);
+        }
+    }
+
+    /// Setup `id` and its operations removed with one `job.edit`: *Remove setup* for the
+    /// active one, and *Delete setup* in its editor's footer (M2d.6).
+    pub(crate) fn remove_setup_named(&mut self, id: &str) {
+        let Some(i) = self.ws.job.as_ref().and_then(|j| j.setup_index(id)) else {
             return;
         };
-        let id = self.setup.clone().unwrap_or_default();
         self.begin(Scope::Edit(format!("setup:{id}")));
         self.edit(
             "job.edit",
