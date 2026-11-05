@@ -141,8 +141,8 @@ pub struct Loaded {
 }
 
 /// What is selected in the 3D view: pure view state, never sent anywhere; the shell shows it in
-/// the inspector and the left panel, and turns picked contours into an operation's geometry
-/// selection on request (`crate::selection`).
+/// the inspector and the left panel (`crate::selection`). An operation's contours are chosen
+/// apart from it, in the selection mode ([`Choosing`], M2d.1).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ViewSelection {
     /// A picked part (a solid).
@@ -205,6 +205,45 @@ impl ViewSelection {
     }
 }
 
+/// An operation's contours being chosen (M2d.1, `crate::geometry_mode`): while it is set, the
+/// view draws every contour of the drawing, the chosen ones in the accent and the keyboard's
+/// current one with a halo, and the pointer picks only what [`Choosing::pick`] lets it pick. A
+/// click there changes nothing in the view (its [`ViewSelection`] stays as it was) and is kept
+/// for the shell, which adds or removes the contour. The shell sets it every frame from its
+/// mode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choosing {
+    /// The drawing whose contours are chosen.
+    pub part: String,
+    /// The chosen curves (`geometry.select.curves` indices), ascending.
+    pub chosen: Vec<usize>,
+    /// The contour the keyboard is on (Up and Down move it, Space adds or removes it).
+    pub current: Option<usize>,
+}
+
+impl Choosing {
+    /// What lies under `ndc` that the mode can use: a contour of its drawing, nothing else (no
+    /// part, no toolpath segment, no other drawing's contour). This is the one place that
+    /// decides what is pickable while an operation's geometry is chosen; M2c.12's selection
+    /// filter narrows it to the kinds the operation can use.
+    pub fn pick(
+        &self,
+        scene: &PickScene,
+        camera: &Camera,
+        aspect: f64,
+        ndc: [f64; 2],
+        tol: f64,
+    ) -> Option<Picked> {
+        let p = scene.pick_contour(camera, aspect, ndc, tol, &self.part)?;
+        self.pickable(&p).then_some(p)
+    }
+
+    /// Whether the mode can use `p` (see [`Choosing::pick`]).
+    pub fn pickable(&self, p: &Picked) -> bool {
+        matches!(p, Picked::Contour { part, .. } if *part == self.part)
+    }
+}
+
 /// A click in the view, for the shell to show (`View3d::take_click`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ViewClick {
@@ -224,6 +263,8 @@ struct HoverKey {
     show_part: bool,
     upto: Option<usize>,
     focus: OpFocus,
+    /// The drawing whose contours are being chosen (M2d.1): it picks only those.
+    choosing: Option<String>,
 }
 
 /// What the view shows.
@@ -296,6 +337,8 @@ pub struct View3d {
     op_labels: Vec<(String, String)>,
     /// Fit the camera to the next scene loaded (the first calculation of a setup, M2b.21).
     fit_next: bool,
+    /// An operation's contours being chosen (M2d.1).
+    choosing: Option<Choosing>,
 }
 
 impl Default for View3d {
@@ -338,6 +381,7 @@ impl View3d {
             focus: None,
             op_labels: Vec::new(),
             fit_next: false,
+            choosing: None,
         }
     }
 
@@ -560,10 +604,30 @@ impl View3d {
         pick::PICK_RADIUS * 2.0 * self.camera.half_height / f64::from(height.max(1.0))
     }
 
+    /// The contours being chosen (M2d.1), set by the shell every frame from its mode; `None`
+    /// ends the choosing.
+    pub fn set_choosing(&mut self, choosing: Option<Choosing>) {
+        if self.choosing.as_ref().map(|c| &c.part) != choosing.as_ref().map(|c| &c.part) {
+            // What the pointer is over is picked again under the new rules.
+            self.hover = None;
+            self.hover_key = None;
+        }
+        self.choosing = choosing;
+    }
+
+    /// The contours being chosen, while an operation's geometry is chosen (M2d.1).
+    pub fn choosing(&self) -> Option<&Choosing> {
+        self.choosing.as_ref()
+    }
+
     /// What lies under normalised device point `ndc` within `tol` mm: what is drawn of the
     /// scene (solids while *Part* is on, the toolpath classes shown, during playback the path
-    /// run so far).
+    /// run so far); while an operation's contours are chosen, only what [`Choosing::pick`]
+    /// lets it pick.
     pub fn pick(&mut self, ndc: [f64; 2], tol: f64) -> Option<Picked> {
+        if let Some(c) = &self.choosing {
+            return c.pick(self.pick.as_ref()?, &self.camera, self.aspect, ndc, tol);
+        }
         let focus = self.op_focus();
         let only = match (&self.focus, focus.only && focus.slot != 0) {
             (Some(f), true) => Some(f.op.as_str()),
@@ -597,8 +661,14 @@ impl View3d {
     }
 
     /// Selects what a click hit (see [`ViewSelection::click`]) and keeps the click for the
-    /// shell. A playback segment moves the playback to its step.
+    /// shell. A playback segment moves the playback to its step. While an operation's contours
+    /// are chosen (M2d.1) the click only goes to the shell: the view's selection and the
+    /// playback stay.
     pub fn click(&mut self, picked: Option<Picked>, toggle: bool) {
+        if self.choosing.is_some() {
+            self.clicked = Some(ViewClick { picked, toggle });
+            return;
+        }
         self.selection.click(picked.as_ref(), toggle);
         if let Some(Picked::Segment(s)) = &picked
             && let (Some(step), Some(p)) = (s.step, self.playback.as_deref_mut())
@@ -1061,6 +1131,7 @@ impl View3d {
                         .as_deref()
                         .map(|p| p.data.segments_at(p.player.position())),
                     focus: self.op_focus(),
+                    choosing: self.choosing.as_ref().map(|c| c.part.clone()),
                 };
                 if self.hover_key.as_ref() != Some(&key) {
                     let tol = self.pick_tolerance(rect.height());
@@ -1084,6 +1155,10 @@ impl View3d {
     fn paint_picks(&self, ui: &Ui, rect: egui::Rect) {
         let Some(scene) = &self.pick else { return };
         let painter = ui.painter().with_clip_rect(rect);
+        if let Some(c) = &self.choosing {
+            self.paint_choosing(ui, &painter, rect, scene, c);
+            return;
+        }
         let mut selected: Vec<Picked> = Vec::new();
         if let Some(id) = &self.selection.part {
             selected.push(Picked::Part { id: id.clone() });
@@ -1112,6 +1187,71 @@ impl View3d {
         draw(h, egui::Stroke::new(2.0, crate::theme::color::WARNING));
         if let Some(at) = ui.input(|i| i.pointer.hover_pos()) {
             let text = h.describe();
+            let font = egui::FontId::proportional(crate::theme::size::SMALL + 1.0);
+            let galley = painter.layout_no_wrap(text, font, crate::theme::color::HEADING);
+            let pos = at + egui::vec2(14.0, 10.0);
+            let frame = egui::Rect::from_min_size(pos, galley.size()).expand(4.0);
+            painter.rect_filled(frame, 3.0, crate::theme::color::RIBBON);
+            painter.galley(pos, galley, crate::theme::color::HEADING);
+        }
+    }
+
+    /// The contours being chosen (M2d.1): every contour of the drawing thin, the chosen ones in
+    /// the accent, the keyboard's current one with a blue halo, the hovered one with a wide
+    /// edge in the warning colour and a label at the pointer that says what a click does. The view's own picks
+    /// are not drawn meanwhile.
+    fn paint_choosing(
+        &self,
+        ui: &Ui,
+        painter: &egui::Painter,
+        rect: egui::Rect,
+        scene: &PickScene,
+        c: &Choosing,
+    ) {
+        let n = scene.drawing(&c.part).map_or(0, |d| d.curves.len());
+        let draw = |curve: usize, stroke: egui::Stroke| {
+            let p = Picked::Contour {
+                part: c.part.clone(),
+                curve,
+            };
+            for [a, b] in scene.outline(&p) {
+                if let (Some(a), Some(b)) = (self.to_canvas(rect, a), self.to_canvas(rect, b)) {
+                    painter.line_segment([a, b], stroke);
+                }
+            }
+        };
+        // Under the lines: the keyboard's current contour with a halo, the hovered one with a
+        // wide edge; over them the chosen ones in the accent and the others thin.
+        if let Some(k) = c.current.filter(|&k| k < n) {
+            draw(
+                k,
+                egui::Stroke::new(9.0, crate::theme::color::INFO.gamma_multiply(0.7)),
+            );
+        }
+        let hovered = match &self.hover {
+            Some(h @ Picked::Contour { curve, .. }) if *curve < n => Some((h, *curve)),
+            _ => None,
+        };
+        if let Some((_, curve)) = hovered {
+            draw(curve, egui::Stroke::new(6.0, crate::theme::color::WARNING));
+        }
+        let chosen = egui::Stroke::new(3.0, crate::theme::color::ACCENT_HIGHLIGHT);
+        let thin = egui::Stroke::new(1.5, crate::theme::color::LABEL);
+        for curve in 0..n {
+            let on = c.chosen.binary_search(&curve).is_ok();
+            draw(curve, if on { chosen } else { thin });
+        }
+        let Some((h, curve)) = hovered else {
+            return;
+        };
+        let curve = &curve;
+        if let Some(at) = ui.input(|i| i.pointer.hover_pos()) {
+            let what = if c.chosen.binary_search(curve).is_ok() {
+                "click to remove"
+            } else {
+                "click to add"
+            };
+            let text = format!("{} · {what}", h.describe());
             let font = egui::FontId::proportional(crate::theme::size::SMALL + 1.0);
             let galley = painter.layout_no_wrap(text, font, crate::theme::color::HEADING);
             let pos = at + egui::vec2(14.0, 10.0);
@@ -1284,6 +1424,7 @@ fn line_sample(ui: &mut Ui, color: egui::Color32, dashed: bool) {
 
 mod overlay;
 pub use overlay::ViewNotice;
+pub use overlay::triad_rect;
 
 #[cfg(test)]
 mod tests;

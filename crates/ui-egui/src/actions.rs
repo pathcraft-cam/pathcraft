@@ -116,8 +116,6 @@ pub const ACTIONS: &[Action] = &[
     act(crate::placement::BOTTOM, &["job.edit"]),
     act(crate::placement::CENTRE_ON_TOP, &["job.edit"]),
     act(crate::placement::ORIGIN, &["job.edit"]),
-    // The 3D view's picked contours as the operation's geometry selection (M2b.6).
-    act(crate::selection::USE_PICKED_CONTOURS, &["op.update"]),
     // A tool of the job.
     act("Add the tool", &["job.validate", "job.edit"]),
     act("Apply tool", &["job.validate", "job.edit"]),
@@ -299,6 +297,12 @@ pub const LOCAL: &[&str] = &[
     // Empties the 3D view's selection (M2b.6); picking itself is a click on the canvas, no
     // button, and runs nothing.
     crate::selection::CLEAR_PICKS,
+    // Choosing an operation's contours in the 3D view (M2d.1): *Select geometry* starts the
+    // mode, *Done* puts the choice into the editor's form (its *Apply* sends it), *Cancel*
+    // keeps the form as it was. A click on a contour in the mode is no button and runs nothing.
+    crate::geometry_mode::SELECT_GEOMETRY,
+    crate::geometry_mode::DONE,
+    crate::geometry_mode::CANCEL,
     // The unsaved edits prompt's Cancel (M2b.14): the job stays as it is; the same label in
     // the "Program out of date" prompt (D61, M2b.23) exports nothing.
     crate::basics::CANCEL,
