@@ -699,6 +699,41 @@ pub fn contour_pos(shell: &Shell, part: &str, curve: usize) -> Option<egui::Pos2
     v.screen_pos([0, 1, 2].map(|k| (f64::from(a[k]) + f64::from(b[k])) / 2.0))
 }
 
+/// Chooses the contours `curves` (indices from 0) of drawing `part` for the operation whose
+/// editor is open, as a user does in the selection mode (M2d.1): *Select geometry*, a click in
+/// the 3D view on each contour that is to change, *Done*. The choice is then in the editor's
+/// form; its Apply sends it. An error names what went wrong.
+pub fn choose_contours(s: &mut Script<'_, '_>, part: &str, curves: &[usize]) -> Result<(), String> {
+    s.click(crate::geometry_mode::SELECT_GEOMETRY);
+    let Some(m) = s.shell().geometry_mode().cloned() else {
+        return Err("Select geometry: the mode did not start".to_owned());
+    };
+    if m.part != part {
+        return Err(format!("Select geometry: the mode chooses from {}", m.part));
+    }
+    for c in 0..m.count {
+        if m.chosen.contains(&c) == curves.contains(&c) {
+            continue;
+        }
+        let Some(pos) = contour_pos(s.shell(), part, c) else {
+            return Err(format!("contour {} of {part} is not on the canvas", c + 1));
+        };
+        s.click_at("click a contour in the 3D view", pos, Modifiers::NONE);
+    }
+    let mut want = curves.to_vec();
+    want.sort_unstable();
+    want.dedup();
+    let chosen = s.shell().geometry_mode().map(|m| m.chosen.clone());
+    if chosen.as_ref() != Some(&want) {
+        return Err(format!("the mode chose {chosen:?}, not {want:?}"));
+    }
+    s.click(crate::geometry_mode::DONE);
+    if s.shell().geometry_mode().is_some() {
+        return Err("Done: the mode did not end".to_owned());
+    }
+    Ok(())
+}
+
 /// The first toolpath segment of class `class` that a pick at the middle of it, as drawn last
 /// frame, finds (not a drawing chord or another segment beside it): its index and where it is.
 pub fn pickable_segment(

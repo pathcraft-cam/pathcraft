@@ -307,6 +307,36 @@ pub(crate) fn contours(indices: &[usize]) -> String {
     }
 }
 
+/// Most numbers an editor's summary of chosen contours or regions lists (M2d.1); more are only
+/// counted.
+pub(crate) const LISTED: usize = 8;
+
+/// What an operation's editor shows of its chosen contours (or regions) in place of a typed
+/// list (M2d.1), from the numbers as the editor shows them (from 1, `"1, 2, 5"`): "No contours",
+/// "1 contour: 3", "3 contours: 1, 2, 5", and past [`LISTED`] numbers the count alone, "24
+/// contours". Text that does not read as whole numbers (a value of a job file the format does
+/// not allow) is shown as it is.
+pub(crate) fn chosen_summary(text: &str, one: &str, many: &str) -> String {
+    let parts: Vec<&str> = text.split([',', ' ']).filter(|p| !p.is_empty()).collect();
+    if parts.iter().any(|p| p.parse::<u64>().is_err()) {
+        return format!("{}: {}", capitalised(many), text.trim());
+    }
+    match parts.len() {
+        0 => format!("No {many}"),
+        1 => format!("1 {one}: {}", parts.join(", ")),
+        n if n <= LISTED => format!("{n} {many}: {}", parts.join(", ")),
+        n => format!("{n} {many}"),
+    }
+}
+
+/// `contours` gives "Contours".
+fn capitalised(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|first| first.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
+}
+
 /// A unit direction along a coordinate axis in words, if `v` is one: `+Z`, `−X`.
 fn axis_word(v: [f64; 3]) -> Option<String> {
     const EPS: f64 = 1e-9;

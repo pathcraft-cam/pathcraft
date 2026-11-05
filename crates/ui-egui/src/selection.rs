@@ -2,31 +2,25 @@
 //!
 //! Hovering and picking are the view's own state (`view3d::ViewSelection`), never a command.
 //! A click shows what it picked: a part or a contour selects its part in the inspector (a
-//! contour keeps an operation that is being edited, so its contours can be used), a toolpath
+//! contour keeps an operation that is being edited, whose editor says how its contours are
+//! chosen), a toolpath
 //! segment selects its operation and makes its G-code line the G-code tab's current line, and
 //! the job tree selects their nodes and marks what was picked under them (M2b.17). A plain
 //! click that picks nothing (empty canvas; a drag orbits or pans and picks nothing) selects
-//! nothing, and the inspector shows the job's overview (M2c.11). The one action is
-//! [`USE_PICKED_CONTOURS`] in the inspector: it sends `op.update` with the operation's
-//! `geometry.part` and `geometry.select: { curves }`, one undo step, like any edit.
+//! nothing, and the inspector shows the job's overview (M2c.11). Picks run no command and
+//! change no operation: an operation's contours are chosen in the selection mode its editor's
+//! *Select geometry* starts (M2d.1, `crate::geometry_mode`), during which a click goes to the
+//! mode alone.
 
 use crate::BottomTab;
 use crate::Selection;
 use crate::Shell;
-use crate::form::merge_diff;
 use crate::icons::Icon;
-use crate::messages::Scope;
-use crate::messages::code;
 use crate::theme;
 use crate::theme::ActionButton;
 use crate::view3d::pick::Picked;
 use egui::Ui;
-use pathcraft_engine::Severity;
-use serde_json::Value;
-use serde_json::json;
 
-/// The inspector's button that makes the picked contours the operation's geometry selection.
-pub const USE_PICKED_CONTOURS: &str = "Use picked contours";
 /// The inspector's button that empties the 3D view's selection; it runs nothing.
 pub const CLEAR_PICKS: &str = "Clear picks";
 
@@ -36,24 +30,19 @@ pub fn curve_list(curves: &[usize]) -> String {
     crate::labels::contour_list(curves)
 }
 
-/// The JSON Merge Patch that makes `op` cut the curves `curves` of drawing `part`; `None`
-/// when it already does.
-pub fn contour_changes(op: &Value, part: &str, curves: &[usize]) -> Option<Value> {
-    let mut new = op.clone();
-    if !new["geometry"].is_object() {
-        new["geometry"] = json!({});
-    }
-    new["geometry"]["part"] = json!(part);
-    new["geometry"]["select"] = json!({ "curves": curves });
-    merge_diff(op, &new)
-}
-
 impl Shell {
     /// Shows the view's last click in the inspector, the job tree and the G-code tab.
     pub(crate) fn view_clicks(&mut self) {
         let Some(click) = self.view.take_click() else {
             return;
         };
+        // Choosing an operation's contours (M2d.1): the click is the mode's alone; anything
+        // but a contour of its drawing, empty space too, does nothing.
+        if self.geometry_mode.is_some() {
+            self.geometry_mode_click(click.picked.as_ref());
+            self.repaint = true;
+            return;
+        }
         let has_part = |s: &Shell, id: &str| {
             s.ws.job
                 .as_ref()
@@ -100,49 +89,14 @@ impl Shell {
         self.repaint = true;
     }
 
-    /// Makes the picked contours operation `id`'s geometry selection: one `op.update`.
-    pub fn use_picked_contours(&mut self, id: &str) {
-        let Some((part, curves)) = self.view.selection().contours.clone() else {
-            return;
-        };
-        let Some(op) = self.ws.job.as_ref().and_then(|j| {
-            let (s, o) = j.find_op(id)?;
-            j.ops(s).get(o).cloned()
-        }) else {
-            return;
-        };
-        self.begin(Scope::Edit(format!("op:{id}")));
-        match contour_changes(&op, &part, &curves) {
-            Some(changes) => {
-                self.edit("op.update", json!({ "id": id, "changes": changes }));
-            }
-            None => {
-                self.msgs.push(
-                    Severity::Info,
-                    code::NOTHING_CHANGED,
-                    format!(
-                        "Operation {id} already cuts {} of {part}; no command was sent",
-                        crate::labels::contours(&curves).to_lowercase()
-                    ),
-                    None,
-                    None,
-                );
-            }
-        }
-    }
-
     /// The inspector's group for the 3D view's selection, above the editor: what is picked,
-    /// Use picked contours (for the operation being edited) and Clear picks.
+    /// where an operation's contours are chosen, and Clear picks.
     pub(crate) fn picks_ui(&mut self, ui: &mut Ui) {
         let sel = self.view.selection().clone();
         if sel.is_empty() {
             return;
         }
-        let op = match &self.ws.selection {
-            Selection::Op(id) => Some(id.clone()),
-            _ => None,
-        };
-        let mut use_for = None;
+        let op = matches!(self.ws.selection, Selection::Op(_));
         let mut clear = false;
         theme::group_with(ui, Some(Icon::ViewIso), "Picked in the 3D view", |ui| {
             if let Some(id) = &sel.part {
@@ -150,27 +104,14 @@ impl Shell {
             }
             if let Some((part, curves)) = &sel.contours {
                 theme::label(ui, format!("{} of {part}", crate::labels::contours(curves)));
-                match &op {
-                    Some(id) => {
-                        let tip = format!(
-                            "Runs op.update: operation {id} cuts {} of {part} (geometry.part and geometry.select, counted from 0 in the job)",
-                            crate::labels::contours(curves).to_lowercase()
-                        );
-                        if ui
-                            .add(ActionButton::new(USE_PICKED_CONTOURS).icon(Icon::Verified))
-                            .on_hover_text(tip)
-                            .clicked()
-                        {
-                            use_for = Some(id.clone());
-                        }
-                    }
-                    None => {
-                        theme::hint(
-                            ui,
-                            "Select an operation in the job tree to use these contours as its geometry selection.",
-                        );
-                    }
-                }
+                theme::hint(
+                    ui,
+                    if op {
+                        "Select geometry in the operation's editor chooses its contours."
+                    } else {
+                        "An operation's contours are chosen with Select geometry in its editor."
+                    },
+                );
             }
             if let Some(s) = &sel.segment {
                 theme::label(ui, Picked::Segment(s.clone()).describe());
@@ -187,9 +128,6 @@ impl Shell {
                 clear = true;
             }
         });
-        if let Some(id) = use_for {
-            self.use_picked_contours(&id);
-        }
         if clear {
             self.view.clear_selection();
         }

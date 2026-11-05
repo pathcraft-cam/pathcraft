@@ -1206,9 +1206,12 @@ are decoded (bad base64, wrong lengths, non-finite numbers, indices out of range
 are errors, never a panic or a partial scene). Only drawing needs a GPU (feature `wgpu`), and wgpu's
 errors are caught through error scopes and shown. Nothing assumes a +Z tool axis: picking casts
 along the view direction, the origin and triad follow the frame's axes, the tool is drawn about its
-own axis (rule 7). Picking runs no command. **Playback shows what the oracle checked:** the stock
-comes from `sim.stock`, the oracle's stock model, never from the toolpath preview, and the path is
-the program as the oracle read it. Stocks are fetched in batches and cached (`view3d/playback.rs`,
+own axis (rule 7). Picking runs no command. An operation's geometry is never typed: *Select
+geometry* in its editor starts a selection mode in which a click on a contour of its part adds or
+removes it, and the mode's *Done* puts the choice into the editor's form, which the editor's
+*Apply* sends as one edit, one undo step; the mode itself sends nothing (`geometry_mode.rs`).
+**Playback shows what the oracle checked:** the stock comes from `sim.stock`, the oracle's stock
+model, never from the toolpath preview, and the path is the program as the oracle read it. Stocks are fetched in batches and cached (`view3d/playback.rs`,
 `StockPolicy`), timed by egui's clock, never a wall clock. The G-code tab's current line follows
 playback.
 

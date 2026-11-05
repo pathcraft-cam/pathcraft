@@ -33,6 +33,7 @@ pub mod files;
 pub mod findings;
 pub mod fonts;
 mod form;
+pub mod geometry_mode;
 #[cfg(any(test, feature = "harness"))]
 pub mod harness;
 pub mod icons;
@@ -199,6 +200,8 @@ pub struct Shell {
     export_ui: export::ExportUi,
     /// The preferences and their dialog (M2c.4).
     prefs: prefs::PrefsState,
+    /// An operation's contours being chosen in the 3D view (M2d.1).
+    geometry_mode: Option<geometry_mode::GeometryMode>,
 }
 
 /// Where the regions of the layout were drawn in a frame, in points.
@@ -256,6 +259,7 @@ impl Shell {
             panes: panels::Panes::default(),
             export_ui: export::ExportUi::default(),
             prefs: prefs::PrefsState::default(),
+            geometry_mode: None,
         }
     }
 
@@ -511,9 +515,16 @@ impl Shell {
                     }
                 }
                 self.central = ui.max_rect();
+                // An operation's contours being chosen (M2d.1): the view draws and picks them.
+                self.sync_geometry_mode();
                 let action = self.view.ui(ui);
-                // What to do next while the canvas has no toolpath to show (M2b.10).
-                self.empty_state_ui(ui);
+                if self.geometry_mode.is_some() {
+                    // The mode's banner in place of what to do next.
+                    self.geometry_banner_ui(ui);
+                } else {
+                    // What to do next while the canvas has no toolpath to show (M2b.10).
+                    self.empty_state_ui(ui);
+                }
                 // No job: the start screen in the view's place (M2b.5).
                 if self.ws.job.is_none() {
                     self.start_screen(ui);
@@ -612,6 +623,8 @@ mod export_tests;
 mod failed_view_tests;
 #[cfg(test)]
 mod file_tests;
+#[cfg(test)]
+mod geometry_mode_tests;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]

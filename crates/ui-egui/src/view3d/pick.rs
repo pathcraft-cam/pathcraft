@@ -513,6 +513,50 @@ impl PickScene {
         }
     }
 
+    /// The contour of drawing `part` under normalised device point `ndc`, as [`PickScene::pick`]
+    /// finds lines, looking at that drawing alone: no solid, no toolpath and no other drawing
+    /// is picked or hides it. What a click and the hover pick while an operation's contours are
+    /// chosen (M2d.1, [`super::Choosing`]). `None` for anything else, a hostile query or a
+    /// drawing whose scene does not say which chords make which curve.
+    pub fn pick_contour(
+        &self,
+        camera: &Camera,
+        aspect: f64,
+        ndc: [f64; 2],
+        tol: f64,
+        part: &str,
+    ) -> Option<Picked> {
+        if !(ndc.iter().all(|x| x.is_finite())
+            && aspect.is_finite()
+            && aspect > 0.0
+            && tol.is_finite()
+            && tol >= 0.0)
+        {
+            return None;
+        }
+        let plane = Plane::of(camera);
+        let p = [
+            ndc[0] * camera.half_height * aspect,
+            ndc[1] * camera.half_height,
+        ];
+        let (k, d) = self
+            .drawings
+            .iter()
+            .enumerate()
+            .find(|(_, d)| d.id == part && !d.curves.is_empty())?;
+        let boxes = self.drawing_boxes.get(k).map_or(&[][..], Vec::as_slice);
+        let lines = near_lines(boxes, &plane, p, tol, d.lines.len()).filter_map(|i| {
+            let [a, b] = d.lines.get(i)?;
+            Some((i, f(a), f(b)))
+        });
+        let mut best: Option<Near> = None;
+        scan(&plane, p, tol, lines, 0, k, &mut best);
+        Some(Picked::Contour {
+            part: d.id.clone(),
+            curve: d.curve_of(best?.index)?,
+        })
+    }
+
     /// The chords that outline `p` (3D, workpiece frame): a contour's chords, a segment, a
     /// part's bounding box; at most [`MAX_OUTLINE`].
     pub fn outline(&self, p: &Picked) -> Vec<[V3; 2]> {
