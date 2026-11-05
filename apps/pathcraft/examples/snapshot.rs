@@ -70,7 +70,8 @@ const SCREENS: &[&str] = &[
     "pocket-editor",
     "setup",
     "tool-library",
-    // The user's tool library (M2b.25): a demo tool with its presets and Add to job.
+    // The user's tool library (M2b.25): a demo tool with its presets and Add to job, in the
+    // library's window (M2d.8).
     "library-tool",
     "calculated",
     "verification-failed",
@@ -125,8 +126,7 @@ const SCREENS: &[&str] = &[
     // dimmed with its findings marked), and a calculated toolpath an edit made stale.
     "failed-locate",
     "out-of-date",
-    // The job tree (M2b.17): the machine's node, and the calculated setup's program node with
-    // the library unfolded.
+    // The job tree (M2b.17): the machine's node, and the calculated setup's program node.
     "machine",
     "program",
     // Editor ergonomics (M2b.20): the pocket's editor with unsaved changes, a stepover left at
@@ -202,7 +202,7 @@ const SCREENS: &[&str] = &[
     // the keyboard's current contour on the rectangle.
     "geometry-summary",
     "geometry-mode",
-    // Library files (M2d.7): the tool library's node with Import library… and Export
+    // Library files (M2d.7): the tool library's window with Import library… and Export
     // library…; an import whose file has a tool of the library's id with other values (the
     // demo flat3 without a T number) and a new one, the prompt asking what to do.
     "tools-overview",
@@ -212,6 +212,13 @@ const SCREENS: &[&str] = &[
     // step down with its tooltip naming the saved value; the heading unmarked, the footer
     // saying "Unsaved changes".
     "changed-fields",
+    // Library tools beside the job's (M2d.8): the pocket job's tree with its own flat6 (not in
+    // the library), the demo flat6.35 copied in (linked) and the demo flat3 copied in and
+    // renamed in the job (changed), flat3 selected with Update library tool and Reset from
+    // library in its inspector; and the library window over that job, flat6.35 shown with
+    // "In this job as T2 flat6.35: linked".
+    "tree-tool-links",
+    "library-window",
 ];
 
 /// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
@@ -407,13 +414,29 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         "tool-library" => s.click("Tool flat6"),
         "library-tool" => {
             s.click("Job");
-            s.click("Show tool library");
+            s.click(pathcraft_ui_egui::tool_library::OPEN);
             s.click("Library tool flat6.35");
+        }
+        "tree-tool-links" | "library-window" => {
+            use pathcraft_ui_egui::tool_library::*;
+            s.click("Job");
+            s.click(OPEN);
+            for id in ["flat6.35", "flat3"] {
+                s.click(&format!("{TOOL_ROW}{id}"));
+                s.click("Add to job");
+            }
+            s.click(CLOSE);
+            s.click("Tool flat3");
+            s.type_into("Tool description", "my 3 mm end mill");
+            s.click("Apply tool");
+            if name == "library-window" {
+                s.click(OPEN);
+                s.click(&format!("{TOOL_ROW}flat6.35"));
+            }
         }
         "tools-overview" | "tools-import-clash" => {
             s.click("Job");
-            s.click("Show tool library");
-            s.click("Tool library");
+            s.click(pathcraft_ui_egui::tool_library::OPEN);
             if name == "tools-import-clash" {
                 s.click(pathcraft_ui_egui::tool_library::IMPORT);
             }
@@ -486,8 +509,6 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         }
         "program" => {
             s.click("Calculate all");
-            s.click("Job");
-            s.click("Show tool library");
             s.click("Program of top");
         }
         "calculated" | "picked-segment" | "job-overview" => s.click("Calculate all"),

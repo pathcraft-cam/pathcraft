@@ -216,7 +216,7 @@ fn every_ribbon_button_says_what_it_does_and_which_commands_it_runs() {
         "Add setup",
         "Remove setup",
         "Add tool",
-        crate::ribbon::SHOW_LIBRARY,
+        crate::tool_library::OPEN,
         "Import part…",
         "Show parts",
         "Add facing",
@@ -278,8 +278,8 @@ fn in_ribbon<'a>(
         .unwrap_or_else(|| panic!("no {label} in the ribbon"))
 }
 
-/// The buttons that run no command show a panel's tab or select a node of the job tree (the
-/// parts, the tool library); Simulate is the 3D view's, under its name, and "Open the Verify
+/// The buttons that run no command show a panel's tab, select a node of the job tree (the
+/// parts) or open the tool library's window; Simulate is the 3D view's, under its name, and "Open the Verify
 /// tab" the program node's (M2b.19).
 #[test]
 fn the_ribbon_shows_parts_the_report_and_plays_back() {
@@ -289,15 +289,17 @@ fn the_ribbon_shows_parts_the_report_and_plays_back() {
     h.get_by_label("Show parts").click();
     h.run();
     assert_eq!(h.state().selection(), &crate::Selection::Parts);
+    // The tool library opens in its window (M2d.8), the job tree as it was.
     open_tab(&mut h, RibbonTab::Job);
-    assert!(
-        h.query_by_label("Library tool flat6.35").is_none(),
-        "folded"
-    );
-    h.get_by_label(crate::ribbon::SHOW_LIBRARY).click();
+    assert!(h.query_by_label("Library tool flat6.35").is_none());
+    h.get_by_label(crate::tool_library::OPEN).click();
     h.run();
-    assert_eq!(h.state().selection(), &crate::Selection::Library);
+    assert!(h.state().library_window_open());
+    assert_eq!(h.state().selection(), &crate::Selection::Parts);
     h.get_by_label("Library tool flat6.35");
+    h.get_by_label(crate::tool_library::CLOSE).click();
+    h.run();
+    assert!(!h.state().library_window_open());
 
     open_tab(&mut h, RibbonTab::Simulation);
     h.get_by_role_and_label(Role::Button, "G-code").click();

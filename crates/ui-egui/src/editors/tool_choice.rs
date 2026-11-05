@@ -7,7 +7,8 @@
 //! job* does ([`crate::tool_library::entry_for_job`]: a free id and T number where the job
 //! uses its own, never overwriting one; the choice says which id it gets) and adds or changes
 //! the operation in the same `job.edit`, so the two are one undo step. A library tool the job
-//! already holds as it is (the same id, cutter and presets) is offered once, as the job's.
+//! already holds as it is (linked, M2d.8: the same id and values) is offered once, as the
+//! job's.
 
 use serde_json::Value;
 
@@ -24,23 +25,14 @@ pub(crate) fn library_id(choice: &str) -> Option<&str> {
     choice.strip_prefix(FROM_LIBRARY)
 }
 
-/// A tool's cutter without its T number, which a copy may change.
-fn cutter(tool: &Value) -> Value {
-    let mut t = tool["tool"].clone();
-    if let Some(m) = t.as_object_mut() {
-        m.remove("number");
-    }
-    t
-}
-
-/// Whether `job` holds the library tool `lib` as it is: its id, cutter and presets.
+/// Whether `job` holds the library tool `lib` as it is: a tool with its id, linked to it
+/// (M2d.8: the same values, the T number aside).
 fn in_job(job: &Value, lib: &Value) -> bool {
-    let presets = |t: &Value| t["presets"].as_array().cloned().unwrap_or_default();
-    job["tools"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|t| t["id"] == lib["id"] && cutter(t) == cutter(lib) && presets(t) == presets(lib))
+    job["tools"].as_array().into_iter().flatten().any(|t| {
+        t["id"] == lib["id"]
+            && crate::tool_library::link_status(std::slice::from_ref(lib), t)
+                == crate::tool_library::Link::Linked
+    })
 }
 
 /// The library tools offered beside the job's: those the job does not hold as they are.

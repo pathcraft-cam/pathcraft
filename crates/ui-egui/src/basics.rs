@@ -318,7 +318,7 @@ impl Shell {
     /// Delete: removes the node selected in the job tree (M2b.17): an operation, a part, a
     /// tool of the job, or a setup (the setup's own node; one of its stock, origin,
     /// workholding or clearance nodes, one of its groups, or its program, removes nothing).
-    /// Anything else (the machine, a group, a library tool, the editor of a new item, a
+    /// Anything else (the machine, a group, the editor of a new item, a
     /// placeholder row of the tree) removes nothing.
     pub(crate) fn delete_selected(&mut self) {
         match self.ws.selection.clone() {
@@ -335,8 +335,6 @@ impl Shell {
             | Selection::Machine
             | Selection::Tools
             | Selection::NewTool
-            | Selection::Library
-            | Selection::LibraryTool(_)
             | Selection::Parts
             | Selection::SetupItem(..)
             | Selection::Group(..)
