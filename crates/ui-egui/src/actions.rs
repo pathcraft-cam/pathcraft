@@ -98,7 +98,13 @@ pub const ACTIONS: &[Action] = &[
     op_apply("Add the operation", &["job.validate", "op.add"]),
     op_apply("Apply operation", &["job.validate", "op.update"]),
     act("Apply part", &["job.validate", "job.edit"]),
-    act("Remove part", &["job.edit"]),
+    // *Delete* in the footer of an existing item's editor (M2d.6; it shows "Delete", as
+    // *Apply* and *Cancel* show their first word): what the item's other remove actions run,
+    // one undo step, no question. An operation as the bin on its row, a setup as *Remove
+    // setup*; a part and a tool have no other button.
+    act("Delete operation", &["op.remove"]),
+    act("Delete setup", &["job.edit"]),
+    act("Delete part", &["job.edit"]),
     // The part's placement presets (M2b.16): each one `job.edit` of its transform. The picker
     // (M2c.8) draws the nine places in X and Y and the three levels in Z; *Centre on the stock
     // top* and *Part zero on the origin* are buttons beside it.
@@ -119,7 +125,7 @@ pub const ACTIONS: &[Action] = &[
     // A tool of the job.
     act("Add the tool", &["job.validate", "job.edit"]),
     act("Apply tool", &["job.validate", "job.edit"]),
-    act("Remove tool", &["job.edit"]),
+    act("Delete tool", &["job.edit"]),
     // The user's tool library (M2b.25), managed in its window (M2d.8): a library tool copied
     // into the job; a job tool not in the library saved to it, which the engine checks before
     // the shell stores it in its settings. A changed job tool (M2d.8): its values saved over
@@ -498,14 +504,17 @@ pub const SHORTCUTS: &[Shortcut] = &[
         &[crate::job_tree::MOVE_DOWN],
         When::NotTyping,
     ),
-    // The node selected in the job tree (M2b.17): an operation, a part, a tool, a setup.
+    // The node selected in the job tree (M2b.17): an operation, a part, a tool, a setup, as
+    // the Delete in its editor's footer (M2d.6) does.
     key(
         PLAIN,
         egui::Key::Delete,
         &[
             crate::job_tree::REMOVE_OP,
-            "Remove part",
-            "Remove tool",
+            "Delete operation",
+            "Delete part",
+            "Delete tool",
+            "Delete setup",
             "Remove setup",
         ],
         When::UnfocusedOrTree,
@@ -701,7 +710,7 @@ mod tests {
         assert_eq!(text("Save").as_deref(), Some("Ctrl+S"));
         assert_eq!(text("Save as…").as_deref(), Some("Ctrl+Shift+S"));
         assert_eq!(text("Top").as_deref(), Some("1"));
-        assert_eq!(text("Remove part").as_deref(), Some("Delete"));
+        assert_eq!(text("Delete part").as_deref(), Some("Delete"));
         // The run order's keys (M2c.7); the bin names Delete.
         assert_eq!(text(crate::job_tree::MOVE_UP).as_deref(), Some("Alt+Up"));
         assert_eq!(

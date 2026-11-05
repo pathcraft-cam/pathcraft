@@ -253,14 +253,14 @@ fn delete_view_and_playback_keys_run_their_buttons() {
         assert_eq!(f.shell().job().cloned(), job, "{button}");
         by_button
     };
-    // A part: the inspector's Remove part.
-    let part = removes(&mut f, &["Part plate"], "Remove part");
+    // A part: Delete in its editor's footer (M2d.6).
+    let part = removes(&mut f, &["Part plate"], "Delete part");
     assert_eq!(part[0].1["summary"], "remove part plate");
     // The pocket: the bin on its row (M2c.7).
     let op = removes(&mut f, &["Operation pocket"], "Remove operation pocket");
     assert_eq!(op, [("op.remove".into(), json!({ "id": "pocket" }))]);
-    // A tool of the job: the inspector's Remove tool.
-    let tool = removes(&mut f, &["Tool flat6"], "Remove tool");
+    // A tool of the job: Delete in its editor's footer (M2d.6).
+    let tool = removes(&mut f, &["Tool flat6"], "Delete tool");
     assert_eq!(tool[0].1["summary"], "remove tool flat6");
     // The setup's node: the ribbon's Remove setup.
     let setup = removes(&mut f, &["Setup top", "Job"], "Remove setup");

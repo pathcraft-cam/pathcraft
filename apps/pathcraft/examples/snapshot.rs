@@ -232,6 +232,10 @@ const SCREENS: &[&str] = &[
     // into the job, its feeds (the corpus job's) not the tool's library preset for aluminium,
     // Load from library and Save to library under them with the note naming what differs.
     "feeds-library",
+    // Short editor buttons (M2d.6): the pocket's editor with a changed step down, its footer
+    // showing Apply, Cancel and, at its other end, the quiet Delete, the pointer on Delete
+    // with its tooltip naming the button, the key and the command.
+    "editor-footer",
 ];
 
 /// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
@@ -241,8 +245,8 @@ const SCREENS: &[&str] = &[
 /// its line in the G-code tab, the pointer over it. The setup screens scroll the origin's
 /// corner picker into view. `tree-bin` hovers the facing's bin in the job tree, `tree-drag`
 /// holds the facing's row dragged above it (M2c.7). `changed-fields` hovers the changed step
-/// down, for its tooltip (M2d.5); `feeds-library` scrolls the feeds' library buttons into
-/// view (M2d.9).
+/// down, for its tooltip (M2d.5); `editor-footer` the pocket's *Delete* (M2d.6);
+/// `feeds-library` scrolls the feeds' library buttons into view (M2d.9).
 fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
     match name {
         "placement-picker" => {
@@ -335,6 +339,11 @@ fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         // The feeds' library buttons in view (M2d.9).
         "feeds-library" => {
             s.h.get_by_label("Load feeds from library").scroll_to_me();
+            s.h.run();
+        }
+        // The pointer on the footer's Delete, its tooltip shown.
+        "editor-footer" => {
+            s.h.get_by_label("Delete operation").hover();
             s.h.run();
         }
         // The marked stepover in view, the footer below it.
@@ -727,6 +736,10 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         "new-setup" => {
             s.click("Job");
             s.click("Add setup");
+        }
+        "editor-footer" => {
+            s.type_into("Step down (mm)", "1.5");
+            s.click("Plunge feed (mm/min)");
         }
         "changed-fields" => {
             s.type_into("Bottom (mm)", "-5");

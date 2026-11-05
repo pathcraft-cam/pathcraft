@@ -20,6 +20,7 @@ use pathcraft_job::Job;
 
 mod changed;
 mod ergonomics;
+mod footer;
 mod names;
 mod stock;
 
