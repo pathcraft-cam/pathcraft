@@ -237,7 +237,7 @@ impl Strategy for Pocket {
             })
             .collect();
         let over = self.stepover * d;
-        let base = d / 2.0 + h.allowance_xy.unwrap_or(0.0) + crate::WALL_MARGIN;
+        let base = centre_inset(ctx, d);
         // Climb keeps the walls on the right: zone boundaries in their own direction (zone
         // on the left); conventional reverses them.
         let reverse = self.direction == CutDirection::Conventional;
@@ -249,22 +249,9 @@ impl Strategy for Pocket {
         let geo = |e: String| StrategyError::new(code::INVALID_VALUE, format!("{op}/geometry"), e);
         let big = |e: String| StrategyError::new(code::TOO_LARGE, format!("{op}/geometry"), e);
         for (ri, region) in regions.iter().enumerate() {
-            let zone = region
-                .offset(-base, OffsetLimits::default())
-                .map_err(|e| geo(format!("region {ri}: {e}")))?;
-            if zone.is_empty() {
-                let b = region.bbox();
-                diagnostics.push(Diagnostic {
-                    severity: Severity::Warning,
-                    code: code::UNREACHABLE,
-                    pointer: format!("{op}/geometry"),
-                    message: format!(
-                        "region {ri} ({} to {}) is narrower than the tool ({d} mm) plus allowance; it is not cut",
-                        b.min, b.max
-                    ),
-                });
+            let Some(zone) = zone(ctx, region, ri, base, d, &mut diagnostics)? else {
                 continue;
-            }
+            };
             // What the round tool cannot reach: the region (less the allowance) minus the zone
             // grown back by the radius.
             let allowance = h.allowance_xy.unwrap_or(0.0);
@@ -336,6 +323,47 @@ impl Strategy for Pocket {
             diagnostics,
         })
     }
+}
+
+/// How far (mm) a pocket's tool centre stays inside its regions: the radius of the tool of
+/// diameter `d`, `allowance_xy` and the wall margin.
+pub(crate) fn centre_inset(ctx: &Context, d: f64) -> f64 {
+    d / 2.0 + ctx.heights.allowance_xy.unwrap_or(0.0) + crate::WALL_MARGIN
+}
+
+/// The zone of region `ri`: where the centre of the tool of diameter `d` may go, the region
+/// shrunk by `base` ([`centre_inset`]). `None`, with the warning that it is not cut, when the
+/// region is too narrow for the tool.
+pub(crate) fn zone(
+    ctx: &Context,
+    region: &Region,
+    ri: usize,
+    base: f64,
+    d: f64,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<Option<Vec<Region>>, StrategyError> {
+    let op = ctx.op_pointer.as_str();
+    let zone = region.offset(-base, OffsetLimits::default()).map_err(|e| {
+        StrategyError::new(
+            code::INVALID_VALUE,
+            format!("{op}/geometry"),
+            format!("region {ri}: {e}"),
+        )
+    })?;
+    if zone.is_empty() {
+        let b = region.bbox();
+        diagnostics.push(Diagnostic {
+            severity: Severity::Warning,
+            code: code::UNREACHABLE,
+            pointer: format!("{op}/geometry"),
+            message: format!(
+                "region {ri} ({} to {}) is narrower than the tool ({d} mm) plus allowance; it is not cut",
+                b.min, b.max
+            ),
+        });
+        return Ok(None);
+    }
+    Ok(Some(zone))
 }
 
 /// How [`clear`] clears a region.

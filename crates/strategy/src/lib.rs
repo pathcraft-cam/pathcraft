@@ -14,6 +14,7 @@
     clippy::unimplemented
 )]
 
+pub mod area;
 mod context;
 pub mod drill;
 pub mod dropcutter;

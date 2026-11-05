@@ -872,7 +872,7 @@ fn check_session<'a>(
     for id in READS
         .iter()
         .chain(START.iter())
-        .chain([&crate::actions::REFERENCES])
+        .chain([&crate::actions::REFERENCES, &crate::actions::CUT_REGION])
     {
         assert!(registry.contains(*id), "{id}");
     }
@@ -907,8 +907,11 @@ fn check_session<'a>(
             let on_leave = id == ON_LEAVE && r.params.get("job").is_some();
             // A changed Name reads the fields naming the item (M2c.1), changing nothing.
             let references = id == crate::actions::REFERENCES;
+            // Choosing an operation's contours reads the area it would cut (M2d.2), changing
+            // nothing.
+            let cut_region = id == crate::actions::CUT_REGION;
             assert!(
-                READS.contains(&id) || named || follow || on_leave || references,
+                READS.contains(&id) || named || follow || on_leave || references || cut_region,
                 "step {:?} ran {id}",
                 step.label
             );

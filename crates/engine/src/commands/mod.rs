@@ -5,6 +5,7 @@ pub mod job;
 pub mod machine;
 pub mod meta;
 pub mod part;
+pub mod region;
 pub mod render;
 pub mod run;
 pub mod sim;
@@ -28,6 +29,7 @@ pub fn register(r: &mut Registry) {
     r.add::<edit::OpUpdate>();
     r.add::<edit::OpRemove>();
     r.add::<edit::OpMove>();
+    r.add::<region::Region>();
     r.add::<edit::References>();
     r.add::<edit::Rename>();
     r.add::<edit::Undo>();
