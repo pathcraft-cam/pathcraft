@@ -19,8 +19,7 @@ use crate::harness::library;
 const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
 const POCKET_JOB: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/job.json");
 const JOB: &str = "/w/07/job.json";
-/// The demo flat end mill's row in the window.
-/// The demo flat end mill's row in the job tree, under Tool library (M2b.17).
+/// The demo flat end mill's row in the tool library window (M2d.8).
 const FLAT: &str = "Library tool flat6.35";
 
 struct Fixture {
@@ -59,8 +58,7 @@ impl Fixture {
         Script::new(&mut self.h).click(label);
     }
 
-    /// Opens the corpus pocket job (aluminium stock, tool flat6 T1) and shows the tool
-    /// library in the job tree.
+    /// Opens the corpus pocket job (aluminium stock, tool flat6 T1).
     fn open_job(&mut self) {
         let r = self
             .h
@@ -69,8 +67,19 @@ impl Fixture {
         assert!(r.is_ok(), "{r:?}");
         self.h.state_mut().refresh();
         self.h.run();
+    }
+
+    /// Opens the tool library window from the Job tab (M2d.8).
+    fn window(&mut self) {
         self.click("Job");
-        self.click(crate::ribbon::SHOW_LIBRARY);
+        self.click(OPEN);
+        assert!(self.h.state().library_window_open());
+    }
+
+    /// Closes the window, so the job tree and the inspector take clicks again.
+    fn close(&mut self) {
+        self.click(CLOSE);
+        assert!(!self.h.state().library_window_open());
     }
 
     fn lib(&self) -> &ToolLibrary {
@@ -125,6 +134,7 @@ fn a_fresh_installation_shows_the_demo_tools() {
     assert!(f.stored().is_none());
     assert!(f.h.state().problem_lines().is_empty());
     f.open_job();
+    f.window();
     f.h.get_by_label_contains("Demo tools: demo values: check against your tool maker's figures");
     f.click(FLAT);
     f.h.get_by_label("Demo tool: demo values: check against your tool maker's figures");
@@ -149,7 +159,7 @@ fn without_a_store_the_library_is_not_kept() {
     h.state_mut().refresh();
     h.run();
     Script::new(&mut h).click("Job");
-    Script::new(&mut h).click(crate::ribbon::SHOW_LIBRARY);
+    Script::new(&mut h).click(OPEN);
     h.get_by_label_contains("the tool library cannot be kept");
     Script::new(&mut h).click(FLAT);
     assert!(
@@ -159,15 +169,19 @@ fn without_a_store_the_library_is_not_kept() {
     );
 }
 
-/// The library round trip: a demo tool copied into the job, the job's copy changed and saved
-/// back; the store holds a pathcraft.tools/1 file, and a new shell over the same store reads
-/// the same library.
+/// The library round trip: a demo tool copied into the job (linked), the job's copy changed
+/// (changed) and saved back with *Update library tool* (linked again); the store holds a
+/// pathcraft.tools/1 file, and a new shell over the same store reads the same library.
 #[test]
 fn the_library_is_kept_and_read_back() {
     let mut f = Fixture::new(None);
     f.open_job();
+    f.window();
     f.click(FLAT);
     f.click("Add to job");
+    // The window stays open, and says the job holds the tool now.
+    f.h.get_by_label("In this job as T2 flat6.35: linked");
+    f.close();
     let job = f.job();
     let added = &job["tools"][1];
     assert_eq!(added["id"], "flat6.35");
@@ -181,18 +195,19 @@ fn the_library_is_kept_and_read_back() {
         f.h.state().selection(),
         &crate::Selection::Tool("flat6.35".into())
     );
-    // Saving it back unchanged changes nothing and runs nothing.
-    let n = f.ran().len();
-    f.click("Save to library");
-    assert_eq!(f.ran().len(), n);
-    assert!(f.stored().is_none());
-    assert!(f.codes().contains(&"nothing_changed".to_owned()));
+    // Linked: nothing to save back, so no button offers it.
+    assert_eq!(f.h.state().tool_link("flat6.35"), Some(Link::Linked));
+    assert!(f.h.query_by_label("Save to library").is_none());
+    assert!(f.h.query_by_label(UPDATE).is_none());
 
     // Renamed in the job and saved: the library's tool is the user's now.
     Script::new(&mut f.h).type_into("Tool description", "my 1/4 in end mill");
     f.click("Apply tool");
-    f.click("Save to library");
+    assert_eq!(f.h.state().tool_link("flat6.35"), Some(Link::Changed));
+    f.click(UPDATE);
+    f.click(CONFIRM_UPDATE);
     assert_eq!(f.ran().last().map(String::as_str), Some("tools.check"));
+    assert_eq!(f.h.state().tool_link("flat6.35"), Some(Link::Linked));
     assert!(
         f.codes().contains(&code::LIBRARY_SAVED.to_owned()),
         "{:?}",
@@ -229,11 +244,13 @@ fn the_library_is_kept_and_read_back() {
 fn a_copied_tool_feeds_new_operations() {
     let mut f = Fixture::new(None);
     f.open_job();
+    f.window();
     // Twice: the second copy gets a free id and T number.
     f.click(FLAT);
     f.click("Add to job");
     f.click(FLAT);
     f.click("Add to job");
+    f.close();
     let job = f.job();
     assert_eq!(job["tools"][2]["id"], "flat6.35-2");
     assert_eq!(job["tools"][2]["tool"]["number"], 3);
@@ -274,8 +291,10 @@ fn a_copied_tool_feeds_new_operations() {
 fn a_preset_is_saved_back() {
     let mut f = Fixture::new(None);
     f.open_job();
+    f.window();
     f.click(FLAT);
     f.click("Add to job");
+    f.close();
     // The job's flat6 has no preset: the button says why it is disabled.
     f.click("Tool flat6");
     assert!(
@@ -285,6 +304,8 @@ fn a_preset_is_saved_back() {
     );
     f.click("Tool flat6.35");
     f.h.get_by_label_contains("Presets for aluminium, plastic (acrylic) are demo values");
+    // Linked: nothing to save, no button.
+    assert!(f.h.query_by_label("Save as preset for aluminium").is_none());
     // The preset changed in the job, as the editor applies it.
     let job = f.job();
     let old = job["tools"][1].clone();
@@ -317,10 +338,9 @@ fn a_preset_is_saved_back() {
     assert!(is_demo(acrylic));
     // The tool itself is still the demo one: only its preset was saved.
     assert!(is_demo(&stored["tools"][1]));
-    // Again: nothing to save.
-    let n = f.ran().len();
-    f.click("Save as preset for aluminium");
-    assert_eq!(f.ran().len(), n);
+    // The job's tool and the library's have the same values now, the preset order aside.
+    assert_eq!(f.h.state().tool_link("flat6.35"), Some(Link::Linked));
+    assert!(f.h.query_by_label("Save as preset for aluminium").is_none());
 }
 
 /// A library that is not one (not text, too large, not JSON, another schema, a bad tool) is a
@@ -357,7 +377,9 @@ fn unreadable_libraries_are_notices() {
 
         // The first save keeps the unreadable file, then stores the new library.
         f.open_job();
+        f.window();
         f.h.get_by_label_contains("The stored library could not be read");
+        f.close();
         f.click("Tool flat6");
         f.click("Save to library");
         let store = f.settings.store.borrow().clone();
@@ -552,8 +574,10 @@ fn a_library_tool_comes_with_its_new_operation_in_one_undo_step() {
 fn a_library_tool_whose_id_the_job_uses_is_copied_under_a_free_id() {
     let mut f = Fixture::new(None);
     f.open_job();
+    f.window();
     f.click(FLAT);
     f.click("Add to job");
+    f.close();
     // The job's flat6.35, changed in the job: no longer the library's.
     let mine = json!("my own 1/4 in end mill");
     f.h.state_mut()

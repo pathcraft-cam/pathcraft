@@ -141,8 +141,9 @@ fn pocket_walkthrough(s: &mut Script<'_, '_>) {
     }
     // The job tree's nodes, each with its editor in the inspector (M2b.17).
     s.click("Job");
-    s.click(crate::ribbon::SHOW_LIBRARY);
+    s.click(crate::tool_library::OPEN);
     s.click("Library tool flat6.35");
+    s.click(crate::tool_library::CLOSE);
     s.click("Tool flat6");
     s.click(crate::job_tree::MACHINE);
     s.click("Stock of top");

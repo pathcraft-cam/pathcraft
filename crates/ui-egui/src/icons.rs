@@ -102,10 +102,15 @@ pub enum Icon {
     Inspector,
     // The Preferences (M2c.4): three sliders.
     Preferences,
+    // A job tool's link to the user's tool library (M2d.8): two links of a chain, the same
+    // with a dot beside them (changed since), and the chain broken (not in the library).
+    Linked,
+    LinkChanged,
+    Unlinked,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 63] = [
+    pub const ALL: [Icon; 66] = [
         Icon::NewJob,
         Icon::Open,
         Icon::Save,
@@ -169,6 +174,9 @@ impl Icon {
         Icon::Tree,
         Icon::Inspector,
         Icon::Preferences,
+        Icon::Linked,
+        Icon::LinkChanged,
+        Icon::Unlinked,
     ];
 
     /// The shapes of the icon in `rect` (a square is best; a wider or taller one centres the
@@ -548,6 +556,23 @@ impl Icon {
                     (5.5, 11.0),
                 ]);
             }
+            Icon::Linked => {
+                g.link(5.5, 10.5);
+                g.link(10.5, 5.5);
+            }
+            Icon::LinkChanged => {
+                // The links smaller, towards the bottom left; the dot at the top right.
+                g.link_scaled(5.0, 11.0, 0.8);
+                g.link_scaled(9.0, 7.0, 0.8);
+                g.circle_filled(13.5, 2.5, 2.0);
+            }
+            Icon::Unlinked => {
+                // The two links apart, a gap and two short strokes between them.
+                g.link_scaled(4.0, 12.0, 0.85);
+                g.link_scaled(12.0, 4.0, 0.85);
+                g.line((6.5, 4.0), (6.5, 6.0));
+                g.line((10.0, 9.5), (12.0, 9.5));
+            }
             Icon::Close => {
                 g.line((3.5, 3.5), (12.5, 12.5));
                 g.line((12.5, 3.5), (3.5, 12.5));
@@ -727,6 +752,39 @@ impl Grid {
         self.poly(&pts);
         self.poly(&[(m(5.0), 2.5), (m(2.5), 5.0), (m(5.0), 7.5)]);
         self.line((m(8.5), 14.0), (m(5.0), 14.0));
+    }
+
+    /// One link of a chain at 45°, centred on (`x`, `y`): a stadium 9 long and 4.5 wide.
+    fn link(&mut self, x: f32, y: f32) {
+        self.link_scaled(x, y, 1.0);
+    }
+
+    /// [`Grid::link`] scaled by `k`.
+    fn link_scaled(&mut self, x: f32, y: f32, k: f32) {
+        // Along the diagonal from the bottom left to the top right (y down).
+        let (dx, dy) = (
+            std::f32::consts::FRAC_1_SQRT_2,
+            -std::f32::consts::FRAC_1_SQRT_2,
+        );
+        let (half, r) = (2.25 * k, 2.25 * k);
+        let a = -0.25 * PI;
+        let (c1, c2) = (
+            (x - dx * half, y - dy * half),
+            (x + dx * half, y + dy * half),
+        );
+        // The two ends' half circles, joined by the sides.
+        self.arc(c2.0, c2.1, r, a - 0.5 * PI, a + 0.5 * PI);
+        self.arc(c1.0, c1.1, r, a + 0.5 * PI, a + 1.5 * PI);
+        let (nx, ny) = (-dy * r, dx * r);
+        self.line((c1.0 + nx, c1.1 + ny), (c2.0 + nx, c2.1 + ny));
+        self.line((c1.0 - nx, c1.1 - ny), (c2.0 - nx, c2.1 - ny));
+    }
+
+    /// A filled circle of radius `r`.
+    fn circle_filled(&mut self, x: f32, y: f32, r: f32) {
+        let c = self.at((x, y));
+        self.out
+            .push(Shape::circle_filled(c, r * self.unit, self.color));
     }
 
     /// An eye's outline (M2d.4): two arcs meeting at its corners, (1.5, 8) and (14.5, 8), the

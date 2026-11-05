@@ -25,7 +25,7 @@
 //!
 //! * Job: New (New job, and the machine it is for), File (Open… with the file dialog, Save,
 //!   Save as…, Open recent), History (Undo, Redo), Setups (Add setup, Remove setup), Tools
-//!   (Add tool, Show tool library), Preferences (Preferences…, the dialog of [`crate::prefs`]);
+//!   (Add tool, Tool library…: the window of [`crate::tool_library`], M2d.8), Preferences (Preferences…, the dialog of [`crate::prefs`]);
 //! * Geometry: Import (Import part… with the file dialog, and the formats it reads), Parts
 //!   (where a part is moved, rotated, scaled and mirrored);
 //! * Toolpaths: Add 2D, and Add 3D once the job format has 3D operations (one button per
@@ -54,8 +54,6 @@ use serde_json::json;
 /// status, in points.
 const STRIP_CONTROLS: f32 = 160.0;
 
-/// The Job tab's button that shows the user's tool library in the job tree; it runs nothing.
-pub const SHOW_LIBRARY: &str = "Show tool library";
 /// The least room for the job status, cut to it with the whole text in its tooltip.
 const STRIP_STATUS_MIN: f32 = 120.0;
 
@@ -123,7 +121,7 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         "Add setup" => Icon::AddSetup,
         "Remove setup" => Icon::RemoveSetup,
         "Add tool" => Icon::Tool,
-        SHOW_LIBRARY => Icon::Library,
+        crate::tool_library::OPEN => Icon::Library,
         crate::prefs::PREFERENCES => Icon::Preferences,
         "Import part…" => Icon::Import,
         "Show parts" => Icon::Part,
@@ -159,8 +157,9 @@ pub fn what(label: &str) -> Option<&'static str> {
         "Add setup" => "Opens the editor of a new setup in the inspector",
         "Remove setup" => "Removes the active setup and its operations",
         "Add tool" => "Opens the editor of a new tool of the job in the inspector",
-        SHOW_LIBRARY => {
-            "Shows your tool library in the job tree: select a tool there to copy it into the job"
+        crate::tool_library::OPEN => {
+            "Opens your tool library: its tools, Add to job, their T numbers, and the library's \
+             import and export"
         }
         crate::prefs::PREFERENCES => {
             "Opens the preferences: when tooltips show, the machine and material of a new job, \
@@ -573,8 +572,8 @@ impl Shell {
                 self.select(Selection::NewTool);
             }
             theme::ribbon_stack(ui, |ui| {
-                if ribbon_button(ui, SHOW_LIBRARY, Size::Small, has_job) {
-                    self.show_library();
+                if ribbon_button(ui, crate::tool_library::OPEN, Size::Small, Ok(())) {
+                    self.open_library_window();
                 }
             });
         });
