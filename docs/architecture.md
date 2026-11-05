@@ -1221,7 +1221,11 @@ are decoded (bad base64, wrong lengths, non-finite numbers, indices out of range
 are errors, never a panic or a partial scene). Only drawing needs a GPU (feature `wgpu`), and wgpu's
 errors are caught through error scopes and shown. Nothing assumes a +Z tool axis: picking casts
 along the view direction, the origin and triad follow the frame's axes, the tool is drawn about its
-own axis (rule 7). Picking runs no command. An operation's geometry is never typed: *Select
+own axis (rule 7). Picking runs no command. What a click and the hover pick is narrowed by the
+view's selection filter (kinds of things: parts, contours, toolpath segments, later more), view
+state that runs no command; while an operation's geometry is chosen it keeps to the kinds the
+operation can use and the filter from before comes back when the choosing ends
+(`view3d/filter.rs`). An operation's geometry is never typed: *Select
 geometry* in its editor starts a selection mode in which a click on a contour of its part adds or
 removes it, and the mode's *Done* puts the choice into the editor's form, which the editor's
 *Apply* sends as one edit, one undo step; the mode itself changes nothing. While it is on, the

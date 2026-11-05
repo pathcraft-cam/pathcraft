@@ -284,6 +284,9 @@ pub const LOCAL: &[&str] = &[
     "Front",
     "Right",
     "Iso",
+    // The 3D view's selection filter (M2c.12): the button opens its popover, whose checkboxes
+    // (no buttons) choose which kinds a click and the hover pick; view state, no command.
+    crate::view3d::FILTER,
     // The job tree's menu on an operation's row (M2b.21): the 3D view shows that operation
     // alone, dims the others, or shows all; a mask in the view, no command. (The legend's
     // choice of the same is a combo box and radio buttons, no button.)

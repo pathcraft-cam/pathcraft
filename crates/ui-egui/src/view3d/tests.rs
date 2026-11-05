@@ -353,6 +353,7 @@ fn a_pick_over_a_million_segments_finds_the_segment() {
     let [x, y, _] = c.project(p, 1.5);
     let filter = pick::PickFilter {
         solids: true,
+        kinds: super::filter::PickKinds::all(),
         hidden: &[],
         only_op: None,
         off_ops: &[],
@@ -389,6 +390,7 @@ fn culling_never_changes_a_pick() {
     };
     let filter = pick::PickFilter {
         solids: true,
+        kinds: super::filter::PickKinds::all(),
         hidden: &[MoveClass::Plunge],
         only_op: None,
         off_ops: &[],

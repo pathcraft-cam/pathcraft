@@ -236,6 +236,12 @@ const SCREENS: &[&str] = &[
     // showing Apply, Cancel and, at its other end, the quiet Delete, the pointer on Delete
     // with its tooltip naming the button, the key and the command.
     "editor-footer",
+    // The selection filter (M2c.12): the calculated pocket job with the filter's popover open
+    // over the 3D view, toolpath segments switched off and the button marked; the outer pocket
+    // of the nested job while its contours are chosen, the popover open with parts and
+    // segments greyed out, the pointer on Parts with its tooltip saying why.
+    "selection-filter",
+    "selection-filter-choosing",
 ];
 
 /// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
@@ -246,7 +252,8 @@ const SCREENS: &[&str] = &[
 /// corner picker into view. `tree-bin` hovers the facing's bin in the job tree, `tree-drag`
 /// holds the facing's row dragged above it (M2c.7). `changed-fields` hovers the changed step
 /// down, for its tooltip (M2d.5); `editor-footer` the pocket's *Delete* (M2d.6);
-/// `feeds-library` scrolls the feeds' library buttons into view (M2d.9).
+/// `feeds-library` scrolls the feeds' library buttons into view (M2d.9). The selection filter's
+/// screens open its popover over the canvas (M2c.12).
 fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
     match name {
         "placement-picker" => {
@@ -339,6 +346,17 @@ fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         // The feeds' library buttons in view (M2d.9).
         "feeds-library" => {
             s.h.get_by_label("Load feeds from library").scroll_to_me();
+            s.h.run();
+        }
+        // The filter's popover open over the canvas where the window has drawn it (M2c.12).
+        "selection-filter" => {
+            s.click(pathcraft_ui_egui::view3d::FILTER);
+            s.click(pathcraft_ui_egui::view3d::filter::PickKind::Segment.name());
+        }
+        "selection-filter-choosing" => {
+            s.click(pathcraft_ui_egui::view3d::FILTER);
+            s.h.get_by_label(pathcraft_ui_egui::view3d::filter::PickKind::Part.name())
+                .hover();
             s.h.run();
         }
         // The pointer on the footer's Delete, its tooltip shown.
@@ -436,7 +454,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click(pathcraft_ui_egui::geometry_mode::SELECT_GEOMETRY);
             return Ok(());
         }
-        "geometry-summary" | "geometry-mode" | "geometry-region" => {
+        "geometry-summary" | "geometry-mode" | "geometry-region" | "selection-filter-choosing" => {
             s.pick_file("Open…", NESTED_PATH);
             s.click("Operation outer");
             if name != "geometry-summary" {
@@ -565,7 +583,9 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Calculate all");
             s.click("Program of top");
         }
-        "calculated" | "picked-segment" | "job-overview" => s.click("Calculate all"),
+        "calculated" | "picked-segment" | "job-overview" | "selection-filter" => {
+            s.click("Calculate all")
+        }
         "bottom-collapsed" | "panels-collapsed" => {
             use pathcraft_ui_egui::panels;
             s.click("Calculate all");
