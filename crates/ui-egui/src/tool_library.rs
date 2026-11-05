@@ -10,6 +10,24 @@
 //! installation) and checked again before every store (`tools.check`), so every front end reads
 //! it with the one parser; adding a tool to the job is `job.edit`.
 //!
+//! Library files (M2d.7, the owner's UI review 3): *Import library…* reads a
+//! `pathcraft.tools/1` file the dialog picks (`tools.load` with its `path`: the format's caps
+//! and checks; a file that is not a library is an error and nothing changes) and merges it
+//! into the user's library ([`merged`]): a tool with a new id is added, one the library holds
+//! as it is is left alone. When tools of the file have ids of the user's tools but other
+//! values, one modal prompt per import asks what to do with all of them (*Keep mine*, *Take
+//! theirs*, *Keep both*: the file's copy under a free id such as `flat6-2`; *Cancel* imports
+//! nothing); the new tools are added whatever the answer. The merged library is checked and
+//! stored as every change is. *Export library…* writes the library shown to the file the
+//! dialog picks (`tools.save`, written atomically through the engine's host; a name without
+//! an extension gets `.json`).
+//!
+//! A library tool's T number is optional (`pathcraft.tools/1`, M2d.7) and may repeat: only a
+//! job's tools need unique numbers (the job validator's `duplicate_id`). A copy into a job
+//! keeps its number where no job tool has it and gets the next one after the job's highest
+//! otherwise, as does a tool without one ([`entry_for_job`]). A library tool's inspector shows
+//! its number or "no T number", and sets or clears it (*Apply T number*).
+//!
 //! What can go wrong is reported, never a panic: a stored library that is not one (not text,
 //! larger than [`MAX_LIBRARY_BYTES`], not JSON, another schema, a bad tool) is a start-up
 //! notice in the Messages tab and the library starts empty; the unreadable file stays where it
@@ -20,6 +38,8 @@
 use crate::Shell;
 use crate::messages::Scope;
 use crate::messages::code;
+use crate::theme;
+use crate::theme::ActionButton;
 use pathcraft_engine::Severity;
 use serde_json::Value;
 use serde_json::json;
@@ -37,6 +57,149 @@ pub const TOOLS_SCHEMA: &str = "pathcraft.tools/1";
 /// The largest library read; a larger file is refused unread (`pathcraft_job`'s limit, which
 /// a test keeps equal).
 pub const MAX_LIBRARY_BYTES: usize = 1024 * 1024;
+
+/// The library files the import and export dialogs show.
+pub const LIBRARY_FILTERS: &[crate::files::Filter] = &[crate::files::Filter {
+    name: "PathCraft tool library (.json)",
+    extensions: &["json"],
+}];
+
+/// The library overview's buttons (M2d.7).
+pub const IMPORT: &str = "Import library…";
+pub const EXPORT: &str = "Export library…";
+
+/// The answers of the import's prompt when tools of the file clash with the user's.
+pub const KEEP_MINE: &str = "Keep mine";
+pub const TAKE_THEIRS: &str = "Take theirs";
+pub const KEEP_BOTH: &str = "Keep both";
+
+/// The most clashing ids the import's prompt names.
+pub const MAX_NAMED: usize = 8;
+
+/// A library tool's T number field and its button (M2d.7).
+pub const NUMBER_FIELD: &str = "Library tool number (T)";
+pub const APPLY_NUMBER: &str = "Apply T number";
+
+/// What an import does with the tools of the file whose ids are the user's but whose values
+/// are not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Clash {
+    /// The user's tools stay; the file's are left out.
+    KeepMine,
+    /// The file's tools replace the user's, in their places.
+    TakeTheirs,
+    /// The file's tools are added under free ids (`flat6-2`).
+    KeepBoth,
+}
+
+/// A library file read and checked, waiting on the prompt because some of its tools clash.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingImport {
+    /// The file, as the dialog picked it.
+    pub path: String,
+    /// Its tools, as `tools.load` handed them out.
+    pub tools: Vec<Value>,
+}
+
+/// How the tools of a file compare with the library's.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Sorted {
+    /// Ids the library does not have.
+    pub new: Vec<String>,
+    /// Ids it holds with the same values.
+    pub same: Vec<String>,
+    /// Ids it holds with other values.
+    pub clashing: Vec<String>,
+}
+
+/// How the tools `theirs` of a file compare with the library's `mine`, in the file's order.
+pub fn sort_import(mine: &[Value], theirs: &[Value]) -> Sorted {
+    let mut out = Sorted::default();
+    for t in theirs {
+        let id = t["id"].as_str().unwrap_or_default().to_owned();
+        match mine.iter().find(|m| m["id"] == t["id"]) {
+            None => out.new.push(id),
+            Some(m) if m == t => out.same.push(id),
+            Some(_) => out.clashing.push(id),
+        }
+    }
+    out
+}
+
+/// The library `mine` with the file's tools `theirs` merged in: the same tools left alone,
+/// clashing ones as `clash` says (kept, replaced in place, or copied under a free id), and
+/// new ids and copies added at the end in the file's order.
+pub fn merged(mine: &[Value], theirs: &[Value], clash: Clash) -> Vec<Value> {
+    let mut out = mine.to_vec();
+    let mut taken: BTreeSet<String> = mine
+        .iter()
+        .chain(theirs)
+        .filter_map(|t| t["id"].as_str().map(str::to_owned))
+        .collect();
+    for t in theirs {
+        let at = out.iter().position(|m| m["id"] == t["id"]);
+        match (at, clash) {
+            (None, _) => out.push(t.clone()),
+            (Some(i), _) if out.get(i) == Some(t) => {}
+            (Some(_), Clash::KeepMine) => {}
+            (Some(i), Clash::TakeTheirs) => {
+                if let Some(slot) = out.get_mut(i) {
+                    *slot = t.clone();
+                }
+            }
+            (Some(_), Clash::KeepBoth) => {
+                let id = free_id(t["id"].as_str().unwrap_or("tool"), &taken);
+                taken.insert(id.clone());
+                let mut copy = t.clone();
+                copy["id"] = json!(id);
+                out.push(copy);
+            }
+        }
+    }
+    out
+}
+
+/// `base`, or the first of `<base>-2`, `<base>-3`, … not in `taken`. An id has at most 64
+/// characters (job and library formats): the stem is cut to leave room for the suffix.
+fn free_id(base: &str, taken: &BTreeSet<String>) -> String {
+    if !taken.contains(base) {
+        return base.to_owned();
+    }
+    let stem: String = base.chars().take(56).collect();
+    (2..=taken.len().saturating_add(2))
+        .map(|n| format!("{stem}-{n}"))
+        .find(|c| !taken.contains(c))
+        .unwrap_or(stem)
+}
+
+/// The largest T number (the job format's `u32`).
+const MAX_NUMBER: u64 = u32::MAX as u64;
+
+/// The T number a tool numbered `own` (a library tool's, if it has one) gets in a job whose
+/// tools use `used`: its own when no job tool has it, else the next one after the job's
+/// highest (the lowest free one when that is past the largest), as `pathcraft_job::job_number`.
+pub fn job_number(own: Option<u64>, used: &BTreeSet<u64>) -> u64 {
+    if let Some(n) = own.filter(|n| (1..=MAX_NUMBER).contains(n) && !used.contains(n)) {
+        return n;
+    }
+    match used.last() {
+        None => 1,
+        Some(n) if *n < MAX_NUMBER => n.saturating_add(1),
+        Some(_) => (1..=MAX_NUMBER).find(|n| !used.contains(n)).unwrap_or(1),
+    }
+}
+
+/// A T number as typed for a library tool: empty for none, else a whole number from 1.
+pub fn parse_number(text: &str) -> Result<Option<u64>, &'static str> {
+    let t = text.trim();
+    if t.is_empty() {
+        return Ok(None);
+    }
+    match t.parse::<u64>() {
+        Ok(n) if (1..=MAX_NUMBER).contains(&n) => Ok(Some(n)),
+        _ => Err("A T number is a whole number from 1; leave it empty for none"),
+    }
+}
 
 /// What every demo tool and preset says about itself.
 pub const DEMO_NOTE: &str = "demo values: check against your tool maker's figures";
@@ -63,6 +226,11 @@ pub enum Origin {
 pub struct ToolLibrary {
     pub tools: Vec<Value>,
     pub origin: Origin,
+    /// An import waiting on the prompt (M2d.7).
+    pub import: Option<PendingImport>,
+    /// The T number field of the library tool shown (M2d.7): its id, the number stored when
+    /// the text was started from it, and the text typed.
+    pub number_edit: Option<(String, Option<u64>, String)>,
 }
 
 impl ToolLibrary {
@@ -77,33 +245,23 @@ pub fn is_demo(v: &Value) -> bool {
 }
 
 /// The tool `tool` of the library as a new entry of `job`'s tool list: its id, or the first of
-/// `<id>-2`, `<id>-3`, … the job does not use; its T number, or the next one after the job's
-/// highest when the job uses it already; its presets with their demo marks. The library's
-/// notes and the tool's own demo mark stay in the library.
+/// `<id>-2`, `<id>-3`, … the job does not use; its T number where no job tool has it, else the
+/// next one after the job's highest, as for a tool without one ([`job_number`]); its presets
+/// with their demo marks. The library's notes and the tool's own demo mark stay in the library.
 pub fn entry_for_job(job: &Value, tool: &Value) -> Value {
     let tools = job["tools"].as_array().map_or(&[][..], Vec::as_slice);
-    let ids: BTreeSet<&str> = tools.iter().filter_map(|t| t["id"].as_str()).collect();
+    let ids: BTreeSet<String> = tools
+        .iter()
+        .filter_map(|t| t["id"].as_str().map(str::to_owned))
+        .collect();
     let numbers: BTreeSet<u64> = tools
         .iter()
         .filter_map(|t| t["tool"]["number"].as_u64())
         .collect();
-    let base = tool["id"].as_str().unwrap_or("tool");
-    let id = if ids.contains(base) {
-        // An id has at most 64 characters (job format): room for the suffix.
-        let stem: String = base.chars().take(56).collect();
-        (2..=ids.len().saturating_add(2))
-            .map(|n| format!("{stem}-{n}"))
-            .find(|c| !ids.contains(c.as_str()))
-            .unwrap_or(stem)
-    } else {
-        base.to_owned()
-    };
+    let id = free_id(tool["id"].as_str().unwrap_or("tool"), &ids);
     let mut physical = tool["tool"].clone();
-    let number = physical["number"].as_u64().unwrap_or(0);
-    if number == 0 || numbers.contains(&number) {
-        let next = numbers.last().map_or(1, |n| n.saturating_add(1));
-        physical["number"] = json!(next);
-    }
+    let number = job_number(physical["number"].as_u64(), &numbers);
+    physical["number"] = json!(number);
     let mut entry = json!({ "id": id, "tool": physical });
     if let Some(p) = tool["presets"].as_array().filter(|p| !p.is_empty()) {
         entry["presets"] = Value::Array(p.clone());
@@ -402,6 +560,252 @@ impl Shell {
         }
     }
 
+    /// *Import library…*: the dialog picks a library file, which is merged into the library
+    /// ([`Shell::import_library_from`]).
+    pub(crate) fn import_library_dialog(&mut self) {
+        self.begin(scope());
+        if let Err(why) = self.library_kept() {
+            self.msgs
+                .push(Severity::Error, code::LIBRARY_NOT_SAVED, why, None, None);
+            return;
+        }
+        let request = crate::files::DialogRequest {
+            title: "Import a tool library",
+            filters: LIBRARY_FILTERS,
+            directory: self.save_dir(),
+            file_name: None,
+        };
+        if let Some(path) = self.pick(false, request) {
+            self.import_library_from(&path);
+        }
+    }
+
+    /// Reads the library file `path` (`tools.load`) and merges it into the library: at once
+    /// when none of its tools clash with the user's, else after the prompt's answer. A file
+    /// that is not a library is an error, and nothing changes.
+    pub(crate) fn import_library_from(&mut self, path: &str) {
+        self.begin(scope());
+        let Some(v) = self.act("tools.load", json!({ "path": path })) else {
+            return;
+        };
+        let theirs = v["value"]["library"]["tools"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let sorted = sort_import(&self.library.tools, &theirs);
+        if sorted.clashing.is_empty() {
+            self.finish_import(path, &theirs, Clash::KeepMine);
+        } else {
+            self.library.import = Some(PendingImport {
+                path: path.to_owned(),
+                tools: theirs,
+            });
+            self.repaint = true;
+        }
+    }
+
+    /// The prompt's answer: the pending import merged as `clash` says, or nothing (`None`,
+    /// *Cancel*).
+    pub(crate) fn answer_import(&mut self, clash: Option<Clash>) {
+        let Some(pending) = self.library.import.take() else {
+            return;
+        };
+        self.repaint = true;
+        if let Some(c) = clash {
+            self.begin(scope());
+            self.finish_import(&pending.path, &pending.tools, c);
+        }
+    }
+
+    /// The import's prompt, while an import waits on it: modal, over the whole window. It
+    /// names the clashing tools (the first [`MAX_NAMED`]) and asks once for all of them.
+    pub(crate) fn import_prompt_ui(&mut self, ctx: &egui::Context) {
+        let Some(pending) = self.library.import.clone() else {
+            return;
+        };
+        let sorted = sort_import(&self.library.tools, &pending.tools);
+        let file = crate::files::file_name(&pending.path).to_owned();
+        let mut named: Vec<String> = sorted.clashing.iter().take(MAX_NAMED).cloned().collect();
+        if sorted.clashing.len() > MAX_NAMED {
+            named.push(format!("and {} more", sorted.clashing.len() - MAX_NAMED));
+        }
+        let mut answer = None;
+        let modal = egui::Modal::new(egui::Id::unique("import_library_prompt"))
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::color::PANEL)
+                    .stroke(egui::Stroke::new(1.0, theme::color::GROUP_STROKE))
+                    .corner_radius(egui::CornerRadius::same(theme::GROUP_RADIUS))
+                    .inner_margin(egui::Margin::same(theme::space::L as i8)),
+            )
+            .show(ctx, |ui| {
+                ui.set_max_width(440.0);
+                theme::heading(ui, format!("Tools of {file} differ from yours"));
+                ui.add_space(theme::space::S);
+                ui.label(match sorted.clashing.as_slice() {
+                    [one] => {
+                        format!("Its tool {one} has the id of one of your tools but other values.")
+                    }
+                    all => format!(
+                        "{} of its tools have the ids of tools in your library but other \
+                         values: {}.",
+                        all.len(),
+                        named.join(", ")
+                    ),
+                });
+                let new = match sorted.new.len() {
+                    0 => None,
+                    1 => Some("Its 1 new tool is added whatever you choose.".to_owned()),
+                    n => Some(format!("Its {n} new tools are added whatever you choose.")),
+                };
+                if let Some(new) = new {
+                    theme::hint(ui, new);
+                }
+                ui.add_space(theme::space::M);
+                ui.horizontal_wrapped(|ui| {
+                    for (label, clash, tip) in [
+                        (
+                            KEEP_MINE,
+                            Clash::KeepMine,
+                            "Your tools stay as they are; the file's copies are left out",
+                        ),
+                        (
+                            TAKE_THEIRS,
+                            Clash::TakeTheirs,
+                            "The file's tools replace yours with the same ids",
+                        ),
+                        (
+                            KEEP_BOTH,
+                            Clash::KeepBoth,
+                            "Yours stay, and the file's are added under free ids (flat6-2)",
+                        ),
+                    ] {
+                        if ui
+                            .add(ActionButton::new(label))
+                            .on_hover_text(format!("{tip}; runs tools.check, then stores it"))
+                            .clicked()
+                        {
+                            answer = Some(Some(clash));
+                        }
+                    }
+                    if theme::button(ui, crate::basics::CANCEL)
+                        .on_hover_text("Imports nothing; nothing runs")
+                        .clicked()
+                    {
+                        answer = Some(None);
+                    }
+                });
+            });
+        if answer.is_none() && modal.should_close() {
+            answer = Some(None);
+        }
+        if let Some(a) = answer {
+            self.answer_import(a);
+        }
+    }
+
+    /// Stores the library with the tools `theirs` of the file `path` merged in as `clash`
+    /// says, naming what changed.
+    fn finish_import(&mut self, path: &str, theirs: &[Value], clash: Clash) {
+        let file = crate::files::file_name(path).to_owned();
+        let sorted = sort_import(&self.library.tools, theirs);
+        let tools = merged(&self.library.tools, theirs, clash);
+        if tools == self.library.tools {
+            self.nothing_to_save(format!(
+                "your library holds the tools of {file} already ({} the same{})",
+                sorted.same.len(),
+                if sorted.clashing.is_empty() {
+                    String::new()
+                } else {
+                    format!(", {} of yours kept", sorted.clashing.len())
+                }
+            ));
+            return;
+        }
+        let mut done = vec![format!("{} new", sorted.new.len())];
+        if !sorted.clashing.is_empty() {
+            done.push(format!(
+                "{} {}",
+                sorted.clashing.len(),
+                match clash {
+                    Clash::KeepMine => "of yours kept",
+                    Clash::TakeTheirs => "of yours replaced",
+                    Clash::KeepBoth => "added beside yours under new ids",
+                }
+            ));
+        }
+        self.store_library(
+            tools,
+            format!("tool library {file} imported: {}", done.join(", ")),
+        );
+    }
+
+    /// *Export library…*: the dialog picks the file, `tools.save` writes the library shown
+    /// there. A name without an extension gets `.json`.
+    pub(crate) fn export_library_dialog(&mut self) {
+        self.begin(scope());
+        let request = crate::files::DialogRequest {
+            title: "Export the tool library to",
+            filters: LIBRARY_FILTERS,
+            directory: self.save_dir(),
+            file_name: Some("tools.json".to_owned()),
+        };
+        let Some(mut path) = self.pick(true, request) else {
+            return;
+        };
+        if crate::files::extension(&path).is_empty() {
+            path.push_str(".json");
+        }
+        self.export_library_to(&path);
+    }
+
+    /// `tools.save` of the library shown to `path`.
+    pub(crate) fn export_library_to(&mut self, path: &str) {
+        self.begin(scope());
+        let library = json!({ "schema": TOOLS_SCHEMA, "tools": self.library.tools });
+        if let Some(v) = self.act("tools.save", json!({ "library": library, "path": path })) {
+            self.msgs.push(
+                Severity::Info,
+                code::LIBRARY_SAVED,
+                format!(
+                    "tool library exported to {path} ({} tools)",
+                    v["value"]["tools"].as_u64().unwrap_or_default()
+                ),
+                None,
+                None,
+            );
+        }
+    }
+
+    /// *Apply T number*: the library tool `id`'s T number set to `number`, or removed.
+    pub(crate) fn set_library_number(&mut self, id: &str, number: Option<u64>) {
+        self.begin(scope());
+        let mut tools = self.library.tools.clone();
+        let Some(t) = tools.iter_mut().find(|t| t["id"] == id) else {
+            return;
+        };
+        if t["tool"]["number"].as_u64() == number {
+            self.nothing_to_save(format!("tool {id} has this T number already"));
+            return;
+        }
+        let Some(physical) = t.get_mut("tool").and_then(Value::as_object_mut) else {
+            return;
+        };
+        let done = match number {
+            Some(n) => {
+                physical.insert("number".to_owned(), json!(n));
+                format!("library tool {id} is T{n} now")
+            }
+            None => {
+                physical.remove("number");
+                format!("library tool {id} has no T number now")
+            }
+        };
+        if self.store_library(tools, done) {
+            self.library.number_edit = None;
+        }
+    }
+
     fn nothing_to_save(&mut self, why: String) {
         self.msgs.push(
             Severity::Info,
@@ -481,3 +885,6 @@ impl Shell {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod files_tests;

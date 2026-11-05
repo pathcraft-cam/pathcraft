@@ -1,7 +1,8 @@
 //! The inspector's part for the user's library (M2b.25), shown from the job tree (M2b.17): the
-//! library as a whole, one library tool with *Add to job* and *Remove from library*, and under
-//! a job tool's editor *Save to library* and *Save as preset for <material>*. What the buttons
-//! do is [`crate::tool_library`]'s.
+//! library as a whole with *Import library…* and *Export library…* (M2d.7), one library tool
+//! with *Add to job*, *Remove from library* and its optional T number (M2d.7), and under a job
+//! tool's editor *Save to library* and *Save as preset for <material>*. What the buttons do is
+//! [`crate::tool_library`]'s.
 
 use super::material_text;
 use super::selection_header;
@@ -10,6 +11,7 @@ use crate::icons::Icon;
 use crate::status_bar::mm;
 use crate::theme;
 use crate::theme::ActionButton;
+use crate::tool_library;
 use crate::tool_library::DEMO_NOTE;
 use crate::tool_library::Origin;
 use crate::tool_library::is_demo;
@@ -63,6 +65,44 @@ impl Shell {
                 );
             }
         }
+        self.library_file_buttons(ui);
+    }
+
+    /// *Import library…* and *Export library…* (M2d.7), each saying why when it is disabled.
+    fn library_file_buttons(&mut self, ui: &mut Ui) {
+        let dialog = self.dialog_ready();
+        let import_ok = self.library_kept().and(dialog);
+        ui.add_space(theme::space::XS);
+        ui.horizontal_wrapped(|ui| {
+            let r = ui.add_enabled(
+                import_ok.is_ok(),
+                ActionButton::new(tool_library::IMPORT).icon(Icon::Open),
+            );
+            let r = match import_ok {
+                Err(why) => r.on_disabled_hover_text(why),
+                Ok(()) => r.on_hover_text(
+                    "Adds the tools of a library file (pathcraft.tools/1) to yours; asks once \
+                     what to do where its tools have your ids with other values",
+                ),
+            };
+            if r.clicked() {
+                self.import_library_dialog();
+            }
+            let r = ui.add_enabled(
+                dialog.is_ok(),
+                ActionButton::new(tool_library::EXPORT).icon(Icon::Save),
+            );
+            let r = match dialog {
+                Err(why) => r.on_disabled_hover_text(why),
+                Ok(()) => r.on_hover_text(
+                    "Writes your tool library to a file (pathcraft.tools/1) another \
+                     installation imports",
+                ),
+            };
+            if r.clicked() {
+                self.export_library_dialog();
+            }
+        });
     }
 
     /// A tool of the library: what it is, its presets and notes, *Add to job* and *Remove
@@ -100,13 +140,16 @@ impl Shell {
         } else {
             ""
         };
+        let number = match tool["number"].as_u64() {
+            Some(n) => format!("T{n}"),
+            None => "no T number".to_owned(),
+        };
         theme::group(ui, "Tool", |ui| {
             theme::label(ui, tool["name"].as_str().unwrap_or_default());
             theme::hint(
                 ui,
                 format!(
-                    "T{}, {shape}, {} flutes{centre}",
-                    crate::form::number_text(&tool["number"]),
+                    "{number}, {shape}, {} flutes{centre}",
                     crate::form::number_text(&tool["flutes"]),
                 ),
             );
@@ -146,6 +189,52 @@ impl Shell {
         if let Some(notes) = t["notes"].as_str().filter(|s| !s.is_empty()) {
             theme::group(ui, "Notes", |ui| theme::hint(ui, notes));
         }
+        self.library_number_ui(ui, id, tool["number"].as_u64());
+    }
+
+    /// The library tool's T number (M2d.7): optional, since only a job's tools need one; a
+    /// copy into a job keeps it where it is free there.
+    fn library_number_ui(&mut self, ui: &mut Ui, id: &str, current: Option<u64>) {
+        // The text typed stays while the tool and its stored number do; a change of either
+        // (another tool shown, an import) starts it again from the number stored.
+        let mut text = match self.library.number_edit.take() {
+            Some((edit_id, base, text)) if edit_id == id && base == current => text,
+            _ => current.map(|n| n.to_string()).unwrap_or_default(),
+        };
+        let kept = self.library_kept();
+        let mut apply = None;
+        theme::group(ui, "T number", |ui| {
+            theme::hint(
+                ui,
+                "Optional: a job gives the tool this number when no other tool of the job has \
+                 it, else the next free one. Leave it empty for none.",
+            );
+            theme::text_field(ui, tool_library::NUMBER_FIELD, &mut text, "none");
+            let parsed = tool_library::parse_number(&text);
+            let why = match (&kept, &parsed) {
+                (Err(why), _) => Some((*why).to_owned()),
+                (_, Err(why)) => Some((*why).to_owned()),
+                (_, Ok(n)) if *n == current => Some("The tool has this T number".to_owned()),
+                _ => None,
+            };
+            let r = ui.add_enabled(
+                why.is_none(),
+                ActionButton::new(tool_library::APPLY_NUMBER).icon(Icon::Save),
+            );
+            let r = match &why {
+                Some(w) => r.on_disabled_hover_text(w),
+                None => r.on_hover_text("Saves the T number to your library (tools.check)"),
+            };
+            if r.clicked()
+                && let Ok(n) = parsed
+            {
+                apply = Some(n);
+            }
+        });
+        self.library.number_edit = Some((id.to_owned(), current, text));
+        if let Some(n) = apply {
+            self.set_library_number(id, n);
+        }
     }
 
     /// *Add to job* and *Remove from library*, under a library tool's title.
@@ -155,7 +244,8 @@ impl Shell {
                 .add(ActionButton::new("Add to job").icon(Icon::Add).primary())
                 .on_hover_text(
                     "Copies the tool into the job's tools, so the job stays complete on its \
-                     own (with a free id and T number where the job uses its own)",
+                     own: a free id where the job uses its own; its T number where no job tool \
+                     has it, else the next free one",
                 );
             if add.clicked() {
                 self.add_library_tool(id);

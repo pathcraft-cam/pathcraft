@@ -1,14 +1,19 @@
 //! The user's tool library, `pathcraft.tools/1` (architecture §3 and §9.1, D58).
 //!
 //! A small format of its own beside the job: the tools a user keeps from job to job, each the
-//! job's tool entry (`id`, the physical `Tool`, feed presets per material) with a demo mark and
+//! job's tool entry (`id`, the physical tool, feed presets per material) with a demo mark and
 //! free-text notes. A tool added to a job is copied into the job's tool list
 //! ([`LibraryTool::entry`]), so a job stays complete on its own; a job's tool is saved back with
 //! [`LibraryTool::from_entry`]. The front end keeps the file (the desktop app in the user's
-//! configuration directory); this crate only reads, checks and writes its text.
+//! configuration directory) and imports and exports copies of it; this crate only reads,
+//! checks and writes its text.
 //!
-//! T numbers need not be unique here: a T number is a slot of one machine's tool changer, which
-//! the job assigns when the tool is copied into it.
+//! T numbers are optional here and need not be unique (M2d.7, the owner's UI review 3): a T
+//! number is a slot of one machine's tool changer, which matters only for the tools a job uses.
+//! A library tool's physical data is therefore a [`LibraryToolData`], the job's [`Tool`] with
+//! an optional `number`; a copy into a job keeps the number where it is free there and gets the
+//! next one otherwise ([`job_number`]). Making the number optional was an additive change of
+//! `pathcraft.tools/1` (D27): every file valid before reads the same.
 
 use crate::DataError;
 use crate::FeedPreset;
@@ -19,6 +24,8 @@ use crate::error::ptr;
 use crate::job::is_false;
 use crate::validate::id_problem;
 use crate::validate::tool_problems;
+use pathcraft_tool::Cutter;
+use pathcraft_tool::HolderSection;
 use pathcraft_tool::Tool;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -57,7 +64,7 @@ pub struct ToolLibrary {
 pub struct LibraryTool {
     /// Unique in the library; the tool keeps it in a job when no job tool has it yet.
     pub id: String,
-    pub tool: Tool,
+    pub tool: LibraryToolData,
     /// Feeds and speeds per material. Default: none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub presets: Vec<FeedPreset>,
@@ -70,22 +77,147 @@ pub struct LibraryTool {
     pub notes: String,
 }
 
+/// A tool's physical data, as a job's tool has it (architecture §3, "Tool"), but its T number
+/// is optional: only the tools a job uses need one.
+//
+// `in_job` and `from_tool` convert; they name every field, so a field added to the job's tool
+// fails to build until it is added here too. The schema keeps the name `Tool`, so the file's
+// published schema shows the change as what it is: `number` no longer required.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "Tool")]
+pub struct LibraryToolData {
+    /// The T word the tool usually has, if any: a job keeps it when no other job tool has it,
+    /// and gives the tool the next free one otherwise. It need not be unique in the library.
+    /// Default: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<u32>,
+    pub name: String,
+    /// Cutting shape: `flat`, `ball` or `bull`.
+    pub cutter: Cutter,
+    /// Measured cutting diameter (mm); replaces the nominal one everywhere when set.
+    /// Default: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured_d: Option<f64>,
+    /// Length of the cutting flutes (mm).
+    pub flute_length: f64,
+    /// Shank diameter (mm).
+    pub shank_d: f64,
+    /// Length from the holder face to the tip (mm).
+    pub stickout: f64,
+    /// Length from the spindle nose to the tip (mm).
+    pub gauge_length: f64,
+    /// Number of flutes.
+    pub flutes: u32,
+    /// Whether the tool cuts at its centre (can plunge).
+    pub center_cutting: bool,
+    /// Steepest ramp into material, degrees from the plane normal to the tool axis.
+    /// Default: 90 for centre-cutting tools, 0 otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_ramp_angle: Option<f64>,
+    /// Holder sections from the tip upwards, starting at or above `stickout`. Default: none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub holder: Vec<HolderSection>,
+}
+
+impl LibraryToolData {
+    /// The tool as a job's tool with T number `number`.
+    pub fn in_job(&self, number: u32) -> Tool {
+        let LibraryToolData {
+            number: _,
+            name,
+            cutter,
+            measured_d,
+            flute_length,
+            shank_d,
+            stickout,
+            gauge_length,
+            flutes,
+            center_cutting,
+            max_ramp_angle,
+            holder,
+        } = self.clone();
+        Tool {
+            number,
+            name,
+            cutter,
+            measured_d,
+            flute_length,
+            shank_d,
+            stickout,
+            gauge_length,
+            flutes,
+            center_cutting,
+            max_ramp_angle,
+            holder,
+        }
+    }
+
+    /// A job's tool as library data, keeping its T number.
+    pub fn from_tool(tool: Tool) -> LibraryToolData {
+        let Tool {
+            number,
+            name,
+            cutter,
+            measured_d,
+            flute_length,
+            shank_d,
+            stickout,
+            gauge_length,
+            flutes,
+            center_cutting,
+            max_ramp_angle,
+            holder,
+        } = tool;
+        LibraryToolData {
+            number: Some(number),
+            name,
+            cutter,
+            measured_d,
+            flute_length,
+            shank_d,
+            stickout,
+            gauge_length,
+            flutes,
+            center_cutting,
+            max_ramp_angle,
+            holder,
+        }
+    }
+}
+
+/// The T number a tool numbered `own` (a library tool's, if it has one) gets in a job whose
+/// tools use `used`: its own when the job has no tool with it, else the next one after the
+/// job's highest (the lowest free one when the highest is `u32::MAX`). T numbers start at 1.
+pub fn job_number(own: Option<u32>, used: &BTreeSet<u32>) -> u32 {
+    if let Some(n) = own.filter(|n| *n != 0 && !used.contains(n)) {
+        return n;
+    }
+    let lowest_free = || (1..=u32::MAX).find(|n| !used.contains(n)).unwrap_or(1);
+    match used.last() {
+        None => 1,
+        Some(n) => n.checked_add(1).unwrap_or_else(lowest_free),
+    }
+}
+
 impl LibraryTool {
-    /// The tool as a job's tool entry: id, tool and presets (each keeps its demo mark). The
-    /// library's notes and the tool's demo mark stay in the library.
-    pub fn entry(&self) -> ToolEntry {
+    /// The tool as a job's tool entry with T number `number` ([`job_number`]): id, tool and
+    /// presets (each keeps its demo mark). The library's notes and the tool's demo mark stay in
+    /// the library.
+    pub fn entry(&self, number: u32) -> ToolEntry {
         ToolEntry {
             id: self.id.clone(),
-            tool: self.tool.clone(),
+            tool: self.tool.in_job(number),
             presets: self.presets.clone(),
         }
     }
 
-    /// A job's tool entry as a library tool of the user's: not demo data, no notes.
+    /// A job's tool entry as a library tool of the user's: not demo data, no notes; it keeps
+    /// the job tool's T number.
     pub fn from_entry(entry: ToolEntry) -> LibraryTool {
         LibraryTool {
             id: entry.id,
-            tool: entry.tool,
+            tool: LibraryToolData::from_tool(entry.tool),
             presets: entry.presets,
             demo: false,
             notes: String::new(),
@@ -127,7 +259,7 @@ impl ToolLibrary {
     }
 
     /// Every problem of the library: its schema, the number of tools, ids (well formed and
-    /// unique), each tool's data and its presets.
+    /// unique), each tool's data and its presets. T numbers may be missing or repeat.
     pub fn validate(&self) -> Vec<DataError> {
         let mut errs = Vec::new();
         if self.schema != TOOLS_SCHEMA {
@@ -163,7 +295,10 @@ impl ToolLibrary {
                 ));
                 continue;
             }
-            errs.extend(tool_problems(&at, &t.tool, &t.presets));
+            // A tool without a T number is checked as if it had T1: the number's own check
+            // (above 0) applies only to a number given.
+            let tool = t.tool.in_job(t.tool.number.unwrap_or(1));
+            errs.extend(tool_problems(&at, &tool, &t.presets));
         }
         errs
     }

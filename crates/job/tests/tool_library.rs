@@ -121,6 +121,56 @@ fn malformed_libraries_are_errors_with_locations() {
     );
 }
 
+/// A library tool's T number is optional (M2d.7, an additive change of `pathcraft.tools/1`):
+/// a library without numbers, or with one number on several tools, reads, writes no number
+/// it was not given, and round trips; a number given is still checked.
+#[test]
+fn t_numbers_are_optional_and_may_repeat_in_a_library() {
+    let mut v = library_json();
+    v["tools"][0]["tool"]
+        .as_object_mut()
+        .unwrap()
+        .remove("number");
+    let mut second = v["tools"][0].clone();
+    second["id"] = json!("flat6b");
+    second["tool"]["number"] = json!(3);
+    let mut third = second.clone();
+    third["id"] = json!("flat6c");
+    v["tools"].as_array_mut().unwrap().extend([second, third]);
+    let lib = ToolLibrary::from_json(&v.to_string()).unwrap();
+    let numbers: Vec<Option<u32>> = lib.tools.iter().map(|t| t.tool.number).collect();
+    assert_eq!(numbers, [None, Some(3), Some(3)]);
+    let text = lib.to_json();
+    assert_eq!(text.matches("\"number\"").count(), 2, "{text}");
+    assert_eq!(ToolLibrary::from_json(&text).unwrap(), lib);
+    // Its copy into a job gets a number there.
+    assert_eq!(lib.tools[0].entry(4).tool.number, 4);
+    assert_eq!(
+        edited(|v| v["tools"][0]["tool"]["number"] = json!(null)),
+        Vec::<(&str, String)>::new()
+    );
+    assert_eq!(
+        edited(|v| v["tools"][0]["tool"]["number"] = json!(-1))[0].0,
+        code::PARSE
+    );
+}
+
+/// A library tool copied into a job keeps its T number where no job tool has it, and gets the
+/// next one after the job's highest otherwise, as does a tool without one.
+#[test]
+fn a_copy_into_a_job_keeps_a_free_number_or_gets_the_next() {
+    let used = std::collections::BTreeSet::from([1, 2, 5]);
+    assert_eq!(job_number(Some(3), &used), 3);
+    assert_eq!(job_number(Some(2), &used), 6);
+    assert_eq!(job_number(None, &used), 6);
+    assert_eq!(job_number(Some(0), &used), 6);
+    assert_eq!(job_number(None, &Default::default()), 1);
+    assert_eq!(job_number(Some(9), &Default::default()), 9);
+    // At the top of the range, the lowest free number.
+    let top = std::collections::BTreeSet::from([1, u32::MAX]);
+    assert_eq!(job_number(None, &top), 2);
+}
+
 #[test]
 fn oversized_libraries_are_refused_before_parsing() {
     let big = format!(
@@ -204,7 +254,14 @@ fn library_tools_copied_into_a_job_validate() {
                 }]
             });
             for t in demo_library().tools {
-                let entry = serde_json::to_value(t.entry()).unwrap();
+                let used = job["tools"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|t| t["tool"]["number"].as_u64().unwrap() as u32)
+                    .collect();
+                let entry =
+                    serde_json::to_value(t.entry(job_number(t.tool.number, &used))).unwrap();
                 job["tools"].as_array_mut().unwrap().push(entry);
                 // Facing takes flat end mills only; the ball and bull-nose are only added.
                 if !matches!(t.tool.cutter, pathcraft_tool::Cutter::Flat { .. }) {
@@ -241,15 +298,16 @@ fn library_tools_copied_into_a_job_validate() {
 #[test]
 fn a_job_tool_saved_back_is_the_users() {
     let mut demo = demo_library().tools.remove(1);
-    let mut entry = demo.entry();
+    let mut entry = demo.entry(5);
     entry.presets[0].rpm = 11000.0;
     entry.presets[0].demo = false;
     let saved = LibraryTool::from_entry(entry.clone());
     assert!(!saved.demo);
     assert!(saved.notes.is_empty());
-    assert_eq!(saved.entry(), entry);
+    assert_eq!(saved.entry(5), entry);
+    assert_eq!(saved.tool.number, Some(5));
     // The preset not touched keeps its mark.
     assert!(saved.presets[1].demo);
     demo.presets.clear();
-    assert!(demo.entry().presets.is_empty());
+    assert!(demo.entry(1).presets.is_empty());
 }

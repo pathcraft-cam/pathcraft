@@ -11711,7 +11711,7 @@
         },
         "Tool": {
           "additionalProperties": false,
-          "description": "A tool's physical data (architecture §3, \"Tool\"). The library entry around it (id, feed\npresets per material) belongs to the job model.",
+          "description": "A tool's physical data, as a job's tool has it (architecture §3, \"Tool\"), but its T number\nis optional: only the tools a job uses need one.",
           "properties": {
             "center_cutting": {
               "description": "Whether the tool cuts at its centre (can plunge).",
@@ -11764,10 +11764,13 @@
               "type": "string"
             },
             "number": {
-              "description": "The T word.",
+              "description": "The T word the tool usually has, if any: a job keeps it when no other job tool has it,\nand gives the tool the next free one otherwise. It need not be unique in the library.\nDefault: none.",
               "format": "uint32",
               "minimum": 0,
-              "type": "integer"
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "shank_d": {
               "description": "Shank diameter (mm).",
@@ -11781,7 +11784,6 @@
             }
           },
           "required": [
-            "number",
             "name",
             "cutter",
             "flute_length",
@@ -12345,7 +12347,7 @@
         },
         "Tool": {
           "additionalProperties": false,
-          "description": "A tool's physical data (architecture §3, \"Tool\"). The library entry around it (id, feed\npresets per material) belongs to the job model.",
+          "description": "A tool's physical data, as a job's tool has it (architecture §3, \"Tool\"), but its T number\nis optional: only the tools a job uses need one.",
           "properties": {
             "center_cutting": {
               "description": "Whether the tool cuts at its centre (can plunge).",
@@ -12398,10 +12400,13 @@
               "type": "string"
             },
             "number": {
-              "description": "The T word.",
+              "description": "The T word the tool usually has, if any: a job keeps it when no other job tool has it,\nand gives the tool the next free one otherwise. It need not be unique in the library.\nDefault: none.",
               "format": "uint32",
               "minimum": 0,
-              "type": "integer"
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "shank_d": {
               "description": "Shank diameter (mm).",
@@ -12415,7 +12420,6 @@
             }
           },
           "required": [
-            "number",
             "name",
             "cutter",
             "flute_length",
@@ -12508,6 +12512,353 @@
         }
       },
       "title": "LoadParams",
+      "type": "object"
+    }
+  },
+  {
+    "docs": {
+      "body": "Exports the library as a file another installation imports with                    `tools.load` and its `path`: checked as `tools.check` checks it, then                    written through the host as the file `tools.check` hands out (pretty JSON,                    keys in a fixed order, a final newline), atomically. A library with a                    problem is `invalid_tool_library` with every problem at its place under                    `/library`, and nothing is written; a file that cannot be written is `io`.",
+      "examples": [
+        {
+          "expect": {
+            "ok": null
+          },
+          "params": {
+            "library": {
+              "schema": "pathcraft.tools/1",
+              "tools": [
+                {
+                  "id": "flat6",
+                  "presets": [
+                    {
+                      "cut": 1800,
+                      "material": "aluminium",
+                      "plunge": 500,
+                      "rpm": 12000,
+                      "step_down": 1.5,
+                      "step_over": 2.4
+                    }
+                  ],
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            },
+            "path": "my-tools.json"
+          },
+          "title": "Export a library with one tool"
+        },
+        {
+          "expect": {
+            "ok": null
+          },
+          "params": {
+            "library": {
+              "schema": "pathcraft.tools/1",
+              "tools": [
+                {
+                  "id": "flat3",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 3,
+                      "kind": "flat"
+                    },
+                    "flute_length": 12,
+                    "flutes": 2,
+                    "gauge_length": 60,
+                    "name": "3 mm flat",
+                    "shank_d": 3,
+                    "stickout": 20
+                  }
+                }
+              ]
+            },
+            "path": "small.json"
+          },
+          "title": "A library without T numbers: they are optional in a library"
+        },
+        {
+          "expect": {
+            "error": "invalid_tool_library"
+          },
+          "params": {
+            "library": {
+              "schema": "pathcraft.tools/1",
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "name": "no dimensions"
+                  }
+                }
+              ]
+            },
+            "path": "broken.json"
+          },
+          "title": "A library with a broken tool is not written"
+        }
+      ],
+      "read_only": false,
+      "summary": "Check a tool library (pathcraft.tools/1) and write it to a file."
+    },
+    "id": "tools.save",
+    "output_schema": {
+      "$defs": {
+        "Diagnostic": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Location"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            }
+          },
+          "required": [
+            "severity",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "LibrarySaved": {
+          "description": "A library file written.",
+          "properties": {
+            "bytes": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "path": {
+              "type": "string"
+            },
+            "sha256": {
+              "description": "SHA-256 of the written bytes, hex.",
+              "type": "string"
+            },
+            "tools": {
+              "description": "The number of tools written.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "path",
+            "bytes",
+            "sha256",
+            "tools"
+          ],
+          "type": "object"
+        },
+        "Location": {
+          "description": "Where a diagnostic points.",
+          "oneOf": [
+            {
+              "description": "A JSON pointer into the command's params.",
+              "properties": {
+                "kind": {
+                  "const": "param",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A place in a file: a JSON pointer, or a line and column.",
+              "properties": {
+                "column": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "file",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An operation by id.",
+              "properties": {
+                "kind": {
+                  "const": "op",
+                  "type": "string"
+                },
+                "op_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "op_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A point in the workpiece frame (mm).",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "point",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A line of a G-code program (1-based).",
+              "properties": {
+                "kind": {
+                  "const": "gcode_line",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "line"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A command's result: the value plus every warning (warnings never vanish).",
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "type": "array"
+        },
+        "value": {
+          "$ref": "#/$defs/LibrarySaved"
+        }
+      },
+      "required": [
+        "value",
+        "diagnostics"
+      ],
+      "title": "Output",
+      "type": "object"
+    },
+    "params_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "library": {
+          "description": "The library, as `tools.load` hands it out."
+        },
+        "path": {
+          "description": "The file to write, through the host (atomically: nothing is left half written).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "library",
+        "path"
+      ],
+      "title": "SaveParams",
       "type": "object"
     }
   },

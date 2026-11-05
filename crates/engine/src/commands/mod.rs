@@ -35,6 +35,7 @@ pub fn register(r: &mut Registry) {
     r.add::<machine::List>();
     r.add::<tools::Load>();
     r.add::<tools::Check>();
+    r.add::<tools::Save>();
     r.add::<part::Import>();
     r.add::<toolpath::Generate>();
     r.add::<run::Run>();

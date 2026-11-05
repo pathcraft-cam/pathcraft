@@ -250,6 +250,34 @@ fn multi_axis_readiness_rotary_workholding() {
     );
 }
 
+/// Two tools of a job with one T number: the second is a `duplicate_id` at its number
+/// (M2d.7: T numbers are unique in a job, not in a tool library).
+#[test]
+fn job_tools_have_unique_t_numbers() {
+    let both = errors(|v| {
+        let mut t = v["tools"][0].clone();
+        t["id"] = json!("other");
+        v["tools"].as_array_mut().unwrap().push(t);
+    });
+    assert_eq!(both, one("duplicate_id", "/tools/1/tool/number"));
+    let fixed = errors(|v| {
+        let mut t = v["tools"][0].clone();
+        t["id"] = json!("other");
+        t["tool"]["number"] = json!(2);
+        v["tools"].as_array_mut().unwrap().push(t);
+    });
+    assert!(fixed.is_empty(), "{fixed:?}");
+    // A job's tool needs its number: the job format is unchanged.
+    let missing = errors(|v| {
+        v["tools"][0]["tool"]
+            .as_object_mut()
+            .unwrap()
+            .remove("number");
+    });
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert_eq!(missing[0].0, "parse");
+}
+
 #[test]
 fn references_ids_and_values_are_checked() {
     assert_eq!(

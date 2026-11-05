@@ -270,7 +270,7 @@
       ]
     },
     "Tool": {
-      "description": "A tool's physical data (architecture §3, \"Tool\"). The library entry around it (id, feed\npresets per material) belongs to the job model.",
+      "description": "A tool's physical data, as a job's tool has it (architecture §3, \"Tool\"), but its T number\nis optional: only the tools a job uses need one.",
       "type": "object",
       "properties": {
         "center_cutting": {
@@ -324,8 +324,11 @@
           "type": "string"
         },
         "number": {
-          "description": "The T word.",
-          "type": "integer",
+          "description": "The T word the tool usually has, if any: a job keeps it when no other job tool has it,\nand gives the tool the next free one otherwise. It need not be unique in the library.\nDefault: none.",
+          "type": [
+            "integer",
+            "null"
+          ],
           "format": "uint32",
           "minimum": 0
         },
@@ -342,7 +345,6 @@
       },
       "additionalProperties": false,
       "required": [
-        "number",
         "name",
         "cutter",
         "flute_length",

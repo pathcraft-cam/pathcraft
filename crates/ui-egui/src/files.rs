@@ -150,7 +150,7 @@ impl FileKind {
 }
 
 /// The extension of `path`, lower case, without the dot; empty when it has none.
-fn extension(path: &str) -> String {
+pub(crate) fn extension(path: &str) -> String {
     Path::new(path)
         .extension()
         .and_then(|e| e.to_str())
@@ -498,7 +498,7 @@ impl Shell {
 
     /// Asks the dialog for a path; a cancel is `None`, a failure is an error of the action
     /// under way.
-    fn pick(&mut self, save: bool, request: DialogRequest) -> Option<String> {
+    pub(crate) fn pick(&mut self, save: bool, request: DialogRequest) -> Option<String> {
         let Some(d) = self.files.dialog.as_mut() else {
             self.file_error(
                 code::NO_FILE_DIALOG,
@@ -547,7 +547,7 @@ impl Shell {
 
     /// Where *Save as…* and *Export G-code…* start: beside the job's file, else in the jobs
     /// folder of the preferences (M2c.4), else beside the newest recent job.
-    fn save_dir(&self) -> Option<String> {
+    pub(crate) fn save_dir(&self) -> Option<String> {
         self.ws
             .job
             .as_ref()
