@@ -758,6 +758,41 @@ impl Shell {
         }
     }
 
+    /// The operation of form `key` (`op:<id>`, `new-op`) as its editor would apply it now:
+    /// every field that reads written in, one that does not left as in the job (M2d.2, the
+    /// cut region while choosing); its setup's id; and, for a tool of the user's library
+    /// (M2b.18), the operation naming the tool's copy and that copy for the job's tools.
+    /// `None` without the form or its setup.
+    pub(crate) fn op_as_edited(&self, key: &str) -> Option<(Value, String, Vec<Value>)> {
+        let form = self.ws.forms.get(key)?;
+        let j = self.ws.job.as_ref()?;
+        let s = match key.strip_prefix("op:") {
+            Some(id) => j.find_op(id)?.0,
+            None => self.setup_index()?,
+        };
+        let setup = j.setups().get(s)?["id"].as_str()?.to_owned();
+        let kind = op_kind(&form.source);
+        let tool = match form.values.get("/tool") {
+            Some(t) => t.trim().to_owned(),
+            None => form.source["tool"].as_str().unwrap_or_default().to_owned(),
+        };
+        let mut ctx = self.op_context(s, &tool);
+        self.choice_context(&mut ctx, key, &form.source);
+        let mut fields = op_fields(&kind, &ctx);
+        if key == "new-op" {
+            fields::new_op_name(&mut fields);
+        }
+        let mut probe = form.clone();
+        let op = probe.build_all(&fields);
+        Some(
+            match tool_choice::with_library_tool(&j.job, &self.library.tools, &op) {
+                Ok(Some((op, entry))) => (op, setup, vec![entry]),
+                // A library tool gone from the library: the engine names the missing tool.
+                _ => (op, setup, Vec::new()),
+            },
+        )
+    }
+
     /// What an operation's geometry selection shows besides the operation (M2d.1): its regions
     /// when it has them, and whether *Select geometry* can start for its form `key` over `op`.
     fn choice_context(&self, ctx: &mut OpContext, key: &str, op: &Value) {

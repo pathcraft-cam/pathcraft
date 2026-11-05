@@ -16,7 +16,19 @@
 //! These keys go to the mode before any shortcut while no text field has the focus (Space and
 //! Enter while no widget has it, so a focused button keeps them).
 //!
-//! The mode runs no command. *Done* writes the choice into the editor's form as a change not
+//! The cut region (M2d.2): while the mode is on, the view shades the area the operation would
+//! cut with the contours chosen, under them: a pocket's cleared area (islands left standing,
+//! corners the round tool cannot reach left out) and drilling's discs of the tool's diameter
+//! in the accent, a profile's band as wide as the tool on its side in the info blue. It comes
+//! from `op.region` (`crate::actions::CUT_REGION`), a read that changes nothing, given the
+//! operation as the editor would apply it with the choice in place (its other values not
+//! applied yet too). It runs when the mode starts and once after each change of the choice or
+//! the form (and after the job changed), never every frame: the request is kept and only a
+//! different one runs. Nothing chosen asks for nothing. Why there is no area (an open contour
+//! in a pocket's choice, crossing contours) and what is left uncut (a region narrower than the
+//! tool) is a short note in the banner; the mode goes on.
+//!
+//! The mode changes nothing. *Done* writes the choice into the editor's form as a change not
 //! applied yet (its heading is marked, M2b.20): the Selection becomes *Contours* with the
 //! chosen ones (it stays *All of the part* when the mode started from it and every contour is
 //! still chosen); a choice equal to the one the mode started with changes nothing. The editor's *Apply* sends it, one `op.update` (or
@@ -37,8 +49,11 @@ use crate::theme;
 use crate::theme::ActionButton;
 use crate::view3d::Choosing;
 use crate::view3d::pick::Picked;
+use crate::view3d::region::CutRegion;
 use crate::workspace::Selection;
 use serde_json::Value;
+use serde_json::json;
+use std::sync::Arc;
 
 /// The operation editor's button that starts the mode.
 pub const SELECT_GEOMETRY: &str = "Select geometry";
@@ -75,6 +90,11 @@ pub struct GeometryMode {
     pub from_all: bool,
     /// Where the banner was drawn last frame.
     pub banner: Option<egui::Rect>,
+    /// The params of the last `op.region` run for the cut region (M2d.2); a different
+    /// request runs it again.
+    pub asked: Option<Value>,
+    /// Why the cut region is not shown, or what it leaves uncut: the banner's note.
+    pub region_note: Option<String>,
 }
 
 impl GeometryMode {
@@ -244,6 +264,8 @@ impl Shell {
             replaces,
             from_all,
             banner: None,
+            asked: None,
+            region_note: None,
         });
         self.repaint = true;
     }
@@ -255,6 +277,7 @@ impl Shell {
             return;
         };
         self.view.set_choosing(None);
+        self.view.set_cut_region(None);
         self.repaint = true;
         if !done || m.chosen == m.start || m.chosen.is_empty() {
             return;
@@ -288,6 +311,7 @@ impl Shell {
     pub(crate) fn sync_geometry_mode(&mut self) {
         let Some(m) = &self.geometry_mode else {
             self.view.set_choosing(None);
+            self.view.set_cut_region(None);
             return;
         };
         let editing = match &self.ws.selection {
@@ -304,8 +328,68 @@ impl Shell {
         if editing && same {
             let c = m.choosing();
             self.view.set_choosing(Some(c));
+            self.sync_cut_region();
         } else {
             self.end_geometry_mode(false);
+        }
+    }
+
+    /// The `op.region` params for the operation of the mode as its editor would apply it with
+    /// the contours chosen; `None` while nothing is chosen.
+    fn cut_region_request(&self) -> Option<Value> {
+        let m = self.geometry_mode.as_ref()?;
+        if m.chosen.is_empty() {
+            return None;
+        }
+        let (mut op, setup, tools) = self.op_as_edited(&m.form)?;
+        // As *Done* writes it: every contour of a mode started from *All of the part* is
+        // still all of it (which leaves its open curves out of a pocket).
+        let select = if m.from_all && m.chosen.len() == m.count {
+            json!("all")
+        } else {
+            json!({ "curves": m.chosen })
+        };
+        let geometry = op.as_object_mut()?.entry("geometry").or_insert(json!({}));
+        geometry.as_object_mut()?.insert("select".into(), select);
+        geometry
+            .as_object_mut()?
+            .insert("part".into(), Value::String(m.part.clone()));
+        let mut params = json!({ "session": true, "setup": setup, "op": op });
+        if !tools.is_empty() {
+            params["tools"] = Value::Array(tools);
+        }
+        Some(params)
+    }
+
+    /// Runs `op.region` when its request changed (M2d.2, module docs) and gives the view the
+    /// area, or the banner the reason there is none.
+    fn sync_cut_region(&mut self) {
+        let request = self.cut_region_request();
+        if self.geometry_mode.as_ref().map(|m| &m.asked) == Some(&request) {
+            return;
+        }
+        let (region, note) = match &request {
+            None => (None, None),
+            Some(params) => match self.call(crate::actions::CUT_REGION, params.clone()) {
+                Ok(v) => match CutRegion::from_value(&v["value"]) {
+                    Ok(r) => (Some(Arc::new(r)), region_warning(&v)),
+                    Err(e) => (None, Some(format!("No cut region shown: {e}"))),
+                },
+                Err(e) => (None, Some(format!("No cut region: {}", e.message))),
+            },
+        };
+        self.view.set_cut_region(region);
+        if let Some(m) = &mut self.geometry_mode {
+            m.asked = request;
+            m.region_note = note;
+        }
+        self.repaint = true;
+    }
+
+    /// The job changed (an undo, an edit elsewhere): the cut region is asked for again.
+    pub(crate) fn job_changed_while_choosing(&mut self) {
+        if let Some(m) = &mut self.geometry_mode {
+            m.asked = None;
         }
     }
 
@@ -368,6 +452,7 @@ impl Shell {
             return;
         };
         let (headline, status, empty) = (m.headline(), m.status(), m.chosen.is_empty());
+        let note = m.region_note.clone();
         // Along the top, right of the corner triad (it stays in view), centred in the room
         // left there.
         let inner = canvas.shrink(theme::space::M);
@@ -409,6 +494,11 @@ impl Shell {
                         )
                         .on_hover_text(KEYS);
                         theme::hint(ui, &status);
+                        // Why no cut region is shaded, or what it leaves uncut (M2d.2).
+                        if let Some(n) = &note {
+                            theme::status(ui, theme::Severity::Warning, n.as_str())
+                                .on_hover_text(n.as_str());
+                        }
                     });
                 });
                 ui.horizontal(|ui| {
@@ -440,6 +530,22 @@ impl Shell {
             self.end_geometry_mode(done);
         }
     }
+}
+
+/// What an `op.region` result leaves uncut, in words for the banner: its first warning, and
+/// how many more there are.
+fn region_warning(v: &Value) -> Option<String> {
+    let warnings: Vec<&str> = v["diagnostics"]
+        .as_array()?
+        .iter()
+        .filter(|d| d["severity"] == "warning")
+        .filter_map(|d| d["message"].as_str())
+        .collect();
+    let first = warnings.first()?;
+    Some(match warnings.len() {
+        1 => (*first).to_owned(),
+        n => format!("{first} (and {} more)", n - 1),
+    })
 }
 
 /// What the mode starts with for a form over a drawing of `count` contours: its contours,

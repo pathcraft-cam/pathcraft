@@ -51,7 +51,7 @@ fn doc(ctx: &Ctx) -> Result<&JobDoc, CommandError> {
 
 /// Parses and validates a candidate job. Problems point into it (`Location::Job`); a syntax or
 /// type error, which has no pointer, points at `origin` (the params that caused it).
-fn validate(ctx: &Ctx, candidate: &Value, origin: &str) -> Result<Job, CommandError> {
+pub(crate) fn validate(ctx: &Ctx, candidate: &Value, origin: &str) -> Result<Job, CommandError> {
     Job::from_json(&candidate.to_string(), &ctx.machines).map_err(|errs| {
         let diagnostics: Vec<Diagnostic> = errs
             .iter()

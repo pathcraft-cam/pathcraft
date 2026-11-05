@@ -22,6 +22,7 @@ pub mod failed;
 pub mod gpu;
 pub mod pick;
 pub mod playback;
+pub mod region;
 pub mod scene;
 pub mod timeline;
 
@@ -63,6 +64,10 @@ pub enum ViewAction {
 /// toolpath (`no_toolpath`) is what the shell's empty state on the canvas says, with what to
 /// do (M2b.10).
 pub const SHOWN_ELSEWHERE: [&str; 3] = [code::BOUNDING_BOX, "job_frame", "no_toolpath"];
+
+/// The opacity of the area an operation would cut, shaded while its contours are chosen
+/// (M2d.2).
+pub const CUT_REGION_ALPHA: f32 = 0.3;
 
 /// How long the coordinate origin's arrows are on screen, points.
 pub const ORIGIN_ARROW: f32 = 36.0;
@@ -341,6 +346,8 @@ pub struct View3d {
     fit_next: bool,
     /// An operation's contours being chosen (M2d.1).
     choosing: Option<Choosing>,
+    /// The area the operation being chosen for would cut, shaded under its contours (M2d.2).
+    cut_region: Option<Arc<region::CutRegion>>,
 }
 
 impl Default for View3d {
@@ -385,6 +392,7 @@ impl View3d {
             op_labels: Vec::new(),
             fit_next: false,
             choosing: None,
+            cut_region: None,
         }
     }
 
@@ -621,6 +629,18 @@ impl View3d {
     /// The contours being chosen, while an operation's geometry is chosen (M2d.1).
     pub fn choosing(&self) -> Option<&Choosing> {
         self.choosing.as_ref()
+    }
+
+    /// The area the operation whose contours are chosen would cut (M2d.2), set by the shell
+    /// from `op.region` after each change of the choice; `None` draws none. It is drawn only
+    /// while contours are chosen.
+    pub fn set_cut_region(&mut self, region: Option<Arc<region::CutRegion>>) {
+        self.cut_region = region;
+    }
+
+    /// The area shaded while contours are chosen (M2d.2).
+    pub fn cut_region(&self) -> Option<&region::CutRegion> {
+        self.cut_region.as_deref()
     }
 
     /// What lies under normalised device point `ndc` within `tol` mm: what is drawn of the
@@ -1248,6 +1268,10 @@ impl View3d {
         scene: &PickScene,
         c: &Choosing,
     ) {
+        // Under everything: the area the operation would cut (M2d.2).
+        if let Some(r) = &self.cut_region {
+            self.paint_cut_region(painter, rect, r);
+        }
         let n = scene.drawing(&c.part).map_or(0, |d| d.curves.len());
         let draw = |curve: usize, stroke: egui::Stroke| {
             let p = Picked::Contour {
@@ -1298,6 +1322,38 @@ impl View3d {
             let frame = egui::Rect::from_min_size(pos, galley.size()).expand(4.0);
             painter.rect_filled(frame, 3.0, crate::theme::color::RIBBON);
             painter.galley(pos, galley, crate::theme::color::HEADING);
+        }
+    }
+
+    /// The area an operation would cut (M2d.2), translucent over the scene: a pocket's
+    /// cleared area and drilling's discs in the accent, a profile's band in the info blue, so
+    /// the side it cuts on shows against the contours; its edges drawn thin in the same tint.
+    fn paint_cut_region(&self, painter: &egui::Painter, rect: egui::Rect, r: &region::CutRegion) {
+        let base = match r.kind {
+            region::RegionKind::Cleared => crate::theme::color::ACCENT_HIGHLIGHT,
+            region::RegionKind::Band => crate::theme::color::INFO,
+        };
+        let fill = base.gamma_multiply(CUT_REGION_ALPHA);
+        let mut mesh = egui::Mesh::default();
+        for t in &r.triangles {
+            let [Some(a), Some(b), Some(c)] = t.map(|p| self.to_canvas(rect, p)) else {
+                continue;
+            };
+            let Ok(i) = u32::try_from(mesh.vertices.len()) else {
+                break;
+            };
+            for p in [a, b, c] {
+                mesh.colored_vertex(p, fill);
+            }
+            mesh.add_triangle(i, i + 1, i + 2);
+        }
+        painter.add(egui::Shape::mesh(mesh));
+        let edge = egui::Stroke::new(1.0, base.gamma_multiply(0.8));
+        for o in &r.outlines {
+            let pts: Vec<egui::Pos2> = o.iter().filter_map(|&p| self.to_canvas(rect, p)).collect();
+            if pts.len() == o.len() {
+                painter.add(egui::Shape::closed_line(pts, edge));
+            }
         }
     }
 
