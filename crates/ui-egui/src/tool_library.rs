@@ -4,8 +4,9 @@
 //!
 //! The library logic lives here, apart from the window and the inspector that show it
 //! (`editors::library_ui`): what a library tool becomes in a job ([`entry_for_job`]), what a
-//! job tool does to the library when it is saved back ([`with_tool_saved`],
-//! [`with_preset_saved`]), and the shell's actions over them. The file is
+//! job tool does to the library when it is saved back ([`with_tool_saved`]), what an
+//! operation's feeds do to it ([`with_library_preset`], M2d.9: `editors::library_feeds`), and
+//! the shell's actions over them. The file is
 //! read and checked by the engine (`tools.load`, which also hands out the demo tools of a fresh
 //! installation) and checked again before every store (`tools.check`), so every front end reads
 //! it with the one parser; adding a tool to the job is `job.edit`.
@@ -271,6 +272,17 @@ pub struct ToolLibrary {
     pub window: Option<Option<String>>,
     /// The job tool whose values wait on the prompt before they replace its library tool's.
     pub update: Option<String>,
+    /// An operation's feeds waiting on the prompt before they become a library preset (M2d.9).
+    pub feeds: Option<PendingFeeds>,
+}
+
+/// An operation's feeds as *Save to library* saves them (M2d.9), waiting on the prompt.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingFeeds {
+    /// The library tool.
+    pub tool: String,
+    /// The preset: `{ material, rpm, cut, plunge, step_down, step_over }`.
+    pub preset: Value,
 }
 
 impl ToolLibrary {
@@ -500,45 +512,28 @@ pub fn with_tool_saved(tools: &[Value], entry: &Value) -> Option<Vec<Value>> {
     Some(out)
 }
 
-/// `tools` with the job tool `entry`'s preset for `material` saved as the library tool's
-/// preset for it (replacing the one it has), or, when the library has no tool with the
-/// entry's id, the tool added with that preset alone. `Err` says why there is nothing to save.
-pub fn with_preset_saved(
-    tools: &[Value],
-    entry: &Value,
-    material: &Value,
-) -> Result<Option<Vec<Value>>, String> {
-    let preset = entry["presets"]
-        .as_array()
-        .and_then(|p| p.iter().find(|p| p["material"] == *material))
-        .ok_or_else(|| {
-            format!(
-                "tool {} has no preset for {}",
-                entry["id"].as_str().unwrap_or_default(),
-                crate::editors::material_text(material)
-            )
-        })?;
+/// `tools` with `preset` as the library tool `id`'s preset for its material (*Save to
+/// library* of an operation's feeds, M2d.9): in place of the one it has for the material, or
+/// added after its others. `None` when the library has no tool `id`, or holds the preset as it
+/// is.
+pub fn with_library_preset(tools: &[Value], id: &str, preset: &Value) -> Option<Vec<Value>> {
     let mut out = tools.to_vec();
-    match out.iter_mut().find(|t| t["id"] == entry["id"]) {
-        Some(t) => {
-            let list = t["presets"].as_array().cloned().unwrap_or_default();
-            if list.iter().any(|p| p == preset) {
-                return Ok(None);
+    let t = out.iter_mut().find(|t| t["id"] == id)?;
+    let mut list = t["presets"].as_array().cloned().unwrap_or_default();
+    match list
+        .iter()
+        .position(|p| p["material"] == preset["material"])
+    {
+        Some(i) if list.get(i) == Some(preset) => return None,
+        Some(i) => {
+            if let Some(slot) = list.get_mut(i) {
+                *slot = preset.clone();
             }
-            let mut list: Vec<Value> = list
-                .into_iter()
-                .filter(|p| p["material"] != *material)
-                .collect();
-            list.push(preset.clone());
-            t["presets"] = Value::Array(list);
         }
-        None => {
-            let mut only = entry.clone();
-            only["presets"] = json!([preset]);
-            out.push(from_entry(&only, None));
-        }
+        None => list.push(preset.clone()),
     }
-    Ok(Some(out))
+    t["presets"] = Value::Array(list);
+    Some(out)
 }
 
 /// The frame of the library's prompts and window, as the Preferences dialog's.
@@ -697,23 +692,27 @@ impl Shell {
         }
     }
 
-    /// *Save as preset for <material>*: the job tool `id`'s preset for `material` saved as
-    /// the library tool's preset for it.
-    pub(crate) fn save_preset_to_library(&mut self, id: &str, material: &Value) {
-        let Some(entry) = self.job_tool(id) else {
+    /// The feeds prompt's answer (M2d.9): the operation's values saved as the library tool's
+    /// preset for their material (`true`), or nothing. The job does not change.
+    pub(crate) fn answer_feeds(&mut self, save: bool) {
+        let Some(pending) = self.library.feeds.take() else {
             return;
         };
+        self.repaint = true;
+        if !save {
+            return;
+        }
         self.begin(scope());
-        let what = crate::editors::material_text(material);
-        match with_preset_saved(&self.library.tools, &entry, material) {
-            Err(why) => self.nothing_to_save(why),
-            Ok(None) => self.nothing_to_save(format!(
+        let id = &pending.tool;
+        let what = crate::editors::material_text(&pending.preset["material"]);
+        match with_library_preset(&self.library.tools, id, &pending.preset) {
+            None => self.nothing_to_save(format!(
                 "the library holds tool {id}'s preset for {what} as it is"
             )),
-            Ok(Some(tools)) => {
+            Some(tools) => {
                 self.store_library(
                     tools,
-                    format!("tool {id}'s preset for {what} saved to the tool library"),
+                    format!("the feeds saved as library tool {id}'s preset for {what}"),
                 );
             }
         }

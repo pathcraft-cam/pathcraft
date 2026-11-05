@@ -415,8 +415,8 @@ impl Shell {
 
     /// Over a job tool's editor (M2d.8): how it stands to the library, and what can be done
     /// about it, each button saying why when it is disabled: a changed tool's *Update library
-    /// tool* and *Reset from library*, *Save to library* for one not in the library, and *Save
-    /// as preset for <material>* (the selected setup's stock material) for both.
+    /// tool* and *Reset from library*, and *Save to library* for one not in the library. A
+    /// single preset is saved from an operation's feeds (M2d.9, `library_feeds`).
     pub(super) fn library_link_ui(&mut self, ui: &mut Ui, id: &str, tool: &Value) {
         let link = tool_library::link_status(&self.library.tools, tool);
         ui.add_space(theme::space::XS);
@@ -425,13 +425,6 @@ impl Shell {
             return;
         }
         let kept = self.library_kept();
-        let material = self
-            .setup_index()
-            .and_then(|s| {
-                let j = self.ws.job.as_ref()?;
-                j.setups().get(s).map(|s| s["stock"]["material"].clone())
-            })
-            .filter(|m| !m.is_null());
         ui.horizontal_wrapped(|ui| {
             if link == Link::Changed {
                 let r = ui.add_enabled(
@@ -476,40 +469,6 @@ impl Shell {
                 if r.clicked() {
                     self.save_tool_to_library(id);
                 }
-            }
-            let what = material.as_ref().map(material_text);
-            let label = format!(
-                "{}{}",
-                crate::actions::SAVE_PRESET,
-                what.as_deref().unwrap_or("the stock material")
-            );
-            let has = material.as_ref().is_some_and(|m| {
-                tool["presets"]
-                    .as_array()
-                    .is_some_and(|p| p.iter().any(|p| p["material"] == *m))
-            });
-            let why = match (&kept, &material, has) {
-                (Err(why), _, _) => Some((*why).to_owned()),
-                (_, None, _) => Some("Select a setup with a stock material first".to_owned()),
-                (_, Some(_), false) => Some(format!(
-                    "Tool {id} has no preset for {}: add one under Advanced and apply the tool \
-                     first",
-                    what.clone().unwrap_or_default()
-                )),
-                _ => None,
-            };
-            let r = ui.add_enabled(why.is_none(), ActionButton::new(&label).icon(Icon::Save));
-            let r = match &why {
-                Some(w) => r.on_disabled_hover_text(w),
-                None => r.on_hover_text(
-                    "Saves this preset to the library tool with this id, in place of its preset \
-                     for the material",
-                ),
-            };
-            if r.clicked()
-                && let Some(m) = &material
-            {
-                self.save_preset_to_library(id, m);
             }
         });
     }

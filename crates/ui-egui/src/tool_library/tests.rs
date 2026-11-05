@@ -285,64 +285,6 @@ fn a_copied_tool_feeds_new_operations() {
     );
 }
 
-/// *Save as preset for aluminium*: the job tool's preset, changed in the job (so no longer
-/// demo data), replaces the library tool's preset for aluminium; the acrylic one stays.
-#[test]
-fn a_preset_is_saved_back() {
-    let mut f = Fixture::new(None);
-    f.open_job();
-    f.window();
-    f.click(FLAT);
-    f.click("Add to job");
-    f.close();
-    // The job's flat6 has no preset: the button says why it is disabled.
-    f.click("Tool flat6");
-    assert!(
-        f.h.get_by_label("Save as preset for aluminium")
-            .accesskit_node()
-            .is_disabled()
-    );
-    f.click("Tool flat6.35");
-    f.h.get_by_label_contains("Presets for aluminium, plastic (acrylic) are demo values");
-    // Linked: nothing to save, no button.
-    assert!(f.h.query_by_label("Save as preset for aluminium").is_none());
-    // The preset changed in the job, as the editor applies it.
-    let job = f.job();
-    let old = job["tools"][1].clone();
-    let mut new = old.clone();
-    new["presets"][0]["rpm"] = json!(11000.0);
-    let new = presets_changed_lose_demo(&old, &new);
-    assert!(!is_demo(&new["presets"][0]) && is_demo(&new["presets"][1]));
-    f.h.state_mut()
-        .call(
-            "job.edit",
-            json!({ "patch": [{ "op": "replace", "path": "/tools/1", "value": new }] }),
-        )
-        .unwrap();
-    f.h.state_mut().refresh();
-    f.h.run();
-    f.click("Save as preset for aluminium");
-    let stored = f.stored().unwrap();
-    let presets = stored["tools"][1]["presets"].as_array().unwrap().clone();
-    assert_eq!(presets.len(), 2);
-    let al = presets
-        .iter()
-        .find(|p| p["material"] == "aluminium")
-        .unwrap();
-    assert_eq!(al["rpm"], json!(11000.0));
-    assert!(!is_demo(al));
-    let acrylic = presets
-        .iter()
-        .find(|p| p["material"] != "aluminium")
-        .unwrap();
-    assert!(is_demo(acrylic));
-    // The tool itself is still the demo one: only its preset was saved.
-    assert!(is_demo(&stored["tools"][1]));
-    // The job's tool and the library's have the same values now, the preset order aside.
-    assert_eq!(f.h.state().tool_link("flat6.35"), Some(Link::Linked));
-    assert!(f.h.query_by_label("Save as preset for aluminium").is_none());
-}
-
 /// A library that is not one (not text, too large, not JSON, another schema, a bad tool) is a
 /// start-up notice and the library starts empty; nothing panics. The first save keeps the
 /// unreadable file as tools-unreadable.json.
@@ -463,18 +405,31 @@ fn saving_back_replaces_by_id() {
     let out = with_tool_saved(&lib, &json!({ "id": "c", "tool": {} })).unwrap();
     assert_eq!(out.len(), 3);
 
-    // A preset: only with one for the material.
-    let al = json!("aluminium");
-    let entry = json!({ "id": "c", "tool": {}, "presets": [
-        { "material": "aluminium", "rpm": 1 }, { "material": "pcb", "rpm": 2 }
-    ] });
-    let out = with_preset_saved(&lib, &entry, &al).unwrap().unwrap();
+    // A preset (M2d.9): in place of the tool's one for its material, else after its others;
+    // nothing for a preset held as it is or a tool not in the library.
+    let lib = vec![json!({ "id": "c", "tool": {}, "presets": [
+        { "material": "aluminium", "rpm": 1, "demo": true }, { "material": "pcb", "rpm": 2 }
+    ] })];
+    let al = json!({ "material": "aluminium", "rpm": 3 });
+    let out = with_library_preset(&lib, "c", &al).unwrap();
     assert_eq!(
-        out[2]["presets"],
-        json!([{ "material": "aluminium", "rpm": 1 }])
+        out[0]["presets"],
+        json!([al, { "material": "pcb", "rpm": 2 }])
     );
-    assert!(with_preset_saved(&lib, &entry, &json!("wood")).is_err());
-    assert_eq!(with_preset_saved(&out, &entry, &al), Ok(None));
+    assert_eq!(with_library_preset(&out, "c", &al), None);
+    assert_eq!(with_library_preset(&lib, "d", &al), None);
+    let wood = json!({ "material": "wood", "rpm": 4 });
+    let out = with_library_preset(&lib, "c", &wood).unwrap();
+    assert_eq!(out[0]["presets"][2], wood);
+
+    // A job tool's preset changed in its editor is the user's: it loses its demo mark.
+    let old = lib[0].clone();
+    let mut new = old.clone();
+    new["presets"][0]["rpm"] = json!(11);
+    let new = presets_changed_lose_demo(&old, &new);
+    assert!(!is_demo(&new["presets"][0]));
+    let same = presets_changed_lose_demo(&old, &old);
+    assert!(is_demo(&same["presets"][0]));
 }
 
 /// The library flat end mill as the Tool choice offers it (M2b.18).

@@ -197,37 +197,10 @@ pub(crate) fn tool_defaults(
             ..Defaults::default()
         };
     };
-    let mut values = BTreeMap::new();
-    let text = |v: &Value| v.as_f64().map(mm);
-    for (key, field) in [
-        ("/feeds/rpm", "rpm"),
-        ("/feeds/cut", "cut"),
-        ("/feeds/plunge", "plunge"),
-    ] {
-        if let Some(t) = text(&p[field]) {
-            values.insert(key.to_owned(), t);
-        }
-    }
-    // A preset's step down and stepover are a clearing cut's: how deep and how wide the tool
-    // engages. A drill has neither and a raster no levels; the finishing operations (raster
-    // and waterline) choose theirs for the scallop they leave (architecture §3), which a preset
-    // does not give, so they take only its speed and feeds.
-    if matches!(kind, "facing" | "profile" | "pocket" | "zlevel")
-        && let Some(t) = text(&p["step_down"])
-    {
-        values.insert("/heights/step_down".to_owned(), t);
-    }
-    // The preset's stepover is in mm; facing, pocket and Z-level roughing take a fraction of
-    // the effective diameter.
     let d = entry["tool"]["measured_d"]
         .as_f64()
         .or_else(|| entry["tool"]["cutter"]["d"].as_f64());
-    if matches!(kind, "facing" | "pocket" | "zlevel")
-        && let (Some(s), Some(d)) = (p["step_over"].as_f64(), d)
-        && d > 0.0
-    {
-        values.insert(format!("/kind/{kind}/stepover"), mm(s / d));
-    }
+    let values = preset_texts(p, kind, d);
     // A demo preset (M2b.25) says so wherever its values are shown.
     let demo = if crate::tool_library::is_demo(p) {
         format!(" ({})", crate::tool_library::DEMO_NOTE)
@@ -239,6 +212,53 @@ pub(crate) fn tool_defaults(
         source: format!("from {tool}'s preset for {what}{demo}"),
         missing: None,
     }
+}
+
+/// The form's keys a feed preset fills for an operation of `kind`, each with the preset's
+/// member it comes from: the speed and feeds always; the step down for the clearing cuts
+/// (facing, profile, pocket, Z-level roughing), the stepover for those that take it as a
+/// fraction of the diameter (facing, pocket, Z-level roughing).
+///
+/// A preset's step down and stepover are a clearing cut's: how deep and how wide the tool
+/// engages. A drill has neither and a raster no levels; the finishing operations (raster and
+/// waterline) choose theirs for the scallop they leave (architecture §3), which a preset does
+/// not give, so they take only its speed and feeds.
+pub(crate) fn preset_keys(kind: &str) -> Vec<(String, &'static str)> {
+    let mut keys: Vec<(String, &'static str)> = vec![
+        ("/feeds/rpm".to_owned(), "rpm"),
+        ("/feeds/cut".to_owned(), "cut"),
+        ("/feeds/plunge".to_owned(), "plunge"),
+    ];
+    if matches!(kind, "facing" | "profile" | "pocket" | "zlevel") {
+        keys.push(("/heights/step_down".to_owned(), "step_down"));
+    }
+    if matches!(kind, "facing" | "pocket" | "zlevel") {
+        keys.push((format!("/kind/{kind}/stepover"), "step_over"));
+    }
+    keys
+}
+
+/// The texts the feed preset `p` gives the form of an operation of `kind` whose tool has the
+/// effective diameter `d` ([`preset_keys`]): field key → value text, as the form shows a
+/// number ([`mm`]). The preset's stepover is in mm; facing, pocket and Z-level roughing take
+/// a fraction of the diameter, so without a diameter there is none.
+pub(crate) fn preset_texts(p: &Value, kind: &str, d: Option<f64>) -> BTreeMap<String, String> {
+    let mut values = BTreeMap::new();
+    for (key, member) in preset_keys(kind) {
+        let Some(v) = p[member].as_f64().filter(|v| v.is_finite()) else {
+            continue;
+        };
+        let text = if member == "step_over" {
+            match d.filter(|d| *d > 0.0) {
+                Some(d) => mm(v / d),
+                None => continue,
+            }
+        } else {
+            mm(v)
+        };
+        values.insert(key, text);
+    }
+    values
 }
 
 /// Fills a new operation's form from the preset of the tool chosen in it, again whenever the
@@ -844,9 +864,20 @@ impl Shell {
         ui.add_space(theme::space::XS);
         let mut ctx = self.op_context(s, op["tool"].as_str().unwrap_or_default());
         self.choice_context(&mut ctx, &key, &op);
+        // The feeds against the tool's library preset (M2d.9): a row of buttons under them.
+        let fields = op_fields(&kind, &ctx);
+        let feeds = self.library_feeds_of(&key, s, &kind, &op, &fields);
+        ctx.library_feeds = feeds
+            .as_ref()
+            .map(|f| library_feeds::feeds_row(f, self.library_kept()));
         let fields = op_fields(&kind, &ctx);
         let place = Place::At(format!("/setups/{s}/operations/{o}"));
-        let Some(new) = self.form_ui(ui, &key, &op, &fields, &place, "Apply operation") else {
+        let built = self.form_ui(ui, &key, &op, &fields, &place, "Apply operation");
+        let pressed = self.ws.forms.get_mut(&key).and_then(|f| f.pressed.take());
+        if let Some(p) = pressed {
+            self.library_feeds_pressed(&key, &p, feeds.as_ref());
+        }
+        let Some(new) = built else {
             return;
         };
         // A tool of the library: copied into the job with the change, in one edit (M2b.18).
@@ -1667,10 +1698,15 @@ pub(crate) fn selection_header(ui: &mut Ui, icon: Icon, text: &str) {
 #[cfg(test)]
 mod tests;
 
+mod library_feeds;
 mod library_ui;
 mod nodes;
 mod overview;
 mod tool_choice;
+pub use library_feeds::CANCEL as CANCEL_SAVE_FEEDS;
+pub use library_feeds::CONFIRM as CONFIRM_SAVE_FEEDS;
+pub use library_feeds::LOAD as LOAD_FEEDS;
+pub use library_feeds::SAVE as SAVE_FEEDS;
 use library_ui::demo_presets_note;
 pub(crate) use nodes::{APPLY_JOB, CALCULATE_PROGRAM, EXPORT_PROGRAM, SHOW_GCODE, SHOW_REPORT};
 pub(crate) use overview::NEXT;

@@ -93,6 +93,11 @@ pub(crate) enum Kind {
     Request {
         why_not: Option<String>,
     },
+    /// Buttons on one row that ask the editor for what the form cannot do itself (M2d.9: an
+    /// operation's *Load from library* and *Save to library*, `editors::library_feeds`): no
+    /// value; a click sets [`Form::pressed`] to the button's accessibility name. The field's
+    /// hint is the row's note; a row with no buttons and no hint shown is not drawn.
+    Buttons(Vec<FormButton>),
     /// `n` numbers in an array (a point). Not required: all empty leaves it out.
     Nums {
         n: usize,
@@ -145,6 +150,20 @@ pub(crate) enum Kind {
     SizedBox {
         around: Around,
     },
+}
+
+/// One button of a [`Kind::Buttons`] row.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FormButton {
+    /// What it shows ("Save to library").
+    pub text: String,
+    /// Its accessibility name, the tests' handle and what [`Form::pressed`] says
+    /// ("Save feeds to library").
+    pub name: String,
+    pub icon: Icon,
+    pub tooltip: String,
+    /// Why it cannot be used now: it is then disabled, with this tooltip.
+    pub why_not: Option<String>,
 }
 
 /// What a [`Kind::Variant`] whose value is absent shows and writes.
@@ -434,6 +453,9 @@ pub(crate) struct Form {
     /// The label of the [`Kind::Request`] button clicked this frame, for the editor to act on
     /// (it takes it).
     pub requested: Option<String>,
+    /// The accessibility name of the [`Kind::Buttons`] button clicked this frame, for the
+    /// editor to act on (it takes it).
+    pub pressed: Option<String>,
 }
 
 impl Form {
@@ -629,7 +651,7 @@ impl Form {
                 | Kind::Choice(_)
                 | Kind::IntList { .. } => add(self.differs(&key)),
                 // A button, no value of its own (M2d.1).
-                Kind::Request { .. } => {}
+                Kind::Request { .. } | Kind::Buttons(_) => {}
                 Kind::Nums { n, .. } => add((0..*n).any(|i| self.differs(&format!("{key}/{i}")))),
                 Kind::Matrix { rows, cols, .. } => add((0..*rows).any(|r| {
                     cols.clone()
@@ -693,7 +715,7 @@ impl Form {
                 self.values.insert(key, b.to_string());
             }
             // A button has no value.
-            Kind::Request { .. } => {}
+            Kind::Request { .. } | Kind::Buttons(_) => {}
             Kind::IntList { first, .. } => {
                 let shown = |n: &Value| match n.as_u64() {
                     Some(i) => i.saturating_add(u64::from(*first)).to_string(),
@@ -934,7 +956,7 @@ impl Form {
                     self.fail(&field.label, &key, "choose one");
                 }
             }
-            Kind::Request { .. } => {}
+            Kind::Request { .. } | Kind::Buttons(_) => {}
             Kind::IntList { .. } if s.is_empty() => {
                 self.fail(
                     &field.label,
@@ -1602,6 +1624,33 @@ impl Form {
                 });
                 if r.clicked() {
                     self.requested = Some(field.label.clone());
+                }
+            }
+            Kind::Buttons(buttons) => {
+                if buttons.is_empty() && hint.is_none() {
+                    return;
+                }
+                let row = Self::row(field, "", hint, None);
+                let mut pressed = None;
+                theme::field_row(ui, row, |ui, _| {
+                    ui.horizontal_wrapped(|ui| {
+                        for b in buttons {
+                            let button = theme::ActionButton::new(&b.text)
+                                .icon(b.icon)
+                                .named(&b.name);
+                            let r = ui.add_enabled(b.why_not.is_none(), button);
+                            let r = match &b.why_not {
+                                Some(why) => r.on_disabled_hover_text(why.as_str()),
+                                None => r.on_hover_text(b.tooltip.as_str()),
+                            };
+                            if r.clicked() {
+                                pressed = Some(b.name.clone());
+                            }
+                        }
+                    })
+                });
+                if pressed.is_some() {
+                    self.pressed = pressed;
                 }
             }
             Kind::Nums { n, required } => {
