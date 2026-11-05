@@ -23,6 +23,13 @@ pub struct ViewNotice {
 pub const TRIAD_ARROW: f32 = 22.0;
 pub const TRIAD_MARGIN: f32 = 34.0;
 
+/// The square the corner triad takes in the top left corner of `canvas`, its letters
+/// included: what is drawn over the canvas (the selection mode's banner, M2d.1) keeps out of
+/// it.
+pub fn triad_rect(canvas: egui::Rect) -> egui::Rect {
+    egui::Rect::from_min_size(canvas.left_top(), egui::Vec2::splat(2.0 * TRIAD_MARGIN))
+}
+
 impl View3d {
     /// The shell's notices on the loaded scene; a new scene clears them.
     pub fn set_notices(&mut self, notices: Vec<ViewNotice>) {

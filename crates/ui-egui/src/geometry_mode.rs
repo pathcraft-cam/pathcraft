@@ -73,6 +73,8 @@ pub struct GeometryMode {
     pub replaces: Option<String>,
     /// The mode started from *All of the part*.
     pub from_all: bool,
+    /// Where the banner was drawn last frame.
+    pub banner: Option<egui::Rect>,
 }
 
 impl GeometryMode {
@@ -241,6 +243,7 @@ impl Shell {
             current: None,
             replaces,
             from_all,
+            banner: None,
         });
         self.repaint = true;
     }
@@ -365,22 +368,28 @@ impl Shell {
             return;
         };
         let (headline, status, empty) = (m.headline(), m.status(), m.chosen.is_empty());
+        // Along the top, right of the corner triad (it stays in view), centred in the room
+        // left there.
         let inner = canvas.shrink(theme::space::M);
-        let width = inner.width().min(640.0);
+        let triad = crate::view3d::triad_rect(canvas);
+        let left = inner.left().max(triad.right() + theme::space::M);
+        let room = (inner.right() - left).max(0.0);
+        let width = room.min(640.0);
+        let x = left + (room - width) / 2.0;
         let builder = egui::UiBuilder::new()
             .max_rect(egui::Rect::from_min_max(
-                egui::pos2(canvas.center().x - width / 2.0, inner.top()),
-                egui::pos2(canvas.center().x + width / 2.0, inner.bottom()),
+                egui::pos2(x, inner.top()),
+                egui::pos2(x + width, inner.bottom()),
             ))
-            .layout(egui::Layout::top_down(egui::Align::Center));
+            .layout(egui::Layout::top_down(egui::Align::Min));
         let (mut done, mut cancel) = (false, false);
-        ui.scope_builder(builder, |ui| {
+        let shown = ui.scope_builder(builder, |ui| {
             ui.set_clip_rect(canvas.intersect(ui.clip_rect()));
             let frame = theme::group_frame()
                 .fill(theme::color::RIBBON)
                 .stroke(egui::Stroke::new(1.0, theme::color::ACCENT_STROKE));
             frame.show(ui, |ui| {
-                ui.set_width((ui.max_rect().width() - 2.0 * theme::space::L).max(40.0));
+                ui.set_width((ui.max_rect().width() - 2.0 * theme::space::L).max(0.0));
                 ui.horizontal(|ui| {
                     theme::icon(
                         ui,
@@ -424,6 +433,9 @@ impl Shell {
                 });
             });
         });
+        if let Some(m) = &mut self.geometry_mode {
+            m.banner = Some(shown.response.rect);
+        }
         if done || cancel {
             self.end_geometry_mode(done);
         }

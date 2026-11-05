@@ -1424,6 +1424,7 @@ fn line_sample(ui: &mut Ui, color: egui::Color32, dashed: bool) {
 
 mod overlay;
 pub use overlay::ViewNotice;
+pub use overlay::triad_rect;
 
 #[cfg(test)]
 mod tests;

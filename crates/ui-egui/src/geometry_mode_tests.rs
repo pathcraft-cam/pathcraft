@@ -368,6 +368,7 @@ fn the_mode_state_stays_within_the_drawing() {
         current: None,
         replaces: None,
         from_all: false,
+        banner: None,
     };
     m.toggle(7);
     m.toggle(usize::MAX);
@@ -383,4 +384,37 @@ fn the_mode_state_stays_within_the_drawing() {
     m.current = None;
     m.step(true);
     assert_eq!(m.current, None);
+}
+
+/// The banner keeps the corner triad in view and stays inside the canvas at every window size
+/// the layout tests use (800 × 600 to 1920 × 1080).
+#[test]
+fn the_banner_leaves_the_corner_triad_free() {
+    for size in [[800.0, 600.0], [1280.0, 800.0], [1920.0, 1080.0]] {
+        let mut host = MemHost::default();
+        host.files.insert("/w/job.json".into(), NESTED_JOB.to_vec());
+        host.files.insert("/w/part.dxf".into(), NESTED_DXF.to_vec());
+        let mut h = harness_sized(shell_with(host), size);
+        h.state_mut()
+            .call("job.open", json!({ "path": "/w/job.json" }))
+            .unwrap();
+        h.state_mut().refresh();
+        h.run();
+        let mut s = Script::new(&mut h);
+        s.click("Operation outer");
+        s.click(SELECT_GEOMETRY);
+        let canvas = s.shell().view().canvas().unwrap();
+        let banner = s.shell().geometry_mode().unwrap().banner.unwrap();
+        let triad = crate::view3d::triad_rect(canvas);
+        assert!(s.shell().view().corner_triad().is_some(), "{size:?}");
+        assert!(
+            !banner.intersects(triad),
+            "{size:?}: {banner:?} over {triad:?}"
+        );
+        assert!(
+            canvas.contains_rect(banner),
+            "{size:?}: {banner:?} in {canvas:?}"
+        );
+        s.h.get_by_label(DONE);
+    }
 }
