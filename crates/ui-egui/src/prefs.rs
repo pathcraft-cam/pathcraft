@@ -8,8 +8,8 @@
 //!   in the second unit always show under it).
 //! * **New jobs**: the machine *New job* (and a part imported without a job) starts for, from
 //!   the machine library; and the stock material a new setup's editor starts with, from the
-//!   job format's materials (none: the editor asks, as before). The machine chosen beside
-//!   *New job* in the ribbon changes the machine for this session only.
+//!   job format's materials (none: the editor asks). A job's machine is changed on its job
+//!   tree's Machine node.
 //! * **Display units** (M2c.5, [`crate::units`]): lengths shown and typed in millimetres (the
 //!   default) or inches, feeds in mm/min or in/min, everywhere the shell shows one: the
 //!   editors' fields and their units, defaults and notes, the status bar's boxes, the job

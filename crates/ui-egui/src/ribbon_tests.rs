@@ -274,7 +274,7 @@ fn the_tooltip_names_the_action_its_command_and_why_it_is_disabled() {
     h.run();
     order(
         &h,
-        "Starts an empty job for the first machine of the library; change",
+        "Starts an empty job for the first machine of the library (or the preferences'",
         "Runs job.new",
     );
 }

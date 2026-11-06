@@ -226,8 +226,8 @@ pub fn what(label: &str) -> Option<&'static str> {
         }
         // The start screen (M2b.5).
         "Start a new job" => {
-            "Starts an empty job for the first machine of the library; change the machine on \
-             the job tree's Machine node"
+            "Starts an empty job for the first machine of the library (or the preferences' \
+             default machine); change the machine on the job tree's Machine node"
         }
         "Open a job…" => "Opens a job file chosen in the file dialog",
         "Import a part…" => "Starts a new job with a part file chosen in the file dialog",
