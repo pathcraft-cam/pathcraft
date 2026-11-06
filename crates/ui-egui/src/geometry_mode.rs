@@ -9,7 +9,9 @@
 //! a chosen one removes it; a click on anything else (a part, a toolpath segment, another
 //! drawing, empty space) does nothing: it neither selects nor deselects (M2c.11's click into
 //! empty space does not end the mode). What can be picked is decided in one place,
-//! [`crate::view3d::Choosing::pick`], which M2c.12's selection filter narrows.
+//! [`crate::view3d::Choosing::pick`], within M2c.12's selection filter, which keeps to what the
+//! operation can use ([`crate::view3d::filter::usable_by`]) while the mode is on and comes back
+//! as it was when the mode ends, however it ends (the view restores it).
 //!
 //! The keyboard (the banner's tooltip says so): Up and Down move a current contour, drawn with
 //! a halo, through the drawing's contours; Space or Enter adds or removes it; Escape cancels.
@@ -48,6 +50,7 @@ use crate::form::Form;
 use crate::theme;
 use crate::theme::ActionButton;
 use crate::view3d::Choosing;
+use crate::view3d::filter::PickKinds;
 use crate::view3d::pick::Picked;
 use crate::view3d::region::CutRegion;
 use crate::workspace::Selection;
@@ -88,6 +91,8 @@ pub struct GeometryMode {
     pub replaces: Option<String>,
     /// The mode started from *All of the part*.
     pub from_all: bool,
+    /// What the operation can use: the selection filter keeps to it (M2c.12).
+    pub usable: PickKinds,
     /// Where the banner was drawn last frame.
     pub banner: Option<egui::Rect>,
     /// The params of the last `op.region` run for the cut region (M2d.2); a different
@@ -148,6 +153,8 @@ impl GeometryMode {
     /// What the view draws and picks while the mode is on.
     pub fn choosing(&self) -> Choosing {
         Choosing {
+            op: self.op.clone(),
+            usable: self.usable,
             part: self.part.clone(),
             chosen: self.chosen.clone(),
             current: self.current,
@@ -252,6 +259,7 @@ impl Shell {
             }
             _ => return,
         };
+        let usable = crate::view3d::filter::usable_by(&crate::editors::op_kind(&source));
         self.geometry_mode = Some(GeometryMode {
             form: key.to_owned(),
             op,
@@ -263,6 +271,7 @@ impl Shell {
             current: None,
             replaces,
             from_all,
+            usable,
             banner: None,
             asked: None,
             region_note: None,
@@ -453,12 +462,14 @@ impl Shell {
         };
         let (headline, status, empty) = (m.headline(), m.status(), m.chosen.is_empty());
         let note = m.region_note.clone();
-        // Along the top, right of the corner triad (it stays in view), centred in the room
-        // left there.
+        // Along the top, between the corner triad and the selection filter's button (both stay
+        // in view), centred in the room left there.
         let inner = canvas.shrink(theme::space::M);
         let triad = crate::view3d::triad_rect(canvas);
+        let filter = crate::view3d::filter_rect(canvas);
         let left = inner.left().max(triad.right() + theme::space::M);
-        let room = (inner.right() - left).max(0.0);
+        let right = inner.right().min(filter.left() - theme::space::M);
+        let room = (right - left).max(0.0);
         let width = room.min(640.0);
         let x = left + (room - width) / 2.0;
         let builder = egui::UiBuilder::new()

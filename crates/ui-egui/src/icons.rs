@@ -107,10 +107,12 @@ pub enum Icon {
     Linked,
     LinkChanged,
     Unlinked,
+    // The 3D view's selection filter (M2c.12): a funnel.
+    Filter,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 66] = [
+    pub const ALL: [Icon; 67] = [
         Icon::NewJob,
         Icon::Open,
         Icon::Save,
@@ -177,6 +179,7 @@ impl Icon {
         Icon::Linked,
         Icon::LinkChanged,
         Icon::Unlinked,
+        Icon::Filter,
     ];
 
     /// The shapes of the icon in `rect` (a square is best; a wider or taller one centres the
@@ -601,6 +604,17 @@ impl Icon {
                         (8.0, y + 1.2),
                     ]);
                 }
+            }
+            Icon::Filter => {
+                // A funnel: wide at the top, its spout narrow below.
+                g.closed(&[
+                    (1.5, 2.5),
+                    (14.5, 2.5),
+                    (9.5, 8.5),
+                    (9.5, 14.0),
+                    (6.5, 12.5),
+                    (6.5, 8.5),
+                ]);
             }
             Icon::Preferences => {
                 // Three sliders, each knob at another place on its track.
