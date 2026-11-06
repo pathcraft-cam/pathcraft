@@ -930,14 +930,13 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
         click(&mut h, "Cancel new operation");
     }
 
-    // The setup.
-    click(&mut h, "Setup top");
+    // The setup: the job's one, quiet (M2c.10), without its name.
+    click(&mut h, "Properties of top");
     check(
         &h,
         "setup",
         "Advanced setup fields",
         &[
-            "Setup name",
             "Stock size (mm) x",
             "Part in stock Z",
             "Material",
@@ -1003,13 +1002,13 @@ fn advanced_opens_on_an_error_inside() {
     h.get_by_label("⚠ must not be negative, is -1");
 
     // The setup: rotary workholding, which v1 cannot machine.
-    click(&mut h, "Setup top");
+    click(&mut h, "Properties of top");
     click(&mut h, "Advanced setup fields");
     choose(&mut h, "Workholding", "On a rotary axis");
     type_into(&mut h, "Rotary joint", "A");
     click(&mut h, "Advanced setup fields");
     assert!(!shown(&h, "Workholding"));
-    click(&mut h, "Apply setup");
+    click(&mut h, crate::editors::APPLY_PROPERTIES);
     assert_eq!(edits_sent(&h), sent);
     assert!(shown(&h, "Workholding"));
     h.get_by_label_contains("⚠ unsupported_axis_mode: rotary workholding");
@@ -1206,7 +1205,7 @@ fn judge(h: &mut Harness<'_, Shell>, cases: Vec<Case>, ops: &[(&str, &str)]) {
         let op_item = ops.iter().find(|(b, _)| *b == case.base).map(|(_, i)| *i);
         match case.base {
             _ if op_item.is_some() => {}
-            "/setups/0" => click(h, "Setup top"),
+            "/setups/0" => click(h, "Properties of top"),
             "/parts/0" => click(h, "Part plate"),
             _ => click(h, "Tool flat6"),
         }

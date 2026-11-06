@@ -154,7 +154,7 @@ fn calculate_marks_operations_and_edits_make_them_out_of_date() {
     assert_eq!(ids[ids.len() - 2..], ["job.run", "view.scene"]);
     assert!(row(&h).unwrap().ends_with(", verified"), "{:?}", row(&h));
     h.get_by_label(
-        "Job status: all 1 operations up to date · last result: setup top passed · unsaved",
+        "Job status: all 1 operations up to date · last result: the program passed · unsaved",
     );
     let run = h.state().calculation("top").unwrap().as_ref().unwrap();
     assert_eq!(run["files"].as_array().unwrap().len(), 1);
@@ -184,7 +184,7 @@ fn calculate_marks_operations_and_edits_make_them_out_of_date() {
     click(&mut h, "Undo");
     click(&mut h, "Clearance of top");
     type_into(&mut h, "Safe Z (mm)", "30");
-    click(&mut h, "Apply setup");
+    click(&mut h, crate::editors::APPLY_PROPERTIES);
     assert_eq!(h.state().op_status("pocket"), Some(OpStatus::OutOfDate));
 
     // A switched-off operation is not calculated (M2d.4: its eye in the job tree).
@@ -213,12 +213,12 @@ fn a_failed_calculation_is_shown() {
     assert_eq!(m.scope, crate::messages::Scope::Calc("top".into()));
     // The job status and the Verify tab's heading name the setup in the same words, and so
     // does the message.
-    h.get_by_label_contains("Verification of setup top: not verified (");
+    h.get_by_label_contains("Verification: not verified (");
     h.get_by_label_contains(
-        "Job status: 1 of 1 operations failed · last result: setup top not verified (",
+        "Job status: 1 of 1 operations failed · last result: the program not verified (",
     );
     click(&mut h, "Messages");
-    h.get_by_label("· calculation of setup top");
+    h.get_by_label("· calculation");
     // The code and the message as reported are in the folded details (M2b.11).
     assert!(
         h.query_by_label_contains(&format!("{}: ", m.code))
@@ -393,7 +393,7 @@ fn a_rejected_edit_is_shown_with_its_location() {
     // field says as its size (M2c.3).
     click(&mut h, "Stock of top");
     type_into(&mut h, "Stock size (mm) z", "-5");
-    click(&mut h, "Apply setup");
+    click(&mut h, crate::editors::APPLY_PROPERTIES);
     assert_eq!(h.state().job().cloned(), before);
     assert_eq!(sent(&h), edits, "nothing was sent");
     let m = h.state().problem_lines();
@@ -509,7 +509,7 @@ fn file_actions_report_their_errors() {
     click(&mut h, "New job");
     click(&mut h, "Add setup");
     crate::harness::fill_new_setup(&mut Script::new(&mut h), "s", [10, 10, 10]);
-    click(&mut h, "Add the setup");
+    click(&mut h, crate::editors::ADD_PROPERTIES);
     // Another new job over unsaved edits asks first (M2b.14); Cancel keeps the job.
     click(&mut h, "New job");
     assert_eq!(
@@ -532,7 +532,7 @@ fn file_actions_report_their_errors() {
     crate::harness::pick_file(&mut h, "Open…", "/w/out.pcjob.json");
     assert_eq!(h.state().setups.len(), 0);
     click(&mut h, crate::basics::DONT_SAVE);
-    assert_eq!(h.state().setups, ["s"], "{:?}", h.state().problem_lines());
+    assert_eq!(h.state().setups, ["top"], "{:?}", h.state().problem_lines());
 }
 
 /// The job tree chooses the active setup (D56): there is no other setup selector.
@@ -540,24 +540,28 @@ fn file_actions_report_their_errors() {
 fn the_job_tree_picks_the_active_setup() {
     let mut h = ui(shell_with(files()));
     click(&mut h, "New job");
-    for id in ["first", "second"] {
+    // The first is the job's properties, named `top` (M2c.10); the second asks its name.
+    for (id, add) in [
+        ("top", crate::editors::ADD_PROPERTIES),
+        ("second", "Add the setup"),
+    ] {
         click(&mut h, "Add setup");
         crate::harness::fill_new_setup(&mut Script::new(&mut h), id, [10, 10, 10]);
-        click(&mut h, "Add the setup");
+        click(&mut h, add);
     }
     // The setup added last is the active one; selecting another setup's node in the job
     // tree makes it active (D56: the tree is the setup selector).
     assert_eq!(h.state().selected_setup(), Some("second"));
     assert!(h.state().tree_row("Setup second").unwrap().active);
-    click(&mut h, "Setup first");
-    assert_eq!(h.state().selected_setup(), Some("first"));
-    assert!(h.state().tree_row("Setup first").unwrap().active);
+    click(&mut h, "Setup top");
+    assert_eq!(h.state().selected_setup(), Some("top"));
+    assert!(h.state().tree_row("Setup top").unwrap().active);
     assert!(!h.state().tree_row("Setup second").unwrap().active);
     // Its stock's node, its program's, too.
     click(&mut h, "Program of second");
     assert_eq!(h.state().selected_setup(), Some("second"));
-    click(&mut h, "Stock of first");
-    assert_eq!(h.state().selected_setup(), Some("first"));
+    click(&mut h, "Stock of top");
+    assert_eq!(h.state().selected_setup(), Some("top"));
     click(&mut h, "Remove setup");
     assert_eq!(h.state().setups, ["second"]);
     assert_eq!(h.state().selected_setup(), Some("second"));
@@ -629,7 +633,7 @@ fn profile_drill_and_rotary_values_go_through_the_engine() {
     click(&mut h, "Workholding of top");
     choose(&mut h, "Workholding", "On a rotary axis");
     type_into(&mut h, "Rotary joint", "A");
-    click(&mut h, "Apply setup");
+    click(&mut h, crate::editors::APPLY_PROPERTIES);
     assert_eq!(h.state().job().cloned(), before);
     let m = h.state().problem_lines();
     assert!(

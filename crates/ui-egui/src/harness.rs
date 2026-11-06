@@ -765,9 +765,13 @@ pub fn pickable_segment(
 /// where the editor places it by default (centred on the part, the part's top on the stock's
 /// top, M2c.3; from the job frame's zero without a part), aluminium, and the coordinate origin
 /// on the stock's top front left corner, clicked in the origin corner picker (M2b.15). None of
-/// these but the placement has a default, so each is given.
+/// these but the placement has a default, so each is given. A job's first setup is quiet
+/// (M2c.10): its editor asks no name and names it `top`, so `id` is typed only where the editor
+/// asks for it (a second setup); its *Add* is [`crate::editors::ADD_PROPERTIES`].
 pub fn fill_new_setup(s: &mut Script<'_, '_>, id: &str, size: [u32; 3]) {
-    s.type_into("Setup name", id);
+    if s.h.query_by_label("Setup name").is_some() {
+        s.type_into("Setup name", id);
+    }
     for (axis, size) in ["x", "y", "z"].into_iter().zip(size) {
         s.type_into(&format!("Stock size (mm) {axis}"), &size.to_string());
     }
@@ -794,16 +798,15 @@ pub fn build_part_setup(s: &mut Script<'_, '_>, part_path: &str) -> Result<(), S
     }
     s.click("Job");
     s.click("Add setup");
-    s.type_into("Setup name", "top");
     s.choose_combo("Stock", "Part plus margins");
     s.choose("Stock part", &part);
     s.type_into("Margin (mm)", "2");
     s.choose("Material", "Aluminium");
     s.click("Origin: top front left corner");
-    s.click("Add the setup");
+    s.click(crate::editors::ADD_PROPERTIES);
     if s.shell().selected_setup() != Some("top") {
         return Err(format!(
-            "Add the setup: top is not selected: {}",
+            "Add the properties: top is not selected: {}",
             message(s)
         ));
     }
@@ -909,14 +912,14 @@ pub fn build_pocket_job_to(
     // Job tab: a setup, edited in the inspector; it becomes the active setup. Its stock is
     // 80 × 60 × 15 mm, centred on the drawing (10 to 70 by 10 to 50, at Z 15) with the
     // drawing on its top, the default placement: the corpus job's box from 0, 0, 0 to 80, 60,
-    // 15.
+    // 15. The job's first setup is quiet (M2c.10): its properties, named `top`.
     s.click("Job");
     s.click("Add setup");
     fill_new_setup(s, "top", [80, 60, 15]);
-    s.click("Add the setup");
+    s.click(crate::editors::ADD_PROPERTIES);
     if s.shell().selected_setup() != Some("top") {
         return Err(format!(
-            "Add the setup: top is not selected: {}",
+            "Add the properties: top is not selected: {}",
             message(s)
         ));
     }

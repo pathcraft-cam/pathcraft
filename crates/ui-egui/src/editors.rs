@@ -368,6 +368,7 @@ impl Shell {
         // "Advanced" section holding it opens as for them.
         let focus = self.ws.focus.take_if(|f| f.editor == key);
         let choosing = self.geometry_mode.as_ref().is_some_and(|m| m.form == key);
+        let quiet = self.quiet_setup();
         let form = form_in(&mut self.ws.forms, key, source, fields);
         if let Some(f) = focus {
             // A setup's node in the job tree only scrolls to its field (M2b.17).
@@ -393,9 +394,12 @@ impl Shell {
             choosing,
         };
         // An existing item's editor deletes it (M2d.6); a new item's Cancel discards it, and
-        // the job's own editor has nothing to delete.
+        // the job's own editor has nothing to delete. Nor has a quiet setup's (M2c.10): it is
+        // the job's properties; the Job tab's Remove setup stays.
         let item = match (place, close) {
-            (Place::At(ptr), None) => item_kind(ptr).zip(source["id"].as_str()),
+            (Place::At(ptr), None) => item_kind(ptr)
+                .filter(|k| !(quiet && *k == "setup"))
+                .zip(source["id"].as_str()),
             _ => None,
         };
         let buttons = FooterButtons {
@@ -845,7 +849,8 @@ impl Shell {
             if matches!(self.op_status(id), Some(crate::OpStatus::NotVerified(_))) {
                 theme::hint(
                     ui,
-                    "The setup's program failed verification; no blocking finding listed is in                      this operation's lines. The Verify tab lists them by operation.",
+                    "The program failed verification; no blocking finding listed is in this \
+                     operation's lines. The Verify tab lists them by operation.",
                 );
             }
         }
@@ -924,7 +929,7 @@ impl Shell {
     fn new_op_editor(&mut self, ui: &mut Ui, kind: &str) {
         let Some(j) = &self.ws.job else { return };
         let Some(s) = self.setup_index() else {
-            ui.weak("Add a setup first");
+            ui.weak("Choose the stock and origin first");
             return;
         };
         let setup_id = self.setup.clone().unwrap_or_default();
@@ -938,14 +943,16 @@ impl Shell {
             "kind": { kind: new_kind(kind) },
             "feeds": {},
         });
-        editor_heading(
-            ui,
-            kind_icon(kind),
-            &format!(
+        // The setup it goes into only once there are two (M2c.10).
+        let heading = if self.quiet_setup() {
+            format!("New operation · {}", crate::labels::op_kind(kind))
+        } else {
+            format!(
                 "New operation · {} · setup {setup_id}",
                 crate::labels::op_kind(kind)
-            ),
-        );
+            )
+        };
+        editor_heading(ui, kind_icon(kind), &heading);
         if no_tools {
             theme::status(
                 ui,
@@ -1708,5 +1715,6 @@ pub use library_feeds::CONFIRM as CONFIRM_SAVE_FEEDS;
 pub use library_feeds::LOAD as LOAD_FEEDS;
 pub use library_feeds::SAVE as SAVE_FEEDS;
 use library_ui::demo_presets_note;
+pub(crate) use nodes::{ADD_PROPERTIES, APPLY_PROPERTIES, CANCEL_NEW_PROPERTIES};
 pub(crate) use nodes::{APPLY_JOB, CALCULATE_PROGRAM, EXPORT_PROGRAM, SHOW_GCODE, SHOW_REPORT};
 pub(crate) use overview::NEXT;

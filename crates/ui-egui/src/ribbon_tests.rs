@@ -308,7 +308,7 @@ fn the_ribbon_shows_parts_the_report_and_plays_back() {
     h.run();
     assert_eq!(h.state().bottom_tab(), BottomTab::Verify);
     assert_eq!(h.state().log().len(), before, "a button ran a command");
-    h.get_by_label("Setup top verified");
+    h.get_by_label("Program verified");
 
     assert!(h.state().view().playback().is_none());
     in_ribbon(&h, crate::ribbon::SIMULATE).click();
@@ -421,7 +421,7 @@ fn long_texts_in_the_ribbon_are_cut_not_wrapped() {
     let node = h.get_by_label(&status);
     assert!(ribbon.contains_rect(node.rect()), "{:?}", node.rect());
     open_tab(&mut h, RibbonTab::Export);
-    let wrote = "Wrote setup top: /a/very/long/path/to/the/workshop/share/for/the/small/router/\
+    let wrote = "Wrote the program: /a/very/long/path/to/the/workshop/share/for/the/small/router/\
                  in/the/back/room/07-pocket-rect.nc (T1, 169 lines)";
     h.state_mut().panel.last_export = Some(Ok(wrote.to_owned()));
     h.run();
@@ -465,7 +465,7 @@ fn simulate_waits_for_a_calculation() {
     assert!(node.accesskit_node().is_disabled());
     node.hover();
     h.run();
-    h.get_by_label("Calculate the setup first");
+    h.get_by_label("Calculate the program first");
 }
 
 /// M2b.19 (review R4): one button in the accent per state, the state's next step, on the tab

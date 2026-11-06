@@ -521,7 +521,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     let planar = is_planar(kind);
     let bottom = match kind {
         _ if planar => Field::req("Bottom (mm)", "/heights/bottom")
-            .hint("Depth of the cut, in the setup's coordinates")
+            .hint("Depth of the cut, in the workpiece coordinates")
             .tooltip(
                 "Required: a drawing has no depth of its own. Measured along the tool axis in \
                  the workpiece frame; with the origin on the stock top, a cut 4 mm deep is -4.",
@@ -1062,7 +1062,7 @@ pub(crate) fn setup_fields(parts: &[String], around: &Around) -> Vec<Field> {
                             ),
                         Field::num("Clearance Z (mm)", "/clearance_z")
                             .default_text("safe Z")
-                            .hint("Height of the setup's clearance surface")
+                            .hint("Height of the clearance surface")
                             .tooltip("Default: safe Z."),
                     ],
                 ),
@@ -1100,7 +1100,7 @@ pub(crate) fn setup_fields(parts: &[String], around: &Around) -> Vec<Field> {
              derived from the drawing and the operations.",
     );
     vec![
-        Field::section("General", general),
+        Field::section(SETUP_GENERAL, general),
         Field::section("Stock and material", vec![stock, material]),
         // The work offset stays with the origin it holds, under Advanced (the owner's UI review
         // 2, point 4: kept for now, to be checked again).
@@ -1120,6 +1120,15 @@ pub(crate) fn setup_fields(parts: &[String], around: &Around) -> Vec<Field> {
             ],
         ),
     ]
+}
+
+/// The section of a setup's fields that holds its name.
+const SETUP_GENERAL: &str = "General";
+
+/// A quiet setup's fields (M2c.10, the job's one setup shown as the job's properties): without
+/// its name, which matters only once there are two; the form keeps the setup's id as it is.
+pub(crate) fn without_setup_name(fields: &mut Vec<Field>) {
+    fields.retain(|f| f.label != SETUP_GENERAL);
 }
 
 /// The fields of a part.

@@ -95,6 +95,16 @@ pub const ACTIONS: &[Action] = &[
     act(crate::editors::APPLY_JOB, &["job.validate", "job.edit"]),
     act("Add the setup", &["job.validate", "job.edit"]),
     act("Apply setup", &["job.validate", "job.edit"]),
+    // The same for the job's one setup, shown as the job's properties (M2c.10): its first
+    // setup's editor and its own.
+    act(
+        crate::editors::ADD_PROPERTIES,
+        &["job.validate", "job.edit"],
+    ),
+    act(
+        crate::editors::APPLY_PROPERTIES,
+        &["job.validate", "job.edit"],
+    ),
     op_apply("Add the operation", &["job.validate", "op.add"]),
     op_apply("Apply operation", &["job.validate", "op.update"]),
     act("Apply part", &["job.validate", "job.edit"]),
@@ -237,8 +247,12 @@ pub const FOLLOW: &str = "sim.stock";
 /// applies it.
 pub const OPENERS: &[(&str, &str)] = &[
     ("Add setup", "Add the setup"),
-    // The 3D view's empty state for a job without a setup (M2b.10), as Add setup.
-    (crate::empty_state::ADD_SETUP, "Add the setup"),
+    // The 3D view's empty state for a job without a setup (M2b.10), as Add setup: the job's
+    // first setup, its properties (M2c.10).
+    (
+        crate::empty_state::ADD_SETUP,
+        crate::editors::ADD_PROPERTIES,
+    ),
     ("Add facing", "Add the operation"),
     ("Add profile", "Add the operation"),
     ("Add pocket", "Add the operation"),
@@ -273,9 +287,11 @@ pub const LOCAL: &[&str] = &[
     // loads the form again from the job. Nothing is sent.
     "Cancel new operation",
     "Cancel new setup",
+    crate::editors::CANCEL_NEW_PROPERTIES,
     crate::editors::CANCEL_NEW_TOOL,
     "Cancel operation",
     "Cancel setup",
+    "Cancel properties",
     "Cancel part",
     "Cancel job",
     "Cancel tool",
@@ -538,6 +554,8 @@ pub const SHORTCUTS: &[Shortcut] = &[
             "Apply part",
             "Apply setup",
             "Add the setup",
+            crate::editors::APPLY_PROPERTIES,
+            crate::editors::ADD_PROPERTIES,
             "Apply tool",
             "Add the tool",
         ],

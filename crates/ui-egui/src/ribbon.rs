@@ -154,7 +154,12 @@ pub fn what(label: &str) -> Option<&'static str> {
         "Save as…" => "Saves the job to a file chosen in the file dialog",
         "Undo" => "Takes back the last edit of the job",
         "Redo" => "Makes the last edit taken back again",
-        "Add setup" => "Opens the editor of a new setup in the inspector",
+        // What a setup is (owner review 2, point 2): a job of one shows none (M2c.10).
+        "Add setup" => {
+            "Opens the editor of a new setup in the inspector: another clamping of the stock \
+             (the part turned over, another fixture) with its own stock, origin and operations. \
+             A job of one setup shows these under the job, a job of two or more under each setup"
+        }
         "Remove setup" => "Removes the active setup and its operations",
         "Add tool" => "Opens the editor of a new tool of the job in the inspector",
         crate::tool_library::OPEN => {
@@ -195,18 +200,18 @@ pub fn what(label: &str) -> Option<&'static str> {
             "Makes the active setup's toolpaths and G-code and checks them in the verifier"
         }
         "Calculate all" => {
-            "Makes every setup's toolpaths and G-code and checks them in the verifier"
+            "Makes the job's toolpaths and G-code, every program of it, and checks them in the \
+             verifier"
         }
         SIMULATE => {
-            "Plays the active setup's program back in the 3D view, cutting the stock as the \
-             verifier does"
+            "Plays the program the 3D view shows back, cutting the stock as the verifier does"
         }
         crate::editors::SHOW_REPORT => {
-            "Shows the active setup's findings in the bottom panel's Verify tab"
+            "Shows the findings of the program the 3D view shows in the bottom panel's Verify tab"
         }
         "Export G-code…" => {
-            "Writes the active setup's G-code to a file chosen in the file dialog, only if the \
-             verifier passes it"
+            "Writes the G-code of the program the 3D view shows to a file chosen in the file \
+             dialog, only if the verifier passes it"
         }
         // The start screen (M2b.5).
         "Start a new job" => {
@@ -743,7 +748,7 @@ impl Shell {
     fn toolpaths_tab(&mut self, ui: &mut Ui) {
         let setup = match (&self.ws.job, self.setup_index()) {
             (None, _) => Err("Open a job first"),
-            (_, None) => Err("Add a setup first"),
+            (_, None) => Err("Choose the stock and origin first"),
             _ => Ok(()),
         };
         let add = |ui: &mut Ui, shell: &mut Shell, three_d: bool| {
@@ -782,7 +787,7 @@ impl Shell {
             let ready = if self.view.has_path() {
                 Ok(())
             } else {
-                Err("Calculate the setup first")
+                Err("Calculate the program first")
             };
             if ribbon_button(ui, SIMULATE, Size::Large, ready) {
                 self.start_playback();
@@ -801,8 +806,11 @@ impl Shell {
                 use theme::Severity;
                 match self.export_block() {
                     None => {
-                        let s = self.setup.as_deref().unwrap_or_default();
-                        theme::status_line(ui, Severity::Ok, format!("Setup {s} verified"));
+                        let text = match self.setup.as_deref() {
+                            Some(s) if !self.quiet_setup() => format!("Setup {s} verified"),
+                            _ => "Program verified".to_owned(),
+                        };
+                        theme::status_line(ui, Severity::Ok, text);
                     }
                     Some(b) => {
                         theme::status_line(ui, Severity::Info, b.why());

@@ -117,7 +117,7 @@ impl Picked {
                 match s.line {
                     Some((0, l)) => t.push_str(&format!(" · G-code line {l}")),
                     Some((file, l)) => t.push_str(&format!(" · G-code file {} line {l}", file + 1)),
-                    None => t.push_str(" · no G-code line (calculate the setup)"),
+                    None => t.push_str(" · no G-code line (calculate the program)"),
                 }
                 t
             }

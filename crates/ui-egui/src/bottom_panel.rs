@@ -193,20 +193,35 @@ impl Shell {
 
     fn verify_ui(&mut self, ui: &mut Ui) {
         let Some(setup) = self.setup.clone() else {
-            ui.weak("No verification yet: open a job with a setup and Calculate it");
+            ui.weak(
+                "No verification yet: choose the stock and origin, add an operation and Calculate",
+            );
             return;
         };
+        // The setup is named once there are two (M2c.10).
+        let quiet = self.quiet_setup();
         let Some(calc) = self.ws.calcs.get(&setup) else {
-            ui.weak(format!(
-                "Setup {setup} is not calculated yet: Calculate generates, posts and verifies it"
-            ));
+            ui.weak(if quiet {
+                "The program is not calculated yet: Calculate generates, posts and verifies it"
+                    .to_owned()
+            } else {
+                format!(
+                    "Setup {setup} is not calculated yet: Calculate generates, posts and verifies \
+                     it"
+                )
+            });
             return;
         };
         if !self.calc_current(&setup) {
+            let since = if quiet {
+                "the program".to_owned()
+            } else {
+                format!("setup {setup}")
+            };
             ui.colored_label(
                 ui.visuals().warn_fg_color,
                 format!(
-                    "The job changed since setup {setup} was calculated: the {} findings of that \
+                    "The job changed since {since} was calculated: the {} findings of that \
                      calculation no longer apply. Calculate to verify it again.",
                     calc.report.findings.len()
                 ),
@@ -219,7 +234,11 @@ impl Shell {
         theme::status(
             ui,
             verdict.severity(),
-            format!("Verification of setup {setup}: {}", verdict.words()),
+            if quiet {
+                format!("Verification: {}", verdict.words())
+            } else {
+                format!("Verification of setup {setup}: {}", verdict.words())
+            },
         );
         // The counts are the report's: every finding, listed or not.
         let mut counts = Vec::new();
@@ -288,18 +307,28 @@ impl Shell {
             return;
         };
         let stale = !self.calc_current(&setup);
+        // The setup is named once there are two (M2c.10).
+        let of = if self.quiet_setup() {
+            String::new()
+        } else {
+            format!(" of setup {setup}")
+        };
         // Borrow the calculation and the panel's state apart, so the text is never copied.
         let panel = &mut self.panel;
         let v = match self.ws.calcs.get(&setup).map(|c| &c.outcome) {
             None => {
-                ui.weak(format!("No program yet: setup {setup} is not calculated"));
+                ui.weak(if of.is_empty() {
+                    "No program yet: it is not calculated".to_owned()
+                } else {
+                    format!("No program yet: setup {setup} is not calculated")
+                });
                 return;
             }
             Some(Err((code, _))) => {
                 ui.colored_label(
                     ui.visuals().error_fg_color,
                     format!(
-                        "No program: the last calculation of setup {setup} failed ({code}). \
+                        "No program: the last calculation{of} failed ({code}). \
                          Only programs the oracle passed are shown or written; the Verify tab \
                          has its findings."
                     ),

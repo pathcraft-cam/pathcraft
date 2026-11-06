@@ -180,10 +180,10 @@ fn a_blocking_finding_opens_the_bottom_panel_on_verify() {
     s.click("Apply operation");
     s.click("Geometry");
     s.pick_file("Import part…", BLOCK_PATH);
-    s.click("Setup top");
+    s.click("Properties of top");
     s.click("Advanced setup fields");
     s.choose("Verify against part", "block");
-    s.click("Apply setup");
+    s.click(crate::editors::APPLY_PROPERTIES);
     assert!(
         s.shell().is_collapsed(Pane::Bottom),
         "edits leave it collapsed"

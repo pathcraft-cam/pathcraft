@@ -289,7 +289,7 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     // clearance); a second setup, added and removed.
     s.click("Clearance of top");
     s.type_into("Safe Z (mm)", "30");
-    s.click("Apply setup");
+    s.click(crate::editors::APPLY_PROPERTIES);
     s.click("Undo");
     s.click("Add setup");
     crate::harness::fill_new_setup(s, "extra", [10, 10, 10]);
@@ -681,7 +681,7 @@ const START_SCREEN: [StartScript; 9] = [
         s.click(crate::empty_state::IMPORT);
         s.click(crate::empty_state::ADD_SETUP);
         crate::harness::fill_new_setup(s, "top", [80, 60, 15]);
-        s.click("Add the setup");
+        s.click(crate::editors::ADD_PROPERTIES);
         s.click(crate::empty_state::CHOOSE_OPERATION);
     },
     // The job tree's placeholders of a new job (M2b.18): each shows where its step is done,
@@ -693,12 +693,12 @@ const START_SCREEN: [StartScript; 9] = [
         for todo in [
             "To do: choose the machine",
             "To do: import a part",
-            "To do: add a setup",
+            "To do: choose the stock and origin",
         ] {
             s.click(todo);
         }
         crate::harness::fill_new_setup(s, "top", [80, 60, 15]);
-        s.click("Add the setup");
+        s.click(crate::editors::ADD_PROPERTIES);
         s.click("To do: add an operation to top");
     },
     // The Preferences (M2c.4): the dialog cancelled, then the default machine and the folders

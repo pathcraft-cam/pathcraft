@@ -131,7 +131,7 @@ fn an_odd_box_shows_its_size_and_stays_put() {
     );
     h.run();
     assert_eq!(stock_box(&h, 0), odd);
-    click(&mut h, "Setup top");
+    click(&mut h, "Properties of top");
     for (axis, size) in [("x", "80"), ("y", "61"), ("z", "15")] {
         let label = format!("Stock size (mm) {axis}");
         assert_eq!(value(&h, &label).as_deref(), Some(size), "{axis}");
@@ -145,20 +145,20 @@ fn an_odd_box_shows_its_size_and_stays_put() {
     }
     // Another field changed: the box is sent as it was, number for number.
     let sent = edits_sent(&h);
-    type_into(&mut h, "Setup name", "odd");
-    click(&mut h, "Apply setup");
+    choose(&mut h, "Material", "Circuit board (PCB)");
+    click(&mut h, crate::editors::APPLY_PROPERTIES);
     assert_eq!(edits_sent(&h), sent + 1);
     assert_eq!(stock_box(&h, 0), odd);
     // A new size along Z: the bottom stays, the rest too.
     type_into(&mut h, "Stock size (mm) z", "20");
-    click(&mut h, "Apply setup");
+    click(&mut h, crate::editors::APPLY_PROPERTIES);
     assert_eq!(
         stock_box(&h, 0),
         json!({ "box": { "min": [1.5, -2.0, 0.25], "max": [81.5, 59.0, 20.25] } })
     );
     // A placement chosen: the part on the stock's left side.
     choose(&mut h, "Part in stock X", "Left side");
-    click(&mut h, "Apply setup");
+    click(&mut h, crate::editors::APPLY_PROPERTIES);
     assert_eq!(
         stock_box(&h, 0)["box"]["min"],
         json!([10.0, -2.0, 0.25]),
@@ -228,14 +228,14 @@ fn the_validators_marks_land_on_the_size_fields() {
     let sent = edits_sent(&h);
     click(&mut h, "Stock of top");
     type_into(&mut h, "Stock size (mm) z", "-1");
-    click(&mut h, "Setup name");
+    click(&mut h, "Stock size (mm) x");
     assert_eq!(
         h.state().ws.forms["setup:top"].errors,
         BTreeMap::from([(size(2), "must be above 0 mm".to_owned())])
     );
     type_into(&mut h, "Stock size (mm) z", "15");
     type_into(&mut h, "Stock size (mm) y", "0");
-    click(&mut h, "Apply setup");
+    click(&mut h, crate::editors::APPLY_PROPERTIES);
     assert_eq!(edits_sent(&h), sent, "nothing was sent");
     assert_eq!(h.state().job().cloned(), before);
     let form = h.state().ws.forms.get("setup:top").unwrap();

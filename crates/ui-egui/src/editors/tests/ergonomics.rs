@@ -77,12 +77,12 @@ fn the_buttons_stay_in_view_in_a_long_editor_at_800x600() {
     let retract = h.get_by_role_and_label(role, "Retract").rect();
     assert!(retract.top() > apply.bottom(), "{retract:?} {apply:?}");
     // The same in the setup's editor, opened from its node in the job tree (M2b.17).
-    click(&mut h, "Setup top");
+    click(&mut h, "Properties of top");
     open_advanced(&mut h, "Advanced setup fields");
-    h.get_by_label("Setup name").scroll_to_me();
+    h.get_by_label("Stock size (mm) x").scroll_to_me();
     h.run();
     let view = inspector_view(&h);
-    for button in ["Apply setup", "Cancel setup"] {
+    for button in [crate::editors::APPLY_PROPERTIES, "Cancel properties"] {
         let r = h.get_by_label(button).rect();
         assert!(
             view.expand(1.0).contains_rect(r),
@@ -152,6 +152,7 @@ fn an_existing_items_cancel_drops_the_edits_and_runs_no_command() {
     for (apply, cancel) in [
         ("Apply operation", "Cancel operation"),
         ("Apply setup", "Cancel setup"),
+        (crate::editors::APPLY_PROPERTIES, "Cancel properties"),
         ("Apply part", "Cancel part"),
         ("Apply tool", "Cancel tool"),
     ] {
@@ -161,6 +162,7 @@ fn an_existing_items_cancel_drops_the_edits_and_runs_no_command() {
     for cancel in [
         "Cancel new operation",
         "Cancel new setup",
+        crate::editors::CANCEL_NEW_PROPERTIES,
         crate::editors::CANCEL_NEW_TOOL,
     ] {
         assert!(crate::actions::LOCAL.contains(&cancel), "{cancel}");
@@ -289,22 +291,23 @@ fn every_editor_of_the_job_tree_has_the_footer_mark_and_checks() {
             "Cancel tool",
             false,
         ),
+        // The job's one setup, quiet (M2c.10): its properties.
         (
-            &["Setup top"],
-            "Setup top",
+            &["Properties of top"],
+            "Properties",
             "Stock size (mm) x",
-            "Setup name",
+            "Stock size (mm) y",
             Some("81"),
-            "Cancel setup",
+            "Cancel properties",
             false,
         ),
         (
             &["Origin of top"],
-            "Setup top",
+            "Properties",
             "Stock size (mm) x",
-            "Setup name",
+            "Stock size (mm) y",
             Some("82"),
-            "Cancel setup",
+            "Cancel properties",
             false,
         ),
         (
@@ -556,7 +559,7 @@ fn no_label_unit_or_default_is_cut_in_the_editors() {
             look(&mut h, kind);
         }
         click(&mut h, "Cancel new operation");
-        click(&mut h, "Setup top");
+        click(&mut h, "Properties of top");
         open_advanced(&mut h, "Advanced setup fields");
         look(&mut h, "setup");
         click(&mut h, "Job");

@@ -36,6 +36,22 @@ pub const EXPORT_PROGRAM: &str = "Export program…";
 /// The apply button of the job's own editor (nothing selected, M2c.9).
 pub const APPLY_JOB: &str = "Apply job";
 
+/// The buttons of a quiet setup's editors (M2c.10: the job's only setup, shown as the job's
+/// properties): the first setup's *Add* and *Cancel*, the setup's *Apply* (its *Cancel* is
+/// "Cancel properties"). A setup among several keeps "Add the setup", "Cancel new setup" and
+/// "Apply setup".
+pub const ADD_PROPERTIES: &str = "Add the properties";
+pub const CANCEL_NEW_PROPERTIES: &str = "Cancel new properties";
+pub const APPLY_PROPERTIES: &str = "Apply properties";
+
+/// The heading of a quiet setup's editor and of its group in the job tree (M2c.10).
+const PROPERTIES: &str = "Properties";
+
+/// What a quiet setup's editor says it edits (M2c.10), and where a second setup comes from.
+const PROPERTIES_HINT: &str = "The stock the part is cut from, the coordinate origin the \
+    program measures from, what holds the stock and the clearance the tool moves at. A second \
+    clamping (the part turned over, another fixture) is added in the Job tab.";
+
 /// The axes of a machine in words: "X (linear), Y (linear), Z (linear)".
 fn axes_text(axes: &Value) -> Vec<String> {
     axes.as_array()
@@ -89,7 +105,7 @@ impl Shell {
         selection_header(ui, Icon::Machine, "Machine and controller");
         theme::hint(
             ui,
-            "One machine for the whole job: every setup is cut on it, and its controller's \
+            "One machine for the whole job: everything is cut on it, and its controller's \
              dialect writes the G-code.",
         );
         ui.add_space(theme::space::XS);
@@ -179,22 +195,52 @@ impl Shell {
             return;
         };
         let key = format!("setup:{id}");
-        editor_heading(ui, Icon::Setup, &format!("Setup {id}"));
-        theme::hint(
-            ui,
-            "One clamping of the stock: its workholding, stock, coordinate origin and \
-             clearance, and the operations cut in it. It is the active setup: the 3D view and \
-             the bottom panel show it.",
-        );
+        // The job's only setup is quiet (M2c.10): the job's properties, without its name,
+        // which matters once there are two.
+        let quiet = self.quiet_setup();
+        if quiet {
+            editor_heading(ui, Icon::Stock, PROPERTIES);
+            theme::hint(ui, PROPERTIES_HINT);
+        } else {
+            editor_heading(ui, Icon::Setup, &format!("Setup {id}"));
+            theme::hint(
+                ui,
+                "One clamping of the stock: its workholding, stock, coordinate origin and \
+                 clearance, and the operations cut in it. It is the active setup: the 3D view \
+                 and the bottom panel show it.",
+            );
+        }
         if let Some(n) = setup["fixtures"].as_array().map(Vec::len) {
             theme::hint(ui, format!("Fixtures: {n} (kept; edited with job.edit)"));
         }
         ui.add_space(theme::space::XS);
         let around = self.stock_around(Some(&setup));
-        let fields = setup_fields(&parts, &around);
+        let mut fields = setup_fields(&parts, &around);
+        let apply = if quiet {
+            super::fields::without_setup_name(&mut fields);
+            APPLY_PROPERTIES
+        } else {
+            "Apply setup"
+        };
+        // A form loaded while the setup was quiet has no name to show once there are two: it
+        // loads again from the job (a second setup is added in its own editor, so no edit of
+        // this one is open then).
+        if !quiet
+            && self
+                .ws
+                .forms
+                .get(&key)
+                .is_some_and(|f| !f.values.contains_key("/id"))
+        {
+            self.ws.forms.remove(&key);
+        }
         let place = Place::At(format!("/setups/{i}"));
-        if let Some(new) = self.form_ui(ui, &key, &setup, &fields, &place, "Apply setup") {
-            let summary = format!("setup {id}");
+        if let Some(new) = self.form_ui(ui, &key, &setup, &fields, &place, apply) {
+            let summary = if quiet {
+                "properties".to_owned()
+            } else {
+                format!("setup {id}")
+            };
             self.patch_checked(&key, &fields, &place, &setup, &new, &summary);
         }
     }
@@ -203,16 +249,26 @@ impl Shell {
     /// nothing is assumed but where the part sits in the stock (centred on its top,
     /// [`crate::stock_size`]); the material starts as the preferences' default material, when one
     /// is set (M2c.4). G54 is the controllers' power-on work offset.
+    ///
+    /// A job's first setup is quiet (M2c.10): the job's properties, named `top` (machined from
+    /// the top, as a job of one setup is) without asking, since the name matters only once
+    /// there are two; its buttons say "properties" ([`ADD_PROPERTIES`]).
     pub(super) fn new_setup_editor(&mut self, ui: &mut Ui) {
         let Some(j) = &self.ws.job else { return };
         let parts = j.ids("parts");
         let taken = j.ids("setups");
+        let quiet = self.quiet_setup();
         let mut n = taken.len().saturating_add(1);
         while taken.contains(&format!("setup-{n}")) {
             n = n.saturating_add(1);
         }
+        let id = if quiet && !taken.iter().any(|t| t == "top") {
+            "top".to_owned()
+        } else {
+            format!("setup-{n}")
+        };
         let mut template = json!({
-            "id": format!("setup-{n}"),
+            "id": id,
             "stock": { "shape": { "box": {} } },
             "wcs": { "register": "G54" },
             "operations": [],
@@ -222,9 +278,17 @@ impl Shell {
         if let Some(m) = self.default_material() {
             template["stock"]["material"] = m;
         }
-        editor_heading(ui, Icon::AddSetup, "New setup");
         let around = self.stock_around(None);
-        let fields = setup_fields(&parts, &around);
+        let mut fields = setup_fields(&parts, &around);
+        let (add, close) = if quiet {
+            editor_heading(ui, Icon::Stock, PROPERTIES);
+            theme::hint(ui, PROPERTIES_HINT);
+            super::fields::without_setup_name(&mut fields);
+            (ADD_PROPERTIES, CANCEL_NEW_PROPERTIES)
+        } else {
+            editor_heading(ui, Icon::AddSetup, "New setup");
+            ("Add the setup", "Cancel new setup")
+        };
         let place = Place::Append("/setups".to_owned());
         let (built, cancel) = self.form_ui_with(
             ui,
@@ -232,8 +296,8 @@ impl Shell {
             &template,
             &fields,
             &place,
-            "Add the setup",
-            Some("Cancel new setup"),
+            add,
+            Some(close),
         );
         if cancel {
             self.ws.forms.remove("new-setup");
@@ -245,9 +309,14 @@ impl Shell {
             return;
         }
         let id = setup["id"].as_str().unwrap_or_default().to_owned();
+        let summary = if quiet {
+            "add the properties".to_owned()
+        } else {
+            format!("add setup {id}")
+        };
         let p = json!({
             "patch": [{ "op": "add", "path": "/setups/-", "value": setup }],
-            "summary": format!("add setup {id}"),
+            "summary": summary,
         });
         if self.edit("job.edit", p).is_some() {
             self.ws.forms.remove("new-setup");
@@ -288,7 +357,12 @@ impl Shell {
     /// placeholder for one): where one is added, and the operations in run order with their
     /// status.
     pub(super) fn operations_overview(&mut self, ui: &mut Ui, setup: &str) {
-        selection_header(ui, Icon::Operation, &format!("Operations of setup {setup}"));
+        let heading = if self.quiet_setup() {
+            "Operations".to_owned()
+        } else {
+            format!("Operations of setup {setup}")
+        };
+        selection_header(ui, Icon::Operation, &heading);
         theme::hint(
             ui,
             "Facing, Profile, Pocket and Drill for drawings and flat work, Z-level \
@@ -390,19 +464,31 @@ impl Shell {
     /// A setup's program: the state of its calculation, its files, and whether it can be
     /// exported, with the bottom panel's G-code and Verify tabs a click away.
     pub(super) fn program_inspector(&mut self, ui: &mut Ui, id: &str) {
-        selection_header(ui, Icon::Program, &format!("Program of setup {id}"));
+        let quiet = self.quiet_setup();
+        let heading = if quiet {
+            "Program".to_owned()
+        } else {
+            format!("Program of setup {id}")
+        };
+        selection_header(ui, Icon::Program, &heading);
         let state = self.program_state(id);
         let st = state.status();
         theme::icon_text(ui, st.icon, st.color, format!("Status: {}", st.text));
         let what = match &state {
+            ProgramState::NoOperations if quiet => "Add an operation (Toolpaths tab) first.",
             ProgramState::NoOperations => "Add an operation to the setup (Toolpaths tab) first.",
+            // With one setup, Calculate all is the only Calculate of the ribbon (M2b.19).
+            ProgramState::NotCalculated if quiet => {
+                "Calculate (Calculate program here, or Calculate all) to generate, post and \
+                 verify the program."
+            }
             ProgramState::NotCalculated => {
                 "Calculate the setup (Calculate setup, Toolpaths tab, or Calculate all) to \
                  generate, post and verify its program."
             }
             ProgramState::OutOfDate => {
-                "The job changed since the setup was calculated: calculate it again, or export \
-                 and let Export recalculate it first."
+                "The job changed since the program was calculated: calculate it again, or \
+                 export and let Export recalculate it first."
             }
             ProgramState::Judged(v) if v.passed() => {
                 "Generated, posted and verified by the oracle: the Verify tab lists its findings."
@@ -450,14 +536,22 @@ impl Shell {
                     theme::status(ui, theme::Severity::Warning, text);
                     // *Calculate* beside a reason a calculation clears (M2b.23).
                     if b.calculate() {
-                        calculate = crate::status_bar::calculate_button(ui, CALCULATE_PROGRAM, id);
+                        calculate = crate::status_bar::calculate_button(
+                            ui,
+                            CALCULATE_PROGRAM,
+                            &self.setup_words(id),
+                        );
                     }
                 }
                 None => {
                     theme::status(
                         ui,
                         theme::Severity::Ok,
-                        format!("Ready: setup {id} verified"),
+                        if quiet {
+                            "Ready: verified".to_owned()
+                        } else {
+                            format!("Ready: setup {id} verified")
+                        },
                     );
                 }
             };

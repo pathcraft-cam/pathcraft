@@ -58,11 +58,12 @@ fn the_footer_shows_short_texts_under_specific_names() {
             "Cancel operation",
             Some("Delete operation"),
         ),
+        // The job's one setup is quiet (M2c.10): its properties, without Delete.
         (
-            &["Setup top"],
-            "Apply setup",
-            "Cancel setup",
-            Some("Delete setup"),
+            &["Properties of top"],
+            crate::editors::APPLY_PROPERTIES,
+            "Cancel properties",
+            None,
         ),
         (
             &["Part plate"],
@@ -161,9 +162,14 @@ fn job_with_spares() -> Harness<'static, Shell> {
         type_into(&mut h, label, text);
     }
     click(&mut h, "Add the tool");
+    // A second setup, which its editor deletes (the job's one is quiet, M2c.10).
+    click(&mut h, "Add setup");
+    crate::harness::fill_new_setup(&mut Script::new(&mut h), "flip", [80, 60, 15]);
+    click(&mut h, "Add the setup");
     let job = h.state().job().cloned().unwrap();
     assert_eq!(job["parts"].as_array().map(Vec::len), Some(2));
     assert_eq!(job["tools"].as_array().map(Vec::len), Some(2));
+    assert_eq!(job["setups"].as_array().map(Vec::len), Some(2));
     h
 }
 
@@ -186,7 +192,7 @@ fn delete_removes_each_kind_with_its_command_and_undo_restores_it() {
             &["Remove operation pocket"],
         ),
         (
-            "Setup top",
+            "Setup flip",
             "Delete setup",
             "Stock size (mm) x",
             &["Job", "Remove setup"],

@@ -92,7 +92,7 @@ fn the_origin_corner_picker_writes_the_formats_values() {
     click(&mut h, "Origin: bottom back right corner");
     assert!(marked(&h, "Origin: bottom back right corner"));
     assert!(!marked(&h, "Origin: top front left corner"));
-    click(&mut h, "Apply setup");
+    click(&mut h, crate::editors::APPLY_PROPERTIES);
     assert_eq!(edits_sent(&h), sent + 1, "{:?}", h.state().problem_lines());
     assert_eq!(
         job(&h)["setups"][0]["wcs"]["origin"],
@@ -105,7 +105,7 @@ fn the_origin_corner_picker_writes_the_formats_values() {
         value(&h, "Coordinate origin").as_deref(),
         Some("Stock top centre")
     );
-    click(&mut h, "Apply setup");
+    click(&mut h, crate::editors::APPLY_PROPERTIES);
     assert_eq!(
         job(&h)["setups"][0]["wcs"]["origin"],
         json!("stock_top_center")

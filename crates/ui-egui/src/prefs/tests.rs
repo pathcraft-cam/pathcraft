@@ -290,13 +290,12 @@ fn new_job_uses_the_stored_defaults() {
 
     let mut s = f.script();
     s.click("Add setup");
-    s.type_into("Setup name", "top");
     for (axis, size) in [("x", "80"), ("y", "60"), ("z", "15")] {
         s.type_into(&format!("Stock size (mm) {axis}"), size);
     }
     s.click("Origin: top front left corner");
     let from = s.shell().log().len();
-    s.click("Add the setup");
+    s.click(crate::editors::ADD_PROPERTIES);
     let ran = f.ran(from);
     let (id, params) = ran.last().unwrap();
     assert_eq!(id, "job.edit");
@@ -368,7 +367,7 @@ fn the_dialog_applies_on_apply_and_drops_on_cancel() {
 /// The hints under an editor's fields go with the preference; a field's error stays.
 #[test]
 fn hidden_hints_leave_the_fields() {
-    const HINT: &str = "A short name, unique in the job: top, flip";
+    const HINT: &str = "Its length along X, Y and Z, each above 0";
     let mut f = Fixture::new(None);
     let mut s = f.script();
     s.click("New job");
@@ -378,7 +377,7 @@ fn hidden_hints_leave_the_fields() {
     s.click(HINTS);
     s.click(APPLY);
     assert!(s.h.query_by_label(HINT).is_none());
-    s.h.get_by_label("Setup name");
+    s.h.get_by_label("Stock size (mm) x");
 }
 
 /// The folders: each Choose… asks the folder dialog, starting where the dialogs of its kind

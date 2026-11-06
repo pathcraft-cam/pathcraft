@@ -52,10 +52,17 @@ fn every_editor_has_one_name_field() {
     );
 }
 
-/// Each editor of the pocket job shows its one Name, with the item's id in it.
+/// Each editor of the pocket job shows its one Name, with the item's id in it; the job's one
+/// setup is quiet and shows none (M2c.10), a setup among two does.
 #[test]
 fn each_editor_shows_the_name() {
     let mut h = pocket_job();
+    click(&mut h, "Properties of top");
+    assert!(!shown(&h, "Setup name"));
+    click(&mut h, "Job");
+    click(&mut h, "Add setup");
+    crate::harness::fill_new_setup(&mut Script::new(&mut h), "flip", [80, 60, 15]);
+    click(&mut h, "Add the setup");
     for (node, label, id) in [
         ("Tool flat6", "Tool name", "flat6"),
         ("Part plate", "Part name", "plate"),
@@ -139,10 +146,15 @@ fn renaming_a_part_renames_every_reference() {
     assert_eq!(h.state().selection(), &Selection::Part("bracket".into()));
 }
 
-/// The active setup renamed stays active and selected.
+/// The active setup renamed stays active and selected (a setup among two: the job's one asks no
+/// name, M2c.10).
 #[test]
 fn renaming_the_active_setup_keeps_it_active() {
     let mut h = pocket_job();
+    click(&mut h, "Job");
+    click(&mut h, "Add setup");
+    crate::harness::fill_new_setup(&mut Script::new(&mut h), "flip", [80, 60, 15]);
+    click(&mut h, "Add the setup");
     click(&mut h, "Setup top");
     let undo = undo_len(&h);
     type_into(&mut h, "Setup name", "first");

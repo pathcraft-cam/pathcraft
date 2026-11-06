@@ -9,8 +9,9 @@
 //!
 //! Each button is an action of the shell's table (`crate::actions`), and runs what its ribbon
 //! counterpart runs, through the same code: *Import the part…* is the Geometry tab's *Import
-//! part…*, *Add a setup* the Job tab's *Add setup*, *Calculate this setup* the Toolpaths tab's
-//! *Calculate setup*; *Choose an operation* opens the Toolpaths tab, *Show the findings* the
+//! part…*, *Choose the stock and origin* the Job tab's *Add setup* (a job's first setup is its
+//! stock and origin, M2c.10), *Calculate the program* the Toolpaths tab's *Calculate setup*
+//! (with one setup, the strip's *Calculate all*); *Choose an operation* opens the Toolpaths tab, *Show the findings* the
 //! Verify tab and *Show the error* the Messages tab, which run nothing.
 
 use crate::BottomTab;
@@ -24,12 +25,13 @@ use pathcraft_engine::commands::run::VERIFICATION_FAILED;
 
 /// The empty state's button that imports a part (the Geometry tab's *Import part…*).
 pub const IMPORT: &str = "Import the part…";
-/// Opens the editor of a new setup (the Job tab's *Add setup*).
-pub const ADD_SETUP: &str = "Add a setup";
+/// Opens the editor of a new setup (the Job tab's *Add setup*): the job's first, its stock and
+/// origin (M2c.10).
+pub const ADD_SETUP: &str = "Choose the stock and origin";
 /// Shows the Toolpaths tab, where the operations are added.
 pub const CHOOSE_OPERATION: &str = "Choose an operation";
-/// Calculates the selected setup (the Toolpaths tab's *Calculate setup*).
-pub const CALCULATE: &str = "Calculate this setup";
+/// Calculates the selected setup's program (the Toolpaths tab's *Calculate setup*).
+pub const CALCULATE: &str = "Calculate the program";
 /// Shows the Verify tab.
 pub const FINDINGS: &str = "Show the findings";
 /// Shows the Messages tab.
@@ -43,7 +45,7 @@ pub const MIN_CANVAS: [f32; 2] = [160.0, 100.0];
 pub enum Next {
     /// The job has no part.
     ImportPart,
-    /// The job has parts but no setup.
+    /// The job has parts but no setup: its stock and origin are not chosen (M2c.10).
     AddSetup,
     /// The selected setup has its stock and origin but no operation.
     AddOperation,
@@ -62,7 +64,7 @@ impl Next {
     pub fn headline(self) -> &'static str {
         match self {
             Next::ImportPart => "Import the part to machine",
-            Next::AddSetup => "Add a setup for the part",
+            Next::AddSetup => "Choose the stock and origin for the part",
             Next::AddOperation => "Add an operation",
             Next::Calculate => "Calculate the toolpath",
             Next::Findings => "The program did not pass verification",
@@ -78,8 +80,8 @@ impl Next {
                  it is in the job."
             }
             Next::AddSetup => {
-                "A setup is one clamping of the stock: the stock, the coordinate origin and the \
-                 operations cut in it. Its stock and origin show here as soon as they are set."
+                "The stock the part is cut from and the coordinate origin the program measures \
+                 from. They show here as soon as they are set."
             }
             Next::AddOperation => {
                 "The stock and its origin are set. Choose what to cut in the Toolpaths tab: \
@@ -95,7 +97,7 @@ impl Next {
                  calculate again."
             }
             Next::Error => "The Messages tab says what went wrong and what to do about it.",
-            Next::OutOfDate => "The toolpath is drawn dimmed until the setup is calculated again.",
+            Next::OutOfDate => "The toolpath is drawn dimmed until it is calculated again.",
         }
     }
 

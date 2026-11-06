@@ -740,7 +740,7 @@ fn locate_focuses_the_field_a_message_points_to() {
     );
     // Another node of the job tree, then none; Locate brings the operation back and focuses
     // the field.
-    click(&mut h, "Setup top");
+    click(&mut h, "Properties of top");
     h.state_mut().ws.selection = Selection::None;
     h.run();
     click(&mut h, "Messages");

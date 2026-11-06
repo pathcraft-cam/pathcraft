@@ -665,22 +665,27 @@ impl Shell {
         self.export_dialog_now();
     }
 
+    /// The file name the export's save dialog suggests: the job's name, and the active setup's
+    /// only once there are two (M2c.10): "bracket.nc", "bracket-flip.nc". `None` without a job.
+    pub fn export_file_name(&self) -> Option<String> {
+        let j = self.ws.job.as_ref()?;
+        let name = j.job["meta"]["name"]
+            .as_str()
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or("job");
+        Some(match self.setup.as_deref() {
+            Some(setup) if !self.quiet_setup() => format!("{name}-{setup}.nc"),
+            _ => format!("{name}.nc"),
+        })
+    }
+
     /// The save dialog for the export, then the export to the path it picked.
     pub(crate) fn export_dialog_now(&mut self) {
-        let name = self
-            .ws
-            .job
-            .as_ref()
-            .and_then(|j| j.job["meta"]["name"].as_str())
-            .filter(|n| !n.trim().is_empty())
-            .unwrap_or("job")
-            .to_owned();
-        let setup = self.setup.clone().unwrap_or_default();
         let request = DialogRequest {
             title: "Export G-code to",
             filters: GCODE_FILTERS,
             directory: self.save_dir(),
-            file_name: Some(format!("{name}-{setup}.nc")),
+            file_name: self.export_file_name(),
         };
         let Some(mut path) = self.pick(true, request) else {
             return;

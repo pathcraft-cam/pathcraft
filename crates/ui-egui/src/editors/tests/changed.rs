@@ -181,8 +181,8 @@ fn a_changed_field_with_a_problem_shows_both() {
 #[test]
 fn the_setups_editor_marks_its_changed_fields() {
     let mut h = pocket_job();
-    click(&mut h, "Setup top");
-    heading_unmarked(&h, "Setup top");
+    click(&mut h, "Properties of top");
+    heading_unmarked(&h, "Properties");
     assert_eq!(marked(&h), Vec::<String>::new());
 
     let x = h.state().ws.forms["setup:top"].values["/stock/shape/box/size/0"].clone();
@@ -212,7 +212,7 @@ fn the_setups_editor_marks_its_changed_fields() {
         note_of(&h, "Coordinate origin"),
         Some(format!("Changed: was the {was}"))
     );
-    heading_unmarked(&h, "Setup top");
+    heading_unmarked(&h, "Properties");
     h.get_by_label(UNSAVED);
 
     // The corner picked back: unmarked.
@@ -328,7 +328,7 @@ fn the_job_and_new_item_editors_mark_their_changed_fields() {
 
     click(&mut h, "Toolpaths");
     click(&mut h, "Add pocket");
-    heading_unmarked(&h, "New operation · Pocket · setup top");
+    heading_unmarked(&h, "New operation · Pocket");
     // The tool's preset filled the feeds: no change.
     assert_eq!(marked(&h), Vec::<String>::new());
     type_into(&mut h, "Cut feed (mm/min)", "777");
