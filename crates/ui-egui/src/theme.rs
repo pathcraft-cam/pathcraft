@@ -1192,7 +1192,9 @@ pub fn icon_button(ui: &mut Ui, icon_: Icon, text: &str) -> Response {
 // Fields.
 
 /// The units a label may end in, in parentheses: `"Cut feed (mm/min)"`.
-pub const UNITS: [&str; 7] = ["mm", "mm/min", "rpm", "deg", "s", "%", "× Ø"];
+pub const UNITS: [&str; 9] = [
+    "mm", "mm/min", "in", "in/min", "rpm", "deg", "s", "%", "× Ø",
+];
 
 /// Splits a trailing unit off a label: `"Cut feed (mm/min)"` gives `("Cut feed",
 /// Some("mm/min"))`; a label without one of [`UNITS`] is returned whole.

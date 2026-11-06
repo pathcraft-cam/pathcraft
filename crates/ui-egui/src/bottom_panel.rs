@@ -576,7 +576,8 @@ fn group_ui(
                             x.title, x.meaning, x.action
                         ));
                     }
-                    ui.colored_label(c, f.display()).on_hover_text(tip);
+                    ui.colored_label(c, f.display_in(crate::units::of(ui.ctx())))
+                        .on_hover_text(tip);
                 });
             }
             if g.unlisted > 0 {

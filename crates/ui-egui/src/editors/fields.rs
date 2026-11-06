@@ -8,6 +8,10 @@
 //! something that must be filled in. Defaults shown here are the format's own (its
 //! documented defaults, from the tool, the stock or another field); no machining number is
 //! made up.
+//!
+//! The fields are built in mm, the job's units: a form shows them in its display units
+//! (M2c.5, `crate::units::localise`). The defaults and the examples in their texts are
+//! written in the display units the builders are given.
 
 use crate::form::Absent;
 use crate::form::Field;
@@ -15,8 +19,8 @@ use crate::form::Kind;
 use crate::form::Variant;
 use crate::labels;
 use crate::labels::Table;
-use crate::status_bar::mm;
 use crate::stock_size::Around;
+use crate::units::Units;
 
 /// What an operation's fields show besides the operation: the job's tools and parts, the
 /// operation's tool and the stock it starts from, for the defaults its empty fields stand for.
@@ -43,17 +47,14 @@ pub(crate) struct OpContext {
     /// The row under the Feeds and speeds fields that compares them with the tool's library
     /// preset for the stock material (M2d.9, `library_feeds`); `None`: no row.
     pub library_feeds: Option<Field>,
+    /// The display units the defaults and examples are written in (M2c.5).
+    pub units: Units,
 }
 
 /// The format's default step down: a quarter of the effective diameter (architecture §3).
 pub(crate) const STEP_DOWN_OF_D: f64 = 0.25;
 /// The format's default facing overrun beyond the tool radius, mm (architecture §3).
 pub(crate) const OVERRUN_PAST_RADIUS: f64 = 1.0;
-
-/// A number as a short text: `1.5`, `4`.
-fn short(x: f64) -> String {
-    mm(x)
-}
 
 /// A choice with a default in the format, shown in the words of `table`.
 fn choices(label: &str, ptr: &str, table: &'static Table, default: &str) -> Field {
@@ -310,10 +311,12 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                 angle("Pass angle (deg)"),
                 Field::num("Overrun (mm)", &format!("{k}/overrun"))
                     .default_text(&match c.tool_d {
-                        Some(d) => {
-                            format!("tool radius + 1 = {}", short(d / 2.0 + OVERRUN_PAST_RADIUS))
-                        }
-                        None => "tool radius + 1".to_owned(),
+                        Some(d) => format!(
+                            "tool radius + {} = {}",
+                            c.units.num(OVERRUN_PAST_RADIUS),
+                            c.units.num(d / 2.0 + OVERRUN_PAST_RADIUS)
+                        ),
+                        None => format!("tool radius + {}", c.units.num(OVERRUN_PAST_RADIUS)),
                     })
                     .hint("How far each pass runs past the stock edge")
                     .tooltip(
@@ -442,7 +445,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                      outside the range are reported, never skipped silently.",
                 ),
                 Field::num("R plane above top (mm)", &format!("{k}/clearance"))
-                    .default_text("2")
+                    .default_text(&c.units.num(2.0))
                     .hint("Where each hole starts at feed, above the top")
                     .tooltip("The R plane of the cycle, measured from the top height; above 0."),
             ],
@@ -476,7 +479,10 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                     }
                     None => Field::req("Stepover (mm)", &format!("{k}/stepover")),
                 }
-                .hint("Distance between passes, in mm (not a fraction of the diameter)")
+                .hint(&format!(
+                    "Distance between passes, in {} (not a fraction of the diameter)",
+                    c.units.length()
+                ))
                 .tooltip(
                     "Above 0 and at most the tool diameter. A finishing stepover sets the \
                          scallop it leaves, R − √(R² − (s/2)²) for a ball of radius R, so it is \
@@ -522,10 +528,12 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     let bottom = match kind {
         _ if planar => Field::req("Bottom (mm)", "/heights/bottom")
             .hint("Depth of the cut, in the workpiece coordinates")
-            .tooltip(
+            .tooltip(&format!(
                 "Required: a drawing has no depth of its own. Measured along the tool axis in \
-                 the workpiece frame; with the origin on the stock top, a cut 4 mm deep is -4.",
-            ),
+                 the workpiece frame; with the origin on the stock top, a cut {} deep is {}.",
+                c.units.len(4.0),
+                c.units.num(-4.0)
+            )),
         "zlevel" | "waterline" => Field::num("Bottom (mm)", "/heights/bottom")
             .default_text("part bottom")
             .hint("Height of the lowest level")
@@ -551,7 +559,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     };
     let step_down = Field::num("Step down (mm)", "/heights/step_down")
         .default_text(&match c.tool_d {
-            Some(d) => format!("¼ × tool Ø = {}", short(d * STEP_DOWN_OF_D)),
+            Some(d) => format!("¼ × tool Ø = {}", c.units.num(d * STEP_DOWN_OF_D)),
             None => "¼ × tool Ø".to_owned(),
         })
         .hint("Depth of each level")
@@ -695,7 +703,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         _ => heights.push(
             Field::num("Top (mm)", "/heights/top")
                 .default_text(&match c.stock_top {
-                    Some(z) => format!("stock top = {}", short(z)),
+                    Some(z) => format!("stock top = {}", c.units.num(z)),
                     None => "stock top".to_owned(),
                 })
                 .hint("Height the first level starts from")
@@ -855,7 +863,13 @@ fn material(label: &str, ptr: &str) -> Field {
 
 /// The fields of a setup. `around` is what its stock is placed against when it is given by its
 /// size ([`Shell::stock_around`](crate::Shell)).
+#[cfg(test)]
 pub(crate) fn setup_fields(parts: &[String], around: &Around) -> Vec<Field> {
+    setup_fields_in(parts, around, Units::Mm)
+}
+
+/// [`setup_fields`], its defaults and examples in `units` (M2c.5).
+pub(crate) fn setup_fields_in(parts: &[String], around: &Around, units: Units) -> Vec<Field> {
     let point = |label: &str, ptr: &str| {
         Field::new(
             label,
@@ -916,8 +930,9 @@ pub(crate) fn setup_fields(parts: &[String], around: &Around) -> Vec<Field> {
                 Variant::with(
                     "cylinder",
                     vec![
-                        point("Cylinder axis (mm)", "/axis")
-                            .hint("Direction of the round stock's axis")
+                        // A direction, not a length: shown alike in every display unit.
+                        point("Cylinder axis", "/axis")
+                            .hint("Direction of the round stock's axis (no unit)")
                             .tooltip("Round stock needs rotary work (roadmap M6)."),
                         point("Cylinder centre (mm)", "/center")
                             .hint("A point on the axis")
@@ -967,10 +982,12 @@ pub(crate) fn setup_fields(parts: &[String], around: &Around) -> Vec<Field> {
                         Field::choice("Corner Z", "/z", &["top", "bottom"])
                             .labels(&labels::CORNER_Z)
                             .hint("The stock's top or bottom face")
-                            .tooltip(
-                                "With top, heights below the stock top are negative: a cut \
-                                 4 mm deep has its bottom at -4.",
-                            ),
+                            .tooltip(&format!(
+                                "With top, heights below the stock top are negative: a cut {} \
+                                 deep has its bottom at {}.",
+                                units.len(4.0),
+                                units.num(-4.0)
+                            )),
                     ],
                 ),
                 Variant::unit("stock_top_center"),
@@ -1054,12 +1071,13 @@ pub(crate) fn setup_fields(parts: &[String], around: &Around) -> Vec<Field> {
                     "plane",
                     vec![
                         Field::num("Safe Z (mm)", "/safe_z")
-                            .default_text("stock and fixture tops + 5")
+                            .default_text(&format!("stock and fixture tops + {}", units.num(5.0)))
                             .hint("Height of every move across the work")
-                            .tooltip(
+                            .tooltip(&format!(
                                 "Rapids move sideways only at or above it. Default: the highest \
-                                 of the stock top and the fixture tops plus 5 mm.",
-                            ),
+                                 of the stock top and the fixture tops plus {}.",
+                                units.len(5.0)
+                            )),
                         Field::num("Clearance Z (mm)", "/clearance_z")
                             .default_text("safe Z")
                             .hint("Height of the clearance surface")
@@ -1218,7 +1236,13 @@ fn preset_fields() -> Vec<Field> {
 }
 
 /// The fields of a tool library entry.
+#[cfg(test)]
 pub(crate) fn tool_fields() -> Vec<Field> {
+    tool_fields_in(Units::Mm)
+}
+
+/// [`tool_fields`], its example in `units` (M2c.5).
+pub(crate) fn tool_fields_in(units: Units) -> Vec<Field> {
     let identity = vec![
         Field::new("Tool name", "/id", Kind::Text { required: true })
             .hint("A short name, unique in the job: flat6")
@@ -1237,7 +1261,10 @@ pub(crate) fn tool_fields() -> Vec<Field> {
         )
         .or_text_of("/id")
         .default_text("the name")
-        .hint("What the tool is: 6 mm flat end mill")
+        .hint(match units {
+            Units::Mm => "What the tool is: 6 mm flat end mill",
+            Units::Inch => "What the tool is: 1/4 in flat end mill",
+        })
         .tooltip(
             "Free text, shown in lists and written as a comment in the program. Left empty, \
              it is the tool's name.",

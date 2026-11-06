@@ -257,6 +257,13 @@ const SCREENS: &[&str] = &[
     // segments greyed out, the pointer on Parts with its tooltip saying why.
     "selection-filter",
     "selection-filter-choosing",
+    // Inch display (M2c.5): the Preferences dialog with Inches chosen for the display units,
+    // not yet applied; and the pocket job shown in inches: the pocket's editor with its
+    // lengths in in and its feeds in in/min (the step down changed to 1/16 in, marked with
+    // the saved value in inches), the job tree's values and the status bar's units and boxes
+    // in inches.
+    "prefs-units",
+    "inch-display",
 ];
 
 /// After the window took its drawing size: the 3D view's picks (M2b.6), which need the canvas
@@ -434,6 +441,11 @@ fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         }
         "stock-margins" => {
             s.h.get_by_label("Margin (mm)").scroll_to_me();
+            s.h.run();
+        }
+        // The pocket's lengths and feeds in inches in view (M2c.5).
+        "inch-display" => {
+            s.h.get_by_label("Plunge feed (in/min)").scroll_to_me();
             s.h.run();
         }
         // The origin's corner picker in view.
@@ -818,6 +830,23 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.type_into("Step down (mm)", "1.5");
             s.click("Plunge feed (mm/min)");
         }
+        "prefs-units" => {
+            use pathcraft_ui_egui::prefs;
+            s.click("Job");
+            s.click(prefs::PREFERENCES);
+            s.choose(prefs::UNITS, "Inches");
+        }
+        "inch-display" => {
+            use pathcraft_ui_egui::prefs;
+            s.click("Job");
+            s.click(prefs::PREFERENCES);
+            s.choose(prefs::UNITS, "Inches");
+            s.click(prefs::APPLY);
+            s.click("Toolpaths");
+            s.click("Operation pocket");
+            s.type_into("Step down (in)", "0.0625");
+            s.click("Cut feed (in/min)");
+        }
         "editor-changed" => {
             s.type_into("Stepover (× Ø)", "1.5");
             s.type_into("Step down (mm)", "1.5");
@@ -925,7 +954,10 @@ fn render(name: &str, out: &str, size: [f32; 2]) -> Result<(), String> {
     // kept (M2b.25); empty, so the demo tools show.
     // The preferences' screen with one too (M2c.4), where the preferences are kept, and the
     // feeds against the library (M2d.9), whose Save to library keeps it.
-    if name.contains("tool") || name.contains("library") || name == "preferences" {
+    if name.contains("tool")
+        || name.contains("library")
+        || matches!(name, "preferences" | "prefs-units" | "inch-display")
+    {
         shell = shell.with_settings(Box::new(pathcraft_ui_egui::harness::MemSettings::default()));
     }
     // A file manager, as the app has, for the export toast's Show folder (M2b.23).

@@ -171,7 +171,14 @@ fn every_field_has_its_unit_a_hint_and_a_tooltip() {
             }
             let unit = crate::theme::split_unit(&f.label).1;
             match &f.kind {
-                Kind::Num { .. } | Kind::Nums { .. } if unit.is_none() => {
+                Kind::Num { .. } if unit.is_none() => {
+                    problems.push(format!("{name}: no unit"));
+                }
+                // A direction says so in its hint (M2c.5: no length to show in inches).
+                Kind::Nums { .. }
+                    if unit.is_none()
+                        && !f.hint.as_deref().is_some_and(|h| h.contains("no unit")) =>
+                {
                     problems.push(format!("{name}: no unit"));
                 }
                 Kind::Matrix { cols, .. } if cols.len() == 1 && unit.is_none() => {

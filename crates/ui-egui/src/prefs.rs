@@ -10,19 +10,27 @@
 //!   the machine library; and the stock material a new setup's editor starts with, from the
 //!   job format's materials (none: the editor asks, as before). The machine chosen beside
 //!   *New job* in the ribbon changes the machine for this session only.
+//! * **Display units** (M2c.5, [`crate::units`]): lengths shown and typed in millimetres (the
+//!   default) or inches, feeds in mm/min or in/min, everywhere the shell shows one: the
+//!   editors' fields and their units, defaults and notes, the status bar's boxes, the job
+//!   tree, the placement notices, the 3D view's legend, the tool library. The job, the
+//!   commands and the G-code stay in mm (a typed inch value is sent × 25.4, exactly), and the
+//!   program's units (G20/G21) are the machine's. The units do not change while an editor has
+//!   edits not applied (*Apply preferences* says so): its fields are shown and read in the
+//!   units it was loaded in, and every editor loads again in the new units once they apply.
 //! * **Folders**: where the file dialogs start. *Open…* starts in the jobs folder and *Import
 //!   part…* in the parts folder when they are set; *Save as…* and *Export G-code…* start beside
 //!   the job's file, else in the jobs folder. A folder that is not set leaves the dialogs where
 //!   they started before: beside the open job or the newest recent file.
 //!
 //! Nothing applies while the dialog is open: *Apply preferences* applies and stores what it
-//! shows, *Cancel preferences* (or Escape, or a click beside the dialog) drops it. Display
-//! units are a preference to come (inch display, M2c.5); the file has room for it, as for any
-//! key added later.
+//! shows, *Cancel preferences* (or Escape, or a click beside the dialog) drops it.
 //!
 //! The preferences are kept in the settings store as [`PREFS_NAME`] ([`Prefs`]), beside the
 //! panel layout and read the same way: a file that cannot be read, or a value that is not what
-//! its key holds, is a start-up notice, and that value starts at its default; a store that
+//! its key holds, is a start-up notice, and that value starts at its default (display units
+//! that are neither `"mm"` nor `"inch"` are mm meanwhile, and the dialog says so under its
+//! choice until one is applied); a store that
 //! fails is a warning. A default machine that is not in the machine library is a start-up
 //! notice, and a new job is for the library's first machine meanwhile.
 //!
@@ -37,6 +45,7 @@ use crate::icons::Icon;
 use crate::messages::code;
 use crate::theme;
 use crate::theme::ActionButton;
+use crate::units::Units;
 use egui::Ui;
 use pathcraft_engine::Severity;
 use serde_json::Value;
@@ -46,8 +55,10 @@ use std::path::Path;
 /// The settings name of the preferences.
 pub const PREFS_NAME: &str = "prefs.json";
 
-/// The schema id of the preferences (`{"schema", "tooltips", "hints", "new_job": {"machine",
-/// "material"}, "folders": {"jobs", "parts"}}`, every key but the schema optional).
+/// The schema id of the preferences (`{"schema", "tooltips", "hints", "units", "new_job":
+/// {"machine", "material"}, "folders": {"jobs", "parts"}}`, every key but the schema optional;
+/// `units`, M2c.5, is an additive key: a file without it is in mm, and a shell that does not
+/// know it ignores it).
 pub const PREFS_SCHEMA: &str = "pathcraft.prefs/1";
 
 /// The largest preferences file read; a larger one is not one this shell wrote.
@@ -74,6 +85,7 @@ pub const HINTS: &str = "Hints in tooltips";
 pub const MACHINE: &str = "Default machine";
 pub const MATERIAL: &str = "Default material";
 pub const MATERIAL_NAME: &str = "Default material name";
+pub const UNITS: &str = "Display units";
 
 /// The default machine's choice that sets none: the library's first machine.
 pub const FIRST_MACHINE: &str = "The library's first machine";
@@ -249,6 +261,8 @@ pub struct Prefs {
     pub tooltips: Tooltips,
     /// An editor's fields say what they are for in their tooltips (their hints, M2d.3).
     pub hints: bool,
+    /// The units lengths are shown and typed in (M2c.5).
+    pub units: Units,
     /// The machine of a new job (`None`: the library's first).
     pub machine: Option<String>,
     /// The stock material a new setup's editor starts with (`None`: chosen in each setup).
@@ -264,6 +278,7 @@ impl Default for Prefs {
         Prefs {
             tooltips: Tooltips::default(),
             hints: true,
+            units: Units::Mm,
             machine: None,
             material: None,
             jobs_folder: None,
@@ -280,6 +295,9 @@ impl Prefs {
             "tooltips": self.tooltips.key(),
             "hints": self.hints,
         });
+        if self.units != Units::Mm {
+            v["units"] = json!(self.units.key());
+        }
         let mut new_job = serde_json::Map::new();
         if let Some(m) = &self.machine {
             new_job.insert("machine".into(), json!(m));
@@ -308,7 +326,7 @@ impl Prefs {
     /// Reads stored preferences. Whatever is wrong with them is a problem to report, never a
     /// panic: a file that is not such a file gives the defaults; a value that is not what its
     /// key holds is left at its default. A value that is not there is the default, without a
-    /// problem; other keys are ignored (a later version's, such as the display units).
+    /// problem (no `units`: mm); other keys are ignored (a later version's).
     pub fn parse(bytes: &[u8]) -> (Prefs, Vec<String>) {
         const DEFAULTS: &str = "every preference starts at its default";
         let mut prefs = Prefs::default();
@@ -357,6 +375,18 @@ impl Prefs {
             None => {}
             Some(Value::Bool(b)) => prefs.hints = *b,
             Some(x) => bad("`hints`", x, "true or false", "the fields' hints show"),
+        }
+        match v.get("units") {
+            None => {}
+            Some(x) => match x.as_str().and_then(Units::of_key) {
+                Some(u) => prefs.units = u,
+                None => bad(
+                    "display units value (`units`)",
+                    x,
+                    "\"mm\" or \"inch\"",
+                    "lengths show in mm until other units are applied",
+                ),
+            },
         }
         let section = |key: &str, problems: &mut Vec<String>| match v.get(key) {
             None => None,
@@ -443,6 +473,7 @@ pub fn hints_shown(ctx: &egui::Context) -> bool {
 struct Draft {
     tooltips: Tooltips,
     hints: bool,
+    units: Units,
     /// Empty: the library's first.
     machine: String,
     /// A value of [`StockMaterial::KEYS`], or empty for none.
@@ -460,6 +491,7 @@ impl Draft {
         Draft {
             tooltips: p.tooltips,
             hints: p.hints,
+            units: p.units,
             machine: p.machine.clone().unwrap_or_default(),
             material: p
                 .material
@@ -493,6 +525,7 @@ impl Draft {
         Ok(Prefs {
             tooltips: self.tooltips,
             hints: self.hints,
+            units: self.units,
             machine,
             material,
             jobs_folder: self.jobs_folder.clone(),
@@ -510,6 +543,9 @@ pub(crate) struct PrefsState {
     stored: Option<Prefs>,
     /// The dialog, while it is open.
     draft: Option<Draft>,
+    /// Why the stored display units were not taken (an unknown value), shown under the
+    /// dialog's choice until units are applied.
+    pub units_problem: Option<String>,
 }
 
 /// Which folder of the preferences.
@@ -592,7 +628,19 @@ impl Shell {
                 Ok(None) => {}
                 Ok(Some(bytes)) => {
                     let (prefs, problems) = Prefs::parse(&bytes);
-                    self.prefs.stored = Some(prefs.clone());
+                    self.prefs.units_problem = problems
+                        .iter()
+                        .find(|p| p.contains("display units"))
+                        .map(|p| {
+                            let p = p.strip_prefix("the preferences' ").unwrap_or(p);
+                            format!("The stored {p}")
+                        });
+                    // Stored units that were not taken are written over by the next apply,
+                    // whatever it applies.
+                    self.prefs.stored = match self.prefs.units_problem {
+                        Some(_) => None,
+                        None => Some(prefs.clone()),
+                    };
                     self.prefs.prefs = prefs;
                     for p in problems {
                         self.notice(p);
@@ -639,9 +687,32 @@ impl Shell {
         }
     }
 
-    /// Every frame, before anything is drawn: the tooltip delay and whether hints show, as
-    /// the preferences say.
+    /// The units lengths are shown and typed in (M2c.5).
+    pub fn units(&self) -> Units {
+        self.prefs.prefs.units
+    }
+
+    /// Why the display units cannot change to `units` now: an editor has edits not applied,
+    /// which are shown in the units it was loaded in (M2c.5).
+    fn units_blocked(&self, units: Units) -> Option<String> {
+        if units == self.prefs.prefs.units {
+            return None;
+        }
+        self.ws
+            .forms
+            .values()
+            .any(crate::form::Form::changed)
+            .then(|| {
+                "An editor has edits not applied: apply or cancel them before the display units \
+             change"
+                    .to_owned()
+            })
+    }
+
+    /// Every frame, before anything is drawn: the tooltip delay, whether hints show and the
+    /// display units, as the preferences say.
     pub(crate) fn apply_prefs(&self, ctx: &egui::Context) {
+        crate::units::set(ctx, self.prefs.prefs.units);
         let delay = self.prefs.prefs.tooltips.delay();
         if ctx.global_style().interaction.tooltip_delay != delay {
             ctx.all_styles_mut(|s| s.interaction.tooltip_delay = delay);
@@ -654,6 +725,8 @@ impl Shell {
     /// the default machine when that changed.
     fn apply_draft(&mut self, prefs: Prefs) {
         let machine_changed = prefs.machine != self.prefs.prefs.machine;
+        // Applied units are the user's choice: the stored value's problem is gone.
+        self.prefs.units_problem = None;
         self.prefs.prefs = prefs;
         self.prefs.draft = None;
         if machine_changed {
@@ -714,6 +787,8 @@ impl Shell {
         let ids = self.machine_ids();
         let dialog = self.dialog_ready();
         let kept = self.files.settings.is_some();
+        let units_problem = self.prefs.units_problem.clone();
+        let blocked = self.units_blocked(draft.units);
         let mut answer = None;
         let modal = egui::Modal::new(egui::Id::unique("prefs_dialog"))
             .frame(
@@ -731,6 +806,7 @@ impl Shell {
                      preferences applies them.",
                 );
                 ui.add_space(theme::space::S);
+                units_group(ui, &mut draft, units_problem.as_deref());
                 tooltips_group(ui, &mut draft);
                 new_job_group(ui, &mut draft, &ids);
                 answer = folders_group(ui, &mut draft, dialog).or(answer);
@@ -745,7 +821,10 @@ impl Shell {
                     );
                 }
                 ui.add_space(theme::space::M);
-                let ready = draft.prefs();
+                let ready = match &blocked {
+                    Some(why) => Err(why.clone()),
+                    None => draft.prefs(),
+                };
                 ui.horizontal(|ui| {
                     let r = ui.add_enabled(
                         ready.is_ok(),
@@ -783,7 +862,7 @@ impl Shell {
                 self.repaint = true;
             }
             Some(Answer::Apply) => {
-                if let Ok(p) = draft.prefs() {
+                if let (Ok(p), None) = (draft.prefs(), &blocked) {
                     self.apply_draft(p);
                 }
                 self.repaint = true;
@@ -819,6 +898,26 @@ fn choice(ui: &mut Ui, label: &str, options: &[(String, String)], chosen: &mut S
             info.current_text_value = Some(shown.clone());
             info
         });
+    });
+}
+
+fn units_group(ui: &mut Ui, draft: &mut Draft, problem: Option<&str>) {
+    let about = "Lengths and feeds in the editors, the status bar, the job tree and the 3D view; \
+                 the job, its commands and its G-code stay in mm, and the program's units are \
+                 the machine's.";
+    theme::group_about(ui, Some(Icon::Info), "Units", Some(about), |ui| {
+        let options: Vec<(String, String)> = Units::ALL
+            .iter()
+            .map(|u| (u.key().to_owned(), u.text().to_owned()))
+            .collect();
+        let mut key = draft.units.key().to_owned();
+        choice(ui, UNITS, &options, &mut key);
+        if let Some(u) = Units::of_key(&key) {
+            draft.units = u;
+        }
+        if let Some(p) = problem {
+            theme::status(ui, theme::Severity::Error, p);
+        }
     });
 }
 

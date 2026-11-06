@@ -51,6 +51,7 @@ pub mod status_bar;
 mod stock_size;
 pub mod theme;
 pub mod tool_library;
+pub mod units;
 pub mod view3d;
 mod workspace;
 

@@ -138,7 +138,10 @@ impl Shell {
             })
             .collect();
         let setups = match (quiet, j.setups().first()) {
-            (true, Some(s)) => format!("Stock: {}", crate::job_tree::stock_text(&s["stock"])),
+            (true, Some(s)) => format!(
+                "Stock: {}",
+                crate::job_tree::stock_text(&s["stock"], self.units())
+            ),
             (true, None) => "Stock and origin: not chosen yet".to_owned(),
             (false, _) => format!("Setups ({}):", setups.len()),
         };

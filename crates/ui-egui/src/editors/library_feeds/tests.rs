@@ -310,6 +310,44 @@ fn load_from_library_is_a_pending_change_applied_once() {
     assert!(f.shown(LOAD));
 }
 
+/// In inches (M2c.5) the row compares in mm and names the fields in inches; *Load from
+/// library* shows the preset's values in inches and the apply sends them as the mm display
+/// would, exactly.
+#[test]
+fn load_from_library_in_inches_sends_the_presets_values() {
+    use crate::units::Units;
+    let mut f = Fixture::new(&[flat6(vec![aluminium()])]);
+    let mut s = Script::new(&mut f.h);
+    s.click("Job");
+    s.click(crate::prefs::PREFERENCES);
+    s.choose(crate::prefs::UNITS, Units::Inch.text());
+    s.click(crate::prefs::APPLY);
+    f.click("Operation pocket");
+    f.h.get_by_label_contains(
+        "Not your library tool flat6's preset for aluminium: Spindle (rpm), Cut feed \
+         (in/min), Step down (in)",
+    );
+    let n = f.ran().len();
+    f.click(LOAD);
+    assert_eq!(f.value("/feeds/cut"), "59.0551");
+    assert_eq!(f.value("/heights/step_down"), "0.0625");
+    assert_eq!(
+        f.changed(),
+        ["Cut feed (in/min)", "Spindle (rpm)", "Step down (in)"]
+    );
+    f.h.get_by_label("The same as your library tool flat6's preset for aluminium");
+    f.click("Apply operation");
+    assert_eq!(f.ran()[n..], ["op.update"]);
+    let op = f.pocket();
+    assert_eq!(
+        op["feeds"],
+        json!({ "rpm": 12000.0, "cut": 1500.0, "plunge": 300.0 })
+    );
+    let shown: f64 = mm(1.5875).parse().unwrap();
+    assert_eq!(op["heights"]["step_down"], shown);
+    assert!(f.changed().is_empty());
+}
+
 /// *Save to library* asks first (running nothing); the prompt's Cancel saves nothing; its
 /// confirm stores the operation's values, as the fields hold them, as the library tool's preset
 /// for the material, and the job and its tool stay as they were.
@@ -405,7 +443,7 @@ fn without_a_preset_only_save_is_offered() {
 #[test]
 fn the_buttons_say_what_they_do() {
     let texts = |feeds: &LibraryFeeds| -> Vec<(String, String)> {
-        match feeds_row(feeds, Ok(())).kind {
+        match feeds_row(feeds, Ok(()), crate::units::Units::Mm).kind {
             crate::form::Kind::Buttons(b) => b.into_iter().map(|b| (b.text, b.name)).collect(),
             _ => panic!("no buttons"),
         }
@@ -433,7 +471,7 @@ fn the_buttons_say_what_they_do() {
     let same = library_feeds(&job_with(json!("aluminium")), &lib, 0, "drill", &form).unwrap();
     assert!(texts(&same).is_empty());
     // Without a settings store, Save says why it cannot keep the library.
-    let row = feeds_row(&al, Err("no store"));
+    let row = feeds_row(&al, Err("no store"), crate::units::Units::Mm);
     let crate::form::Kind::Buttons(b) = row.kind else {
         panic!("no buttons")
     };

@@ -227,14 +227,18 @@ impl Shell {
         ui.add_space(theme::space::XS);
         let tool = &t["tool"];
         let n = |v: &Value| v.as_f64().map(mm).unwrap_or_default();
+        // Lengths and feeds in the display units (M2c.5), the speed as it is.
+        let u = self.units();
+        let l = |v: &Value| v.as_f64().map(|x| u.len(x)).unwrap_or_default();
+        let f = |v: &Value| v.as_f64().map(|x| u.feed_text(x)).unwrap_or_default();
         let cutter = &tool["cutter"];
         let shape = match cutter["kind"].as_str() {
-            Some("flat") => format!("flat end mill Ø {} mm", n(&cutter["d"])),
-            Some("ball") => format!("ball end mill Ø {} mm", n(&cutter["d"])),
+            Some("flat") => format!("flat end mill Ø {}", l(&cutter["d"])),
+            Some("ball") => format!("ball end mill Ø {}", l(&cutter["d"])),
             Some("bull") => format!(
-                "bull-nose end mill Ø {} mm, corner radius {} mm",
-                n(&cutter["d"]),
-                n(&cutter["r"])
+                "bull-nose end mill Ø {}, corner radius {}",
+                l(&cutter["d"]),
+                l(&cutter["r"])
             ),
             _ => cutter.to_string(),
         };
@@ -259,11 +263,11 @@ impl Shell {
             theme::hint(
                 ui,
                 format!(
-                    "Flute length {} mm, stickout {} mm, gauge length {} mm, shank Ø {} mm",
-                    n(&tool["flute_length"]),
-                    n(&tool["stickout"]),
-                    n(&tool["gauge_length"]),
-                    n(&tool["shank_d"])
+                    "Flute length {}, stickout {}, gauge length {}, shank Ø {}",
+                    l(&tool["flute_length"]),
+                    l(&tool["stickout"]),
+                    l(&tool["gauge_length"]),
+                    l(&tool["shank_d"])
                 ),
             );
         });
@@ -279,12 +283,12 @@ impl Shell {
                 theme::hint(
                     ui,
                     format!(
-                        "{} rpm, cut {} mm/min, plunge {} mm/min, step down {} mm, stepover {} mm",
+                        "{} rpm, cut {}, plunge {}, step down {}, stepover {}",
                         n(&p["rpm"]),
-                        n(&p["cut"]),
-                        n(&p["plunge"]),
-                        n(&p["step_down"]),
-                        n(&p["step_over"])
+                        f(&p["cut"]),
+                        f(&p["plunge"]),
+                        l(&p["step_down"]),
+                        l(&p["step_over"])
                     ),
                 );
             }
