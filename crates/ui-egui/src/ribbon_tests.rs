@@ -318,7 +318,7 @@ fn the_ribbon_shows_the_report_opens_the_library_and_plays_back() {
     h.run();
     assert_eq!(h.state().bottom_tab(), BottomTab::Verify);
     assert_eq!(h.state().log().len(), before, "a button ran a command");
-    h.get_by_label("Setup top verified");
+    h.get_by_label("Program verified");
 
     assert!(h.state().view().playback().is_none());
     in_ribbon(&h, crate::ribbon::SIMULATE).click();
@@ -431,7 +431,7 @@ fn long_texts_in_the_ribbon_are_cut_not_wrapped() {
     let node = h.get_by_label(&status);
     assert!(ribbon.contains_rect(node.rect()), "{:?}", node.rect());
     open_tab(&mut h, RibbonTab::Export);
-    let wrote = "Wrote setup top: /a/very/long/path/to/the/workshop/share/for/the/small/router/\
+    let wrote = "Wrote the program: /a/very/long/path/to/the/workshop/share/for/the/small/router/\
                  in/the/back/room/07-pocket-rect.nc (T1, 169 lines)";
     h.state_mut().panel.last_export = Some(Ok(wrote.to_owned()));
     h.run();
@@ -475,7 +475,7 @@ fn simulate_waits_for_a_calculation() {
     assert!(node.accesskit_node().is_disabled());
     node.hover();
     h.run();
-    h.get_by_label("Calculate the setup first");
+    h.get_by_label("Calculate the program first");
 }
 
 /// M2b.19 (review R4): one button in the accent per state, the state's next step, on the tab
@@ -810,7 +810,7 @@ fn band_texts(h: &Harness<'_, Shell>) -> Vec<String> {
 
 /// M2d.3 (the owner's UI review 3, point 1): the ribbon holds no notes. Without a job and with a
 /// calculated one, on every tab, the texts in its band are its groups' names and, on the
-/// Simulation and Export tabs, the states the user must see (the setup's verification, the
+/// Simulation and Export tabs, the states the user must see (the program's verification, the
 /// export state); what a note said is in its button's tooltip and description.
 #[test]
 fn the_ribbon_holds_no_notes() {
@@ -827,11 +827,12 @@ fn the_ribbon_holds_no_notes() {
             }
             match (job, tab) {
                 ("calculated", RibbonTab::Simulation) => {
-                    assert_eq!(states, ["Setup top verified"], "{job} {tab:?}");
+                    // A job of one setup names none (M2c.10).
+                    assert_eq!(states, ["Program verified"], "{job} {tab:?}");
                 }
                 ("calculated", RibbonTab::Export) => {
                     assert_eq!(states.len(), 1, "{job} {tab:?}: {states:?}");
-                    assert!(states[0].starts_with("Ready: setup top"), "{states:?}");
+                    assert!(states[0].starts_with("Ready: program"), "{states:?}");
                 }
                 (_, RibbonTab::Simulation | RibbonTab::Export) => {
                     assert!(states.len() <= 1, "{job} {tab:?}: {states:?}");

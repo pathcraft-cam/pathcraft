@@ -1130,7 +1130,14 @@ not in it (the library itself is no node: M2d.8); Parts; then each
 setup with its properties (Stock, Origin, Workholding, Clearance) in one group, its operations in run
 order in a group of their own, and its Program after both, each row with its status in the Verify
 tab's words. The top-level nodes are headings; a node selected while a fold hides it unfolds the
-rows above it (M2c.6, details in `job_tree.rs`). Rows are built as data
+rows above it (M2c.6, details in `job_tree.rs`). **One setup stays quiet** (M2c.10, owner review
+2): while a job has one setup (or none yet) and no second is being added, the setup has no row of
+its own: its properties, operations and program are headings of the job, the setup's node gives
+way to its properties, and nothing but the Job tab's Setups group (*Add setup*, *Remove setup*)
+says "setup"; a new job's first setup is its stock and origin, chosen as the job's properties and
+named `top`. With two or more, each setup is a heading with its groups under it. Only the display
+is quiet: the setup is in the job as the format has it (`Shell::quiet_setup`,
+`job_tree/quiet_tests.rs`). Rows are built as data
 (`Shell::tree_rows`) and drawn after, so the tree is tested without drawing it; each row's
 accessibility label names its node ("Operation pocket"). A row only selects its node and runs no
 command, with two exceptions: the run order is edited in the tree, an operation's row dragged within

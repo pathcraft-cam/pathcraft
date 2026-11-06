@@ -121,7 +121,9 @@ fn a_failing_calculation_is_drawn_dimmed_with_its_findings_marked() {
     h.get_by_label("The program did not pass verification");
     h.get_by_label_contains("Program that failed verification, drawn dimmed: ");
     // The strip names the operation failed, not out of date (M4).
-    h.get_by_label_contains("Job status: 1 of 1 operations failed · last result: setup top failed");
+    h.get_by_label_contains(
+        "Job status: 1 of 1 operations failed · last result: the program failed",
+    );
     // It can be played back.
     assert!(!h.get_by_label("Simulate").accesskit_node().is_disabled());
 

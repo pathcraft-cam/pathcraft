@@ -234,11 +234,11 @@ impl Shell {
             match turned {
                 Some(Ok(r)) if r == ROT_IDENTITY => {}
                 _ => {
-                    return Around::Unknown(format!(
-                        "the 3D view shows setup {}, whose frame is turned against the job \
-                         frame",
-                        l.setup
-                    ));
+                    return Around::Unknown(
+                        "the 3D view shows a workpiece frame that is turned against the job \
+                         frame"
+                            .to_owned(),
+                    );
                 }
             }
         }

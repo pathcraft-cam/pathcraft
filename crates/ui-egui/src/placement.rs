@@ -205,23 +205,23 @@ impl Preset {
                 self.name()
             ),
             Preset::Z(Pos::Max) => format!(
-                "{} on the stock's top (+Z of the setup's frame); X and Y stay.",
+                "{} on the stock's top (+Z of the workpiece frame); X and Y stay.",
                 capital(top)
             ),
             Preset::Z(Pos::Mid) => format!(
-                "{} halfway up the stock (along Z of the setup's frame); X and Y stay.",
+                "{} halfway up the stock (along Z of the workpiece frame); X and Y stay.",
                 capital(middle)
             ),
             Preset::Z(Pos::Min) => format!(
-                "{} on the stock's bottom (−Z of the setup's frame); X and Y stay.",
+                "{} on the stock's bottom (−Z of the workpiece frame); X and Y stay.",
                 capital(bottom)
             ),
             Preset::CentreOnTop => format!(
-                "Centred on the stock in X and Y, {top} on the stock's top (+Z of the setup's \
+                "Centred on the stock in X and Y, {top} on the stock's top (+Z of the workpiece \
                  frame): the centre and the top of the picker in one step."
             ),
             Preset::Origin => format!(
-                "Its own zero (0, 0, 0 in the file) on the setup's coordinate origin \
+                "Its own zero (0, 0, 0 in the file) on the coordinate origin \
                  ({register}); it has no place on the picker's stock."
             ),
         }
@@ -522,14 +522,16 @@ impl Shell {
         let setup = self
             .setup
             .clone()
-            .ok_or("Add a setup first: a part is placed on a setup's stock")?;
+            .ok_or("Choose the stock and origin first: a part is placed on the stock")?;
         let s = j
             .setup_index(&setup)
             .and_then(|i| j.setups().get(i))
-            .ok_or("Add a setup first: a part is placed on a setup's stock")?;
+            .ok_or("Choose the stock and origin first: a part is placed on the stock")?;
+        // The setup is named once there are two (M2c.10).
+        let of = self.of_setup(&setup);
         if s["stock"]["shape"]["from_part"]["part"] == id {
             return Err(format!(
-                "The stock of setup {setup} is this part's box, so it moves with the part"
+                "The stock{of} is this part's box, so it moves with the part"
             ));
         }
         if self.view_stale || self.view_setup.as_deref() != Some(setup.as_str()) {
@@ -539,16 +541,16 @@ impl Shell {
             ViewState::Ready(l) if l.setup == setup && l.frame == Frame::Workpiece => l,
             ViewState::Failed(_) => {
                 return Err(
-                    "The 3D view could not show the setup (see its message), so its stock is \
-                     not known"
+                    "The 3D view could not show the stock (see its message), so where it is \
+                     is not known"
                         .to_owned(),
                 );
             }
-            _ => return Err(format!("The 3D view does not show setup {setup}")),
+            _ => return Err(format!("The 3D view does not show the stock{of}")),
         };
         let stock = l
             .stock
-            .ok_or_else(|| format!("Setup {setup} has no stock in the 3D view"))?;
+            .ok_or_else(|| format!("The 3D view has no stock{of}"))?;
         let part = l
             .parts
             .iter()
@@ -701,8 +703,8 @@ impl Shell {
                     "value": new,
                 }],
                 "summary": format!(
-                    "place part {id} on the stock of setup {}: {}",
-                    p.setup,
+                    "place part {id} on the stock{}: {}",
+                    self.of_setup(&p.setup),
                     preset.name()
                 ),
             }),
@@ -771,6 +773,14 @@ impl Shell {
         };
         if let Some(axes) = m.and_then(travels) {
             out.extend(stock_over_travel((&l.setup, si), &stock, &machine, &axes));
+        }
+        // The setup is named once there are two (M2c.10): "the stock of setup top", or "the
+        // stock" of the job's one.
+        if self.quiet_setup() {
+            let of = format!(" of setup {}", l.setup);
+            for n in &mut out {
+                n.text = n.text.replace(&of, "");
+            }
         }
         out
     }

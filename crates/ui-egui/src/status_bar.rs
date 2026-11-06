@@ -203,11 +203,14 @@ impl Shell {
             return locked("no job open".to_owned());
         };
         let Some(setup) = self.setup.as_deref() else {
-            return locked("the job has no setup".to_owned());
+            return locked("the stock and origin are not chosen yet".to_owned());
         };
         let Some(i) = j.setup_index(setup) else {
             return locked(format!("no setup {setup}"));
         };
+        // The setup is named once there are two (M2c.10).
+        let quiet = self.quiet_setup();
+        let named = self.setup_words(setup);
         let ops: Vec<String> = j
             .ops(i)
             .iter()
@@ -219,11 +222,12 @@ impl Shell {
             .filter(|s| **s != OpStatus::Disabled)
             .count();
         if enabled == 0 {
-            return locked(format!("setup {setup} has no enabled operations"));
+            let whose = if quiet { "the job" } else { named.as_str() };
+            return locked(format!("{whose} has no enabled operations"));
         }
         let Some(calc) = self.ws.calcs.get(setup) else {
             return Some(ExportBlock::Locked {
-                why: format!("setup {setup} is not calculated yet"),
+                why: format!("{named} is not calculated yet"),
                 calculate: true,
             });
         };
@@ -233,12 +237,17 @@ impl Shell {
             .count();
         if stale > 0 {
             return Some(ExportBlock::OutOfDate(format!(
-                "{stale} of {enabled} operations of setup {setup} are out of date"
+                "{stale} of {enabled} operations{} are out of date",
+                if quiet {
+                    String::new()
+                } else {
+                    format!(" of setup {setup}")
+                }
             )));
         }
         if !self.calc_current(setup) {
             return Some(ExportBlock::OutOfDate(format!(
-                "the job changed since setup {setup} was calculated"
+                "the job changed since {named} was calculated"
             )));
         }
         // In the Verify tab's words (D57): a program that passed, with warnings or without,
@@ -248,7 +257,7 @@ impl Shell {
         if verdict.passed() {
             None
         } else {
-            locked(format!("setup {setup} {}", verdict.words()))
+            locked(format!("{named} {}", verdict.words()))
         }
     }
 
@@ -274,10 +283,11 @@ impl Shell {
     /// The export state: why export is locked, or the verdict of what it would write.
     fn export_text(&self) -> String {
         let setup = self.setup.as_deref().unwrap_or_default();
+        let named = self.setup_words(setup);
         match (self.export_block(), self.verdict(setup)) {
             (Some(b), _) => b.text(),
-            (None, Some(v)) => format!("Export: setup {setup} {}", v.words()),
-            (None, None) => format!("Export: setup {setup}"),
+            (None, Some(v)) => format!("Export: {named} {}", v.words()),
+            (None, None) => format!("Export: {named}"),
         }
     }
 
@@ -383,6 +393,7 @@ impl Shell {
             .export_block()
             .filter(ExportBlock::calculate)
             .and(self.setup.clone());
+        let named = calculate.as_deref().map(|s| self.setup_words(s));
         let mut clicked = false;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
@@ -395,12 +406,12 @@ impl Shell {
                         ui.set_width(width);
                         if item == EXPORT {
                             let severity = export_severity;
-                            match &calculate {
-                                Some(setup) => {
+                            match &named {
+                                Some(named) => {
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
-                                            clicked = calculate_button(ui, CALCULATE, setup);
+                                            clicked = calculate_button(ui, CALCULATE, named);
                                             ui.add_space(theme::space::XS);
                                             let rest = ui.available_width();
                                             theme::status_fit(
@@ -513,11 +524,13 @@ impl Shell {
                     None => {
                         let setup = self.setup.as_deref().unwrap_or_default();
                         let words = self.verdict(setup).map(|v| v.words()).unwrap_or_default();
-                        crate::theme::status_line(
-                            ui,
-                            self.export_severity(),
-                            format!("Ready: setup {setup} {words}"),
-                        );
+                        // A job of one setup names none (M2c.10).
+                        let text = if self.quiet_setup() {
+                            format!("Ready: program {words}")
+                        } else {
+                            format!("Ready: setup {setup} {words}")
+                        };
+                        crate::theme::status_line(ui, self.export_severity(), text);
                     }
                 }
                 match &self.panel.last_export {
@@ -622,12 +635,17 @@ impl Shell {
                     .collect();
                 self.panel.last_export = Some(if written == shown {
                     self.exported(setup, &files);
-                    Ok(format!("Wrote setup {setup}: {}", names.join(", ")))
+                    Ok(format!(
+                        "Wrote {}: {}",
+                        self.setup_words(setup),
+                        names.join(", ")
+                    ))
                 } else {
                     // Cannot happen while the pipeline is deterministic; never silent if it does.
                     let text = format!(
-                        "Wrote setup {setup}: {}, but the files differ from the program the \
+                        "Wrote {}: {}, but the files differ from the program the \
                          G-code tab shows; Calculate again and compare",
+                        self.setup_words(setup),
                         names.join(", ")
                     );
                     self.msgs.push(
@@ -652,14 +670,18 @@ impl Shell {
 }
 
 /// A small *Calculate* button beside an export reason a calculation clears (M2b.23), labelled
-/// `label`; its tooltip says what it runs. True when it was clicked.
-pub(crate) fn calculate_button(ui: &mut Ui, label: &str, setup: &str) -> bool {
+/// `label`, for the program `named` ([`Shell::setup_words`]: "setup top", or "the program"
+/// while the setup is quiet, M2c.10); its tooltip says what it runs. True when it was clicked.
+pub(crate) fn calculate_button(ui: &mut Ui, label: &str, named: &str) -> bool {
     use crate::icons::Icon;
     use crate::theme::ActionButton;
-    let mut tip = format!(
-        "Calculates setup {setup} as Calculate setup does: generates, posts and verifies its \
-         program"
-    );
+    let mut tip = match named.strip_prefix("setup ") {
+        Some(_) => format!(
+            "Calculates {named} as Calculate setup does: generates, posts and verifies its \
+             program"
+        ),
+        None => format!("Calculates {named}: generates, posts and verifies it"),
+    };
     if let Some(runs) = crate::actions::tooltip(label) {
         tip.push('\n');
         tip.push_str(&runs);

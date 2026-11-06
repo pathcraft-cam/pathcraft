@@ -182,9 +182,9 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
         code::EXPORT_LOCKED,
         "Export locked",
         "Only a program that passed verification for the job as it is now can be exported, and \
-         this setup's has not: it is not calculated, or its verification failed (also when \
-         Export recalculated it first).",
-        "Calculate the setup and fix the problems its findings name.",
+         this one has not: it is not calculated, or its verification failed (also when Export \
+         recalculated it first).",
+        "Calculate it and fix the problems its findings name.",
     ),
     ui(
         code::NO_OUTPUT_PATH,
@@ -215,9 +215,10 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
     ),
     ui(
         code::NO_SETUP,
-        "No setup yet",
-        "The 3D view shows one setup's part and stock, and the job has no setup.",
-        "Add a setup in the Job tab.",
+        "No stock and origin yet",
+        "The 3D view shows the part on its stock, and the job has no stock and coordinate \
+         origin yet.",
+        "Choose them: the job tree's next step, or Add setup in the Job tab.",
     ),
     ui(
         code::NO_FILE_DIALOG,
@@ -397,6 +398,24 @@ pub enum Scope {
     /// The notices of the selected setup (D59, M2b.16): no action's; worked out again
     /// whenever the 3D view loads, they stay while their condition stands.
     Notice,
+}
+
+impl Shell {
+    /// What a message card says it came from: [`Scope::label`], without the setup while it
+    /// is quiet (M2c.10). The folded details and `ui.state` keep the setup's id.
+    pub(crate) fn scope_label(&self, scope: &Scope) -> String {
+        if !self.quiet_setup() {
+            return scope.label();
+        }
+        match scope {
+            Scope::Calc(_) => "calculation".to_owned(),
+            Scope::Export(_) => "export".to_owned(),
+            Scope::Edit(key) if key.starts_with("setup:") || key == "new-setup" => {
+                "properties".to_owned()
+            }
+            _ => scope.label(),
+        }
+    }
 }
 
 impl Scope {
@@ -1357,7 +1376,7 @@ impl Shell {
         theme::notice(ui, sev, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label(egui::RichText::new(m.headline()).strong().color(color));
-                theme::hint(ui, format!("· {}", m.scope.label()));
+                theme::hint(ui, format!("· {}", self.scope_label(&m.scope)));
             });
             ui.add(egui::Label::new(egui::RichText::new(m.cause()).color(text)).wrap());
             let details = card_details(m, wrapped);

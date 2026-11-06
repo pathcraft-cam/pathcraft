@@ -75,13 +75,14 @@ fn the_tree_keys_move_fold_and_open() {
     let h = pocket();
     let rows = h.state().tree_rows();
     let at = |l: &str| rows.iter().position(|r| r.label == l).unwrap();
-    let setup = at("Setup top");
-    // The setup's properties (M2c.6): a group, folded.
+    // The one setup is quiet (M2c.10): its properties (M2c.6, a group, folded) and its
+    // operations are headings of the job.
     let props = at("Properties of top");
+    let ops = at("Operations of top");
     let pocket = at("Operation pocket");
     use TreeKey::*;
-    assert_eq!(tree_move(&rows, setup, Down), TreeMove::Select(props));
-    assert_eq!(tree_move(&rows, props, Up), TreeMove::Select(setup));
+    assert_eq!(tree_move(&rows, props, Down), TreeMove::Select(ops));
+    assert_eq!(tree_move(&rows, ops, Up), TreeMove::Select(props));
     assert_eq!(tree_move(&rows, 0, Up), TreeMove::Stay);
     let last = rows.len() - 1;
     assert_eq!(tree_move(&rows, last, Down), TreeMove::Stay);
@@ -92,16 +93,13 @@ fn the_tree_keys_move_fold_and_open() {
         tree_move(&rows, props, Right),
         TreeMove::Toggle("Properties of top".into())
     );
-    assert_eq!(tree_move(&rows, setup, Right), TreeMove::Select(props));
+    assert_eq!(tree_move(&rows, ops, Right), TreeMove::Select(pocket));
     assert_eq!(
-        tree_move(&rows, setup, Left),
-        TreeMove::Toggle("Setup top".into())
+        tree_move(&rows, ops, Left),
+        TreeMove::Toggle("Operations of top".into())
     );
-    assert_eq!(tree_move(&rows, props, Left), TreeMove::Select(setup));
-    assert_eq!(
-        tree_move(&rows, pocket, Left),
-        TreeMove::Select(at("Operations of top"))
-    );
+    assert_eq!(tree_move(&rows, pocket, Left), TreeMove::Select(ops));
+    assert_eq!(tree_move(&rows, props, Left), TreeMove::Stay);
     // A node without rows under it: Right does nothing, Left at the top level neither.
     assert_eq!(tree_move(&rows, pocket, Right), TreeMove::Stay);
     assert_eq!(tree_move(&rows, 0, Left), TreeMove::Stay);
@@ -115,33 +113,31 @@ fn the_tree_keys_move_fold_and_open() {
 #[test]
 fn the_keyboard_walks_the_tree() {
     let mut h = pocket();
-    click(&mut h, "Setup top");
+    const OPS: &str = "Operations of top";
+    click(&mut h, OPS);
     tab_into_tree(&mut h);
-    assert_eq!(focused_label(&h), "Setup top");
+    assert_eq!(focused_label(&h), OPS);
     let from = h.state().log().len();
     key(&mut h, Key::ArrowDown);
-    // The setup's properties (M2c.6), their group's row.
-    assert_eq!(
-        h.state().selection(),
-        &Selection::Group("top".into(), crate::workspace::SetupGroup::Properties)
-    );
-    assert_eq!(focused_label(&h), "Properties of top");
+    // The operations' first row (M2c.6; a heading of the quiet job, M2c.10).
+    assert_eq!(h.state().selection(), &Selection::Op("pocket".into()));
+    assert_eq!(focused_label(&h), "Operation pocket");
     // The ring is drawn around the focused row.
     let (_, rect) = focused(&h).unwrap();
     assert!(theme::focus_visible(&h.ctx));
     assert!(focus_ring_around(&h, rect));
     key(&mut h, Key::ArrowUp);
-    assert_eq!(focused_label(&h), "Setup top");
-    // Left folds the setup, Right unfolds it, Right again moves into it.
+    assert_eq!(focused_label(&h), OPS);
+    // Left folds the operations, Right unfolds them, Right again moves into them.
     key(&mut h, Key::ArrowLeft);
-    assert!(!tree_labels(&h).contains(&"Properties of top".to_owned()));
-    assert_eq!(focused_label(&h), "Setup top");
+    assert!(!tree_labels(&h).contains(&"Operation pocket".to_owned()));
+    assert_eq!(focused_label(&h), OPS);
     key(&mut h, Key::ArrowRight);
-    assert!(tree_labels(&h).contains(&"Properties of top".to_owned()));
+    assert!(tree_labels(&h).contains(&"Operation pocket".to_owned()));
     key(&mut h, Key::ArrowRight);
-    assert_eq!(focused_label(&h), "Properties of top");
+    assert_eq!(focused_label(&h), "Operation pocket");
     key(&mut h, Key::ArrowLeft);
-    assert_eq!(focused_label(&h), "Setup top");
+    assert_eq!(focused_label(&h), OPS);
     // Home and End: the first and the last row.
     key(&mut h, Key::Home);
     assert_eq!(focused_label(&h), MACHINE);

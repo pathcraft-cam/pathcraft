@@ -24,6 +24,22 @@
 //! A node selected while a fold hides it (Locate, a pick in the 3D view, a ribbon button, a
 //! new item) unfolds the rows above it ([`Shell::tree_ancestors`]).
 //!
+//! **One setup stays quiet** (M2c.10, the owner's review 2, point 2): while the job has one
+//! setup, or none yet, and no second is being added ([`Shell::quiet_setup`]), it looks like a
+//! job without the setup concept. The setup has no row: its properties, its operations and its
+//! program are headings of the job, one level up, their rows under them; the setup's node gives
+//! way to its properties, which show the same editor ([`Shell::settle_quiet`]), so nothing
+//! selected points at a row that is not there. The rest of the UI says "setup" only with two:
+//! the properties' editor asks no name and has no *Delete*, its buttons say "properties"
+//! ([`crate::editors::APPLY_PROPERTIES`]); headings, hints, tooltips, the bottom panel, the
+//! status bar, the export's notes and file name and the job's overview name the program or
+//! the stock instead. A new job's first setup is the job's stock and origin: its placeholder
+//! reads "Choose the stock and origin", and the editor names the setup `top`. The Job tab's
+//! Setups group (*Add setup*, its tooltip saying what a setup is, and *Remove setup*) is where
+//! a second comes from; with two or more each setup is a heading with its groups under it, and
+//! removing one returns the quiet view. Only the display is quiet: the setup stays in the job,
+//! tool axis and all. Tests: `job_tree/quiet_tests.rs`.
+//!
 //! Selecting a row selects its node ([`Selection`]): the inspector edits it with the editor
 //! of that node, and a setup's node (the setup, a group or an item of it, an operation, its
 //! program) makes that setup the active one. The tree is the setup selector; there is no
@@ -190,7 +206,7 @@ impl Todo {
         match self {
             Todo::Machine => format!("{TODO}choose the machine"),
             Todo::Part => format!("{TODO}import a part"),
-            Todo::Setup => format!("{TODO}add a setup"),
+            Todo::Setup => format!("{TODO}choose the stock and origin"),
             Todo::Operation(s) => format!("{TODO}add an operation to {s}"),
             Todo::Calculate(s) => format!("{TODO}calculate {s}"),
         }
@@ -690,15 +706,18 @@ impl Shell {
                  imported too.",
             ));
         }
+        // A job without a setup is quiet (M2c.10): its first setup is the job's stock and
+        // origin, chosen once.
         if j.setups().is_empty() {
             out.push(item(
                 Todo::Setup,
-                "add a setup",
-                "its stock, material and origin".to_owned(),
-                "The inspector shows the new setup's editor: the stock, its material and the \
-                 coordinate origin.",
+                "choose the stock and origin",
+                "the stock's size and material, and the coordinate origin".to_owned(),
+                "The inspector shows their editor: the size and material of the stock the part \
+                 is cut from, and the coordinate origin the program measures from.",
             ));
         }
+        let quiet = self.quiet_setup();
         for (s, setup) in j.setups().iter().enumerate() {
             let id = setup["id"].as_str().unwrap_or_default().to_owned();
             let all = j.ops(s).len();
@@ -709,16 +728,26 @@ impl Shell {
                         Todo::Operation(id.clone()),
                         "add an operation",
                         "Toolpaths tab".to_owned(),
-                        "The Toolpaths tab adds one to this setup: choose its kind there, and its \
-                         tool from the job's or from your tool library.",
+                        if quiet {
+                            "The Toolpaths tab adds one: choose its kind there, and its tool \
+                             from the job's or from your tool library."
+                        } else {
+                            "The Toolpaths tab adds one to this setup: choose its kind there, and \
+                             its tool from the job's or from your tool library."
+                        },
                     )
                 } else {
                     item(
                         Todo::Operation(id.clone()),
                         "switch on an operation",
                         format!("all {all} are switched off"),
-                        "Select one of the setup's operations and switch it on in its editor, \
-                         or add one in the Toolpaths tab.",
+                        if quiet {
+                            "Switch one of the operations on with the eye on its row, or add one \
+                             in the Toolpaths tab."
+                        } else {
+                            "Switch one of the setup's operations on with the eye on its row, or \
+                             add one in the Toolpaths tab."
+                        },
                     )
                 });
                 continue;
@@ -785,10 +814,14 @@ impl Shell {
 
     /// The labels of the rows above `node`'s that fold, outermost first: those that hide it
     /// while one of them is folded ("Setup top", "Operations of top" for an operation of
-    /// setup top).
+    /// setup top; only "Operations of top" while the setup is quiet, M2c.10).
     pub fn tree_ancestors(&self, node: &Selection) -> Vec<String> {
+        let quiet = self.quiet_setup();
         let setup = |s: &str, group: Option<SetupGroup>| -> Vec<String> {
-            let mut out = vec![format!("Setup {s}")];
+            let mut out = Vec::new();
+            if !quiet {
+                out.push(format!("Setup {s}"));
+            }
             if let Some(g) = group {
                 out.push(format!("{} of {s}", g.label()));
             }
@@ -937,44 +970,54 @@ impl Shell {
         }
 
         // The setups, each a heading with its properties and its operations in two groups,
-        // then its program (M2c.6).
+        // then its program (M2c.6). A quiet setup (M2c.10: the only one) has no row of its
+        // own: its groups and its program are headings of the job, one level up.
+        let quiet = self.quiet_setup();
+        let (top, under_top) = if quiet { (0, 1) } else { (1, 2) };
+        let group_row = |row: Row| if quiet { row.heading() } else { row };
         for (s, setup) in j.setups().iter().enumerate() {
             let id = setup["id"].as_str().unwrap_or_default().to_owned();
-            let mut r = Row::new(
-                0,
-                Selection::Setup(id.clone()),
-                Icon::Setup,
-                format!("Setup {id}"),
-            )
-            .heading();
-            r.active = self.setup.as_deref() == Some(id.as_str());
-            if r.active {
-                r.tooltip = Some(format!(
-                    "Setup {id} is the active setup: the 3D view, the bottom panel and new \
-                     operations show and use it"
-                ));
-            }
-            let open = fold(&mut r, true);
-            if !open {
-                // Folded, it shows what its program shows.
-                r.status = Some(self.program_state(&id).status());
-            }
-            rows.push(r);
-            if !open {
-                continue;
+            if !quiet {
+                let mut r = Row::new(
+                    0,
+                    Selection::Setup(id.clone()),
+                    Icon::Setup,
+                    format!("Setup {id}"),
+                )
+                .heading();
+                r.active = self.setup.as_deref() == Some(id.as_str());
+                if r.active {
+                    r.tooltip = Some(format!(
+                        "Setup {id} is the active setup: the 3D view, the bottom panel and new \
+                         operations show and use it"
+                    ));
+                }
+                let open = fold(&mut r, true);
+                if !open {
+                    // Folded, it shows what its program shows.
+                    r.status = Some(self.program_state(&id).status());
+                }
+                rows.push(r);
+                if !open {
+                    continue;
+                }
             }
             // Its properties: one group, folded at the start; folded, it shows the stock.
             let stock = stock_text(&setup["stock"]);
-            let mut g = Row::new(
-                1,
+            let mut g = group_row(Row::new(
+                top,
                 Selection::Group(id.clone(), SetupGroup::Properties),
                 Icon::Stock,
                 SetupGroup::Properties.label(),
-            );
-            g.tooltip = Some(
+            ));
+            g.tooltip = Some(if quiet {
+                "The stock, its coordinate origin, the workholding and the clearance, edited \
+                 together"
+                    .to_owned()
+            } else {
                 "The setup's stock, origin, workholding and clearance, edited in its editor"
-                    .to_owned(),
-            );
+                    .to_owned()
+            });
             let open = fold(&mut g, true);
             if !open {
                 g.value = stock.clone();
@@ -990,7 +1033,7 @@ impl Shell {
                     };
                     rows.push(
                         Row::new(
-                            2,
+                            under_top,
                             Selection::SetupItem(id.clone(), item),
                             icon,
                             item.label(),
@@ -1006,8 +1049,13 @@ impl Shell {
             for op in ops {
                 let op_id = op["id"].as_str().unwrap_or_default();
                 let kind = op_kind(op);
-                let mut r = Row::new(2, Selection::Op(op_id.to_owned()), kind_icon(&kind), op_id)
-                    .value(op_value(job, op, op_id, &kind));
+                let mut r = Row::new(
+                    under_top,
+                    Selection::Op(op_id.to_owned()),
+                    kind_icon(&kind),
+                    op_id,
+                )
+                .value(op_value(job, op, op_id, &kind));
                 r.status = self.op_status_view(op_id);
                 r.off = op["enabled"] == false;
                 r.tooltip = Some(format!(
@@ -1021,23 +1069,29 @@ impl Shell {
                 && self.setup.as_deref() == Some(id.as_str())
             {
                 under.push(Row::new(
-                    2,
+                    under_top,
                     self.ws.selection.clone(),
                     kind_icon(kind),
                     format!("New {}…", labels::op_kind(kind).to_lowercase()),
                 ));
             }
             if let Some(i) = todo(&|t| *t == Todo::Operation(id.clone())) {
-                under.push(Row::todo(2, i));
+                under.push(Row::todo(under_top, i));
             }
-            let mut g = Row::new(
-                1,
-                Selection::Group(id.clone(), SetupGroup::Operations),
-                Icon::Operation,
-                SetupGroup::Operations.label(),
-            )
-            .value(count(ops.len(), "operation"));
-            g.tooltip = Some("The setup's operations, in the order they run".to_owned());
+            let mut g = group_row(
+                Row::new(
+                    top,
+                    Selection::Group(id.clone(), SetupGroup::Operations),
+                    Icon::Operation,
+                    SetupGroup::Operations.label(),
+                )
+                .value(count(ops.len(), "operation")),
+            );
+            g.tooltip = Some(if quiet {
+                "The job's operations, in the order they run".to_owned()
+            } else {
+                "The setup's operations, in the order they run".to_owned()
+            });
             let open = fold(&mut g, !under.is_empty());
             rows.push(g);
             if open {
@@ -1054,16 +1108,29 @@ impl Shell {
                 (ProgramState::Judged(_) | ProgramState::OutOfDate, n) if n > 0 => count(n, "line"),
                 _ => String::new(),
             };
-            let mut r =
-                Row::new(1, Selection::Program(id.clone()), Icon::Program, "Program").value(value);
+            let mut r = group_row(
+                Row::new(
+                    top,
+                    Selection::Program(id.clone()),
+                    Icon::Program,
+                    "Program",
+                )
+                .value(value),
+            );
             r.status = Some(state.status());
             rows.push(r);
             if let Some(i) = todo(&|t| *t == Todo::Calculate(id.clone())) {
-                rows.push(Row::todo(2, i));
+                rows.push(Row::todo(under_top, i));
             }
         }
         if self.ws.selection == Selection::NewSetup {
-            rows.push(Row::new(0, Selection::NewSetup, Icon::AddSetup, "New setup…").heading());
+            // The first setup of a job is its stock and origin (M2c.10).
+            let name = if quiet {
+                "Properties…"
+            } else {
+                "New setup…"
+            };
+            rows.push(Row::new(0, Selection::NewSetup, Icon::AddSetup, name).heading());
         }
         if let Some(i) = todo(&|t| *t == Todo::Setup) {
             rows.push(Row::todo(0, i));
@@ -1098,8 +1165,10 @@ impl Shell {
             theme::label(ui, "No job open: create or open one in the Job tab");
             return;
         }
-        // A placeholder whose step was done gives way to the node in its place (M2b.18).
+        // A placeholder whose step was done gives way to the node in its place (M2b.18), and a
+        // quiet setup's node to its properties (M2c.10).
         self.settle_todo();
+        self.settle_quiet();
         // A node selected from elsewhere (Locate, a pick in the 3D view, a ribbon button, a
         // new item) unfolds the rows above it (M2c.6) and is scrolled into view once.
         let reveal = self.ws.tree_shown != self.ws.selection;
@@ -1383,7 +1452,7 @@ fn op_menu(
     use crate::view3d::OperationFocus;
     let drawn = view_ops.iter().any(|o| o == op);
     response.context_menu(|ui| {
-        let why = "Calculate the setup first: the 3D view has no toolpath of this operation";
+        let why = "Calculate first: the 3D view has no toolpath of this operation";
         for (label, only) in [
             (crate::view3d::SHOW_ONLY_OP, true),
             (crate::view3d::DIM_OTHER_OPS, false),
@@ -1888,6 +1957,8 @@ fn picked_note(ui: &mut Ui, depth: u8, note: &str) {
 mod group_tests;
 #[cfg(test)]
 mod order_tests;
+#[cfg(test)]
+mod quiet_tests;
 #[cfg(test)]
 mod switch_tests;
 #[cfg(test)]

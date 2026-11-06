@@ -474,6 +474,49 @@ impl Shell {
         if gone {
             self.ws.selection = Selection::None;
         }
+        self.settle_quiet();
+    }
+
+    /// Whether the job shows its setup quietly (M2c.10, owner review 2, point 2): it has one
+    /// setup, or none yet, and no second is being added. A quiet job looks like a job without
+    /// the setup concept: the setup's properties, operations and program are top-level nodes
+    /// of the job tree, and no button, heading or tooltip but the Job tab's *Add setup* and
+    /// *Remove setup* says "setup". The setup stays in the job, tool axis and all; only its
+    /// display is quiet.
+    pub fn quiet_setup(&self) -> bool {
+        let adding = usize::from(self.ws.selection == Selection::NewSetup);
+        self.setups.len().saturating_add(adding) <= 1
+    }
+
+    /// How a sentence names setup `id`'s program: "setup top", or "the program" while the
+    /// setup is quiet ([`Shell::quiet_setup`]).
+    pub(crate) fn setup_words(&self, id: &str) -> String {
+        if self.quiet_setup() {
+            "the program".to_owned()
+        } else {
+            format!("setup {id}")
+        }
+    }
+
+    /// " of setup top" after a thing of setup `id` in a sentence ("the stock of setup top"),
+    /// or nothing while the setup is quiet ([`Shell::quiet_setup`]).
+    pub(crate) fn of_setup(&self, id: &str) -> String {
+        if self.quiet_setup() {
+            String::new()
+        } else {
+            format!(" of setup {id}")
+        }
+    }
+
+    /// The selection on no hidden node (M2c.10): while the setup is quiet its own row is not
+    /// shown, so the setup's node gives way to its properties group, whose row selects the
+    /// same editor.
+    pub(crate) fn settle_quiet(&mut self) {
+        if let Selection::Setup(id) = &self.ws.selection
+            && self.quiet_setup()
+        {
+            self.ws.selection = Selection::Group(id.clone(), SetupGroup::Properties);
+        }
     }
 
     /// Selects `sel` (a node of the job tree, or an item to add): the inspector shows it, and
@@ -508,6 +551,7 @@ impl Shell {
             self.expand(crate::panels::Pane::Inspector);
         }
         self.ws.selection = sel;
+        self.settle_quiet();
         self.repaint = true;
     }
 
@@ -618,7 +662,11 @@ impl Shell {
                 failed,
             };
             // The Verify tab's words for the same state (D57).
-            self.ws.last_result = Some(format!("setup {id} {}", calc.verdict().words()));
+            self.ws.last_result = Some(format!(
+                "{} {}",
+                self.setup_words(&id),
+                calc.verdict().words()
+            ));
             if self.ws.calcs.insert(id.clone(), calc).is_none() {
                 self.ws.fit_pending.insert(id);
             }

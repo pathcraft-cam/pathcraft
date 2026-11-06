@@ -79,8 +79,11 @@ fn a_click_into_empty_tree_space_shows_the_overview() {
     // The active setup stays: the 3D view keeps showing it.
     assert_eq!(h.state().selected_setup(), Some("top"));
     // A row still selects its node.
-    Script::new(&mut h).click("Setup top");
-    assert_eq!(h.state().selection(), &Selection::Setup("top".into()));
+    Script::new(&mut h).click("Properties of top");
+    assert_eq!(
+        h.state().selection(),
+        &Selection::Group("top".into(), crate::workspace::SetupGroup::Properties)
+    );
     // A new item's editor stays until its Add or Cancel.
     let mut s = Script::new(&mut h);
     s.click("Job");
@@ -148,7 +151,8 @@ fn the_overview_of_a_new_job() {
         [
             MACHINE,
             "Parts: none",
-            "Setups: none",
+            // The job's first setup is its stock and origin (M2c.10).
+            "Stock and origin: not chosen yet",
             "Next: import a part"
         ]
     );
@@ -167,9 +171,10 @@ fn the_overview_of_the_pocket_job_before_and_after_calculate() {
         [
             MACHINE,
             "Parts (1): plate",
-            "Setups (1):",
-            "Setup top: not calculated",
-            "Next: calculate (setup top)"
+            // One setup is quiet (M2c.10): its stock and its program.
+            "Stock: Aluminium · box 80 × 60 × 15 mm",
+            "Program: not calculated",
+            "Next: calculate"
         ]
     );
     shows_overview(&h);
@@ -177,14 +182,14 @@ fn the_overview_of_the_pocket_job_before_and_after_calculate() {
     Script::new(&mut h).click("Calculate all");
     let verdict = h.state().verdict("top").unwrap();
     assert!(verdict.passed(), "{verdict:?}");
-    let words = format!("Setup top: {}", verdict.words());
-    assert!(words.starts_with("Setup top: passed"), "{words}");
+    let words = format!("Program: {}", verdict.words());
+    assert!(words.starts_with("Program: passed"), "{words}");
     assert_eq!(
         lines(&h),
         [
             MACHINE,
             "Parts (1): plate",
-            "Setups (1):",
+            "Stock: Aluminium · box 80 × 60 × 15 mm",
             words.as_str(),
             NOTHING_MISSING
         ]
@@ -197,10 +202,7 @@ fn the_overview_of_the_pocket_job_before_and_after_calculate() {
     s.click("Apply operation");
     click_tree_space(&mut s);
     let l = lines(s.h);
-    assert_eq!(
-        l[3..],
-        ["Setup top: out of date", "Next: calculate (setup top)"]
-    );
+    assert_eq!(l[3..], ["Program: out of date", "Next: calculate"]);
     shows_overview(s.h);
 }
 
@@ -227,7 +229,7 @@ fn the_overview_of_a_failed_calculation() {
     }];
     click_tree_space(&mut Script::new(&mut h));
     let (line, st) = h.state().overview().unwrap().programs[0].clone();
-    assert_eq!(line, "Setup top: failed with 1 blocking finding");
+    assert_eq!(line, "Program: failed with 1 blocking finding");
     assert_eq!(st.color, crate::theme::color::ERROR);
     // A judged program is no step: nothing missing, the setup's line says it failed.
     assert_eq!(lines(&h).last().map(String::as_str), Some(NOTHING_MISSING));
@@ -249,7 +251,7 @@ fn the_next_step_selects_its_placeholder() {
     let mut h = pocket();
     let mut s = Script::new(&mut h);
     click_tree_space(&mut s);
-    s.click("Next: calculate (setup top)");
+    s.click("Next: calculate");
     assert_eq!(
         s.shell().selection(),
         &Selection::Todo(Todo::Calculate("top".into()))

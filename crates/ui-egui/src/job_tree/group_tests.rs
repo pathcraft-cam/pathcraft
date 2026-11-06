@@ -1,7 +1,9 @@
 //! The job tree's structure (M2c.6, the owner's review 2): the top-level nodes as headings, a
 //! setup's properties in one group that starts folded, its operations in a section of their
 //! own with the program after them; the groups fold, select, are walked by the keyboard, mark
-//! the next step they hide, and unfold for a node selected inside them.
+//! the next step they hide, and unfold for a node selected inside them. The setup level shows
+//! with two setups (M2c.10: one is quiet, `quiet_tests.rs`), so the jobs here have a second,
+//! `flip`, after `top`.
 
 use super::*;
 use crate::Shell;
@@ -24,12 +26,22 @@ const PART_PATH: &str = "/w/plate.dxf";
 const PROPS: &str = "Properties of top";
 const OPS: &str = "Operations of top";
 
-/// The corpus 07 pocket job built through the UI up to `stage`.
+/// The corpus 07 pocket job built through the UI up to `stage`; from its setup on, with a
+/// second setup `flip` (no operations), and the machine selected.
 fn job_at(stage: PocketStage) -> Harness<'static, Shell> {
     let mut host = MemHost::default();
     host.files.insert(PART_PATH.to_owned(), POCKET_DXF.to_vec());
     let mut h = harness_sized(shell_with(host), TALL);
-    build_pocket_job_to(&mut Script::new(&mut h), PART_PATH, stage).unwrap();
+    let mut s = Script::new(&mut h);
+    build_pocket_job_to(&mut s, PART_PATH, stage).unwrap();
+    if stage >= PocketStage::Setup {
+        s.click("Job");
+        s.click("Add setup");
+        crate::harness::fill_new_setup(&mut s, "flip", [20, 20, 10]);
+        s.click("Add the setup");
+        s.click(MACHINE);
+    }
+    drop(s);
     h
 }
 
@@ -90,13 +102,13 @@ fn the_top_level_nodes_are_headings() {
         .filter(|r| r.heading)
         .map(|r| r.label)
         .collect();
-    assert_eq!(headings, [MACHINE, TOOLS, PARTS, "Setup top"]);
+    assert_eq!(headings, [MACHINE, TOOLS, PARTS, "Setup top", "Setup flip"]);
     for r in h.state().tree_rows() {
         assert_eq!(r.heading, r.depth == 0 && !r.is_todo(), "{}", r.label);
     }
     // A new job: the placeholder for a setup is at the top level, and no heading.
     let mut h = job_at(PocketStage::Job);
-    assert!(!row(&h, "To do: add a setup").heading);
+    assert!(!row(&h, &Todo::Setup.label()).heading);
     click(&mut h, "Job");
     click(&mut h, "Add setup");
     assert!(row(&h, NEW_SETUP).heading);
@@ -142,7 +154,8 @@ fn a_setups_properties_and_operations_are_groups() {
     click(&mut h, &format!("{UNFOLD}{PROPS}"));
     let rows = h.state().tree_rows();
     let from = rows.iter().position(|r| r.label == "Setup top").unwrap();
-    let setup: Vec<(String, u8)> = rows[from..]
+    let to = rows.iter().position(|r| r.label == "Setup flip").unwrap();
+    let setup: Vec<(String, u8)> = rows[from..to]
         .iter()
         .map(|r| (r.label.clone(), r.depth))
         .collect();

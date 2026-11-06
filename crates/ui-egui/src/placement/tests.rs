@@ -137,7 +137,7 @@ fn each_preset_shifts_the_box_where_it_says() {
     );
     assert_eq!(
         Preset::Z(Mid).what(true, "G54"),
-        "Its plane halfway up the stock (along Z of the setup's frame); X and Y stay."
+        "Its plane halfway up the stock (along Z of the workpiece frame); X and Y stay."
     );
 }
 
@@ -327,7 +327,7 @@ fn job_with(path: &str, max: [u32; 3]) -> Harness<'static, Shell> {
     s.click("Add setup");
     crate::harness::fill_new_setup(&mut s, "top", max);
     at_part_corner(&mut s);
-    s.click("Add the setup");
+    s.click(crate::editors::ADD_PROPERTIES);
     assert_eq!(s.shell().selected_setup(), Some("top"));
     select_part(&mut s);
     h
@@ -394,7 +394,7 @@ fn presets_place_a_drawing_each_in_one_undo_step() {
         assert_eq!(undo_steps(s.shell()), before.1 + 1, "{label}");
         assert!(
             s.shell().ws.job.as_ref().unwrap().undo[0]
-                .starts_with("place part plate on the stock of setup top: "),
+                .starts_with("place part plate on the stock: "),
             "{label}"
         );
         // One undo step: an undo puts it back; a redo places it again.
@@ -548,12 +548,12 @@ fn presets_act_for_the_selected_setup_and_say_why_not() {
     s.pick_file("Import part…", PART_PATH);
     // No setup yet.
     assert!(s.h.get_by_label(CENTRE).accesskit_node().is_disabled());
-    s.h.get_by_label_contains("Add a setup first");
+    s.h.get_by_label_contains("Choose the stock and origin first");
     s.click("Job");
     s.click("Add setup");
     crate::harness::fill_new_setup(&mut s, "top", [80, 60, 15]);
     at_part_corner(&mut s);
-    s.click("Add the setup");
+    s.click(crate::editors::ADD_PROPERTIES);
     s.click("Add setup");
     crate::harness::fill_new_setup(&mut s, "big", [200, 100, 10]);
     at_part_corner(&mut s);
@@ -604,8 +604,7 @@ fn notices_come_and_go_with_their_condition() {
         notices(s.shell()),
         [(
             code::PART_OUTSIDE_STOCK.to_owned(),
-            "Part plate sticks out of the stock of setup top: 30 mm past its right side (X max)"
-                .to_owned()
+            "Part plate sticks out of the stock: 30 mm past its right side (X max)".to_owned()
         )]
     );
     // No toast for a notice; the badge counts it; the view outlines the part's box.
@@ -639,15 +638,15 @@ fn notices_come_and_go_with_their_condition() {
     assert_eq!(s.shell().msgs.earlier().len(), earlier + 1);
 
     // The stock larger than the 300 × 300 × 80 mm machine.
-    s.click("Setup top");
+    s.click("Properties of top");
     s.type_into("Stock size (mm) x", "400");
     s.type_into("Stock size (mm) z", "90");
-    s.click("Apply setup");
+    s.click(crate::editors::APPLY_PROPERTIES);
     assert_eq!(
         notices(s.shell()),
         [(
             code::STOCK_OVER_TRAVEL.to_owned(),
-            "The stock of setup top (400 × 60 × 90 mm) is larger than machine \
+            "The stock (400 × 60 × 90 mm) is larger than machine \
              generic-grbl-300x300 can travel: 400 mm along X, which travels 300 mm; 90 mm \
              along Z, which travels 80 mm"
                 .to_owned()
@@ -655,7 +654,7 @@ fn notices_come_and_go_with_their_condition() {
     );
     s.type_into("Stock size (mm) x", "80");
     s.type_into("Stock size (mm) z", "15");
-    s.click("Apply setup");
+    s.click(crate::editors::APPLY_PROPERTIES);
     assert!(notices(s.shell()).is_empty());
     // An undo brings the condition, and the notice, back.
     s.click("Job");

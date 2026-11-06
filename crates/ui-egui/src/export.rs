@@ -77,6 +77,9 @@ impl Written {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExportToast {
     pub setup: String,
+    /// How its title names what was exported: "setup top", or "the program" while the setup
+    /// is quiet (M2c.10).
+    pub named: String,
     pub files: Vec<Written>,
     /// When it was last started (the UI's clock).
     since: Option<f64>,
@@ -85,8 +88,8 @@ pub struct ExportToast {
 impl ExportToast {
     pub fn title(&self) -> String {
         match self.files.len() {
-            1 => format!("Exported setup {}: 1 file", self.setup),
-            n => format!("Exported setup {}: {n} files, one per tool", self.setup),
+            1 => format!("Exported {}: 1 file", self.named),
+            n => format!("Exported {}: {n} files, one per tool", self.named),
         }
     }
 
@@ -145,6 +148,7 @@ impl Shell {
             .collect();
         self.export_ui.toast = Some(ExportToast {
             setup: setup.to_owned(),
+            named: self.setup_words(setup),
             files,
             since: None,
         });
@@ -323,6 +327,7 @@ impl Shell {
         let Some(ask) = self.export_ui.ask.clone() else {
             return;
         };
+        let quiet = self.quiet_setup();
         let mut answer = None;
         let modal = egui::Modal::new(egui::Id::unique("recalculate_prompt"))
             .frame(
@@ -336,15 +341,24 @@ impl Shell {
                 ui.set_max_width(440.0);
                 theme::heading(ui, QUESTION);
                 ui.add_space(theme::space::S);
-                ui.label(format!(
-                    "Setup {}: {}. The program shown is from an earlier calculation, and \
-                     nothing is exported from it.",
-                    ask.setup, ask.why
-                ));
+                // The setup is named once there are two (M2c.10).
+                ui.label(if quiet {
+                    format!(
+                        "{}. The program shown is from an earlier calculation, and nothing is \
+                         exported from it.",
+                        capitalized(&ask.why)
+                    )
+                } else {
+                    format!(
+                        "Setup {}: {}. The program shown is from an earlier calculation, and \
+                         nothing is exported from it.",
+                        ask.setup, ask.why
+                    )
+                });
                 theme::hint(
                     ui,
-                    "Recalculate generates, posts and verifies the setup again and exports the \
-                     new program if the verifier passes it. Cancel exports nothing.",
+                    "Recalculate generates, posts and verifies the program again and exports \
+                     the new one if the verifier passes it. Cancel exports nothing.",
                 );
                 ui.add_space(theme::space::M);
                 ui.horizontal(|ui| {
@@ -359,9 +373,13 @@ impl Shell {
                                 .primary(),
                         )
                         .on_hover_text(format!(
-                            "Calculates setup {} (job.run: generate, post, verify), {then}, \
-                             only if the verifier passes it",
-                            ask.setup
+                            "Calculates {} (job.run: generate, post, verify), {then}, only if \
+                             the verifier passes it",
+                            if quiet {
+                                "the program".to_owned()
+                            } else {
+                                format!("setup {}", ask.setup)
+                            }
                         ))
                         .clicked()
                     {
@@ -386,5 +404,14 @@ impl Shell {
         if answer == RECALCULATE {
             self.recalculate_and_export(ask);
         }
+    }
+}
+
+/// `text` with its first letter in capitals: "The job changed since…".
+fn capitalized(text: &str) -> String {
+    let mut c = text.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => String::new(),
     }
 }

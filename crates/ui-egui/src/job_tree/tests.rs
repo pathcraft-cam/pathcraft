@@ -71,8 +71,8 @@ fn the_tree_shows_the_job_in_shop_order() {
             "Tool flat6",
             PARTS,
             "Part plate",
-            "Setup top",
-            // Its properties, folded, and its operations, each a group (M2c.6).
+            // The one setup is quiet (M2c.10): its properties, folded, and its operations,
+            // each a group (M2c.6), headings of the job.
             "Properties of top",
             "Operations of top",
             "Operation pocket",
@@ -91,7 +91,6 @@ fn the_tree_shows_the_job_in_shop_order() {
             "T1 flat6, 6 mm flat, not in the library",
             "Parts, 1 part",
             "plate, DXF drawing · mm",
-            "Setup top",
             "Properties, Aluminium · box 80 × 60 × 15 mm",
             "Operations, 1 operation",
             "pocket, to -4 mm · T1, out of date",
@@ -99,10 +98,10 @@ fn the_tree_shows_the_job_in_shop_order() {
             "Next: calculate, generate, post and verify",
         ]
     );
-    // The depths: the headings at the top level, their nodes under them, a setup's groups
-    // and program under it and the groups' rows under them.
+    // The depths: the headings at the top level (the quiet setup's groups and program among
+    // them), their nodes under them.
     let depths: Vec<u8> = h.state().tree_rows().iter().map(|r| r.depth).collect();
-    assert_eq!(depths, [0, 0, 1, 0, 1, 0, 1, 1, 2, 1, 2]);
+    assert_eq!(depths, [0, 0, 1, 0, 1, 0, 0, 1, 0, 1]);
     // Unfolded, the setup's properties with their values.
     click(&mut h, &format!("{UNFOLD}Properties of top"));
     let texts: Vec<String> = h
@@ -121,10 +120,10 @@ fn the_tree_shows_the_job_in_shop_order() {
             "Clearance, default safe height",
         ]
     );
-    // The setup is the active one; the tools are unfolded.
-    assert!(row(&h, "Setup top").active);
+    // The setup is the active one, without a row of its own; the tools are unfolded.
+    assert_eq!(h.state().selected_setup(), Some("top"));
+    assert!(h.state().tree_row("Setup top").is_none());
     assert_eq!(row(&h, TOOLS).folded, Some(false));
-    assert_eq!(row(&h, "Setup top").folded, Some(false));
     // Each row is in the accessibility tree by its label, its text as its value.
     for r in h.state().tree_rows() {
         assert!(is_tree_label(&r.label), "{}", r.label);
@@ -166,7 +165,7 @@ fn the_tree_shows_each_nodes_status() {
     // An edit: both out of date.
     click(&mut h, "Clearance of top");
     Script::new(&mut h).type_into("Safe Z (mm)", "30");
-    click(&mut h, "Apply setup");
+    click(&mut h, crate::editors::APPLY_PROPERTIES);
     assert_eq!(row(&h, "Clearance of top").value, "safe Z 30 mm");
     for l in ["Operation pocket", "Program of top"] {
         assert_eq!(
@@ -184,9 +183,9 @@ fn the_tree_shows_each_nodes_status() {
     click(&mut h, "Apply operation");
     click(&mut h, "Geometry");
     Script::new(&mut h).pick_file("Import part…", BLOCK_PATH);
-    click(&mut h, "Setup top");
+    click(&mut h, "Properties of top");
     Script::new(&mut h).choose("Verify against part", "block");
-    click(&mut h, "Apply setup");
+    click(&mut h, crate::editors::APPLY_PROPERTIES);
     click(&mut h, "Calculate all");
     // On the operation, by the kind of its blocking findings (M2b.18).
     let failed = row(&h, "Operation pocket").status.map(|s| s.text);
@@ -209,7 +208,9 @@ fn the_tree_shows_each_nodes_status() {
     );
 }
 
-/// Every node selects by its label (and runs no command); the inspector shows its editor.
+/// Every node selects by its label (and runs no command); the inspector shows its editor. The
+/// one setup is quiet (M2c.10): its editor is the job's properties, its other inspectors name
+/// no setup.
 #[test]
 fn every_node_opens_its_editor_in_the_inspector() {
     let mut h = pocket_job();
@@ -220,36 +221,35 @@ fn every_node_opens_its_editor_in_the_inspector() {
         ("Tool flat6", Selection::Tool("flat6".into()), "Tool flat6"),
         (PARTS, Selection::Parts, "Parts of the job"),
         ("Part plate", Selection::Part("plate".into()), "Part plate"),
-        ("Setup top", Selection::Setup("top".into()), "Setup top"),
         (
             "Properties of top",
             Selection::Group("top".into(), crate::workspace::SetupGroup::Properties),
-            "Setup top",
+            "Properties",
         ),
         (
             "Operations of top",
             Selection::Group("top".into(), crate::workspace::SetupGroup::Operations),
-            "Operations of setup top",
+            "Operations",
         ),
         (
             "Stock of top",
             Selection::SetupItem("top".into(), SetupItem::Stock),
-            "Setup top",
+            "Properties",
         ),
         (
             "Origin of top",
             Selection::SetupItem("top".into(), SetupItem::Origin),
-            "Setup top",
+            "Properties",
         ),
         (
             "Workholding of top",
             Selection::SetupItem("top".into(), SetupItem::Workholding),
-            "Setup top",
+            "Properties",
         ),
         (
             "Clearance of top",
             Selection::SetupItem("top".into(), SetupItem::Clearance),
-            "Setup top",
+            "Properties",
         ),
         (
             "Operation pocket",
@@ -259,7 +259,7 @@ fn every_node_opens_its_editor_in_the_inspector() {
         (
             "Program of top",
             Selection::Program("top".into()),
-            "Program of setup top",
+            "Program",
         ),
     ] {
         // A setup's property: the script unfolds its group first (it starts folded, M2c.6).
@@ -282,10 +282,10 @@ fn every_node_opens_its_editor_in_the_inspector() {
     h.get_by_label("Apply tool");
     click(&mut h, "Part plate");
     h.get_by_label("Apply part");
-    click(&mut h, "Setup top");
-    h.get_by_label("Apply setup");
+    click(&mut h, "Properties of top");
+    h.get_by_label(crate::editors::APPLY_PROPERTIES);
     click(&mut h, "Program of top");
-    h.get_by_label("Export is locked: setup top is not calculated yet");
+    h.get_by_label("Export is locked: the program is not calculated yet");
 }
 
 /// A setup's item node scrolls its editor to the item's field and opens Advanced for it,
@@ -293,7 +293,7 @@ fn every_node_opens_its_editor_in_the_inspector() {
 #[test]
 fn a_setup_items_node_reveals_its_field() {
     let mut h = pocket_job();
-    click(&mut h, "Setup top");
+    click(&mut h, "Properties of top");
     assert!(
         h.query_by_label("Safe Z (mm)").is_none(),
         "Advanced is folded"
@@ -306,7 +306,7 @@ fn a_setup_items_node_reveals_its_field() {
     assert!(h.query_by_label_contains("⚠").is_none());
     let n = h.state().log().len();
     Script::new(&mut h).type_into("Safe Z (mm)", "30");
-    click(&mut h, "Apply setup");
+    click(&mut h, crate::editors::APPLY_PROPERTIES);
     let ran: Vec<&str> = h.state().log()[n..].iter().map(|r| r.id.as_str()).collect();
     assert_eq!(ran[..2], ["job.validate", "job.edit"]);
 }
@@ -381,12 +381,12 @@ fn nodes_fold_and_unfold() {
     assert!(!labels(&h).contains(&"Tool flat6".to_owned()));
     click(&mut h, &format!("{UNFOLD}{TOOLS}"));
     assert!(labels(&h).contains(&"Tool flat6".to_owned()));
-    // A setup folds away its nodes, the selection stays.
+    // The operations fold away their rows, the selection stays.
     click(&mut h, "Operation pocket");
-    click(&mut h, &format!("{FOLD}Setup top"));
+    click(&mut h, &format!("{FOLD}Operations of top"));
     assert!(!labels(&h).contains(&"Operation pocket".to_owned()));
     assert_eq!(h.state().selection(), &Selection::Op("pocket".into()));
-    click(&mut h, &format!("{UNFOLD}Setup top"));
+    click(&mut h, &format!("{UNFOLD}Operations of top"));
     assert!(labels(&h).contains(&"Operation pocket".to_owned()));
     assert_eq!(h.state().log().len(), n, "folding ran a command");
 }
@@ -531,9 +531,12 @@ fn chevron_line(s: &egui::Shape, fold: egui::Rect) -> bool {
 fn a_selected_row_keeps_its_fold_chevron() {
     let mut h = pocket_job();
     click(&mut h, "Job");
-    click(&mut h, "Setup top");
-    assert_eq!(h.state().selection(), &Selection::Setup("top".into()));
-    let fold = h.get_by_label(&format!("{FOLD}Setup top")).rect();
+    click(&mut h, "Operations of top");
+    assert_eq!(
+        h.state().selection(),
+        &Selection::Group("top".into(), crate::workspace::SetupGroup::Operations)
+    );
+    let fold = h.get_by_label(&format!("{FOLD}Operations of top")).rect();
     let shapes = painted(&h);
     let background = shapes.iter().rposition(|s| {
         matches!(s, egui::Shape::Rect(r)

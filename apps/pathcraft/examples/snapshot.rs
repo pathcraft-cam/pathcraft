@@ -200,6 +200,12 @@ const SCREENS: &[&str] = &[
     // empty space, the inspector showing the job's overview (its name, machine, part, the
     // setup's program passed, nothing missing).
     "job-overview",
+    // One setup stays quiet (M2c.10): the calculated pocket job of one setup, its properties
+    // unfolded and the pocket selected, the setup's properties, operations and program
+    // headings of the job; and the same job with a second setup, flip, selected: each setup a
+    // heading with its groups under it.
+    "tree-one-setup",
+    "tree-two-setups",
     // Geometry selection (M2d.1), on the corpus job of two pockets of one drawing: the outer
     // pocket's editor with its chosen contours summed up and Select geometry; the selection
     // mode, its banner over the canvas, the rectangle removed and the circle added by clicks,
@@ -498,7 +504,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
     };
     pathcraft_ui_egui::harness::build_pocket_job_to(s, PART_PATH, stage)?;
     match name {
-        "setup" => s.click("Setup top"),
+        "setup" => s.click("Properties of top"),
         "tool-library" => s.click("Tool flat6"),
         "library-tool" => {
             s.click("Job");
@@ -547,6 +553,19 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Tool");
         }
         "tree-calculate" => s.click("To do: calculate top"),
+        "tree-one-setup" => {
+            s.click("Calculate all");
+            s.click("Unfold Properties of top");
+            s.click("Operation pocket");
+        }
+        "tree-two-setups" => {
+            s.click("Calculate all");
+            s.click("Job");
+            s.click("Add setup");
+            pathcraft_ui_egui::harness::fill_new_setup(s, "flip", [80, 60, 15]);
+            s.click("Add the setup");
+            s.click("Setup flip");
+        }
         "tree-structure" => {
             s.click("Calculate all");
             s.click("Operations of top");
@@ -556,7 +575,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.click("Stock of top");
         }
         "tree-folded-group" => {
-            s.click("Setup top");
+            s.click("Properties of top");
             s.click("Fold Operations of top");
         }
         "tree-bin" | "tree-drag" | "tree-switched-off" => {
@@ -599,10 +618,10 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.pick_file("Import part…", BLOCK_PATH);
             s.type_into("Move (mm) x", "75");
             s.click("Apply part");
-            s.click("Setup top");
+            s.click("Properties of top");
             s.click("Advanced setup fields");
             s.choose("Verify against part", "block");
-            s.click("Apply setup");
+            s.click("Apply properties");
             s.click("Calculate all");
             s.click("Operation outline");
         }
@@ -677,10 +696,10 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
                 s.type_into("Move (mm) z", "-10");
                 s.click("Apply part");
             }
-            s.click("Setup top");
+            s.click("Properties of top");
             s.click("Advanced setup fields");
             s.choose("Verify against part", "block");
-            s.click("Apply setup");
+            s.click("Apply properties");
             s.click("Calculate all");
             if name == "verification-failed-messages" {
                 s.click("Messages");

@@ -109,7 +109,7 @@ fn the_toast_names_the_files_written_and_shows_their_folder() {
     pick_file(&mut h, "Export G-code…", "/out/block.nc");
     assert_eq!(files.written(), ["/out/block.T1.nc", "/out/block.T2.nc"]);
     let t = h.state().export_toast().cloned().unwrap();
-    assert_eq!(t.title(), "Exported setup top: 2 files, one per tool");
+    assert_eq!(t.title(), "Exported the program: 2 files, one per tool");
     h.get_by_label(&t.title());
     let paths: Vec<&str> = t.files.iter().map(|f| f.path.as_str()).collect();
     assert_eq!(paths, ["/out/block.T1.nc", "/out/block.T2.nc"]);
@@ -138,7 +138,7 @@ fn the_toast_names_the_files_written_and_shows_their_folder() {
 
     // A file manager that fails: an error of the export, nothing else changes.
     pick_file(&mut h, "Export G-code…", "/out/block.nc");
-    h.get_by_label("Exported setup top: 2 files, one per tool");
+    h.get_by_label("Exported the program: 2 files, one per tool");
     *folders.fail.borrow_mut() = Some("no file manager answered".to_owned());
     click(&mut h, SHOW_FOLDER);
     assert!(has_message(&h, crate::messages::code::SHOW_FOLDER_FAILED));
@@ -163,7 +163,7 @@ fn the_toast_names_the_files_written_and_shows_their_folder() {
     click(&mut h, "Calculate all");
     click(&mut h, "Export");
     pick_file(&mut h, "Export G-code…", "/out/one.nc");
-    h.get_by_label("Exported setup top: 1 file");
+    h.get_by_label("Exported the program: 1 file");
     assert!(h.get_by_label(SHOW_FOLDER).accesskit_node().is_disabled());
 }
 
@@ -191,12 +191,12 @@ fn calculate_sits_beside_every_reason_a_calculation_clears() {
     assert_eq!(
         h.state().export_block(),
         Some(ExportBlock::Locked {
-            why: "setup top is not calculated yet".into(),
+            why: "the program is not calculated yet".into(),
             calculate: true
         })
     );
     assert_eq!(beside(&h), [true; 3]);
-    h.get_by_label("Export is locked: setup top is not calculated yet");
+    h.get_by_label("Export is locked: the program is not calculated yet");
 
     // The status bar's.
     let from = h.state().log().len();
@@ -207,7 +207,7 @@ fn calculate_sits_beside_every_reason_a_calculation_clears() {
 
     // Out of date: the Export tab's.
     change_feed(&mut h, 1000);
-    let why = "1 of 1 operations of setup top are out of date";
+    let why = "1 of 1 operations are out of date";
     assert_eq!(
         h.state().export_block(),
         Some(ExportBlock::OutOfDate(why.into()))
@@ -239,7 +239,7 @@ fn calculate_sits_beside_every_reason_a_calculation_clears() {
     click(&mut h, "Export");
     click(&mut h, "Calculate");
     let lock = h.state().export_lock().unwrap();
-    assert!(lock.starts_with("setup top failed with "), "{lock}");
+    assert!(lock.starts_with("the program failed with "), "{lock}");
     assert!(matches!(
         h.state().export_block(),
         Some(ExportBlock::Locked {
@@ -277,7 +277,7 @@ fn exporting_a_program_out_of_date_asks_to_recalculate() {
     click(&mut h, "Export G-code…");
     let ask = h.state().recalculate_prompt().cloned().unwrap();
     assert_eq!(ask.setup, "top");
-    assert_eq!(ask.why, "1 of 1 operations of setup top are out of date");
+    assert_eq!(ask.why, "1 of 1 operations are out of date");
     assert_eq!(ask.via, crate::export::Via::Dialog);
     h.get_by_label(QUESTION);
     click(&mut h, CANCEL);
@@ -369,7 +369,7 @@ fn a_failing_recalculation_exports_nothing_and_says_why() {
             .any(|r| r.params.get("output").is_some())
     );
     let lock = h.state().export_lock().unwrap();
-    assert!(lock.starts_with("setup top failed with "), "{lock}");
+    assert!(lock.starts_with("the program failed with "), "{lock}");
     let why = format!("Export locked after recalculating: {lock}; nothing was exported");
     assert_eq!(h.state().panel.last_export, Some(Err(why.clone())));
     assert!(has_message(&h, crate::messages::code::EXPORT_LOCKED));

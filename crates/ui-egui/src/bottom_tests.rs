@@ -171,14 +171,14 @@ fn export_is_disabled_while_verification_fails() {
     assert!(export(&mut h), "locked before the first calculation");
     // In the status bar and in the Export tab.
     assert_eq!(
-        h.get_all_by_label("Export locked: setup top is not calculated yet")
+        h.get_all_by_label("Export locked: the program is not calculated yet")
             .count(),
         2
     );
 
     click(&mut h, "Calculate all");
     let lock = h.state().export_lock().unwrap();
-    assert!(lock.starts_with("setup top failed with "), "{lock}");
+    assert!(lock.starts_with("the program failed with "), "{lock}");
     assert!(export(&mut h));
     // The reason is in the status bar and in the Export tab.
     assert_eq!(
@@ -212,9 +212,9 @@ fn export_is_disabled_while_verification_fails() {
     let blocks = r.total(Level::Block);
     assert!(blocks >= r.count(Level::Block) as u64 && blocks > 0);
     let words = format!("failed with {}", count_of(blocks, "blocking finding"));
-    assert_eq!(lock, format!("setup top {words}"));
-    h.get_by_label(&format!("Verification of setup top: {words}"));
-    h.get_by_label_contains(&format!("last result: setup top {words}"));
+    assert_eq!(lock, format!("the program {words}"));
+    h.get_by_label(&format!("Verification: {words}"));
+    h.get_by_label_contains(&format!("last result: the program {words}"));
     h.get_by_label(&format!("Blocking (no program is written) ({blocks})"));
     // Grouped by operation and kind: the clamp findings are the facing operation's.
     h.get_by_label_contains("Tool hits a clamp · op-1 · facing · flat6 (");
@@ -226,7 +226,7 @@ fn export_is_disabled_while_verification_fails() {
     );
     // The G-code tab has no program to show.
     click(&mut h, "G-code");
-    h.get_by_label_contains("No program: the last calculation of setup top failed");
+    h.get_by_label_contains("No program: the last calculation failed");
     assert!(h.state().program_files("top").is_empty());
 
     // Click-to-locate: the view centres on the first finding's point and marks it.
@@ -255,7 +255,7 @@ fn export_is_disabled_while_verification_fails() {
     assert_eq!(
         h.state().export_block(),
         Some(crate::status_bar::ExportBlock::OutOfDate(
-            "1 of 1 operations of setup top are out of date".into()
+            "1 of 1 operations are out of date".into()
         ))
     );
     assert_eq!(h.state().export_lock(), None);
@@ -266,12 +266,12 @@ fn export_is_disabled_while_verification_fails() {
     click(&mut h, crate::export::CANCEL);
     assert!(files.written().is_empty());
     assert!(h.state().verify_report().is_none());
-    h.get_by_label_contains("The job changed since setup top was calculated");
+    h.get_by_label_contains("The job changed since the program was calculated");
     click(&mut h, "Calculate all");
     assert_eq!(h.state().export_lock(), None);
     let verdict = h.state().verdict("top").unwrap();
     assert!(verdict.passed(), "{verdict:?}");
-    h.get_by_label(&format!("Export: setup top {}", verdict.words()));
+    h.get_by_label(&format!("Export: the program {}", verdict.words()));
     assert_eq!(h.state().export_severity(), verdict.severity());
     assert!(!export(&mut h));
 }
@@ -303,9 +303,9 @@ fn a_warning_stays_visible_until_the_job_changes() {
     let verdict = h.state().verdict("top").unwrap();
     assert_eq!(verdict.words(), words);
     assert_eq!(verdict.severity(), crate::theme::Severity::Warning);
-    h.get_by_label(&format!("Verification of setup top: {words}"));
-    h.get_by_label_contains(&format!("last result: setup top {words}"));
-    h.get_by_label(&format!("Export: setup top {words}"));
+    h.get_by_label(&format!("Verification: {words}"));
+    h.get_by_label_contains(&format!("last result: the program {words}"));
+    h.get_by_label(&format!("Export: the program {words}"));
     assert_eq!(
         h.state().export_severity(),
         crate::theme::Severity::Warning,
@@ -342,7 +342,7 @@ fn a_warning_stays_visible_until_the_job_changes() {
     assert!(changed.is_some());
     h.run();
     assert_eq!(warning_rows(&h), 0);
-    h.get_by_label_contains("The job changed since setup top was calculated: the ");
+    h.get_by_label_contains("The job changed since the program was calculated: the ");
 
     // Undo returns to the calculated job: the warning and its acknowledgement are back.
     click(&mut h, "Undo");
@@ -368,7 +368,7 @@ fn units_bounding_box_machine_and_dialect_are_shown() {
         "Machine: generic-grbl-300x300 (Generic GRBL router 300x300)",
         "Dialect: grbl-1.1",
         "Axes: X Y Z",
-        "Export locked: setup top is not calculated yet",
+        "Export locked: the program is not calculated yet",
     ] {
         h.get_by_label(item);
     }
@@ -437,11 +437,11 @@ fn export_writes_exactly_the_verified_program() {
         json!({ "session": true, "setup": "top", "output": "/out/block.nc" })
     );
     assert!(
-        matches!(&h.state().panel.last_export, Some(Ok(s)) if s.starts_with("Wrote setup top: /out/block.nc (T1, ")),
+        matches!(&h.state().panel.last_export, Some(Ok(s)) if s.starts_with("Wrote the program: /out/block.nc (T1, ")),
         "{:?}",
         h.state().panel.last_export
     );
-    h.get_by_label_contains("Wrote setup top: /out/block.nc");
+    h.get_by_label_contains("Wrote the program: /out/block.nc");
     let written = files.get("/out/block.nc").unwrap();
 
     // The program the G-code tab shows, and job.run's text on a fresh session.
@@ -541,7 +541,7 @@ fn the_gcode_tab_shows_the_program_and_its_current_line() {
     let mut h = ui(&files);
     open(&mut h, block_job(100.0, false));
     click(&mut h, "G-code");
-    h.get_by_label("No program yet: setup top is not calculated");
+    h.get_by_label("No program yet: it is not calculated");
     click(&mut h, "Calculate all");
     let text = h.state().program_files("top")[0].1.to_owned();
     let n = text.lines().count();

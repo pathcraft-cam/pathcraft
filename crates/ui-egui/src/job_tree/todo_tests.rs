@@ -126,7 +126,10 @@ fn placeholders_come_and_go_as_the_job_fills() {
             .unwrap()
             .is_empty()
     );
-    assert_eq!(todos(&h), ["To do: import a part", "To do: add a setup"]);
+    assert_eq!(
+        todos(&h),
+        ["To do: import a part", "To do: choose the stock and origin"]
+    );
     // Each in its place: the part under Parts, the setup where the setups go; nothing under
     // Tools (the user's library is no node of the tree, M2d.8).
     assert_eq!(
@@ -136,7 +139,7 @@ fn placeholders_come_and_go_as_the_job_fills() {
             TOOLS,
             PARTS,
             "To do: import a part",
-            "To do: add a setup",
+            "To do: choose the stock and origin",
         ]
     );
     let depths: Vec<u8> = h.state().tree_rows().iter().map(|r| r.depth).collect();
@@ -146,17 +149,20 @@ fn placeholders_come_and_go_as_the_job_fills() {
         "Next: import a part, STL, 3MF, STEP, DXF or SVG"
     );
     assert_eq!(
-        row(&h, "To do: add a setup").text(),
-        "Add a setup, its stock, material and origin"
+        row(&h, "To do: choose the stock and origin").text(),
+        "Choose the stock and origin, the stock's size and material, and the coordinate origin"
     );
     check_next(&h);
 
     for (stage, want) in [
         (
             PocketStage::Job,
-            &["To do: import a part", "To do: add a setup"][..],
+            &["To do: import a part", "To do: choose the stock and origin"][..],
         ),
-        (PocketStage::Part, &["To do: add a setup"][..]),
+        (
+            PocketStage::Part,
+            &["To do: choose the stock and origin"][..],
+        ),
         (PocketStage::Setup, &["To do: add an operation to top"][..]),
         (PocketStage::Operation, &["To do: calculate top"][..]),
     ] {
@@ -171,9 +177,10 @@ fn placeholders_come_and_go_as_the_job_fills() {
                 .position(|l| l == "To do: add an operation to top")
                 .unwrap();
             assert_eq!(rows[at + 1], "Program of top");
-            // In the setup's operations (M2c.6).
+            // In the operations (M2c.6), a heading of the job while the setup is quiet
+            // (M2c.10).
             assert_eq!(rows[at - 1], "Operations of top");
-            assert_eq!(row(&h, &rows[at]).depth, 2);
+            assert_eq!(row(&h, &rows[at]).depth, 1);
         }
         if stage == PocketStage::Operation {
             // Under the program, which says why.
@@ -183,7 +190,7 @@ fn placeholders_come_and_go_as_the_job_fills() {
                 Some("To do: calculate top")
             );
             let r = row(&h, "To do: calculate top");
-            assert_eq!(r.depth, 2);
+            assert_eq!(r.depth, 1);
             assert_eq!(r.text(), "Next: calculate, generate, post and verify");
             let mut h = h;
             click(&mut h, "Calculate all");
@@ -192,7 +199,7 @@ fn placeholders_come_and_go_as_the_job_fills() {
             // An edit puts the calculation back, out of date.
             click(&mut h, "Clearance of top");
             Script::new(&mut h).type_into("Safe Z (mm)", "30");
-            click(&mut h, "Apply setup");
+            click(&mut h, crate::editors::APPLY_PROPERTIES);
             assert_eq!(todos(&h), ["To do: calculate top"]);
             assert_eq!(
                 row(&h, "To do: calculate top").text(),
@@ -234,18 +241,21 @@ fn exactly_one_row_is_the_next_step() {
     // The ribbon's Add setup opens the new setup's editor: its row stands in the
     // placeholder's place, and is the next step.
     let mut h = job_at(PocketStage::Part);
-    assert_eq!(next(&h), ["To do: add a setup"]);
+    assert_eq!(next(&h), ["To do: choose the stock and origin"]);
     click(&mut h, "Job");
     click(&mut h, "Add setup");
     let rows = labels(&h);
-    assert!(!rows.contains(&"To do: add a setup".to_owned()), "{rows:?}");
+    assert!(
+        !rows.contains(&"To do: choose the stock and origin".to_owned()),
+        "{rows:?}"
+    );
     assert_eq!(rows.last().map(String::as_str), Some(NEW_SETUP));
     assert_eq!(next(&h), [NEW_SETUP]);
-    click(&mut h, "Cancel new setup");
-    assert_eq!(next(&h), ["To do: add a setup"]);
+    click(&mut h, crate::editors::CANCEL_NEW_PROPERTIES);
+    assert_eq!(next(&h), ["To do: choose the stock and origin"]);
     // A new tool's editor stands for nothing: a tool is no step.
     click(&mut h, "Add tool");
-    assert_eq!(next(&h), ["To do: add a setup"]);
+    assert_eq!(next(&h), ["To do: choose the stock and origin"]);
 
     // The new operation's row, under its setup.
     let mut h = job_at(PocketStage::Setup);
@@ -253,8 +263,13 @@ fn exactly_one_row_is_the_next_step() {
     click(&mut h, "Add pocket");
     assert_eq!(next(&h), [NEW_OPERATION]);
 
-    // A folded setup: its row carries its program's status and the next step.
+    // A folded setup (one of two, M2c.10): its row carries its program's status and the
+    // next step.
     let mut h = job_at(PocketStage::Operation);
+    click(&mut h, "Job");
+    click(&mut h, "Add setup");
+    crate::harness::fill_new_setup(&mut Script::new(&mut h), "flip", [20, 20, 10]);
+    click(&mut h, "Add the setup");
     click(&mut h, &format!("{FOLD}Setup top"));
     let r = row(&h, "Setup top");
     assert_eq!(next(&h), ["Setup top"]);
@@ -274,8 +289,8 @@ fn a_placeholder_only_navigates() {
     assert_eq!(h.state().selection(), &Selection::Todo(Todo::Part));
     h.get_by_label("Inspector: Parts of the job");
     h.get_by_label("Import part…");
-    click(&mut h, "To do: add a setup");
-    h.get_by_label("Inspector: New setup");
+    click(&mut h, "To do: choose the stock and origin");
+    h.get_by_label("Inspector: Properties");
     // One selected row each time: the placeholder's.
     let sel = h.state().selection().clone();
     let selected: Vec<String> = h
@@ -285,9 +300,9 @@ fn a_placeholder_only_navigates() {
         .filter(|r| r.node == sel)
         .map(|r| r.label)
         .collect();
-    assert_eq!(selected, ["To do: add a setup"]);
+    assert_eq!(selected, ["To do: choose the stock and origin"]);
     assert_eq!(
-        h.get_by_label("To do: add a setup")
+        h.get_by_label("To do: choose the stock and origin")
             .accesskit_node()
             .toggled(),
         Some(egui::accesskit::Toggled::True)
@@ -295,8 +310,12 @@ fn a_placeholder_only_navigates() {
     assert!(ran_since(&h, n).is_empty(), "{:?}", ran_since(&h, n));
     // The setup added from its editor is selected in its place.
     crate::harness::fill_new_setup(&mut Script::new(&mut h), "top", [80, 60, 15]);
-    click(&mut h, "Add the setup");
-    assert_eq!(h.state().selection(), &Selection::Setup("top".into()));
+    click(&mut h, crate::editors::ADD_PROPERTIES);
+    // The quiet setup's node gives way to its properties (M2c.10).
+    assert_eq!(
+        h.state().selection(),
+        &Selection::Group("top".into(), crate::workspace::SetupGroup::Properties)
+    );
 
     let mut h = job_at(PocketStage::Setup);
     click(&mut h, "Job");
@@ -304,7 +323,7 @@ fn a_placeholder_only_navigates() {
     click(&mut h, "To do: add an operation to top");
     assert_eq!(h.state().ribbon_tab(), RibbonTab::Toolpaths);
     assert_eq!(h.state().selected_setup(), Some("top"));
-    h.get_by_label("Inspector: Operations of setup top");
+    h.get_by_label("Inspector: Operations");
     h.get_by_label("Add pocket");
     assert!(ran_since(&h, n).is_empty(), "{:?}", ran_since(&h, n));
 
@@ -313,7 +332,7 @@ fn a_placeholder_only_navigates() {
     let n = h.state().log().len();
     click(&mut h, "To do: calculate top");
     assert_eq!(h.state().ribbon_tab(), RibbonTab::Toolpaths);
-    h.get_by_label("Inspector: Program of setup top");
+    h.get_by_label("Inspector: Program");
     h.get_by_label(crate::editors::CALCULATE_PROGRAM);
     assert!(ran_since(&h, n).is_empty(), "{:?}", ran_since(&h, n));
     // Calculated, the program is selected in its place.
@@ -352,10 +371,10 @@ fn a_failed_calculation_marks_the_failing_operation() {
         s.pick_file("Import part…", BLOCK_PATH);
         s.type_into("Move (mm) x", "75");
         s.click("Apply part");
-        s.click("Setup top");
+        s.click("Properties of top");
         s.click("Advanced setup fields");
         s.choose("Verify against part", "block");
-        s.click("Apply setup");
+        s.click(crate::editors::APPLY_PROPERTIES);
         s.click("Calculate all");
     }
     let state = h.state();
@@ -404,7 +423,7 @@ fn a_failed_calculation_marks_the_failing_operation() {
     // Why, in the status line's tooltip and description (M2d.3).
     assert!(
         crate::harness::description(&h, "Status: not verified")
-            .starts_with("The setup's program failed verification")
+            .starts_with("The program failed verification")
     );
     // The 3D view's empty state still points to the findings.
     assert_eq!(
@@ -484,7 +503,7 @@ fn a_job_without_tools_starts_with_the_part() {
         s.click("Job");
         s.click("Add setup");
         crate::harness::fill_new_setup(&mut s, "top", [80, 60, 15]);
-        s.click("Add the setup");
+        s.click(crate::editors::ADD_PROPERTIES);
         seen.extend(todos(s.h));
         s.click("Toolpaths");
         s.click("Add pocket");
@@ -523,5 +542,5 @@ fn a_placeholder_opens_a_collapsed_inspector() {
     assert!(h.state().is_collapsed(Pane::Inspector));
     click(&mut h, "To do: add an operation to top");
     assert!(!h.state().is_collapsed(Pane::Inspector));
-    h.get_by_label("Inspector: Operations of setup top");
+    h.get_by_label("Inspector: Operations");
 }

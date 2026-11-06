@@ -78,7 +78,7 @@ fn a_part_shows_without_a_setup_and_the_view_asks_for_one() {
     assert_eq!((l.frame, l.drawings, l.stock), (Frame::Job, 1, None));
     assert!(l.part_bounds.is_some());
     assert_eq!(s.shell().next_step(), Some(Next::AddSetup));
-    s.h.get_by_label("Add a setup for the part");
+    s.h.get_by_label("Choose the stock and origin for the part");
     // No error line, no info lines: the empty state says it.
     assert!(s.h.query_by_label_contains("no_setup").is_none());
     assert!(s.h.query_by_label_contains("info:").is_none());
@@ -98,12 +98,12 @@ fn a_part_shows_without_a_setup_and_the_view_asks_for_one() {
     // No origin without a setup.
     assert_eq!(s.shell().view().origin_axes(), None);
 
-    // Add a setup opens the new setup's editor, as the Job tab's Add setup does, and runs
-    // nothing.
-    s.click("Add a setup");
+    // Choose the stock and origin opens the new setup's editor, as the Job tab's Add setup
+    // does, and runs nothing: the job's first setup, its properties (M2c.10).
+    s.click("Choose the stock and origin");
     assert!(ran(&s).is_empty());
     assert_eq!(s.shell().selection(), &crate::Selection::NewSetup);
-    s.h.get_by_label("Setup name");
+    s.h.get_by_label(crate::editors::ADD_PROPERTIES);
 }
 
 /// A setup without operations shows its stock and its coordinate origin in its workpiece
@@ -180,12 +180,12 @@ fn the_view_asks_for_a_calculation_and_shows_a_failed_one() {
     s.click("Apply operation");
     s.click("Geometry");
     s.pick_file("Import part…", BLOCK_PATH);
-    s.click("Setup top");
+    s.click("Properties of top");
     s.click("Advanced setup fields");
     s.choose("Verify against part", "block");
-    s.click("Apply setup");
+    s.click(crate::editors::APPLY_PROPERTIES);
     assert_eq!(s.shell().next_step(), Some(Next::Calculate));
-    s.click("Calculate this setup");
+    s.click("Calculate the program");
     // What the ribbon's Calculate setup runs, the findings' points after the failure.
     assert_eq!(
         ran(&s),
@@ -203,11 +203,11 @@ fn the_view_asks_for_a_calculation_and_shows_a_failed_one() {
     s.click("Job");
     s.click("Undo");
     assert_eq!(s.shell().next_step(), Some(Next::OutOfDate));
-    s.click("Calculate this setup");
+    s.click("Calculate the program");
     assert_eq!(ran(&s), ["job.run", "view.scene"]);
     assert!(loaded(s.shell()).segments > 0);
     assert_eq!(s.shell().next_step(), None);
-    assert!(s.h.query_by_label("Calculate this setup").is_none());
+    assert!(s.h.query_by_label("Calculate the program").is_none());
 }
 
 /// The view's notes leave out what the empty states say, and keep the rest.

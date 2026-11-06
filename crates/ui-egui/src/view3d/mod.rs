@@ -1005,7 +1005,7 @@ impl View3d {
             let r = if has_path {
                 r.on_hover_text("Runs sim.stock: play the program back on the oracle's stock model")
             } else {
-                r.on_disabled_hover_text("Calculate the setup first")
+                r.on_disabled_hover_text("Calculate the program first")
             };
             if r.clicked() {
                 action = Some(ViewAction::Simulate);
@@ -1039,7 +1039,7 @@ impl View3d {
         // Never silently: a switched-off operation the mask cannot hide (M2d.4).
         for op in self.ops_off_drawn() {
             ui.weak(format!(
-                "Operation {op} is switched off, but its toolpath is drawn until the setup is \
+                "Operation {op} is switched off, but its toolpath is drawn until the program is \
                  calculated again: the view hides at most {} operations",
                 buffers::OFF_SLOTS
             ));

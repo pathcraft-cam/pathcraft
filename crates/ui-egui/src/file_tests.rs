@@ -288,7 +288,7 @@ fn export_picks_the_output_file() {
     let (save, req) = f.asked().pop().unwrap();
     assert!(save);
     assert_eq!(req.filters, GCODE_FILTERS);
-    assert_eq!(req.file_name.as_deref(), Some("07-pocket-rect-top.nc"));
+    assert_eq!(req.file_name.as_deref(), Some("07-pocket-rect.nc"));
 }
 
 /// A STEP part with the `.stp` extension, in any case, is imported through every way in (the

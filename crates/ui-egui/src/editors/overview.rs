@@ -11,7 +11,8 @@
 //! * the parts: how many, and their names;
 //! * the setups: how many, and each setup's program in the Verify tab's words (`not
 //!   calculated`, `out of date`, `passed with 2 warnings`, `failed with 20 blocking findings`;
-//!   [`crate::job_tree::ProgramState::status`]);
+//!   [`crate::job_tree::ProgramState::status`]); with one setup (M2c.10), its stock and its
+//!   program, without the word "setup";
 //! * the next step: the job tree's next placeholder (M2b.18) as a button that selects it, as
 //!   its row does (the inspector shows where the step is done, the ribbon its tab); why it is
 //!   needed and where it is done are in the button's tooltip.
@@ -42,16 +43,20 @@ pub struct Overview {
     pub machine: String,
     /// "Parts: none", "Parts (2): plate, block".
     pub parts: String,
-    /// "Setups: none", "Setups (1):".
+    /// "Setups (2):"; with one setup or none (M2c.10), the stock: "Stock: aluminium · box 80 ×
+    /// 60 × 15 mm", "Stock and origin: not chosen yet".
     pub setups: String,
-    /// One line per setup, its program's state: "Setup top: not calculated".
+    /// One line per setup, its program's state: "Setup top: not calculated"; with one setup
+    /// (M2c.10), "Program: not calculated".
     pub programs: Vec<(String, Status)>,
     /// The next step (the job tree's next placeholder); `None` when nothing is missing.
     pub next: Option<TodoItem>,
+    /// The job's one setup is quiet (M2c.10).
+    pub quiet: bool,
 }
 
 /// What the overview says when no step is missing.
-pub const NOTHING_MISSING: &str = "Nothing missing: each setup's state is above";
+pub const NOTHING_MISSING: &str = "Nothing missing: each program's state is above";
 
 impl Overview {
     /// Its lines, top to bottom, as the inspector shows them (the next step as its button's
@@ -65,18 +70,19 @@ impl Overview {
         ];
         out.extend(self.programs.iter().map(|(l, _)| l.clone()));
         out.push(match &self.next {
-            Some(i) => next_label(i),
+            Some(i) => next_label(i, self.quiet),
             None => NOTHING_MISSING.to_owned(),
         });
         out
     }
 }
 
-/// The label of the next-step button: "Next: import a part", "Next: calculate (setup top)".
-pub fn next_label(item: &TodoItem) -> String {
+/// The label of the next-step button: "Next: import a part", "Next: calculate (setup top)";
+/// with `quiet` (one setup, M2c.10) without the setup: "Next: calculate".
+pub fn next_label(item: &TodoItem, quiet: bool) -> String {
     match item.todo.setup() {
-        Some(s) => format!("{NEXT}{} (setup {s})", item.what),
-        None => format!("{NEXT}{}", item.what),
+        Some(s) if !quiet => format!("{NEXT}{} (setup {s})", item.what),
+        _ => format!("{NEXT}{}", item.what),
     }
 }
 
@@ -118,23 +124,31 @@ impl Shell {
             }
         };
         let setups = j.ids("setups");
+        // One setup is quiet (M2c.10): its stock and its program, as the job's.
+        let quiet = self.quiet_setup();
         let programs = setups
             .iter()
             .map(|s| {
                 let st = self.program_state(s).status();
-                (format!("Setup {s}: {}", st.text), st)
+                if quiet {
+                    (format!("Program: {}", st.text), st)
+                } else {
+                    (format!("Setup {s}: {}", st.text), st)
+                }
             })
             .collect();
+        let setups = match (quiet, j.setups().first()) {
+            (true, Some(s)) => format!("Stock: {}", crate::job_tree::stock_text(&s["stock"])),
+            (true, None) => "Stock and origin: not chosen yet".to_owned(),
+            (false, _) => format!("Setups ({}):", setups.len()),
+        };
         Some(Overview {
             machine,
             parts: listed("Parts", &j.ids("parts")),
-            setups: if setups.is_empty() {
-                "Setups: none".to_owned()
-            } else {
-                format!("Setups ({}):", setups.len())
-            },
+            setups,
             programs,
             next: self.todos().into_iter().next(),
+            quiet,
         })
     }
 
@@ -154,7 +168,8 @@ impl Shell {
         theme::group_about(ui, Some(Icon::Info), "Overview", Some(about), |ui| {
             theme::icon_text(ui, Icon::Machine, theme::color::LABEL, &o.machine);
             theme::icon_text(ui, Icon::Part, theme::color::LABEL, &o.parts);
-            theme::icon_text(ui, Icon::Setup, theme::color::LABEL, &o.setups);
+            let icon = if o.quiet { Icon::Stock } else { Icon::Setup };
+            theme::icon_text(ui, icon, theme::color::LABEL, &o.setups);
             for (line, st) in &o.programs {
                 ui.horizontal(|ui| {
                     ui.add_space(theme::space::L);
@@ -165,7 +180,7 @@ impl Shell {
         theme::group_with(ui, Some(Icon::ChevronRight), "Next step", |ui| {
             match &o.next {
                 Some(i) => {
-                    let label = next_label(i);
+                    let label = next_label(i, o.quiet);
                     if ui
                         .add(ActionButton::new(&label).icon(i.icon()).primary())
                         .on_hover_text(format!(
