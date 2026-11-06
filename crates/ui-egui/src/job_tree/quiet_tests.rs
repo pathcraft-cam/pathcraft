@@ -155,7 +155,12 @@ fn setup_words(h: &Harness<'_, Shell>) -> Vec<String> {
             .into_iter()
             .flatten()
         {
-            if says_setup(&t) && !ALLOWED.contains(&t.as_str()) {
+            // The Setups group's buttons say in their tooltips, which are their descriptions
+            // (M2d.3), what a setup is and what removing one does.
+            let setups_group = ["Add setup", "Remove setup"]
+                .iter()
+                .any(|b| crate::ribbon::what(b) == Some(t.as_str()));
+            if says_setup(&t) && !ALLOWED.contains(&t.as_str()) && !setups_group {
                 out.push(t);
             }
         }

@@ -810,7 +810,7 @@ fn band_texts(h: &Harness<'_, Shell>) -> Vec<String> {
 
 /// M2d.3 (the owner's UI review 3, point 1): the ribbon holds no notes. Without a job and with a
 /// calculated one, on every tab, the texts in its band are its groups' names and, on the
-/// Simulation and Export tabs, the states the user must see (the setup's verification, the
+/// Simulation and Export tabs, the states the user must see (the program's verification, the
 /// export state); what a note said is in its button's tooltip and description.
 #[test]
 fn the_ribbon_holds_no_notes() {
@@ -827,11 +827,12 @@ fn the_ribbon_holds_no_notes() {
             }
             match (job, tab) {
                 ("calculated", RibbonTab::Simulation) => {
-                    assert_eq!(states, ["Setup top verified"], "{job} {tab:?}");
+                    // A job of one setup names none (M2c.10).
+                    assert_eq!(states, ["Program verified"], "{job} {tab:?}");
                 }
                 ("calculated", RibbonTab::Export) => {
                     assert_eq!(states.len(), 1, "{job} {tab:?}: {states:?}");
-                    assert!(states[0].starts_with("Ready: setup top"), "{states:?}");
+                    assert!(states[0].starts_with("Ready: program"), "{states:?}");
                 }
                 (_, RibbonTab::Simulation | RibbonTab::Export) => {
                     assert!(states.len() <= 1, "{job} {tab:?}: {states:?}");

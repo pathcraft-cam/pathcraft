@@ -524,11 +524,13 @@ impl Shell {
                     None => {
                         let setup = self.setup.as_deref().unwrap_or_default();
                         let words = self.verdict(setup).map(|v| v.words()).unwrap_or_default();
-                        crate::theme::status_line(
-                            ui,
-                            self.export_severity(),
-                            format!("Ready: setup {setup} {words}"),
-                        );
+                        // A job of one setup names none (M2c.10).
+                        let text = if self.quiet_setup() {
+                            format!("Ready: program {words}")
+                        } else {
+                            format!("Ready: setup {setup} {words}")
+                        };
+                        crate::theme::status_line(ui, self.export_severity(), text);
                     }
                 }
                 match &self.panel.last_export {
