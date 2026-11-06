@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-11-03 (M2b close)
+> **Last reviewed:** 2026-11-06 (M2c and M2d close)
 
 Status: the design as built on `main`; where something is planned, the text names the milestone
 that adds it. Text marked **(proposed, open: Dn)** is a recommendation waiting for an owner
@@ -66,7 +66,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L1 | `pathcraft-job` | Pure serde job model: parts, stock, setups, WCS, machine definition, tool library, operations (§3, §5) | L0 |
 | L1 | `pathcraft-ir` | Machine-neutral toolpath IR (§4) | L0 |
 | L1 | `pathcraft-import` | DXF, SVG, 3MF and STEP (§3) to geom/mesh; tessellation. Takes `&[u8]`, never touches the file system | L0 |
-| L2 | `pathcraft-strategy` | One module per operation kind (`facing`, `profile`, `pocket`, `drill`, `dropcutter`, `waterline`, `zlevel`) behind a common `Strategy` trait, plus the shared selection, track, slope and unreachable-material code | L0, L1 |
+| L2 | `pathcraft-strategy` | One module per operation kind (`facing`, `profile`, `pocket`, `drill`, `dropcutter`, `waterline`, `zlevel`) behind a common `Strategy` trait, plus the shared selection, track, slope and unreachable-material code and the area an operation cuts (`area`) | L0, L1 |
 | L3 | `pathcraft-linking` | Entries (plunge, ramp, helix), leads, retract policy, ordering, keep-down links, feeds within the machine's limits (`crates/linking/src/`) | L0–L2 |
 | L4 | `pathcraft-post` | Post processors: IR to joint values (inverse kinematics) to text, driven by dialect data (§6) | L0–L3 |
 | L4 | `pathcraft-gcode` | G-code lexer, parser and modal interpreter producing canonical motions (§7) | **geom only** |
@@ -75,7 +75,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L5 | `pathcraft-engine` | Command registry, session and undo, pipeline (strategy, linking, post, oracle), diagnostics | everything below |
 | L6 | `pathcraft-ui-egui` (`crates/ui-egui`), `pathcraft-mcp` (`crates/mcp`) | Front-end libraries: the egui shell and the MCP server. No CAM logic; they parse input and call commands. The UI crate is swappable | engine and job; geom and mesh for display (UI) |
 | L7 | `pathcraft` (`apps/pathcraft`), `pathcraft-cli` (`apps/pathcraft-cli`) | Binaries: the desktop app, and the CLI (friendly subcommands for common commands, `call` for any registry id, `mcp` for the stdio MCP server). They provide the `Host` (§9) and the last-resort panic guard (§13) | L6, engine, job (the machine library); eframe, winit and rfd (the desktop app) |
-| — | `xtask` | `ci` (runs every gate below), `layers`, `wasm-check`, `golden`, `verify-corpus`, `floors`, `assets`, `docs` | anything (dev only) |
+| — | `xtask` | `ci` (runs every gate below), `layers`, `wasm-check`, `golden`, `verify-corpus`, `floors`, `assets`, `docs`; `roadmap` prints each milestone's progress | anything (dev only) |
 
 Notes on the layers:
 
@@ -183,7 +183,7 @@ must share, and the multi-axis shape.
 
 **Units.** Every length is **millimetres** and every angle is **degrees** in files (radians in
 code), with no per-job unit setting. The UI shows and takes lengths in mm, or in inches as a
-per-user preference (feeds in in/min, M2c.5): a display setting only, so the job, every
+per-user preference (feeds in in/min): a display setting only, so the job, every
 command's parameters and results, the IR and the G-code stay in mm. A typed inch value is sent
 as the value × 25.4 exactly, unrounded, and a value shown rounded and left alone is sent as it
 was, never read back from its rounded text (§9.1). Inch programs (G20) are a dialect setting of
@@ -456,14 +456,14 @@ allow, and every lowered operation gets the info `feed_limited`. A lower feed is
 safe: the oracle and the post still check every written feed. An error instead would force
 every 3D job's cut feed down to the Z axis's limit on all its moves.
 
-**Input formats and units.** v1 reads STL (`mesh`), DXF, SVG, 3MF and STEP (`import`); Gerber
-and Excellon follow in v1.x. Every part has an explicit `units_in_file` (default mm), and import
-converts to mm at the boundary (D2). Import always reports the part's bounding box as a
-diagnostic. Units are never guessed: a DXF or SVG or STEP file whose units cannot be determined,
-or disagree with `units_in_file`, is an error; `part.import` without `units_in_file` reads a
-file that states its units in them and reports them, for the part to record. STL carries no units at all: an inch file read as
-mm gives a part 25.4× too small that the oracle would verify against faithfully, so the unit
-must be stated, and the bounding box lets the user see a wrong one. What each reader accepts,
+**Input formats and units.** v1 reads STL (`mesh`), DXF, SVG, 3MF and STEP (`import`); Gerber and
+Excellon follow in v1.x. Every part has an explicit `units_in_file` (default mm), and import
+converts to mm at the boundary (D2). Import always reports the part's bounding box as a diagnostic.
+Units are never guessed: a DXF or SVG or STEP file whose units cannot be determined, or disagree
+with `units_in_file`, is an error; `part.import` without `units_in_file` reads a file that states
+its units in them and reports them, for the part to record. STL carries no units at all: an inch
+file read as mm gives a part 25.4× too small that the oracle would verify against faithfully, so the
+unit must be stated, and the bounding box lets the user see a wrong one. What each reader accepts,
 ignores with a warning and rejects is in its module docs (`import::dxf`, `import::svg`,
 `import::threemf`, `import::step`); every reader bounds its input (sizes, counts, nesting) and
 rejects what it cannot read rather than skipping it silently.
@@ -954,8 +954,8 @@ line, so a front end can name the operation of a finding. `gcode.verify` builds 
 inputs for files given by path; a failed verification is a result (`pass: false`), not a
 command error.
 
-**Looking is not verifying.** `sim.render_png`, `view.scene` and `sim.stock` show programs,
-failing ones included, and write no G-code:
+**Looking is not verifying.** `sim.render_png`, `view.scene`, `op.region` and `sim.stock` only
+show (programs, failing ones included, or an operation's area) and write no G-code:
 
 * `sim.render_png` draws the oracle's final heightmap (read only; the engine simulates nothing
   itself) as a PNG whose bytes depend only on the inputs (`commands/render.rs`).
@@ -978,8 +978,8 @@ editing, with its undo and redo stacks (`job.new`, `job.open`, `job.get`, `job.s
 or creating a job over unsaved edits is `unsaved_changes` unless `discard: true`. Edits are
 `job.edit` (a JSON Patch, RFC 6902, so every field is editable with one general command),
 `op.add`, `op.update` (a JSON Merge Patch, RFC 7396, of one operation by its stable id),
-`op.remove`, `op.move`, `job.rename`, `job.undo` and `job.redo`. An item's id is its one name
-(M2c.1), unique per kind (operations across the job) and 1 to 64 of the POSIX portable file name
+`op.remove`, `op.move`, `job.rename`, `job.undo` and `job.redo`. An item's id is its one name,
+unique per kind (operations across the job) and 1 to 64 of the POSIX portable file name
 characters (A-Z a-z 0-9 - _ .), since a setup's id is part of an export's suggested file name:
 `job.rename` changes it together with every field that names the item, which the job
 model knows (`Job::references`, offered as `job.references`), so a front end can put a rename into
@@ -1030,7 +1030,7 @@ so `job.validate` is `job_validate`), with the params schema as `inputSchema` an
   first root, never to the current directory. Without a root, every file read and write is
   refused. The machine library is loaded at start from `--machines`, not through the roots.
 * Commands whose docs are not `read_only` (they write files: `job.save`, `job.run` with an
-  output, `sim.render_png` with an output) carry MCP's `destructiveHint`, the others
+  output, `sim.render_png` with an output, `tools.save`) carry MCP's `destructiveHint`, the others
   `readOnlyHint`, so hosts can ask the user before a write. Every tool carries
   `openWorldHint: false`.
 * **No machine control.** The registry has no command that talks to a machine (§1), so neither
@@ -1068,19 +1068,20 @@ a desktop app's working directory is wherever its launcher started it) and the t
 `Settings` and `FileManager` (`files.rs`); without one, the buttons that need it are disabled with
 the reason.
 
-**Every action is a registry command.** `actions.rs` is the table: `ACTIONS`, `ROWS` and `DROPS`
-give each action's label and the registry ids it runs (with `on_failure` after
-`verification_failed`). Everything else is classified too: `OPENERS` (open an editor), `PLAYBACK`,
-`READS` (`job.get`, `view.scene`), `ON_LEAVE` (`job.validate`), `FOLLOW` (`sim.stock` for a
-playback's stocks), `CUT_REGION` (`op.region` while an operation's geometry is chosen), `START`,
-and the host-local actions in `LOCAL` and `LOCAL_PREFIXES`. A local action changes only what is
-shown or held in a form (selection, the job tree's rows and placeholders, the camera, masks,
-panels, Cancel, Acknowledge, copy), or asks the desktop for
-something outside the registry (*Show folder* through `FileManager`, like the file dialog); it never
-changes the job or writes a file. Each command the shell runs is logged in the Commands tab as
-`pathcraft-cli call <id> '<params>'` and as MCP `tools/call` params, copyable; that tab and the
-command lines in tooltips stay (D60). The one command run unlogged is the control channel's
-`ui.state` reading the job (`job.get`, which changes nothing).
+**Every action is a registry command.** `actions.rs` is the table: `ACTIONS`, `ROWS`, `DROPS` and
+`GESTURES` (a drag or a key without a button) give each action's label and the registry ids it runs
+(with `on_failure` after `verification_failed`). Everything else is classified too: `OPENERS` (open
+an editor), `PLAYBACK`, `READS` (`job.get`, `view.scene`), `ON_LEAVE` (`job.validate`), `REFERENCES`
+(`job.references` when an item's name changes), `FOLLOW` (`sim.stock` for a playback's stocks),
+`CUT_REGION` (`op.region` while an operation's geometry is chosen), `START`, and the host-local
+actions in `LOCAL` and `LOCAL_PREFIXES`. A local action changes only what is shown or held in a form
+(selection, the job tree's rows and placeholders, the camera, masks, filters, panels, preferences,
+Cancel, Acknowledge, copy), or asks the desktop for something outside the registry (*Show folder*
+through `FileManager`, like the file dialog); it never changes the job or writes a file other than
+the app's own settings (below, "Files and dialogs"). Each command the shell runs is logged in the
+Commands tab as `pathcraft-cli call <id> '<params>'` and as MCP `tools/call` params, copyable; that
+tab and the command lines in tooltips stay (D60). The one command run unlogged is the control
+channel's `ui.state` reading the job (`job.get`, which changes nothing).
 
 **The action test.** `every_ui_action_maps_to_a_registry_id` (`action_tests.rs`) works every action
 of the table under a recording `Dispatch`, with a failing calculation, a playback and every kind of
@@ -1114,54 +1115,52 @@ check these sizes after every scripted step (`Script::checked`) at 800 × 600, 1
 1080.
 
 **The ribbon** (`ribbon.rs`, `ribbon_tests.rs`) holds buttons only: no text field, drop-down or
-checkbox. What an action needs typed or chosen is in the inspector (a new job is for the first
-machine of the library, changed on the Machine node; a part is read in the units its file states,
-STL in mm, changed in its inspector), and a file is picked in the file dialog or dropped, never
-typed. No note stands under or beside a button: what it would say is in the button's tooltip
-and accessibility description, and a group shows besides its buttons only states the user must
-see (verification, export). No button only selects a node of the job tree, which does that
-itself (M2d.3). The inspector follows the same rule: what a field, a heading or a group is for
-is in its tooltip and description (a field's hint first in its label's tooltip), and only
-errors, warnings and states (out of date, switched off, linked or changed, unsaved) are lines of
-their own (`form.rs`, `ribbon_tests.rs`). One action has one name wherever it appears. At
-most one button is in the accent, the next step of the job's state (`Shell::ribbon_primary`), and
-never a disabled one. Every tooltip says in plain words what the action does, then why it is
-disabled, its keys, and last, dimmed, the commands it runs (D60).
+checkbox. What an action needs typed or chosen is in the inspector (a new job is for the
+Preferences' default machine, else the library's first, changed on the Machine node; a part is read
+in the units its file states, STL in mm, changed in its inspector), and a file is picked in the file
+dialog or dropped, never typed. No note stands under or beside a button: what it would say is in the
+button's tooltip and accessibility description, and a group shows besides its buttons only states
+the user must see (verification, export). No button only selects a node of the job tree, which does
+that itself. The inspector follows the same rule: what a field, a heading or a group is for is in
+its tooltip and description (a field's hint first in its label's tooltip), and only errors, warnings
+and states (out of date, switched off, linked or changed, unsaved) are lines of their own
+(`form.rs`, `ribbon_tests.rs`). One action has one name wherever it appears. At most one button is
+in the accent, the next step of the job's state (`Shell::ribbon_primary`), and never a disabled one.
+Every tooltip says in plain words what the action does, then why it is disabled, its keys, and last,
+dimmed, the commands it runs (D60).
 
 **The job tree** (`job_tree.rs`, D56) is the navigation model and the setup selector, in the order
 work is done in the shop: Machine; Tools, each marked linked to the user's tool library, changed, or
-not in it (the library itself is no node: M2d.8); Parts; then each
-setup with its properties (Stock, Origin, Workholding, Clearance) in one group, its operations in run
-order in a group of their own, and its Program after both, each row with its status in the Verify
-tab's words. The top-level nodes are headings; a node selected while a fold hides it unfolds the
-rows above it (M2c.6, details in `job_tree.rs`). **One setup stays quiet** (M2c.10, owner review
-2): while a job has one setup (or none yet) and no second is being added, the setup has no row of
-its own: its properties, operations and program are headings of the job, the setup's node gives
-way to its properties, and nothing but the Job tab's Setups group (*Add setup*, *Remove setup*)
-says "setup"; a new job's first setup is its stock and origin, chosen as the job's properties and
-named `top`. With two or more, each setup is a heading with its groups under it. Only the display
-is quiet: the setup is in the job as the format has it (`Shell::quiet_setup`,
-`job_tree/quiet_tests.rs`). Rows are built as data
-(`Shell::tree_rows`) and drawn after, so the tree is tested without drawing it; each row's
-accessibility label names its node ("Operation pocket"). A row only selects its node and runs no
-command, with two exceptions: the run order is edited in the tree, an operation's row dragged within
-its setup and the bin on it each running the one command the keys run (`op.move`, `op.remove`; one
-undo step, no question), and the ribbon has no buttons for it (M2c.7, `job_tree/order_tests.rs`);
-and an operation is switched on and off only there, by the eye on its row (`op.update` of
-`enabled`, one undo step, no calculation). A switched-off operation's toolpath is hidden in the
-view at once by a mask, and its setup is out of date, so an export recalculates first (D61) and
-never drops an operation from a verified program without the oracle verifying the result
-(M2d.4, `job_tree/switch_tests.rs`).
-Any node of a setup makes it the active setup, which the view, the bottom panel, export and
-new operations follow. What points somewhere (*Locate*, a message, a pick) selects
-a node. **Placeholders only navigate** (`job_tree::Todo`): what the job still needs (the machine, a
-part, a setup, an operation, the calculation) shows as a row where it will be, exactly one marked as
-the next step; its label starts with `job_tree::TODO` (in `LOCAL_PREFIXES`), it never blocks other
-work and runs no command, it shows where its step is done. A tool is no step: an operation's Tool
-choice offers the library's tools too (`editors/tool_choice.rs`), and applying copies the tool into
-the job in the same `job.edit` (one undo step), never over a job tool of the same id. A failed
-calculation shows on the operations whose lines hold its blocking findings; the setup's others read
-"not verified". Tests: `job_tree/tests.rs`, `job_tree/todo_tests.rs`.
+not in it (the library itself is no node); Parts; then each setup with its properties (Stock,
+Origin, Workholding, Clearance) in one group, its operations in run order in a group of their own,
+and its Program after both, each row with its status in the Verify tab's words. The top-level nodes
+are headings; a node selected while a fold hides it unfolds the rows above it (details in
+`job_tree.rs`). **One setup stays quiet**: while a job has one setup (or none yet) and no second is
+being added, the setup has no row of its own: its properties, operations and program are headings of
+the job, the setup's node gives way to its properties, and nothing but the Job tab's Setups group
+(*Add setup*, *Remove setup*) says "setup"; a new job's first setup is its stock and origin, chosen
+as the job's properties and named `top`. With two or more, each setup is a heading with its groups
+under it. Only the display is quiet: the setup is in the job as the format has it
+(`Shell::quiet_setup`, `job_tree/quiet_tests.rs`). Rows are built as data (`Shell::tree_rows`) and
+drawn after, so the tree is tested without drawing it; each row's accessibility label names its node
+("Operation pocket"). A row only selects its node and runs no command, with two exceptions: the run
+order is edited in the tree, an operation's row dragged within its setup and the bin on it each
+running the one command the keys run (`op.move`, `op.remove`; one undo step, no question), and the
+ribbon has no buttons for it (`job_tree/order_tests.rs`); and an operation is switched on and off
+only there, by the eye on its row or the H key (`op.update` of `enabled`, one undo step, no
+calculation). A switched-off operation's toolpath is hidden in the view at once by a mask, and its
+setup is out of date, so an export recalculates first (D61) and never drops an operation from a
+verified program without the oracle verifying the result (`job_tree/switch_tests.rs`). Any node of a
+setup makes it the active setup, which the view, the bottom panel, export and new operations follow.
+What points somewhere (*Locate*, a message, a pick) selects a node. **Placeholders only navigate**
+(`job_tree::Todo`): what the job still needs (the machine, a part, a setup, an operation, the
+calculation) shows as a row where it will be, exactly one marked as the next step; its label starts
+with `job_tree::TODO` (in `LOCAL_PREFIXES`), it never blocks other work and runs no command, it
+shows where its step is done. A tool is no step: an operation's Tool choice offers the library's
+tools too (`editors/tool_choice.rs`), and applying copies the tool into the job in the same
+`job.edit` (one undo step), never over a job tool of the same id. A failed calculation shows on the
+operations whose lines hold its blocking findings; the setup's others read "not verified". Tests:
+`job_tree/tests.rs`, `job_tree/todo_tests.rs`.
 
 **Editors and validation** (`editors.rs`, `editors/`, `form.rs`). An editor is a form over a value
 of the job: it knows which field is a number, a choice or a list, not what values mean. Applying
@@ -1172,20 +1171,20 @@ it, and nothing is sent. What values mean is the job validator's alone: the edit
 set of rules in the UI. Each problem is marked beside its field (`Form::mark`, by pointer) and
 listed in the Messages tab, and nothing is sent while there is one; leaving a field runs the same
 check once per change, sending nothing. An existing item's editor deletes it with *Delete* in its
-footer, the command its other remove actions run (one undo step, no question). A required field is never hidden under "Advanced", and a
-collapsed section opens while a field in it is marked. Defaults are never made up: a new operation's
-feeds, step down and stepover come from its tool's preset for the stock's material, saying so, or
-stay empty and required; an empty field shows the default it stands for (tested against the
-strategies' constants and the job crate's). Enums show in words (`labels.rs`, each table tested
-against the job schema so no variant shows raw); the values written stay the format's. The tool axis
-is shown from the operation's own value, never assumed +Z (rule 7). Tests: `editors/tests.rs`,
-`editor_tests.rs`, `words_tests.rs`.
+footer, the command its other remove actions run (one undo step, no question). A required field is
+never hidden under "Advanced", and a collapsed section opens while a field in it is marked. Defaults
+are never made up: a new operation's feeds, step down and stepover come from its tool's preset for
+the stock's material, saying so, or stay empty and required; an empty field shows the default it
+stands for (tested against the strategies' constants and the job crate's). Enums show in words
+(`labels.rs`, each table tested against the job schema so no variant shows raw); the values written
+stay the format's. The tool axis is shown from the operation's own value, never assumed +Z (rule 7).
+Tests: `editors/tests.rs`, `editor_tests.rs`, `words_tests.rs`.
 
-**Display units** (M2c.5, §3). One module converts and formats every length the shell shows or
+**Display units** (§3). One module converts and formats every length the shell shows or
 reads (`units.rs`); no other code scales a length. A field's unit is the one its label names, and a
 form reads a field by that unit, so what is shown and what is sent never disagree. A form keeps
 the exact value behind each rounded text it shows: a field left alone writes that value, is no
-change (not marked, M2d.5) and sends nothing. A form shows the units it was loaded in, and the
+change (not marked as changed) and sends nothing. A form shows the units it was loaded in, and the
 preference does not change while an editor has edits not applied. Texts the engine returns (a
 validator's or the verifier's message) stay in its mm; the shell's own texts around them name
 their unit. Tests: `units/inch_tests.rs`.
@@ -1248,19 +1247,18 @@ are errors, never a panic or a partial scene). Only drawing needs a GPU (feature
 errors are caught through error scopes and shown. Nothing assumes a +Z tool axis: picking casts
 along the view direction, the origin and triad follow the frame's axes, the tool is drawn about its
 own axis (rule 7). Picking runs no command. What a click and the hover pick is narrowed by the
-view's selection filter (kinds of things: parts, contours, toolpath segments, later more), view
-state that runs no command; while an operation's geometry is chosen it keeps to the kinds the
-operation can use and the filter from before comes back when the choosing ends
-(`view3d/filter.rs`). An operation's geometry is never typed: *Select
-geometry* in its editor starts a selection mode in which a click on a contour of its part adds or
-removes it, and the mode's *Done* puts the choice into the editor's form, which the editor's
-*Apply* sends as one edit, one undo step; the mode itself changes nothing. While it is on, the
-area the operation would cut with the contours chosen is shaded under them, read with `op.region`
-once per change of the choice, never every frame (`geometry_mode.rs`).
-**Playback shows what the oracle checked:** the stock comes from `sim.stock`, the oracle's stock
-model, never from the toolpath preview, and the path is the program as the oracle read it. Stocks are fetched in batches and cached (`view3d/playback.rs`,
-`StockPolicy`), timed by egui's clock, never a wall clock. The G-code tab's current line follows
-playback.
+view's selection filter (the kinds of `view3d::filter::PickKind`: parts, contours, toolpath
+segments), view state that runs no command; while an operation's geometry is chosen it keeps to the
+kinds the operation can use and the filter from before comes back when the choosing ends
+(`view3d/filter.rs`). An operation's geometry is never typed: *Select geometry* in its editor starts
+a selection mode in which a click on a contour of its part adds or removes it, and the mode's *Done*
+puts the choice into the editor's form, which the editor's *Apply* sends as one edit, one undo step;
+the mode itself changes nothing. While it is on, the area the operation would cut with the contours
+chosen is shaded under them, read with `op.region` once per change of the choice, never every frame
+(`geometry_mode.rs`). **Playback shows what the oracle checked:** the stock comes from `sim.stock`,
+the oracle's stock model, never from the toolpath preview, and the path is the program as the oracle
+read it. Stocks are fetched in batches and cached (`view3d/playback.rs`, `StockPolicy`), timed by
+egui's clock, never a wall clock. The G-code tab's current line follows playback.
 
 **The tool library** (D58). Tools live in a persistent library in the user's configuration directory
 (`pathcraft.tools/1`, `pathcraft_job::ToolLibrary`, §3), read with caps and checked with the job
@@ -1268,19 +1266,18 @@ validator's tool checks through `tools.load` and `tools.check`, the parser CLI a
 added to a job is copied into it, so a job stays complete on its own; "linked" is a status, not a
 live link (`tool_library::Link`: the same id and values, the T number aside), and a changed tool is
 updated into the library (after a prompt, outside the job's undo) or reset from it (one `job.edit`)
-by the user. The library is browsed where a tool is chosen and managed in its own modal window
-(Job tab, *Tool library…*), never as a node of the job tree, since a library gets long (M2d.8,
-`tool_library/link_tests.rs`). An operation's editor compares its feeds and speeds with its
-library tool's preset for the stock material and, where they differ, loads the preset into its
-fields (applied as any edit) or saves its values as that preset (after a prompt, outside the job's
-undo; the job does not change), the one place a single preset is saved (M2d.9,
-`editors/library_feeds.rs`). Library files of the user's
-are imported with `tools.load` and merged (a clash of ids asks once per import) and exported with
-`tools.save`, which writes through the host (`tool_library.rs`). The demo tools of a fresh
-installation take their presets from cited public sources (`crates/job/src/demo_tools.rs`,
-`ATTRIBUTION.md`), never a vendor's library (rule 8), each marked as demo data to check against the
-tool maker's figures. An unreadable library is kept aside, never overwritten unread
-(`tool_library.rs`, `tool_library/tests.rs`).
+by the user. The library is browsed where a tool is chosen and managed in its own modal window (Job
+tab, *Tool library…*), never as a node of the job tree, since a library gets long
+(`tool_library/link_tests.rs`). An operation's editor compares its feeds and speeds with its library
+tool's preset for the stock material and, where they differ, loads the preset into its fields
+(applied as any edit) or saves its values as that preset (after a prompt, outside the job's undo;
+the job does not change), the one place a single preset is saved (`editors/library_feeds.rs`).
+Library files of the user's are imported with `tools.load` and merged (a clash of ids asks once per
+import) and exported with `tools.save`, which writes through the host (`tool_library.rs`). The demo
+tools of a fresh installation take their presets from cited public sources
+(`crates/job/src/demo_tools.rs`, `ATTRIBUTION.md`), never a vendor's library (rule 8), each marked
+as demo data to check against the tool maker's figures. An unreadable library is kept aside, never
+overwritten unread (`tool_library.rs`, `tool_library/tests.rs`).
 
 **Files and dialogs** (`files.rs`; the app's `dialog.rs`, `settings.rs`, `folder.rs`). Dialogs,
 drops and recent files only pick paths; opening, saving, importing and exporting stay commands. The
@@ -1290,14 +1287,13 @@ used: GTK is LGPL and links a C library at build time, which the Linux build nee
 (§13). rfd reports failures only to `log`, so the app reads its log while a dialog is open to tell a
 failure (shown, rule 2) from a cancel. Settings live in `$PATHCRAFT_CONFIG_DIR`, else the platform's
 configuration directory; `recent.json` (`pathcraft.recent/1`), `tools.json`, `ui.json` and
-`prefs.json` (`pathcraft.prefs/1`, the Preferences: tooltips, the defaults of a new job, the
-folders the dialogs start in; `prefs.rs`) are the app's own files, and a malformed one is a
-start-up notice, never a panic. A job with unsaved edits
-is replaced (New, Open, a drop, closing the window) only after *Save changes* / *Don't save*
-(`discard: true`, as CLI and MCP send it) / *Cancel* (`basics.rs`). The start screen's examples are
-the jobs of `$PATHCRAFT_EXAMPLES`, else `./corpus` (the corpus's large files are fetched, never
-committed, D50). Wayland drops are open (roadmap, "Open"). Tests: `file_tests.rs` with the harness's
-`FakeDialog` and `MemSettings`.
+`prefs.json` (`pathcraft.prefs/1`, the Preferences: tooltips, display units, the defaults of a new
+job, the folders the dialogs start in; `prefs.rs`) are the app's own files, and a malformed one is a
+start-up notice, never a panic. A job with unsaved edits is replaced (New, Open, a drop, closing the
+window) only after *Save changes* / *Don't save* (`discard: true`, as CLI and MCP send it) /
+*Cancel* (`basics.rs`). The start screen's examples are the jobs of `$PATHCRAFT_EXAMPLES`, else
+`./corpus` (the corpus's large files are fetched, never committed, D50). Wayland drops are open
+(roadmap, "Open"). Tests: `file_tests.rs` with the harness's `FakeDialog` and `MemSettings`.
 
 **Theme and accessibility** (`theme.rs`, `icons.rs`, `fonts.rs`). Dark theme only, defined in one
 place. Every text colour reads at WCAG 2.2 AA (4.5 : 1) on every surface it is drawn on
@@ -1306,20 +1302,20 @@ place. Every text colour reads at WCAG 2.2 AA (4.5 : 1) on every surface it is d
 was used last. The job tree is one Tab stop walked with the arrows, Home, End and Enter
 (`job_tree::tree_move`, selecting only); Tab reaches the ribbon in order. Accessibility labels are a
 button's text and a field's whole label with its unit ("Cut feed (mm/min)"); a button whose short
-text needs its context keeps a specific name that contains the text (an editor's *Apply* is
-"Apply operation"), so that tests and agents tell the editors' buttons apart. Icons are drawn in
-code. Text uses egui's bundled fonts, the one font exception of rule 8 (D45), so there is always a
-font; fonts in `PATHCRAFT_FONTS_DIR` (at most 32) go in front, each parsed with skrifa first because
-egui panics on a font it cannot parse. Screen-reader support (`accesskit`) is off (roadmap, "Open").
-Tests: `a11y_tests.rs`.
+text needs its context keeps a specific name that contains the text (an editor's *Apply* is "Apply
+operation"), so that tests and agents tell the editors' buttons apart. Icons are drawn in code. Text
+uses egui's bundled fonts, the one font exception of rule 8 (D45), so there is always a font; fonts
+in `PATHCRAFT_FONTS_DIR` (at most 32) go in front, each parsed with skrifa first because egui panics
+on a font it cannot parse. Screen-reader support (`accesskit`) is off (roadmap, "Open"). Tests:
+`a11y_tests.rs`.
 
 **Shortcuts never fire while typing** (`actions::SHORTCUTS`, `actions::When`). A key runs the code
 its button runs, so the same commands, and the button's tooltip names it; a key with no button
 (Alt+Up/Down, which move the selected operation) runs what its gesture does (`actions::GESTURES`)
-and the row's tooltip names it. In a text field only keys
-no field uses fire (Ctrl+N/O/S/Shift+S, the panels' Ctrl+B/I/J), and Enter applies the editor;
-Ctrl+Z and Ctrl+Y are the field's own undo. Plain keys fire only while no widget has the focus
-(Delete also on a focused tree row). No key fires while a prompt is open (`basics_tests.rs`).
+and the row's tooltip names it. In a text field only keys no field uses fire (Ctrl+N/O/S/Shift+S,
+the panels' Ctrl+B/I/J), and Enter applies the editor; Ctrl+Z and Ctrl+Y are the field's own undo.
+Plain keys fire only while no widget has the focus (Delete and H also on a focused tree row). No key
+fires while a prompt is open (`basics_tests.rs`).
 
 **The control channel.** `pathcraft --control <port>` lets an agent drive and look at the running
 app: off unless the flag is given, bound to 127.0.0.1 only, every connection opened with a token,

@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-11-03 (M2b close)
+> **Last reviewed:** 2026-11-06 (M2c and M2d close)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md); `cargo xtask roadmap`
 prints each milestone's progress.
@@ -247,18 +247,18 @@ fold chevron of a selected tree row, the bottom panel's height per tab).
 
 | ID | Work package | h | Done |
 |---|---|---|---|
-| M2c.1 | One name per item: the id is the name the UI shows ("Name"), unique per kind and free of characters that break file names; renaming updates every reference in one `job.edit` (one undo step); a setup's optional `name` is no longer shown (removing it from the format is the owner's decision) | 8 | |
-| M2c.2 | Editor buttons: no *Revert*; a new item's editor has *Add* and *Cancel*, an existing item's *Apply* and *Cancel* (discards what is not applied) | 3 | |
-| M2c.3 | Stock by its size: the stock editor takes X, Y and Z sizes and where the part sits in it (the placement presets) or the part's box plus margins (`from_part`), never min/max coordinates; the work offset register moves from the stock to the setup's Origin, default G54, under Advanced | 8 | |
-| M2c.4 | Preferences: a dialog for tooltip behaviour, the default machine and material of a new job and the default folders, kept in the settings directory beside `ui.json` (a new settings file, additive) | 8 | |
-| M2c.5 | Inch display: lengths shown and typed in inches as a preference (every field, unit labels, the status bar), the job still in mm (architecture §3) | 12 | |
-| M2c.6 | Job tree structure: top-level nodes (Machine, Tools, Parts, the setups) as headings; under a setup its properties (stock, origin, workholding, clearance) in one group and its operations in a section of their own | 6 | |
-| M2c.7 | Reorder by dragging: operations dragged within their setup in the job tree, a bin on the hovered or selected row to delete (undoable, no prompt), Alt+Up/Down and Delete on the keyboard; the ribbon's Order group goes | 8 | |
-| M2c.8 | Placement picker: the part's placement presets as a 3×3 picker drawn as the stock seen from above (like the origin picker) with top, centre and bottom for Z, in place of nine text buttons | 5 | |
-| M2c.9 | A ribbon of buttons: no input fields, drop-downs or checkboxes in it; the machine is chosen on the Machine node, a file's units (inches) at import and in the part's inspector, the typed-path fields go (the UI tests use the fake file dialog) | 6 | |
-| M2c.10 | One setup stays quiet: a new job has its setup from the start, and the job tree shows the setup level only once there are two; the rest of the UI says "setup" only then | 8 | |
-| M2c.11 | Nothing selected: a click into empty space in the job tree or the 3D view clears the selection, and the inspector shows the job's overview (name, machine, parts, setups, each program's state) | 4 | |
-| M2c.12 | Selection filter (owner, 2026-11-04): a filter button in the 3D view (an icon with a popover, not a permanent panel) chooses which kinds a click and the hover highlight pick: parts, drawing contours, toolpath segments (later STEP faces and edges, stock, fixtures and keep-outs; locked parts with M5's nesting); the button marks a filter that is not "everything". While an operation's geometry is chosen the filter switches to what that operation can use (contours for profile and pocket, circles for drilling, a part for facing): the kinds it cannot use are greyed out and cannot be switched on, and the user chooses freely among the ones it can; leaving the geometry choice restores the filter before it. The pick rules of M2b.6 apply within the filter | 6 | |
+| M2c.1 | One name per item: the id is the name the UI shows ("Name"), unique per kind and free of characters that break file names; renaming updates every reference in one `job.edit` (one undo step); a setup's optional `name` is not shown (removing it from the format is the owner's decision) | 8 | ✓ #164 (1.5 h) |
+| M2c.2 | Editor buttons: no *Revert*; a new item's editor has *Add* and *Cancel*, an existing item's *Apply* and *Cancel* (discards what is not applied) | 3 | ✓ #158 (1.6 h) |
+| M2c.3 | Stock by its size: the stock editor takes X, Y and Z sizes and where the part sits in it (the placement presets) or the part's box plus margins (`from_part`), never min/max coordinates; the work offset register moves from the stock to the setup's Origin, default G54, under Advanced | 8 | ✓ #163 (1.0 h) |
+| M2c.4 | Preferences: a dialog for tooltip behaviour, the default machine and material of a new job and the default folders, kept in the settings directory beside `ui.json` (a new settings file, additive) | 8 | ✓ #160 (2.5 h) |
+| M2c.5 | Inch display: lengths shown and typed in inches as a preference (every field, unit labels, the status bar), the job still in mm (architecture §3) | 12 | ✓ #185 (2.5 h) |
+| M2c.6 | Job tree structure: top-level nodes (Machine, Tools, Parts, the setups) as headings; under a setup its properties (stock, origin, workholding, clearance) in one group and its operations in a section of their own | 6 | ✓ #162 (1.7 h) |
+| M2c.7 | Reorder by dragging: operations dragged within their setup in the job tree, a bin on the hovered or selected row to delete (undoable, no prompt), Alt+Up/Down and Delete on the keyboard; the ribbon's Order group goes | 8 | ✓ #165 (1.1 h) |
+| M2c.8 | Placement picker: the part's placement presets as a 3×3 picker drawn as the stock seen from above (like the origin picker) with top, centre and bottom for Z, in place of nine text buttons | 5 | ✓ #159 (2.5 h) |
+| M2c.9 | A ribbon of buttons: no input fields, drop-downs or checkboxes in it; the machine is chosen on the Machine node, a file's units (inches) at import and in the part's inspector, the typed-path fields go (the UI tests use the fake file dialog) | 6 | ✓ #161 (3.2 h) |
+| M2c.10 | One setup stays quiet: a new job has its setup from the start, and the job tree shows the setup level only once there are two; the rest of the UI says "setup" only then | 8 | ✓ #184 (1.9 h) |
+| M2c.11 | Nothing selected: a click into empty space in the job tree or the 3D view clears the selection, and the inspector shows the job's overview (name, machine, parts, setups, each program's state) | 4 | ✓ #166 (1.2 h) |
+| M2c.12 | Selection filter (owner, 2026-11-04): a filter button in the 3D view (an icon with a popover, not a permanent panel) chooses which kinds a click and the hover highlight pick: parts, drawing contours, toolpath segments (later STEP faces and edges, stock, fixtures and keep-outs; locked parts with M5's nesting); the button marks a filter that is not "everything". While an operation's geometry is chosen the filter switches to what that operation can use (contours for profile and pocket, circles for drilling, a part for facing): the kinds it cannot use are greyed out and cannot be switched on, and the user chooses freely among the ones it can; leaving the geometry choice restores the filter before it. The pick rules of M2b.6 apply within the filter | 6 | ✓ #182 (1.4 h) |
 
 Exit criteria:
 - [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id` and the byte-identical pocket script pass.
@@ -277,15 +277,15 @@ in the operations that use it rather than in the job tree. Every action stays a 
 
 | ID | Work package | h | Done |
 |---|---|---|---|
-| M2d.1 | Geometry selection mode: *Select geometry* in an operation's editor starts a mode in the 3D view in which a click on a contour adds it to the operation's selection and a click on a selected one removes it, the selected ones drawn in the accent; *Done* and *Cancel* end it (Escape cancels); the editor shows what is selected (a short list or a count), never a typed list of numbers; applied with the editor's Apply, one undo step. M2c.12's selection filter switches to what the operation can use while this mode is on | 10 | |
-| M2d.2 | The cut region while choosing: the area an operation would cut (a pocket's region, a profile's side) shaded in the 3D view while its geometry is chosen, from a read-only engine command | 8 | |
-| M2d.3 | A quieter ribbon and inspector: notes under buttons and fields (e.g. *New job*'s machine, *Import*'s formats) go into tooltips; no *Show parts* or other ribbon buttons that only select a job tree node | 4 | |
-| M2d.4 | Switch an operation on and off from the job tree: an eye beside the bin; switched off, the operation is hidden in the 3D view at once and its setup is out of date, so export runs the "Program out of date – recalculate?" prompt (D61) and the exported program is one the oracle verified without it; the switch leaves the inspector | 5 | |
-| M2d.5 | Changed values marked where they are: a changed field is tinted with a dot and its tooltip names the saved value; the editor's status stays in its footer only | 5 | |
-| M2d.6 | Short editor buttons: *Apply*, *Cancel* and *Delete* (the bin's command, undoable) shown in the footer; their accessibility names stay specific ("Apply operation") so editors side by side and the tests keep them apart | 3 | |
-| M2d.7 | Tool library files: *Import library…* (merging, asking on clashing ids) and *Export library…*; a library tool's T number is optional (`pathcraft.tools/1`, additive); a job's tools have unique T numbers, and a tool copied into a job keeps its number if it is free there and gets the next free one otherwise | 8 | |
-| M2d.8 | Library tools beside the job's: the job tree's library node goes; a job tool copied from the library shows whether it still matches its library entry ("linked"), was changed in the job, or is not in the library; the library is browsed where a tool is chosen and managed in a library window (tools stay copied into the job, D58) | 8 | |
-| M2d.9 | Feeds and speeds against the library: where an operation's values differ from its library tool's preset for the stock material, *Load from library* and *Save to library* beside them (saving writes the user's library, outside the job's undo, after a confirmation); hidden where they match | 7 | |
+| M2d.1 | Geometry selection mode: *Select geometry* in an operation's editor starts a mode in the 3D view in which a click on a contour adds it to the operation's selection and a click on a selected one removes it, the selected ones drawn in the accent; *Done* and *Cancel* end it (Escape cancels); the editor shows what is selected (a short list or a count), never a typed list of numbers; applied with the editor's Apply, one undo step. M2c.12's selection filter switches to what the operation can use while this mode is on | 10 | ✓ #174 (1.9 h) |
+| M2d.2 | The cut region while choosing: the area an operation would cut (a pocket's region, a profile's side) shaded in the 3D view while its geometry is chosen, from a read-only engine command | 8 | ✓ #179 (1.4 h) |
+| M2d.3 | A quieter ribbon and inspector: notes under buttons and fields (e.g. *New job*'s machine, *Import*'s formats) go into tooltips; no *Show parts* or other ribbon buttons that only select a job tree node | 4 | ✓ #183 (1.8 h) |
+| M2d.4 | Switch an operation on and off from the job tree: an eye beside the bin; switched off, the operation is hidden in the 3D view at once and its setup is out of date, so export runs the "Program out of date – recalculate?" prompt (D61) and the exported program is one the oracle verified without it; the switch leaves the inspector | 5 | ✓ #175 (1.8 h) |
+| M2d.5 | Changed values marked where they are: a changed field is tinted with a dot and its tooltip names the saved value; the editor's status stays in its footer only | 5 | ✓ #177 (1.1 h) |
+| M2d.6 | Short editor buttons: *Apply*, *Cancel* and *Delete* (the bin's command, undoable) shown in the footer; their accessibility names stay specific ("Apply operation") so editors side by side and the tests keep them apart | 3 | ✓ #180 (1.0 h) |
+| M2d.7 | Tool library files: *Import library…* (merging, asking on clashing ids) and *Export library…*; a library tool's T number is optional (`pathcraft.tools/1`, additive); a job's tools have unique T numbers, and a tool copied into a job keeps its number if it is free there and gets the next free one otherwise | 8 | ✓ #176 (1.8 h) |
+| M2d.8 | Library tools beside the job's: the job tree's library node goes; a job tool copied from the library shows whether it still matches its library entry ("linked"), was changed in the job, or is not in the library; the library is browsed where a tool is chosen and managed in a library window (tools stay copied into the job, D58) | 8 | ✓ #178 (1.3 h) |
+| M2d.9 | Feeds and speeds against the library: where an operation's values differ from its library tool's preset for the stock material, *Load from library* and *Save to library* beside them (saving writes the user's library, outside the job's undo, after a confirmation); hidden where they match | 7 | ✓ #181 (1.1 h) |
 
 Exit criteria:
 - [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id` and the byte-identical pocket script pass.
@@ -566,8 +566,8 @@ Items that belong to no work package yet. Remove an item when a package takes it
   findings' points; a report in the error would save that run. A finding in a failing program
   that has only a line selects no operation.
 - Verifying a foreign G-code file from the UI (`gcode.verify` works from the CLI and MCP).
-- Editors: inch as a display setting, an editor for fixtures, rotate, scale and mirror helpers
-  for the part transform (typed as a matrix).
+- Editors: an editor for fixtures, rotate, scale and mirror helpers for the part transform
+  (typed as a matrix).
 - Contour numbers: the UI counts contours from 1, the job and the engine's messages from 0.
 - Placement notices skip a machine with a rotary axis (M6) and cover the selected setup only
   (D59).
