@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-11-03 (M2b close)
+> **Last reviewed:** 2026-11-06 (M2c and M2d close)
 
 **Stage: pre-alpha (Phase 1)** since 2026-10-27 (D37): every M0 exit criterion passes in CI.
 Next: **alpha** at the end of M1 ([stages](docs/roadmap.md#stages)).
@@ -34,8 +34,8 @@ has every package done.
 | M1 | 2.5D core: profile, pocket, drilling, entries, ordering, DXF/SVG, LinuxCNC and Smoothieware posts | under way | — |
 | M2 | Desktop UI v1 | packages done; the exit criteria wait for the full CI (D46) and the reference-GPU frame rate | — |
 | M2b | UI usability, taken before the open M3 packages | packages done; closes with the owner's walkthrough sign-off | — |
-| M2c | UI review 2: names, stock by size, job tree structure and dragging, preferences, inch display, selection filter | under way | — |
-| M2d | UI review 3: geometry selection mode, quieter ribbon and inspector, operations switched on in the tree, tool library files | under way | — |
+| M2c | UI review 2: names, stock by size, job tree structure and dragging, preferences, inch display, selection filter | packages done; closes with the owner's walkthrough sign-off | — |
+| M2d | UI review 3: geometry selection mode, quieter ribbon and inspector, operations switched on in the tree, tool library files | packages done; closes with the owner's walkthrough sign-off | — |
 | M3 | 3D finishing and roughing, STEP and 3MF import | under way | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | not started | — |
 | M5 | v1.0 release: v1 controllers, machine library, V-carving, nesting, laser engraving, unsigned installers | not started | — |
@@ -55,12 +55,23 @@ Agent time is not what limits progress; these items are (D39). In order:
 4. The M2 frame-rate criterion on the reference GPU (`view3d_bench` on the development machine;
    docs/roadmap.md, "Open"), and reinstating the full CI (D46), without which no exit criterion
    of M1 or M2 is ticked.
-5. The walkthrough sign-off that closes M2b; all 24 of its packages are in.
+5. The walkthrough sign-offs that close M2b, M2c and M2d; all their packages are in. To judge in
+   M2c's and M2d's: an editor field has no hint line under it, so an error that appears or
+   disappears as the field is left moves the rows below it; the part and tool editors have no
+   *Remove part* / *Remove tool* button, their footer's *Delete* removes them.
 6. D54 (#104): the four points the oracle session put to you on #102: whether the normal measure
    applies to every program (as implemented; 2D jobs are unchanged), whether a finding's excess
    stays along Z, the facet slope against the exact 3D distance, and the achievable surface's
    band on slopes (up to 0.035 mm normal).
-7. Open pull requests waiting for review or merge.
+7. Decisions left by M2c and M2d:
+   - whether `job.new` creates the job's first setup, which needs assumed values or an optional
+     stock in the format; the UI asks for the stock and origin as the first step and names the
+     setup `top`;
+   - whether the format's `Setup.name` and `Operation.name`, which the UI does not show (the id
+     is an item's one name), are removed (a format change);
+   - the T number a library tool gets in a job where its own is taken: the next after the job's
+     highest (as built) or the lowest free one.
+8. Open pull requests waiting for review or merge.
 
 The other docs: [architecture](docs/architecture.md), the [oracle](docs/oracle.md) (owner-owned),
 the [G-code subset](docs/gcode.md) and the rules in [AGENTS.md](AGENTS.md).
