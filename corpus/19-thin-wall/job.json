@@ -1,0 +1,33 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": { "name": "19-thin-wall", "notes": "A wall 0.8 mm thin and 16 mm high on a 60 x 40 x 4 mm plate, roughed level by level from 21 mm stock with a 6 mm end mill, leaving 0.3 mm." },
+  "machine": { "ref": { "id": "generic-grbl-300x300" } },
+  "tools": [
+    {
+      "id": "flat6",
+      "tool": {
+        "number": 1, "name": "6 mm flat", "cutter": { "kind": "flat", "d": 6 },
+        "flute_length": 25, "shank_d": 6, "stickout": 35, "gauge_length": 75,
+        "flutes": 2, "center_cutting": true
+      }
+    }
+  ],
+  "parts": [
+    { "id": "part", "source": { "path": "part.stl", "sha256": "6f45a407af19f569a3c6406d17bf87aad178f5d2e93d64f60cb058efd0dea0e9", "format": "stl" } }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": { "shape": { "box": { "min": [0, 0, 0], "max": [60, 40, 21] } }, "material": "aluminium" },
+      "wcs": { "register": "G54", "origin": { "stock_corner": { "x": "min", "y": "min", "z": "top" } } },
+      "operations": [
+        {
+          "id": "rough", "tool": "flat6", "kind": { "zlevel": {} },
+          "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 },
+          "heights": { "step_down": 2, "allowance_xy": 0.3, "allowance_z": 0.3 }
+        }
+      ]
+    }
+  ]
+}

@@ -528,12 +528,29 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 **3D strategies**
 
-- The D53 job on the hemisphere R25 (M3.11; test `the_d53_job_on_the_hemisphere_r25`, ignored,
-  19 minutes): ball R3, raster at stepover 1.0 mm up to 45°, waterline at step-down 1.0 mm from
-  45°. Measured along the tool axis it reached 89.7 % coverage within scallop_max + tol, short
-  on the steep flanks where a cusp h on slope θ counts h / cos θ; M3.11 measures it again with
-  the normal measure (D54). Constant-scallop waterline levels are a generator option D54 left
-  open.
+- The D53 job on the hemisphere R25 (`corpus/17-hemisphere-r25`; test
+  `the_d53_job_on_the_hemisphere_r25_leaves_the_analytic_scallop_and_covers_99_percent`,
+  ignored, 35 minutes): ball R3, raster at stepover 1.0 mm up to 45°, waterline at step-down
+  0.8 mm from 45°. The scallop near the top lies in the oracle.md §3 band (0.0343 mm normal to
+  the sphere, band [0.0310, 0.0375]); the coverage within scallop_max + tol is 92.2 %, short of
+  the M3 criterion's 99 %: the cells past the oracle's achievable-surface work cap
+  (`PROFILE_WORK_CAP`; 90 515 cells, 7.76 % of the stock's, mostly the ball's fillet at the
+  dome's foot) count as uncovered; 0.06 % of the stock is uncovered otherwise. The cap and the
+  run time (about 50 ms a move on this mesh, most of it the exact part check of the ball
+  against every triangle in reach) are the owner's (oracle paths, D33); until they change, the
+  part's corpus job is Z-level roughing and the D53 job runs only in that test. Constant-scallop
+  waterline levels are a
+  generator option D54 left open: at step-down 1.0 mm the waterline leaves normal cusps above
+  scallop_max + tol between 45° and about 51°.
+- Z-level roughing fails on a closed hemisphere mesh whose rings have different point counts
+  (`dropcutter_tests::dome` with rings every 0.6 mm: "offsetting failed to close a curve" near
+  the rings' seam, at several step-downs); the same sphere as lat-long quads roughs. Its
+  unreachable-material measure (`rest::pieces`, a point-in-region test per 0.05 mm sample) takes
+  most of the corpus's 3D run time (about 45 s for `17-hemisphere-r25`, 18 s for `20-freeform`).
+- The oracle's target beside a wall (oracle path): the allowance is dilated from part cell
+  centres, so on a wall along a cell boundary the outermost 0.05 mm strip of the allowance a
+  roughing leaves reads as leftover up to the wall's height (`18-stepped-bosses`,
+  `19-thin-wall`; warnings, held by their floors).
 - `dropcutter` is bounded by the stock (the strategy takes regions too, architecture §3); a
   boundary from a drawing's regions waits for a user.
 - Drop-cutter finishing certifies moves exactly where the widened cutter's bound holds, else by

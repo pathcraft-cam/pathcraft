@@ -125,7 +125,7 @@ fn ball_raster_on_the_top_of_a_hemisphere_passes_the_oracle_with_its_scallop_in_
 }
 
 #[test]
-#[ignore = "about 9 minutes: the oracle sweeps the whole hemisphere (M3.11's corpus part takes it over)"]
+#[ignore = "about 9 minutes: the oracle sweeps the whole hemisphere (the D53 test of corpus_3d_tests measures it on the corpus part)"]
 fn ball_raster_on_the_whole_hemisphere_passes_the_oracle_with_its_scallop_in_the_band() {
     // The M3 exit criterion's setup: the stock over the whole block. The coverage within the
     // flat floor's scallop is reported, not asserted: the scallop grows on the flanks that
