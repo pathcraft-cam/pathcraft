@@ -14,6 +14,10 @@ mod corpus;
 mod docs;
 mod layers;
 mod roadmap;
+// PathCraft's own SHA-256 (FIPS 180-4), shared with the engine without a dependency on it.
+#[path = "../../crates/engine/src/sha256.rs"]
+mod sha256;
+mod step_corpus;
 
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -47,7 +51,12 @@ commands:
   floors [--check | --raise]
                    show each floor next to its measured value; --check only checks that no
                    floor is weaker than on main or HEAD; --raise writes the measured values
-                   that are stricter (a floor is never lowered)";
+                   that are stricter (a floor is never lowered)
+  step-corpus      the STEP corpus (p3rd1x/pathcraft-corpus in local/corpus, cloned when
+                   missing) at its pinned commit: every file checked against its SHA256SUMS,
+                   then every STEP file imported with pathcraft-cli: at least the floor
+                   imported, every failure an import error (docs/workflow.md, \"Corpus files\");
+                   `ci` names it as not run when the corpus is missing and cannot be cloned";
 
 /// The gates `ci` cannot run yet; it names them so a green run is not mistaken for a full one.
 const PENDING_GATES: &[&str] = &[];
@@ -69,6 +78,10 @@ fn main() -> ExitCode {
             }
         }),
         Some("verify-corpus") => workspace_root().and_then(|root| verify_corpus(&root)),
+        Some("step-corpus") => workspace_root().and_then(|root| match step_corpus_gate(&root)? {
+            step_corpus::Gate::Passed => Ok(()),
+            step_corpus::Gate::Skipped(why) => Err(format!("step-corpus: not run: {why}")),
+        }),
         Some("floors") => workspace_root()
             .and_then(|root| floors(&root, has(&args, "--check"), has(&args, "--raise"))),
         Some("-h" | "--help" | "help") => {
@@ -294,6 +307,8 @@ fn ci(no_deny: bool, quick: bool) -> Result<(), String> {
         run(&root, cmd)
     };
     type Step<'a> = (&'a str, Box<dyn Fn() -> Result<(), String> + 'a>);
+    // The skip reasons of gates that found they cannot run (the STEP corpus without access).
+    let not_run = std::cell::RefCell::new(Vec::new());
     let mut steps: Vec<Step> = vec![
         ("fmt", Box::new(|| cargo_step(&["fmt", "--all", "--check"]))),
         (
@@ -325,6 +340,16 @@ fn ci(no_deny: bool, quick: bool) -> Result<(), String> {
         ("golden", Box::new(|| golden(&root, false))),
         ("floors --check", Box::new(|| floors(&root, true, false))),
         ("verify-corpus", Box::new(|| verify_corpus(&root))),
+        (
+            "step-corpus",
+            Box::new(|| {
+                if let step_corpus::Gate::Skipped(why) = step_corpus_gate(&root)? {
+                    println!("step-corpus: not run: {why}");
+                    not_run.borrow_mut().push(format!("step-corpus ({why})"));
+                }
+                Ok(())
+            }),
+        ),
     ]);
     if !no_deny {
         steps.push((
@@ -341,18 +366,23 @@ fn ci(no_deny: bool, quick: bool) -> Result<(), String> {
             failed.push(*name);
         }
     }
-    let mut skipped: Vec<&str> = PENDING_GATES.to_vec();
+    let not_run = not_run.borrow().clone();
+    let mut skipped: Vec<String> = PENDING_GATES.iter().map(|g| (*g).to_owned()).collect();
     if quick {
-        skipped.push("test (--quick)");
+        skipped.push("test (--quick)".to_owned());
     }
     if no_deny {
-        skipped.push("deny (--no-deny)");
+        skipped.push("deny (--no-deny)".to_owned());
     }
+    skipped.extend(not_run.iter().cloned());
     if !skipped.is_empty() {
         println!("== xtask ci: not run: {}", skipped.join(", "));
     }
     if failed.is_empty() {
-        println!("== xtask ci: {} gates passed", steps.len());
+        println!(
+            "== xtask ci: {} gates passed",
+            steps.len().saturating_sub(not_run.len())
+        );
         Ok(())
     } else {
         Err(format!("ci: failed: {}", failed.join(", ")))
@@ -471,8 +501,8 @@ fn read_json(path: &Path) -> Result<Value, String> {
     serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Builds the CLI and runs `pathcraft-cli run` on every corpus job (nothing is written).
-fn run_corpus(root: &Path) -> Result<Vec<CorpusRun>, String> {
+/// Builds `pathcraft-cli` (debug) and returns the binary's path.
+fn build_cli(root: &Path) -> Result<PathBuf, String> {
     let mut build = cargo();
     build.args(["build", "--locked", "--package", "pathcraft-cli"]);
     run(root, build)?;
@@ -480,9 +510,19 @@ fn run_corpus(root: &Path) -> Result<Vec<CorpusRun>, String> {
         .as_str()
         .map(PathBuf::from)
         .ok_or("cargo metadata: no target_directory")?;
-    let bin = target
+    Ok(target
         .join("debug")
-        .join(format!("pathcraft-cli{}", std::env::consts::EXE_SUFFIX));
+        .join(format!("pathcraft-cli{}", std::env::consts::EXE_SUFFIX)))
+}
+
+/// The STEP corpus gate (`step_corpus`), with the CLI built only once the corpus checks pass.
+fn step_corpus_gate(root: &Path) -> Result<step_corpus::Gate, String> {
+    step_corpus::run(root, &|| build_cli(root))
+}
+
+/// Builds the CLI and runs `pathcraft-cli run` on every corpus job (nothing is written).
+fn run_corpus(root: &Path) -> Result<Vec<CorpusRun>, String> {
+    let bin = build_cli(root)?;
     let mut runs = Vec::new();
     for name in corpus_dirs(root)? {
         let expect_path = root.join("corpus").join(&name).join("expect.json");
