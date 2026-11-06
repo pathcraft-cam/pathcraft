@@ -364,20 +364,24 @@ fn the_dialog_applies_on_apply_and_drops_on_cancel() {
     );
 }
 
-/// The hints under an editor's fields go with the preference; a field's error stays.
+/// The hints of an editor's fields go with the preference: they are in the fields' tooltips
+/// and descriptions (M2d.3), never lines under them, and without hints the fields keep their
+/// labels.
 #[test]
 fn hidden_hints_leave_the_fields() {
     const HINT: &str = "Its length along X, Y and Z, each above 0";
+    const FIELD: &str = "Stock size (mm) x";
     let mut f = Fixture::new(None);
     let mut s = f.script();
     s.click("New job");
     s.click("Add setup");
-    assert!(s.h.query_by_label(HINT).is_some());
+    assert!(s.h.query_by_label(HINT).is_none(), "a hint under the field");
+    assert!(crate::harness::description(s.h, FIELD).starts_with(HINT));
     s.click(PREFERENCES);
     s.click(HINTS);
     s.click(APPLY);
-    assert!(s.h.query_by_label(HINT).is_none());
-    s.h.get_by_label("Stock size (mm) x");
+    assert!(!crate::harness::description(s.h, FIELD).contains(HINT));
+    s.h.get_by_label(FIELD);
 }
 
 /// The folders: each Choose… asks the folder dialog, starting where the dialogs of its kind

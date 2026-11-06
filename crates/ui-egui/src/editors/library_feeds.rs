@@ -14,8 +14,9 @@
 //!   operation's values (as the fields hold them) as the library tool's preset for the
 //!   material. Saving changes the user's library only, never the job or its tool, and is
 //!   outside the job's undo, so a prompt asks first ([`CONFIRM`], [`CANCEL`]);
-//! * where they match, no button: a note says so (a hint, shown while the preferences show
-//!   hints; the owner: "grayed out or hidden");
+//! * where they match, no button: a note says so (the owner: "grayed out or hidden"); the
+//!   row's note is a state, always shown under the fields ([`crate::form::Field::note`], kept
+//!   by M2d.3 when the explanations went into tooltips);
 //! * where the library tool has no preset for the material, only *Save as preset for
 //!   <material>* (the same [`SAVE`] by its accessibility name);
 //! * where the tool is not in the library, or the stock has no material, nothing.
@@ -249,8 +250,8 @@ fn preset_to_save(
     Ok(Value::Object(out))
 }
 
-/// The row of buttons under an operation's Feeds and speeds fields for `feeds`, its note the
-/// field's hint; `kept` says why the library cannot be kept (no settings store).
+/// The row of buttons under an operation's Feeds and speeds fields for `feeds`, with its note;
+/// `kept` says why the library cannot be kept (no settings store).
 pub(crate) fn feeds_row(feeds: &LibraryFeeds, kept: Result<(), &str>) -> crate::form::Field {
     let what = material_text(&feeds.material);
     let tool = &feeds.tool;
@@ -307,7 +308,7 @@ pub(crate) fn feeds_row(feeds: &LibraryFeeds, kept: Result<(), &str>) -> crate::
         }
     };
     crate::form::Field::new(ROW, "", crate::form::Kind::Buttons(buttons))
-        .hint(&note)
+        .note(&note)
         .tooltip(
             "Your tool library's feed preset for the stock material, compared with these values \
              (M2d.9)",

@@ -235,12 +235,19 @@ fn bad_field_input_is_shown_and_nothing_is_sent() {
     click(&mut h, "New job");
     click(&mut h, "Add tool");
     let before = h.state().log().len();
-    type_into(&mut h, "Cutter diameter (mm)", "abc");
-    type_into(&mut h, "Flute length (mm)", "inf");
-    type_into(&mut h, "Shank diameter (mm)", "NaN");
-    type_into(&mut h, "Stickout (mm)", "1e400");
-    type_into(&mut h, "Flutes", "-2");
-    type_into(&mut h, "Tool number (T)", "99999999999");
+    // Each field left before the next is clicked: the problem it shows moves the rows under it.
+    for (label, text) in [
+        ("Cutter diameter (mm)", "abc"),
+        ("Flute length (mm)", "inf"),
+        ("Shank diameter (mm)", "NaN"),
+        ("Stickout (mm)", "1e400"),
+        ("Flutes", "-2"),
+        ("Tool number (T)", "99999999999"),
+    ] {
+        let mut s = Script::new(&mut h);
+        s.type_into(label, text);
+        s.leave();
+    }
     click(&mut h, "Add the tool");
     assert_eq!(h.state().log().len(), before, "nothing was sent");
     assert_eq!(h.state().job().unwrap()["tools"], json!([]));

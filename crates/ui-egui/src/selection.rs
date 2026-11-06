@@ -98,36 +98,41 @@ impl Shell {
         }
         let op = matches!(self.ws.selection, Selection::Op(_));
         let mut clear = false;
-        theme::group_with(ui, Some(Icon::ViewIso), "Picked in the 3D view", |ui| {
-            if let Some(id) = &sel.part {
-                theme::label(ui, format!("Part {id}"));
+        // How picking works, and where an operation's contours are chosen, in the title's
+        // tooltip (M2d.3).
+        let about = format!(
+            "Click to pick; Ctrl- or Shift-click adds or removes a contour; click empty space to \
+             clear. {}",
+            if op {
+                "Select geometry in the operation's editor chooses its contours."
+            } else {
+                "An operation's contours are chosen with Select geometry in its editor."
             }
-            if let Some((part, curves)) = &sel.contours {
-                theme::label(ui, format!("{} of {part}", crate::labels::contours(curves)));
-                theme::hint(
-                    ui,
-                    if op {
-                        "Select geometry in the operation's editor chooses its contours."
-                    } else {
-                        "An operation's contours are chosen with Select geometry in its editor."
-                    },
-                );
-            }
-            if let Some(s) = &sel.segment {
-                theme::label(ui, Picked::Segment(s.clone()).describe());
-            }
-            theme::hint(
-                ui,
-                "Click to pick; Ctrl- or Shift-click adds or removes a contour; click empty space to clear.",
-            );
-            if ui
-                .add(ActionButton::new(CLEAR_PICKS).icon(Icon::Remove))
-                .on_hover_text("Empty the 3D view's selection (runs no command)")
-                .clicked()
-            {
-                clear = true;
-            }
-        });
+        );
+        theme::group_about(
+            ui,
+            Some(Icon::ViewIso),
+            "Picked in the 3D view",
+            Some(&about),
+            |ui| {
+                if let Some(id) = &sel.part {
+                    theme::label(ui, format!("Part {id}"));
+                }
+                if let Some((part, curves)) = &sel.contours {
+                    theme::label(ui, format!("{} of {part}", crate::labels::contours(curves)));
+                }
+                if let Some(s) = &sel.segment {
+                    theme::label(ui, Picked::Segment(s.clone()).describe());
+                }
+                if ui
+                    .add(ActionButton::new(CLEAR_PICKS).icon(Icon::Remove))
+                    .on_hover_text("Empty the 3D view's selection (runs no command)")
+                    .clicked()
+                {
+                    clear = true;
+                }
+            },
+        );
         if clear {
             self.view.clear_selection();
         }

@@ -362,7 +362,13 @@ fn presets_place_a_drawing_each_in_one_undo_step() {
     let mut h = job_with(PART_PATH, [80, 60, 15]);
     let mut s = Script::new(&mut h);
     assert_eq!(moved(transform(s.shell())), [0.0, 0.0, 0.0]);
-    s.h.get_by_label_contains("A drawing is flat");
+    // A drawing's flatness is said in the presets' title tooltip (M2d.3), not under it.
+    assert!(s.h.query_by_label_contains("A drawing is flat").is_none());
+    let title =
+        s.h.query_all_by_label_contains("Place on the stock")
+            .find_map(|n| n.accesskit_node().description())
+            .unwrap_or_default();
+    assert!(title.contains("A drawing is flat"), "{title}");
     let cases = [
         (CENTRE_ON_TOP, [10.0, 10.0, 15.0]),
         (BOTTOM, [10.0, 10.0, 0.0]),

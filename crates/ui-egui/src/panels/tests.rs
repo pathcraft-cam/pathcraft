@@ -199,8 +199,8 @@ fn a_blocking_finding_opens_the_bottom_panel_on_verify() {
 }
 
 /// Explicit requests to show something open the panel it is shown in: *Show verify report*
-/// the bottom panel, *Add tool* (a new item's editor) the inspector, *Show parts* the job
-/// tree.
+/// the bottom panel, *Add tool* (a new item's editor) the inspector; the job tree stays as it
+/// is (the ribbon has no button that only selects a node of it, M2d.3).
 #[test]
 fn show_buttons_open_their_panel() {
     let (mut h, _) = with_store(None);
@@ -219,8 +219,7 @@ fn show_buttons_open_their_panel() {
     assert!(s.shell().is_collapsed(Pane::Tree));
     s.click("Geometry");
     s.pick_file("Import part…", PART_PATH);
-    s.click("Show parts");
-    assert!(!s.shell().is_collapsed(Pane::Tree));
+    assert!(s.shell().is_collapsed(Pane::Tree));
 }
 
 /// The layout is stored when a panel collapses, and the next start shows it so, with the

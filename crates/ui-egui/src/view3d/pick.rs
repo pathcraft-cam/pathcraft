@@ -20,9 +20,14 @@
 //! * a line behind a part's surface (by more than the radius) is hidden by it and not picked;
 //! * only what is drawn is picked: solids while *Part* is on, toolpath classes the legend shows
 //!   (of the operation shown alone, when one is, M2b.21), during playback the path run so far
-//!   (instead of the preview).
+//!   (instead of the preview);
+//! * only the kinds the selection filter lets through are picked (M2c.12, [`super::filter`]);
+//!   the rules above apply among them, and a part the filter leaves out still hides what lies
+//!   behind it while it is drawn.
 
 use super::camera::Camera;
+use super::filter::PickKind;
+use super::filter::PickKinds;
 use super::playback::SimData;
 use super::scene::Bounds;
 use super::scene::Drawing;
@@ -194,11 +199,15 @@ fn near_lines<'a>(
     )
 }
 
-/// What a pick looks at: whether solids are drawn, which toolpath classes are hidden, and the
-/// playback path when one is open (it replaces the preview).
+/// What a pick looks at: whether solids are drawn, which toolpath classes are hidden, the
+/// playback path when one is open (it replaces the preview), and the kinds the selection
+/// filter lets through.
 #[derive(Debug, Clone, Copy)]
 pub struct PickFilter<'a> {
+    /// Solids are drawn (*Part* is on): they are picked, and hide what lies behind them.
     pub solids: bool,
+    /// The kinds picked (M2c.12): a kind left out is not picked, whatever is drawn.
+    pub kinds: PickKinds,
     pub hidden: &'a [MoveClass],
     /// Only this operation's preview segments are drawn (M2b.21: the others hidden); dimmed
     /// ones are drawn and picked.
@@ -436,11 +445,12 @@ impl PickScene {
         let mut best: Option<Near> = None;
         // A drawing whose scene does not say which chords make which curve has no contours to
         // pick.
+        let contours = filter.kinds.contains(PickKind::Contour);
         for (k, d) in self
             .drawings
             .iter()
             .enumerate()
-            .filter(|(_, d)| !d.curves.is_empty())
+            .filter(|(_, d)| contours && !d.curves.is_empty())
         {
             let boxes = self.drawing_boxes.get(k).map_or(&[][..], Vec::as_slice);
             let lines = near_lines(boxes, &plane, p, tol, d.lines.len()).filter_map(|i| {
@@ -449,7 +459,9 @@ impl PickScene {
             });
             scan(&plane, p, tol, lines, 0, k, &mut best);
         }
+        let segments = filter.kinds.contains(PickKind::Segment);
         match filter.playback {
+            _ if !segments => {}
             Some((sim, upto)) => {
                 let rapids = !filter.hidden.contains(&MoveClass::Rapid);
                 let n = sim.classes.len();
@@ -510,9 +522,10 @@ impl PickScene {
                 Some((sim, _)) => playback_segment(sim, n.index)?,
                 None => preview_segment(self.toolpath.as_ref()?, n.index)?,
             })),
-            (None, Some((i, _))) => Some(Picked::Part {
+            (None, Some((i, _))) if filter.kinds.contains(PickKind::Part) => Some(Picked::Part {
                 id: self.solids.get(i)?.id.clone(),
             }),
+            (None, Some(_)) => None,
             (None, None) => None,
         }
     }

@@ -13,11 +13,14 @@
 //! [`failed`] (M2b.13) draws a program the oracle failed dimmed, with its findings marked, and
 //! a toolpath an edit made stale dimmed. M2b.21 makes the preview readable: the view buttons
 //! carry their names, one operation can be shown alone or with the others dimmed
-//! ([`OperationFocus`], a mask like the legend's), and rapids are drawn dashed.
+//! ([`OperationFocus`], a mask like the legend's), and rapids are drawn dashed. The selection
+//! [`filter`] (M2c.12), a button over the canvas's top right corner, chooses which kinds a click
+//! and the hover pick.
 
 pub mod buffers;
 pub mod camera;
 pub mod failed;
+pub mod filter;
 #[cfg(feature = "wgpu")]
 pub mod gpu;
 pub mod pick;
@@ -26,6 +29,9 @@ pub mod region;
 pub mod scene;
 pub mod timeline;
 
+use filter::PickKind;
+use filter::PickKinds;
+use filter::SelectionFilter;
 use pick::PickFilter;
 use pick::PickScene;
 use pick::Picked;
@@ -218,6 +224,11 @@ impl ViewSelection {
 /// mode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Choosing {
+    /// The operation as the banner names it (`pocket`, `the new drill`).
+    pub op: String,
+    /// What the operation can use ([`filter::usable_by`]): the selection filter keeps to these
+    /// while it is chosen (M2c.12).
+    pub usable: PickKinds,
     /// The drawing whose contours are chosen.
     pub part: String,
     /// The chosen curves (`geometry.select.curves` indices), ascending.
@@ -228,9 +239,9 @@ pub struct Choosing {
 
 impl Choosing {
     /// What lies under `ndc` that the mode can use: a contour of its drawing, nothing else (no
-    /// part, no toolpath segment, no other drawing's contour). This is the one place that
-    /// decides what is pickable while an operation's geometry is chosen; M2c.12's selection
-    /// filter narrows it to the kinds the operation can use.
+    /// part, no toolpath segment, no other drawing's contour), while the selection filter's
+    /// `kinds` (M2c.12, narrowed to what the operation can use) let contours through. This is
+    /// the one place that decides what is pickable while an operation's geometry is chosen.
     pub fn pick(
         &self,
         scene: &PickScene,
@@ -238,7 +249,11 @@ impl Choosing {
         aspect: f64,
         ndc: [f64; 2],
         tol: f64,
+        kinds: PickKinds,
     ) -> Option<Picked> {
+        if !kinds.and(self.usable).contains(PickKind::Contour) {
+            return None;
+        }
         let p = scene.pick_contour(camera, aspect, ndc, tol, &self.part)?;
         self.pickable(&p).then_some(p)
     }
@@ -270,6 +285,8 @@ struct HoverKey {
     focus: OpFocus,
     /// The drawing whose contours are being chosen (M2d.1): it picks only those.
     choosing: Option<String>,
+    /// The kinds the selection filter lets through (M2c.12).
+    kinds: PickKinds,
 }
 
 /// What the view shows.
@@ -348,6 +365,8 @@ pub struct View3d {
     choosing: Option<Choosing>,
     /// The area the operation being chosen for would cut, shaded under its contours (M2d.2).
     cut_region: Option<Arc<region::CutRegion>>,
+    /// Which kinds a click and the hover pick (M2c.12).
+    filter: SelectionFilter,
 }
 
 impl Default for View3d {
@@ -393,6 +412,7 @@ impl View3d {
             fit_next: false,
             choosing: None,
             cut_region: None,
+            filter: SelectionFilter::default(),
         }
     }
 
@@ -616,14 +636,32 @@ impl View3d {
     }
 
     /// The contours being chosen (M2d.1), set by the shell every frame from its mode; `None`
-    /// ends the choosing.
+    /// ends the choosing. The selection filter follows (M2c.12): narrowed to what the
+    /// operation can use when the choosing starts (or what it can use changes), restored to the
+    /// filter from before when it ends, however it ends.
     pub fn set_choosing(&mut self, choosing: Option<Choosing>) {
         if self.choosing.as_ref().map(|c| &c.part) != choosing.as_ref().map(|c| &c.part) {
             // What the pointer is over is picked again under the new rules.
             self.hover = None;
             self.hover_key = None;
         }
+        match (&self.choosing, &choosing) {
+            (_, None) => self.filter.restore(),
+            (Some(old), Some(new)) if old.usable == new.usable => {}
+            (_, Some(new)) => self.filter.narrow(new.usable),
+        }
         self.choosing = choosing;
+    }
+
+    /// The selection filter (M2c.12).
+    pub fn selection_filter(&self) -> &SelectionFilter {
+        &self.filter
+    }
+
+    /// Switches a kind of the selection filter on or off, as its checkbox does; switching on a
+    /// kind the operation whose geometry is chosen cannot use is refused (`false`).
+    pub fn set_pick_kind(&mut self, kind: PickKind, on: bool) -> bool {
+        self.filter.set(kind, on)
     }
 
     /// The contours being chosen, while an operation's geometry is chosen (M2d.1).
@@ -648,8 +686,16 @@ impl View3d {
     /// run so far); while an operation's contours are chosen, only what [`Choosing::pick`]
     /// lets it pick.
     pub fn pick(&mut self, ndc: [f64; 2], tol: f64) -> Option<Picked> {
+        let kinds = self.filter.kinds();
         if let Some(c) = &self.choosing {
-            return c.pick(self.pick.as_ref()?, &self.camera, self.aspect, ndc, tol);
+            return c.pick(
+                self.pick.as_ref()?,
+                &self.camera,
+                self.aspect,
+                ndc,
+                tol,
+                kinds,
+            );
         }
         let focus = self.op_focus();
         let only = match (&self.focus, focus.only && focus.slot != 0) {
@@ -658,6 +704,7 @@ impl View3d {
         };
         let filter = PickFilter {
             solids: self.show_part,
+            kinds,
             hidden: &self.hidden,
             only_op: only,
             off_ops: &self.off,
@@ -1106,6 +1153,7 @@ impl View3d {
         self.paint_marker(ui, rect);
         self.paint_picks(ui, rect);
         self.paint_overlay(ui, rect);
+        self.filter_ui(ui, rect);
         let action = self.playback_bar(ui, rect);
         if !self.gpu {
             #[cfg(not(feature = "wgpu"))]
@@ -1192,6 +1240,7 @@ impl View3d {
                         .map(|p| p.data.segments_at(p.player.position())),
                     focus: self.op_focus(),
                     choosing: self.choosing.as_ref().map(|c| c.part.clone()),
+                    kinds: self.filter.kinds(),
                 };
                 if self.hover_key.as_ref() != Some(&key) {
                     let tol = self.pick_tolerance(rect.height());
@@ -1518,7 +1567,10 @@ fn line_sample(ui: &mut Ui, color: egui::Color32, dashed: bool) {
     }
 }
 
+mod filter_button;
 mod overlay;
+pub use filter_button::FILTER;
+pub use filter_button::filter_rect;
 pub use overlay::ViewNotice;
 pub use overlay::triad_rect;
 
@@ -1530,6 +1582,9 @@ pub(crate) mod playback_tests;
 
 #[cfg(test)]
 mod pick_tests;
+
+#[cfg(test)]
+mod filter_tests;
 
 #[cfg(test)]
 pub(crate) mod readability_tests;

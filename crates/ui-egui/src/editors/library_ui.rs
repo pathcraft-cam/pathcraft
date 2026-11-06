@@ -129,12 +129,12 @@ impl Shell {
     fn library_overview(&mut self, ui: &mut Ui) {
         let lib = self.tool_library().clone();
         let kept = self.library_kept();
+        // Where the library came from and how many tools it holds are states; what it is for
+        // is in their tooltips (M2d.3).
         match lib.origin {
-            Origin::Demo => theme::hint(
-                ui,
-                "The demo tools of a fresh installation. Save your own tools here from a job.",
-            ),
-            Origin::Stored => theme::hint(ui, "Your tools, kept from job to job."),
+            Origin::Demo => theme::hint(ui, "The demo tools of a fresh installation")
+                .on_hover_text("Save your own tools here from a job."),
+            Origin::Stored => theme::hint(ui, "Your tools, kept from job to job"),
             Origin::Unreadable => theme::status(
                 ui,
                 theme::Severity::Warning,
@@ -146,18 +146,12 @@ impl Shell {
             theme::status(ui, theme::Severity::Warning, why);
         }
         if lib.tools.is_empty() {
-            theme::hint(
-                ui,
-                "No tools yet: select a tool of the job and Save to library.",
-            );
+            theme::hint(ui, "No tools yet")
+                .on_hover_text("Select a tool of the job and Save to library.");
         } else {
-            theme::hint(
-                ui,
-                format!(
-                    "{} tools. Add to job copies one into the job, which keeps its own copy; an \
-                     operation's Tool choice offers them too.",
-                    lib.tools.len()
-                ),
+            theme::hint(ui, format!("{} tools", lib.tools.len())).on_hover_text(
+                "Add to job copies one into the job, which keeps its own copy; an operation's \
+                 Tool choice offers them too.",
             );
         }
         if lib.tools.iter().any(is_demo) {
@@ -312,13 +306,12 @@ impl Shell {
         };
         let kept = self.library_kept();
         let mut apply = None;
-        theme::group(ui, "T number", |ui| {
-            theme::hint(
-                ui,
-                "Optional: a job gives the tool this number when no other tool of the job has \
-                 it, else the next free one. Leave it empty for none.",
-            );
-            theme::text_field(ui, tool_library::NUMBER_FIELD, &mut text, "none");
+        // What the number is for, in the title's tooltip and the field's description (M2d.3).
+        const ABOUT: &str = "Optional: a job gives the tool this number when no other tool of \
+                             the job has it, else the next free one. Leave it empty for none.";
+        theme::group_about(ui, None, "T number", Some(ABOUT), |ui| {
+            let r = theme::text_field(ui, tool_library::NUMBER_FIELD, &mut text, "none");
+            theme::describe_field(ui, r, None, Some(ABOUT));
             let parsed = tool_library::parse_number(&text);
             let why = match (&kept, &parsed) {
                 (Err(why), _) => Some((*why).to_owned()),

@@ -837,21 +837,19 @@ impl Shell {
             &format!("Operation {}", crate::labels::op_name(id, &kind)),
         );
         if let Some(st) = self.op_status_view(id) {
-            theme::icon_text(ui, st.icon, st.color, format!("Status: {}", st.text));
-            // The switch is the eye on the operation's row in the job tree (M2d.4), not here.
-            if self.op_status(id) == Some(crate::OpStatus::Disabled) {
-                theme::hint(
-                    ui,
-                    "Not calculated and not in the program; its stock is left to the next \
-                     operation uncut. The eye on its row in the job tree switches it on.",
-                );
-            }
-            if matches!(self.op_status(id), Some(crate::OpStatus::NotVerified(_))) {
-                theme::hint(
-                    ui,
+            // The status stays in view; what it means, in its tooltip (M2d.3). The switch is
+            // the eye on the operation's row in the job tree (M2d.4), not here.
+            let what = match self.op_status(id) {
+                Some(crate::OpStatus::Disabled) => Some(OP_DISABLED),
+                Some(crate::OpStatus::NotVerified(_)) => Some(
                     "The program failed verification; no blocking finding listed is in this \
                      operation's lines. The Verify tab lists them by operation.",
-                );
+                ),
+                _ => None,
+            };
+            let r = theme::icon_text(ui, st.icon, st.color, format!("Status: {}", st.text));
+            if let Some(w) = what {
+                r.on_hover_text(w);
             }
         }
         // In words, display only (rule 7: the value is the operation's, never assumed).
@@ -1316,20 +1314,17 @@ impl Shell {
         });
         editor_heading(ui, Icon::Tool, "New tool");
         // Or a copy of one of the user's library (M2d.8): its window, where Add to job copies
-        // it.
-        ui.horizontal_wrapped(|ui| {
-            theme::hint(ui, "Or copy one of your library's:");
-            if ui
-                .add(ActionButton::new(crate::tool_library::FROM_LIBRARY).icon(Icon::Library))
-                .on_hover_text(
-                    "Opens your tool library: Add to job copies a tool from it into the job \
-                     (runs nothing itself)",
-                )
-                .clicked()
-            {
-                self.open_library_window();
-            }
-        });
+        // it. The button says so in its tooltip, without a note beside it (M2d.3).
+        if ui
+            .add(ActionButton::new(crate::tool_library::FROM_LIBRARY).icon(Icon::Library))
+            .on_hover_text(
+                "Or copy one of your library's: opens your tool library, where Add to job \
+                 copies a tool from it into the job (runs nothing itself)",
+            )
+            .clicked()
+        {
+            self.open_library_window();
+        }
         let place = Place::Append("/tools".to_owned());
         let (built, cancel) = self.form_ui_with(
             ui,
@@ -1502,6 +1497,11 @@ pub(crate) fn cancel_label(apply: &str) -> String {
 }
 
 /// The status line of a changed editor's footer.
+/// What a switched-off operation's status means (M2d.4), in the tooltip of its editor's status
+/// line (M2d.3) and as its accessibility description.
+pub(crate) const OP_DISABLED: &str = "Not calculated and not in the program; its stock is left \
+     to the next operation uncut. The eye on its row in the job tree switches it on.";
+
 pub(crate) const UNSAVED: &str = "Unsaved changes";
 /// The status line of an unchanged editor's footer.
 pub(crate) const SAVED: &str = "No unsaved changes";
@@ -1682,6 +1682,13 @@ fn footer_ui(
 /// It carries no mark of unsaved changes: the editor's footer says whether there are any, and
 /// each changed field is marked where it is (M2d.5, [`crate::form`]).
 pub(crate) fn editor_heading(ui: &mut Ui, icon: Icon, text: &str) {
+    editor_heading_about(ui, icon, text, None);
+}
+
+/// [`editor_heading`] that says in its tooltip, and as its accessibility description, what
+/// the item is (`about`): the note that stood under it before M2d.3, when the inspector showed
+/// every explanation and crowded its fields.
+pub(crate) fn editor_heading_about(ui: &mut Ui, icon: Icon, text: &str, about: Option<&str>) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = theme::space::S;
         theme::icon(
@@ -1691,15 +1698,19 @@ pub(crate) fn editor_heading(ui: &mut Ui, icon: Icon, text: &str) {
             theme::color::ACCENT_STROKE,
         );
         let label = format!("Inspector: {text}");
-        theme::title(ui, text)
-            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label.clone()));
+        let r = theme::title(ui, text);
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label.clone()));
+        if let Some(a) = about {
+            r.on_hover_text(a);
+        }
     });
 }
 
 /// The title above an inspector that edits nothing in a form (M2b.17): the machine, whose
-/// choice applies at once, a library tool, the groups of tools and parts, a program.
-pub(crate) fn selection_header(ui: &mut Ui, icon: Icon, text: &str) {
-    editor_heading(ui, icon, text);
+/// choice applies at once, a library tool, the groups of tools and parts, a program. `about`
+/// says what it is, in the title's tooltip ([`editor_heading_about`]).
+pub(crate) fn selection_header(ui: &mut Ui, icon: Icon, text: &str, about: Option<&str>) {
+    editor_heading_about(ui, icon, text, about);
 }
 
 #[cfg(test)]

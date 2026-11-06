@@ -7,6 +7,8 @@
 //! per state, tooltips in plain words first, and no "Verify a file" until the app has it.
 //! M2c.9: it holds buttons only, no field, drop-down or checkbox; the machine of a new job is
 //! changed on the Machine node, a part's units in its inspector, and no path is typed.
+//! M2d.3: no notes under or beside its buttons (what they said is in the tooltips), and no
+//! button that only selects a node of the job tree.
 
 use crate::BottomTab;
 
@@ -218,7 +220,6 @@ fn every_ribbon_button_says_what_it_does_and_which_commands_it_runs() {
         "Add tool",
         crate::tool_library::OPEN,
         "Import part…",
-        "Show parts",
         "Add facing",
         "Add profile",
         "Add pocket",
@@ -247,7 +248,19 @@ fn the_tooltip_names_the_action_its_command_and_why_it_is_disabled() {
     h.run();
     order(
         &h,
-        "Starts an empty job for the first machine of the library (named beside it)",
+        "Starts an empty job for the first machine of the library (or the preferences'",
+        "Runs job.new",
+    );
+    // With a machine library: the machine a new job is for, after the words and before the
+    // command (M2d.3: a note beside the button before).
+    let mut lib = harness_sized(shell_with(MemHost::default()), TALL);
+    let first = lib.state().ws.new_machine.clone();
+    assert!(!first.is_empty());
+    lib.get_by_label("New job").hover();
+    lib.run();
+    order(
+        &lib,
+        &format!("{}{first}", crate::ribbon::NEW_JOB_FOR),
         "Runs job.new",
     );
 
@@ -278,24 +291,21 @@ fn in_ribbon<'a>(
         .unwrap_or_else(|| panic!("no {label} in the ribbon"))
 }
 
-/// The buttons that run no command show a panel's tab, select a node of the job tree (the
-/// parts) or open the tool library's window; Simulate is the 3D view's, under its name, and "Open the Verify
-/// tab" the program node's (M2b.19).
+/// The buttons that run no command show a panel's tab or open the tool library's window (none
+/// only selects a node of the job tree, M2d.3); Simulate is the 3D view's, under its name, and
+/// "Open the Verify tab" the program node's (M2b.19).
 #[test]
-fn the_ribbon_shows_parts_the_report_and_plays_back() {
+fn the_ribbon_shows_the_report_opens_the_library_and_plays_back() {
     let mut h = calculated();
-    open_tab(&mut h, RibbonTab::Geometry);
     let before = h.state().log().len();
-    h.get_by_label("Show parts").click();
-    h.run();
-    assert_eq!(h.state().selection(), &crate::Selection::Parts);
+    let selected = h.state().selection().clone();
     // The tool library opens in its window (M2d.8), the job tree as it was.
     open_tab(&mut h, RibbonTab::Job);
     assert!(h.query_by_label("Library tool flat6.35").is_none());
     h.get_by_label(crate::tool_library::OPEN).click();
     h.run();
     assert!(h.state().library_window_open());
-    assert_eq!(h.state().selection(), &crate::Selection::Parts);
+    assert_eq!(h.state().selection(), &selected);
     h.get_by_label("Library tool flat6.35");
     h.get_by_label(crate::tool_library::CLOSE).click();
     h.run();
@@ -630,7 +640,17 @@ fn a_new_job_is_for_the_first_machine_and_the_machine_node_changes_it() {
         .nth(1)
         .unwrap_or_default();
     assert_eq!(h.state().ws.new_machine, first);
-    h.get_by_label(&format!("For {first}"));
+    // The machine is named in New job's tooltip and description, not beside it (M2d.3).
+    let note = format!("{}{first}", crate::ribbon::NEW_JOB_FOR);
+    assert!(h.query_by_label(&note).is_none(), "a note beside New job");
+    let about = crate::harness::description(&h, "New job");
+    assert!(about.ends_with(&note), "{about}");
+    h.get_by_label("New job").hover();
+    h.run();
+    h.get_by_label(&note);
+    // The pointer away again: the tooltip names New job too.
+    h.hover_at(pos2(1.0, 400.0));
+    h.run();
     let mut s = Script::new(&mut h);
     s.click("New job");
     let machine = |s: &Script<'_, '_>| {
@@ -758,4 +778,137 @@ fn calculate_setup_shows_with_more_than_one_setup() {
     let node = h.get_by_label("Calculate setup");
     assert!(!node.accesskit_node().is_disabled());
     check_groups(&mut h);
+}
+
+/// The texts that stood under or beside ribbon buttons before M2d.3, now in their tooltips.
+const OLD_NOTES: [&str; 11] = [
+    "(change it on the Machine node)",
+    "STL, 3MF, STEP, DXF, SVG",
+    "in the file's units (STL: mm);",
+    "a part's units are in its inspector",
+    "Move, rotate, scale, mirror: select a part,",
+    "then edit its transform in the inspector",
+    "The bar at the foot of the 3D view:",
+    "the program by operation, play, step,",
+    "speed, and the simulated stock",
+    "Every program is verified when it is calculated",
+    "1 part",
+];
+
+/// The texts in the ribbon's band that are no button: group names, and the states of the
+/// Simulation and Export tabs.
+fn band_texts(h: &Harness<'_, Shell>) -> Vec<String> {
+    let band = band(h);
+    h.query_all_by_role(Role::Label)
+        .filter(|n| band.contains(n.rect().center()))
+        .filter_map(|n| {
+            let n = n.accesskit_node();
+            n.label().filter(|l| !l.is_empty()).or_else(|| n.value())
+        })
+        .collect()
+}
+
+/// M2d.3 (the owner's UI review 3, point 1): the ribbon holds no notes. Without a job and with a
+/// calculated one, on every tab, the texts in its band are its groups' names and, on the
+/// Simulation and Export tabs, the states the user must see (the setup's verification, the
+/// export state); what a note said is in its button's tooltip and description.
+#[test]
+fn the_ribbon_holds_no_notes() {
+    for (job, mut h) in [("no job", harness(shell())), ("calculated", calculated())] {
+        for tab in RibbonTab::ALL {
+            open_tab(&mut h, tab);
+            let names = groups(tab, setups(&h));
+            let states: Vec<String> = band_texts(&h)
+                .into_iter()
+                .filter(|t| !names.contains(&t.as_str()))
+                .collect();
+            for t in &states {
+                assert!(!OLD_NOTES.contains(&t.as_str()), "{job} {tab:?}: {t}");
+            }
+            match (job, tab) {
+                ("calculated", RibbonTab::Simulation) => {
+                    assert_eq!(states, ["Setup top verified"], "{job} {tab:?}");
+                }
+                ("calculated", RibbonTab::Export) => {
+                    assert_eq!(states.len(), 1, "{job} {tab:?}: {states:?}");
+                    assert!(states[0].starts_with("Ready: setup top"), "{states:?}");
+                }
+                (_, RibbonTab::Simulation | RibbonTab::Export) => {
+                    assert!(states.len() <= 1, "{job} {tab:?}: {states:?}");
+                }
+                _ => assert!(states.is_empty(), "{job} {tab:?}: {states:?}"),
+            }
+        }
+    }
+    // What the notes said, in the buttons' descriptions (and tooltips, [`hover_ui`]).
+    let mut h = calculated();
+    open_tab(&mut h, RibbonTab::Job);
+    let about = |label: &str| crate::harness::description(&h, label);
+    let in_band = |h: &Harness<'_, Shell>, label: &str| {
+        in_ribbon(h, label)
+            .accesskit_node()
+            .description()
+            .unwrap_or_default()
+    };
+    let mut h2 = calculated();
+    open_tab(&mut h2, RibbonTab::Geometry);
+    let import = in_band(&h2, "Import part…");
+    for words in [
+        "STL, 3MF, STEP, DXF or SVG",
+        "STL in mm",
+        "changed in its inspector",
+    ] {
+        assert!(import.contains(words), "{import}");
+    }
+    open_tab(&mut h2, RibbonTab::Simulation);
+    let simulate = in_band(&h2, crate::ribbon::SIMULATE);
+    assert!(
+        simulate.contains("the bar at the foot of the 3D view"),
+        "{simulate}"
+    );
+    let report = in_band(&h2, crate::editors::SHOW_REPORT);
+    assert!(
+        report.contains("verified when it is calculated"),
+        "{report}"
+    );
+    assert!(
+        about("New job").contains("Machine node"),
+        "{}",
+        about("New job")
+    );
+}
+
+/// M2d.3: no ribbon button only selects a node of the job tree (the tree does that; *Show
+/// parts* went). Each enabled button of the calculated job that runs no command, clicked on
+/// its own, leaves the selection as it was or opens a new item's editor, never selects a node
+/// of the job.
+#[test]
+fn no_ribbon_button_only_selects_a_node_of_the_job_tree() {
+    let mut h = calculated();
+    let mut local = Vec::new();
+    for tab in RibbonTab::ALL {
+        open_tab(&mut h, tab);
+        for (label, _) in buttons(&h, false) {
+            let enabled = h
+                .query_all_by_label(&label)
+                .any(|n| !n.accesskit_node().is_disabled());
+            if enabled && runs(&label) == "Runs no command" {
+                local.push((tab, label));
+            }
+        }
+    }
+    assert!(local.len() >= 3, "{local:?}");
+    for (tab, label) in local {
+        let mut h = calculated();
+        open_tab(&mut h, tab);
+        let before = h.state().selection().clone();
+        in_ribbon(&h, &label).click();
+        h.run();
+        let after = h.state().selection().clone();
+        use crate::Selection as S;
+        assert!(
+            after == before || matches!(after, S::NewSetup | S::NewTool | S::NewOp(_)),
+            "{label} selected {after:?} (was {before:?})"
+        );
+    }
 }

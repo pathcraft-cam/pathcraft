@@ -2,9 +2,10 @@
 //! *Preferences…* or with *Ctrl+,* (not while typing), for how the shell behaves between jobs:
 //!
 //! * **Tooltips**: when they show, as egui's tooltip delay ([`Tooltips`]: at once, after a short
-//!   delay, which is egui's own, or after a long one), and whether the hint lines under an
-//!   editor's fields show ([`hints_shown`]; a field's error, the place its value came from and
-//!   its value in the second unit always show).
+//!   delay, which is egui's own, or after a long one), and whether an editor's fields say what
+//!   they are for in their tooltips ([`hints_shown`]; the hints are no lines under the fields
+//!   since M2d.3; a field's error, its state note, the place its value came from and its value
+//!   in the second unit always show under it).
 //! * **New jobs**: the machine *New job* (and a part imported without a job) starts for, from
 //!   the machine library; and the stock material a new setup's editor starts with, from the
 //!   job format's materials (none: the editor asks, as before). The machine chosen beside
@@ -69,7 +70,7 @@ pub const CHOOSE_PARTS: &str = "Choose parts folder…";
 pub const CLEAR_PARTS: &str = "Clear parts folder";
 /// The dialog's choices and fields, by their accessibility labels.
 pub const TOOLTIPS: &str = "Tooltips";
-pub const HINTS: &str = "Hints under fields";
+pub const HINTS: &str = "Hints in tooltips";
 pub const MACHINE: &str = "Default machine";
 pub const MATERIAL: &str = "Default material";
 pub const MATERIAL_NAME: &str = "Default material name";
@@ -246,7 +247,7 @@ fn valid_folder(s: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prefs {
     pub tooltips: Tooltips,
-    /// The hint lines under an editor's fields show.
+    /// An editor's fields say what they are for in their tooltips (their hints, M2d.3).
     pub hints: bool,
     /// The machine of a new job (`None`: the library's first).
     pub machine: Option<String>,
@@ -355,7 +356,7 @@ impl Prefs {
         match v.get("hints") {
             None => {}
             Some(Value::Bool(b)) => prefs.hints = *b,
-            Some(x) => bad("`hints`", x, "true or false", "the hints under fields show"),
+            Some(x) => bad("`hints`", x, "true or false", "the fields' hints show"),
         }
         let section = |key: &str, problems: &mut Vec<String>| match v.get(key) {
             None => None,
@@ -425,13 +426,14 @@ fn shown(v: &Value) -> String {
     }
 }
 
-/// Where the shell keeps whether the hints under fields show, for the forms (in the context's
+/// Where the shell keeps whether the fields' hints show, for the forms (in the context's
 /// temporary data, written every frame).
 fn hints_id() -> egui::Id {
     egui::Id::unique("pathcraft_prefs_hints_hidden")
 }
 
-/// Whether the hint lines under an editor's fields show (the preference; true without one).
+/// Whether an editor's fields say what they are for (their hints) in their tooltips and
+/// accessibility descriptions (the preference; true without one).
 pub fn hints_shown(ctx: &egui::Context) -> bool {
     !ctx.data(|d| d.get_temp::<bool>(hints_id()).unwrap_or(false))
 }
@@ -723,11 +725,10 @@ impl Shell {
             )
             .show(ctx, |ui| {
                 ui.set_width(460.0f32.min(ctx.content_rect().width() - 64.0).max(240.0));
-                theme::heading(ui, "Preferences");
-                theme::hint(
-                    ui,
-                    "How PathCraft behaves between jobs. Nothing changes in the open job; \
-                     Apply preferences applies them.",
+                // What the dialog is for, in the heading's tooltip (M2d.3).
+                theme::heading(ui, "Preferences").on_hover_text(
+                    "How PathCraft behaves between jobs. Nothing changes in the open job; Apply \
+                     preferences applies them.",
                 );
                 ui.add_space(theme::space::S);
                 tooltips_group(ui, &mut draft);
@@ -835,7 +836,7 @@ fn tooltips_group(ui: &mut Ui, draft: &mut Draft) {
         theme::field_row(
             ui,
             theme::FieldRow::new(HINTS)
-                .hint("The dimmed line under an editor's field that says what it is for"),
+                .about("What an editor's field is for, at the start of its tooltip"),
             |ui, _| {
                 let r = ui.add(egui::Checkbox::without_text(&mut draft.hints));
                 let value = draft.hints;
@@ -848,7 +849,9 @@ fn tooltips_group(ui: &mut Ui, draft: &mut Draft) {
 }
 
 fn new_job_group(ui: &mut Ui, draft: &mut Draft, ids: &[String]) {
-    theme::group_with(ui, Some(Icon::NewJob), "New jobs", |ui| {
+    let about = "New job starts a job for the default machine; a new setup's editor starts with \
+                 the default material.";
+    theme::group_about(ui, Some(Icon::NewJob), "New jobs", Some(about), |ui| {
         let first = ids.first().map(String::as_str).unwrap_or("none");
         let mut options = vec![(String::new(), format!("{FIRST_MACHINE} ({first})"))];
         options.extend(ids.iter().map(|id| (id.clone(), id.clone())));
@@ -868,18 +871,13 @@ fn new_job_group(ui: &mut Ui, draft: &mut Draft, ids: &[String]) {
             theme::field_row(
                 ui,
                 theme::FieldRow::new(MATERIAL_NAME)
-                    .hint(hint)
+                    .about(hint)
                     .required(true),
                 |ui, w| {
                     theme::text_edit(ui, &mut draft.material_name, MATERIAL_NAME, "required", w);
                 },
             );
         }
-        theme::hint(
-            ui,
-            "New job starts a job for the default machine; a new setup's editor starts with \
-             the default material.",
-        );
     });
 }
 
@@ -911,7 +909,7 @@ fn folders_group(ui: &mut Ui, draft: &mut Draft, dialog: Result<(), &str>) -> Op
             let shown = slot
                 .clone()
                 .unwrap_or_else(|| "Not set: beside the last file used".to_owned());
-            theme::field_row(ui, theme::FieldRow::new(label).hint(what), |ui, _| {
+            theme::field_row(ui, theme::FieldRow::new(label).about(what), |ui, _| {
                 ui.vertical(|ui| {
                     ui.add(egui::Label::new(&shown).wrap());
                     ui.horizontal(|ui| {

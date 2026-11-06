@@ -275,18 +275,18 @@ fn tab_reaches_the_ribbon_in_order() {
 
     // Enter on a tab selects it; Space on a button presses it.
     let mut h = pocket();
-    while focused_label(&h) != "Geometry" {
+    while focused_label(&h) != "Toolpaths" {
         h.key_press(Key::Tab);
         h.run();
     }
     key(&mut h, Key::Enter);
-    assert_eq!(h.state().ribbon_tab(), RibbonTab::Geometry);
-    while focused_label(&h) != "Show parts" {
+    assert_eq!(h.state().ribbon_tab(), RibbonTab::Toolpaths);
+    while focused_label(&h) != "Add facing" {
         h.key_press(Key::Tab);
         h.run();
     }
     key(&mut h, Key::Space);
-    assert_eq!(h.state().selection(), &Selection::Parts);
+    assert_eq!(h.state().selection(), &Selection::NewOp("facing".into()));
 }
 
 /// The focus rules (`actions::When`): with a row of the tree focused, the arrows are the

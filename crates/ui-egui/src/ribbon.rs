@@ -10,7 +10,14 @@
 //! is), its keys, and last, dimmed, its commands (from [`crate::actions`], the table the UI
 //! tests check every action against; D60 keeps them visible).
 //!
-//! The ribbon holds buttons only (M2c.9): no text field, drop-down or checkbox on any tab.
+//! The ribbon holds buttons only (M2c.9): no text field, drop-down or checkbox on any tab, and
+//! no note under or beside a button (M2d.3, the owner's UI review 3: they crowded it). What a
+//! note said is in the button's tooltip: *New job*'s machine, *Import part…*'s formats and
+//! units, what *Simulate*'s bar holds, that every program is verified when it is calculated.
+//! A group's column beside its large button holds small buttons and states the user must see
+//! (the setup's verification, the export state and what the last export wrote), nothing else.
+//! No ribbon button only selects a node of the job tree (M2d.3: the tree does that): each runs
+//! commands or opens an editor, a window or a tab of the bottom panel.
 //! What a button would need typed or chosen is in the inspector: a new job is for the first
 //! machine of the library, changed on the job tree's Machine node, and is named in the job's
 //! inspector (nothing selected); a part is read in the units its file states (STL in mm) and
@@ -23,11 +30,12 @@
 //!
 //! The groups ([`groups`]; each name is a label of its own):
 //!
-//! * Job: New (New job, and the machine it is for), File (Open… with the file dialog, Save,
+//! * Job: New (New job; the machine it is for in its tooltip), File (Open… with the file dialog, Save,
 //!   Save as…, Open recent), History (Undo, Redo), Setups (Add setup, Remove setup), Tools
 //!   (Add tool, Tool library…: the window of [`crate::tool_library`], M2d.8), Preferences (Preferences…, the dialog of [`crate::prefs`]);
-//! * Geometry: Import (Import part… with the file dialog, and the formats it reads), Parts
-//!   (where a part is moved, rotated, scaled and mirrored);
+//! * Geometry: Import (Import part… with the file dialog; the formats it reads in its
+//!   tooltip). A part is moved, rotated, scaled and mirrored in its inspector, selected in the
+//!   job tree;
 //! * Toolpaths: Add 2D, and Add 3D once the job format has 3D operations (one button per
 //!   operation kind), and Calculate (Calculate setup) while the job has more than one setup:
 //!   with one, the strip's Calculate all is the same action. The run order is the job tree's
@@ -71,6 +79,10 @@ pub const OP_KINDS: [(&str, &str); 7] = [
 /// The operation kinds of the Add 3D group (M3.10); the others are in Add 2D.
 pub const KINDS_3D: [&str; 3] = ["zlevel", "dropcutter", "waterline"];
 
+/// The start of *New job*'s note in its tooltip and description: "For generic-grbl-300x300"
+/// (M2d.3; a line beside the button before).
+pub const NEW_JOB_FOR: &str = "For ";
+
 /// The Simulation tab's playback: the 3D view's Simulate, under the same name (M2b.19).
 pub const SIMULATE: &str = "Simulate";
 
@@ -93,7 +105,7 @@ pub fn entry_point(tab: RibbonTab) -> &'static str {
 pub fn groups(tab: RibbonTab, setups: usize) -> Vec<&'static str> {
     match tab {
         RibbonTab::Job => vec!["New", "File", "History", "Setups", "Tools", "Preferences"],
-        RibbonTab::Geometry => vec!["Import", "Parts"],
+        RibbonTab::Geometry => vec!["Import"],
         RibbonTab::Toolpaths => {
             let mut g = vec!["Add 2D"];
             if OP_KINDS.iter().any(|(k, _)| KINDS_3D.contains(k)) {
@@ -124,7 +136,6 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         crate::tool_library::OPEN => Icon::Library,
         crate::prefs::PREFERENCES => Icon::Preferences,
         "Import part…" => Icon::Import,
-        "Show parts" => Icon::Part,
         "Add facing" => Icon::Facing,
         "Add profile" => Icon::Profile,
         "Add pocket" => Icon::Pocket,
@@ -145,8 +156,8 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
 pub fn what(label: &str) -> Option<&'static str> {
     Some(match label {
         "New job" => {
-            "Starts an empty job for the first machine of the library (named beside it); \
-             change the machine on the job tree's Machine node"
+            "Starts an empty job for the first machine of the library (or the preferences' \
+             default machine); change the machine on the job tree's Machine node"
         }
         "Open…" => "Opens a job file chosen in the file dialog",
         "Open recent" => "Opens a job or imports a part from the files used last",
@@ -171,12 +182,9 @@ pub fn what(label: &str) -> Option<&'static str> {
              and the folders the file dialogs start in"
         }
         "Import part…" => {
-            "Reads a part file chosen in the file dialog, in the units the file states (STL in \
-             mm), and adds it to the job"
-        }
-        "Show parts" => {
-            "Selects the job's parts in the job tree: select one to move, rotate, scale or \
-             mirror it in the inspector"
+            "Reads a part file chosen in the file dialog (STL, 3MF, STEP, DXF or SVG), in the \
+             units the file states (STL in mm), and adds it to the job; a part's units, and \
+             where it sits, are changed in its inspector"
         }
         "Add facing" => "Opens the editor of a new facing operation: flattens the stock's top",
         "Add profile" => {
@@ -204,10 +212,13 @@ pub fn what(label: &str) -> Option<&'static str> {
              verifier"
         }
         SIMULATE => {
-            "Plays the program the 3D view shows back, cutting the stock as the verifier does"
+            "Plays the program the 3D view shows back, cutting the stock as the verifier does; \
+             the bar at the foot of the 3D view holds the program by operation, play, step, \
+             speed and the simulated stock"
         }
         crate::editors::SHOW_REPORT => {
-            "Shows the findings of the program the 3D view shows in the bottom panel's Verify tab"
+            "Shows the findings of the program the 3D view shows in the bottom panel's Verify \
+             tab; every program is verified when it is calculated"
         }
         "Export G-code…" => {
             "Writes the G-code of the program the 3D view shows to a file chosen in the file \
@@ -277,6 +288,12 @@ pub(crate) enum Size {
 /// disabled (when it is), its keys, and last, smaller and dimmed, the commands it runs or that
 /// it runs none (D60 keeps them visible).
 pub(crate) fn hover_ui(ui: &mut Ui, label: &str, disabled: Option<&str>) {
+    hover_ui_note(ui, label, None, disabled);
+}
+
+/// [`hover_ui`] with `note` after what the button does: what it is for now (*New job*'s
+/// machine), a note that stood beside the button before M2d.3.
+fn hover_ui_note(ui: &mut Ui, label: &str, note: Option<&str>, disabled: Option<&str>) {
     ui.set_max_width(340.0);
     ui.label(
         egui::RichText::new(label)
@@ -285,6 +302,9 @@ pub(crate) fn hover_ui(ui: &mut Ui, label: &str, disabled: Option<&str>) {
     );
     if let Some(w) = what(label) {
         ui.label(w);
+    }
+    if let Some(n) = note {
+        ui.label(n);
     }
     if let Some(why) = disabled {
         theme::status(ui, theme::Severity::Warning, why);
@@ -313,6 +333,20 @@ pub(crate) fn ribbon_button_tone(
     tone: Tone,
     enabled: Result<(), &str>,
 ) -> bool {
+    ribbon_button_note(ui, label, size, tone, enabled, None)
+}
+
+/// [`ribbon_button_tone`] with `note` in its tooltip after what it does ([`hover_ui_note`]).
+/// What it does and the note are its accessibility description, so that a screen reader
+/// reaches what the tooltip says (M2d.3).
+fn ribbon_button_note(
+    ui: &mut Ui,
+    label: &str,
+    size: Size,
+    tone: Tone,
+    enabled: Result<(), &str>,
+    note: Option<&str>,
+) -> bool {
     let tone = if enabled.is_ok() { tone } else { Tone::Normal };
     if tone == Tone::Primary {
         ui.data_mut(|d| {
@@ -332,9 +366,15 @@ pub(crate) fn ribbon_button_tone(
         Size::Strip => b,
     };
     let r = ui.add_enabled(enabled.is_ok(), b);
+    let described: Vec<&str> = [what(label), note].into_iter().flatten().collect();
+    if !described.is_empty() {
+        let text = described.join(" ");
+        ui.ctx()
+            .accesskit_node_builder(r.id, |node| node.set_description(text));
+    }
     let r = match enabled {
-        Ok(()) => r.on_hover_ui(|ui| hover_ui(ui, label, None)),
-        Err(why) => r.on_disabled_hover_ui(|ui| hover_ui(ui, label, Some(why))),
+        Ok(()) => r.on_hover_ui(|ui| hover_ui_note(ui, label, note, None)),
+        Err(why) => r.on_disabled_hover_ui(|ui| hover_ui_note(ui, label, note, Some(why))),
     };
     r.clicked()
 }
@@ -504,16 +544,14 @@ impl Shell {
             } else {
                 Ok(())
             };
-            if ribbon_button(ui, "New job", Size::Large, machine) {
+            // The machine a new job is for, in the tooltip (M2d.3): no choice here (M2c.9), the
+            // Machine node changes it.
+            let note = (!self.ws.new_machine.is_empty())
+                .then(|| format!("{NEW_JOB_FOR}{}", self.ws.new_machine));
+            let tone = tone(ui, "New job");
+            if ribbon_button_note(ui, "New job", Size::Large, tone, machine, note.as_deref()) {
                 self.new_job();
             }
-            // The machine a new job is for: no choice here (M2c.9), the Machine node changes it.
-            theme::ribbon_stack(ui, |ui| {
-                if !self.ws.new_machine.is_empty() {
-                    theme::hint_line(ui, format!("For {}", self.ws.new_machine));
-                    theme::hint_line(ui, "(change it on the Machine node)");
-                }
-            });
         });
         theme::ribbon_group(ui, "File", |ui| {
             // The native dialogs (M2b.5); a path is never typed (M2c.9).
@@ -628,39 +666,6 @@ impl Shell {
             if ribbon_button(ui, "Import part…", Size::Large, dialog) {
                 self.import_dialog();
             }
-            theme::ribbon_stack(ui, |ui| {
-                theme::hint_line(ui, "STL, 3MF, STEP, DXF, SVG");
-                theme::hint_line(ui, "in the file's units (STL: mm);");
-                theme::hint_line(ui, "a part's units are in its inspector");
-            });
-        });
-        theme::ribbon_group(ui, "Parts", |ui| {
-            let parts = self
-                .ws
-                .job
-                .as_ref()
-                .map(|j| j.ids("parts").len())
-                .unwrap_or(0);
-            let any = if parts > 0 {
-                Ok(())
-            } else if self.ws.job.is_some() {
-                Err("The job has no parts yet: import one")
-            } else {
-                Err("Open a job first")
-            };
-            if ribbon_button(ui, "Show parts", Size::Large, any) {
-                self.expand(crate::panels::Pane::Tree);
-                self.select(Selection::Parts);
-            }
-            theme::ribbon_stack(ui, |ui| {
-                let n = match parts {
-                    1 => "1 part".to_owned(),
-                    n => format!("{n} parts"),
-                };
-                theme::label(ui, n);
-                theme::hint_line(ui, "Move, rotate, scale, mirror: select a part,");
-                theme::hint_line(ui, "then edit its transform in the inspector");
-            });
         });
     }
 
@@ -792,11 +797,6 @@ impl Shell {
             if ribbon_button(ui, SIMULATE, Size::Large, ready) {
                 self.start_playback();
             }
-            theme::ribbon_stack(ui, |ui| {
-                theme::hint_line(ui, "The bar at the foot of the 3D view:");
-                theme::hint_line(ui, "the program by operation, play, step,");
-                theme::hint_line(ui, "speed, and the simulated stock");
-            });
         });
         theme::ribbon_group(ui, "Verification", |ui| {
             if ribbon_button(ui, crate::editors::SHOW_REPORT, Size::Large, Ok(())) {
@@ -816,7 +816,6 @@ impl Shell {
                         theme::status_line(ui, Severity::Info, b.why());
                     }
                 }
-                theme::hint_line(ui, "Every program is verified when it is calculated");
             });
         });
     }
