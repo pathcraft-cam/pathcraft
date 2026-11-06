@@ -17,6 +17,7 @@
 //! stays in its tooltip. Presentation only: no finding is hidden or dropped, the groups' counts
 //! add up to the report's, and the order within a group is the report's (worst first).
 
+use crate::units::Units;
 use crate::workspace::location_text;
 use pathcraft_engine::Diagnostic;
 use pathcraft_engine::Location;
@@ -311,16 +312,32 @@ impl Finding {
     /// point as X, Y and Z, a line of a file). A diagnostic of the operation its group names
     /// says no more than its message; another keeps its place, its numbers rounded.
     pub fn display(&self) -> String {
+        self.display_in(Units::Mm)
+    }
+
+    /// [`Finding::display`] with its point in `u` (M2c.5): in inches with four decimals and
+    /// its unit, as the shell shows lengths; the message is the verifier's, in mm, and says so
+    /// itself.
+    pub fn display_in(&self, u: Units) -> String {
         let message = display_text(&self.message);
         let message = message.strip_suffix('.').unwrap_or(&message);
         let mut at = Vec::new();
         if let Some(p) = self.point {
-            at.push(format!(
-                "X {} Y {} Z {}",
-                rounded(p[0]),
-                rounded(p[1]),
-                rounded(p[2])
-            ));
+            at.push(match u {
+                Units::Mm => format!(
+                    "X {} Y {} Z {}",
+                    rounded(p[0]),
+                    rounded(p[1]),
+                    rounded(p[2])
+                ),
+                Units::Inch => format!(
+                    "X {} Y {} Z {} {}",
+                    u.num(p[0]),
+                    u.num(p[1]),
+                    u.num(p[2]),
+                    u.length()
+                ),
+            });
         }
         if let Some(g) = self.gcode {
             at.push(format!("line {} of file {}", g.line, g.file + 1));

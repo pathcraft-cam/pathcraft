@@ -108,7 +108,11 @@ impl Shell {
                     file: g.file,
                     line: g.line,
                     blocking: f.level == Level::Block,
-                    text: format!("{}: {}", crate::findings::kind_title(&f.code), f.display()),
+                    text: format!(
+                        "{}: {}",
+                        crate::findings::kind_title(&f.code),
+                        f.display_in(self.units())
+                    ),
                 })
             })
             .collect();

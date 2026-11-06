@@ -31,6 +31,11 @@
 //! says why it cannot save. A field that agrees with the library keeps the library's exact
 //! number. The saved preset is the user's: it carries no demo mark.
 //!
+//! In inches (M2c.5) the comparison and the save read the form's values in mm
+//! ([`crate::form::Form::mm_values`]: an untouched field as its exact value), and *Load from
+//! library* puts the preset's values in shown in inches, kept exact
+//! ([`crate::form::Form::set_mm`]); the row's words and the prompt say their units.
+//!
 //! One place saves a preset: here. The job tool's inspector saves whole tools (*Update library
 //! tool*, *Save to library*, M2d.8).
 
@@ -45,6 +50,7 @@ use crate::status_bar::mm;
 use crate::theme;
 use crate::theme::ActionButton;
 use crate::tool_library::PendingFeeds;
+use crate::units::Units;
 use serde_json::Value;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -252,7 +258,11 @@ fn preset_to_save(
 
 /// The row of buttons under an operation's Feeds and speeds fields for `feeds`, with its note;
 /// `kept` says why the library cannot be kept (no settings store).
-pub(crate) fn feeds_row(feeds: &LibraryFeeds, kept: Result<(), &str>) -> crate::form::Field {
+pub(crate) fn feeds_row(
+    feeds: &LibraryFeeds,
+    kept: Result<(), &str>,
+    units: Units,
+) -> crate::form::Field {
     let what = material_text(&feeds.material);
     let tool = &feeds.tool;
     let save_why = match (&kept, &feeds.save) {
@@ -301,9 +311,10 @@ pub(crate) fn feeds_row(feeds: &LibraryFeeds, kept: Result<(), &str>) -> crate::
                 ),
                 why_not: save_why,
             });
+            let differing: Vec<String> = feeds.differing.iter().map(|l| units.label(l)).collect();
             format!(
                 "Not your library tool {tool}'s preset for {what}: {}",
-                feeds.differing.join(", ")
+                differing.join(", ")
             )
         }
     };
@@ -330,7 +341,8 @@ impl Shell {
         let job = self.ws.job.as_ref()?.job.clone();
         let library = self.library.tools.clone();
         let form = self.form_mut(key, op, fields);
-        library_feeds(&job, &library, setup, kind, &form.values)
+        // In mm, as the library holds them (M2c.5).
+        library_feeds(&job, &library, setup, kind, &form.mm_values())
     }
 
     /// A button of the row clicked: *Load from library* puts the preset's values into form
@@ -347,7 +359,7 @@ impl Shell {
                 let Some(preset) = &feeds.preset else { return };
                 if let Some(form) = self.ws.forms.get_mut(key) {
                     for (k, v) in preset {
-                        form.values.insert(k.clone(), v.clone());
+                        form.set_mm(k, v);
                     }
                 }
                 self.repaint = true;
@@ -374,13 +386,17 @@ impl Shell {
         let p = &pending.preset;
         let what = material_text(&p["material"]);
         let n = |m: &str| p[m].as_f64().map(mm).unwrap_or_default();
+        let u = self.units();
+        let l = |m: &str| p[m].as_f64().map(|x| u.num(x)).unwrap_or_default();
         let values = format!(
-            "{} rpm, cut {} and plunge {} mm/min, step down {} mm, stepover {} mm",
+            "{} rpm, cut {} and plunge {} {}, step down {} {len}, stepover {} {len}",
             n("rpm"),
-            n("cut"),
-            n("plunge"),
-            n("step_down"),
-            n("step_over")
+            l("cut"),
+            l("plunge"),
+            u.feed(),
+            l("step_down"),
+            l("step_over"),
+            len = u.length(),
         );
         let tool = &pending.tool;
         let mut answer = None;

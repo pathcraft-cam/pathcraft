@@ -12,6 +12,7 @@ use crate::harness::SharedHost;
 use crate::harness::TALL;
 use crate::harness::harness_sized;
 use crate::harness::shell_with;
+use crate::units::Units;
 use egui::Key;
 use egui::Modifiers;
 
@@ -24,6 +25,7 @@ fn every_pref() -> Prefs {
     Prefs {
         tooltips: Tooltips::Long,
         hints: false,
+        units: Units::Mm,
         machine: Some(LINUXCNC.to_owned()),
         material: Some(StockMaterial::Wood("MDF".to_owned())),
         jobs_folder: Some("/home/u/jobs".to_owned()),
@@ -124,8 +126,8 @@ fn preferences_round_trip() {
         };
         assert_eq!(Prefs::parse(&p.to_bytes()).0, p);
     }
-    // Keys of a later version (the display units, M2c.5) are ignored, without a problem.
-    let later = br#"{"schema": "pathcraft.prefs/1", "units": "inch", "hints": false}"#;
+    // Keys of a later version are ignored, without a problem.
+    let later = br#"{"schema": "pathcraft.prefs/1", "rulers": "on", "hints": false}"#;
     let (p, problems) = Prefs::parse(later);
     assert!(problems.is_empty(), "{problems:?}");
     assert!(!p.hints);
@@ -342,6 +344,7 @@ fn the_dialog_applies_on_apply_and_drops_on_cancel() {
     let expect = Prefs {
         tooltips: Tooltips::AtOnce,
         hints: false,
+        units: Units::Mm,
         machine: Some(LINUXCNC.to_owned()),
         material: Some(StockMaterial::Plastic("PMMA".to_owned())),
         jobs_folder: None,
@@ -504,4 +507,72 @@ fn preferences_that_cannot_be_stored_are_a_warning() {
     s.click(APPLY);
     s.click("New job");
     assert_eq!(s.shell().job().unwrap()["machine"]["ref"]["id"], LINUXCNC);
+}
+
+/// M2c.5: the display units are an additive key: a file without it is in mm (a file of
+/// M2c.4, and the defaults, which leave it out), `"inch"` reads back, and the stored file of mm
+/// is what it was before the key existed.
+#[test]
+fn display_units_round_trip_and_default_to_mm() {
+    let old = br#"{"schema": "pathcraft.prefs/1", "tooltips": "short", "hints": true}"#;
+    let (p, problems) = Prefs::parse(old);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(p.units, Units::Mm);
+    assert_eq!(p, Prefs::default());
+    let inch = Prefs {
+        units: Units::Inch,
+        ..Prefs::default()
+    };
+    let v: Value = serde_json::from_slice(&inch.to_bytes()).unwrap();
+    assert_eq!(
+        v,
+        json!({ "schema": PREFS_SCHEMA, "tooltips": "short", "hints": true, "units": "inch" })
+    );
+    assert_eq!(Prefs::parse(&inch.to_bytes()), (inch, Vec::new()));
+    let mm: Value = serde_json::from_slice(&Prefs::default().to_bytes()).unwrap();
+    assert!(mm.get("units").is_none(), "{mm}");
+    let explicit = br#"{"schema": "pathcraft.prefs/1", "units": "mm"}"#;
+    assert_eq!(Prefs::parse(explicit), (Prefs::default(), Vec::new()));
+}
+
+/// Unknown display units are no silent fallback: a start-up notice, and the dialog says under
+/// its choice that lengths show in mm until units are applied; applying clears it.
+#[test]
+fn unknown_display_units_are_reported() {
+    for bad in [json!("furlong"), json!("in"), json!(25.4), json!(null)] {
+        let file = json!({ "schema": PREFS_SCHEMA, "units": bad });
+        let (p, problems) = Prefs::parse(file.to_string().as_bytes());
+        assert_eq!(p.units, Units::Mm, "{bad}");
+        assert_eq!(problems.len(), 1, "{bad}: {problems:?}");
+        assert!(problems[0].contains("display units"), "{problems:?}");
+    }
+    let stored = json!({ "schema": PREFS_SCHEMA, "units": "furlong" }).to_string();
+    let mut f = Fixture::new(Some(stored.as_bytes()));
+    assert!(
+        f.h.state()
+            .notices()
+            .iter()
+            .any(|n| n.contains("\"furlong\"") && n.contains("mm")),
+        "{:?}",
+        f.h.state().notices()
+    );
+    assert_eq!(f.h.state().units(), Units::Mm);
+    let mut s = f.script();
+    s.click(PREFERENCES);
+    s.h.get_by_label_contains("The stored display units value (`units`) is \"furlong\"");
+    // Applied as they are (mm), the units are written over the unknown ones.
+    s.click(APPLY);
+    assert_eq!(f.stored().map(|p| p.units), Some(Units::Mm));
+    let mut s = f.script();
+    s.click(PREFERENCES);
+    s.choose(UNITS, "Inches");
+    s.click(APPLY);
+    assert_eq!(s.shell().units(), Units::Inch);
+    s.click(PREFERENCES);
+    assert!(
+        s.h.query_by_label_contains("The stored display units")
+            .is_none()
+    );
+    s.click(CANCEL);
+    assert_eq!(f.stored().map(|p| p.units), Some(Units::Inch));
 }

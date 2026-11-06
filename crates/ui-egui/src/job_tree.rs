@@ -129,8 +129,8 @@ use crate::editors::material_text;
 use crate::editors::op_kind;
 use crate::icons::Icon;
 use crate::labels;
-use crate::status_bar::mm;
 use crate::theme;
+use crate::units::Units;
 use crate::workspace::OpStatus;
 use crate::workspace::Selection;
 use crate::workspace::SetupGroup;
@@ -518,8 +518,9 @@ fn tag(v: &Value) -> Option<&str> {
     }
 }
 
-/// A stock's material and shape in words: "Aluminium · box 80 × 60 × 15 mm".
-pub(crate) fn stock_text(stock: &Value) -> String {
+/// A stock's material and shape in words: "Aluminium · box 80 × 60 × 15 mm", its sizes in
+/// `u` (M2c.5).
+pub(crate) fn stock_text(stock: &Value, u: Units) -> String {
     let material = match &stock["material"] {
         Value::String(s) => labels::MATERIAL.text(s).to_owned(),
         Value::Null => String::new(),
@@ -531,10 +532,10 @@ pub(crate) fn stock_text(stock: &Value) -> String {
         Some("box") => {
             let b = &shape["box"];
             let d: Option<Vec<String>> = (0..3)
-                .map(|k| Some(mm(n(&b["max"][k])? - n(&b["min"][k])?)))
+                .map(|k| Some(u.num(n(&b["max"][k])? - n(&b["min"][k])?)))
                 .collect();
             match d {
-                Some(d) => format!("box {} mm", d.join(" × ")),
+                Some(d) => format!("box {} {}", d.join(" × "), u.length()),
                 None => "box".to_owned(),
             }
         }
@@ -542,14 +543,16 @@ pub(crate) fn stock_text(stock: &Value) -> String {
             let p = &shape["from_part"];
             let part = p["part"].as_str().unwrap_or("a part");
             match n(&p["offset"]) {
-                Some(o) => format!("box around {part} + {} mm", mm(o)),
+                Some(o) => format!("box around {part} + {}", u.len(o)),
                 None => format!("box around {part}"),
             }
         }
         Some("cylinder") => {
             let c = &shape["cylinder"];
             match (n(&c["radius"]), n(&c["length"])) {
-                (Some(r), Some(l)) => format!("cylinder Ø {} × {} mm", mm(2.0 * r), mm(l)),
+                (Some(r), Some(l)) => {
+                    format!("cylinder Ø {} × {}", u.num(2.0 * r), u.len(l))
+                }
                 _ => "cylinder".to_owned(),
             }
         }
@@ -591,12 +594,12 @@ fn workholding_text(setup: &Value) -> String {
     labels::WORKHOLDING.text(w).to_owned()
 }
 
-/// The clearance in words: the safe height of a plane, or the clearance's kind.
-fn clearance_text(setup: &Value) -> String {
+/// The clearance in words: the safe height of a plane (in `u`), or the clearance's kind.
+fn clearance_text(setup: &Value, u: Units) -> String {
     let c = &setup["clearance"];
     match tag(c) {
         Some("plane") | None => match c["plane"]["safe_z"].as_f64() {
-            Some(z) => format!("safe Z {} mm", mm(z)),
+            Some(z) => format!("safe Z {}", u.len(z)),
             None => "default safe height".to_owned(),
         },
         Some(t) => labels::CLEARANCE.text(t).to_owned(),
@@ -605,14 +608,14 @@ fn clearance_text(setup: &Value) -> String {
 
 /// An operation's one key value: its bottom and its tool's T number ("to -4 mm · T1"); its
 /// kind in words first when its id does not say it.
-fn op_value(job: &Value, op: &Value, id: &str, kind: &str) -> String {
+fn op_value(job: &Value, op: &Value, id: &str, kind: &str, u: Units) -> String {
     let mut parts = Vec::new();
     let words = labels::op_kind(kind);
     if !id.eq_ignore_ascii_case(kind) && !id.eq_ignore_ascii_case(&words) {
         parts.push(words);
     }
     if let Some(b) = op["heights"]["bottom"].as_f64() {
-        parts.push(format!("to {} mm", mm(b)));
+        parts.push(format!("to {}", u.len(b)));
     }
     if let Some(tool) = op["tool"].as_str() {
         let number = job["tools"]
@@ -1003,7 +1006,7 @@ impl Shell {
                 }
             }
             // Its properties: one group, folded at the start; folded, it shows the stock.
-            let stock = stock_text(&setup["stock"]);
+            let stock = stock_text(&setup["stock"], self.units());
             let mut g = group_row(Row::new(
                 top,
                 Selection::Group(id.clone(), SetupGroup::Properties),
@@ -1029,7 +1032,9 @@ impl Shell {
                         SetupItem::Stock => (Icon::Stock, stock.clone()),
                         SetupItem::Origin => (Icon::Origin, origin_text(&setup["wcs"])),
                         SetupItem::Workholding => (Icon::Workholding, workholding_text(setup)),
-                        SetupItem::Clearance => (Icon::Clearance, clearance_text(setup)),
+                        SetupItem::Clearance => {
+                            (Icon::Clearance, clearance_text(setup, self.units()))
+                        }
                     };
                     rows.push(
                         Row::new(
@@ -1055,7 +1060,7 @@ impl Shell {
                     kind_icon(&kind),
                     op_id,
                 )
-                .value(op_value(job, op, op_id, &kind));
+                .value(op_value(job, op, op_id, &kind, self.units()));
                 r.status = self.op_status_view(op_id);
                 r.off = op["enabled"] == false;
                 r.tooltip = Some(format!(

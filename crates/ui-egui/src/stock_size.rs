@@ -183,9 +183,12 @@ pub fn corners(b: Option<&Value>) -> Option<([f64; 3], [f64; 3])> {
 }
 
 /// What the line under the placement says about the part's box.
-pub fn around_text(around: &Around) -> String {
+pub fn around_text(around: &Around, u: crate::units::Units) -> String {
     match around {
-        Around::Part(b) => format!("Placed against the part's box, {}", status_bar::box_text(b)),
+        Around::Part(b) => format!(
+            "Placed against the part's box, {}",
+            status_bar::box_text_in(b, u)
+        ),
         Around::NoPart => "No part in the job: the stock keeps its front left bottom corner (a \
                            new stock starts at the job frame's zero)"
             .to_owned(),

@@ -448,7 +448,7 @@ fn rows_are_one_line_at_800_by_600() {
 
 #[test]
 fn texts_name_the_stock_origin_workholding_and_clearance() {
-    let stock = |s: serde_json::Value| stock_text(&s);
+    let stock = |s: serde_json::Value| stock_text(&s, crate::units::Units::Mm);
     assert_eq!(
         stock(
             json!({ "shape": { "box": { "min": [0, 0, -2], "max": [100, 50.5, 10] } },
@@ -488,11 +488,17 @@ fn texts_name_the_stock_origin_workholding_and_clearance() {
     );
     assert_eq!(workholding_text(&json!({})), "On the table");
     assert_eq!(
-        clearance_text(&json!({ "clearance": { "plane": { "safe_z": 25 } } })),
+        clearance_text(
+            &json!({ "clearance": { "plane": { "safe_z": 25 } } }),
+            crate::units::Units::Mm
+        ),
         "safe Z 25 mm"
     );
     assert_eq!(
-        clearance_text(&json!({ "clearance": { "cylinder": { "clearance_r": 40 } } })),
+        clearance_text(
+            &json!({ "clearance": { "cylinder": { "clearance_r": 40 } } }),
+            crate::units::Units::Mm
+        ),
         "Cylinder (rotary work)"
     );
 }

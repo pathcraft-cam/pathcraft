@@ -27,8 +27,12 @@ pub(crate) use fields::OpContext;
 pub(crate) use fields::is_planar;
 pub(crate) use fields::op_fields;
 pub(crate) use fields::part_fields;
+#[cfg(test)]
 pub(crate) use fields::setup_fields;
+pub(crate) use fields::setup_fields_in;
+#[cfg(test)]
 pub(crate) use fields::tool_fields;
+pub(crate) use fields::tool_fields_in;
 #[cfg(test)]
 pub(crate) use fields::{OVERRUN_PAST_RADIUS, STEP_DOWN_OF_D};
 
@@ -43,6 +47,7 @@ use crate::messages::code;
 use crate::status_bar::mm;
 use crate::theme;
 use crate::theme::ActionButton;
+use crate::units::Units;
 use crate::view3d::ViewState;
 use crate::view3d::scene::Frame;
 use crate::workspace::Selection;
@@ -285,32 +290,40 @@ pub(crate) fn follow_tool(
             .as_deref()
             .is_none_or(|c| c.is_empty() || Some(c) == previous.as_deref());
         if untouched {
-            // A preset's value is the form's starting value, no unsaved change (M2b.20).
+            // A preset's value is the form's starting value, no unsaved change (M2b.20), shown
+            // in the form's units and written exactly as the preset's text reads (M2c.5).
             let value = new.values.get(&key).cloned().unwrap_or_default();
-            form.set_loaded(&key, value);
+            form.set_loaded_mm(&key, &value);
         }
     }
+    // The values as the fields show them.
     form.sources = new
         .values
         .iter()
-        .map(|(k, v)| (k.clone(), (v.clone(), new.source.clone())))
+        .map(|(k, v)| {
+            let shown = form.shown_of(k, v).unwrap_or_else(|| v.clone());
+            (k.clone(), (shown, new.source.clone()))
+        })
         .collect();
     form.sources_for = Some(tool);
     new
 }
 
 /// [`Shell::form_mut`] over the forms alone, so the rest of the shell stays free to borrow.
+/// A form loads again when its source changed, and in the display units `units` when it was
+/// loaded in others and has no edits (the units do not change while it has some, M2c.5).
 fn form_in<'a>(
     forms: &'a mut BTreeMap<String, Form>,
     key: &str,
     source: &Value,
     fields: &[Field],
+    units: Units,
 ) -> &'a mut Form {
     let form = forms
         .entry(key.to_owned())
-        .or_insert_with(|| Form::load(fields, source));
-    if form.source != *source {
-        *form = Form::load(fields, source);
+        .or_insert_with(|| Form::load_in(fields, source, units));
+    if form.source != *source || (form.units != units && !form.changed()) {
+        *form = Form::load_in(fields, source, units);
     }
     form
 }
@@ -319,7 +332,8 @@ impl Shell {
     /// Form `key` over `source`: the one kept, or a new one loaded from `source` when there is
     /// none or the source changed (an undo, another command).
     pub(crate) fn form_mut(&mut self, key: &str, source: &Value, fields: &[Field]) -> &mut Form {
-        form_in(&mut self.ws.forms, key, source, fields)
+        let units = self.units();
+        form_in(&mut self.ws.forms, key, source, fields, units)
     }
 
     /// Draws the editor of an existing item: form `key` over `source` (the value at `place` in
@@ -369,7 +383,8 @@ impl Shell {
         let focus = self.ws.focus.take_if(|f| f.editor == key);
         let choosing = self.geometry_mode.as_ref().is_some_and(|m| m.form == key);
         let quiet = self.quiet_setup();
-        let form = form_in(&mut self.ws.forms, key, source, fields);
+        let units = self.units();
+        let form = form_in(&mut self.ws.forms, key, source, fields, units);
         if let Some(f) = focus {
             // A setup's node in the job tree only scrolls to its field (M2b.17).
             if f.reveal {
@@ -430,8 +445,9 @@ impl Shell {
             if close.is_some() {
                 return (None, true);
             }
-            // An existing item's Cancel: its edits dropped, the item's values shown again.
-            *form = Form::load(fields, source);
+            // An existing item's Cancel: its edits dropped, the item's values shown again, in
+            // the display units.
+            *form = Form::load_in(fields, source, self.prefs.prefs.units);
             ui.ctx().request_repaint();
             return (None, false);
         }
@@ -777,6 +793,7 @@ impl Shell {
             parts: j.ids("parts"),
             tool_d,
             stock_top,
+            units: self.units(),
             ..OpContext::default()
         }
     }
@@ -872,7 +889,7 @@ impl Shell {
         let feeds = self.library_feeds_of(&key, s, &kind, &op, &fields);
         ctx.library_feeds = feeds
             .as_ref()
-            .map(|f| library_feeds::feeds_row(f, self.library_kept()));
+            .map(|f| library_feeds::feeds_row(f, self.library_kept(), self.units()));
         let fields = op_fields(&kind, &ctx);
         let place = Place::At(format!("/setups/{s}/operations/{o}"));
         let built = self.form_ui(ui, &key, &op, &fields, &place, "Apply operation");
@@ -1100,7 +1117,7 @@ impl Shell {
     /// that a value typed differently ("6.0" for 6) no longer counts as a change.
     fn nothing_changed(&mut self, key: &str, fields: &[Field], source: &Value) {
         if let Some(f) = self.ws.forms.get_mut(key) {
-            *f = Form::load(fields, source);
+            *f = Form::load_in(fields, source, f.units);
         }
         self.msgs.push(
             Severity::Info,
@@ -1249,7 +1266,7 @@ impl Shell {
         let Some(i) = tools.iter().position(|t| t["id"] == id) else {
             return;
         };
-        let fields = tool_fields();
+        let fields = tool_fields_in(self.units());
         let old = tools.get(i).cloned().unwrap_or_default();
         let key = format!("tool:{id}");
         editor_heading(ui, Icon::Tool, &format!("Tool {id}"));
@@ -1299,7 +1316,7 @@ impl Shell {
     fn new_tool_editor(&mut self, ui: &mut Ui) {
         let Some(j) = &self.ws.job else { return };
         let tools = j.job["tools"].as_array().cloned().unwrap_or_default();
-        let fields = tool_fields();
+        let fields = tool_fields_in(self.units());
         let number = tools
             .iter()
             .filter_map(|t| t["tool"]["number"].as_u64())

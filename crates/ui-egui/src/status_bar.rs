@@ -1,6 +1,7 @@
 //! The status bar and the export action (architecture §9.1, M2.5, M2b.23).
 //!
-//! The status bar always shows the display units, the bounding boxes of the part and the
+//! The status bar always shows the display units (mm or in, the preference of M2c.5, which the
+//! boxes are in), the bounding boxes of the part and the
 //! stock, the machine, its controller dialect and its axes, and whether export is locked and
 //! why (the third and first verification-visibility rules).
 //!
@@ -20,6 +21,7 @@
 use crate::Shell;
 use crate::messages::Scope;
 use crate::messages::code;
+use crate::units::Units;
 use crate::view3d::ViewState;
 use crate::view3d::scene::Bounds;
 use crate::view3d::scene::Frame;
@@ -134,18 +136,25 @@ pub fn mm(x: f64) -> String {
 
 /// `100 × 60 × 20 mm (X 0…100, Y 0…60, Z -21…-1)`.
 pub fn box_text(b: &Bounds) -> String {
-    let size: Vec<String> = (0..3).map(|i| mm(b.max[i] - b.min[i])).collect();
+    box_text_in(b, Units::Mm)
+}
+
+/// [`box_text`] in `units` (M2c.5): `3.937 × 2.3622 × 0.7874 in (X 0…3.937, …)`.
+pub fn box_text_in(b: &Bounds, u: Units) -> String {
+    let n = |x: f64| u.num(x);
+    let size: Vec<String> = (0..3).map(|i| n(b.max[i] - b.min[i])).collect();
     format!(
-        "{} × {} × {} mm (X {}…{}, Y {}…{}, Z {}…{})",
+        "{} × {} × {} {} (X {}…{}, Y {}…{}, Z {}…{})",
         size[0],
         size[1],
         size[2],
-        mm(b.min[0]),
-        mm(b.max[0]),
-        mm(b.min[1]),
-        mm(b.max[1]),
-        mm(b.min[2]),
-        mm(b.max[2])
+        u.length(),
+        n(b.min[0]),
+        n(b.max[0]),
+        n(b.min[1]),
+        n(b.max[1]),
+        n(b.min[2]),
+        n(b.max[2])
     )
 }
 
@@ -335,7 +344,8 @@ impl Shell {
 
     /// The status bar's items, in order.
     pub fn status_items(&self) -> Vec<String> {
-        let mut out = vec!["Units: mm".to_owned()];
+        let u = self.units();
+        let mut out = vec![format!("Units: {}", u.length())];
         let loaded = match self.view.state() {
             // A job without a setup: its parts in the job frame (`setup` empty, M2b.10).
             ViewState::Ready(l) if self.setup.as_deref().unwrap_or_default() == l.setup => Some(l),
@@ -346,11 +356,11 @@ impl Shell {
             _ => "",
         };
         out.push(match loaded.and_then(|l| l.part_bounds) {
-            Some(b) => format!("Part: {}{frame}", box_text(&b)),
+            Some(b) => format!("Part: {}{frame}", box_text_in(&b, u)),
             None => "Part: none".to_owned(),
         });
         out.push(match loaded.and_then(|l| l.stock) {
-            Some(b) => format!("Stock: {}", box_text(&b)),
+            Some(b) => format!("Stock: {}", box_text_in(&b, u)),
             None => "Stock: none".to_owned(),
         });
         let m = self.machine_info();

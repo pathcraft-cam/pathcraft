@@ -25,6 +25,7 @@ use crate::icons::Icon;
 use crate::messages::code;
 use crate::theme;
 use crate::theme::ActionButton;
+use crate::units::Units;
 use crate::view3d::ViewState;
 use crate::view3d::scene::Bounds;
 use crate::view3d::scene::Frame;
@@ -363,8 +364,27 @@ pub fn mm(x: f64) -> String {
     }
 }
 
+/// A length for a notice in `u` (M2c.5): two decimals in mm, four in inches, with the unit.
+fn len(x: f64, u: Units) -> String {
+    match u {
+        Units::Mm => format!("{} mm", mm(x)),
+        Units::Inch => u.len(x),
+    }
+}
+
 /// Is `part` outside `stock` (beyond [`SLACK`])? The notice for it, if so.
 pub fn part_outside(setup: &str, index: usize, part: &PartBox, stock: &Bounds) -> Option<Notice> {
+    part_outside_in(setup, index, part, stock, Units::Mm)
+}
+
+/// [`part_outside`], its lengths in `u` (M2c.5).
+pub fn part_outside_in(
+    setup: &str,
+    index: usize,
+    part: &PartBox,
+    stock: &Bounds,
+    u: Units,
+) -> Option<Notice> {
     let b = &part.bounds;
     let mut past: Vec<String> = Vec::new();
     let mut apart = false;
@@ -375,10 +395,14 @@ pub fn part_outside(setup: &str, index: usize, part: &PartBox, stock: &Bounds) -
             apart = true;
         }
         if below > SLACK {
-            past.push(format!("{} mm past its {}", mm(below), side_word(i, false)));
+            past.push(format!(
+                "{} past its {}",
+                len(below, u),
+                side_word(i, false)
+            ));
         }
         if above > SLACK {
-            past.push(format!("{} mm past its {}", mm(above), side_word(i, true)));
+            past.push(format!("{} past its {}", len(above, u), side_word(i, true)));
         }
     }
     if past.is_empty() {
@@ -457,7 +481,22 @@ pub fn stock_over_travel(
     machine: &str,
     axes: &[Travel],
 ) -> Option<Notice> {
+    stock_over_travel_in(setup, stock, machine, axes, Units::Mm)
+}
+
+/// [`stock_over_travel`], its lengths in `u` (M2c.5).
+pub fn stock_over_travel_in(
+    setup: (&str, usize),
+    stock: &Bounds,
+    machine: &str,
+    axes: &[Travel],
+    u: Units,
+) -> Option<Notice> {
     let size = [0, 1, 2].map(|i| stock.max[i] - stock.min[i]);
+    let n = |x: f64| match u {
+        Units::Mm => mm(x),
+        Units::Inch => u.num(x),
+    };
     let over: Vec<String> = axes
         .iter()
         .filter_map(|a| {
@@ -465,10 +504,10 @@ pub fn stock_over_travel(
             let travel = a.max - a.min;
             (extent > travel + SLACK).then(|| {
                 format!(
-                    "{} mm along {}, which travels {} mm",
-                    mm(extent),
+                    "{} along {}, which travels {}",
+                    len(extent, u),
                     a.name,
-                    mm(travel)
+                    len(travel, u)
                 )
             })
         })
@@ -479,12 +518,12 @@ pub fn stock_over_travel(
     Some(Notice {
         code: code::STOCK_OVER_TRAVEL,
         text: format!(
-            "The stock of setup {} ({} × {} × {} mm) is larger than machine {machine} can \
+            "The stock of setup {} ({} × {} × {}) is larger than machine {machine} can \
              travel: {}",
             setup.0,
-            mm(size[0]),
-            mm(size[1]),
-            mm(size[2]),
+            n(size[0]),
+            n(size[1]),
+            len(size[2], u),
             over.join("; ")
         ),
         pointer: format!("/setups/{}/stock/shape", setup.1),
@@ -759,7 +798,7 @@ impl Shell {
             let Some(index) = j.position("parts", &p.id) else {
                 continue;
             };
-            out.extend(part_outside(&l.setup, index, p, &stock));
+            out.extend(part_outside_in(&l.setup, index, p, &stock, self.units()));
         }
         let machine = j.machine_id().unwrap_or_default().to_owned();
         let inline = &j.job["machine"]["inline"];
@@ -772,7 +811,14 @@ impl Shell {
                 .find(|m| m["id"] == machine.as_str())
         };
         if let Some(axes) = m.and_then(travels) {
-            out.extend(stock_over_travel((&l.setup, si), &stock, &machine, &axes));
+            let u = self.units();
+            out.extend(stock_over_travel_in(
+                (&l.setup, si),
+                &stock,
+                &machine,
+                &axes,
+                u,
+            ));
         }
         // The setup is named once there are two (M2c.10): "the stock of setup top", or "the
         // stock" of the job's one.

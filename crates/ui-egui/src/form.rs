@@ -59,6 +59,8 @@ use crate::stock_size::Around;
 use crate::stock_size::At;
 use crate::theme;
 use crate::theme::FieldRow;
+use crate::units;
+use crate::units::Units;
 use egui::Ui;
 use serde_json::Map;
 use serde_json::Value;
@@ -259,11 +261,16 @@ impl Also {
     pub fn text(&self, text: &str, own: &str) -> Option<String> {
         let v = text.trim().parse::<f64>().ok().filter(|v| v.is_finite())?;
         let other = v * self.factor;
+        // Rounded as their units show a number: four decimals in inches (M2c.5).
+        let shown = |x: f64, unit: &str| match units::to_mm_factor(Some(unit)) {
+            Some(k) if k != 1.0 => units::trimmed(x, units::INCH_DECIMALS),
+            _ => crate::status_bar::mm(x),
+        };
         other.is_finite().then(|| {
             format!(
                 "{} {own} = {} {}",
-                crate::status_bar::mm(v),
-                crate::status_bar::mm(other),
+                shown(v, own),
+                shown(other, self.unit),
                 self.unit
             )
         })
@@ -486,12 +493,33 @@ pub(crate) struct Form {
     /// The accessibility name of the [`Kind::Buttons`] button clicked this frame, for the
     /// editor to act on (it takes it).
     pub pressed: Option<String>,
+    /// The units the form shows lengths in, as it was loaded (M2c.5, [`crate::units`]): its
+    /// fields are drawn and read as these units name them.
+    pub units: Units,
+    /// The fields shown in other units than the value's (inches of a value in mm): field key →
+    /// how many of the value's units one shown unit is (25.4).
+    pub scaled: BTreeMap<String, f64>,
+    /// The exact value of a [`Form::scaled`] field and the rounded text it was shown with
+    /// (loaded, or filled in by the editor): while the field holds that text, the form writes
+    /// that value, so a value shown rounded and left alone is sent unchanged.
+    pub exact: BTreeMap<String, (String, Value)>,
 }
 
 impl Form {
+    /// The form over `source`, lengths shown in mm.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn load(fields: &[Field], source: &Value) -> Form {
+        Form::load_in(fields, source, Units::Mm)
+    }
+
+    /// The form over `source`, lengths shown and typed in `units` (M2c.5). `fields` are as
+    /// [`crate::editors`] builds them, in mm: the form shows them in its units
+    /// ([`crate::units::localise`]), as every method that takes fields does.
+    pub fn load_in(fields: &[Field], source: &Value, units: Units) -> Form {
+        let fields = &units::localise(fields, units);
         let mut f = Form {
             source: source.clone(),
+            units,
             ..Form::default()
         };
         for field in fields {
@@ -732,7 +760,8 @@ impl Form {
         let key = format!("{base}{}", field.ptr);
         let v = root.pointer(&key);
         match &field.kind {
-            Kind::Num { .. } | Kind::Int { .. } => {
+            Kind::Num { .. } => self.load_num(key, v, scale(field)),
+            Kind::Int { .. } => {
                 self.values
                     .insert(key, v.map(number_text).unwrap_or_default());
             }
@@ -759,25 +788,26 @@ impl Form {
             }
             Kind::Nums { n, .. } => {
                 for i in 0..*n {
-                    let s = v
-                        .and_then(|a| a.get(i))
-                        .map(number_text)
-                        .unwrap_or_default();
-                    self.values.insert(format!("{key}/{i}"), s);
+                    self.load_num(format!("{key}/{i}"), v.and_then(|a| a.get(i)), scale(field));
                 }
             }
             Kind::Matrix { rows, cols, .. } => {
                 for r in 0..*rows {
                     for c in cols.clone() {
-                        let s = match v {
-                            Some(m) => m
-                                .get(r)
-                                .and_then(|row| row.get(c))
-                                .map(number_text)
-                                .unwrap_or_default(),
-                            None => if r == c { "1" } else { "0" }.to_owned(),
-                        };
-                        self.values.insert(format!("{key}/{r}/{c}"), s);
+                        let k = format!("{key}/{r}/{c}");
+                        match v {
+                            Some(m) => {
+                                let x = m.get(r).and_then(|row| row.get(c));
+                                self.load_num(k, x, scale(field));
+                            }
+                            None => {
+                                if let Some(f) = scale(field) {
+                                    self.scaled.insert(k.clone(), f);
+                                }
+                                let s = if r == c { "1" } else { "0" };
+                                self.values.insert(k, s.to_owned());
+                            }
+                        }
                     }
                 }
             }
@@ -827,10 +857,18 @@ impl Form {
             Kind::SizedBox { around } => {
                 let corners = stock_size::corners(v);
                 for i in 0..3 {
-                    let size = corners
-                        .map(|(lo, hi)| stock_size::size_text(hi[i] - lo[i]))
-                        .unwrap_or_default();
-                    self.values.insert(format!("{key}/size/{i}"), size);
+                    let k = format!("{key}/size/{i}");
+                    let size = corners.map(|(lo, hi)| stock_size::size_text(hi[i] - lo[i]));
+                    match scale(field) {
+                        // The size as the mm field shows it, its value as that text reads.
+                        Some(f) => {
+                            let value = size.as_deref().and_then(|t| parse_num(t).ok());
+                            self.load_num(k, value.as_ref(), Some(f));
+                        }
+                        None => {
+                            self.values.insert(k, size.unwrap_or_default());
+                        }
+                    }
                     let at = match (corners, around) {
                         (None, _) => stock_size::DEFAULT[i].name(),
                         (Some((lo, hi)), Around::Part(b)) => {
@@ -860,6 +898,118 @@ impl Form {
         }
     }
 
+    /// Loads number field `key` with value `v`; with `scale` (M2c.5) shown in the form's
+    /// units, rounded ([`crate::units`]), its exact value kept with the text shown.
+    fn load_num(&mut self, key: String, v: Option<&Value>, scale: Option<f64>) {
+        let Some(f) = scale else {
+            self.values
+                .insert(key, v.map(number_text).unwrap_or_default());
+            return;
+        };
+        self.scaled.insert(key.clone(), f);
+        let text = match v {
+            Some(x @ Value::Number(n)) => match n.as_f64() {
+                Some(mm) => {
+                    let shown = units::trimmed(mm / f, units::INCH_DECIMALS);
+                    self.exact.insert(key.clone(), (shown.clone(), x.clone()));
+                    shown
+                }
+                None => number_text(x),
+            },
+            Some(x) => number_text(x),
+            None => String::new(),
+        };
+        self.values.insert(key, text);
+    }
+
+    /// Number field `key`'s `text` as the value it writes: the exact value while the text is
+    /// the one it was shown with; else the number typed, in the value's units with `scale`
+    /// (× 25.4, unrounded, M2c.5).
+    fn read_num(&self, key: &str, text: &str, scale: Option<f64>) -> Result<Value, String> {
+        let Some(f) = scale else {
+            return parse_num(text);
+        };
+        if self.units == Units::Mm {
+            // Never the case: the fields are shown in the form's own units.
+            return Err(format!(
+                "shown in other units than the form's ({}); Cancel and edit it again",
+                self.units.length()
+            ));
+        }
+        if let Some((shown, v)) = self.exact.get(key)
+            && shown.trim() == text
+        {
+            return Ok(v.clone());
+        }
+        let typed = parse_num(text)?;
+        typed
+            .as_f64()
+            .map(|x| x * f)
+            .filter(|x| x.is_finite())
+            .map(number)
+            .ok_or_else(|| format!("too large a number: {text}"))
+    }
+
+    /// The text field `key` shows for `mm_text`, a value in the value's units as the editor
+    /// gives it (a preset's feed): itself, or in the form's units for a field shown in others
+    /// (M2c.5); `None` when it is no finite number there.
+    pub fn shown_of(&self, key: &str, mm_text: &str) -> Option<String> {
+        match self.scaled.get(key) {
+            None => Some(mm_text.to_owned()),
+            Some(f) => {
+                let x = mm_text
+                    .trim()
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|x| x.is_finite())?;
+                Some(units::trimmed(x / f, units::INCH_DECIMALS))
+            }
+        }
+    }
+
+    /// Puts `mm_text` (in the value's units) into field `key` as the editor gives it, shown in
+    /// the form's units; while the field keeps the text shown, the form writes `mm_text`'s value
+    /// exactly. Returns the text shown.
+    pub fn set_mm(&mut self, key: &str, mm_text: &str) -> String {
+        let shown = self
+            .shown_of(key, mm_text)
+            .unwrap_or_else(|| mm_text.to_owned());
+        if self.scaled.contains_key(key) {
+            match parse_num(mm_text.trim()) {
+                Ok(v) => {
+                    self.exact.insert(key.to_owned(), (shown.clone(), v));
+                }
+                Err(_) => {
+                    self.exact.remove(key);
+                }
+            }
+        }
+        self.values.insert(key.to_owned(), shown.clone());
+        shown
+    }
+
+    /// [`Form::set_mm`] as if it had been loaded ([`Form::set_loaded`]).
+    pub fn set_loaded_mm(&mut self, key: &str, mm_text: &str) {
+        let shown = self.set_mm(key, mm_text);
+        self.set_loaded(key, shown);
+    }
+
+    /// The values in the value's units (mm): a field shown in other units as the value it
+    /// writes ([`Form::read_num`]), the others as they are; a field that does not read stays
+    /// as typed.
+    pub fn mm_values(&self) -> BTreeMap<String, String> {
+        let mut out = self.values.clone();
+        for (k, f) in &self.scaled {
+            let text = self.text(k);
+            if let Ok(v) = self.read_num(k, text, Some(*f))
+                && !text.is_empty()
+            {
+                out.insert(k.clone(), number_text(&v));
+            }
+        }
+        out
+    }
+
     /// The number of items of list `key`.
     fn count(&self, key: &str) -> usize {
         self.text(&format!("{key}#")).parse().unwrap_or(0)
@@ -878,12 +1028,12 @@ impl Form {
     }
 
     /// Removes item `i` of list `key`; the items after it move up.
-    fn remove_item(&mut self, key: &str, i: usize) {
+    pub(crate) fn remove_item(&mut self, key: &str, i: usize) {
         let n = self.count(key);
         if i >= n {
             return;
         }
-        let shift = |m: &mut BTreeMap<String, String>| {
+        fn shift<T>(m: &mut BTreeMap<String, T>, key: &str, i: usize) {
             let mut moved = BTreeMap::new();
             for (k, v) in std::mem::take(m) {
                 let rest = k
@@ -904,9 +1054,11 @@ impl Form {
                 }
             }
             *m = moved;
-        };
-        shift(&mut self.values);
-        shift(&mut self.errors);
+        }
+        shift(&mut self.values, key, i);
+        shift(&mut self.errors, key, i);
+        shift(&mut self.scaled, key, i);
+        shift(&mut self.exact, key, i);
         self.values.insert(format!("{key}#"), (n - 1).to_string());
     }
 
@@ -920,6 +1072,7 @@ impl Form {
     /// The edited value with every field that reads written in, and the problems of those that
     /// do not in `errors` (their values stay as in the source).
     pub fn build_all(&mut self, fields: &[Field]) -> Value {
+        let fields = &units::localise(fields, self.units);
         self.errors.clear();
         self.problems.clear();
         self.missing.clear();
@@ -941,7 +1094,7 @@ impl Form {
             Kind::Num { required } => match (s.is_empty(), required) {
                 (true, true) => self.fail(&field.label, &key, "required"),
                 (true, false) => remove(out, &key),
-                (false, _) => match parse_num(&s) {
+                (false, _) => match self.read_num(&key, &s, scale(field)) {
                     Ok(n) => set(out, &key, n),
                     Err(e) => self.fail(&field.label, &key, &e),
                 },
@@ -1019,7 +1172,7 @@ impl Form {
                 }
                 let mut nums = Vec::new();
                 for (i, t) in texts.iter().enumerate() {
-                    match parse_num(t) {
+                    match self.read_num(&format!("{key}/{i}"), t, scale(field)) {
                         Ok(v) => nums.push(v),
                         Err(e) => self.fail(&field.label, &format!("{key}/{i}"), &e),
                     }
@@ -1045,7 +1198,10 @@ impl Form {
                 for (r, row) in m.iter_mut().enumerate() {
                     for c in cols.clone() {
                         let k = format!("{key}/{r}/{c}");
-                        match (parse_num(self.text(&k)), row.get_mut(c)) {
+                        match (
+                            self.read_num(&k, self.text(&k), scale(field)),
+                            row.get_mut(c),
+                        ) {
                             (Ok(v), Some(slot)) => *slot = v,
                             (Ok(_), None) => {}
                             (Err(e), _) => {
@@ -1191,7 +1347,10 @@ impl Form {
         let mut sizes = [None; 3];
         for (i, size) in sizes.iter_mut().enumerate() {
             let k = format!("{key}/size/{i}");
-            match parse_num(self.text(&k)).map(|v| v.as_f64()) {
+            match self
+                .read_num(&k, self.text(&k), scale(field))
+                .map(|v| v.as_f64())
+            {
                 Ok(Some(x)) => *size = Some(x),
                 Ok(None) => self.fail(&field.label, &k, "not a number"),
                 Err(e) => self.fail(&field.label, &k, &e),
@@ -1325,7 +1484,7 @@ impl Form {
     /// shows no corners, M2c.3).
     pub fn mark_text(&self, pointer: &str, message: &str) -> String {
         match self.sized_key(pointer) {
-            Some((_, true)) => "must be above 0 mm".to_owned(),
+            Some((_, true)) => format!("must be above 0 {}", self.units.length()),
             _ => message.to_owned(),
         }
     }
@@ -1372,6 +1531,8 @@ impl Form {
     /// Draws the fields; `salt` keeps widget ids apart between forms. A field to focus that is
     /// not drawn (in a variant not chosen) is not focused later.
     pub fn ui(&mut self, ui: &mut Ui, salt: &str, fields: &[Field]) {
+        // In the form's units (M2c.5).
+        let fields = &units::localise(fields, self.units);
         // The fields' hints only while the preferences show hints (M2c.4); they are in the
         // labels' tooltips (M2d.3).
         let quiet;
@@ -2007,7 +2168,7 @@ impl Form {
                 }
             }
         }
-        theme::hint(ui, stock_size::around_text(around));
+        theme::hint(ui, stock_size::around_text(around, self.units));
     }
 
     /// The parts of a point, a range or a matrix column side by side, each with its name
@@ -2108,6 +2269,7 @@ impl Form {
         let Some(key) = self.field_key(pointer) else {
             return false;
         };
+        let fields = &units::localise(fields, self.units);
         let label = label_of(fields, "", &key).unwrap_or_else(|| pointer.to_owned());
         let message = &self.mark_text(pointer, message);
         // Several problems at one field are all shown.
@@ -2131,6 +2293,12 @@ pub(crate) const INSIDE: &str = "Changed fields inside";
 /// The note of a changed field that was not there when the form was loaded (a field of an
 /// added list item).
 pub(crate) const NEW_NOTE: &str = "Changed: new, not saved yet";
+
+/// How many of the value's units one unit of `field`'s label is, for a field the form shows
+/// in other units than the value's (inches of a value in mm, M2c.5); `None` for the others.
+fn scale(field: &Field) -> Option<f64> {
+    units::to_mm_factor(theme::split_unit(&field.label).1).filter(|f| *f != 1.0)
+}
 
 /// `text` with `unit` after it.
 fn with_unit(text: &str, unit: Option<&str>) -> String {

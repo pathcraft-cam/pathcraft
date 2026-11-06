@@ -1070,12 +1070,17 @@ impl View3d {
                 let text =
                     egui::RichText::new(format!("{} ({})", class_label(t.class), t.segments))
                         .color(color);
+                // In the display units (M2c.5): one decimal in mm, as many as an inch takes.
+                let u = crate::units::of(ui.ctx());
+                let length = match u {
+                    crate::units::Units::Mm => format!("{:.1} mm", t.length),
+                    crate::units::Units::Inch => u.len(t.length),
+                };
                 let tip = match t.class {
-                    MoveClass::Rapid => format!(
-                        "{:.1} mm of rapid moves, drawn dashed; untick to hide them",
-                        t.length
-                    ),
-                    _ => format!("{:.1} mm", t.length),
+                    MoveClass::Rapid => {
+                        format!("{length} of rapid moves, drawn dashed; untick to hide them")
+                    }
+                    _ => length,
                 };
                 if ui.checkbox(&mut shown, text).on_hover_text(tip).changed() {
                     self.set_hidden(t.class, !shown);

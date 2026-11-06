@@ -7,7 +7,7 @@ use super::Place;
 use super::editor_heading;
 use super::editor_heading_about;
 use super::selection_header;
-use super::setup_fields;
+use super::setup_fields_in;
 use crate::BottomTab;
 use crate::Shell;
 use crate::form::Field;
@@ -221,7 +221,7 @@ impl Shell {
         }
         ui.add_space(theme::space::XS);
         let around = self.stock_around(Some(&setup));
-        let mut fields = setup_fields(&parts, &around);
+        let mut fields = setup_fields_in(&parts, &around, self.units());
         let apply = if quiet {
             super::fields::without_setup_name(&mut fields);
             APPLY_PROPERTIES
@@ -285,7 +285,7 @@ impl Shell {
             template["stock"]["material"] = m;
         }
         let around = self.stock_around(None);
-        let mut fields = setup_fields(&parts, &around);
+        let mut fields = setup_fields_in(&parts, &around, self.units());
         let (add, close) = if quiet {
             editor_heading_about(ui, Icon::Stock, PROPERTIES, Some(PROPERTIES_HINT));
             super::fields::without_setup_name(&mut fields);
