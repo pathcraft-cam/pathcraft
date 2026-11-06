@@ -365,7 +365,9 @@ fn the_dialog_applies_on_apply_and_drops_on_cancel() {
     );
 }
 
-/// The hints under an editor's fields go with the preference; a field's error stays.
+/// The hints of an editor's fields go with the preference: they are in the fields' tooltips
+/// and descriptions (M2d.3), never lines under them, and without hints the fields keep their
+/// labels.
 #[test]
 fn hidden_hints_leave_the_fields() {
     const HINT: &str = "A short name, unique in the job: top, flip";
@@ -373,11 +375,12 @@ fn hidden_hints_leave_the_fields() {
     let mut s = f.script();
     s.click("New job");
     s.click("Add setup");
-    assert!(s.h.query_by_label(HINT).is_some());
+    assert!(s.h.query_by_label(HINT).is_none(), "a hint under the field");
+    assert_eq!(crate::harness::description(s.h, "Setup name"), HINT);
     s.click(PREFERENCES);
     s.click(HINTS);
     s.click(APPLY);
-    assert!(s.h.query_by_label(HINT).is_none());
+    assert_eq!(crate::harness::description(s.h, "Setup name"), "");
     s.h.get_by_label("Setup name");
 }
 

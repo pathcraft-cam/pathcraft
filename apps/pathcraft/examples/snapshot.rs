@@ -236,6 +236,15 @@ const SCREENS: &[&str] = &[
     // showing Apply, Cancel and, at its other end, the quiet Delete, the pointer on Delete
     // with its tooltip naming the button, the key and the command.
     "editor-footer",
+    // A quieter ribbon and inspector (M2d.3, the owner's UI review 3): the calculated pocket
+    // job's Job tab with no note beside New job, the pointer on it with its tooltip naming the
+    // machine a new job is for; the Geometry tab with Import alone (no Show parts, no list of
+    // formats under it), the pointer on Import part… with the formats in its tooltip; and the
+    // pocket's editor without a line of hint under its fields, the pointer on the Tool field's
+    // label with what the field is for at the start of its tooltip.
+    "ribbon-quiet",
+    "ribbon-quiet-geometry",
+    "inspector-quiet",
     // The selection filter (M2c.12): the calculated pocket job with the filter's popover open
     // over the 3D view, toolpath segments switched off and the button marked; the outer pocket
     // of the nested job while its contours are chosen, the popover open with parts and
@@ -252,7 +261,8 @@ const SCREENS: &[&str] = &[
 /// corner picker into view. `tree-bin` hovers the facing's bin in the job tree, `tree-drag`
 /// holds the facing's row dragged above it (M2c.7). `changed-fields` hovers the changed step
 /// down, for its tooltip (M2d.5); `editor-footer` the pocket's *Delete* (M2d.6);
-/// `feeds-library` scrolls the feeds' library buttons into view (M2d.9). The selection filter's
+/// `feeds-library` scrolls the feeds' library buttons into view (M2d.9); the quiet ribbon's
+/// screens hover a ribbon button, `inspector-quiet` the Tool field's label (M2d.3). The selection filter's
 /// screens open its popover over the canvas (M2c.12).
 fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
     match name {
@@ -363,6 +373,23 @@ fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         "editor-footer" => {
             s.h.get_by_label("Delete operation").hover();
             s.h.run();
+        }
+        // The pointer on a ribbon button, its tooltip saying what the note beside it said
+        // (M2d.3).
+        "ribbon-quiet" | "ribbon-quiet-geometry" => {
+            let button = match name {
+                "ribbon-quiet" => "New job",
+                _ => "Import part…",
+            };
+            s.h.get_by_label(button).hover();
+            s.h.run();
+        }
+        // The pointer on the Tool field's label, its tooltip starting with its hint (M2d.3).
+        "inspector-quiet" => {
+            let field = s.h.get_by_label("Tool").rect();
+            let left = s.shell().regions().inspector.left();
+            let pos = eframe::egui::pos2(left + 24.0, field.center().y);
+            s.hover_at("the Tool field's label", pos);
         }
         // The marked stepover in view, the footer below it.
         "editor-changed" => {
@@ -612,11 +639,17 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             s.pick_file("Export G-code…", "/w/out/07-pocket-rect.nc");
         }
         // Each ribbon tab of the calculated job.
-        "job-tab" | "geometry-tab" | "toolpaths-tab" | "simulation-tab" | "export-tab" => {
+        "job-tab"
+        | "geometry-tab"
+        | "toolpaths-tab"
+        | "simulation-tab"
+        | "export-tab"
+        | "ribbon-quiet"
+        | "ribbon-quiet-geometry" => {
             s.click("Calculate all");
             let tab = match name {
-                "job-tab" => "Job",
-                "geometry-tab" => "Geometry",
+                "job-tab" | "ribbon-quiet" => "Job",
+                "geometry-tab" | "ribbon-quiet-geometry" => "Geometry",
                 "toolpaths-tab" => "Toolpaths",
                 "simulation-tab" => "Simulation",
                 _ => "Export",

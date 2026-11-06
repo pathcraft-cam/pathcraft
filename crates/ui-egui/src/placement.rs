@@ -92,6 +92,11 @@ pub enum Preset {
     Origin,
 }
 
+/// How the placement picker is used: the tooltip of its group's title (M2d.3; a note under the
+/// picker before).
+pub const PICKER_ABOUT: &str = "Click a spot for X and Y, a level for Z: each moves the part \
+     along those axes only. A filled one is where the part sits now.";
+
 pub const BACK_LEFT: &str = "Place: back left corner";
 pub const BACK: &str = "Place: middle of the back";
 pub const BACK_RIGHT: &str = "Place: back right corner";
@@ -588,19 +593,21 @@ impl Shell {
             Err(_) => "Place on the stock".to_owned(),
         };
         let mut clicked = None;
-        theme::group_with(ui, Some(Icon::Part), &title, |ui| {
+        // How the picker is used, and a drawing's flatness, in the title's tooltip (M2d.3); that
+        // the part moves for every setup, and why the presets cannot be used, stay in view.
+        let mut about = PICKER_ABOUT.to_owned();
+        if drawing {
+            about.push_str(
+                "\n\nA drawing is flat: its top and bottom are its plane; its depth comes from \
+                 its operations.",
+            );
+        }
+        theme::group_about(ui, Some(Icon::Part), &title, Some(&about), |ui| {
             match &placing {
                 Ok(_) if several => {
                     theme::hint(
                         ui,
                         "The selected setup's stock; the part moves for every setup.",
-                    );
-                }
-                Ok(_) if drawing => {
-                    theme::hint(
-                        ui,
-                        "A drawing is flat: its top and bottom are its plane; its depth comes \
-                         from its operations.",
                     );
                 }
                 Ok(_) => {}
@@ -629,11 +636,6 @@ impl Shell {
             };
             let id = egui::Id::unique(("placement picker", index));
             clicked = picker::picker(ui, id, &look, &at, &tip);
-            theme::hint(
-                ui,
-                "Click a spot for X and Y, a level for Z: each moves the part along those axes \
-                 only. A filled one is where the part sits now.",
-            );
             ui.horizontal_wrapped(|ui| {
                 for preset in Preset::BUTTONS {
                     let mut b = ActionButton::new(preset.label()).small();

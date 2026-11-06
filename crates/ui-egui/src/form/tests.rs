@@ -60,14 +60,23 @@ fn harness(form: Form) -> Harness<'static, State> {
     h
 }
 
+/// M2d.3: a field's hint is no line under it but the first paragraph of its label's tooltip,
+/// before the longer tooltip, and the field's accessibility description.
 #[test]
 fn fields_show_in_their_groups_with_label_unit_and_hint() {
+    const HINT: &str = "How fast the tool moves while it cuts";
     let f = fields();
     let mut h = harness(Form::load(&f, &json!({ "feeds": { "cut": 1000 } })));
     h.get_by_label("Feeds and speeds");
     // The unit is shown after the field, and stays part of the field's label.
     assert_eq!(h.get_all_by_label("mm/min").count(), 2);
-    h.get_by_label("How fast the tool moves while it cuts");
+    assert!(h.query_by_label(HINT).is_none(), "the hint under the field");
+    assert_eq!(crate::harness::description(&h, "Cut feed (mm/min)"), HINT);
+    // On hovering the label (left of the field): the hint, then the tooltip.
+    let field = h.get_by_label("Cut feed (mm/min)").rect();
+    h.hover_at(egui::pos2(field.left() - 40.0, field.center().y));
+    h.run();
+    h.get_by_label(&format!("{HINT}\n\nThe feed of every cutting move"));
     let field = h.get_by_label("Cut feed (mm/min)");
     assert_eq!(field.value().as_deref(), Some("1000"));
     // Advanced starts collapsed.

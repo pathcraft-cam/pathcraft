@@ -1113,7 +1113,13 @@ check these sizes after every scripted step (`Script::checked`) at 800 × 600, 1
 checkbox. What an action needs typed or chosen is in the inspector (a new job is for the first
 machine of the library, changed on the Machine node; a part is read in the units its file states,
 STL in mm, changed in its inspector), and a file is picked in the file dialog or dropped, never
-typed. One action has one name wherever it appears. At
+typed. No note stands under or beside a button: what it would say is in the button's tooltip
+and accessibility description, and a group shows besides its buttons only states the user must
+see (verification, export). No button only selects a node of the job tree, which does that
+itself (M2d.3). The inspector follows the same rule: what a field, a heading or a group is for
+is in its tooltip and description (a field's hint first in its label's tooltip), and only
+errors, warnings and states (out of date, switched off, linked or changed, unsaved) are lines of
+their own (`form.rs`, `ribbon_tests.rs`). One action has one name wherever it appears. At
 most one button is in the accent, the next step of the job's state (`Shell::ribbon_primary`), and
 never a disabled one. Every tooltip says in plain words what the action does, then why it is
 disabled, its keys, and last, dimmed, the commands it runs (D60).
@@ -1136,7 +1142,7 @@ view at once by a mask, and its setup is out of date, so an export recalculates 
 never drops an operation from a verified program without the oracle verifying the result
 (M2d.4, `job_tree/switch_tests.rs`).
 Any node of a setup makes it the active setup, which the view, the bottom panel, export and
-new operations follow. What points somewhere (*Locate*, a message, a pick, a ribbon button) selects
+new operations follow. What points somewhere (*Locate*, a message, a pick) selects
 a node. **Placeholders only navigate** (`job_tree::Todo`): what the job still needs (the machine, a
 part, a setup, an operation, the calculation) shows as a row where it will be, exactly one marked as
 the next step; its label starts with `job_tree::TODO` (in `LOCAL_PREFIXES`), it never blocks other

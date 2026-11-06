@@ -413,6 +413,17 @@ impl<'h, 'a> Script<'h, 'a> {
         self.h.run();
     }
 
+    /// Leaves the field being typed in, as a click beside it does, and lets a frame run: what
+    /// leaving it shows (a problem under it, or one gone, M2b.20) moves the rows under it
+    /// before the next step clicks one of them. The fields carry no line of hint that a
+    /// problem would take the place of (M2d.3).
+    pub fn leave(&mut self) {
+        if let Some(id) = self.h.ctx.memory(|m| m.focused()) {
+            self.h.ctx.memory_mut(|m| m.surrender_focus(id));
+        }
+        self.h.run();
+    }
+
     /// Clicks the widget labelled `label`.
     pub fn click(&mut self, label: &str) {
         self.reveal(label);
@@ -635,6 +646,16 @@ impl<'h, 'a> Script<'h, 'a> {
 pub fn tree_space_pos(h: &Harness<'_, Shell>) -> egui::Pos2 {
     let r = h.get_by_label(crate::job_tree::SPACE).rect();
     egui::pos2(r.center().x, r.bottom() - 24.0)
+}
+
+/// The accessibility description of the one node labelled `label`, empty without one: what a
+/// tooltip says where a note moved into it (M2d.3: a field's hint, a heading's or a group
+/// title's explanation, a ribbon button's note), or a changed field's note (M2d.5).
+pub fn description<S>(h: &Harness<'_, S>, label: &str) -> String {
+    h.get_by_label(label)
+        .accesskit_node()
+        .description()
+        .unwrap_or_default()
 }
 
 /// Where a click on the 3D view's canvas picks nothing: its bottom left corner, inside it by

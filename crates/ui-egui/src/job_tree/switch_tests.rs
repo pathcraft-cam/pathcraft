@@ -180,11 +180,20 @@ fn the_inspector_has_no_switch_and_keeps_its_edits() {
             .is_none()
     );
     Script::new(&mut h).type_into("Cut feed (mm/min)", "777");
-    assert_eq!(
-        click(&mut h, "Switch off operation op-1"),
-        switched("op-1", false)
-    );
-    h.get_by_label_contains("The eye on its row in the job tree switches it on");
+    // Leaving the feed's field for the eye checks it (M2b.20: `job.validate`, sending nothing);
+    // the eye sends its switch alone.
+    let ran: Vec<(String, Value)> = click(&mut h, "Switch off operation op-1")
+        .into_iter()
+        .filter(|(id, _)| id != "job.validate")
+        .collect();
+    assert_eq!(ran, switched("op-1", false));
+    // What the switched-off status means, in its tooltip and description (M2d.3).
+    let status = h
+        .query_all_by_label_contains("Status: ")
+        .find_map(|n| n.accesskit_node().description())
+        .unwrap_or_default();
+    assert_eq!(status, crate::editors::OP_DISABLED);
+    assert!(status.contains("The eye on its row in the job tree switches it on"));
     assert!(h.query_by_label("Enabled").is_none());
     // The typed feed is still there, and Apply sends it alone.
     let applied = click(&mut h, "Apply operation");
