@@ -24,7 +24,7 @@ use pathcraft_engine::sim::seg;
 /// A 10 mm cube; a drawing at its top (curve 0: the cube's top square, curve 1: a line at
 /// x = 15); a toolpath of four segments at z 15 and z 5, segment 2 running through the cube's
 /// footprint and across curve 1; G-code lines 10…13.
-fn scene() -> Scene {
+pub(super) fn scene() -> Scene {
     let vertices: Vec<[f32; 3]> = (0..8)
         .map(|i| [0, 1, 2].map(|k| if i >> k & 1 == 1 { 10.0 } else { 0.0 }))
         .collect();
@@ -84,7 +84,7 @@ fn scene() -> Scene {
     }
 }
 
-fn top_camera() -> Camera {
+pub(super) fn top_camera() -> Camera {
     let mut c = Camera::default();
     c.set_view(StandardView::Top);
     c.fit(
@@ -102,6 +102,7 @@ const TOL: f64 = 0.5;
 fn all<'a>() -> PickFilter<'a> {
     PickFilter {
         solids: true,
+        kinds: super::filter::PickKinds::all(),
         hidden: &[],
         only_op: None,
         off_ops: &[],
@@ -286,6 +287,7 @@ fn during_playback_the_path_run_so_far_is_picked_with_its_step_and_line() {
     let data = sim();
     let play = |upto| PickFilter {
         solids: true,
+        kinds: super::filter::PickKinds::all(),
         hidden: &[],
         only_op: None,
         off_ops: &[],
@@ -383,6 +385,7 @@ fn empty_scenes_and_hostile_queries_pick_nothing() {
     front.set_view(StandardView::Front);
     let f = PickFilter {
         solids: false,
+        kinds: super::filter::PickKinds::all(),
         hidden: &[],
         only_op: None,
         off_ops: &[],

@@ -384,6 +384,7 @@ fn the_mode_state_stays_within_the_drawing() {
         current: None,
         replaces: None,
         from_all: false,
+        usable: crate::view3d::filter::usable_by("pocket"),
         banner: None,
         asked: None,
         region_note: None,
@@ -404,8 +405,9 @@ fn the_mode_state_stays_within_the_drawing() {
     assert_eq!(m.current, None);
 }
 
-/// The banner keeps the corner triad in view and stays inside the canvas at every window size
-/// the layout tests use (800 × 600 to 1920 × 1080).
+/// The banner keeps the corner triad and the selection filter's button (M2c.12) in view and
+/// stays inside the canvas at every window size the layout tests use (800 × 600 to
+/// 1920 × 1080).
 #[test]
 fn the_banner_leaves_the_corner_triad_free() {
     for size in [[800.0, 600.0], [1280.0, 800.0], [1920.0, 1080.0]] {
@@ -428,6 +430,15 @@ fn the_banner_leaves_the_corner_triad_free() {
         assert!(
             !banner.intersects(triad),
             "{size:?}: {banner:?} over {triad:?}"
+        );
+        let filter = s.h.get_by_label(crate::view3d::FILTER).rect();
+        assert!(
+            crate::view3d::filter_rect(canvas).contains_rect(filter),
+            "{size:?}: {filter:?}"
+        );
+        assert!(
+            !banner.intersects(filter),
+            "{size:?}: {banner:?} over {filter:?}"
         );
         assert!(
             canvas.contains_rect(banner),
