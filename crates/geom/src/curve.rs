@@ -51,6 +51,9 @@ pub enum GeomError {
     /// Splitting the plane into faces, or a face into triangles, failed near this point (a
     /// numerical failure on near-degenerate input; never a silently wrong result).
     Planar { at: Vec2 },
+    /// A boolean operation could not join the boundary pieces near this point into closed
+    /// curves (a numerical failure on near-degenerate input; never a silently wrong result).
+    BooleanFailed { at: Vec2 },
 }
 
 impl fmt::Display for GeomError {
@@ -84,6 +87,12 @@ impl fmt::Display for GeomError {
             GeomError::Degenerate { curve } => write!(f, "curve {curve} encloses no area"),
             GeomError::Planar { at } => {
                 write!(f, "splitting the plane into faces failed near {at}")
+            }
+            GeomError::BooleanFailed { at } => {
+                write!(
+                    f,
+                    "a boolean operation failed to close a boundary near {at}"
+                )
             }
         }
     }

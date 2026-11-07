@@ -40,10 +40,12 @@ struct Piece {
     certain: bool,
 }
 
-/// Work limits for offsetting; exceeding one is [`GeomError::TooComplex`].
+/// Work limits for offsetting and for [`crate::difference`]; exceeding one is
+/// [`GeomError::TooComplex`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OffsetLimits {
-    /// Raw offset segments, joins included.
+    /// Raw offset segments, joins included (for a difference: the boundary segments taking
+    /// part).
     pub max_segments: usize,
     pub max_intersections: usize,
 }
@@ -364,7 +366,7 @@ fn stitch(pieces: Vec<Piece>) -> Result<Vec<Polyline>, GeomError> {
 
 /// Groups closed curves into regions: counter-clockwise curves are outer boundaries,
 /// clockwise ones holes of the smallest outer boundary containing them.
-fn group(loops: Vec<Polyline>) -> Result<Vec<Region>, GeomError> {
+pub(crate) fn group(loops: Vec<Polyline>) -> Result<Vec<Region>, GeomError> {
     let (mut outers, mut holes): (Vec<Polyline>, Vec<Polyline>) = (Vec::new(), Vec::new());
     for l in loops {
         if l.signed_area().unwrap_or(0.0) > 0.0 {
