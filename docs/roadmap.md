@@ -340,6 +340,22 @@ patented (for example US 8,295,972, priority 2008), and neither licence protects
 first, then on Z-level layers; 2D and 3D rest machining from the simulated stock; a cycle-time
 estimator with acceleration limits.
 
+| ID | Work package | h | Done |
+|---|---|---|---|
+| M4.1 | Oracle: the radial engagement of every cutting move against the simulated stock, its maximum per operation and where it occurs in the report (D33: the oracle-only session the owner assigns; lands before M4.4–M4.7) | 16 | |
+| M4.2 | Shared change: a setup's in-process material for the generators: the 2D regions left at a height after the earlier operations, and a heightfield of the stock after them for a 3D part; in the strategy crate, sharing no code with the oracle | 14 | |
+| M4.3 | Engagement geometry: the radial engagement angle of a round tool moving along a path through a material region, sampled along the path (Choy & Chan 2003; Bae et al. 2003) | 10 | |
+| M4.4 | `adaptive` 2.5D: offset paths smoothed (Pateloup et al. 2004), with corner loops where the engagement would pass the target (Choy & Chan 2003) (after M4.1–M4.3) | 16 | |
+| M4.5 | Local trochoids where a pass would cut at full width (slots, necks, the first pass) (Ibaraki et al. 2010) (after M4.4) | 14 | |
+| M4.6 | Feed modulation: a feed per move from its engagement at equal maximum chip load, within the machine's limits (Bae et al. 2003); the feed scale per move in the strategy output (shared change) (after M4.3) | 10 | |
+| M4.7 | `adaptive` on Z-level layers: each level's material (`zlevel`) as the region to clear (after M4.4) | 10 | |
+| M4.8 | 2D rest machining: the material an earlier tool left (M4.2, `rest`) cleared with a smaller tool, as pocket or adaptive passes (after M4.2) | 12 | |
+| M4.9 | 3D rest machining from the simulated stock: Z-level and drop-cutter passes limited to where the heightfield (M4.2) stands above the part plus allowance | 16 | |
+| M4.10 | Cycle-time estimator: the posted program's moves with per-axis acceleration limits and junction speeds (trapezoidal velocity profiles from a textbook source, never a firmware's planner), in the verify report, CLI, MCP and UI | 12 | |
+| M4.11 | The `adaptive` kind and the rest options in job, engine, CLI, MCP and UI (after M4.4, M4.8) | 10 | |
+| M4.12 | Corpus: engagement pockets (open pocket, slot, sharp corners, island) and a rest part (6 mm rough, 2 mm rest), with goldens, floors and injected faults; the exit-criterion tests, adaptive against offset cycle time (after M4.4–M4.11) | 10 | |
+| M4.13 | Cycle-time check against the times measured on two machines (the owner's logs) (after M4.10) | 4 | |
+
 Exit criteria:
 - [ ] Oracle-measured radial engagement never exceeds target + 5° on corpus pockets (the engagement metric is added to the oracle with owner approval).
 - [ ] Adaptive vs offset pocketing on corpus: estimated cycle time ≤ 0.9× at equal max chip load, 0 gouges.
