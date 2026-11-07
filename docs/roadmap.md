@@ -351,7 +351,7 @@ estimator with acceleration limits.
 | M4.7 | `adaptive` on Z-level layers: each level's material (`zlevel`) as the region to clear (after M4.4) | 10 | |
 | M4.8 | 2D rest machining: the material an earlier tool left (M4.2, `rest`) cleared with a smaller tool, as pocket or adaptive passes (after M4.2) | 12 | |
 | M4.9 | 3D rest machining from the simulated stock: Z-level and drop-cutter passes limited to where the heightfield (M4.2) stands above the part plus allowance | 16 | |
-| M4.10 | Cycle-time estimator: the posted program's moves with per-axis acceleration limits and junction speeds (trapezoidal velocity profiles from a textbook source, never a firmware's planner), in the verify report, CLI, MCP and UI | 12 | |
+| M4.10 | Cycle-time estimator: the posted program's moves with per-axis acceleration limits and junction speeds (trapezoidal velocity profiles from a textbook source, never a firmware's planner), beside the verify report (the report itself is the oracle's) in CLI, MCP and UI | 12 | |
 | M4.11 | The `adaptive` kind and the rest options in job, engine, CLI, MCP and UI (after M4.4, M4.8) | 10 | |
 | M4.12 | Corpus: engagement pockets (open pocket, slot, sharp corners, island) and a rest part (6 mm rough, 2 mm rest), with goldens, floors and injected faults; the exit-criterion tests, adaptive against offset cycle time (after M4.4–M4.11) | 10 | |
 | M4.13 | Cycle-time check against the times measured on two machines (the owner's logs) (after M4.10) | 4 | |
