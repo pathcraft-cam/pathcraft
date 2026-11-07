@@ -69,9 +69,13 @@ git clone git@github.com:p3rd1x/pathcraft-corpus.git local/corpus
   AP242, exported by several CAD programs; NIST: "can be used without any restrictions", with an
   acknowledgement in its README). HTC and MTC are not included: NIST publishes no STEP files for
   them.
-- PathCraft uses it at a pinned commit and checks every file against its `SHA256SUMS` before use
-  (the `xtask` fetch is roadmap package M3.12). Files are only added, never changed or removed,
-  so old pins keep working.
+- PathCraft uses it at the commit pinned in `xtask/src/step_corpus.rs` (`PIN`).
+  `cargo xtask step-corpus` clones it into `local/corpus` when that is missing, fetches the
+  pinned commit when the checkout lacks it, checks every file against the pinned commit's
+  `SHA256SUMS` before use, and then imports every STEP file (at least `MIN_IMPORTED` import,
+  every failure an import error). Without access to the repository (GitHub CI has no credential
+  for it) `cargo xtask ci` names the gate as not run. Files are only added, never changed or
+  removed, so old pins keep working.
 - Its `ATTRIBUTION.md` has a row per source, under golden rule 8: no vendor sample files.
 - The parts that can be generated in code live in `corpus/`
   ([corpus/README.md](../corpus/README.md)).
