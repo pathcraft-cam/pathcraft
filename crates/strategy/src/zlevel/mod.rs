@@ -28,7 +28,7 @@
 
 pub mod slice;
 
-mod material;
+pub(crate) mod material;
 #[cfg(test)]
 mod tests;
 

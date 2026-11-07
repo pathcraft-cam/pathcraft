@@ -47,6 +47,7 @@ fn ctx(stock: Aabb3, heights: Heights) -> Context {
         select: Selection::All,
         wants_leads: false,
         helix_r: None,
+        material: None,
     }
 }
 

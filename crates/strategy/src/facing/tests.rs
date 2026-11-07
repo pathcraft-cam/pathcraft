@@ -42,6 +42,7 @@ fn ctx() -> Context {
         select: Default::default(),
         wants_leads: false,
         helix_r: None,
+        material: None,
     }
 }
 

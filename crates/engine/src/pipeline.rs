@@ -28,9 +28,12 @@ use pathcraft_linking::LinkParams;
 use pathcraft_mesh::Mesh;
 use pathcraft_strategy::Context;
 use pathcraft_strategy::StrategyError;
+use pathcraft_strategy::material::Cut;
+use pathcraft_strategy::material::InProcess;
 use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct OpSummary {
@@ -163,6 +166,9 @@ pub(crate) fn generate(
     let mut blocks = Vec::new();
     let mut summaries = Vec::new();
     let mut current_tool: Option<String> = None;
+    // What the enabled operations before the current one cut, in order: the in-process
+    // material each strategy gets (architecture §3). Shared, never copied.
+    let mut cuts: Vec<Arc<Cut>> = Vec::new();
     for (j, op) in setup.operations.iter().enumerate() {
         if !op.enabled {
             diagnostics.push(Diagnostic::new(
@@ -201,6 +207,13 @@ pub(crate) fn generate(
                 c.solid = Some(solid);
             }
         }
+        c.material = Some(Arc::new(InProcess::new(
+            c.op_pointer.clone(),
+            c.stock,
+            cuts.clone(),
+        )));
+        #[cfg(test)]
+        tests_hook::record(&op.id, &c);
         let plan = pathcraft_strategy::plan(&op.kind, &c).map_err(fail)?;
         for d in &plan.diagnostics {
             let severity = match d.severity {
@@ -253,6 +266,11 @@ pub(crate) fn generate(
         ));
         items.extend(linked.items);
         at = linked.end;
+        cuts.push(Arc::new(Cut {
+            op_pointer: c.op_pointer.clone(),
+            tool: c.tool.clone(),
+            toolpath: plan.toolpath,
+        }));
         blocks.push(Block {
             source: OpRef {
                 op_id: op.id.clone(),
@@ -1045,4 +1063,26 @@ pub(crate) fn check_files(
         stock,
         diagnostics,
     })
+}
+
+/// Test-only record of the in-process material each operation's strategy is given.
+#[cfg(test)]
+pub(crate) mod tests_hook {
+    use pathcraft_strategy::Context;
+    use pathcraft_strategy::material::InProcess;
+    use std::cell::RefCell;
+    use std::sync::Arc;
+
+    thread_local! {
+        static SEEN: RefCell<Vec<(String, Option<Arc<InProcess>>)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(crate) fn record(op_id: &str, c: &Context) {
+        SEEN.with(|s| s.borrow_mut().push((op_id.to_owned(), c.material.clone())));
+    }
+
+    /// What was recorded on this thread since the last call.
+    pub(crate) fn take() -> Vec<(String, Option<Arc<InProcess>>)> {
+        SEEN.with(|s| std::mem::take(&mut *s.borrow_mut()))
+    }
 }
