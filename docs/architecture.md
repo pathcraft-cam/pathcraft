@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-11-06 (M2c and M2d close)
+> **Last reviewed:** 2026-11-07 (M3 close)
 
 Status: the design as built on `main`; where something is planned, the text names the milestone
 that adds it. Text marked **(proposed, open: Dn)** is a recommendation waiting for an owner
@@ -75,7 +75,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L5 | `pathcraft-engine` | Command registry, session and undo, pipeline (strategy, linking, post, oracle), diagnostics | everything below |
 | L6 | `pathcraft-ui-egui` (`crates/ui-egui`), `pathcraft-mcp` (`crates/mcp`) | Front-end libraries: the egui shell and the MCP server. No CAM logic; they parse input and call commands. The UI crate is swappable | engine and job; geom and mesh for display (UI) |
 | L7 | `pathcraft` (`apps/pathcraft`), `pathcraft-cli` (`apps/pathcraft-cli`) | Binaries: the desktop app, and the CLI (friendly subcommands for common commands, `call` for any registry id, `mcp` for the stdio MCP server). They provide the `Host` (§9) and the last-resort panic guard (§13) | L6, engine, job (the machine library); eframe, winit and rfd (the desktop app) |
-| — | `xtask` | `ci` (runs every gate below), `layers`, `wasm-check`, `golden`, `verify-corpus`, `floors`, `assets`, `docs`; `roadmap` prints each milestone's progress | anything (dev only) |
+| — | `xtask` | `ci` (runs every gate below), `layers`, `wasm-check`, `golden`, `verify-corpus`, `step-corpus`, `floors`, `assets`, `docs`; `roadmap` prints each milestone's progress | anything (dev only) |
 
 Notes on the layers:
 
@@ -494,8 +494,9 @@ the file. The owner accepted this for v1, with the unmaintained `cgmath` and
 `proc-macro-error` truck brings (D51), to be evaluated again later (roadmap, "Open"). None of
 truck's float results reaches the mesh, so a STEP part's mesh is the same on every platform.
 The STEP files it is tested on are real CAD exports from the corpus repository
-(docs/workflow.md, "Corpus files", D50), never committed here; unit tests and goldens use parts
-generated in code.
+(docs/workflow.md, "Corpus files", D50), never committed here; `cargo xtask step-corpus` imports
+each at the pinned commit and holds a floor on how many import, every failure an error. Unit
+tests and goldens use parts generated in code.
 
 ### Tool (`pathcraft-tool`, L0)
 

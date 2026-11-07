@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-11-06 (M2c and M2d close)
+> **Last reviewed:** 2026-11-07 (M3 close)
 
 **Stage: pre-alpha (Phase 1)** since 2026-10-27 (D37): every M0 exit criterion passes in CI.
 Next: **alpha** at the end of M1 ([stages](docs/roadmap.md#stages)).
@@ -19,7 +19,8 @@ agent-hours and so far run 5–8× high (D39). What each package changed is in i
 
 | Number | Value |
 |---|---|
-| Corpus | **16 parts pass** the oracle: 0 gouges, 0 rapid or limit errors; coverage 100 % on every part (the tabs of 15-plate-two-tools excused, D47). Measured by `cargo xtask verify-corpus`, never estimated |
+| Corpus | **20 parts pass** the oracle: 0 gouges, 0 rapid or limit errors. Coverage is 100 % on the 16 2.5D parts (the tabs of 15-plate-two-tools excused, D47). The 4 3D parts are roughed with Z-level at a 0.3 mm allowance, so their coverage of the finished surface is a floor (30–99.9 %), not 100 %. Measured by `cargo xtask verify-corpus`, never estimated |
+| STEP corpus | **31 of 33** NIST files import (floor 31); each of the other 2 fails with an import error. Measured by `cargo xtask step-corpus` (D50) |
 | Owner questions open | **0** |
 
 ## Milestones
@@ -36,7 +37,7 @@ has every package done.
 | M2b | UI usability, taken before the open M3 packages | packages done; closes with the owner's walkthrough sign-off | — |
 | M2c | UI review 2: names, stock by size, job tree structure and dragging, preferences, inch display, selection filter | packages done; closes with the owner's walkthrough sign-off | — |
 | M2d | UI review 3: geometry selection mode, quieter ribbon and inspector, operations switched on in the tree, tool library files | packages done; closes with the owner's walkthrough sign-off | — |
-| M3 | 3D finishing and roughing, STEP and 3MF import | under way | — |
+| M3 | 3D finishing and roughing, STEP and 3MF import | packages done; the exit criteria wait for the full CI (D46), the oracle's work cap (#189) and a corpus credential for CI | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | not started | — |
 | M5 | v1.0 release: v1 controllers, machine library, V-carving, nesting, laser engraving, unsigned installers | not started | — |
 | M6 | Indexed 4th axis (3+1) | not started | — |
@@ -71,7 +72,17 @@ Agent time is not what limits progress; these items are (D39). In order:
      is an item's one name), are removed (a format change);
    - the T number a library tool gets in a job where its own is taken: the next after the job's
      highest (as built) or the lowest free one.
-8. Open pull requests waiting for review or merge.
+8. M3's exit criteria; all its packages are in:
+   - #189: on the hemisphere's steep-and-shallow job, the oracle counts the 7.8 % of the stock
+     past its achievable-surface work cap (`PROFILE_WORK_CAP`) as uncovered, so coverage is
+     92.2 %, short of 99 %. Only 0.06 % is uncovered otherwise. One oracle run of that job takes
+     35 minutes;
+   - #190: beside a wall the oracle reads a 0.05 mm strip of the allowance as leftover, up to the
+     wall's height (floors of 5.0 and 16.0 mm on 18-stepped-bosses and 19-thin-wall);
+   - a read-only credential for `p3rd1x/pathcraft-corpus` as a repository secret, so CI runs
+     `step-corpus` (it reads "not run" without one);
+   - oracle.md §5 lists the hemisphere, stepped bosses and thin wall as planned (oracle path).
+9. Open pull requests waiting for review or merge.
 
 The other docs: [architecture](docs/architecture.md), the [oracle](docs/oracle.md) (owner-owned),
 the [G-code subset](docs/gcode.md) and the rules in [AGENTS.md](AGENTS.md).
