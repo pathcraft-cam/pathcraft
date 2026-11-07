@@ -1,8 +1,8 @@
 //! The steep-and-shallow job of D53 end to end: raster finishing (`dropcutter`, slope up to 45°)
 //! and waterline finishing (`waterline`, slope from 45°) on one part, judged together by the
-//! oracle as `job.run` does. On the hemisphere R25 with a ball R3 at stepover 1.0 mm this is the
-//! setup of the M3 exit criterion (coverage ≥ 99 % within scallop_max + tol); M3.11's corpus
-//! part measures it, these tests report it.
+//! oracle as `job.run` does, on a small hemisphere. On the hemisphere R25 with a ball R3 at
+//! stepover 1.0 mm this is the setup of the M3 exit criterion (coverage ≥ 99 % within
+//! scallop_max + tol), which `corpus_3d_tests` measures on `corpus/17-hemisphere-r25`.
 
 use crate::dropcutter_tests::dome;
 use crate::dropcutter_tests::phis;
@@ -127,12 +127,6 @@ fn raster_below_45_and_waterline_above_pass_the_oracle_together() {
     let s = split(6.0, 8.0, 2.5, 2.5);
     assert!(s.chains.iter().all(|&c| c > 0));
     assert!(s.coverage > 0.0);
-}
-
-#[test]
-#[ignore = "about 20 minutes: the oracle sweeps the whole hemisphere R25 (M3.11's corpus part measures it)"]
-fn the_d53_job_on_the_hemisphere_r25() {
-    // The M3 exit criterion's setup (D53): coverage and scallop are reported, not asserted.
-    let s = split(25.0, 30.0, 1.0, 1.0);
+    // A ball's program reports its measured scallop.
     assert!(s.scallop.is_some());
 }

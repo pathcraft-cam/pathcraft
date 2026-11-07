@@ -9,6 +9,9 @@
 //!   (`PATHCRAFT_BLESS=1`); CI runs it on every Tier 1 platform and on wasm32-wasip1.
 //! - The M0 exit criteria on the corpus: facing flatness and faced volume (analytic), injected
 //!   faults caught at their line, and the oracle's mutation detection rate (oracle.md §4).
+//! - The 3D corpus (M3.11): meshes generated here (columns, a height field, the hemisphere), and
+//!   faults injected into their programs caught at their line; M3's exit criteria on them are
+//!   in `corpus_3d_tests`.
 //!
 //! Corpus floors are compared by `cargo xtask verify-corpus`, which runs the CLI.
 
@@ -338,9 +341,278 @@ const ENTRIES_2D: &[Entry] = &[
     },
 ];
 
+/// Appends the triangle `t` of `vs`, its corners reordered if needed so that its normal points
+/// along `n`.
+fn push_facing(ts: &mut Vec<[u32; 3]>, vs: &[Vec3], t: [u32; 3], n: Vec3) {
+    let p = |i: u32| vs[i as usize];
+    let normal = (p(t[1]) - p(t[0])).cross(p(t[2]) - p(t[0]));
+    ts.push(if normal.dot(n) >= 0.0 {
+        t
+    } else {
+        [t[0], t[2], t[1]]
+    });
+}
+
+/// Joins two vertical chains of vertices (each from the same bottom height to the same top
+/// height, increasing) by a strip of triangles: the zipper of a wall's polygon.
+fn zip_chains(a: &[(f64, u32)], b: &[(f64, u32)], vs: &[Vec3], n: Vec3, ts: &mut Vec<[u32; 3]>) {
+    let (mut i, mut j) = (0, 0);
+    while i + 1 < a.len() || j + 1 < b.len() {
+        let up_a = i + 1 < a.len() && (j + 1 >= b.len() || a[i + 1].0 <= b[j + 1].0);
+        if up_a {
+            push_facing(ts, vs, [a[i].1, b[j].1, a[i + 1].1], n);
+            i += 1;
+        } else {
+            push_facing(ts, vs, [a[i].1, b[j].1, b[j + 1].1], n);
+            j += 1;
+        }
+    }
+}
+
+/// A closed solid of rectangular columns on z = 0 (M3.11): the grid `xs × ys` (increasing), the
+/// cell `(i, j)` a column up to `h(i, j)` (> 0). The walls between columns of different heights
+/// carry every vertex their neighbours put on their edges, so no edge has a T-junction.
+fn columns(xs: &[f64], ys: &[f64], h: impl Fn(usize, usize) -> f64) -> Mesh {
+    let (nx, ny) = (xs.len() - 1, ys.len() - 1);
+    // The height of a cell, 0 outside the grid.
+    let height = |i: isize, j: isize| {
+        if i < 0 || j < 0 || i as usize >= nx || j as usize >= ny {
+            0.0
+        } else {
+            h(i as usize, j as usize)
+        }
+    };
+    // The heights at which the walls meeting at the grid point (a, b) put vertices.
+    let corner = |a: usize, b: usize| {
+        let (a, b) = (a as isize, b as isize);
+        let mut zs = vec![
+            0.0,
+            height(a - 1, b - 1),
+            height(a, b - 1),
+            height(a - 1, b),
+            height(a, b),
+        ];
+        zs.sort_by(f64::total_cmp);
+        zs.dedup();
+        zs
+    };
+    let mut index: BTreeMap<(usize, usize, u64), u32> = BTreeMap::new();
+    let mut vs: Vec<Vec3> = Vec::new();
+    let mut vertex = |a: usize, b: usize, z: f64, vs: &mut Vec<Vec3>| -> u32 {
+        *index.entry((a, b, z.to_bits())).or_insert_with(|| {
+            vs.push(Vec3::new(xs[a], ys[b], z));
+            (vs.len() - 1) as u32
+        })
+    };
+    let mut ts = Vec::new();
+    for j in 0..ny {
+        for i in 0..nx {
+            for (z, n) in [
+                (h(i, j), Vec3::new(0.0, 0.0, 1.0)),
+                (0.0, Vec3::new(0.0, 0.0, -1.0)),
+            ] {
+                let q = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)]
+                    .map(|(a, b)| vertex(a, b, z, &mut vs));
+                push_facing(&mut ts, &vs, [q[0], q[1], q[2]], n);
+                push_facing(&mut ts, &vs, [q[0], q[2], q[3]], n);
+            }
+        }
+    }
+    // A wall along the grid edge from point `p` to point `q` between the heights `lo` and `hi`,
+    // facing `n` (towards the lower column).
+    let mut wall =
+        |p: (usize, usize), q: (usize, usize), lo: f64, hi: f64, n: Vec3, vs: &mut Vec<Vec3>| {
+            let mut chain = |(a, b): (usize, usize), vs: &mut Vec<Vec3>| -> Vec<(f64, u32)> {
+                corner(a, b)
+                    .into_iter()
+                    .filter(|&z| z >= lo && z <= hi)
+                    .map(|z| (z, vertex(a, b, z, vs)))
+                    .collect()
+            };
+            let (ca, cb) = (chain(p, vs), chain(q, vs));
+            zip_chains(&ca, &cb, vs, n, &mut ts);
+        };
+    for a in 0..=nx {
+        for j in 0..ny {
+            let (l, r) = (
+                height(a as isize - 1, j as isize),
+                height(a as isize, j as isize),
+            );
+            if l != r {
+                let n = if l > r {
+                    Vec3::new(1.0, 0.0, 0.0)
+                } else {
+                    Vec3::new(-1.0, 0.0, 0.0)
+                };
+                wall((a, j), (a, j + 1), l.min(r), l.max(r), n, &mut vs);
+            }
+        }
+    }
+    for b in 0..=ny {
+        for i in 0..nx {
+            let (d, u) = (
+                height(i as isize, b as isize - 1),
+                height(i as isize, b as isize),
+            );
+            if d != u {
+                let n = if d > u {
+                    Vec3::new(0.0, 1.0, 0.0)
+                } else {
+                    Vec3::new(0.0, -1.0, 0.0)
+                };
+                wall((i, b), (i + 1, b), d.min(u), d.max(u), n, &mut vs);
+            }
+        }
+    }
+    Mesh::new(vs, ts).unwrap()
+}
+
+/// A closed solid under the smooth height field `z = f(x, y)` (> 0) on `[0, w] × [0, d]`,
+/// sampled on a grid of `n` cells along x and as many along y as keep them square, on z = 0
+/// (M3.11): the surface's triangles, a side wall of one quad per grid edge and a bottom fanned
+/// from its centre.
+fn height_field(w: f64, d: f64, n: usize, f: impl Fn(f64, f64) -> f64) -> Mesh {
+    let m = ((d / w) * n as f64).round() as usize;
+    let at = |i: usize, j: usize| (w * i as f64 / n as f64, d * j as f64 / m as f64);
+    let mut vs: Vec<Vec3> = Vec::new();
+    for j in 0..=m {
+        for i in 0..=n {
+            let (x, y) = at(i, j);
+            vs.push(Vec3::new(x, y, f(x, y)));
+        }
+    }
+    let top = |i: usize, j: usize| (j * (n + 1) + i) as u32;
+    let mut ts = Vec::new();
+    for j in 0..m {
+        for i in 0..n {
+            let (a, b, c, e) = (top(i, j), top(i + 1, j), top(i + 1, j + 1), top(i, j + 1));
+            // Diagonals alternate so that the triangulation has no preferred direction.
+            if (i + j) % 2 == 0 {
+                push_facing(&mut ts, &vs, [a, b, c], Vec3::new(0.0, 0.0, 1.0));
+                push_facing(&mut ts, &vs, [a, c, e], Vec3::new(0.0, 0.0, 1.0));
+            } else {
+                push_facing(&mut ts, &vs, [a, b, e], Vec3::new(0.0, 0.0, 1.0));
+                push_facing(&mut ts, &vs, [b, c, e], Vec3::new(0.0, 0.0, 1.0));
+            }
+        }
+    }
+    // The boundary counter-clockwise from (0, 0), each top vertex with one below it.
+    let mut ring: Vec<(usize, usize)> = Vec::new();
+    ring.extend((0..n).map(|i| (i, 0)));
+    ring.extend((0..m).map(|j| (n, j)));
+    ring.extend((1..=n).rev().map(|i| (i, m)));
+    ring.extend((1..=m).rev().map(|j| (0, j)));
+    let low: Vec<u32> = ring
+        .iter()
+        .map(|&(i, j)| {
+            let (x, y) = at(i, j);
+            vs.push(Vec3::new(x, y, 0.0));
+            (vs.len() - 1) as u32
+        })
+        .collect();
+    vs.push(Vec3::new(w / 2.0, d / 2.0, 0.0));
+    let centre = (vs.len() - 1) as u32;
+    for k in 0..ring.len() {
+        let k1 = (k + 1) % ring.len();
+        let (p, q) = (ring[k], ring[k1]);
+        let (a, b) = (vs[top(p.0, p.1) as usize], vs[top(q.0, q.1) as usize]);
+        let out = Vec3::new(b.y - a.y, a.x - b.x, 0.0);
+        push_facing(&mut ts, &vs, [top(p.0, p.1), low[k], low[k1]], out);
+        push_facing(&mut ts, &vs, [top(p.0, p.1), low[k1], top(q.0, q.1)], out);
+        push_facing(
+            &mut ts,
+            &vs,
+            [centre, low[k1], low[k]],
+            Vec3::new(0.0, 0.0, -1.0),
+        );
+    }
+    Mesh::new(vs, ts).unwrap()
+}
+
+/// The 3D corpus (M3.11): meshes generated here, roughed by `zlevel` and finished by
+/// `dropcutter` and `waterline`, verified against the mesh.
+const ENTRIES_3D: &[Entry] = &[
+    Entry {
+        // A hemisphere R25 on a 54 x 54 x 10 mm block, centred on the origin: rings of the sphere
+        // every 0.6 mm or less along and across (chordal sag ≤ 0.002 mm), so that the loops of
+        // a waterline can be held to the analytic circles.
+        name: "17-hemisphere-r25",
+        part: Source::Stl(hemisphere_r25),
+    },
+    Entry {
+        // A 70 x 50 x 5 mm plate with two stepped bosses: 30 x 30 to z 10, 18 x 18 to z 15,
+        // 8 x 8 to z 20 around (20, 25); 16 x 24 to z 9, 8 x 12 to z 13 around (53, 25).
+        name: "18-stepped-bosses",
+        part: Source::Stl(|| {
+            let xs = [
+                0.0, 5.0, 11.0, 16.0, 24.0, 29.0, 35.0, 45.0, 49.0, 57.0, 61.0, 70.0,
+            ];
+            let ys = [
+                0.0, 10.0, 13.0, 16.0, 19.0, 21.0, 29.0, 31.0, 34.0, 37.0, 40.0, 50.0,
+            ];
+            columns(&xs, &ys, |i, j| {
+                let (x, y) = ((xs[i] + xs[i + 1]) / 2.0, (ys[j] + ys[j + 1]) / 2.0);
+                let inside =
+                    |x0: f64, x1: f64, y0: f64, y1: f64| x > x0 && x < x1 && y > y0 && y < y1;
+                if inside(16.0, 24.0, 21.0, 29.0) {
+                    20.0
+                } else if inside(11.0, 29.0, 16.0, 34.0) {
+                    15.0
+                } else if inside(5.0, 35.0, 10.0, 40.0) {
+                    10.0
+                } else if inside(49.0, 57.0, 19.0, 31.0) {
+                    13.0
+                } else if inside(45.0, 61.0, 13.0, 37.0) {
+                    9.0
+                } else {
+                    5.0
+                }
+            })
+        }),
+    },
+    Entry {
+        // A 60 x 40 x 4 mm plate with a wall 0.8 mm thin, 28 mm long and 16 mm high on it.
+        name: "19-thin-wall",
+        part: Source::Stl(|| {
+            let xs = [0.0, 29.6, 30.4, 60.0];
+            let ys = [0.0, 6.0, 34.0, 40.0];
+            columns(&xs, &ys, |i, j| if i == 1 && j == 1 { 20.0 } else { 4.0 })
+        }),
+    },
+    Entry {
+        // A smooth freeform surface on a 60 x 40 mm base: a 4 mm plate with two bumps that
+        // meet in a saddle, sampled on a 2 mm grid.
+        name: "20-freeform",
+        part: Source::Stl(|| height_field(60.0, 40.0, 30, freeform)),
+    },
+];
+
+/// The hemisphere R25 of `17-hemisphere-r25` on a 54 x 54 x 10 mm block: 66 rings at equal
+/// polar steps (0.595 mm along the sphere) of 264 points each (at most 0.595 mm apart), the
+/// same count on every ring so that neighbouring rings are joined by quads.
+fn hemisphere_r25() -> Mesh {
+    crate::zlevel_tests::dome(25.0, 10.0, 27.0, 264, 66)
+}
+
+/// The freeform surface of `20-freeform` (mm): a 4 mm plate with two smooth bumps, an
+/// elliptical one 9 mm high and a round one 6 mm high, which meet in a saddle. Each bump is
+/// `h·(1 − q)²` inside its ellipse `q < 1` (q the squared elliptic distance from its centre):
+/// smooth, and flat at the plate where it ends.
+fn freeform(x: f64, y: f64) -> f64 {
+    let bump = |cx: f64, cy: f64, ax: f64, ay: f64, h: f64| {
+        let q = ((x - cx) / ax) * ((x - cx) / ax) + ((y - cy) / ay) * ((y - cy) / ay);
+        if q < 1.0 {
+            h * (1.0 - q) * (1.0 - q)
+        } else {
+            0.0
+        }
+    };
+    4.0 + bump(22.0, 20.0, 16.0, 12.0, 9.0) + bump(45.0, 18.0, 10.0, 10.0, 6.0)
+}
+
 /// Every corpus entry, 3D then 2D.
 fn all_entries() -> impl Iterator<Item = &'static Entry> {
-    ENTRIES.iter().chain(ENTRIES_2D)
+    ENTRIES.iter().chain(ENTRIES_2D).chain(ENTRIES_3D)
 }
 
 fn job_path(e: &Entry) -> String {
@@ -1184,6 +1456,143 @@ per_entry_2d! {
     c14_star_pocket: 8,
     c15_plate_two_tools: 9,
     c16_linuxcnc_plate: 10,
+}
+
+/// M3.11: faults injected into the 3D corpus programs are `block` findings at their line,
+/// judged against the mesh: (a) a cutting move pushed down to 2 mm above the part's base (every
+/// 3D corpus part is solid there under the whole stock), (a) a 0.02 mm sideways gouge into the
+/// part's side at x = its least x (a grid-aligned wall, so only the exact part check sees it),
+/// (b) the same cutting move as a rapid, (c) a missing G21, (d) F above max_cut.
+fn injected_faults_3d(e: &Entry) {
+    let c = case(e);
+    let mut checked = 0;
+    for (k, file) in c.files.iter().enumerate() {
+        let good = String::from_utf8(file.text.clone()).unwrap();
+        let r = c
+            .tool_r
+            .iter()
+            .find(|(n, _)| Some(*n) == file.tool)
+            .unwrap()
+            .1;
+        let start = if k == 0 {
+            c.input.start
+        } else {
+            Vec3::new(0.0, 0.0, c.safe_z)
+        };
+        let pos = positions(&good, start);
+        let base = verify_with(&c, k, &good);
+        assert!(base.pass, "{} file {k}: {:?}", c.name, blocks(&base));
+        let lines: Vec<&str> = good.lines().collect();
+        let mut expect = |what: &str, text: String, codes: &[&str], line: usize| {
+            let rep = verify_with(&c, k, &text);
+            assert!(
+                !rep.pass && caught_at(&rep, codes, k, line),
+                "{} file {k}: {what} not caught at line {line} as {codes:?}: {:?}",
+                c.name,
+                blocks(&rep)
+            );
+            checked += 1;
+        };
+        let inside = |p: Vec3| {
+            p.x > c.part.min.x && p.x < c.part.max.x && p.y > c.part.min.y && p.y < c.part.max.y
+        };
+        // The last cutting move (a feed with X or Y below the stock top) ending over the part.
+        let i = (0..lines.len())
+            .rfind(|&i| {
+                let l = lines[i];
+                l.starts_with("G1 ")
+                    && (l.contains('X') || l.contains('Y'))
+                    && pos[i].1.z < c.stock.max.z
+                    && inside(pos[i].1)
+            })
+            .unwrap();
+        let back = format!("G1 Z{}", num(pos[i].1.z));
+        expect(
+            "a cutting move pushed into the part",
+            replace_line(
+                &good,
+                i,
+                &[set_word(lines[i], 'Z', c.part.min.z + 2.0), back],
+            ),
+            &[oc::GOUGE],
+            i + 1,
+        );
+
+        // A 0.02 mm sideways gouge into the part's side x = part min, 2 mm above its base,
+        // after the last retract.
+        let retract = lines.iter().rposition(|l| l.starts_with("G0 Z")).unwrap();
+        let (x0, y0, y1) = (c.part.min.x, c.part.min.y, c.part.max.y);
+        let feed = format!("F{}", num(c.max_cut / 4.0));
+        let wall = vec![
+            lines[retract].to_owned(),
+            format!("G0 X{} Y{}", num(x0 - r - 3.0), num(y0 - r - 3.0)),
+            format!("G1 Z{} {feed}", num(c.part.min.z + 2.0)),
+            format!("G1 X{}", num(x0 - r + 0.02)),
+            format!("G1 Y{}", num(y1 + r + 3.0)),
+            format!("G1 X{}", num(x0 - r - 3.0)),
+            lines[retract].to_owned(),
+        ];
+        expect(
+            "a 0.02 mm sideways gouge into the part's side",
+            replace_line(&good, retract, &wall),
+            &[oc::GOUGE],
+            retract + 5,
+        );
+
+        let to = pos[i].1;
+        let rapid = format!("G0 X{} Y{} Z{}", num(to.x), num(to.y), num(to.z));
+        expect(
+            "the cutting move as a rapid",
+            replace_line(&good, i, &[rapid]),
+            &[oc::RAPID_CONTACT, oc::RAPID_CLEARANCE],
+            i + 1,
+        );
+        let g21 = lines.iter().position(|l| *l == "G21").unwrap();
+        let mut removed = lines.clone();
+        removed.remove(g21);
+        let motion = removed
+            .iter()
+            .position(|l| l.starts_with("G0 ") || l.starts_with("G1 "))
+            .unwrap();
+        expect(
+            "a missing G21",
+            format!("{}\n", removed.join("\n")),
+            &[oc::PREAMBLE],
+            motion + 1,
+        );
+        let f = lines.iter().position(|l| l.contains(" F")).unwrap();
+        let fast = set_word(lines[f], 'F', c.max_cut + 1.0);
+        expect(
+            "F above max_cut",
+            replace_line(&good, f, &[fast]),
+            &[oc::FEED_LIMIT],
+            f + 1,
+        );
+    }
+    println!("{}: {checked} injected faults caught at their line", e.name);
+    assert_eq!(checked, 5 * c.files.len());
+}
+
+/// One test per 3D corpus entry (M3.11).
+macro_rules! per_entry_3d {
+    ($($test:ident: $index:expr),* $(,)?) => {
+        mod per_entry_3d {
+            use super::*;
+            $(
+                #[test]
+                fn $test() {
+                    injected_faults_3d(&ENTRIES_3D[$index]);
+                }
+            )*
+        }
+    };
+}
+
+per_entry_3d! {
+    c17_hemisphere_r25: 0,
+    c18_stepped_bosses: 1,
+    c19_thin_wall: 2,
+    c20_freeform: 3,
 }
 
 /// Round trip (gcode.md §7): every corpus program, posted and read back by `pathcraft-gcode`,

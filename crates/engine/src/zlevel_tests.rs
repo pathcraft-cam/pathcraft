@@ -98,7 +98,9 @@ pub(crate) fn cut_runs(program: &pathcraft_ir::Program) -> Vec<Vec<Vec3>> {
 }
 
 /// A hemisphere of radius `r` on the top (z = `zb`) of the block `[-half, half]² × [0, zb]`,
-/// `n` (a multiple of 8) segments around and `rings` rings up to the apex, faces outwards.
+/// `n` (a multiple of 8) segments around and `rings` rings up to the apex, faces outwards. It
+/// also generates the corpus part `corpus/17-hemisphere-r25` (`corpus_tests`), whose committed
+/// STL must stay its output.
 pub(crate) fn dome(r: f64, zb: f64, half: f64, n: usize, rings: usize) -> Mesh {
     let mut vs: Vec<Vec3> = Vec::new();
     let mut ts: Vec<[u32; 3]> = Vec::new();

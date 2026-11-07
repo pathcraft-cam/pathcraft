@@ -41,3 +41,8 @@ opt-level = 3
 
 [profile.dev.package.pathcraft-strategy]
 opt-level = 3
+
+# The deterministic transcendental functions of `pathcraft_geom::m` (architecture §10): the 3D
+# corpus slices meshes into curves of thousands of points, whose winding tests call atan2.
+[profile.dev.package.libm]
+opt-level = 3
