@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-11-06 (M2c and M2d close)
+> **Last reviewed:** 2026-11-07 (M3 close)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md); `cargo xtask roadmap`
 prints each milestone's progress.
@@ -313,8 +313,8 @@ and bull-nose cutters, and measures finishing leftover normal to the surface (D5
 | M3.8 | `waterline` strategy | 16 | ✓ #82 (1.6 h) |
 | M3.9 | `zlevel` roughing | 16 | ✓ #76 (1.2 h) |
 | M3.10 | The 3D operation kinds in job, engine, CLI, MCP and UI; slope regions (D53) | 12 | ✓ #93 (1.9 h) |
-| M3.11 | Corpus: hemisphere (R25), stepped bosses, thin wall and a freeform part, generated in code as STL, with goldens, floors and injected faults; the exit-criterion tests on them (after M3.3, M3.7–M3.9, M3.14) | 10 | |
-| M3.12 | STEP corpus: the 33 NIST CTC, FTC and STC files (AP203 and AP242) in `p3rd1x/pathcraft-corpus` (D50), fetched at a pinned commit and checked against its `SHA256SUMS` by `xtask`, never committed here; the import test (≥ 30/33, every failure an error) (after M3.13, with which 31 of the 33 import) | 8 | |
+| M3.11 | Corpus: hemisphere (R25), stepped bosses, thin wall and a freeform part, generated in code as STL, with goldens, floors and injected faults; the exit-criterion tests on them (after M3.3, M3.7–M3.9, M3.14) | 10 | ✓ #188 (2.5 h) |
+| M3.12 | STEP corpus: the 33 NIST CTC, FTC and STC files (AP203 and AP242) in `p3rd1x/pathcraft-corpus` (D50), fetched at a pinned commit and checked against its `SHA256SUMS` by `xtask`, never committed here; the import test (≥ 30/33, every failure an error) (after M3.13, with which 31 of the 33 import) | 8 | ✓ #187 (0.9 h) |
 | M3.13 | PathCraft's own STEP face tessellation (D52) | 24 | ✓ #74 (2 h) |
 | M3.14 | Oracle: finishing leftover measured normal to the surface (D54, D33) | 8 | ✓ #104 (0.4 h) |
 
