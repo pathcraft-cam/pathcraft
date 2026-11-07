@@ -177,7 +177,7 @@ fn band(g: &Region, r: f64) -> Result<Vec<Region>, GeomError> {
 }
 
 /// The points within `r` of curve `c`, open or closed.
-fn curve_band(c: &Polyline, r: f64) -> Result<Vec<Region>, GeomError> {
+pub(crate) fn curve_band(c: &Polyline, r: f64) -> Result<Vec<Region>, GeomError> {
     if c.is_closed() {
         // Both sides of the closed curve, each offset closing by itself.
         let mut loops = offset_loops(std::slice::from_ref(c), r, OffsetLimits::default())?;
