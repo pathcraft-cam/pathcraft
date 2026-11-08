@@ -531,6 +531,12 @@ pub struct Pocket {
     /// Default: `climb`.
     #[serde(default)]
     pub direction: CutDirection,
+    /// Feed modulation: each cutting move's feed is scaled so that the largest chip it cuts is
+    /// the chip at the nominal engagement of `stepover` (slower where the tool engages more,
+    /// as in corners, faster where it engages less), within 0.2 to 3 times `feeds.cut` and the
+    /// machine's limits. The paths stay the same. Default: false (every move at `feeds.cut`).
+    #[serde(default)]
+    pub feed_modulation: bool,
 }
 
 impl Default for Pocket {
@@ -540,6 +546,7 @@ impl Default for Pocket {
             pattern: PocketPattern::default(),
             angle: 0.0,
             direction: CutDirection::default(),
+            feed_modulation: false,
         }
     }
 }

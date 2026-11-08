@@ -339,7 +339,7 @@ source, in the strategy module's `//!` docs:
 |---|---|---|---|
 | `facing` | the stock | `strategy::facing` | Flattens the stock top over its outline |
 | `profile` | a drawing | `strategy::profile` | `side` `outside` (default: the regions remain), `inside` (cut out) or `on` (the tool centre on the curves; the only side for open ones); tabs (below) |
-| `pocket` | a drawing | `strategy::pocket` | Clears the regions, islands left standing |
+| `pocket` | a drawing | `strategy::pocket` | Clears the regions, islands left standing; `feed_modulation` (off by default) scales each move's feed by its engagement (below) |
 | `drill` | a drawing | `strategy::drill` | Full circles; G81/G82/G83 semantics as plain moves, each peck its own chain retracting to `safe_z` |
 | `zlevel` | a 3D part | `strategy::zlevel` | Roughing level by level, never under an overhang |
 | `waterline` | a 3D part | `strategy::waterline` | Closed loops of the cutter-location surface per level |
@@ -569,11 +569,14 @@ Chain    { points: [Vec3],            # tool-tip positions; entered at points[0]
            feed_scale: [f64] }        # factor on the cut feed per move; empty: 1.0 for every move
 ```
 
-A move's feed is the operation's cut feed times its `feed_scale` (feed modulation); entries,
-leads and links keep the operation's feeds. The IR carries the result as each move's `f`, and
-the post writes F only where it changes. Linking caps it within the machine's limits
+A move's feed is the operation's cut feed times its `feed_scale`; entries, leads and links keep
+the operation's feeds. The IR carries the result as each move's `f`, and the post writes F only
+where it changes. Linking caps it within the machine's limits
 (`max_cut`, each axis's `max_feed`, `max_plunge`) with the info `feed_limited`, which names the
-first capped move.
+first capped move. Feed modulation (`strategy::feed`, after Bae et al. 2003) sets the scales so
+that each move's largest chip, from its highest engagement on the material it cuts, is the chip
+of a straight cut at the operation's stepover, within 0.2 to 3 times the cut feed; a bound that
+binds is the diagnostic `feed_scale_bound`. It changes no path, only feeds.
 
 The strategy measures, linking decides: a strategy reports the room it knows about
 (`entry_room`, `lead_room`, `line_room`, `waste`), and linking chooses the entry, leads and order

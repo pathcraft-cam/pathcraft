@@ -83,6 +83,7 @@ fn pocket(pattern: PocketPattern, stepover: f64) -> OpKind {
         pattern,
         angle: 0.0,
         direction: CutDirection::Climb,
+        feed_modulation: false,
     })
 }
 
@@ -253,6 +254,7 @@ fn zigzag_pockets_cover_and_never_gouge() {
                 pattern: PocketPattern::Zigzag,
                 angle,
                 direction: CutDirection::Climb,
+                feed_modulation: false,
             });
             check(curves.clone(), k, 1500);
         }
@@ -283,6 +285,7 @@ fn rings_link_outwards_in_one_chain_per_level() {
         pattern: PocketPattern::Offset,
         angle: 0.0,
         direction: CutDirection::Conventional,
+        feed_modulation: false,
     };
     let q = plan(&OpKind::Pocket(k.clone()), &c).unwrap();
     assert_ne!(q.toolpath.chains[0].points, p.toolpath.chains[0].points);
@@ -353,6 +356,7 @@ fn zigzag_passes_get_room_for_a_helix() {
             pattern: PocketPattern::Zigzag,
             angle: 30.0,
             direction: CutDirection::Climb,
+            feed_modulation: false,
         });
         let mut c = ctx(curves.clone());
         let plain = plan(&k, &c).unwrap();
@@ -388,4 +392,196 @@ fn ball_and_bull_nose_end_mills_are_refused() {
     ])]);
     let kind = pocket(PocketPattern::Offset, 1.5);
     crate::assert_refuses_round_cutters(&c, &kind, "pocket");
+}
+
+fn modulated(pattern: PocketPattern, stepover: f64) -> OpKind {
+    OpKind::Pocket(Pocket {
+        stepover,
+        pattern,
+        angle: 0.0,
+        direction: CutDirection::Climb,
+        feed_modulation: true,
+    })
+}
+
+fn bound_notes(p: &Plan) -> Vec<&Diagnostic> {
+    p.diagnostics
+        .iter()
+        .filter(|d| d.code == code::FEED_SCALE_BOUND)
+        .collect()
+}
+
+#[test]
+fn feed_modulation_changes_only_the_feed_scales() {
+    for curves in shapes() {
+        for pattern in [PocketPattern::Offset, PocketPattern::Zigzag] {
+            let mut c = ctx(curves.clone());
+            c.heights.step_down = Some(1.5);
+            let plain = plan(&pocket(pattern, 0.4), &c).unwrap();
+            assert!(
+                plain
+                    .toolpath
+                    .chains
+                    .iter()
+                    .all(|ch| ch.feed_scale.is_empty())
+            );
+            let p = plan(&modulated(pattern, 0.4), &c).unwrap();
+            assert_eq!(p.toolpath.chains.len(), plain.toolpath.chains.len());
+            let mut some_differ = false;
+            for (a, b) in p.toolpath.chains.iter().zip(&plain.toolpath.chains) {
+                assert_eq!(a.feed_scale.len() + 1, a.points.len());
+                assert!(a.feed_scale_fits());
+                assert!(
+                    a.feed_scale
+                        .iter()
+                        .all(|&s| (feed::MIN_SCALE..=feed::MAX_SCALE).contains(&s))
+                );
+                some_differ |= a.feed_scale.iter().any(|&s| (s - 1.0).abs() > 0.01);
+                let mut a = a.clone();
+                a.feed_scale.clear();
+                assert_eq!(&a, b);
+            }
+            assert!(some_differ, "{pattern:?}");
+            // Everything else the plan says is the same, but for the bounds' notes.
+            let others: Vec<&Diagnostic> = p
+                .diagnostics
+                .iter()
+                .filter(|d| d.code != code::FEED_SCALE_BOUND)
+                .collect();
+            assert_eq!(others, plain.diagnostics.iter().collect::<Vec<_>>());
+        }
+    }
+}
+
+/// The rings of a rectangular offset pocket are rectangles one stepover apart, so every edge
+/// cuts at the nominal radial depth and ends in an inside corner of the material, where the
+/// tool engages its direction of travel: each edge into a corner slows to sin φ_nom =
+/// 2·√(s(1 − s)) of the cut feed (the whole edge: a move's scale is that of its highest
+/// engagement), and no move runs slower.
+#[test]
+fn moves_into_the_inside_corners_of_an_offset_pocket_slow_by_the_expected_factor() {
+    let c = ctx(vec![rect(0.0, 0.0, 60.0, 40.0)]);
+    for stepover in [0.15, 0.25, 0.4] {
+        let p = plan(&modulated(PocketPattern::Offset, stepover), &c).unwrap();
+        let factor = 2.0 * (stepover * (1.0 - stepover)).sqrt();
+        let chain = &p.toolpath.chains[0];
+        let mut corners = 0;
+        for (k, w) in chain.points.windows(3).enumerate() {
+            // Between two ring edges, not the links between rings (a stepover long) or the
+            // piece that closes a ring, which runs over what the ring's start cut.
+            let (d0, d1) = ((w[1] - w[0]).xy(), (w[2] - w[1]).xy());
+            if d0.length() < 6.0 || d1.length() < 6.0 {
+                continue;
+            }
+            let turn = d0.dot(d1) / (d0.length() * d1.length());
+            if turn.abs() < 1e-9 {
+                corners += 1;
+                assert!(
+                    (chain.feed_scale[k] - factor).abs() < 1e-6,
+                    "s {stepover}, move {k} into {}: {} vs {factor}",
+                    w[1],
+                    chain.feed_scale[k]
+                );
+            }
+        }
+        assert!(corners >= 12, "s {stepover}: {corners} corners");
+        assert!(
+            chain.feed_scale.iter().all(|&s| s >= factor - 1e-6),
+            "s {stepover}: {:?}",
+            chain.feed_scale
+        );
+        // Nothing is slowed to the low bound (pieces that close a ring over what it cut may
+        // run at the high one).
+        assert!(
+            bound_notes(&p).iter().all(|d| d.severity == Severity::Info),
+            "{:?}",
+            p.diagnostics
+        );
+    }
+}
+
+#[test]
+fn a_pocket_measures_the_in_process_material() {
+    use crate::material::Cut;
+    use crate::material::InProcess;
+    use std::sync::Arc;
+    // An earlier pocket cleared a larger rectangle to the same depth: this one cuts air.
+    let earlier = ctx(vec![rect(-5.0, -5.0, 65.0, 45.0)]);
+    let cleared = plan(&pocket(PocketPattern::Offset, 0.4), &earlier).unwrap();
+    let mut c = ctx(vec![rect(0.0, 0.0, 60.0, 40.0)]);
+    c.op_pointer = "/setups/0/operations/1".into();
+    c.material = Some(Arc::new(InProcess::new(
+        c.op_pointer.clone(),
+        c.stock,
+        vec![Arc::new(Cut {
+            op_pointer: "/setups/0/operations/0".into(),
+            tool: c.tool.clone(),
+            toolpath: cleared.toolpath,
+        })],
+    )));
+    let p = plan(&modulated(PocketPattern::Offset, 0.4), &c).unwrap();
+    let moves: usize = p.toolpath.chains.iter().map(|ch| ch.feed_scale.len()).sum();
+    assert!(
+        p.toolpath
+            .chains
+            .iter()
+            .all(|ch| ch.feed_scale.iter().all(|&s| s == feed::MAX_SCALE))
+    );
+    let notes = bound_notes(&p);
+    assert_eq!(notes.len(), 1, "{:?}", p.diagnostics);
+    assert_eq!(notes[0].severity, Severity::Info);
+    assert_eq!(
+        notes[0].pointer,
+        "/setups/0/operations/1/kind/pocket/feed_modulation"
+    );
+    let first = p.toolpath.chains[0].points[0];
+    let r = |x: f64| (x * 1000.0).round() / 1000.0;
+    let first = Vec3::new(r(first.x), r(first.y), r(first.z));
+    assert!(
+        notes[0].message.starts_with(&format!(
+            "feed modulation: {moves} moves engage little or no material; they run at 3 times"
+        )) && notes[0].message.ends_with(&format!(
+            ", the first from ({}, {}, {})",
+            first.x, first.y, first.z
+        )),
+        "{}",
+        notes[0].message
+    );
+    // Without the material, the same pocket cuts the stock: nothing at the high bound.
+    c.material = None;
+    let fresh = plan(&modulated(PocketPattern::Offset, 0.4), &c).unwrap();
+    assert!(bound_notes(&fresh).is_empty(), "{:?}", fresh.diagnostics);
+}
+
+#[test]
+fn a_chip_above_the_nominal_one_at_the_low_bound_is_a_warning() {
+    // At 1 % of the diameter a corner (or a slot) asks for 0.199 of the cut feed.
+    let c = ctx(vec![rect(0.0, 0.0, 12.0, 12.0)]);
+    let p = plan(&modulated(PocketPattern::Offset, 0.01), &c).unwrap();
+    let notes = bound_notes(&p);
+    let low: Vec<_> = notes
+        .iter()
+        .filter(|d| d.severity == Severity::Warning)
+        .collect();
+    assert_eq!(low.len(), 1, "{:?}", p.diagnostics);
+    let at_min: usize = p
+        .toolpath
+        .chains
+        .iter()
+        .map(|ch| {
+            ch.feed_scale
+                .iter()
+                .filter(|&&s| s == feed::MIN_SCALE)
+                .count()
+        })
+        .sum();
+    assert!(at_min > 0);
+    assert!(
+        low[0].message.starts_with(&format!(
+            "feed modulation: {at_min} moves engage so much that the nominal chip load would \
+             need less than 0.2 times the cut feed"
+        )) && low[0].message.contains(", the first from ("),
+        "{}",
+        low[0].message
+    );
 }

@@ -20,6 +20,7 @@ pub mod drill;
 pub mod dropcutter;
 pub mod engagement;
 pub mod facing;
+pub mod feed;
 pub mod material;
 pub mod planar;
 pub mod pocket;
@@ -65,6 +66,10 @@ pub mod code {
     /// Part of the part rises above a level over less than a strategy's sampling resolves; the
     /// levels below cut it (an info, with its location).
     pub const SMALL_FEATURE: &str = "small_feature";
+    /// Feed modulation's scale reached a bound: moves that would need less than the smallest
+    /// scale (a warning: their chip is above the nominal one), or more than the largest (an
+    /// info), with the count and the first move.
+    pub const FEED_SCALE_BOUND: &str = "feed_scale_bound";
 }
 
 /// Cutting chains along a fixed tool axis.
@@ -125,7 +130,8 @@ pub struct Chain {
     /// `points[k]` to `points[k + 1]`, so there are `points.len() - 1` of them; empty when every
     /// move runs at the cut feed (1.0). Each is finite and positive. Linking writes each move at
     /// the cut feed times its factor, within the machine's limits (`linking::limit_feeds`);
-    /// entries, leads and links keep the operation's feeds. Set by feed modulation.
+    /// entries, leads and links keep the operation's feeds. Set by feed modulation
+    /// ([`feed`]).
     pub feed_scale: Vec<f64>,
 }
 
