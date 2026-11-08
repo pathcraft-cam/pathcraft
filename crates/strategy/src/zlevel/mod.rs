@@ -25,9 +25,14 @@
 //! The material a rapid descent must stop above (`Chain::material_top`) is measured, not
 //! assumed: at points around the chain's start, the lowest a cutter of an earlier level reached
 //! (its tip height plus its profile at the point's distance from that level's path).
+//!
+//! **Rest roughing** (`rest`): each level clears only the material the earlier operations of
+//! the setup left there, grown by the tool's reach (`leftover`, [`crate::rest3d`]); the
+//! material under an entry is also bounded by the in-process heightfield.
 
 pub mod slice;
 
+mod leftover;
 pub(crate) mod material;
 #[cfg(test)]
 mod tests;
@@ -47,6 +52,7 @@ use crate::pocket;
 use crate::pocket::ClearError;
 use crate::pocket::Clearing;
 use crate::rest;
+use crate::rest3d::Rest;
 use crate::track::Bend2;
 use crate::track::Track;
 use pathcraft_geom::OffsetLimits;
@@ -89,6 +95,8 @@ pub struct ZLevel {
     /// Pass direction of `zigzag` in degrees from +X, counter-clockwise seen from +Z.
     pub angle: f64,
     pub direction: CutDirection,
+    /// Clear only the material the earlier operations of the setup left (`leftover`).
+    pub rest: bool,
 }
 
 impl ZLevel {
@@ -99,6 +107,7 @@ impl ZLevel {
             pattern: z.pattern,
             angle: z.angle,
             direction: z.direction,
+            rest: z.rest,
         }
     }
 }
@@ -110,6 +119,7 @@ impl Default for ZLevel {
             pattern: PocketPattern::default(),
             angle: 0.0,
             direction: CutDirection::default(),
+            rest: false,
         }
     }
 }
@@ -392,6 +402,11 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
 
     let levels = levels(part, top, bottom, step, a_z)?;
     let levels: Vec<Level> = levels.into_iter().filter(|l| l.z < stock_top).collect();
+    let rest = if z.rest {
+        Some(Rest::prepare(ctx, axis, "/kind/zlevel/rest")?)
+    } else {
+        None
+    };
 
     let base = radius + a_xy + WALL_MARGIN;
     let clearing = Clearing {
@@ -417,6 +432,8 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
     let mut chains: Vec<Chain> = Vec::new();
     let start_top = stock_top.max(top);
     let mut at: Option<Vec2> = None;
+    // A rest pass's leftover and the height it was computed at.
+    let mut leftover_at: Option<(f64, leftover::Leftover)> = None;
     for (li, level) in levels.iter().enumerate() {
         if material.is_empty() {
             break;
@@ -426,6 +443,22 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
         material = material::subtract(&material, &slab, &section, MAX_ARRANGE_SEGMENTS)
             .map_err(|e| geo(format!("the material at z = {}: {e}", num(level.z))))?;
         h_prev = level.h;
+        if let Some(r) = &rest {
+            let reuse = matches!(&leftover_at, Some((z_prev, _))
+                if leftover::same_section(r, level.z, *z_prev));
+            if !reuse {
+                let l =
+                    leftover::leftover(r, axis, level.z, radius, base).map_err(|e| match e {
+                        leftover::LeftoverError::Material(e) => e,
+                        leftover::LeftoverError::Geom(e) => geo(format!(
+                            "the material left at z = {} by the earlier operations: {e}",
+                            num(level.z)
+                        )),
+                    })?;
+                leftover_at = Some((level.z, l));
+            }
+        }
+        let left = leftover_at.as_ref().map(|(_, l)| l);
 
         let mut paths: Vec<(Track, f64)> = Vec::new();
         for face in &material {
@@ -444,7 +477,9 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
             };
             let reached = rest::opening(&target, radius).map_err(at_level)?;
             for (p, area) in rest::pieces(&target, &reached, radius) {
-                if in_stock(p) {
+                // A rest pass reports only what is still there.
+                let left_there = left.is_none_or(|l| l.left.iter().any(|r| r.contains(p)));
+                if in_stock(p) && left_there {
                     pieces.push(Piece {
                         at: p,
                         area,
@@ -452,20 +487,27 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
                     });
                 }
             }
-            let zone = face
-                .offset(-base, OffsetLimits::default())
-                .map_err(at_level)?;
-            if zone.is_empty() {
-                continue;
+            // A rest level clears only the face's part around the leftover.
+            let regions = match left {
+                Some(l) => leftover::within(face, &l.grown).map_err(at_level)?,
+                None => vec![face.clone()],
+            };
+            for region in &regions {
+                let zone = region
+                    .offset(-base, OffsetLimits::default())
+                    .map_err(at_level)?;
+                if zone.is_empty() {
+                    continue;
+                }
+                let found =
+                    pocket::clear(region, &zone, &clearing, &mut budget).map_err(|e| match e {
+                        ClearError::Geom(e) => {
+                            geo(format!("the material at z = {}: {e}", num(level.z)))
+                        }
+                        ClearError::TooLarge(e) => big(e),
+                    })?;
+                paths.extend(found);
             }
-            let found =
-                pocket::clear(face, &zone, &clearing, &mut budget).map_err(|e| match e {
-                    ClearError::Geom(e) => {
-                        geo(format!("the material at z = {}: {e}", num(level.z)))
-                    }
-                    ClearError::TooLarge(e) => big(e),
-                })?;
-            paths.extend(found);
         }
 
         // Nearest first from where the previous path ended.
@@ -489,9 +531,13 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
         let mut segs = Vec::new();
         for (track, room) in &order {
             let Some(start) = track.first() else { continue };
-            let top_here = material_top(&swept, start_top, start, radius, &|rho| {
+            let mut top_here = material_top(&swept, start_top, start, radius, &|rho| {
                 tool.profile(rho + CHORD_TOL)
             });
+            if let Some(r) = &rest {
+                // Two bounds on the same material: the lower holds.
+                top_here = top_here.min(r.top_under(start, radius));
+            }
             let (points, bends) = track.lift(level.z);
             chains.push(Chain {
                 points,
@@ -514,6 +560,17 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
 
     diagnostics.extend(report(&pieces, radius, &format!("{op}/geometry")));
     if chains.is_empty() {
+        if rest.is_some() {
+            return err(
+                code::NOTHING_TO_CUT,
+                "/kind/zlevel/rest",
+                format!(
+                    "the earlier operations left no material this tool reaches more than {} mm \
+                     deep on any level",
+                    crate::rest3d::REACH_MARGIN
+                ),
+            );
+        }
         return err(
             code::NOTHING_TO_CUT,
             "/geometry",

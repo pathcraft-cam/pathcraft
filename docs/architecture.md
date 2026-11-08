@@ -341,9 +341,9 @@ source, in the strategy module's `//!` docs:
 | `profile` | a drawing | `strategy::profile` | `side` `outside` (default: the regions remain), `inside` (cut out) or `on` (the tool centre on the curves; the only side for open ones); tabs (below) |
 | `pocket` | a drawing | `strategy::pocket` | Clears the regions, islands left standing |
 | `drill` | a drawing | `strategy::drill` | Full circles; G81/G82/G83 semantics as plain moves, each peck its own chain retracting to `safe_z` |
-| `zlevel` | a 3D part | `strategy::zlevel` | Roughing level by level, never under an overhang |
+| `zlevel` | a 3D part | `strategy::zlevel` | Roughing level by level, never under an overhang; `rest` clears only what the earlier operations left (below) |
 | `waterline` | a 3D part | `strategy::waterline` | Closed loops of the cutter-location surface per level |
-| `dropcutter` | a 3D part | `strategy::dropcutter` | Raster on the cutter-location surface; `heights.top` and `step_down` are errors |
+| `dropcutter` | a 3D part | `strategy::dropcutter` | Raster on the cutter-location surface; `heights.top` and `step_down` are errors; `rest` as for `zlevel` |
 
 The 2D operations need `heights.bottom` (a drawing has no depth of its own). Unset heights are
 derived from stock and part: `top` is the stock top (waterline: the part's top), `bottom` the
@@ -433,7 +433,8 @@ against the same mesh (D30). Every 3D operation keeps at least the smaller allow
 part everywhere, `allowance_z` above floors and `allowance_xy` beside walls (each module's docs
 give its rule). A finishing chain (raster, waterline) cannot know what earlier operations left,
 so it ends with a feed straight up to the stock top: a rapid retract from the surface would
-sweep the cutter's cylinder (as the oracle judges rapids) through material. Planning sizes are
+sweep the cutter's cylinder (as the oracle judges rapids) through material. A `rest` raster does
+know: it enters and leaves 1 mm above a bound of the in-process material under the whole tool. Planning sizes are
 capped (`too_large`), never truncated.
 
 **Slope regions** (D53, `strategy::slope`). `slope: { min_deg, max_deg }` limits a raster or a
@@ -590,7 +591,9 @@ approximation removes less than the tool did, and only the strategies' chains co
 leads and links cut more), so it never holds less material than the stock has; each view states
 its tolerance above the true material (`crates/strategy/src/material/`). It is generator code and
 shares nothing with the oracle's simulation (D33). Views and cuts along an axis other than +Z are
-`unsupported_axis_mode`.
+`unsupported_axis_mode`. An operation's `rest` option (default false) machines only the material
+the earlier enabled operations of its setup left (`strategy::rest3d` for the 3D kinds); with none
+before it, it is an error, since the option could change nothing.
 
 ---
 

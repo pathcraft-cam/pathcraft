@@ -612,6 +612,11 @@ pub struct Dropcutter {
     /// beside a waterline with `{"min_deg": 45}` for the steep rest. Default: everywhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slope: Option<Slope>,
+    /// Rest machining: machine only the material the earlier operations of the setup left,
+    /// keeping the passes where that material stands above the finished surface (architecture
+    /// §3). Needs an enabled operation before it in the setup. Default: false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub rest: bool,
 }
 
 /// Waterline finishing of a 3D part (architecture §3): closed loops of constant height from one
@@ -664,6 +669,11 @@ pub struct Zlevel {
     /// Default: `climb`.
     #[serde(default)]
     pub direction: CutDirection,
+    /// Rest machining: machine only the material the earlier operations of the setup left,
+    /// clearing on each level only where it remains (architecture §3). Needs an enabled
+    /// operation before it in the setup. Default: false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub rest: bool,
 }
 
 impl Default for Zlevel {
@@ -673,6 +683,7 @@ impl Default for Zlevel {
             pattern: PocketPattern::default(),
             angle: 0.0,
             direction: CutDirection::default(),
+            rest: false,
         }
     }
 }

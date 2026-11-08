@@ -618,6 +618,7 @@ fn the_3d_operations_parse_with_their_defaults_and_round_trip() {
             angle: 0.0,
             pattern: FacingPattern::Zigzag,
             slope: None,
+            rest: false,
         })
     );
     assert_eq!(
@@ -635,13 +636,14 @@ fn the_3d_operations_parse_with_their_defaults_and_round_trip() {
             pattern: PocketPattern::Offset,
             angle: 0.0,
             direction: CutDirection::Climb,
+            rest: false,
         })
     );
     // Every field set, in STEP and 3MF parts too, written back to the same job.
     for (kind, format) in [
         (
             json!({ "dropcutter": { "stepover": 0.8, "angle": 30, "pattern": "one_way",
-                                    "slope": { "max_deg": 45 } } }),
+                                    "slope": { "max_deg": 45 }, "rest": true } }),
             "stl",
         ),
         (
@@ -651,7 +653,7 @@ fn the_3d_operations_parse_with_their_defaults_and_round_trip() {
         ),
         (
             json!({ "zlevel": { "stepover": 0.5, "pattern": "zigzag", "angle": 90,
-                                "direction": "conventional" } }),
+                                "direction": "conventional", "rest": true } }),
             "3mf",
         ),
     ] {

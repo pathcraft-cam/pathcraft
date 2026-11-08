@@ -113,7 +113,19 @@ impl InProcess {
         cell: f64,
         tol: f64,
     ) -> Result<Heightfield, StrategyError> {
-        heightfield::build(self, axis, cell, tol)
+        heightfield::build(self, axis, cell, tol, false)
+    }
+
+    /// The material as a heightfield, as [`InProcess::heightfield`], that also holds a bound
+    /// per cell: a height no material anywhere in the cell passes ([`Heightfield::bound`],
+    /// [`Heightfield::bound_in_disc`]), for the height a rapid must stay above.
+    pub fn heightfield_bounded(
+        &self,
+        axis: UnitVec3,
+        cell: f64,
+        tol: f64,
+    ) -> Result<Heightfield, StrategyError> {
+        heightfield::build(self, axis, cell, tol, true)
     }
 
     fn err(&self, code: &'static str, at: &str, message: String) -> StrategyError {

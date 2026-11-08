@@ -441,6 +441,10 @@
           "$ref": "#/$defs/FacingPattern",
           "default": "zigzag"
         },
+        "rest": {
+          "description": "Rest machining: machine only the material the earlier operations of the setup left,\nkeeping the passes where that material stands above the finished surface (architecture\n§3). Needs an enabled operation before it in the setup. Default: false.",
+          "type": "boolean"
+        },
         "slope": {
           "description": "Cut only where the part's slope lies in this range (D53), for example `{\"max_deg\": 45}`\nbeside a waterline with `{\"min_deg\": 45}` for the steep rest. Default: everywhere.",
           "anyOf": [
@@ -2422,6 +2426,10 @@
           "description": "Default: `offset`.",
           "$ref": "#/$defs/PocketPattern",
           "default": "offset"
+        },
+        "rest": {
+          "description": "Rest machining: machine only the material the earlier operations of the setup left,\nclearing on each level only where it remains (architecture §3). Needs an enabled\noperation before it in the setup. Default: false.",
+          "type": "boolean"
         },
         "stepover": {
           "description": "Distance between passes as a fraction of the effective tool diameter, as for pockets,\nabove 0 and at most 0.5 (so the innermost ring leaves no island). Default: 0.4.",
