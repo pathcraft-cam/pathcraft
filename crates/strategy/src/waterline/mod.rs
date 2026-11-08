@@ -633,6 +633,7 @@ fn chain(
         waste: Some(side),
         lead_room,
         line_room,
+        feed_scale: Vec::new(),
     })
 }
 

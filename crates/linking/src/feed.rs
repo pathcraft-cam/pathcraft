@@ -6,9 +6,12 @@
 //! error at the oracle or the post. The machine itself would only run slower: a controller
 //! scales a move's feed down until every axis is within its rate. So linking does that,
 //! explicitly and before the post, and says so: [`limit_feeds`] lowers the feed of each move
-//! whose axis components would exceed an axis's `max_feed`, and of each descent along the axis
-//! above `max_plunge`, to the most the limits allow, and reports how many moves it lowered (the
-//! engine turns that into an info, golden rule 2). A lower feed is never less safe: the oracle
+//! whose axis components would exceed an axis's `max_feed`, of each descent along the axis
+//! above `max_plunge`, and of each move above `max_cut`, to the most the limits allow, and
+//! reports how many moves it lowered and where the first one ends (the engine turns that into an
+//! info, golden rule 2). Job validation keeps the operation's own feeds within `max_cut` and
+//! `max_plunge`; a chain's feed scale (feed modulation) can ask for more, and
+//! is capped here like any other feed. A lower feed is never less safe: the oracle
 //! still checks every written feed against every limit, and the post every descent and cut.
 //!
 //! Source: the per-axis velocity of a straight move is the feed times the axis's share of the
@@ -38,6 +41,8 @@ pub struct FeedLimits {
     pub axes: Vec<(String, Vec3, f64)>,
     /// The fastest descent along the tool axis (mm/min), the machine's `max_plunge`.
     pub max_plunge: f64,
+    /// The fastest feed of any other move (mm/min), the machine's `max_cut`.
+    pub max_cut: f64,
 }
 
 /// What [`limit_feeds`] changed.
@@ -47,8 +52,10 @@ pub struct Limited {
     pub moves: usize,
     /// The lowest feed written instead, and the feed asked for there.
     pub slowest: Option<(f64, f64)>,
-    /// The limits that lowered a feed: axis names, and `max_plunge`.
+    /// The limits that lowered a feed: axis names, `max_plunge` and `max_cut`.
     pub by: Vec<String>,
+    /// Where the first lowered move ends.
+    pub first: Option<Vec3>,
 }
 
 /// Lowers the feed of every feed move in `items` (starting from `from`) that would exceed a
@@ -67,6 +74,7 @@ pub fn limit_feeds(items: &mut [Item], from: Vec3, limits: &FeedLimits) -> Limit
             if lowered < f {
                 mv.kind = MoveKind::Feed { f: lowered, class };
                 out.moves += 1;
+                out.first.get_or_insert(to);
                 if out.slowest.is_none_or(|(s, _)| lowered < s) {
                     out.slowest = Some((lowered, f));
                 }
@@ -153,14 +161,16 @@ fn allowed(a: Vec3, b: Vec3, shape: &Shape, limits: &FeedLimits) -> Option<(f64,
             best = Some((f, name.clone()));
         }
     }
-    // A descent along the axis is a plunge (the post's rule: X and Y unchanged).
-    if matches!(shape, Shape::Line)
-        && d.x == 0.0
-        && d.y == 0.0
-        && d.z < 0.0
-        && best.as_ref().is_none_or(|(b, _)| limits.max_plunge < *b)
-    {
-        best = Some((limits.max_plunge, "max_plunge".to_owned()));
+    // A descent along the axis is a plunge (the post's rule: X and Y unchanged), checked
+    // against `max_plunge`; every other move against `max_cut`.
+    let plunge = matches!(shape, Shape::Line) && d.x == 0.0 && d.y == 0.0 && d.z < 0.0;
+    let (cap, name) = if plunge {
+        (limits.max_plunge, "max_plunge")
+    } else {
+        (limits.max_cut, "max_cut")
+    };
+    if best.as_ref().is_none_or(|(b, _)| cap < *b) {
+        best = Some((cap, name.to_owned()));
     }
     best
 }
@@ -181,6 +191,7 @@ mod tests {
                 ("Z".into(), Vec3::new(0.0, 0.0, 1.0), 1000.0),
             ],
             max_plunge: 800.0,
+            max_cut: 4000.0,
         }
     }
 
@@ -237,6 +248,34 @@ mod tests {
         assert_eq!(got.moves, 2);
         assert_eq!(got.slowest, Some((800.0 - FEED_ROUND, 2000.0)));
         assert_eq!(got.by, vec!["Z".to_owned(), "max_plunge".to_owned()]);
+    }
+
+    #[test]
+    fn feeds_above_max_cut_are_capped_and_the_first_is_located() {
+        let mut items = vec![
+            // At max_cut exactly: unchanged.
+            feed(4000.0, Vec3::new(10.0, 0.0, 0.0)),
+            // A scaled feed above max_cut (and within X's 5000): capped.
+            feed(4500.0, Vec3::new(20.0, 0.0, 0.0)),
+            feed(1000.0, Vec3::new(20.0, 5.0, 0.0)),
+            // Above both max_cut and Y's 5000: max_cut is the lower limit.
+            feed(6000.0, Vec3::new(20.0, 30.0, 0.0)),
+        ];
+        let got = limit_feeds(&mut items, Vec3::ZERO, &limits());
+        assert_eq!(f_of(&items[0]), 4000.0);
+        assert_eq!(f_of(&items[1]), 4000.0 - FEED_ROUND);
+        assert_eq!(f_of(&items[2]), 1000.0);
+        assert_eq!(f_of(&items[3]), 4000.0 - FEED_ROUND);
+        assert_eq!(got.moves, 2);
+        assert_eq!(got.first, Some(Vec3::new(20.0, 0.0, 0.0)));
+        assert_eq!(got.by, vec!["max_cut".to_owned()]);
+        assert_eq!(got.slowest, Some((4000.0 - FEED_ROUND, 4500.0)));
+        // Nothing lowered: no location.
+        let mut calm = vec![feed(4000.0, Vec3::new(10.0, 0.0, 0.0))];
+        assert_eq!(
+            limit_feeds(&mut calm, Vec3::ZERO, &limits()),
+            Limited::default()
+        );
     }
 
     #[test]

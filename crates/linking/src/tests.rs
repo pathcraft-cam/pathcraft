@@ -253,6 +253,7 @@ fn safe_z_must_clear_the_material() {
             waste: None,
             lead_room: [0.0, 0.0],
             line_room: [0.0, 0.0],
+            feed_scale: Vec::new(),
         }],
         reorder: false,
     };
@@ -295,6 +296,7 @@ fn a_start_above_or_below_safe_z_moves_along_the_axis_first() {
             waste: None,
             lead_room: [0.0, 0.0],
             line_room: [0.0, 0.0],
+            feed_scale: Vec::new(),
         }],
         reorder: false,
     };
@@ -341,6 +343,7 @@ fn a_drill_chain_plunges_dwells_and_retracts() {
             waste: None,
             lead_room: [0.0, 0.0],
             line_room: [0.0, 0.0],
+            feed_scale: Vec::new(),
         }],
         reorder: false,
     };
@@ -405,6 +408,7 @@ fn groups_are_reordered_and_stay_together() {
                 waste: None,
                 lead_room: [0.0, 0.0],
                 line_room: [0.0, 0.0],
+                feed_scale: Vec::new(),
             })
     };
     // Holes at x = 30, 10, 20 in that order; from x = 0 the short way is 10, 20, 30.
@@ -506,6 +510,7 @@ fn cut(room: f64) -> Toolpath {
             waste: None,
             lead_room: [0.0, 0.0],
             line_room: [0.0, 0.0],
+            feed_scale: Vec::new(),
         }],
         reorder: false,
     }
@@ -639,6 +644,7 @@ fn square_chain(room: f64) -> Toolpath {
             waste: Some(pathcraft_geom::Side::Left),
             lead_room: [room, room],
             line_room: [room, room],
+            feed_scale: Vec::new(),
         }],
         reorder: false,
     }
@@ -772,6 +778,7 @@ fn half_circle() -> Toolpath {
             waste: Some(Side::Left),
             lead_room: [2.0, 2.0],
             line_room: [5.0, 5.0],
+            feed_scale: Vec::new(),
         }],
         reorder: false,
     }
@@ -938,4 +945,101 @@ fn a_chain_leaves_the_material_up_the_axis_at_the_plunge_feed() {
             (MoveKind::Rapid, Vec3::new(50.0, 0.0, 5.0)),
         ]
     );
+}
+
+/// The feed and class of every feed move, in order.
+fn feeds_of(l: &Linked) -> Vec<(FeedClass, f64)> {
+    l.items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Move(Move {
+                kind: MoveKind::Feed { class, f },
+                ..
+            }) => Some((*class, *f)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn each_chain_move_runs_at_the_cut_feed_times_its_scale_and_nothing_else_changes() {
+    let start = Pose::new(Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z);
+    let mut params = entry_params(Entry::Plunge, 90.0);
+    params.linking.lead_in = Some(pathcraft_job::Lead::Arc { r: 2.0 });
+    params.linking.lead_out = Some(pathcraft_job::Lead::Line { length: 1.0 });
+    let plain = link(&square_chain(3.0), &params, start).unwrap();
+    let mut scaled = square_chain(3.0);
+    scaled.chains[0].feed_scale = vec![0.5, 1.0, 2.0, 0.25];
+    let l = link(&scaled, &params, start).unwrap();
+    // The same moves; only the cut feeds differ.
+    assert_eq!(l.items.len(), plain.items.len());
+    for (a, b) in l.items.iter().zip(&plain.items) {
+        match (a, b) {
+            (Item::Move(a), Item::Move(b)) => {
+                assert_eq!((a.to, a.shape), (b.to, b.shape));
+            }
+            _ => assert_eq!(a, b),
+        }
+    }
+    assert_eq!(
+        feeds_of(&l),
+        vec![
+            (FeedClass::Plunge, 50.0),
+            (FeedClass::LeadIn, 100.0),
+            (FeedClass::Cut, 50.0),
+            (FeedClass::Cut, 100.0),
+            (FeedClass::Cut, 200.0),
+            (FeedClass::Cut, 25.0),
+            (FeedClass::LeadOut, 100.0),
+        ]
+    );
+    // An empty scale is the cut feed itself, bit for bit.
+    assert!(
+        feeds_of(&plain)
+            .iter()
+            .filter(|x| x.0 == FeedClass::Cut)
+            .all(|x| x.1 == 100.0)
+    );
+}
+
+#[test]
+fn a_ramp_and_a_helix_keep_their_own_feeds_under_a_scale() {
+    let start = Pose::new(Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z);
+    for entry in [
+        Entry::Ramp { angle: 10.0 },
+        Entry::Helix { r: 1.5, angle: 5.0 },
+    ] {
+        let mut tp = cut(3.0);
+        tp.chains[0].feed_scale = vec![2.0];
+        let l = link(&tp, &entry_params(entry.clone(), 90.0), start).unwrap();
+        let f = feeds_of(&l);
+        // Entries at the ramp feed or the plain cut feed; the chain's one move, last, scaled.
+        assert_eq!(f.last(), Some(&(FeedClass::Cut, 200.0)), "{entry:?}");
+        for (class, feed) in &f[..f.len() - 1] {
+            assert!(
+                (*class == FeedClass::Ramp && *feed == 80.0)
+                    || (*class == FeedClass::Cut && *feed == 100.0),
+                "{entry:?}: {f:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_malformed_feed_scale_is_an_error_not_a_guess() {
+    let start = Pose::new(Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z);
+    let params = entry_params(Entry::Plunge, 90.0);
+    for bad in [
+        vec![1.0, 1.0],
+        vec![f64::NAN],
+        vec![f64::INFINITY],
+        vec![0.0],
+        vec![-1.0],
+    ] {
+        let mut tp = cut(3.0);
+        tp.chains[0].feed_scale = bad.clone();
+        let e = link(&tp, &params, start).unwrap_err();
+        assert_eq!(e.code, code::INVALID_VALUE, "{bad:?}");
+        assert!(e.message.contains("feed scales"), "{}", e.message);
+    }
 }
