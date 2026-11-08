@@ -411,6 +411,7 @@ fn chain(points: &[(f64, f64, f64)], bends: Vec<Bend>) -> Chain {
         waste: None,
         lead_room: [0.0; 2],
         line_room: [0.0; 2],
+        feed_scale: Vec::new(),
     }
 }
 

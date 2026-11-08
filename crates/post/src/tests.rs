@@ -343,6 +343,41 @@ fn a_move_that_rounds_away_does_not_swallow_its_feed() {
 }
 
 #[test]
+fn a_feed_word_is_written_only_when_the_written_feed_changes() {
+    // Feed modulation gives neighbouring moves their own feeds: F is written where the
+    // formatted feed changes, and not where two feeds format alike (F1000 at one decimal).
+    let mut items = head(1);
+    items.extend([
+        rapid(0.0, 0.0, 1.0),
+        feed(300.0, 0.0, 0.0, -1.0),
+        feed(1000.0, 10.0, 0.0, -1.0),
+        feed(1000.0, 20.0, 0.0, -1.0),
+        feed(1000.02, 30.0, 0.0, -1.0),
+        feed(1500.0, 40.0, 0.0, -1.0),
+        feed(750.0, 50.0, 0.0, -1.0),
+        feed(750.0, 60.0, 0.0, -1.0),
+        feed(1000.0, 70.0, 0.0, -1.0),
+        rapid(70.0, 0.0, 5.0),
+    ]);
+    let text = &run(&program(items), &machine(), &grbl()).unwrap()[0].text;
+    let cuts: Vec<&str> = text.lines().filter(|l| l.starts_with("G1 ")).collect();
+    assert_eq!(
+        cuts,
+        [
+            "G1 Z-1 F300",
+            "G1 X10 F1000",
+            "G1 X20",
+            "G1 X30",
+            "G1 X40 F1500",
+            "G1 X50 F750",
+            "G1 X60",
+            "G1 X70 F1000",
+        ],
+        "{text}"
+    );
+}
+
+#[test]
 fn comments_are_sanitised_and_fit_the_line() {
     let mut items = head(1);
     items.push(Item::Comment(format!("über (nested) {}", "x".repeat(200))));

@@ -240,6 +240,7 @@ impl Strategy for Drill {
                     waste: None,
                     lead_room: [0.0, 0.0],
                     line_room: [0.0, 0.0],
+                    feed_scale: Vec::new(),
                 });
                 above = z;
             }

@@ -335,6 +335,7 @@ impl Strategy for Pocket {
                         waste: None,
                         lead_room: [0.0, 0.0],
                         line_room: [0.0, 0.0],
+                        feed_scale: Vec::new(),
                     });
                 }
                 prev = z;
