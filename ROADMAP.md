@@ -38,7 +38,7 @@ has every package done.
 | M2c | UI review 2: names, stock by size, job tree structure and dragging, preferences, inch display, selection filter | packages done; closes with the owner's walkthrough sign-off | — |
 | M2d | UI review 3: geometry selection mode, quieter ribbon and inspector, operations switched on in the tree, tool library files | packages done; closes with the owner's walkthrough sign-off | — |
 | M3 | 3D finishing and roughing, STEP and 3MF import | packages done; the exit criteria wait for the full CI (D46), the oracle's work cap (#189) and a corpus credential for CI | — |
-| M4 | Adaptive clearing (Stage A) and rest machining | not started | — |
+| M4 | Adaptive clearing (Stage A) and rest machining | under way | — |
 | M5 | v1.0 release: v1 controllers, machine library, V-carving, nesting, laser engraving, unsigned installers | not started | — |
 | M6 | Indexed 4th axis (3+1) | not started | — |
 | M7 | Wrapped and simultaneous 4th axis, wrapped laser engraving | not started | — |
@@ -82,7 +82,10 @@ Agent time is not what limits progress; these items are (D39). In order:
    - a read-only credential for `p3rd1x/pathcraft-corpus` as a repository secret, so CI runs
      `step-corpus` (it reads "not run" without one);
    - oracle.md §5 lists the hemisphere, stepped bosses and thin wall as planned (oracle path).
-9. Open pull requests waiting for review or merge.
+9. M4: review its work packages (docs/roadmap.md); assign M4.1, the oracle's engagement metric,
+   to the oracle-only session (D33), whose tolerance values are yours; and the logs of two
+   machines' measured run times for the cycle-time criterion (M4.13).
+10. Open pull requests waiting for review or merge.
 
 The other docs: [architecture](docs/architecture.md), the [oracle](docs/oracle.md) (owner-owned),
 the [G-code subset](docs/gcode.md) and the rules in [AGENTS.md](AGENTS.md).
