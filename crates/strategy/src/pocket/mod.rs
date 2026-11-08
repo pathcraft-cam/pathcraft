@@ -476,6 +476,7 @@ fn rest_chains(
                     waste: None,
                     lead_room: [0.0, 0.0],
                     line_room: [0.0, 0.0],
+                    feed_scale: Vec::new(),
                 });
             }
         }
