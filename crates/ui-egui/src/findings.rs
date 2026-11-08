@@ -70,6 +70,85 @@ pub fn count_of(n: u64, noun: &str) -> String {
     }
 }
 
+/// A duration for display: `42.5 s`, `6 min 49 s`, `1 h 02 min`.
+pub fn duration(seconds: f64) -> String {
+    if !seconds.is_finite() || seconds < 0.0 {
+        return format!("{seconds} s");
+    }
+    if seconds < 60.0 {
+        return format!("{seconds:.1} s");
+    }
+    let whole = seconds.round() as u64;
+    let (h, m, s) = (whole / 3600, whole / 60 % 60, whole % 60);
+    if h > 0 {
+        format!("{h} h {m:02} min")
+    } else {
+        format!("{m} min {s:02} s")
+    }
+}
+
+/// The cycle-time estimate of a calculation (`job.run`'s `cycle_time`, beside the oracle's
+/// report, M4.10) in words: the total, its split and the tool changes, which are counted, not
+/// timed. `None` when the result has none (a warning then says why).
+pub fn cycle_time_words(t: &Value) -> Option<String> {
+    let total = t["total_s"].as_f64()?;
+    let part = |key: &str, noun: &str| {
+        t[key]
+            .as_f64()
+            .filter(|s| *s > 0.0)
+            .map(|s| format!("{noun} {}", duration(s)))
+    };
+    let mut parts: Vec<String> = [
+        part("cutting_s", "cutting"),
+        part("rapid_s", "rapids"),
+        part("dwell_s", "dwells"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let changes = t["tool_changes"].as_u64().unwrap_or(0);
+    if changes > 0 {
+        parts.push(format!("{} (not timed)", count_of(changes, "tool change")));
+    }
+    let pauses = t["pauses"].as_u64().unwrap_or(0);
+    if pauses > 0 {
+        parts.push(format!("{} (not timed)", count_of(pauses, "pause")));
+    }
+    let mut out = format!("Estimated cycle time {}", duration(total));
+    if !parts.is_empty() {
+        out.push_str(": ");
+        out.push_str(&parts.join(", "));
+    }
+    Some(out)
+}
+
+/// The estimate's time per operation, one line each with the operation's label from `ops`
+/// (`id · kind · tool`), then the rest, and the model's assumptions: the tooltip of
+/// [`cycle_time_words`].
+pub fn cycle_time_details(t: &Value, ops: &[(String, String)]) -> String {
+    let mut lines = Vec::new();
+    for o in t["ops"].as_array().map_or(&[][..], Vec::as_slice) {
+        let id = o["op"].as_str().unwrap_or_default();
+        let label = ops
+            .iter()
+            .find(|(op, _)| op == id)
+            .map_or(id, |(_, l)| l.as_str());
+        if let Some(s) = o["seconds"].as_f64() {
+            lines.push(format!("{label}: {}", duration(s)));
+        }
+    }
+    if let Some(s) = t["other_s"].as_f64() {
+        lines.push(format!("Preamble, tool changes and end: {}", duration(s)));
+    }
+    let m = &t["model"];
+    lines.push(format!(
+        "An estimate from the machine's axis feeds and accelerations; rapids at most {} \
+         mm/min, corners rounded within {} mm unless the program says otherwise.",
+        m["rapid_cap_mm_min"], m["corner_tolerance_mm"]
+    ));
+    lines.join("\n")
+}
+
 /// The verdict on one calculation, in words and a colour (D57). The same words stand for the
 /// same state in the Verify tab, the strip and the status bar.
 #[derive(Debug, Clone, PartialEq, Eq)]

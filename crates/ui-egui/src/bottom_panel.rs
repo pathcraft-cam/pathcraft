@@ -4,7 +4,9 @@
 //!   and its findings grouped by severity, operation and kind, each kind with what it means for
 //!   the part, each finding with where it points, its numbers at 0.01 ([`crate::findings`],
 //!   M2b.12); *Locate* selects its operation, centres the 3D view on its point, opens playback
-//!   paused at its step (M2b.13) and puts its G-code line in the G-code tab. Warnings stay listed until the job changes; *Acknowledge*
+//!   paused at its step (M2b.13) and puts its G-code line in the G-code tab. Below the counts,
+//!   the program's estimated cycle time (`job.run`'s `cycle_time`, M4.10), per operation in its
+//!   tooltip. Warnings stay listed until the job changes; *Acknowledge*
 //!   marks them, it never hides them.
 //! * **G-code**: the posted programs of the selected setup's last calculation (one per tool
 //!   file), read-only, with the current line highlighted ([`Shell::set_gcode_line`], the hook
@@ -258,6 +260,16 @@ impl Shell {
         });
         counts.push(format!("{} info", r.total(Level::Info)));
         theme::hint(ui, counts.join(" · "));
+        // The cycle-time estimate beside the report (M4.10), its split by operation in the
+        // tooltip.
+        if let Ok(v) = &calc.outcome
+            && let Some(words) = crate::findings::cycle_time_words(&v["cycle_time"])
+        {
+            theme::hint(ui, words).on_hover_text(crate::findings::cycle_time_details(
+                &v["cycle_time"],
+                &r.ops,
+            ));
+        }
         let groups = r.groups();
         let mut locate = None;
         let mut ack = None;

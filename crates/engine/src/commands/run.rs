@@ -69,6 +69,11 @@ pub struct RunResult {
     /// The lines each operation wrote in `files`, in program order: a finding's `file` and
     /// `line` name its operation. `sim.render_png` returns the same for a failing program.
     pub ops: Vec<pipeline::OpLines>,
+    /// How long the program runs on the job's machine, in total, per kind of motion and per
+    /// operation (`engine::cycle_time`): beside the oracle's report, never part of it. Absent,
+    /// with a warning that says why, when the program cannot be estimated.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cycle_time: Option<crate::cycle_time::CycleTime>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -98,6 +103,11 @@ pub struct VerifyParams {
 pub struct VerifyResult {
     pub pass: bool,
     pub report: Value,
+    /// How long the files run on the job's machine (`engine::cycle_time`), whether or not they
+    /// pass: beside the oracle's report, never part of it. Absent, with a warning that says
+    /// why, when they cannot be estimated.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cycle_time: Option<crate::cycle_time::CycleTime>,
 }
 
 /// `out.nc` -> `out.T2.nc` (one file per tool).
@@ -198,7 +208,10 @@ impl Command for Run {
                    job as one sequence on one stock. A `block` finding fails the command with \
                    `verification_failed` and every finding as a diagnostic, and nothing is \
                    written; there is no way to skip verification. `warn` findings come back as \
-                   warnings with the written program."
+                   warnings with the written program. `cycle_time` is the program's estimated \
+                   run time on the machine (per-axis feed and acceleration limits, trapezoidal \
+                   profiles, corner speeds), in total, per kind of motion and per operation; it \
+                   is beside the oracle's report, not part of it."
                 .into(),
             read_only: false,
             examples: vec![Example {
@@ -225,6 +238,13 @@ impl Command for Run {
         // Kept for playback (`sim.stock`) whether or not the oracle passed it, so a failing
         // program can be watched; it is never written or returned from there.
         let (files, pass, final_stock) = c.judged.playback_parts();
+        let mut estimate_notes = Vec::new();
+        let cycle_time = if pass {
+            let machine = pipeline::machine(ctx, &loaded)?;
+            pipeline::cycle_time(machine, &files, &c.input, &ops, &mut estimate_notes)
+        } else {
+            None
+        };
         ctx.session.simulations.insert(
             (loaded.label(), g.setup_id.clone()),
             crate::sim::Simulation {
@@ -243,6 +263,7 @@ impl Command for Run {
                 .into_iter()
                 .filter(|d| d.severity != crate::Severity::Error),
         );
+        diagnostics.extend(estimate_notes);
         ctx.session.programs.insert(loaded.label(), g.program);
         ctx.session.program_lines.insert(loaded.label(), c.lines);
         Ok(Output {
@@ -252,6 +273,7 @@ impl Command for Run {
                 files: written,
                 report: pipeline::report_value(report),
                 ops,
+                cycle_time,
             },
             diagnostics,
         })
@@ -269,7 +291,8 @@ impl Command for Verify {
             body: "Reads the files strictly with the machine's controller profile and runs the \
                    oracle (oracle.md) on them as one sequence. A failed verification is a result \
                    (`pass: false`, every finding a diagnostic), not a command error. Works for \
-                   PathCraft output, hand edits and files from other programs."
+                   PathCraft output, hand edits and files from other programs. `cycle_time` is the \
+                   files' estimated run time on the job's machine, beside the report."
                 .into(),
             read_only: true,
             examples: vec![Example {
@@ -290,11 +313,14 @@ impl Command for Verify {
                 session: p.session,
             },
         )?;
-        let c = pipeline::check_files(ctx, &loaded, p.setup.as_deref(), &p.gcode, &p.tools)?;
+        let mut c = pipeline::check_files(ctx, &loaded, p.setup.as_deref(), &p.gcode, &p.tools)?;
+        let machine = pipeline::machine(ctx, &loaded)?;
+        let cycle_time = pipeline::cycle_time(machine, &c.files, &c.input, &[], &mut c.diagnostics);
         Ok(Output {
             value: VerifyResult {
                 pass: c.report.pass,
                 report: pipeline::report_value(&c.report),
+                cycle_time,
             },
             diagnostics: c.diagnostics,
         })

@@ -966,6 +966,14 @@ line, so a front end can name the operation of a finding. `gcode.verify` builds 
 inputs for files given by path; a failed verification is a result (`pass: false`), not a
 command error.
 
+**Cycle time** (`engine::cycle_time`, M4.10). `job.run` and `gcode.verify` return `cycle_time`
+beside the report, never in it (the report is the oracle's): the program's estimated run time
+on the job's machine from the canonical motions the oracle's reader gives, per-axis
+`max_feed`/`max_accel`, trapezoidal profiles and corner speeds, in total, per kind of motion
+and per operation. Its sources, its model and its assumptions (rapids, corners, tool changes)
+are the module's docs. It judges nothing; when a program cannot be estimated (rotary motion,
+G28), the field is absent and a warning says why.
+
 **Looking is not verifying.** `sim.render_png`, `view.scene`, `op.region` and `sim.stock` only
 show (programs, failing ones included, or an operation's area) and write no G-code:
 

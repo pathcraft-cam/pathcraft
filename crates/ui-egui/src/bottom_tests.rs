@@ -311,6 +311,8 @@ fn a_warning_stays_visible_until_the_job_changes() {
         crate::theme::Severity::Warning,
         "never a clean pass while warnings stand"
     );
+    // The cycle-time estimate beside the report (M4.10).
+    h.get_by_label_contains("Estimated cycle time ");
     h.get_by_label_contains("Material left over · whole program (");
 
     // Acknowledged, it stays listed, marked as acknowledged.

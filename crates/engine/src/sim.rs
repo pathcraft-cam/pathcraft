@@ -92,7 +92,7 @@ pub struct Timeline {
 }
 
 /// The rotary axes the chain has start at 0, as the oracle's reader assumes (oracle.md §1).
-fn reader_machine(input: &VerifyInput) -> gcode::Machine {
+pub(crate) fn reader_machine(input: &VerifyInput) -> gcode::Machine {
     let has = |l: &str| {
         input
             .kinematics
