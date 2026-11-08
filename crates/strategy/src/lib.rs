@@ -70,6 +70,9 @@ pub mod code {
     /// scale (a warning: their chip is above the nominal one), or more than the largest (an
     /// info), with the count and the first move.
     pub const FEED_SCALE_BOUND: &str = "feed_scale_bound";
+    /// Leftover a rest operation leaves uncut because it is smaller than `rest::MIN_AREA` (an
+    /// info, with the largest piece's location).
+    pub const SMALL_LEFTOVER: &str = "small_leftover";
 }
 
 /// Cutting chains along a fixed tool axis.

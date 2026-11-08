@@ -1439,7 +1439,7 @@
           "default": "climb"
         },
         "feed_modulation": {
-          "description": "Feed modulation: each cutting move's feed is scaled so that the largest chip it cuts is\nthe chip at the nominal engagement of `stepover` (slower where the tool engages more,\nas in corners, faster where it engages less), within 0.2 to 3 times `feeds.cut` and the\nmachine's limits. The paths stay the same. Default: false (every move at `feeds.cut`).",
+          "description": "Feed modulation: each cutting move's feed is scaled so that the largest chip it cuts is\nthe chip at the nominal engagement of `stepover` (slower where the tool engages more,\nas in corners, faster where it engages less), within 0.2 to 3 times `feeds.cut` and the\nmachine's limits. The paths stay the same. Not with `rest` (an `unsupported` error).\nDefault: false (every move at `feeds.cut`).",
           "type": "boolean",
           "default": false
         },
@@ -1447,6 +1447,10 @@
           "description": "Default: `offset`.",
           "$ref": "#/$defs/PocketPattern",
           "default": "offset"
+        },
+        "rest": {
+          "description": "Rest machining: machine only the material the earlier operations of the setup left\n(the enabled ones before this one, in order), inside this pocket's regions. Needs an\nenabled operation before it in the setup. Default: false.",
+          "type": "boolean"
         },
         "stepover": {
           "description": "Distance between passes as a fraction of the effective tool diameter, above 0 and at most\n1. Default: 0.4.",

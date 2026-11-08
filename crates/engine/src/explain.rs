@@ -625,6 +625,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Check the location; use a finer step or a finishing pass if the feature matters.",
     ),
     e(
+        "small_leftover",
+        "Leftover crumbs left",
+        "A rest operation clears what earlier operations left, but leaves pieces smaller than \
+         0.1 mm² in plan uncut; the largest is marked.",
+        "Check the location; such crumbs usually come off with the finishing pass.",
+    ),
+    e(
         "off_part",
         "Passes beyond the part",
         "Stretches of the passes have no part beneath the cutter; there the cutter runs at the \

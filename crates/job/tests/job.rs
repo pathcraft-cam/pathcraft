@@ -403,6 +403,7 @@ fn profile_pocket_and_drill_parse_with_defaults() {
             angle: 0.0,
             direction: CutDirection::Climb,
             feed_modulation: false,
+            rest: false
         })
     );
     assert_eq!(

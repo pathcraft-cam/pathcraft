@@ -871,6 +871,7 @@ fn a_planned_pocket_leaves_its_island_and_its_surroundings() {
             angle: 0.0,
             direction: CutDirection::Climb,
             feed_modulation: false,
+            rest: false,
         });
         let plan = crate::plan(&kind, &ctx).unwrap();
         let ip = material(vec![cut(0, flat(6.0), plan.toolpath.chains)]);

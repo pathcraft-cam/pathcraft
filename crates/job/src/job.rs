@@ -534,9 +534,15 @@ pub struct Pocket {
     /// Feed modulation: each cutting move's feed is scaled so that the largest chip it cuts is
     /// the chip at the nominal engagement of `stepover` (slower where the tool engages more,
     /// as in corners, faster where it engages less), within 0.2 to 3 times `feeds.cut` and the
-    /// machine's limits. The paths stay the same. Default: false (every move at `feeds.cut`).
+    /// machine's limits. The paths stay the same. Not with `rest` (an `unsupported` error).
+    /// Default: false (every move at `feeds.cut`).
     #[serde(default)]
     pub feed_modulation: bool,
+    /// Rest machining: machine only the material the earlier operations of the setup left
+    /// (the enabled ones before this one, in order), inside this pocket's regions. Needs an
+    /// enabled operation before it in the setup. Default: false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub rest: bool,
 }
 
 impl Default for Pocket {
@@ -547,6 +553,7 @@ impl Default for Pocket {
             angle: 0.0,
             direction: CutDirection::default(),
             feed_modulation: false,
+            rest: false,
         }
     }
 }

@@ -339,7 +339,7 @@ source, in the strategy module's `//!` docs:
 |---|---|---|---|
 | `facing` | the stock | `strategy::facing` | Flattens the stock top over its outline |
 | `profile` | a drawing | `strategy::profile` | `side` `outside` (default: the regions remain), `inside` (cut out) or `on` (the tool centre on the curves; the only side for open ones); tabs (below) |
-| `pocket` | a drawing | `strategy::pocket` | Clears the regions, islands left standing; `feed_modulation` (off by default) scales each move's feed by its engagement (below) |
+| `pocket` | a drawing | `strategy::pocket` | Clears the regions, islands left standing; with `rest`, only the material the setup's earlier enabled operations left in them (the in-process material below), an error when none comes before it; `feed_modulation` (off by default, not with `rest`) scales each move's feed by its engagement (below) |
 | `drill` | a drawing | `strategy::drill` | Full circles; G81/G82/G83 semantics as plain moves, each peck its own chain retracting to `safe_z` |
 | `zlevel` | a 3D part | `strategy::zlevel` | Roughing level by level, never under an overhang |
 | `waterline` | a 3D part | `strategy::waterline` | Closed loops of the cutter-location surface per level |

@@ -84,6 +84,7 @@ fn pocket(pattern: PocketPattern, stepover: f64) -> OpKind {
         angle: 0.0,
         direction: CutDirection::Climb,
         feed_modulation: false,
+        rest: false,
     })
 }
 
@@ -255,6 +256,7 @@ fn zigzag_pockets_cover_and_never_gouge() {
                 angle,
                 direction: CutDirection::Climb,
                 feed_modulation: false,
+                rest: false,
             });
             check(curves.clone(), k, 1500);
         }
@@ -286,6 +288,7 @@ fn rings_link_outwards_in_one_chain_per_level() {
         angle: 0.0,
         direction: CutDirection::Conventional,
         feed_modulation: false,
+        rest: false,
     };
     let q = plan(&OpKind::Pocket(k.clone()), &c).unwrap();
     assert_ne!(q.toolpath.chains[0].points, p.toolpath.chains[0].points);
@@ -357,6 +360,7 @@ fn zigzag_passes_get_room_for_a_helix() {
             angle: 30.0,
             direction: CutDirection::Climb,
             feed_modulation: false,
+            rest: false,
         });
         let mut c = ctx(curves.clone());
         let plain = plan(&k, &c).unwrap();
@@ -401,6 +405,7 @@ fn modulated(pattern: PocketPattern, stepover: f64) -> OpKind {
         angle: 0.0,
         direction: CutDirection::Climb,
         feed_modulation: true,
+        rest: false,
     })
 }
 

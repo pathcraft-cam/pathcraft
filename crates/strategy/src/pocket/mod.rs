@@ -30,7 +30,15 @@
 //! outline. Regions are disjoint and each tool sweep stays inside its
 //! region, so the order in which linking takes the regions changes nothing. Where a bound of
 //! the scale binds, a `feed_scale_bound` diagnostic gives the count and the first move.
+//! Feed modulation of a rest pocket's passes is not built: the two together are an
+//! `unsupported` error, never a rest pocket at the plain feed.
+//!
+//! With `rest`, each level clears only what the setup's earlier operations left inside the
+//! regions, with the same passes over the tool-centre area that reaches it (`leftover`).
 
+mod leftover;
+#[cfg(test)]
+mod rest_tests;
 #[cfg(test)]
 mod tests;
 
@@ -256,9 +264,26 @@ impl Strategy for Pocket {
         // on the left); conventional reverses them.
         let reverse = self.direction == CutDirection::Conventional;
 
+        if self.rest && self.feed_modulation {
+            return err(
+                code::UNSUPPORTED,
+                "/kind/pocket/feed_modulation",
+                "feed modulation of a rest pocket is not supported yet; switch off one of \
+                 `rest` and `feed_modulation`"
+                    .to_owned(),
+            );
+        }
+        // Rest machining reads the material the earlier operations left, at every level.
+        let sections = if self.rest {
+            Some(rest_sections(ctx, axis, &levels)?)
+        } else {
+            None
+        };
+
         let regions = planar::selected_regions(ctx, &ctx.select)?;
         let mut diagnostics = Vec::new();
         let mut chains = Vec::new();
+        let mut crumbs: Vec<(f64, Vec2, f64)> = Vec::new();
         let mut budget = MAX_POINTS;
         let mut tally = Tally::default();
         let geo = |e: String| StrategyError::new(code::INVALID_VALUE, format!("{op}/geometry"), e);
@@ -284,23 +309,42 @@ impl Strategy for Pocket {
                 &format!("{op}/geometry"),
                 &format!("of region {ri} the tool cannot reach, left uncut"),
             ));
-            let paths = clear(
-                region,
-                &zone,
-                &Clearing {
-                    base,
-                    over,
-                    pattern: self.pattern,
-                    angle: self.angle,
-                    reverse,
-                    helix_r: ctx.helix_r,
-                },
-                &mut budget,
-            )
-            .map_err(|e| match e {
+            let clearing = Clearing {
+                base,
+                over,
+                pattern: self.pattern,
+                angle: self.angle,
+                reverse,
+                helix_r: ctx.helix_r,
+            };
+            let clear_err = |e| match e {
                 ClearError::Geom(e) => geo(format!("region {ri}: {e}")),
                 ClearError::TooLarge(e) => big(e),
-            })?;
+            };
+            if let Some(sections) = &sections {
+                rest_chains(
+                    &RestRegion {
+                        ri,
+                        target: &target,
+                        zone: &zone,
+                        r: d / 2.0,
+                        overlap: leftover::overlap(d),
+                        top: ctx.stock.max.z.max(top),
+                        clearing,
+                    },
+                    &levels,
+                    sections,
+                    &mut budget,
+                    &mut chains,
+                    &mut crumbs,
+                )
+                .map_err(|e| match e {
+                    RestError::Geom(e) => geo(format!("region {ri}: rest machining: {e}")),
+                    RestError::Clear(e) => clear_err(e),
+                })?;
+                continue;
+            }
+            let paths = clear(region, &zone, &clearing, &mut budget).map_err(clear_err)?;
             let mut prev = ctx.stock.max.z.max(top);
             let first = chains.len();
             for &z in &levels {
@@ -342,7 +386,20 @@ impl Strategy for Pocket {
             }
         }
         diagnostics.extend(tally.diagnostics(op));
-        if chains.is_empty() {
+        if self.rest {
+            diagnostics.extend(crumb_note(&crumbs, op));
+            if chains.is_empty() {
+                // The earlier operations may well have left nothing this tool reaches.
+                diagnostics.push(Diagnostic {
+                    severity: Severity::Warning,
+                    code: code::NOTHING_TO_CUT,
+                    pointer: format!("{op}/kind/pocket/rest"),
+                    message: "the earlier operations of the setup left no material this pocket's \
+                              tool reaches in its regions; it cuts nothing"
+                        .to_owned(),
+                });
+            }
+        } else if chains.is_empty() {
             return err(
                 code::NOTHING_TO_CUT,
                 "/geometry",
@@ -476,6 +533,119 @@ fn modulate_region(
     Ok(())
 }
 
+/// The in-process material's section at each level, for a rest pocket: an error where there is
+/// no material model (a planning without the setup's earlier operations) or no enabled
+/// operation before the pocket in its setup, since then nothing was left by anything and the
+/// pocket would clear its whole regions with a tool chosen for the rest.
+fn rest_sections(
+    ctx: &Context,
+    axis: pathcraft_geom::UnitVec3,
+    levels: &[f64],
+) -> Result<Vec<Vec<Region>>, StrategyError> {
+    let at = format!("{}/kind/pocket/rest", ctx.op_pointer);
+    let Some(material) = ctx.material.as_deref() else {
+        return Err(StrategyError::new(
+            code::UNSUPPORTED,
+            at,
+            "rest machining needs the setup's in-process material, which this planning does not \
+             have",
+        ));
+    };
+    if material.cuts().is_empty() {
+        return Err(StrategyError::new(
+            code::INVALID_VALUE,
+            at,
+            "rest machining clears what the earlier operations of the setup left, and no enabled \
+             operation comes before this pocket in its setup: add the operation that roughs it \
+             first, or set rest to false",
+        ));
+    }
+    levels
+        .iter()
+        .map(|&z| material.regions_at(axis, z, leftover::TOL))
+        .collect()
+}
+
+/// One region of a rest pocket.
+struct RestRegion<'a> {
+    ri: usize,
+    /// The region less `allowance_xy`.
+    target: &'a [Region],
+    zone: &'a [Region],
+    /// The tool radius and the overlap past the leftover's edge (mm).
+    r: f64,
+    overlap: f64,
+    /// The highest material before the first level: the stock top or the operation's top.
+    top: f64,
+    clearing: Clearing,
+}
+
+enum RestError {
+    Geom(pathcraft_geom::GeomError),
+    Clear(ClearError),
+}
+
+/// The chains of a rest pocket in one region, level by level: at each level the pocket's passes
+/// over every piece of the tool-centre area that reaches the leftover (`leftover::level`).
+///
+/// Each chain enters from above, into material. Its `material_top` is the lowest earlier level
+/// z_j whose leftover-left-behind (D of `leftover`) keeps clear of the tool at the chain's
+/// start, else the top: the material only shrinks upwards, so whatever stands above z_j stood
+/// in the section at z_j, and level j's passes cleared all of that at z_j and above except D.
+/// The tool is measured there with its radius less the sections' tolerance, the width of the
+/// model's band along walls the earlier passes followed, which no real material fills (the
+/// same as every pocket's entries beside a wall). The crumbs left uncut are collected in
+/// `crumbs` with their level.
+fn rest_chains(
+    rr: &RestRegion,
+    levels: &[f64],
+    sections: &[Vec<Region>],
+    budget: &mut usize,
+    chains: &mut Vec<Chain>,
+    crumbs: &mut Vec<(f64, Vec2, f64)>,
+) -> Result<(), RestError> {
+    let mut done: Vec<(f64, leftover::Level)> = Vec::new();
+    let clearing = Clearing {
+        base: 0.0,
+        ..rr.clearing
+    };
+    for (&z, section) in levels.iter().zip(sections) {
+        let lv = leftover::level(rr.target, rr.zone, section, rr.r, rr.overlap)
+            .map_err(RestError::Geom)?;
+        crumbs.extend(lv.crumbs.iter().map(|&(p, a)| (z, p, a)));
+        for piece in &lv.pieces {
+            let paths = clear(piece, std::slice::from_ref(piece), &clearing, budget)
+                .map_err(RestError::Clear)?;
+            for (path, room) in paths {
+                let Some(start) = path.first() else {
+                    continue;
+                };
+                let material_top = done
+                    .iter()
+                    .rev()
+                    .find(|(_, l)| l.clear_of(start, rr.r - leftover::TOL))
+                    .map_or(rr.top, |(zj, _)| *zj);
+                let (points, bends) = path.lift(z);
+                chains.push(Chain {
+                    points,
+                    bends,
+                    material_top,
+                    enters_material: true,
+                    dwell: None,
+                    group: rr.ri,
+                    entry_room: if room.is_finite() { room } else { 0.0 },
+                    waste: None,
+                    lead_room: [0.0, 0.0],
+                    line_room: [0.0, 0.0],
+                    feed_scale: Vec::new(),
+                });
+            }
+        }
+        done.push((z, lv));
+    }
+    Ok(())
+}
+
 /// The material a level at `z` cuts inside `region`: the in-process material's section just
 /// above it, or the stock's outline, clipped to the region.
 fn material_at(
@@ -532,6 +702,22 @@ fn rect(min: Vec2, max: Vec2) -> Result<Region, pathcraft_geom::GeomError> {
         true,
     )?;
     Region::new(outer, Vec::new())
+}
+
+/// The info for the leftover crumbs a rest pocket leaves uncut (`(level, point, area)`), if any.
+fn crumb_note(crumbs: &[(f64, Vec2, f64)], op: &str) -> Option<Diagnostic> {
+    let &(z, p, a) = crumbs.iter().max_by(|x, y| x.2.total_cmp(&y.2))?;
+    Some(Diagnostic {
+        severity: Severity::Info,
+        code: code::SMALL_LEFTOVER,
+        pointer: format!("{op}/kind/pocket/rest"),
+        message: format!(
+            "{} pieces of leftover smaller than {} mm² are left uncut over the levels (the \
+             largest about {a:.3} mm² near {p} at z = {z})",
+            crumbs.len(),
+            rest::MIN_AREA
+        ),
+    })
 }
 
 /// How far (mm) a pocket's tool centre stays inside its regions: the radius of the tool of

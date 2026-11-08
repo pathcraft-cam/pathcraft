@@ -1,0 +1,395 @@
+//! Rest pocketing (`pocket.rest`, M4.8): the material an earlier tool left, cleared with a
+//! smaller one.
+
+use super::leftover::intersect;
+use super::*;
+use crate::material::Cut;
+use crate::material::InProcess;
+use crate::plan;
+use pathcraft_geom::Aabb3;
+use pathcraft_geom::UnitVec3;
+use pathcraft_geom::Vec3;
+use pathcraft_geom::Vertex;
+use pathcraft_geom::regions_from_loops;
+use pathcraft_job::Heights;
+use pathcraft_job::OpKind;
+use pathcraft_job::Selection;
+use pathcraft_job::ToolAxis;
+use pathcraft_tool::Cutter;
+use pathcraft_tool::Tool;
+use std::sync::Arc;
+
+const OP: &str = "/setups/0/operations/1";
+
+fn tool(d: f64) -> Tool {
+    Tool {
+        number: 1,
+        name: "flat".into(),
+        cutter: Cutter::Flat { d },
+        measured_d: None,
+        flute_length: 20.0,
+        shank_d: d,
+        stickout: 30.0,
+        gauge_length: 70.0,
+        flutes: 2,
+        center_cutting: true,
+        max_ramp_angle: None,
+        holder: vec![],
+    }
+}
+
+fn poly(pts: &[(f64, f64)]) -> Polyline {
+    Polyline::new(
+        pts.iter()
+            .map(|&(x, y)| Vertex::line(Vec2::new(x, y)))
+            .collect(),
+        true,
+    )
+    .unwrap()
+}
+
+/// The 40 × 30 mm pocket with sharp corners, from (10, 10).
+fn square() -> Polyline {
+    poly(&[(10.0, 10.0), (50.0, 10.0), (50.0, 40.0), (10.0, 40.0)])
+}
+
+fn stock() -> Aabb3 {
+    Aabb3 {
+        min: Vec3::new(0.0, 0.0, -10.0),
+        max: Vec3::new(60.0, 50.0, 0.0),
+    }
+}
+
+fn ctx(curves: Vec<Polyline>, d: f64, op: &str) -> Context {
+    Context {
+        op_pointer: op.into(),
+        setup_pointer: "/setups/0".into(),
+        tool: tool(d),
+        tool_axis: ToolAxis::default(),
+        stock: stock(),
+        wcs_origin: Vec3::ZERO,
+        part_top: Some(0.0),
+        heights: Heights {
+            bottom: Some(-3.0),
+            step_down: Some(1.5),
+            ..Heights::default()
+        },
+        safe_z: 5.0,
+        planar: Some(curves),
+        solid: None,
+        select: Selection::All,
+        wants_leads: false,
+        helix_r: None,
+        material: None,
+    }
+}
+
+fn pocket(rest: bool, pattern: PocketPattern) -> OpKind {
+    OpKind::Pocket(Pocket {
+        stepover: 0.4,
+        pattern,
+        angle: 0.0,
+        direction: CutDirection::Climb,
+        rest,
+        feed_modulation: false,
+    })
+}
+
+/// The rough (`rough_d`, a full pocket of `curves`) planned as operation 0, and the context of
+/// the rest pocket (`d`) after it, as operation 1.
+fn after_rough(curves: Vec<Polyline>, rough_d: f64, d: f64) -> (Plan, Context) {
+    let rough = plan(
+        &pocket(false, PocketPattern::Offset),
+        &ctx(curves.clone(), rough_d, "/setups/0/operations/0"),
+    )
+    .unwrap();
+    let mut c = ctx(curves, d, OP);
+    c.material = Some(Arc::new(InProcess::new(
+        OP,
+        stock(),
+        vec![Arc::new(Cut {
+            op_pointer: "/setups/0/operations/0".into(),
+            tool: tool(rough_d),
+            toolpath: rough.toolpath.clone(),
+        })],
+    )));
+    (rough, c)
+}
+
+/// The material inside `region` at height `z` after `cuts` (tolerance 1e-3 mm), and its area.
+fn left_in(region: &Region, cuts: Vec<Arc<Cut>>, z: f64) -> f64 {
+    let section = InProcess::new(OP, stock(), cuts)
+        .regions_at(UnitVec3::Z, z, 1e-3)
+        .unwrap();
+    intersect(std::slice::from_ref(region), &section)
+        .unwrap()
+        .iter()
+        .map(Region::area)
+        .sum()
+}
+
+fn cut(op: usize, d: f64, toolpath: &Toolpath) -> Arc<Cut> {
+    Arc::new(Cut {
+        op_pointer: format!("/setups/0/operations/{op}"),
+        tool: tool(d),
+        toolpath: toolpath.clone(),
+    })
+}
+
+fn length(p: &Plan) -> f64 {
+    p.toolpath
+        .chains
+        .iter()
+        .map(|c| {
+            crate::dense(c)
+                .windows(2)
+                .map(|w| (w[1] - w[0]).length())
+                .sum::<f64>()
+        })
+        .sum()
+}
+
+fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
+    let d = b - a;
+    let t = ((p - a).dot(d) / d.dot(d)).clamp(0.0, 1.0);
+    (p - (a + d * t)).length()
+}
+
+/// Distance from `p` to the square's walls.
+fn to_walls(p: Vec2) -> f64 {
+    let c = [(10.0, 10.0), (50.0, 10.0), (50.0, 40.0), (10.0, 40.0)].map(|(x, y)| Vec2::new(x, y));
+    (0..4)
+        .map(|i| seg_dist(p, c[i], c[(i + 1) % 4]))
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// The analytic case: a 6 mm rough leaves a fillet of radius 3 in each corner, (4 − π)·3² in
+/// all four ((1 − π/4)·r² each); the 2 mm rest pass leaves (4 − π)·1². Measured on the
+/// in-process material within its tolerance: the sections are at most 1e-3 mm above the true
+/// material, plus the wall margin both tools keep (a band of at most 0.002 mm along the 140 mm
+/// of walls).
+#[test]
+fn a_rest_pass_shrinks_the_corner_fillets_to_its_own_radius() {
+    let region = &regions_from_loops(&[square()]).unwrap()[0];
+    for pattern in [PocketPattern::Offset, PocketPattern::Zigzag] {
+        let (rough, c) = after_rough(vec![square()], 6.0, 2.0);
+        let rest = plan(&pocket(true, pattern), &c).unwrap();
+        assert!(!rest.toolpath.chains.is_empty());
+        let band = 0.002 * 140.0 + 0.01;
+        for z in [-3.0, -2.0, -0.5] {
+            let before = left_in(region, vec![cut(0, 6.0, &rough.toolpath)], z);
+            let after = left_in(
+                region,
+                vec![cut(0, 6.0, &rough.toolpath), cut(1, 2.0, &rest.toolpath)],
+                z,
+            );
+            let want_before = (4.0 - m::PI) * 9.0;
+            let want_after = 4.0 - m::PI;
+            assert!(
+                before >= want_before - 0.01 && before <= want_before + band,
+                "{pattern:?} z = {z}: {before} vs {want_before}"
+            );
+            assert!(
+                after >= want_after - 0.01 && after <= want_after + band,
+                "{pattern:?} z = {z}: {after} vs {want_after}"
+            );
+        }
+        // The tool centre never leaves the zone: the radius and the wall margin from the walls.
+        for ch in &rest.toolpath.chains {
+            for q in crate::dense(ch) {
+                assert!(region.contains(q.xy()), "{q}");
+                assert!(to_walls(q.xy()) >= 1.0 + crate::WALL_MARGIN - 1e-6, "{q}");
+            }
+        }
+        // It cuts near the corners only: far less path than a full pocket with the same tool,
+        // every point within the rough's radius plus the rest tool's of a corner.
+        let full = plan(
+            &pocket(false, pattern),
+            &ctx(vec![square()], 2.0, "/setups/0/operations/1"),
+        )
+        .unwrap();
+        let (lr, lf) = (length(&rest), length(&full));
+        assert!(lr < 0.03 * lf, "{pattern:?}: {lr} of {lf}");
+        for ch in &rest.toolpath.chains {
+            for q in crate::dense(ch) {
+                let near = [(10.0, 10.0), (50.0, 10.0), (50.0, 40.0), (10.0, 40.0)]
+                    .iter()
+                    .map(|&(x, y)| (q.xy() - Vec2::new(x, y)).length())
+                    .fold(f64::INFINITY, f64::min);
+                assert!(near < 3.0 + 1.0 + 0.5, "{pattern:?}: {q}");
+            }
+        }
+        // The unreachable corners of the 2 mm tool are still reported.
+        let unreachable = rest
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == code::UNREACHABLE)
+            .count();
+        assert_eq!(unreachable, 4, "{:?}", rest.diagnostics);
+    }
+}
+
+/// Every chain enters from above the material: its `material_top` is at least the highest
+/// material under the tool at its start, after the rough and the rest pass's own earlier levels
+/// (sampled on a 0.05 mm heightfield, as the oracle samples), and below the stock top where the
+/// level above cleared the corner (rapids stop 1 mm above the remaining material).
+#[test]
+fn rest_entries_stop_above_the_remaining_material() {
+    let (rough, c) = after_rough(vec![square()], 6.0, 2.0);
+    let mut heights = c.heights;
+    heights.step_down = Some(1.0);
+    let c = Context { heights, ..c };
+    let rest = plan(&pocket(true, PocketPattern::Offset), &c).unwrap();
+    let chains = &rest.toolpath.chains;
+    let levels: Vec<f64> = {
+        let mut z: Vec<f64> = chains.iter().map(|c| c.points[0].z).collect();
+        z.dedup();
+        z
+    };
+    assert_eq!(levels, [-1.0, -2.0, -3.0]);
+    let mut tight = 0;
+    for (k, &z) in levels.iter().enumerate() {
+        let earlier: Vec<Chain> = chains
+            .iter()
+            .filter(|c| c.points[0].z > z)
+            .cloned()
+            .collect();
+        let before = InProcess::new(
+            OP,
+            stock(),
+            vec![
+                cut(0, 6.0, &rough.toolpath),
+                cut(
+                    1,
+                    2.0,
+                    &Toolpath {
+                        axis: UnitVec3::Z,
+                        chains: earlier,
+                        reorder: true,
+                    },
+                ),
+            ],
+        );
+        let hf = before.heightfield(UnitVec3::Z, 0.05, 1e-3).unwrap();
+        for ch in chains.iter().filter(|c| c.points[0].z == z) {
+            assert!(ch.enters_material);
+            let s = ch.points[0].xy();
+            let (nx, ny) = hf.dims();
+            let mut top = f64::NEG_INFINITY;
+            for i in 0..nx {
+                for j in 0..ny {
+                    let q = hf.centre(i, j).unwrap();
+                    if (q - s).length() <= 1.0 {
+                        top = top.max(hf.top(i, j).unwrap());
+                    }
+                }
+            }
+            assert!(
+                ch.material_top >= top - 1e-9,
+                "level {z}: {} < {top}",
+                ch.material_top
+            );
+            if k == 0 {
+                assert_eq!(ch.material_top, 0.0);
+            } else if ch.material_top == levels[k - 1] {
+                tight += 1;
+            }
+        }
+    }
+    assert!(tight > 0, "no entry used the level above");
+}
+
+/// With `rest: false` the material changes nothing: the plan is the same with or without it.
+#[test]
+fn without_rest_the_material_changes_nothing() {
+    let (_, c) = after_rough(vec![square()], 6.0, 2.0);
+    let none = Context {
+        material: None,
+        ..c.clone()
+    };
+    for pattern in [PocketPattern::Offset, PocketPattern::Zigzag] {
+        let k = pocket(false, pattern);
+        assert_eq!(plan(&k, &c).unwrap(), plan(&k, &none).unwrap());
+    }
+}
+
+#[test]
+fn rest_without_an_earlier_operation_is_an_error() {
+    let mut c = ctx(vec![square()], 2.0, OP);
+    let e = plan(&pocket(true, PocketPattern::Offset), &c).unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED);
+    assert_eq!(e.pointer, format!("{OP}/kind/pocket/rest"));
+    c.material = Some(Arc::new(InProcess::new(OP, stock(), vec![])));
+    let e = plan(&pocket(true, PocketPattern::Offset), &c).unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE);
+    assert_eq!(e.pointer, format!("{OP}/kind/pocket/rest"));
+    assert!(e.message.contains("no enabled operation"), "{}", e.message);
+    // The tool axis is checked first, as for every pocket.
+    c.tool_axis = ToolAxis::Fixed([1.0, 0.0, 0.0]);
+    let e = plan(&pocket(true, PocketPattern::Offset), &c).unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED_AXIS_MODE);
+}
+
+/// A round pocket roughed with the same small tool leaves only the model's tolerance band along
+/// its wall: the rest pocket finds nothing to cut and says so, with no chain.
+#[test]
+fn nothing_left_is_a_warning_and_no_chain() {
+    let circle = Polyline::new(
+        vec![
+            Vertex::arc(Vec2::new(40.0, 25.0), 1.0),
+            Vertex::arc(Vec2::new(20.0, 25.0), 1.0),
+        ],
+        true,
+    )
+    .unwrap();
+    let (_, c) = after_rough(vec![circle], 2.0, 2.0);
+    let p = plan(&pocket(true, PocketPattern::Offset), &c).unwrap();
+    assert!(p.toolpath.chains.is_empty());
+    let w: Vec<_> = p
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == code::NOTHING_TO_CUT)
+        .collect();
+    assert_eq!(w.len(), 1, "{:?}", p.diagnostics);
+    assert_eq!(w[0].severity, Severity::Warning);
+    assert_eq!(w[0].pointer, format!("{OP}/kind/pocket/rest"));
+}
+
+/// A 1 mm rough leaves corner fillets of (1 − π/4)·0.25 = 0.054 mm², below `rest::MIN_AREA`:
+/// the rest pocket leaves them, with an info that names the largest, and cuts nothing.
+#[test]
+fn crumbs_below_the_minimum_area_are_left_and_reported() {
+    let (_, c) = after_rough(vec![square()], 1.0, 0.5);
+    let p = plan(&pocket(true, PocketPattern::Offset), &c).unwrap();
+    assert!(
+        p.toolpath.chains.is_empty(),
+        "{:?}",
+        p.toolpath.chains.len()
+    );
+    let info: Vec<_> = p
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == code::SMALL_LEFTOVER)
+        .collect();
+    assert_eq!(info.len(), 1, "{:?}", p.diagnostics);
+    assert_eq!(info[0].severity, Severity::Info);
+    // Four corners on each of the two levels.
+    assert!(
+        info[0].message.starts_with("8 pieces"),
+        "{}",
+        info[0].message
+    );
+    assert!(p.diagnostics.iter().any(|d| d.code == code::NOTHING_TO_CUT));
+}
+
+#[test]
+fn rest_with_feed_modulation_is_unsupported() {
+    let (_, c) = after_rough(vec![square()], 6.0, 2.0);
+    let OpKind::Pocket(mut p) = pocket(true, PocketPattern::Offset) else {
+        unreachable!()
+    };
+    p.feed_modulation = true;
+    let e = plan(&OpKind::Pocket(p), &c).unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED);
+    assert_eq!(e.pointer, format!("{OP}/kind/pocket/feed_modulation"));
+}
