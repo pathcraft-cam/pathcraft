@@ -14,6 +14,7 @@
 
 mod aabb;
 mod arrange;
+mod boolean;
 mod curve;
 mod isect;
 mod iso;
@@ -28,6 +29,7 @@ pub use arrange::Arrangement;
 pub use arrange::Edge;
 pub use arrange::Face;
 pub use arrange::arrange;
+pub use boolean::difference;
 pub use curve::ArcGeom;
 pub use curve::GeomError;
 pub use curve::MIN_SEGMENT;
