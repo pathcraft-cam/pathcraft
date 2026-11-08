@@ -385,11 +385,15 @@ fn crumbs_below_the_minimum_area_are_left_and_reported() {
 #[test]
 fn rest_with_feed_modulation_is_unsupported() {
     let (_, c) = after_rough(vec![square()], 6.0, 2.0);
-    let OpKind::Pocket(mut p) = pocket(true, PocketPattern::Offset) else {
-        unreachable!()
-    };
-    p.feed_modulation = true;
-    let e = plan(&OpKind::Pocket(p), &c).unwrap_err();
+    let kind = OpKind::Pocket(Pocket {
+        stepover: 0.4,
+        pattern: PocketPattern::Offset,
+        angle: 0.0,
+        direction: CutDirection::Climb,
+        rest: true,
+        feed_modulation: true,
+    });
+    let e = plan(&kind, &c).unwrap_err();
     assert_eq!(e.code, code::UNSUPPORTED);
     assert_eq!(e.pointer, format!("{OP}/kind/pocket/feed_modulation"));
 }
