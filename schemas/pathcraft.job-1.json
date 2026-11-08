@@ -1443,6 +1443,10 @@
           "$ref": "#/$defs/PocketPattern",
           "default": "offset"
         },
+        "rest": {
+          "description": "Rest machining: machine only the material the earlier operations of the setup left\n(the enabled ones before this one, in order), inside this pocket's regions. Needs an\nenabled operation before it in the setup. Default: false.",
+          "type": "boolean"
+        },
         "stepover": {
           "description": "Distance between passes as a fraction of the effective tool diameter, above 0 and at most\n1. Default: 0.4.",
           "type": "number",
