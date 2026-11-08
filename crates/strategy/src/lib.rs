@@ -65,6 +65,9 @@ pub mod code {
     /// Part of the part rises above a level over less than a strategy's sampling resolves; the
     /// levels below cut it (an info, with its location).
     pub const SMALL_FEATURE: &str = "small_feature";
+    /// Leftover a rest operation leaves uncut because it is smaller than `rest::MIN_AREA` (an
+    /// info, with the largest piece's location).
+    pub const SMALL_LEFTOVER: &str = "small_leftover";
 }
 
 /// Cutting chains along a fixed tool axis.

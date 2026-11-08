@@ -531,6 +531,11 @@ pub struct Pocket {
     /// Default: `climb`.
     #[serde(default)]
     pub direction: CutDirection,
+    /// Rest machining: machine only the material the earlier operations of the setup left
+    /// (the enabled ones before this one, in order), inside this pocket's regions. Needs an
+    /// enabled operation before it in the setup. Default: false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub rest: bool,
 }
 
 impl Default for Pocket {
@@ -540,6 +545,7 @@ impl Default for Pocket {
             pattern: PocketPattern::default(),
             angle: 0.0,
             direction: CutDirection::default(),
+            rest: false,
         }
     }
 }

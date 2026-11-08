@@ -401,7 +401,8 @@ fn profile_pocket_and_drill_parse_with_defaults() {
             stepover: 0.4,
             pattern: PocketPattern::Offset,
             angle: 0.0,
-            direction: CutDirection::Climb
+            direction: CutDirection::Climb,
+            rest: false
         })
     );
     assert_eq!(
