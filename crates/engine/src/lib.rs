@@ -413,3 +413,6 @@ mod steep_shallow_tests;
 
 #[cfg(test)]
 mod zlevel_tests;
+
+#[cfg(test)]
+mod material_tests;

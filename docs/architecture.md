@@ -66,7 +66,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L1 | `pathcraft-job` | Pure serde job model: parts, stock, setups, WCS, machine definition, tool library, operations (§3, §5) | L0 |
 | L1 | `pathcraft-ir` | Machine-neutral toolpath IR (§4) | L0 |
 | L1 | `pathcraft-import` | DXF, SVG, 3MF and STEP (§3) to geom/mesh; tessellation. Takes `&[u8]`, never touches the file system | L0 |
-| L2 | `pathcraft-strategy` | One module per operation kind (`facing`, `profile`, `pocket`, `drill`, `dropcutter`, `waterline`, `zlevel`) behind a common `Strategy` trait, plus the shared selection, track, slope and unreachable-material code and the area an operation cuts (`area`) | L0, L1 |
+| L2 | `pathcraft-strategy` | One module per operation kind (`facing`, `profile`, `pocket`, `drill`, `dropcutter`, `waterline`, `zlevel`) behind a common `Strategy` trait, plus the shared selection, track, slope and unreachable-material code the area an operation cuts (`area`) and a setup's in-process material (`material`) | L0, L1 |
 | L3 | `pathcraft-linking` | Entries (plunge, ramp, helix), leads, retract policy, ordering, keep-down links, feeds within the machine's limits (`crates/linking/src/`) | L0–L2 |
 | L4 | `pathcraft-post` | Post processors: IR to joint values (inverse kinematics) to text, driven by dialect data (§6) | L0–L3 |
 | L4 | `pathcraft-gcode` | G-code lexer, parser and modal interpreter producing canonical motions (§7) | **geom only** |
@@ -580,6 +580,17 @@ the plane the arcs lie in. That covers 3-axis work and indexed 3+1 (M6: one `Too
 index position, in a rotated frame). Simultaneous work (M7) needs a `Pose` per point and
 clearance as a surface; it gets its own chain type then. Until it exists, strategies match the
 full tool-axis policy and return `unsupported_axis_mode` for the rest (golden rule 7, §12).
+
+**In-process material (strategy input).** A strategy's `Context` carries the setup's material
+before its operation (`strategy::material::InProcess`): the stock box and the cutting chains of
+the enabled operations before it in the same setup, in order, each with its tool. The engine's
+pipeline fills it; nothing is computed until a strategy asks for a view: the section at a height
+(planar regions) or a heightfield on a capped grid. The model is conservative: every
+approximation removes less than the tool did, and only the strategies' chains count (entries,
+leads and links cut more), so it never holds less material than the stock has; each view states
+its tolerance above the true material (`crates/strategy/src/material/`). It is generator code and
+shares nothing with the oracle's simulation (D33). Views and cuts along an axis other than +Z are
+`unsupported_axis_mode`.
 
 ---
 

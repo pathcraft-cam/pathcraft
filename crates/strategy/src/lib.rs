@@ -20,6 +20,7 @@ pub mod drill;
 pub mod dropcutter;
 pub mod engagement;
 pub mod facing;
+pub mod material;
 pub mod planar;
 pub mod pocket;
 pub mod profile;

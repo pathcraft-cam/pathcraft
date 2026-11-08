@@ -2,6 +2,7 @@
 
 use crate::StrategyError;
 use crate::code;
+use crate::material::InProcess;
 use pathcraft_geom::Aabb3;
 use pathcraft_geom::Polyline;
 use pathcraft_geom::Vec3;
@@ -57,6 +58,10 @@ pub struct Context {
     /// The radius of the operation's helix entry, if it asks for one (pockets then make room
     /// for it where a path starts without).
     pub helix_r: Option<f64>,
+    /// The setup's in-process material before this operation: the stock after the enabled
+    /// operations before it in the same setup, in order (architecture §3). `None` where the
+    /// caller has none (previews); set by the caller after `from_job`, like `planar`.
+    pub material: Option<Arc<InProcess>>,
 }
 
 impl Context {
@@ -182,6 +187,7 @@ impl Context {
                 pathcraft_job::Entry::Helix { r, .. } => Some(r),
                 _ => None,
             },
+            material: None,
         })
     }
 }
