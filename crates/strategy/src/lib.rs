@@ -66,6 +66,9 @@ pub mod code {
     /// Part of the part rises above a level over less than a strategy's sampling resolves; the
     /// levels below cut it (an info, with its location).
     pub const SMALL_FEATURE: &str = "small_feature";
+    /// Leftover a rest operation leaves uncut because it is smaller than `rest::MIN_AREA` (an
+    /// info, with the largest piece's location).
+    pub const SMALL_LEFTOVER: &str = "small_leftover";
 }
 
 /// Cutting chains along a fixed tool axis.
@@ -122,6 +125,12 @@ pub struct Chain {
     /// The longest straight lead (mm) along the first move, before it, and along the last move,
     /// after it, that keeps the tool off the part.
     pub line_room: [f64; 2],
+    /// The factor on the operation's cut feed of each move: `feed_scale[k]` for the move from
+    /// `points[k]` to `points[k + 1]`, so there are `points.len() - 1` of them; empty when every
+    /// move runs at the cut feed (1.0). Each is finite and positive. Linking writes each move at
+    /// the cut feed times its factor, within the machine's limits (`linking::limit_feeds`);
+    /// entries, leads and links keep the operation's feeds. Set by feed modulation.
+    pub feed_scale: Vec<f64>,
 }
 
 impl Bend {
@@ -151,6 +160,19 @@ impl Chain {
     /// Whether `bends` fits `points`: empty, or one per move.
     pub fn bends_fit(&self) -> bool {
         self.bends.is_empty() || self.bends.len() + 1 == self.points.len()
+    }
+
+    /// The factor on the cut feed of the move from `points[k]` to `points[k + 1]` (1.0 when
+    /// `feed_scale` is empty).
+    pub fn feed_scale(&self, k: usize) -> f64 {
+        self.feed_scale.get(k).copied().unwrap_or(1.0)
+    }
+
+    /// Whether `feed_scale` fits `points` (empty, or one per move) and every factor is finite
+    /// and positive.
+    pub fn feed_scale_fits(&self) -> bool {
+        (self.feed_scale.is_empty() || self.feed_scale.len() + 1 == self.points.len())
+            && self.feed_scale.iter().all(|&s| s.is_finite() && s > 0.0)
     }
 
     /// The direction of travel (across `axis`) at the start of the first move, `None` without

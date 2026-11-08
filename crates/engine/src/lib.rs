@@ -420,3 +420,5 @@ mod material_tests;
 
 #[cfg(test)]
 mod rest3d_tests;
+#[cfg(test)]
+mod rest_tests;

@@ -339,7 +339,7 @@ source, in the strategy module's `//!` docs:
 |---|---|---|---|
 | `facing` | the stock | `strategy::facing` | Flattens the stock top over its outline |
 | `profile` | a drawing | `strategy::profile` | `side` `outside` (default: the regions remain), `inside` (cut out) or `on` (the tool centre on the curves; the only side for open ones); tabs (below) |
-| `pocket` | a drawing | `strategy::pocket` | Clears the regions, islands left standing |
+| `pocket` | a drawing | `strategy::pocket` | Clears the regions, islands left standing; with `rest`, only the material the setup's earlier enabled operations left in them (the in-process material below), an error when none comes before it |
 | `drill` | a drawing | `strategy::drill` | Full circles; G81/G82/G83 semantics as plain moves, each peck its own chain retracting to `safe_z` |
 | `zlevel` | a 3D part | `strategy::zlevel` | Roughing level by level, never under an overhang; `rest` clears only what the earlier operations left (below) |
 | `waterline` | a 3D part | `strategy::waterline` | Closed loops of the cutter-location surface per level |
@@ -566,8 +566,15 @@ Chain    { points: [Vec3],            # tool-tip positions; entered at points[0]
            entry_room: f64,           # how far the centre may move from the entry at depth
            waste: Option<Side>,       # side of the travel where a lead may go
            lead_room: [f64; 2],       # largest lead-arc radius at the first and last move
-           line_room: [f64; 2] }      # longest straight lead before the first, after the last move
+           line_room: [f64; 2],       # longest straight lead before the first, after the last move
+           feed_scale: [f64] }        # factor on the cut feed per move; empty: 1.0 for every move
 ```
+
+A move's feed is the operation's cut feed times its `feed_scale` (feed modulation); entries,
+leads and links keep the operation's feeds. The IR carries the result as each move's `f`, and
+the post writes F only where it changes. Linking caps it within the machine's limits
+(`max_cut`, each axis's `max_feed`, `max_plunge`) with the info `feed_limited`, which names the
+first capped move.
 
 The strategy measures, linking decides: a strategy reports the room it knows about
 (`entry_room`, `lead_room`, `line_room`, `waste`), and linking chooses the entry, leads and order

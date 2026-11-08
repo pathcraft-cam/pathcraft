@@ -167,6 +167,7 @@ pub(super) fn chains(runs: Vec<Vec<Vec3>>, rest: &Rest<'_>, radius: f64) -> Vec<
             waste: None,
             lead_room: [0.0, 0.0],
             line_room: [0.0, 0.0],
+            feed_scale: Vec::new(),
         })
         .collect()
 }

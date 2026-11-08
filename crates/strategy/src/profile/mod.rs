@@ -495,6 +495,7 @@ impl Strategy for Profile {
                         waste,
                         lead_room: *lead_room,
                         line_room: *line_room,
+                        feed_scale: Vec::new(),
                     });
                 }
                 prev = z;

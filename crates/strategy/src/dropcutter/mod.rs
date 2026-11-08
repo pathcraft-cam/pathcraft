@@ -521,6 +521,7 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
             waste: None,
             lead_room: [0.0, 0.0],
             line_room: [0.0, 0.0],
+            feed_scale: Vec::new(),
         })
         .collect();
     Ok(Plan {

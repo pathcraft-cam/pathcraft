@@ -323,7 +323,7 @@ pub(crate) fn generate(
 }
 
 /// The machine's feed limits in the workpiece frame: its linear axes (v1 has no rotated
-/// workpiece frame, so their directions are the machine's) and `max_plunge`.
+/// workpiece frame, so their directions are the machine's), `max_plunge` and `max_cut`.
 fn feed_limits(m: &Machine) -> pathcraft_linking::FeedLimits {
     pathcraft_linking::FeedLimits {
         axes: m
@@ -340,6 +340,7 @@ fn feed_limits(m: &Machine) -> pathcraft_linking::FeedLimits {
             })
             .collect(),
         max_plunge: m.feeds.max_plunge,
+        max_cut: m.feeds.max_cut,
     }
 }
 
@@ -353,12 +354,20 @@ fn feed_limited_note(
 ) -> Option<Diagnostic> {
     let (slowest, asked) = l.slowest?;
     let r = |x: f64| (x * 10.0).round() / 10.0;
+    let first = l.first.map_or_else(String::new, |p| {
+        format!(
+            "; the first ends at ({}, {}, {})",
+            r3(p.x),
+            r3(p.y),
+            r3(p.z)
+        )
+    });
     Some(Diagnostic::new(
         Severity::Info,
         code::FEED_LIMITED,
         format!(
             "operation {op_id}: {} moves run slower than their programmed feed to stay within \
-             the machine's limits ({}), the slowest at F{} instead of F{}",
+             the machine's limits ({}), the slowest at F{} instead of F{}{first}",
             l.moves,
             l.by.join(", "),
             r(slowest),
@@ -366,6 +375,11 @@ fn feed_limited_note(
         ),
         Some(loaded.locate(&format!("{op_pointer}/feeds"))),
     ))
+}
+
+/// `x` rounded to 0.001 (for messages).
+fn r3(x: f64) -> f64 {
+    (x * 1000.0).round() / 1000.0
 }
 
 /// A 3D part (in the job frame) moved into the workpiece frame: minus the WCS origin (v1 has no

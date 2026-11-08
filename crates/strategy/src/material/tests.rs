@@ -49,6 +49,7 @@ fn chain(points: Vec<Vec3>, bends: Vec<Bend>) -> Chain {
         waste: None,
         lead_room: [0.0; 2],
         line_room: [0.0; 2],
+        feed_scale: Vec::new(),
     }
 }
 
@@ -869,6 +870,7 @@ fn a_planned_pocket_leaves_its_island_and_its_surroundings() {
             pattern,
             angle: 0.0,
             direction: CutDirection::Climb,
+            rest: false,
         });
         let plan = crate::plan(&kind, &ctx).unwrap();
         let ip = material(vec![cut(0, flat(6.0), plan.toolpath.chains)]);

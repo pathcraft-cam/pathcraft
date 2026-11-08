@@ -191,6 +191,18 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
                 ),
             ));
         }
+        if !chain.feed_scale_fits() {
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                op,
+                format!(
+                    "a chain of {} points has {} feed scales (none, or one finite positive factor \
+                     per move expected)",
+                    chain.points.len(),
+                    chain.feed_scale.len()
+                ),
+            ));
+        }
         // The chain with its leads: lead-in arc, the cut, lead-out arc.
         let (lead_in, lead_out) = leads(chain, toolpath.axis, &p.linking, op)?;
         let n_in = lead_in.points.len();
@@ -226,12 +238,17 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
             *s = lead_out.shape;
         }
         // The kind of the move that ends at point k: the move onto the cut's first point is
-        // still the lead-in.
+        // still the lead-in. The chain's move j (ending at point n_in + j + 1) runs at the cut
+        // feed times its scale.
         let kind_of = |k: usize| {
             if n_in > 0 && k <= n_in {
                 lead_feed
             } else if k < n_in + n_cut {
-                cut
+                let j = k.saturating_sub(n_in + 1);
+                MoveKind::Feed {
+                    f: p.feeds.cut * chain.feed_scale(j),
+                    class: FeedClass::Cut,
+                }
             } else {
                 MoveKind::Feed {
                     f: p.feeds.lead.unwrap_or(p.feeds.cut),

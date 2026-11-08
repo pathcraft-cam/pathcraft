@@ -382,11 +382,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "feed_limited",
         "Feed lowered to the machine's limits",
         "Some moves of the operation run slower than its programmed feed, because at that feed \
-         an axis would exceed the machine's axis feed limit, or a move down the tool axis would \
-         exceed the machine's plunge limit. Steep moves of 3D operations are the usual \
-         case. The program is still verified; it only takes longer.",
+         an axis would exceed the machine's axis feed limit, a move down the tool axis would \
+         exceed the machine's plunge limit, or a move sped up by feed modulation would exceed \
+         the machine's cutting feed limit. Steep moves of 3D operations are the usual case. \
+         The program is still verified; it only takes longer.",
         "Nothing is required. For a program that runs as written, program feeds within the \
-         limits, or raise the machine's axis or plunge limits if the machine allows it.",
+         limits, or raise the machine's axis, plunge or cutting feed limits if the machine \
+         allows it.",
     ),
     e(
         "no_open_job",
@@ -610,6 +612,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Part of the part rises above a level over less than the strategy's sampling resolves; \
          the levels below cut it.",
         "Check the location; use a finer step or a finishing pass if the feature matters.",
+    ),
+    e(
+        "small_leftover",
+        "Leftover crumbs left",
+        "A rest operation clears what earlier operations left, but leaves pieces smaller than \
+         0.1 mm² in plan uncut; the largest is marked.",
+        "Check the location; such crumbs usually come off with the finishing pass.",
     ),
     e(
         "off_part",
