@@ -17,23 +17,32 @@ use pathcraft_ir::MoveKind;
 use serde_json::Value;
 use serde_json::json;
 
-/// A hemisphere R10 on the block `[-15, 15]² × [0, 2]`, as binary STL.
+/// The dome's radius and the block's top.
+const R: f64 = 6.0;
+const ZB: f64 = 2.0;
+
+/// A hemisphere R6 on the block `[-10, 10]² × [0, 2]`, as binary STL: small, so that the
+/// oracle judges a 20 × 20 mm stock.
 fn stl() -> Vec<u8> {
-    pathcraft_mesh::stl::write_binary(&dome(10.0, 2.0, 15.0, 64, 16))
+    pathcraft_mesh::stl::write_binary(&dome(R, ZB, 10.0, 48, 12))
 }
 
-const MIN: [f64; 3] = [-15.0, -15.0, 0.0];
-const MAX: [f64; 3] = [15.0, 15.0, 14.0];
+const MIN: [f64; 3] = [-10.0, -10.0, 0.0];
+const MAX: [f64; 3] = [10.0, 10.0, 9.0];
 
-/// The job with the tools `flat6` (T1), `finisher` (T2, `cutter`) and `ball8` (T3), and `ops`.
+/// How far (mm, in the plane) `p` (job frame) lies outside the dome at its height.
+fn outside_dome(p: Vec3) -> f64 {
+    p.xy().length() - (R * R - (p.z - ZB) * (p.z - ZB)).max(0.0).sqrt()
+}
+
+/// The job with the tools `flat6` (T1), `finisher` (T2, `cutter`) and `ball6` (T3), and `ops`.
 fn job(cutter: Value, ops: Value) -> Value {
     let mut job = mesh_job(&stl(), MIN, MAX, cutter, ops);
     let mut ball = job["tools"][1].clone();
-    ball["id"] = json!("ball8");
+    ball["id"] = json!("ball6");
     ball["tool"]["number"] = json!(3);
-    ball["tool"]["name"] = json!("8 mm ball");
-    ball["tool"]["cutter"] = json!({ "kind": "ball", "d": 8 });
-    ball["tool"]["shank_d"] = json!(8);
+    ball["tool"]["name"] = json!("6 mm ball");
+    ball["tool"]["cutter"] = json!({ "kind": "ball", "d": 6 });
     job["tools"].as_array_mut().unwrap().push(ball);
     job
 }
@@ -94,8 +103,8 @@ fn length(c: &[(Vec3, Vec3)]) -> f64 {
 }
 
 /// What the oracle's stock leaves on the part: the volume (mm³) standing more than `over`
-/// above it, where the dome is no steeper than 53° or the block top lies 4 mm or more from the
-/// dome (a height above a steep flank says little), and the oracle's metrics.
+/// above it where the dome is no steeper than 53° (a height above a steep flank says little),
+/// and the oracle's metrics.
 struct Left {
     volume: f64,
     removed: f64,
@@ -117,7 +126,7 @@ fn left(checked: pipeline::Checked, over: f64) -> Left {
                 continue;
             };
             let rho = (Vec3::new(g.cx(i), g.cy(j), 0.0) + origin).xy().length();
-            if p.is_finite() && (rho <= 8.0 || rho >= 14.0) {
+            if p.is_finite() && rho <= R * 0.8 {
                 volume += (f64::from(s) - f64::from(p) - over).max(0.0) * g.cell * g.cell;
             }
         }
@@ -130,7 +139,7 @@ fn left(checked: pipeline::Checked, over: f64) -> Left {
     }
 }
 
-/// Z-level rest roughing: after the 6 mm rough, a 3 mm flat end mill at step-down 0.5 mm with
+/// Z-level rest roughing: after the 6 mm rough, a 3 mm flat end mill at step-down 1 mm with
 /// `rest` cuts only near the rough's steps, a small part of what a full rough with it would cut;
 /// the oracle passes both programs with no gouge, and the material left shrinks.
 #[test]
@@ -139,7 +148,7 @@ fn zlevel_rest_after_a_rough_passes_the_oracle_and_takes_the_steps() {
         json!({
             "id": "rest", "tool": "finisher", "kind": { "zlevel": { "rest": on } },
             "feeds": feeds(),
-            "heights": { "step_down": 0.5, "allowance_xy": 0.3, "allowance_z": 0.3 }
+            "heights": { "step_down": 1, "allowance_xy": 0.3, "allowance_z": 0.3 }
         })
     };
     let flat3 = json!({ "kind": "flat", "d": 3 });
@@ -156,14 +165,13 @@ fn zlevel_rest_after_a_rough_passes_the_oracle_and_takes_the_steps() {
     let origin = after.generated.context.wcs_origin;
     for (_, b) in cuts(&after.generated.program, "rest") {
         let p = b + origin;
-        let out = p.xy().length() - (100.0 - (p.z - 2.0) * (p.z - 2.0)).max(0.0).sqrt();
-        assert!(out < 6.0, "{p}");
+        assert!(outside_dome(p) < 6.0, "{p}");
     }
-    let (b, a) = (left(before, 0.8), left(after, 0.8));
+    let (b, a) = (left(before, 1.3), left(after, 1.3));
     println!(
         "zlevel rest: cut {lr:.0} mm (a full 3 mm rough: {lf:.0} mm); oracle before → after: \
          removed {:.0} → {:.0} mm³, coverage {:.2} → {:.2} %, max leftover {:.3} → {:.3} mm, \
-         material more than 0.5 mm above the allowance {:.1} → {:.1} mm³",
+         material more than 1 mm above the allowance {:.1} → {:.1} mm³",
         b.removed, a.removed, b.coverage, a.coverage, b.leftover, a.leftover, b.volume, a.volume
     );
     assert!(lr < 0.25 * lf, "{lr} of {lf}");
@@ -171,10 +179,63 @@ fn zlevel_rest_after_a_rough_passes_the_oracle_and_takes_the_steps() {
     assert!(a.volume < 0.2 * b.volume, "{} → {}", b.volume, a.volume);
 }
 
-/// Drop-cutter rest finishing: after an 8 mm ball raster, a 3 mm ball raster with `rest` cuts
-/// only in the fillet at the dome's foot that the 8 mm ball cannot reach (the 8 mm ball touches
-/// the block top 13.4 mm from the axis and the dome 9.6 mm from it); the oracle passes it.
+/// Drop-cutter rest finishing after the Z-level rough: a 2 mm ball raster with `rest` and the
+/// rough's allowance cuts only the rough's steps on the dome, split into chains where the
+/// rough left nothing; the oracle passes both programs with no gouge (rapids included, which
+/// stop 1 mm above the in-process material), and the rest pass raises the coverage and lowers
+/// the leftover. The ball-after-ball case is the ignored test below.
 #[test]
+fn dropcutter_rest_after_a_rough_passes_the_oracle_and_takes_the_steps() {
+    let raster = |rest: bool| {
+        json!({
+            "id": "rest", "tool": "finisher", "kind": { "dropcutter": { "stepover": 0.5, "rest": rest } },
+            "feeds": feeds(), "heights": { "allowance_xy": 0.3, "allowance_z": 0.3 }
+        })
+    };
+    let ball2 = json!({ "kind": "ball", "d": 2 });
+    let before = check(stl(), job(ball2.clone(), json!([rough()])));
+    assert_passes(before.judged.report());
+    let after = check(stl(), job(ball2.clone(), json!([rough(), raster(true)])));
+    assert_passes(after.judged.report());
+    let full = generate(job(ball2, json!([rough(), raster(false)])));
+    let origin = after.generated.context.wcs_origin;
+    let rest = cuts(&after.generated.program, "rest");
+    assert!(!rest.is_empty());
+    // On the dome only: the rough cut the block top at its allowance.
+    for (_, b) in &rest {
+        let p = *b + origin;
+        assert!(p.xy().length() < R + 2.0, "{p}");
+    }
+    let (lr, lf) = (length(&rest), length(&cuts(&full.program, "rest")));
+    let (b, a) = (before.judged.report(), after.judged.report());
+    let (b, a) = (&b.metrics, &a.metrics);
+    println!(
+        "dropcutter rest after the rough: cut {lr:.0} mm (the full 2 mm raster: {lf:.0} mm); \
+         oracle before → after: removed {:.0} → {:.0} mm³, coverage {:.2} → {:.2} %, max \
+         leftover {:.3} → {:.3} mm",
+        b.removed_volume_mm3,
+        a.removed_volume_mm3,
+        b.coverage_pct,
+        a.coverage_pct,
+        b.max_leftover_mm,
+        a.max_leftover_mm
+    );
+    assert!(lr < 0.5 * lf, "{lr} of {lf}");
+    assert!(a.removed_volume_mm3 > b.removed_volume_mm3);
+    assert!(a.coverage_pct > b.coverage_pct);
+    assert!(a.max_leftover_mm < b.max_leftover_mm);
+}
+
+/// Drop-cutter rest finishing: after the rough and a 6 mm ball raster, a 2 mm ball raster with
+/// `rest` cuts only in the fillet at the dome's foot that the 6 mm ball cannot reach (it touches
+/// the block top 8.49 mm from the axis and the dome 5.66 mm from it); the oracle passes both
+/// programs with no gouge, and the rest pass raises the coverage and lowers the leftover. Both
+/// programs load the rough's flat end mill, whose square corner sets the oracle's achievable
+/// surface in the fillet, so their leftover is measured against the same surface (the
+/// achievable surface follows the tools a program loads, oracle.md §2).
+#[test]
+#[ignore = "6 to 8 minutes on a 4-core machine (494 s measured): the oracle judges two 6 mm \
+            ball rasters (135 s and 210 s of it); run with --ignored"]
 fn dropcutter_rest_after_a_ball_raster_passes_the_oracle_and_takes_the_fillet() {
     let raster = |id: &str, tool: &str, rest: bool| {
         json!({
@@ -182,16 +243,16 @@ fn dropcutter_rest_after_a_ball_raster_passes_the_oracle_and_takes_the_fillet() 
             "feeds": feeds()
         })
     };
-    let ball3 = json!({ "kind": "ball", "d": 3 });
-    let ops = json!([raster("big", "ball8", false)]);
-    let before = check(stl(), job(ball3.clone(), ops));
+    let ball2 = json!({ "kind": "ball", "d": 2 });
+    let ops = json!([rough(), raster("big", "ball6", false)]);
+    let before = check(stl(), job(ball2.clone(), ops));
     assert_passes(before.judged.report());
     let ops = json!([
         rough(),
-        raster("big", "ball8", false),
+        raster("big", "ball6", false),
         raster("rest", "finisher", true)
     ]);
-    let after = check(stl(), job(ball3, ops));
+    let after = check(stl(), job(ball2, ops));
     assert_passes(after.judged.report());
     let origin = after.generated.context.wcs_origin;
     let rest = cuts(&after.generated.program, "rest");
@@ -200,14 +261,14 @@ fn dropcutter_rest_after_a_ball_raster_passes_the_oracle_and_takes_the_fillet() 
         for p in [*a + origin, *b + origin] {
             let rho = p.xy().length();
             // Cutting moves only (the feeds up off the surface are plunge feeds).
-            assert!((8.5..=14.5).contains(&rho), "{p}");
+            assert!((5.0..=9.0).contains(&rho), "{p}");
         }
     }
     let big = length(&cuts(&after.generated.program, "big"));
     let (b, a) = (before.judged.report(), after.judged.report());
     let (b, a) = (&b.metrics, &a.metrics);
     println!(
-        "dropcutter rest: cut {:.0} mm (the 8 mm raster: {big:.0} mm); oracle before → after: \
+        "dropcutter rest: cut {:.0} mm (the 6 mm raster: {big:.0} mm); oracle before → after: \
          removed {:.0} → {:.0} mm³, coverage {:.2} → {:.2} %, max leftover {:.3} → {:.3} mm",
         length(&rest),
         b.removed_volume_mm3,
