@@ -597,7 +597,7 @@
   },
   {
     "docs": {
-      "body": "Reads the files strictly with the machine's controller profile and runs the oracle (oracle.md) on them as one sequence. A failed verification is a result (`pass: false`, every finding a diagnostic), not a command error. Works for PathCraft output, hand edits and files from other programs.",
+      "body": "Reads the files strictly with the machine's controller profile and runs the oracle (oracle.md) on them as one sequence. A failed verification is a result (`pass: false`, every finding a diagnostic), not a command error. Works for PathCraft output, hand edits and files from other programs. `cycle_time` is the files' estimated run time on the job's machine, beside the report.",
       "examples": [
         {
           "expect": {
@@ -701,6 +701,92 @@
     "id": "gcode.verify",
     "output_schema": {
       "$defs": {
+        "CycleModel": {
+          "description": "The estimate's assumptions (module docs of `engine::cycle_time`).",
+          "properties": {
+            "corner_tolerance_mm": {
+              "description": "How far a blending controller rounds a corner when the program gives no G64 `P`, mm.",
+              "format": "double",
+              "type": "number"
+            },
+            "rapid_cap_mm_min": {
+              "description": "Rapids run at the axes' limits along the move, at most this, mm/min\n(`feeds.rapid_estimate`).",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "rapid_cap_mm_min",
+            "corner_tolerance_mm"
+          ],
+          "type": "object"
+        },
+        "CycleTime": {
+          "description": "The estimate, seconds rounded to 0.001.",
+          "properties": {
+            "cutting_s": {
+              "description": "Feed moves (G1, G2, G3).",
+              "format": "double",
+              "type": "number"
+            },
+            "dwell_s": {
+              "description": "Dwells (G4), the spindle's spin-up included.",
+              "format": "double",
+              "type": "number"
+            },
+            "model": {
+              "$ref": "#/$defs/CycleModel",
+              "description": "The assumptions the estimate rests on."
+            },
+            "ops": {
+              "description": "The time of each operation in program order, when the program's lines are attributed\n(`job.run`).",
+              "items": {
+                "$ref": "#/$defs/OpTime"
+              },
+              "type": "array"
+            },
+            "other_s": {
+              "description": "The time of lines no operation wrote (preamble, tool changes, end), with `ops`.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "pauses": {
+              "description": "Program pauses (M0, M1, M60), which wait for the operator. Not timed.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rapid_s": {
+              "description": "Rapid moves (G0).",
+              "format": "double",
+              "type": "number"
+            },
+            "tool_changes": {
+              "description": "Tool changes: each M6, and each file after the first of a split job. Not timed.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "total_s": {
+              "description": "Cutting, rapids and dwells; tool changes and pauses are counted, not timed.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "total_s",
+            "cutting_s",
+            "rapid_s",
+            "dwell_s",
+            "tool_changes",
+            "pauses",
+            "model"
+          ],
+          "type": "object"
+        },
         "Diagnostic": {
           "properties": {
             "code": {
@@ -867,6 +953,23 @@
             }
           ]
         },
+        "OpTime": {
+          "description": "One operation's share of the estimate.",
+          "properties": {
+            "op": {
+              "type": "string"
+            },
+            "seconds": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "op",
+            "seconds"
+          ],
+          "type": "object"
+        },
         "Severity": {
           "enum": [
             "error",
@@ -877,6 +980,17 @@
         },
         "VerifyResult": {
           "properties": {
+            "cycle_time": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CycleTime"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "How long the files run on the job's machine (`engine::cycle_time`), whether or not they\npass: beside the oracle's report, never part of it. Absent, with a warning that says\nwhy, when they cannot be estimated."
+            },
             "pass": {
               "type": "boolean"
             },
@@ -4527,7 +4641,7 @@
   },
   {
     "docs": {
-      "body": "The pipeline: strategy and linking (as `toolpath.generate`), the post for the machine's controller, then the oracle on the posted text, all files of a split job as one sequence on one stock. A `block` finding fails the command with `verification_failed` and every finding as a diagnostic, and nothing is written; there is no way to skip verification. `warn` findings come back as warnings with the written program.",
+      "body": "The pipeline: strategy and linking (as `toolpath.generate`), the post for the machine's controller, then the oracle on the posted text, all files of a split job as one sequence on one stock. A `block` finding fails the command with `verification_failed` and every finding as a diagnostic, and nothing is written; there is no way to skip verification. `warn` findings come back as warnings with the written program. `cycle_time` is the program's estimated run time on the machine (per-axis feed and acceleration limits, trapezoidal profiles, corner speeds), in total, per kind of motion and per operation; it is beside the oracle's report, not part of it.",
       "examples": [
         {
           "expect": {
@@ -4631,6 +4745,92 @@
     "id": "job.run",
     "output_schema": {
       "$defs": {
+        "CycleModel": {
+          "description": "The estimate's assumptions (module docs of `engine::cycle_time`).",
+          "properties": {
+            "corner_tolerance_mm": {
+              "description": "How far a blending controller rounds a corner when the program gives no G64 `P`, mm.",
+              "format": "double",
+              "type": "number"
+            },
+            "rapid_cap_mm_min": {
+              "description": "Rapids run at the axes' limits along the move, at most this, mm/min\n(`feeds.rapid_estimate`).",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "rapid_cap_mm_min",
+            "corner_tolerance_mm"
+          ],
+          "type": "object"
+        },
+        "CycleTime": {
+          "description": "The estimate, seconds rounded to 0.001.",
+          "properties": {
+            "cutting_s": {
+              "description": "Feed moves (G1, G2, G3).",
+              "format": "double",
+              "type": "number"
+            },
+            "dwell_s": {
+              "description": "Dwells (G4), the spindle's spin-up included.",
+              "format": "double",
+              "type": "number"
+            },
+            "model": {
+              "$ref": "#/$defs/CycleModel",
+              "description": "The assumptions the estimate rests on."
+            },
+            "ops": {
+              "description": "The time of each operation in program order, when the program's lines are attributed\n(`job.run`).",
+              "items": {
+                "$ref": "#/$defs/OpTime"
+              },
+              "type": "array"
+            },
+            "other_s": {
+              "description": "The time of lines no operation wrote (preamble, tool changes, end), with `ops`.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "pauses": {
+              "description": "Program pauses (M0, M1, M60), which wait for the operator. Not timed.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rapid_s": {
+              "description": "Rapid moves (G0).",
+              "format": "double",
+              "type": "number"
+            },
+            "tool_changes": {
+              "description": "Tool changes: each M6, and each file after the first of a split job. Not timed.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "total_s": {
+              "description": "Cutting, rapids and dwells; tool changes and pauses are counted, not timed.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "total_s",
+            "cutting_s",
+            "rapid_s",
+            "dwell_s",
+            "tool_changes",
+            "pauses",
+            "model"
+          ],
+          "type": "object"
+        },
         "Diagnostic": {
           "properties": {
             "code": {
@@ -4831,6 +5031,23 @@
           ],
           "type": "object"
         },
+        "OpTime": {
+          "description": "One operation's share of the estimate.",
+          "properties": {
+            "op": {
+              "type": "string"
+            },
+            "seconds": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "op",
+            "seconds"
+          ],
+          "type": "object"
+        },
         "RunFile": {
           "properties": {
             "lines": {
@@ -4870,6 +5087,17 @@
         },
         "RunResult": {
           "properties": {
+            "cycle_time": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CycleTime"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "How long the program runs on the job's machine, in total, per kind of motion and per\noperation (`engine::cycle_time`): beside the oracle's report, never part of it. Absent,\nwith a warning that says why, when the program cannot be estimated."
+            },
             "dialect": {
               "type": "string"
             },

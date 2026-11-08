@@ -1,0 +1,856 @@
+//! Cycle-time estimate (M4.10): how long the posted program runs on the job's machine, beside
+//! the oracle's report and never in it (the report is the oracle's, architecture §8). It judges
+//! nothing and changes nothing: `job.run` and `gcode.verify` return it as `cycle_time`.
+//!
+//! Source:
+//! * Y. Altintas, *Manufacturing Automation*, 2nd ed., Cambridge University Press 2012, ch. 6
+//!   (design of CNC systems), trajectory generation: the acceleration-limited (trapezoidal)
+//!   velocity profile of a move of length `L` from the start feed `f_s` to the end feed `f_e`
+//!   with the commanded feed `f` and acceleration `A` = deceleration `D` (accelerate, cruise,
+//!   decelerate), and for a move too short to reach `f` the triangular profile with the reduced
+//!   peak `sqrt((2·A·D·L + D·f_s² + A·f_e²) / (A + D))`.
+//! * H. Zhao, L. Zhu, H. Ding, "A real-time look-ahead interpolation methodology with
+//!   curvature-continuous B-spline transition scheme for CNC machining of short line segments",
+//!   *International Journal of Machine Tools and Manufacture* (2013): a corner between two moves
+//!   is passed on a transition curve within an approximation error, so the feed at the corner is
+//!   limited by the transition's largest curvature and the acceleration limit (`v² · κ ≤ a`);
+//!   transitions must not overlap; a bidirectional scan (backward, then forward) makes every feed
+//!   reachable and every stop possible. PathCraft's simplification is the transition curve: a
+//!   circular arc tangent to both moves (constant curvature, closed form), see "Corners".
+//!
+//! The model, and why:
+//! * **Moves** are the canonical motions of the posted program as the oracle's reader gives them
+//!   (`pathcraft-gcode` with the machine's controller profile), in joint space. Per-axis limits
+//!   apply per joint, so per G-code letter: a move along the unit direction `u` cruises at most at
+//!   `min_i max_feed_i / |u_i|` and accelerates at most at `min_i max_accel_i / |u_i|` (no axis
+//!   exceeds its own limit when the move runs at that speed or acceleration).
+//! * **Feeds** (G1, G2, G3) cruise at the programmed `F` (feed override 100 %), capped by those
+//!   axis limits, as a controller does. G93 inverse time gives `F · L` mm/min. G95 feed per
+//!   revolution is `unsupported`.
+//! * **Rapids** (G0) are straight, coordinated moves at the highest speed the axes allow along
+//!   them, as GRBL and LinuxCNC document rapids, capped by the machine's `feeds.rapid_estimate`.
+//!   The axis limits are the physical bound; `rapid_estimate` is the machine author's statement
+//!   of the rapid speed actually reached (a reduced rapid override, a slower machine), so it can
+//!   only lower the speed, never raise it above what an axis allows.
+//! * **Profiles**: each move is trapezoidal or triangular (Altintas) between its entry and exit
+//!   speeds, with one acceleration for speeding up and slowing down. Jerk (S-curves), servo lag
+//!   and a controller's finite look-ahead buffer are not modelled: the planner sees every move
+//!   up to the next stop.
+//! * **Stops**: the speed is 0 at the start and end of every file, where rapid and feed moves
+//!   meet, at every M-code (spindle, coolant, tool change, pause, end), at every dwell, and
+//!   after every move in G61.1 (exact stop). A backward pass caps each move's exit speed so the
+//!   remaining moves can still stop in time, and a forward pass caps it by what the move's
+//!   entry speed can reach (Zhao et al.'s bidirectional scan).
+//! * **Corners** (Zhao et al.'s transition, as a circular arc): for unit directions `u1`, `u2`
+//!   at a junction, `s = |u2 − u1| / 2` and `c = |u1 + u2| / 2` are the sine and cosine of half
+//!   the turn angle. An arc tangent to both moves that passes within `δ` of the corner has the
+//!   radius `r = δ·c·(1 + c) / s²` (plane geometry, written without the cancellation of
+//!   `1 − c`), and its tangent points lie `r·s/c` from the corner, at most half of either move so
+//!   that neighbouring transitions do not overlap: `r ≤ (min(L1, L2) / 2)·c / s`. The junction
+//!   speed is `sqrt(a_n · r)` with `a_n` the axis-limited acceleration along the corner's normal
+//!   `(u2 − u1) / |u2 − u1|`, and never above either move's cruise speed. A turn back on itself
+//!   (`c = 0`) stops; collinear moves (`s = 0`) do not slow down. `δ` is the G64 `P` tolerance
+//!   when the program gives one, else [`DEFAULT_CORNER_TOLERANCE_MM`] (G64 without `P`, or a
+//!   controller without path-control words such as GRBL). In G61 (exact path, which PathCraft's
+//!   LinuxCNC preamble sets) the path may not be rounded, so every corner turning more than
+//!   [`TANGENT_TURN_RAD`] stops. The cap by the moves' lengths makes a chain of short moves
+//!   along a circle of radius `R` reach the same `sqrt(a·R)` as the arc itself.
+//! * **Arcs and helices** (G2, G3): the length of the helix, `sqrt((R·Δθ)² + h²)`; the cruise
+//!   speed capped by each axis along the tangent's largest component over the sweep, and by the
+//!   centripetal limit `v² / ρ ≤ a` with `ρ = (R² + p²) / R` the helix's radius of curvature
+//!   (`p` the rise per radian) and `a` the axis-limited acceleration along its largest radial
+//!   component; tangential acceleration is limited along the tangent the same way. Junctions
+//!   use the arc's end tangents.
+//! * **Dwells** (G4) add their seconds. **Tool changes** (each M6, and each file after the first
+//!   of a split job, where the operator changes the tool) and **pauses** (M0, M1, M60) wait for
+//!   a person or a changer, so they are counted, not timed: the total is cutting, rapids and
+//!   dwells.
+//! * **Attribution**: with the lines each operation wrote (`job.run`'s `ops`) the time of each
+//!   move and dwell goes to its operation, the rest (preamble, tool-change and end lines) to
+//!   `other_s`.
+//! * Each file starts where the oracle's reader starts it (the program start on the clearance
+//!   surface), since the position after a manual tool change is the operator's.
+//!
+//! Rotary motion is `unsupported_axis_mode` (rule 7) and G28/G30, whose target only the
+//! controller knows, `unsupported`: never a silent skip. Every number comes from `sqrt`,
+//! `geom::m` and the four operations, in program order (architecture §10).
+
+use crate::Diagnostic;
+use crate::Location;
+use crate::Severity;
+use crate::code;
+use crate::pipeline::OpLines;
+use pathcraft_gcode as gcode;
+use pathcraft_gcode::Event;
+use pathcraft_gcode::EventKind;
+use pathcraft_gcode::FeedMode;
+use pathcraft_gcode::Joints;
+use pathcraft_gcode::Mode;
+use pathcraft_gcode::PathControl;
+use pathcraft_geom::Vec3;
+use pathcraft_geom::m;
+use pathcraft_job::Axis;
+use pathcraft_job::Machine;
+use pathcraft_oracle::ProgramFile;
+use pathcraft_oracle::VerifyInput;
+use schemars::JsonSchema;
+use serde::Serialize;
+use std::collections::BTreeMap;
+use std::f64::consts::PI;
+
+/// How far a controller that blends corners is assumed to round one, mm, when the program gives
+/// no G64 `P` tolerance. An assumption of the model, reported with every estimate; M4.13
+/// compares the estimate with times measured on real machines.
+pub const DEFAULT_CORNER_TOLERANCE_MM: f64 = 0.01;
+
+/// In G61 (exact path) a turn up to this angle counts as tangent, rad: the direction noise of
+/// coordinates rounded to 0.001 mm over moves of a millimetre or more.
+pub const TANGENT_TURN_RAD: f64 = 1e-3;
+
+/// Moves shorter than this (mm) take no time and have no direction.
+const MIN_LENGTH: f64 = 1e-9;
+
+/// One axis's limits: mm/min and mm/s².
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AxisRate {
+    pub max_feed: f64,
+    pub max_accel: f64,
+}
+
+/// What the estimate needs from the machine.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Limits {
+    /// X, Y and Z; `None` when the machine does not give the axis.
+    pub axes: [Option<AxisRate>; 3],
+    /// The rapid cap, mm/min (`feeds.rapid_estimate`).
+    pub rapid: f64,
+    /// [`DEFAULT_CORNER_TOLERANCE_MM`] unless a test says otherwise.
+    pub corner_tolerance: f64,
+}
+
+impl Limits {
+    /// The machine's linear axes X, Y, Z and its rapid estimate.
+    pub fn of_machine(machine: &Machine) -> Limits {
+        let rate = |letter: &str| {
+            machine.axes.iter().find_map(|a| match a {
+                Axis::Linear {
+                    name,
+                    max_feed,
+                    max_accel,
+                    ..
+                } if name == letter => Some(AxisRate {
+                    max_feed: *max_feed,
+                    max_accel: *max_accel,
+                }),
+                _ => None,
+            })
+        };
+        Limits {
+            axes: [rate("X"), rate("Y"), rate("Z")],
+            rapid: machine.feeds.rapid_estimate,
+            corner_tolerance: DEFAULT_CORNER_TOLERANCE_MM,
+        }
+    }
+}
+
+/// The estimate, seconds rounded to 0.001.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct CycleTime {
+    /// Cutting, rapids and dwells; tool changes and pauses are counted, not timed.
+    pub total_s: f64,
+    /// Feed moves (G1, G2, G3).
+    pub cutting_s: f64,
+    /// Rapid moves (G0).
+    pub rapid_s: f64,
+    /// Dwells (G4), the spindle's spin-up included.
+    pub dwell_s: f64,
+    /// Tool changes: each M6, and each file after the first of a split job. Not timed.
+    pub tool_changes: u32,
+    /// Program pauses (M0, M1, M60), which wait for the operator. Not timed.
+    pub pauses: u32,
+    /// The time of each operation in program order, when the program's lines are attributed
+    /// (`job.run`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ops: Vec<OpTime>,
+    /// The time of lines no operation wrote (preamble, tool changes, end), with `ops`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_s: Option<f64>,
+    /// The assumptions the estimate rests on.
+    pub model: CycleModel,
+}
+
+/// One operation's share of the estimate.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct OpTime {
+    pub op: String,
+    pub seconds: f64,
+}
+
+/// The estimate's assumptions (module docs of `engine::cycle_time`).
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct CycleModel {
+    /// Rapids run at the axes' limits along the move, at most this, mm/min
+    /// (`feeds.rapid_estimate`).
+    pub rapid_cap_mm_min: f64,
+    /// How far a blending controller rounds a corner when the program gives no G64 `P`, mm.
+    pub corner_tolerance_mm: f64,
+}
+
+/// Why there is no estimate: a code of the explanation table, and where.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EstimateError {
+    pub code: &'static str,
+    pub message: String,
+    /// The file's name, when a line of it is the cause.
+    pub file: Option<String>,
+    /// 1-based.
+    pub line: Option<usize>,
+}
+
+impl EstimateError {
+    fn new(code: &'static str, message: impl Into<String>) -> Self {
+        EstimateError {
+            code,
+            message: message.into(),
+            file: None,
+            line: None,
+        }
+    }
+
+    fn location(&self) -> Option<Location> {
+        self.file.as_ref().map(|path| Location::File {
+            path: path.clone(),
+            pointer: None,
+            line: self.line,
+            column: None,
+        })
+    }
+
+    /// A warning beside a result that has no estimate.
+    pub fn diagnostic(&self) -> Diagnostic {
+        Diagnostic::new(
+            Severity::Warning,
+            self.code,
+            format!("no cycle-time estimate: {}", self.message),
+            self.location(),
+        )
+    }
+}
+
+/// Reads each file as the oracle does (the input's controller profile, its start and rotary
+/// axes) and estimates them as one sequence; `spans` attributes lines to operations.
+pub fn estimate_files(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    limits: &Limits,
+    spans: &[OpLines],
+) -> Result<CycleTime, EstimateError> {
+    let machine = crate::sim::reader_machine(input);
+    let mut e = Estimator::new(limits, spans)?;
+    for (i, f) in files.iter().enumerate() {
+        let program = gcode::read(&f.text, &input.dialect, &machine, &gcode::Limits::default())
+            .map_err(|d| EstimateError {
+                code: d.code,
+                message: d.message,
+                file: Some(f.name.clone()),
+                line: (d.line > 0).then_some(d.line),
+            })?;
+        e.file(i, &f.name, &program.events)?;
+    }
+    Ok(e.finish())
+}
+
+/// The per-axis limits, checked: finite and above 0.
+#[derive(Debug, Clone, Copy)]
+struct Rates {
+    /// mm/s.
+    feed: [f64; 3],
+    /// mm/s².
+    accel: [f64; 3],
+    /// mm/s.
+    rapid: f64,
+    corner_tolerance: f64,
+}
+
+impl Rates {
+    fn of(l: &Limits) -> Result<Rates, EstimateError> {
+        let mut feed = [0.0; 3];
+        let mut accel = [0.0; 3];
+        let positive = |v: f64| v.is_finite() && v > 0.0;
+        for (i, ((axis, f), a)) in l
+            .axes
+            .iter()
+            .zip(feed.iter_mut())
+            .zip(accel.iter_mut())
+            .enumerate()
+        {
+            let letter = ["X", "Y", "Z"].get(i).copied().unwrap_or("?");
+            let Some(r) = axis else {
+                return Err(EstimateError::new(
+                    code::INVALID_JOB,
+                    format!("the machine gives no limits for axis {letter}"),
+                ));
+            };
+            if !positive(r.max_feed) || !positive(r.max_accel) {
+                return Err(EstimateError::new(
+                    code::INVALID_JOB,
+                    format!(
+                        "axis {letter}: max_feed {} and max_accel {} must be finite and above 0",
+                        r.max_feed, r.max_accel
+                    ),
+                ));
+            }
+            *f = r.max_feed / 60.0;
+            *a = r.max_accel;
+        }
+        if !positive(l.rapid) {
+            return Err(EstimateError::new(
+                code::INVALID_JOB,
+                format!(
+                    "feeds.rapid_estimate {} must be finite and above 0",
+                    l.rapid
+                ),
+            ));
+        }
+        if !(l.corner_tolerance.is_finite() && l.corner_tolerance >= 0.0) {
+            return Err(EstimateError::new(
+                code::INVALID_PARAMS,
+                format!(
+                    "corner tolerance {} must be finite and not negative",
+                    l.corner_tolerance
+                ),
+            ));
+        }
+        Ok(Rates {
+            feed,
+            accel,
+            rapid: l.rapid / 60.0,
+            corner_tolerance: l.corner_tolerance,
+        })
+    }
+
+    /// The most along unit direction `u` such that no axis exceeds its own `lim`, where `w[i]`
+    /// is the largest share `|u_i|` of the direction on axis `i`.
+    fn along(lim: &[f64; 3], w: [f64; 3]) -> f64 {
+        lim.iter()
+            .zip(w)
+            .filter(|(_, w)| *w > 1e-12)
+            .map(|(l, w)| l / w)
+            .fold(f64::INFINITY, f64::min)
+    }
+}
+
+fn abs3(v: Vec3) -> [f64; 3] {
+    [v.x.abs(), v.y.abs(), v.z.abs()]
+}
+
+fn comp(v: Vec3, i: usize) -> f64 {
+    match i {
+        0 => v.x,
+        1 => v.y,
+        _ => v.z,
+    }
+}
+
+/// How the controller passes corners (G61, G61.1, G64).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Corners {
+    /// Rounded within this tolerance, mm.
+    Blend(f64),
+    /// G61: never rounded.
+    ExactPath,
+    /// G61.1: a stop after every move.
+    ExactStop,
+}
+
+/// One move, ready for the passes.
+#[derive(Debug, Clone, Copy)]
+struct Move {
+    len: f64,
+    /// Cruise speed, mm/s.
+    vmax: f64,
+    /// Acceleration and deceleration along the move, mm/s².
+    acc: f64,
+    /// Unit tangents at the start and the end.
+    t0: Vec3,
+    t1: Vec3,
+    rapid: bool,
+    file: usize,
+    line: usize,
+    /// The speed cap at the move's end: its junction with the next move, 0 at a stop.
+    cap: f64,
+}
+
+/// Time of a move of length `len` from `v0` to `v1` with cruise `vmax` and acceleration `acc`
+/// (Altintas, trapezoidal or triangular). `v0`, `v1` ≤ `vmax` and reachable within `len`.
+fn profile_time(len: f64, vmax: f64, acc: f64, v0: f64, v1: f64) -> f64 {
+    let (v0, v1) = (v0.clamp(0.0, vmax), v1.clamp(0.0, vmax));
+    let peak2 = (2.0 * acc * len + v0 * v0 + v1 * v1) / 2.0;
+    if peak2 <= vmax * vmax {
+        let vp = peak2.sqrt();
+        ((2.0 * vp - v0 - v1) / acc).max(0.0)
+    } else {
+        let ramps = (2.0 * vmax * vmax - v0 * v0 - v1 * v1) / (2.0 * acc);
+        (2.0 * vmax - v0 - v1) / acc + (len - ramps).max(0.0) / vmax
+    }
+}
+
+/// The largest `|A·cos φ + B·sin φ + C|` for φ in `[0, sweep]`.
+fn max_abs_harmonic(a: f64, b: f64, c: f64, sweep: f64) -> f64 {
+    let amp = (a * a + b * b).sqrt();
+    if amp <= 1e-15 {
+        return c.abs();
+    }
+    if sweep >= 2.0 * PI {
+        return amp + c.abs();
+    }
+    let at = |phi: f64| a * m::cos(phi) + b * m::sin(phi) + c;
+    let mut best = at(0.0).abs().max(at(sweep).abs());
+    // A·cos φ + B·sin φ = amp·cos(φ − φ0): its peak at φ0 + 2kπ, its trough at φ0 + π + 2kπ.
+    let phi0 = m::atan2(b, a);
+    if phi0.rem_euclid(2.0 * PI) <= sweep {
+        best = best.max((amp + c).abs());
+    }
+    if (phi0 + PI).rem_euclid(2.0 * PI) <= sweep {
+        best = best.max((c - amp).abs());
+    }
+    best
+}
+
+/// The estimator: moves are collected up to the next stop, then planned and timed.
+struct Estimator {
+    rates: Rates,
+    model: CycleModel,
+    buf: Vec<Move>,
+    corners: Corners,
+    cutting: f64,
+    rapid: f64,
+    dwell: f64,
+    tool_changes: u32,
+    pauses: u32,
+    /// `(file, first, last, op index)`, sorted.
+    spans: Vec<(usize, usize, usize, usize)>,
+    ops: Vec<(String, f64)>,
+    other: f64,
+    attributed: bool,
+}
+
+impl Estimator {
+    fn new(limits: &Limits, spans: &[OpLines]) -> Result<Self, EstimateError> {
+        let rates = Rates::of(limits)?;
+        let mut ops: Vec<(String, f64)> = Vec::new();
+        let mut index: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut sorted = Vec::with_capacity(spans.len());
+        for s in spans {
+            let i = match index.get(s.op.as_str()) {
+                Some(i) => *i,
+                None => {
+                    ops.push((s.op.clone(), 0.0));
+                    let i = ops.len() - 1;
+                    index.insert(s.op.as_str(), i);
+                    i
+                }
+            };
+            sorted.push((s.file, s.first, s.last, i));
+        }
+        sorted.sort_unstable();
+        Ok(Estimator {
+            rates,
+            model: CycleModel {
+                rapid_cap_mm_min: limits.rapid,
+                corner_tolerance_mm: limits.corner_tolerance,
+            },
+            buf: Vec::new(),
+            corners: Corners::Blend(rates.corner_tolerance),
+            cutting: 0.0,
+            rapid: 0.0,
+            dwell: 0.0,
+            tool_changes: 0,
+            pauses: 0,
+            spans: sorted,
+            ops,
+            other: 0.0,
+            attributed: !spans.is_empty(),
+        })
+    }
+
+    /// Adds `seconds` to the operation that wrote `line` of `file`, or to `other`.
+    fn attribute(&mut self, file: usize, line: usize, seconds: f64) {
+        let k = self
+            .spans
+            .partition_point(|&(f, _, last, _)| (f, last) < (file, line));
+        let op = self
+            .spans
+            .get(k)
+            .filter(|&&(f, first, _, _)| f == file && first <= line)
+            .map(|s| s.3);
+        match op.and_then(|i| self.ops.get_mut(i)) {
+            Some(o) => o.1 += seconds,
+            None => self.other += seconds,
+        }
+    }
+
+    fn file(&mut self, index: usize, name: &str, events: &[Event]) -> Result<(), EstimateError> {
+        if index > 0 {
+            self.tool_changes = self.tool_changes.saturating_add(1);
+        }
+        self.corners = Corners::Blend(self.rates.corner_tolerance);
+        let at = |line: usize, code: &'static str, message: String| EstimateError {
+            code,
+            message,
+            file: Some(name.to_owned()),
+            line: Some(line),
+        };
+        for ev in events {
+            let line = ev.line;
+            match &ev.kind {
+                EventKind::Rapid { from, to } => {
+                    no_rotary(from, to).map_err(|m| at(line, code::UNSUPPORTED_AXIS_MODE, m))?;
+                    self.straight(from.xyz, to.xyz, None, index, line);
+                }
+                EventKind::Linear {
+                    from,
+                    to,
+                    f,
+                    feed_mode,
+                } => {
+                    no_rotary(from, to).map_err(|m| at(line, code::UNSUPPORTED_AXIS_MODE, m))?;
+                    let len = (to.xyz - from.xyz).length();
+                    let v = feed_speed(*f, *feed_mode, len).map_err(|(c, m)| at(line, c, m))?;
+                    self.straight(from.xyz, to.xyz, Some(v), index, line);
+                }
+                EventKind::Arc {
+                    from,
+                    to,
+                    center,
+                    normal,
+                    ccw,
+                    turns,
+                    f,
+                    feed_mode,
+                } => {
+                    no_rotary(from, to).map_err(|m| at(line, code::UNSUPPORTED_AXIS_MODE, m))?;
+                    let arc = ArcGeom::new(from.xyz, to.xyz, *center, normal.get(), *ccw, *turns)
+                        .ok_or_else(|| {
+                        at(
+                            line,
+                            gcode::code::E_ARC_RADIUS,
+                            "an arc whose radius is 0".to_owned(),
+                        )
+                    })?;
+                    let v = feed_speed(*f, *feed_mode, arc.len).map_err(|(c, m)| at(line, c, m))?;
+                    self.arc(&arc, v, index, line);
+                }
+                EventKind::Dwell { seconds } => {
+                    self.flush();
+                    if !seconds.is_finite() || *seconds < 0.0 {
+                        return Err(at(
+                            line,
+                            gcode::code::E_VALUE,
+                            format!("dwell of {seconds} s"),
+                        ));
+                    }
+                    self.dwell += seconds;
+                    self.attribute(index, line, *seconds);
+                }
+                EventKind::Spindle { .. } | EventKind::Coolant { .. } | EventKind::End(_) => {
+                    self.flush();
+                }
+                EventKind::ToolChange { .. } => {
+                    self.flush();
+                    self.tool_changes = self.tool_changes.saturating_add(1);
+                }
+                EventKind::Stop(_) => {
+                    self.flush();
+                    self.pauses = self.pauses.saturating_add(1);
+                }
+                EventKind::Mode(Mode::PathControl(pc)) => {
+                    self.corners = match pc {
+                        PathControl::ExactPath => Corners::ExactPath,
+                        PathControl::ExactStop => Corners::ExactStop,
+                        PathControl::Blend { p: Some(p) } if p.is_finite() && *p >= 0.0 => {
+                            Corners::Blend(*p)
+                        }
+                        PathControl::Blend { p: Some(p) } => {
+                            return Err(at(
+                                line,
+                                gcode::code::E_VALUE,
+                                format!("G64 P{p} is no path tolerance"),
+                            ));
+                        }
+                        PathControl::Blend { p: None } => {
+                            Corners::Blend(self.rates.corner_tolerance)
+                        }
+                    };
+                }
+                EventKind::ReferenceMove { slot } => {
+                    return Err(at(
+                        line,
+                        code::UNSUPPORTED,
+                        format!(
+                            "G{slot} moves to a position only the controller knows, so its time \
+                             is unknown"
+                        ),
+                    ));
+                }
+                EventKind::Mode(_) | EventKind::Message(_) | EventKind::StoreReference { .. } => {}
+            }
+        }
+        self.flush();
+        Ok(())
+    }
+
+    /// A straight move; `feed` is the programmed speed in mm/s, `None` for a rapid.
+    fn straight(&mut self, from: Vec3, to: Vec3, feed: Option<f64>, file: usize, line: usize) {
+        let d = to - from;
+        let len = d.length();
+        if len < MIN_LENGTH {
+            return;
+        }
+        let u = d * (1.0 / len);
+        let w = abs3(u);
+        let axes = Rates::along(&self.rates.feed, w);
+        let vmax = axes.min(feed.unwrap_or(self.rates.rapid));
+        let acc = Rates::along(&self.rates.accel, w);
+        self.push(Move {
+            len,
+            vmax,
+            acc,
+            t0: u,
+            t1: u,
+            rapid: feed.is_none(),
+            file,
+            line,
+            cap: 0.0,
+        });
+    }
+
+    fn arc(&mut self, arc: &ArcGeom, feed: f64, file: usize, line: usize) {
+        if arc.len < MIN_LENGTH {
+            return;
+        }
+        // Each axis's largest share of the tangent, and of the radial direction, over the sweep.
+        let mut wt = [0.0; 3];
+        let mut wr = [0.0; 3];
+        let speed = arc.len / arc.sweep;
+        for (i, (t, r)) in wt.iter_mut().zip(wr.iter_mut()).enumerate() {
+            let (e1, e2, n) = (comp(arc.e1, i), comp(arc.e2, i), comp(arc.n, i));
+            let s = arc.sign;
+            *t = max_abs_harmonic(arc.r * s * e2, -arc.r * e1, arc.rise * n, arc.sweep) / speed;
+            *r = max_abs_harmonic(e1, s * e2, 0.0, arc.sweep);
+        }
+        let centripetal = (Rates::along(&self.rates.accel, wr) * arc.curvature_radius).sqrt();
+        let vmax = Rates::along(&self.rates.feed, wt)
+            .min(feed)
+            .min(centripetal);
+        let acc = Rates::along(&self.rates.accel, wt);
+        self.push(Move {
+            len: arc.len,
+            vmax,
+            acc,
+            t0: arc.tangent(0.0),
+            t1: arc.tangent(arc.sweep),
+            rapid: false,
+            file,
+            line,
+            cap: 0.0,
+        });
+    }
+
+    fn push(&mut self, mv: Move) {
+        let corners = self.corners;
+        let accel = self.rates.accel;
+        match self.buf.last_mut() {
+            Some(last) if last.rapid != mv.rapid => self.flush(),
+            Some(last) => {
+                let j = corner_speed(last, &mv, corners, &accel);
+                last.cap = j.min(last.vmax).min(mv.vmax);
+            }
+            None => {}
+        }
+        self.buf.push(mv);
+        if corners == Corners::ExactStop {
+            self.flush();
+        }
+    }
+
+    /// Plans the moves up to a stop (backward, then forward) and adds their times.
+    fn flush(&mut self) {
+        let mut buf = std::mem::take(&mut self.buf);
+        // Backward: each move's exit is at most what lets the rest stop; the last one stops.
+        let mut limit = 0.0_f64;
+        for mv in buf.iter_mut().rev() {
+            mv.cap = mv.cap.min(limit);
+            limit = (mv.cap * mv.cap + 2.0 * mv.acc * mv.len).sqrt();
+        }
+        // Forward: each exit is at most what the entry can reach.
+        let mut v0 = 0.0_f64;
+        for mv in &buf {
+            let exit = mv.cap.min((v0 * v0 + 2.0 * mv.acc * mv.len).sqrt());
+            let t = profile_time(mv.len, mv.vmax, mv.acc, v0, exit);
+            if mv.rapid {
+                self.rapid += t;
+            } else {
+                self.cutting += t;
+            }
+            self.attribute(mv.file, mv.line, t);
+            v0 = exit;
+        }
+        buf.clear();
+        self.buf = buf;
+    }
+
+    fn finish(mut self) -> CycleTime {
+        self.flush();
+        let r = |x: f64| (x * 1000.0).round() / 1000.0;
+        CycleTime {
+            total_s: r(self.cutting + self.rapid + self.dwell),
+            cutting_s: r(self.cutting),
+            rapid_s: r(self.rapid),
+            dwell_s: r(self.dwell),
+            tool_changes: self.tool_changes,
+            pauses: self.pauses,
+            ops: self
+                .ops
+                .iter()
+                .map(|(op, s)| OpTime {
+                    op: op.clone(),
+                    seconds: r(*s),
+                })
+                .collect(),
+            other_s: self.attributed.then(|| r(self.other)),
+            model: self.model,
+        }
+    }
+}
+
+/// The programmed speed of a feed move, mm/s.
+fn feed_speed(f: f64, mode: FeedMode, len: f64) -> Result<f64, (&'static str, String)> {
+    if !(f.is_finite() && f > 0.0) {
+        return Err((gcode::code::E_FEED, format!("feed {f}")));
+    }
+    match mode {
+        FeedMode::PerMinute => Ok(f / 60.0),
+        // The move takes 1/f minutes.
+        FeedMode::InverseTime => Ok(f * len / 60.0),
+        FeedMode::PerRevolution => Err((
+            code::UNSUPPORTED,
+            "G95 feed per revolution is not estimated".to_owned(),
+        )),
+    }
+}
+
+/// Rotary joints may not move (rule 7).
+fn no_rotary(from: &Joints, to: &Joints) -> Result<(), String> {
+    for (letter, a, b) in [
+        ("A", from.a, to.a),
+        ("B", from.b, to.b),
+        ("C", from.c, to.c),
+    ] {
+        if a != b {
+            return Err(format!(
+                "the move turns rotary axis {letter}, which the cycle-time estimate does not \
+                 support yet"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The junction speed between `prev` and `next` (module docs, "Corners"), mm/s.
+fn corner_speed(prev: &Move, next: &Move, corners: Corners, accel: &[f64; 3]) -> f64 {
+    let d = next.t0 - prev.t1;
+    let s = d.length() / 2.0;
+    let c = (prev.t1 + next.t0).length() / 2.0;
+    if s <= 1e-12 {
+        return f64::INFINITY;
+    }
+    match corners {
+        Corners::ExactStop => 0.0,
+        // sin(φ/2) ≈ φ/2 for the small tangent tolerance.
+        Corners::ExactPath if s <= TANGENT_TURN_RAD / 2.0 => f64::INFINITY,
+        Corners::ExactPath => 0.0,
+        Corners::Blend(_) if c <= 1e-12 => 0.0,
+        Corners::Blend(delta) => {
+            let r_tol = delta * c * (1.0 + c) / (s * s);
+            let r_fit = 0.5 * prev.len.min(next.len) * c / s;
+            let normal = d * (1.0 / (2.0 * s));
+            let a_n = Rates::along(accel, abs3(normal));
+            (a_n * r_tol.min(r_fit)).sqrt()
+        }
+    }
+}
+
+/// A circular or helical arc as the reader gives it: `pos(φ) = center + r·(cos φ·e1 + sign·sin φ
+/// ·e2) + rise·φ·n` for φ in `[0, sweep]`.
+#[derive(Debug, Clone, Copy)]
+struct ArcGeom {
+    e1: Vec3,
+    e2: Vec3,
+    n: Vec3,
+    sign: f64,
+    r: f64,
+    sweep: f64,
+    /// Rise along `n` per radian.
+    rise: f64,
+    len: f64,
+    curvature_radius: f64,
+}
+
+impl ArcGeom {
+    /// `None` for a radius of 0. The sweep follows the reader: in (0, 2π] from `from` to `to`
+    /// in the plane (a full turn when they coincide there), plus `turns` full turns.
+    fn new(from: Vec3, to: Vec3, center: Vec3, n: Vec3, ccw: bool, turns: u32) -> Option<ArcGeom> {
+        let r0 = from - center;
+        let r0 = r0 - n * r0.dot(n);
+        let r = r0.length();
+        if r.is_nan() || r <= 1e-9 {
+            return None;
+        }
+        let e1 = r0 * (1.0 / r);
+        let e2 = n.cross(e1);
+        let sign = if ccw { 1.0 } else { -1.0 };
+        let d = to - center;
+        let (x, y) = (d.dot(e1), sign * d.dot(e2));
+        let in_plane = {
+            let q = to - from;
+            (q - n * q.dot(n)).length()
+        };
+        let mut sweep = if in_plane <= 1e-9 {
+            2.0 * PI
+        } else {
+            m::atan2(y, x)
+        };
+        if sweep <= 0.0 {
+            sweep += 2.0 * PI;
+        }
+        sweep += 2.0 * PI * f64::from(turns);
+        let h = (to - from).dot(n);
+        let rise = h / sweep;
+        let len = ((r * sweep) * (r * sweep) + h * h).sqrt();
+        Some(ArcGeom {
+            e1,
+            e2,
+            n,
+            sign,
+            r,
+            sweep,
+            rise,
+            len,
+            curvature_radius: (r * r + rise * rise) / r,
+        })
+    }
+
+    /// The unit tangent at φ.
+    fn tangent(&self, phi: f64) -> Vec3 {
+        let t = self.e1 * (-self.r * m::sin(phi))
+            + self.e2 * (self.sign * self.r * m::cos(phi))
+            + self.n * self.rise;
+        let l = t.length();
+        if l > 0.0 { t * (1.0 / l) } else { t }
+    }
+}
+
+#[cfg(test)]
+#[path = "cycle_time_tests.rs"]
+mod tests;

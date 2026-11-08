@@ -948,6 +948,25 @@ pub(crate) struct Checked {
     pub lines: Vec<pathcraft_post::ItemLines>,
 }
 
+/// The cycle-time estimate of `files` on the job's machine (`engine::cycle_time`), beside the
+/// oracle's report; when there is none, a warning says why.
+pub(crate) fn cycle_time(
+    machine: &Machine,
+    files: &[pathcraft_oracle::ProgramFile],
+    input: &pathcraft_oracle::VerifyInput,
+    ops: &[OpLines],
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<crate::cycle_time::CycleTime> {
+    let limits = crate::cycle_time::Limits::of_machine(machine);
+    match crate::cycle_time::estimate_files(files, input, &limits, ops) {
+        Ok(t) => Some(t),
+        Err(e) => {
+            diagnostics.push(e.diagnostic());
+            None
+        }
+    }
+}
+
 /// Generate, post and verify one setup (`job.run`, `sim.render_png`).
 pub(crate) fn check_setup(
     ctx: &Ctx,
@@ -992,6 +1011,8 @@ pub(crate) struct CheckedFiles {
     pub stock: Option<pathcraft_oracle::heightmap::Heightmap>,
     /// Import diagnostics of the parts, then the report as diagnostics.
     pub diagnostics: Vec<Diagnostic>,
+    /// The files as the oracle judged them.
+    pub files: Vec<pathcraft_oracle::ProgramFile>,
 }
 
 /// Verifies the files at `gcode` (in order, one sequence) against a setup; `tools` gives the T
@@ -1044,5 +1065,6 @@ pub(crate) fn check_files(
         report,
         stock,
         diagnostics,
+        files,
     })
 }

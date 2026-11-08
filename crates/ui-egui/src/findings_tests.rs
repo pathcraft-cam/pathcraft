@@ -425,3 +425,36 @@ fn every_oracle_finding_has_a_sentence_for_the_part() {
     assert_eq!(kind_title("gouge"), "Gouge into the part");
     assert_eq!(kind_title("no_such_code"), "no_such_code");
 }
+
+/// The cycle-time estimate in words (M4.10): the total, the split, counted tool changes; the
+/// tooltip names each operation by its label.
+#[test]
+fn cycle_time_in_words() {
+    assert_eq!(duration(42.54), "42.5 s");
+    assert_eq!(duration(408.546), "6 min 49 s");
+    assert_eq!(duration(3725.0), "1 h 02 min");
+    let t = json!({
+        "total_s": 408.546, "cutting_s": 396.773, "rapid_s": 5.773, "dwell_s": 6.0,
+        "tool_changes": 1, "pauses": 0,
+        "ops": [{ "op": "op-1", "seconds": 140.0 }, { "op": "gone", "seconds": 260.0 }],
+        "other_s": 8.546,
+        "model": { "rapid_cap_mm_min": 5000.0, "corner_tolerance_mm": 0.01 }
+    });
+    assert_eq!(
+        cycle_time_words(&t).unwrap(),
+        "Estimated cycle time 6 min 49 s: cutting 6 min 37 s, rapids 5.8 s, dwells 6.0 s, \
+         1 tool change (not timed)"
+    );
+    let details = cycle_time_details(&t, &[("op-1".into(), "op-1 · facing · flat12".into())]);
+    let lines: Vec<&str> = details.lines().collect();
+    assert_eq!(lines[0], "op-1 · facing · flat12: 2 min 20 s");
+    assert_eq!(lines[1], "gone: 4 min 20 s");
+    assert_eq!(lines[2], "Preamble, tool changes and end: 8.5 s");
+    assert!(lines[3].contains("5000.0 mm/min") && lines[3].contains("0.01 mm"));
+    // No estimate, no words; an empty split is just the total.
+    assert_eq!(cycle_time_words(&Value::Null), None);
+    assert_eq!(
+        cycle_time_words(&json!({ "total_s": 0.0 })).unwrap(),
+        "Estimated cycle time 0.0 s"
+    );
+}

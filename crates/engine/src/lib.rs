@@ -18,6 +18,7 @@
 
 pub mod base64;
 pub mod commands;
+pub mod cycle_time;
 pub mod edit;
 pub mod explain;
 mod load;
