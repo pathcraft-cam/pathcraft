@@ -18,6 +18,7 @@ pub mod area;
 mod context;
 pub mod drill;
 pub mod dropcutter;
+pub mod engagement;
 pub mod facing;
 pub mod planar;
 pub mod pocket;
