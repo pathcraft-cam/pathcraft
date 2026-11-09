@@ -10754,7 +10754,7 @@
   },
   {
     "docs": {
-      "body": "Uses the programs the last `job.run` of this session posted and the oracle judged for the job source (`path`, `session` or inline) and setup, passed or not; when there are none, it runs the pipeline of `job.run` first (generate, post, verify; nothing is written) and keeps the result. A step is a line with at least one move, over the files in order; `at: k` is the stock after the first k steps: the oracle's own final stock of the program cut off after that line, so playback shows what the oracle checked, never the preview. `at_many` asks for more stocks (in `stocks`) in the same pass: the oracle sweeps the program once, up to the furthest step asked, without its checks; at most `max_stocks` stocks per call. The grid is reduced by `stride` (each cell the lowest of the cells it covers) to fit `max_cells`; more cells than that are an error, never a cut-off grid. The path (`include_path`) is the program read with the dialect's profile and the oracle's forward kinematics, arcs as chords within `tolerance`, with each step's file and line so a G-code view can follow. Bulk arrays are base64 of little-endian numbers. No G-code is returned or written.",
+      "body": "Uses the programs the last `job.run` of this session posted and the oracle judged for the job source (`path`, `session` or inline) and setup, passed or not; when there are none, it runs the pipeline of `job.run` first (generate, post, verify; nothing is written) and keeps the result. A step is a line with at least one move, over the files in order; `at: k` is the stock after the first k steps: the oracle's own final stock of the program cut off after that line, so playback shows what the oracle checked, never the preview. `at_many` asks for more stocks (in `stocks`) in the same pass: the oracle sweeps the program once, up to the furthest step asked, without its checks; at most `max_stocks` stocks per call. The grid is reduced by `stride` (each cell the lowest of the cells it covers) to fit `max_cells`; more cells than that are an error, never a cut-off grid. The path (`include_path`) is the program read with the dialect's profile and the oracle's forward kinematics, arcs as chords within `tolerance`, with each step's file and line so a G-code view can follow, and each segment's seconds of machine time (`seconds_f32`, `waits`) from the cycle-time estimate of `job.run`, or, where there is none, from length over feed (`timing` says which and why). Bulk arrays are base64 of little-endian numbers. No G-code is returned or written.",
       "examples": [
         {
           "expect": {
@@ -11433,6 +11433,10 @@
               "description": "Base64 of little-endian `f32`, six per point: the tip x, y, z and the tool axis x, y, z\nin the workpiece frame. Point 0 is the program start; segment `i` runs from point `i` to\npoint `i + 1`.",
               "type": "string"
             },
+            "seconds_f32": {
+              "description": "Base64 of little-endian `f32`, one per segment: the seconds of machine time its motion\ntakes (0 for a jump), so playback runs in real time; `timing` says by which model.",
+              "type": "string"
+            },
             "segments": {
               "format": "uint",
               "minimum": 0,
@@ -11450,6 +11454,9 @@
               "description": "Base64 of little-endian `u32`, one per step: its line in that file (1-based).",
               "type": "string"
             },
+            "timing": {
+              "$ref": "#/$defs/SimTiming"
+            },
             "tolerance": {
               "description": "The chord tolerance used, mm.",
               "format": "double",
@@ -11459,6 +11466,13 @@
               "description": "The tool loaded from each step on, in step order.",
               "items": {
                 "$ref": "#/$defs/ToolFrom"
+              },
+              "type": "array"
+            },
+            "waits": {
+              "description": "Where the tool rests (dwells), in program order.",
+              "items": {
+                "$ref": "#/$defs/SimWait"
               },
               "type": "array"
             }
@@ -11471,7 +11485,10 @@
             "step_files_u32",
             "step_lines_u32",
             "tool_changes",
-            "tolerance"
+            "tolerance",
+            "seconds_f32",
+            "waits",
+            "timing"
           ],
           "type": "object"
         },
@@ -11602,6 +11619,39 @@
           ],
           "type": "object"
         },
+        "SimTiming": {
+          "description": "Playback's clock: where its times come from and the program's machine time.",
+          "properties": {
+            "model": {
+              "$ref": "#/$defs/TimingModel"
+            },
+            "rapid_mm_min": {
+              "description": "With `feed`: the rapid speed used, mm/min (the machine's `rapid_estimate`).",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "reason": {
+              "description": "With `feed`: why there is no estimate.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "total_s": {
+              "description": "The program's machine time: every segment's and every rest's seconds (tool changes and\npauses are not timed), rounded to 0.001.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "model",
+            "total_s"
+          ],
+          "type": "object"
+        },
         "SimTool": {
           "properties": {
             "diameter": {
@@ -11625,6 +11675,40 @@
             "flute_length"
           ],
           "type": "object"
+        },
+        "SimWait": {
+          "properties": {
+            "seconds": {
+              "format": "double",
+              "type": "number"
+            },
+            "segments": {
+              "description": "The tool rests after this many segments (0: at the program start).",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "segments",
+            "seconds"
+          ],
+          "type": "object"
+        },
+        "TimingModel": {
+          "description": "Where playback's times come from.",
+          "oneOf": [
+            {
+              "const": "estimate",
+              "description": "The cycle-time estimate, as `job.run`'s `cycle_time` (each move's share of its\nacceleration-limited profile, each dwell).",
+              "type": "string"
+            },
+            {
+              "const": "feed",
+              "description": "No estimate (`reason`): each move's length over its programmed feed, rapids at\n`rapid_mm_min`, dwells as programmed.",
+              "type": "string"
+            }
+          ]
         },
         "ToolFrom": {
           "properties": {

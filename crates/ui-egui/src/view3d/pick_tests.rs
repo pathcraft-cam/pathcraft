@@ -269,6 +269,7 @@ fn sim() -> SimData {
         step_lines: vec![7, 8, 1],
         tool_changes: vec![(0, 1), (2, 2)],
         max_stocks: 16,
+        ..SimData::default()
     }
 }
 

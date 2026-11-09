@@ -37,7 +37,8 @@ fn heights() -> Vec<f32> {
 }
 
 /// A `sim.stock` value: three steps (a rapid, a plunge, an arc of two chords) on lines 8 to
-/// 10 of one file, and its stock after `at` steps.
+/// 10 of one file, and its stock after `at` steps. In machine time: a rest of 2 s at the start
+/// (the spindle's spin-up), the rapid 1 s, the plunge 0.5 s, each chord 1 s.
 pub(super) fn sim_value(at: usize) -> Value {
     let mut pts = Vec::new();
     for p in [
@@ -71,7 +72,10 @@ pub(super) fn sim_value(at: usize) -> Value {
             "step_files_u32": u32_b64(&[0, 0, 0]),
             "step_lines_u32": u32_b64(&[8, 9, 10]),
             "tool_changes": [{ "step": 0, "tool": 1 }],
-            "tolerance": 0.01
+            "tolerance": 0.01,
+            "seconds_f32": f32_b64(&[1.0, 0.5, 1.0, 1.0]),
+            "waits": [{ "segments": 0, "seconds": 2.0 }],
+            "timing": { "model": "estimate", "total_s": 5.5 }
         }
     })
 }
@@ -105,6 +109,10 @@ fn a_simulation_decodes() {
     assert_eq!(d.line_at(1), Some((0, 8)));
     assert_eq!(d.line_at(3), Some((0, 10)));
     assert_eq!(d.tool_at(2).unwrap().diameter, 6.0);
+    // The clock: the steps end at 3, 3.5 and 5.5 s.
+    assert_eq!(&d.step_times[..], [0.0, 3.0, 3.5, 5.5]);
+    assert_eq!(d.total, 5.5);
+    assert_eq!(d.timing_note, None);
     let s = StockField::from_value(&v).unwrap();
     assert_eq!((s.at, s.nx, s.ny, s.stride), (3, 4, 3, 1));
     assert_eq!(s.height(1, 1), Some(-2.0));
@@ -192,6 +200,43 @@ fn bad_simulation_data_is_rejected() {
         ("/files/0", Box::new(|v| v["files"][0]["name"] = json!(3))),
         ("/pass", Box::new(|v| v["pass"] = json!("yes"))),
         ("/max_stocks", Box::new(|v| v["max_stocks"] = json!(0))),
+        (
+            "seconds_f32",
+            Box::new(|v| v["path"]["seconds_f32"] = json!(f32_b64(&[1.0, 1.0, 1.0]))),
+        ),
+        (
+            "seconds_f32",
+            Box::new(|v| v["path"]["seconds_f32"] = json!(f32_b64(&[1.0, -1.0, 1.0, 1.0]))),
+        ),
+        (
+            "seconds_f32",
+            Box::new(|v| v["path"]["seconds_f32"] = json!(f32_b64(&[1.0, f32::NAN, 1.0, 1.0]))),
+        ),
+        (
+            "finite total",
+            Box::new(|v| {
+                v["path"]["waits"] = json!([
+                    { "segments": 0, "seconds": f64::MAX },
+                    { "segments": 2, "seconds": f64::MAX }
+                ])
+            }),
+        ),
+        (
+            "/waits/0",
+            Box::new(|v| v["path"]["waits"] = json!([{ "segments": 5, "seconds": 1.0 }])),
+        ),
+        (
+            "/waits/0",
+            Box::new(|v| v["path"]["waits"] = json!([{ "segments": 1, "seconds": -1.0 }])),
+        ),
+        (
+            "/timing/model",
+            Box::new(|v| v["path"]["timing"]["model"] = json!("guess")),
+        ),
+        (
+            "/timing",
+            Box::new(|v| v["path"]["timing"] = json!({ "model": "feed" })),
+        ),
     ];
     for (key, edit) in cases {
         let mut v = sim_value(3);
@@ -249,6 +294,120 @@ fn the_player_steps_scrubs_and_stops_at_the_end() {
     assert!(!empty.playing());
 }
 
+/// M2e.3: the clock runs on machine time at speed × the frame's time, the position is the
+/// last step whose moves have ended by then, several at once at a high speed; Back and Forward
+/// go step by step to a step's end.
+#[test]
+fn playing_runs_on_machine_time() {
+    // Steps end at 3, 3.5 and 5.5 s; the program rests half a second more at its end.
+    let mut p = Player::timed(vec![0.0, 3.0, 3.5, 5.5].into(), 6.0, 0);
+    assert_eq!((p.steps(), p.total(), p.time()), (3, 6.0, 0.0));
+    p.set_speed(2.0);
+    p.play();
+    assert!(!p.advance(1.0), "2 s of the first step's 3");
+    assert_eq!((p.position(), p.time()), (0, 2.0));
+    assert!(!p.at_step(), "on the way to step 1");
+    assert!(p.advance(0.6));
+    assert_eq!(p.position(), 1);
+    assert!(p.advance(0.2));
+    assert_eq!(p.position(), 2);
+    // Two steps in one frame at 100×.
+    p.seek(0);
+    p.set_speed(100.0);
+    assert!(p.advance(0.04));
+    assert_eq!((p.position(), p.time()), (2, 4.0));
+    assert!(p.advance(0.016));
+    assert_eq!(p.position(), 3);
+    assert!(p.playing(), "the last rest is still to run");
+    assert!(!p.advance(0.01));
+    assert_eq!((p.position(), p.time(), p.playing()), (3, 6.0, false));
+    // Back and Forward: a step at a time, at the step's end.
+    p.step_back();
+    assert_eq!((p.position(), p.time()), (2, 3.5));
+    assert!(p.at_step());
+    p.step_forward();
+    assert_eq!((p.position(), p.time()), (3, 5.5));
+    // Playing from the end starts over.
+    p.to_end();
+    p.play();
+    assert_eq!((p.position(), p.time()), (0, 0.0));
+    // The stock policy's look ahead: what 3.5 s at 1× runs from the start.
+    p.set_speed(1.0);
+    assert_eq!(p.steps_in(3.5), 2);
+    assert_eq!(p.steps_in(f64::NAN), 0);
+    // Times that are not finite or decrease never run the clock backwards.
+    let q = Player::timed(vec![1.0, f64::NAN, 2.0, 1.5].into(), f64::INFINITY, 9);
+    assert_eq!(
+        (q.steps(), q.position(), q.time(), q.total()),
+        (3, 3, 2.0, 2.0)
+    );
+    assert_eq!(q.time_of(1), 0.0);
+    let empty = Player::timed(Vec::new().into(), 1.0, 0);
+    assert_eq!(empty.steps(), 0);
+}
+
+/// M2e.3: within a step the tool moves along its segment in proportion to the segment's time;
+/// it rests where a dwell is; the path drawn holds the segments that have ended.
+#[test]
+fn the_tool_moves_along_the_segment_it_is_on() {
+    let d = SimData::from_value(&sim_value(3)).unwrap();
+    let tip = |t: f64| d.pose_at_time(t).unwrap().tip;
+    // The rest at the start: 2 s at the program start.
+    assert_eq!(tip(0.0), [0.0, 0.0, 5.0]);
+    assert_eq!(tip(1.5), [0.0, 0.0, 5.0]);
+    // Halfway along the rapid, a quarter down the plunge, at the arc's middle point.
+    assert_eq!(tip(2.5), [5.0, 0.0, 5.0]);
+    assert_eq!(tip(3.125), [10.0, 0.0, 3.5]);
+    assert_eq!(tip(4.5), [15.0, 5.0, -1.0]);
+    assert_eq!(tip(99.0), [20.0, 0.0, -1.0]);
+    assert_eq!(d.pose_at_time(2.5).unwrap().axis, [0.0, 0.0, 1.0]);
+    assert_eq!(
+        [0.0, 2.5, 3.0, 3.4, 4.6, 99.0].map(|t| d.segments_by(t)),
+        [0, 0, 1, 1, 3, 4]
+    );
+    // In the view: on the way, the tool between the points and the segments ended; at a step's
+    // end, that step's.
+    let mut v = View3d::new();
+    v.load(Ok(scene_value("top")));
+    v.load_playback(Ok(json!({ "value": sim_value(0) })));
+    let p = v.playback_mut().unwrap();
+    p.player.set_speed(1.0);
+    p.player.play();
+    p.player.advance(3.25);
+    assert_eq!(p.player.position(), 1);
+    assert_eq!(p.tool_pose().unwrap().tip, [10.0, 0.0, 2.0]);
+    assert_eq!(p.segments_shown(), 1);
+    p.player.advance(1.75);
+    assert_eq!((p.player.position(), p.segments_shown()), (2, 3));
+    p.player.step_back();
+    assert_eq!(p.tool_pose().unwrap().tip, [10.0, 0.0, 5.0]);
+    assert_eq!(p.segments_shown(), 1);
+}
+
+/// M2e.3: the speeds in words, and the clock in minutes and seconds, the elapsed time as wide
+/// as the total.
+#[test]
+fn speeds_and_times_read_as_the_owner_asked() {
+    assert_eq!(
+        SPEEDS.map(speed_text),
+        ["1×", "2×", "5×", "10×", "20×", "50×", "100×"]
+    );
+    assert!(SPEEDS.contains(&DEFAULT_SPEED));
+    assert_eq!(time_text(42.9), "0:42");
+    assert_eq!(time_text(725.0), "12:05");
+    assert_eq!(time_text(3729.0), "1:02:09");
+    for bad in [f64::NAN, -3.0, f64::NEG_INFINITY] {
+        assert_eq!(time_text(bad), "0:00");
+    }
+    assert_eq!(clock_text(42.0, 725.0), " 0:42 / 12:05");
+    assert_eq!(clock_text(725.0, 725.0), "12:05 / 12:05");
+    assert_eq!(clock_text(5.0, 3729.0), "   0:05 / 1:02:09");
+    assert_eq!(
+        clock_text(0.0, 9.0).chars().count(),
+        clock_text(9.0, 9.0).chars().count()
+    );
+}
+
 /// A stock field for step `at` (the 4 × 3 grid of [`sim_value`]).
 fn field_at(at: usize) -> StockField {
     let mut s = StockField::from_value(&sim_value(3)).unwrap();
@@ -291,7 +450,7 @@ fn the_stock_is_asked_for_when_the_position_settles() {
     assert_eq!(
         policy.gap(&player, 16),
         1,
-        "20 steps/s × 0.25 s over 16 stocks"
+        "20× over steps of 1 s: 5 steps in 0.25 s over 16 stocks"
     );
     assert!(!policy.want(&player, 100, &cache, 16, 20.1));
     assert!(policy.want(&player, 100, &cache, 16, 20.3));
@@ -303,8 +462,8 @@ fn the_stock_is_asked_for_when_the_position_settles() {
     policy.cost = 0.9;
     assert_eq!(
         policy.gap(&player, 16),
-        5,
-        "20 steps/s × 3.6 s over 16 stocks"
+        4,
+        "20× over steps of 1 s for 3.6 s is past the end: the 59 steps left over 16 stocks"
     );
     player.seek(50);
     assert!(!policy.want(&player, 100, &cache, 16, 23.0));
@@ -842,8 +1001,8 @@ fn click_at(h: &mut Harness<'_, Shell>, pos: egui::Pos2) {
     h.run();
 }
 
-/// M2b.22: the speed is chosen from the bar in steps per second, in words; the keys step the
-/// playback back and on while nothing has focus.
+/// M2b.22, M2e.3: the speed is chosen from the bar as a multiple of real time; the keys step
+/// the playback back and on while nothing has focus.
 #[test]
 fn the_speed_is_chosen_and_the_arrows_step() {
     let mut h = shell_with_job();
@@ -856,24 +1015,22 @@ fn the_speed_is_chosen_and_the_arrows_step() {
             .accesskit_node()
             .value()
             .as_deref(),
-        Some("20 steps/s")
+        Some("10×")
     );
     h.get_by_role_and_label(egui::accesskit::Role::ComboBox, SPEED)
         .click();
     h.run();
-    h.get_by_label("100 steps/s").click();
+    h.get_by_label("50×").click();
     h.run();
     let p = h.state().view().playback().unwrap();
-    assert_eq!(p.player.speed(), 100.0);
+    assert_eq!(p.player.speed(), 50.0);
     assert_eq!(
         h.get_by_role_and_label(egui::accesskit::Role::ComboBox, SPEED)
             .accesskit_node()
             .value()
             .as_deref(),
-        Some("100 steps/s")
+        Some("50×")
     );
-    assert_eq!(speed_text(1.0), "1 step/s");
-    assert_eq!(speed_text(2000.0), "2000 steps/s");
 
     // Right steps on, Left back, while no widget has focus.
     h.key_press(egui::Key::ArrowRight);
@@ -887,27 +1044,67 @@ fn the_speed_is_chosen_and_the_arrows_step() {
     assert!(!h.state().view().playback().unwrap().player.playing());
 }
 
+/// M2e.3 in the shell: the bar's clock starts at 0 of the program's machine time, which is the
+/// cycle-time estimate's total; playing a few frames moves it on by the frames' time × the
+/// speed, and the step shown is the last one run by then.
+#[test]
+fn the_clock_plays_in_machine_time() {
+    let mut h = shell_with_job();
+    h.get_by_label("Calculate all").click();
+    h.run();
+    let estimate = h.state().ws.calcs["top"].outcome.as_ref().unwrap()["cycle_time"]["total_s"]
+        .as_f64()
+        .expect("the cycle-time estimate");
+    h.get_by_label("Simulate").click();
+    h.run();
+    let total = h.state().view().playback().unwrap().player.total();
+    assert!((total - estimate).abs() < 0.01, "{total} {estimate}");
+    assert!(total > 5.0, "{total}");
+    h.get_by_label(&clock_text(0.0, total));
+    h.get_by_label("Play").click();
+    h.step();
+    let start = h.state().view().playback().unwrap().player.time();
+    for _ in 0..2 {
+        h.step();
+    }
+    let p = h.state().view().playback().unwrap();
+    // Two frames of a quarter second at 10×.
+    let ran = p.player.time() - start;
+    assert!(
+        (ran - 5.0).abs() < 1e-9 || p.player.time() == total,
+        "{ran}"
+    );
+    assert_eq!(p.player.position(), p.player.position_at(p.player.time()));
+    let shown = clock_text(p.player.time(), total);
+    h.get_by_label(&shown);
+}
+
 /// M2e.4: the stock's state in the bar. Paused, only the position's stock is current; playing,
 /// one behind it by less than the gap between the stocks asked for is the stock following.
 #[test]
 fn the_stock_shown_follows_within_a_gap_while_playing() {
-    let mut player = Player::new(100, 40);
+    // 100 steps of half a second each, at step 40 (20 s).
+    let times: Vec<f64> = (0..=100).map(|k| f64::from(k) * 0.5).collect();
+    let mut player = Player::timed(times.into(), 50.0, 40);
     let mut policy = StockPolicy::default();
     assert_eq!(policy.stock_state(&player, 40, 16), StockState::Following);
     assert_eq!(policy.stock_state(&player, 39, 16), StockState::Updating);
     // A stock past the position is never the position's.
     assert_eq!(policy.stock_state(&player, 41, 16), StockState::Updating);
-    player.set_speed(100.0);
+    // The gap is the clock's look-ahead: at 10× a request every 2 s runs 20 s of the program,
+    // 40 steps, which 16 stocks cover every 3 steps.
+    player.set_speed(10.0);
     player.play();
     policy.cost = 0.5;
+    assert_eq!(player.steps_in(2.0), 40);
     let gap = policy.gap(&player, 16);
-    assert_eq!(gap, 13, "100 steps/s × 2 s over 16 stocks");
+    assert_eq!(gap, 3, "40 steps over 16 stocks");
     assert_eq!(
-        policy.stock_state(&player, 40 - 12, 16),
+        policy.stock_state(&player, 40 - 2, 16),
         StockState::Following
     );
     assert_eq!(
-        policy.stock_state(&player, 40 - 13, 16),
+        policy.stock_state(&player, 40 - 3, 16),
         StockState::Updating
     );
     assert_eq!(policy.stock_state(&player, 41, 16), StockState::Updating);
@@ -933,6 +1130,12 @@ fn the_line_under_the_controls_is_steady_while_playing() {
     let steps = h.state().view().playback().unwrap().player.steps();
     let line = |h: &Harness<'_, Shell>| h.get_by_label_contains(" · Stock after step").rect();
     let left = line(&h).left();
+    // In machine time at 20×: a few steps a frame, so stocks come every other step.
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, SPEED)
+        .click();
+    h.run();
+    h.get_by_label("20×").click();
+    h.run();
     h.get_by_label("Play").click();
     h.step();
     let mut frames = Vec::new();
@@ -950,11 +1153,11 @@ fn the_line_under_the_controls_is_steady_while_playing() {
     assert!(frames.len() > 6, "{frames:?}");
     assert_eq!(frames.last().map(|f| f.0), Some(steps));
     assert!(frames.iter().all(|f| f.2 == left), "{frames:?}");
-    // The stocks come every other step here, so the one shown is a step behind on every other
-    // frame: that is following, not late. The harness runs 4 frames a second, so its first
-    // request seems to take 0.25 s and the next waits a second (4 × that); the first 16
-    // stocks run out once before it, the one late frame.
-    assert!(frames.iter().any(|f| f.1 + 1 == f.0), "{frames:?}");
-    let late = frames.iter().filter(|f| f.3).count();
-    assert!(late <= 1, "{frames:?}");
+    // The stock follows: it is the step's own or less than a gap behind on every frame but the
+    // one before a request when the batch has run out. The harness runs 4 frames a second, so a
+    // request seems to take a frame (0.25 s) and the next waits a second (4 × that): a late
+    // frame comes at most once a request, never two in a row.
+    let late: Vec<usize> = (0..frames.len()).filter(|&i| frames[i].3).collect();
+    assert!(late.len() <= 2, "{frames:?}");
+    assert!(late.windows(2).all(|w| w[1] > w[0] + 1), "{frames:?}");
 }

@@ -500,6 +500,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Nothing to do.",
     ),
     e(
+        "playback_by_feed",
+        "Playback timed by feed",
+        "The program has no cycle-time estimate (feed per revolution, rotary motion or a reference \
+         return), so the simulation plays each move for its length over its programmed feed and \
+         rapids at the machine's rapid estimate, without acceleration or corners.",
+        "Nothing to do; the times shown are a rough guide.",
+    ),
+    e(
         "session_reset",
         "Session cleared after an internal error",
         "After an internal error PathCraft cleared the parts and programs it had loaded; the \

@@ -70,6 +70,9 @@
 //!   `other_s`.
 //! * Each file starts where the oracle's reader starts it (the program start on the clearance
 //!   surface), since the position after a manual tool change is the operator's.
+//! * **Playback** (`sim.stock`, M2e.3) runs by the same model: [`estimate_events`] gives each
+//!   event of the reader its share (a move's profile time, a dwell's seconds), which add up to
+//!   the total before its rounding.
 //!
 //! Rotary motion is `unsupported_axis_mode` (rule 7) and G28/G30, whose target only the
 //! controller knows, `unsupported`: never a silent skip. Every number comes from `sqrt`,
@@ -237,6 +240,24 @@ impl EstimateError {
     }
 }
 
+/// The estimate of programs already read (each file's name and the reader's events, in order)
+/// with the time of each event: `times[f][i]` is the seconds of event `i` of file `f` (a move's
+/// profile time, a dwell's seconds, 0 for the rest), which add up to the estimate's total before
+/// its rounding. Playback runs by them (`engine::sim`).
+pub fn estimate_events(
+    files: &[(&str, &[Event])],
+    limits: &Limits,
+) -> Result<(CycleTime, Vec<Vec<f64>>), EstimateError> {
+    let mut e = Estimator::new(limits, &[])?;
+    e.record = true;
+    let mut times = Vec::with_capacity(files.len());
+    for (i, (name, events)) in files.iter().enumerate() {
+        e.file(i, name, events)?;
+        times.push(std::mem::take(&mut e.times));
+    }
+    Ok((e.finish(), times))
+}
+
 /// Reads each file as the oracle does (the input's controller profile, its start and rotary
 /// axes) and estimates them as one sequence; `spans` attributes lines to operations.
 pub fn estimate_files(
@@ -377,8 +398,18 @@ struct Move {
     rapid: bool,
     file: usize,
     line: usize,
+    /// Its index in the file's events.
+    event: usize,
     /// The speed cap at the move's end: its junction with the next move, 0 at a stop.
     cap: f64,
+}
+
+/// Where an event is: its file, its line and its index among the file's events.
+#[derive(Debug, Clone, Copy)]
+struct Place {
+    file: usize,
+    line: usize,
+    event: usize,
 }
 
 /// Time of a move of length `len` from `v0` to `v1` with cruise `vmax` and acceleration `acc`
@@ -433,6 +464,10 @@ struct Estimator {
     ops: Vec<(String, f64)>,
     other: f64,
     attributed: bool,
+    /// Whether to keep each event's time ([`estimate_events`]).
+    record: bool,
+    /// With `record`, the time of each event of the file being read.
+    times: Vec<f64>,
 }
 
 impl Estimator {
@@ -471,6 +506,8 @@ impl Estimator {
             ops,
             other: 0.0,
             attributed: !spans.is_empty(),
+            record: false,
+            times: Vec::new(),
         })
     }
 
@@ -495,18 +532,26 @@ impl Estimator {
             self.tool_changes = self.tool_changes.saturating_add(1);
         }
         self.corners = Corners::Blend(self.rates.corner_tolerance);
+        if self.record {
+            self.times = vec![0.0; events.len()];
+        }
         let at = |line: usize, code: &'static str, message: String| EstimateError {
             code,
             message,
             file: Some(name.to_owned()),
             line: Some(line),
         };
-        for ev in events {
+        for (event, ev) in events.iter().enumerate() {
             let line = ev.line;
+            let place = Place {
+                file: index,
+                line,
+                event,
+            };
             match &ev.kind {
                 EventKind::Rapid { from, to } => {
                     no_rotary(from, to).map_err(|m| at(line, code::UNSUPPORTED_AXIS_MODE, m))?;
-                    self.straight(from.xyz, to.xyz, None, index, line);
+                    self.straight(from.xyz, to.xyz, None, place);
                 }
                 EventKind::Linear {
                     from,
@@ -517,7 +562,7 @@ impl Estimator {
                     no_rotary(from, to).map_err(|m| at(line, code::UNSUPPORTED_AXIS_MODE, m))?;
                     let len = (to.xyz - from.xyz).length();
                     let v = feed_speed(*f, *feed_mode, len).map_err(|(c, m)| at(line, c, m))?;
-                    self.straight(from.xyz, to.xyz, Some(v), index, line);
+                    self.straight(from.xyz, to.xyz, Some(v), place);
                 }
                 EventKind::Arc {
                     from,
@@ -539,7 +584,7 @@ impl Estimator {
                         )
                     })?;
                     let v = feed_speed(*f, *feed_mode, arc.len).map_err(|(c, m)| at(line, c, m))?;
-                    self.arc(&arc, v, index, line);
+                    self.arc(&arc, v, place);
                 }
                 EventKind::Dwell { seconds } => {
                     self.flush();
@@ -552,6 +597,9 @@ impl Estimator {
                     }
                     self.dwell += seconds;
                     self.attribute(index, line, *seconds);
+                    if let Some(t) = self.times.get_mut(event) {
+                        *t += seconds;
+                    }
                 }
                 EventKind::Spindle { .. } | EventKind::Coolant { .. } | EventKind::End(_) => {
                     self.flush();
@@ -601,7 +649,7 @@ impl Estimator {
     }
 
     /// A straight move; `feed` is the programmed speed in mm/s, `None` for a rapid.
-    fn straight(&mut self, from: Vec3, to: Vec3, feed: Option<f64>, file: usize, line: usize) {
+    fn straight(&mut self, from: Vec3, to: Vec3, feed: Option<f64>, at: Place) {
         let d = to - from;
         let len = d.length();
         if len < MIN_LENGTH {
@@ -619,13 +667,14 @@ impl Estimator {
             t0: u,
             t1: u,
             rapid: feed.is_none(),
-            file,
-            line,
+            file: at.file,
+            line: at.line,
+            event: at.event,
             cap: 0.0,
         });
     }
 
-    fn arc(&mut self, arc: &ArcGeom, feed: f64, file: usize, line: usize) {
+    fn arc(&mut self, arc: &ArcGeom, feed: f64, at: Place) {
         if arc.len < MIN_LENGTH {
             return;
         }
@@ -651,8 +700,9 @@ impl Estimator {
             t0: arc.tangent(0.0),
             t1: arc.tangent(arc.sweep),
             rapid: false,
-            file,
-            line,
+            file: at.file,
+            line: at.line,
+            event: at.event,
             cap: 0.0,
         });
     }
@@ -694,6 +744,9 @@ impl Estimator {
                 self.cutting += t;
             }
             self.attribute(mv.file, mv.line, t);
+            if let Some(slot) = self.times.get_mut(mv.event) {
+                *slot += t;
+            }
             v0 = exit;
         }
         buf.clear();

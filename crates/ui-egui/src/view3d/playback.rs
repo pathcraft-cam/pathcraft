@@ -11,6 +11,14 @@
 //! machine, [`StockPolicy`] decides when to ask, [`stock_batch`] for which steps and
 //! [`StockState`] what the bar says of the stock shown, [`StockCache`] keeps the stocks, and
 //! [`build_path`], [`field_mesh`] and [`tool_lines`] make the vertex data the GPU draws.
+//!
+//! Playback runs in machine time (M2e.3): `sim.stock` gives each segment's seconds and each
+//! rest (dwell) from the cycle-time estimate the Verify tab shows, or by length over feed where
+//! there is none, and [`Player`] moves the program's clock on by the frame's time × the speed
+//! ([`SPEEDS`], `1×` real time). The step shown is the last one whose moves have all run by
+//! then, and the tool moves along the segment it is on ([`SimData::pose_at_time`]), so a long
+//! move plays smoothly; Back and Forward stay step by step. The bar shows the machine time as
+//! elapsed / total ([`clock_text`]) beside the controls, in fixed-width digits.
 
 use super::View3d;
 use super::ViewAction;
@@ -43,10 +51,14 @@ pub const CLASS_TOOL: u32 = 11;
 /// A class no mask ever shows: the jump between files, which is not a move.
 pub const CLASS_HIDDEN: u32 = 15;
 
-/// The playback speeds offered, in steps per second.
-pub const SPEEDS: [f64; 6] = [1.0, 5.0, 20.0, 100.0, 500.0, 2000.0];
-/// The speed playback starts with.
-pub const DEFAULT_SPEED: f64 = 20.0;
+/// The playback speeds offered: seconds of machine time per second of playback (`1×` is real
+/// time): 1× to 20× for a typical job, 50× and 100× for programs of an hour or more.
+pub const SPEEDS: [f64; 7] = [1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0];
+/// The speed playback starts with: 10× plays a typical job of 5 to 30 minutes in half a minute
+/// to three, slow enough to follow the tool over a pass and to see each layer of material go,
+/// fast enough not to wait for it; a short program (seconds) is better watched at 1× or 2×, a
+/// long one at 50× or 100×.
+pub const DEFAULT_SPEED: f64 = 10.0;
 
 /// The playback bar's labels (M2b.22): the button one step on, the speed's choice and the
 /// button that asks for the stock at the step shown.
@@ -61,13 +73,34 @@ const BAR_HEIGHT: f32 = 84.0;
 /// The bar's background over the canvas: the app's, nearly opaque.
 const BAR_FILL: egui::Color32 = egui::Color32::from_rgba_premultiplied(22, 25, 29, 235);
 
-/// A speed as the speed's choice names it: `1 step/s`, `20 steps/s`.
+/// A speed as the speed's choice names it: `1×`, `20×`.
 pub fn speed_text(speed: f64) -> String {
-    if speed == 1.0 {
-        "1 step/s".to_owned()
+    format!("{speed}×")
+}
+
+/// A machine time on the playback's clock: `0:42`, `12:05`, `1:02:09` (whole seconds, cut
+/// down, so the end reads the total).
+pub fn time_text(seconds: f64) -> String {
+    let whole = if seconds.is_finite() && seconds > 0.0 {
+        // Saturates for times beyond u64 (no program runs that long).
+        seconds.floor() as u64
     } else {
-        format!("{speed} steps/s")
+        0
+    };
+    let (h, m, s) = (whole / 3600, whole / 60 % 60, whole % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
     }
+}
+
+/// The playback's clock: the machine time elapsed and the program's, `0:42 / 12:05`; the
+/// elapsed time padded to the total's width, so the text keeps its width in a fixed-width font.
+pub fn clock_text(elapsed: f64, total: f64) -> String {
+    let total = time_text(total);
+    let elapsed = time_text(elapsed);
+    format!("{elapsed:>w$} / {total}", w = total.chars().count())
 }
 
 /// Where playback is, in words: the step of the steps, the operation it belongs to and its
@@ -126,7 +159,7 @@ pub struct SimTool {
 }
 
 /// What `sim.stock` returned with `include_path`: the program as the oracle read it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct SimData {
     pub setup: String,
     /// Whether the oracle passed the program.
@@ -144,6 +177,20 @@ pub struct SimData {
     pub tool_changes: Vec<(usize, u32)>,
     /// The most stocks one `sim.stock` call returns for this grid.
     pub max_stocks: usize,
+    /// Seconds of machine time each segment's motion takes.
+    pub seconds: Vec<f32>,
+    /// When the tool reaches point `i`, s (point 0 at 0): the segments' and the rests' times
+    /// before it.
+    pub arrive: Vec<f64>,
+    /// Rests (dwells) by point: the tool stays this long, s, once it has reached it.
+    pub waits: BTreeMap<usize, f64>,
+    /// When the first `k` steps have run, s: 0, then when the tool reaches each step's last
+    /// point. Shared with the [`Player`].
+    pub step_times: Arc<[f64]>,
+    /// The program's machine time, s.
+    pub total: f64,
+    /// Where the times do not come from the cycle-time estimate: why (length over feed).
+    pub timing_note: Option<String>,
 }
 
 /// The oracle's stock after `at` steps, on the grid `sim.stock` returned.
@@ -193,6 +240,83 @@ fn words(v: &Value, path: &str, key: &str, n: usize) -> Result<Vec<u32>, String>
         .iter()
         .map(|w| u32::from_le_bytes(*w))
         .collect())
+}
+
+/// The times of a `sim.stock` path, checked (each finite and not negative, a rest at a point of
+/// the path), and what follows from them.
+struct Clock {
+    seconds: Vec<f32>,
+    arrive: Vec<f64>,
+    waits: BTreeMap<usize, f64>,
+    step_times: Arc<[f64]>,
+    total: f64,
+    note: Option<String>,
+}
+
+impl Clock {
+    fn from_value(path: &Value, n: usize, step_ends: &[u32]) -> Result<Clock, String> {
+        let p = "/path";
+        let key = format!("{p}/seconds_f32");
+        let bytes =
+            base64::decode(text(path, p, "seconds_f32")?).map_err(|e| format!("{key}: {e}"))?;
+        if Some(bytes.len()) != n.checked_mul(4) {
+            return Err(format!("{key}: {} bytes for {n} segments", bytes.len()));
+        }
+        let seconds = floats(&bytes, &key)?;
+        if let Some(i) = seconds.iter().position(|&s| s < 0.0) {
+            return Err(format!("{key}: segment {i} takes a negative time"));
+        }
+        let mut waits = BTreeMap::new();
+        for (i, w) in field(path, p, "waits")?
+            .as_array()
+            .ok_or_else(|| format!("{p}/waits is not a list"))?
+            .iter()
+            .enumerate()
+        {
+            let q = format!("{p}/waits/{i}");
+            let at = count(w, &q, "segments")?;
+            let s = finite(w, &q, "seconds")?;
+            if at > n || s < 0.0 {
+                return Err(format!("{q}: {s} s after {at} of {n} segments"));
+            }
+            *waits.entry(at).or_insert(0.0) += s;
+        }
+        let mut arrive = Vec::with_capacity(n.saturating_add(1));
+        let mut t = 0.0_f64;
+        arrive.push(t);
+        for (i, s) in seconds.iter().enumerate() {
+            t += waits.get(&i).copied().unwrap_or(0.0) + f64::from(*s);
+            arrive.push(t);
+        }
+        let total = t + waits.get(&n).copied().unwrap_or(0.0);
+        if !total.is_finite() {
+            return Err(format!("{p}: the times do not add up to a finite total"));
+        }
+        let mut step_times = Vec::with_capacity(step_ends.len().saturating_add(1));
+        step_times.push(0.0);
+        for &e in step_ends {
+            step_times.push(arrive.get(e as usize).copied().unwrap_or(total));
+        }
+        let timing = field(path, p, "timing")?;
+        let q = format!("{p}/timing");
+        let note = match text(timing, &q, "model")? {
+            "estimate" => None,
+            "feed" => Some(format!(
+                "each move's length over its programmed feed, rapids at {} mm/min, because there is no cycle-time estimate: {}",
+                finite(timing, &q, "rapid_mm_min")?,
+                text(timing, &q, "reason")?
+            )),
+            other => return Err(format!("{q}/model: unknown model {other}")),
+        };
+        Ok(Clock {
+            seconds,
+            arrive,
+            waits,
+            step_times: step_times.into(),
+            total,
+            note,
+        })
+    }
 }
 
 impl StockField {
@@ -371,7 +495,14 @@ impl SimData {
         if max_stocks == 0 {
             return Err("/max_stocks: no stock per call".to_owned());
         }
+        let clock = Clock::from_value(path, n, &step_ends)?;
         Ok(SimData {
+            seconds: clock.seconds,
+            arrive: clock.arrive,
+            waits: clock.waits,
+            step_times: clock.step_times,
+            total: clock.total,
+            timing_note: clock.note,
             max_stocks,
             setup: text(v, "", "setup")?.to_owned(),
             pass: field(v, "", "pass")?
@@ -436,6 +567,42 @@ impl SimData {
         before
     }
 
+    /// When the tool leaves point `i`, s: its arrival and any rest there.
+    pub fn leave(&self, i: usize) -> f64 {
+        let at = self.arrive.get(i).copied().unwrap_or(self.total);
+        at + self.waits.get(&i).copied().unwrap_or(0.0)
+    }
+
+    /// The segments whose motion has ended by machine time `t`.
+    pub fn segments_by(&self, t: f64) -> usize {
+        self.arrive
+            .partition_point(|&a| a <= t)
+            .saturating_sub(1)
+            .min(self.classes.len())
+    }
+
+    /// The tool tip and axis at machine time `t`: resting at a point, or along the segment it
+    /// is on, in proportion to the segment's time (tip and axis interpolated linearly, as the
+    /// path is drawn).
+    pub fn pose_at_time(&self, t: f64) -> Option<PathPoint> {
+        let i = self.segments_by(t);
+        let at = *self.points.get(i)?;
+        let start = self.leave(i);
+        let Some(next) = self.points.get(i + 1) else {
+            return Some(at);
+        };
+        let span = f64::from(self.seconds.get(i).copied().unwrap_or(0.0));
+        if t <= start || span <= 0.0 {
+            return Some(at);
+        }
+        let u = ((t - start) / span).clamp(0.0, 1.0) as f32;
+        let lerp = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * u);
+        Some(PathPoint {
+            tip: lerp(at.tip, next.tip),
+            axis: lerp(at.axis, next.axis),
+        })
+    }
+
     /// The tool loaded at step `k` (the one the next move cuts with).
     pub fn tool_at(&self, k: usize) -> Option<SimTool> {
         let step = k.saturating_sub(1);
@@ -449,36 +616,87 @@ impl SimData {
     }
 }
 
-/// The playback state machine: a position in `0..=steps` (the steps run), playing or paused,
-/// and a speed in steps per second.
+/// The playback state machine: a position in `0..=steps` (the steps run), the machine time on
+/// the program's clock, playing or paused, and a speed (machine seconds per second).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Player {
-    steps: usize,
+    /// When the first `k` steps have run, s: `steps + 1` times, from 0, never decreasing.
+    times: Arc<[f64]>,
+    /// The program's machine time, s (at least the last step's).
+    total: f64,
     position: usize,
+    /// Machine time, s.
+    time: f64,
     playing: bool,
     speed: f64,
-    /// Steps owed to the next frame (fractional).
-    carry: f64,
 }
 
 impl Player {
-    /// Paused at `position` (clamped to the steps).
+    /// Paused at `position` (clamped to the steps), with steps of one second each.
     pub fn new(steps: usize, position: usize) -> Player {
-        Player {
-            steps,
-            position: position.min(steps),
+        let times: Vec<f64> = (0..=steps).map(|k| k as f64).collect();
+        Player::timed(times.into(), steps as f64, position)
+    }
+
+    /// Paused at `position` (clamped to the steps) on a program whose first `k` steps have run
+    /// at `times[k]` (s) and which runs `total` s. Times that are not finite, decrease or do not
+    /// start at 0 are taken as the nearest that do, so the clock never runs backwards.
+    pub fn timed(times: Arc<[f64]>, total: f64, position: usize) -> Player {
+        let mut last = 0.0_f64;
+        let sound = times.first() == Some(&0.0)
+            && times.iter().all(|&t| {
+                let ok = t.is_finite() && t >= last;
+                last = t;
+                ok
+            });
+        let times: Arc<[f64]> = if sound {
+            times
+        } else {
+            let mut last = 0.0_f64;
+            let fixed: Vec<f64> = std::iter::once(0.0)
+                .chain(times.iter().skip(1).map(|&t| {
+                    if t.is_finite() && t > last {
+                        last = t;
+                    }
+                    last
+                }))
+                .collect();
+            fixed.into()
+        };
+        let end = times.last().copied().unwrap_or(0.0);
+        let total = if total.is_finite() && total >= end {
+            total
+        } else {
+            end
+        };
+        let mut p = Player {
+            times,
+            total,
+            position: 0,
+            time: 0.0,
             playing: false,
             speed: DEFAULT_SPEED,
-            carry: 0.0,
-        }
+        };
+        p.seek(position);
+        p
     }
 
     pub fn steps(&self) -> usize {
-        self.steps
+        self.times.len().saturating_sub(1)
     }
 
     pub fn position(&self) -> usize {
         self.position
+    }
+
+    /// The machine time on the program's clock, s.
+    pub fn time(&self) -> f64 {
+        self.time
+    }
+
+    /// The program's machine time, s.
+    pub fn total(&self) -> f64 {
+        self.total
     }
 
     pub fn playing(&self) -> bool {
@@ -489,22 +707,50 @@ impl Player {
         self.speed
     }
 
+    /// When the first `k` steps have run, s (the end for `k` past the steps).
+    pub fn time_of(&self, k: usize) -> f64 {
+        self.times.get(k).copied().unwrap_or(self.total)
+    }
+
+    /// Whether the clock is where the step shown ends (paused by a step or a seek), not on
+    /// the way to the next.
+    pub fn at_step(&self) -> bool {
+        self.time == self.time_of(self.position)
+    }
+
+    /// The steps run by machine time `t`: the last whose moves have all ended by then.
+    pub fn position_at(&self, t: f64) -> usize {
+        self.times
+            .partition_point(|&x| x <= t)
+            .saturating_sub(1)
+            .min(self.steps())
+    }
+
+    /// The steps playing moves on in `wall` seconds at the speed (the stock policy's look
+    /// ahead).
+    pub fn steps_in(&self, wall: f64) -> usize {
+        let t = self.time + wall * self.speed;
+        if t.is_nan() {
+            return 0;
+        }
+        self.position_at(t).saturating_sub(self.position)
+    }
+
     /// Plays from the position, or from the start when at the end. Nothing to play without
     /// steps.
     pub fn play(&mut self) {
-        if self.steps == 0 {
+        if self.steps() == 0 {
             return;
         }
-        if self.position >= self.steps {
-            self.position = 0;
+        if self.position >= self.steps() || self.time >= self.total {
+            self.seek(0);
         }
         self.playing = true;
-        self.carry = 0.0;
     }
 
+    /// Stops the clock where it is.
     pub fn pause(&mut self) {
         self.playing = false;
-        self.carry = 0.0;
     }
 
     pub fn toggle(&mut self) {
@@ -515,59 +761,57 @@ impl Player {
         }
     }
 
-    /// One step on, paused; stays at the end.
+    /// One step on, paused, at its end; stays at the end.
     pub fn step_forward(&mut self) {
         self.pause();
-        self.position = (self.position + 1).min(self.steps);
+        self.seek(self.position.saturating_add(1));
     }
 
-    /// One step back, paused; stays at the start.
+    /// One step back, paused, at its end; stays at the start.
     pub fn step_back(&mut self) {
         self.pause();
-        self.position = self.position.saturating_sub(1);
+        self.seek(self.position.saturating_sub(1));
     }
 
-    /// To step `k`, clamped to the steps; playing goes on from there.
+    /// To the end of step `k`, clamped to the steps; playing goes on from there.
     pub fn seek(&mut self, k: usize) {
-        self.position = k.min(self.steps);
-        self.carry = 0.0;
+        self.position = k.min(self.steps());
+        self.time = self.time_of(self.position);
     }
 
     pub fn to_start(&mut self) {
         self.pause();
-        self.position = 0;
+        self.seek(0);
     }
 
+    /// To the end of the program (after its last rest).
     pub fn to_end(&mut self) {
         self.pause();
-        self.position = self.steps;
+        self.position = self.steps();
+        self.time = self.total;
     }
 
-    /// The speed, steps per second; a value that is not finite or not above 0 is ignored.
+    /// The speed, machine seconds per second; a value that is not finite or not above 0 is
+    /// ignored.
     pub fn set_speed(&mut self, speed: f64) {
         if speed.is_finite() && speed > 0.0 {
             self.speed = speed;
         }
     }
 
-    /// Moves on by `dt` seconds of playing; stops at the end. Returns whether the position
-    /// changed.
+    /// Moves the clock on by `dt` seconds × the speed, and the position to the last step run by
+    /// then; stops at the end of the program. Returns whether the position changed.
     pub fn advance(&mut self, dt: f64) -> bool {
         if !self.playing || !(dt.is_finite() && dt > 0.0) {
             return false;
         }
-        self.carry += dt * self.speed;
-        let n = self.carry.floor();
-        self.carry -= n;
         let before = self.position;
-        let n = if n >= self.steps as f64 {
-            self.steps
+        let t = self.time + dt * self.speed;
+        if t.is_finite() && t < self.total {
+            self.time = t;
+            self.position = self.position_at(t).max(self.position);
         } else {
-            n as usize
-        };
-        self.position = self.position.saturating_add(n).min(self.steps);
-        if self.position >= self.steps {
-            self.pause();
+            self.to_end();
         }
         self.position != before
     }
@@ -617,7 +861,7 @@ impl StockPolicy {
     /// Playing, the steps between the stocks of one batch: `n` of them cover what playing
     /// moves on between two requests, so the stock shown changes every `gap` steps.
     pub fn gap(&self, player: &Player, n: usize) -> usize {
-        let ahead = (player.speed() * self.interval()).ceil();
+        let ahead = player.steps_in(self.interval()) as f64;
         let n = n.max(1) as f64;
         let g = (ahead / n).ceil();
         if g.is_finite() && g >= 1.0 {
@@ -650,7 +894,8 @@ impl StockPolicy {
     }
 
     /// What the stock shown, the oracle's after `shown` steps, is to the position (M2e.4).
-    /// Playing, stocks come every [`StockPolicy::gap`] steps, so the one shown is behind the
+    /// Playing, stocks come every [`StockPolicy::gap`] steps (the clock's look-ahead over the
+    /// time between requests, [`Player::steps_in`], over a batch), so the one shown is behind the
     /// position by less than a gap on most frames: that is the stock following, as current as
     /// paused on its step. Only a stock farther behind is late, so the bar's line does not
     /// change on every frame the position passes a step with a stock and the next without.
@@ -1017,6 +1262,29 @@ impl Playback {
         Ok(b)
     }
 
+    /// The tool's pose: at the step shown's end when the clock is there (Back, Forward, a
+    /// seek), else where the clock has it on its way ([`SimData::pose_at_time`]).
+    pub fn tool_pose(&self) -> Option<PathPoint> {
+        if self.player.at_step() {
+            self.data.pose_at(self.player.position())
+        } else {
+            self.data.pose_at_time(self.player.time())
+        }
+    }
+
+    /// The segments of the path drawn: those of the steps run, or, on the way to the next
+    /// step, every one whose motion has ended.
+    pub fn segments_shown(&self) -> usize {
+        let k = self.player.position();
+        if self.player.at_step() {
+            self.data.segments_at(k)
+        } else {
+            self.data
+                .segments_by(self.player.time())
+                .max(self.data.segments_at(k))
+        }
+    }
+
     /// Steps per stock request: [`BATCH`], or fewer when the grid allows fewer.
     pub fn batch_size(&self) -> usize {
         BATCH.min(self.data.max_stocks).max(1)
@@ -1141,7 +1409,7 @@ impl View3d {
         let (origin, stock_box) = self.origin().ok_or("the view has no scene")?;
         let buffers = Playback::build(&data, &stock, origin, stock_box)?;
         self.generation = self.generation.wrapping_add(1);
-        let player = Player::new(data.steps(), stock.at);
+        let player = Player::timed(Arc::clone(&data.step_times), data.total, stock.at);
         let mut cache = StockCache::default();
         cache.insert(stock.clone(), player.position());
         let timeline = Timeline::build(&data, self.timeline_source.as_deref());
@@ -1413,6 +1681,16 @@ impl View3d {
             {
                 p.player.to_end();
             }
+            // The machine time in fixed-width digits, so the row does not move as it runs.
+            let clock = clock_text(p.player.time(), p.player.total());
+            let source = match &p.data.timing_note {
+                None => "from the cycle-time estimate, as the Verify tab shows it".to_owned(),
+                Some(note) => format!("by {note}"),
+            };
+            ui.add(egui::Label::new(egui::RichText::new(clock).monospace()))
+                .on_hover_text(format!(
+                    "Machine time: elapsed / total, {source}; tool changes and pauses are not timed"
+                ));
             crate::theme::divider(ui);
             let mut speed = p.player.speed();
             let r = egui::ComboBox::from_id_salt("playback_speed")
@@ -1423,7 +1701,9 @@ impl View3d {
                     }
                 })
                 .response
-                .on_hover_text("Speed: how many steps of the program play in a second");
+                .on_hover_text(
+                    "Speed: how many seconds of machine time play in a second (1× is real time)",
+                );
             let shown = speed_text(speed);
             r.widget_info(move || {
                 let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, SPEED);
@@ -1541,14 +1821,14 @@ impl View3d {
             });
         };
         let k = p.player.position();
-        let tool = match (p.data.pose_at(k), p.data.tool_at(k)) {
+        let tool = match (p.tool_pose(), p.data.tool_at(k)) {
             (Some(pose), Some(t)) => tool_lines(pose, t, p.origin),
             _ => Vec::new(),
         };
         Some(super::gpu::PlaybackFrame {
             generation: p.generation,
             buffers: Arc::clone(&p.buffers),
-            path_segments: u32::try_from(p.data.segments_at(k)).unwrap_or(u32::MAX),
+            path_segments: u32::try_from(p.segments_shown()).unwrap_or(u32::MAX),
             show_field: p.show_field,
             tool,
             // A failing program's path and tool over the part, which hides a gouge (M2b.13).

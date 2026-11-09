@@ -239,8 +239,9 @@ impl Command for Run {
         // program can be watched; it is never written or returned from there.
         let (files, pass, final_stock) = c.judged.playback_parts();
         let mut estimate_notes = Vec::new();
+        let machine = pipeline::machine(ctx, &loaded)?;
+        let limits = crate::cycle_time::Limits::of_machine(machine);
         let cycle_time = if pass {
-            let machine = pipeline::machine(ctx, &loaded)?;
             pipeline::cycle_time(machine, &files, &c.input, &ops, &mut estimate_notes)
         } else {
             None
@@ -253,6 +254,7 @@ impl Command for Run {
                 input: c.input,
                 pass,
                 final_stock,
+                limits,
             },
         );
         let written = write_if_verified(ctx, &c.judged, p.output.as_deref())?;
