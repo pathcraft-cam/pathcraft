@@ -291,6 +291,28 @@ Exit criteria:
 - [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id` and the byte-identical pocket script pass.
 - [ ] The owner's walkthrough of the review's points, signed off in the pull request that closes M2d.
 
+## M2e — Simulation playback review (≈ 32 h)
+
+Blocked by: —
+
+Goal: the owner's review of simulation playback (2026-11-09, on `corpus/17-hemisphere-r25`),
+taken before the open M4 packages. Playback was choppy, the stock often stopped and changed only
+on *Refresh stock*, the text under the play button flickered, and the speed was given in steps
+per second. The fixes: the stock advanced from where it is by the moves played, never swept
+again from the program start; machine time played at 1× to 100×; and a stable bar. The stock
+shown stays the oracle's (architecture §9.1).
+
+| ID | Work package | h | Done |
+|---|---|---|---|
+| M2e.1 | Oracle: a resumable stock simulation (`StockPlayer`: advance to a line, the stock, the cells changed since the last read, cloned for keyframes), bit for bit the stock of `stock_snapshots` (#202; D33: the oracle-only session the owner assigned; lands before M2e.2) | 12 | |
+| M2e.2 | Playback on the resumable stock: the engine keeps a player per playback with keyframes to seek back from; the view advances it within a per-frame budget and rewrites only the changed part of the stock mesh; the stock follows the tool without *Refresh stock* (after M2e.1) | 12 | |
+| M2e.3 | Playback in machine time: each step's duration from the cycle-time model (M4.10), speeds 1×, 2×, 5×, 10×, 20×, 50× and 100×, the tool moving smoothly within a move, the bar showing elapsed and total machine time | 6 | |
+| M2e.4 | The playback bar's text stays still: the cause of the flicker under the play button found and fixed, with a test over frames | 2 | |
+
+Exit criteria:
+- [ ] Each package's behaviour has its tests; M2e.1's player matches `stock_snapshots` bit for bit at many points of every corpus job.
+- [ ] The owner's walkthrough of the review's points on `17-hemisphere-r25`, signed off in the pull request that closes M2e.
+
 ## M3 — 3D finishing and roughing (≈ 184 h)
 
 Blocked by: —
