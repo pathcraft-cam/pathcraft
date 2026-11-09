@@ -667,6 +667,7 @@ fn commands_end_stays_still(ppp: f32, height: f32) {
             id: "job.get".to_owned(),
             params: json!({ "n": i }),
             error: None,
+            count: 1,
         });
     }
     h.run();

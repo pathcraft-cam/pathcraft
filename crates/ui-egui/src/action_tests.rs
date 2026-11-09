@@ -472,22 +472,13 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Close playback");
     s.click("Job");
 
-    // Playback (M2.6): Simulate (at step 0, M2b.22), the end and the stock following it once
-    // the position rests, a step back; then, as after a slow request, the stock waits for
-    // Refresh stock.
+    // Playback (M2.6): Simulate (at step 0, M2b.22), the end with the stock following it
+    // (`sim.advance`, M2e.2), a step back and on, the start, playing a few frames.
     s.click("Simulate");
     s.click("End");
     s.wait(3);
     s.click("Back");
-    if let Some(p) = s.h.state_mut().view_mut().playback_mut() {
-        p.policy.cost = 5.0;
-        p.policy.measuring = false;
-        // The steps around the last one came with the follow: forget them, so Forward needs a
-        // request.
-        p.cache = Default::default();
-    }
     s.click(crate::view3d::playback::FORWARD);
-    s.click(crate::view3d::playback::REFRESH);
     s.click("Start");
     s.click_frames("Play", 3);
     s.click_frames("Pause", 2);
@@ -729,7 +720,8 @@ const PREFS_MACHINE: &str = "generic-linuxcnc-400x300";
 /// * every button the shell showed is in the table, opens an editor, or is listed as running
 ///   nothing (`crate::actions`): the table is the complete list;
 /// * every action of the table, every row kind, every drop and every gesture (the job tree's
-///   drag and keys, M2c.7) ran, and each ran every command the table names for it.
+///   drag and keys, M2c.7) ran, and each ran every command the table names for it (but
+///   `to_open`, which runs only when it opens a playback).
 #[test]
 fn every_ui_action_maps_to_a_registry_id() {
     let mut sessions = vec![session(&RecentFiles::default(), every_action)];
@@ -885,7 +877,8 @@ fn check_session<'a>(
             .commands
             .iter()
             .chain(a.on_failure)
-            .chain(a.with_library_tool);
+            .chain(a.with_library_tool)
+            .chain(a.to_open);
         for id in all {
             assert!(
                 registry.contains(*id),
@@ -916,14 +909,16 @@ fn check_session<'a>(
         next = step.log.end;
         let action = crate::actions::action(&step.label);
         let records = &log[step.log.clone()];
+
         for r in records {
             let id = r.id.as_str();
             let named = action.is_some_and(|a| {
                 a.commands.contains(&id)
                     || a.on_failure.contains(&id)
                     || a.with_library_tool.contains(&id)
+                    || a.to_open.contains(&id)
             });
-            let follow = id == FOLLOW && r.params["include_path"] == json!(false);
+            let follow = id == FOLLOW;
             if follow && action.is_none() {
                 follows += 1;
             }
@@ -958,22 +953,41 @@ fn check_session<'a>(
         assert!(follows > 0, "the stock never followed the playback");
     }
 
-    // Every command reached the engine through the Dispatch, logged exactly as it was run.
-    assert_eq!(seen.len(), log.len());
-    for (r, (id, params, result)) in log.iter().zip(seen) {
+    // Every command reached the engine through the Dispatch, logged exactly as it was run; a
+    // run of playback's calls (`COLLAPSED`) is one entry with the last call and the count.
+    let mut calls = seen.iter();
+    let mut last_of = Vec::new();
+    for r in log {
+        assert!(r.count >= 1);
+        assert!(
+            r.count == 1 || crate::COLLAPSED.contains(&r.id.as_str()),
+            "{}",
+            r.cli_line()
+        );
+        let group: Vec<_> = calls.by_ref().take(r.count).collect();
+        assert_eq!(group.len(), r.count, "{}", r.cli_line());
+        let (head, last) = group.split_at(r.count - 1);
+        for (id, _, result) in head {
+            assert_eq!(id, &r.id);
+            assert!(result.is_ok(), "{}", r.cli_line());
+        }
+        let (id, params, result) = last[0];
         assert_eq!((&r.id, &r.params), (id, params));
         let error = result
             .as_ref()
             .err()
             .map(|e| (e.code.clone(), e.message.clone()));
         assert_eq!(r.error, error);
+        last_of.push(result);
     }
+    assert!(calls.next().is_none(), "a command ran without an entry");
     assert!(log.iter().all(|r| registry.contains(&r.id)));
 
-    // Replayed in a fresh engine, the logged commands give every result and file again.
+    // Replayed in a fresh engine, the logged commands give every result and file again: an
+    // entry for a run of calls replays its last call, which gives the same result alone.
     let fresh_files = input_files();
     let mut fresh = EngineDispatch::over(Box::new(fresh_files.clone()), library());
-    for (r, (_, _, result)) in log.iter().zip(seen) {
+    for (r, result) in log.iter().zip(last_of) {
         let again = fresh.invoke(&r.id, r.params.clone());
         assert_eq!(&again, result, "{}", r.cli_line());
     }

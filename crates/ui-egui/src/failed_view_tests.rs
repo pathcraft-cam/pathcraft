@@ -170,14 +170,14 @@ fn locate_opens_playback_at_the_findings_step() {
     // The step runs the finding's line; the tool is shown there.
     assert_eq!(p.data.line_at(k), Some((g.file, g.line)));
     assert!(p.data.pose_at(k).is_some() && p.data.tool_at(k).is_some());
-    // The oracle's stock at that step, asked for at once (no path: the program is the one
-    // Calculate read).
+    // The oracle's stock at that step, asked for at once (`sim.advance`: the program is the
+    // one Calculate read).
     assert_eq!(p.stock.at, k);
     let ran: Vec<_> = h.state().log()[from..].to_vec();
     assert!(!ran.is_empty());
     for r in &ran {
         assert!(
-            r.id == "view.scene" || (r.id == "sim.stock" && r.params["include_path"] == false),
+            r.id == "view.scene" || r.id == "sim.advance",
             "{} {}",
             r.id,
             r.params

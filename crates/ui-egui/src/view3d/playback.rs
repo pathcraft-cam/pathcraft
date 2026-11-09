@@ -1,16 +1,17 @@
 //! Simulation playback in the 3D view (architecture §9.1, M2.6): the stock as the oracle
 //! computed it after any step of the program, the tool at that step, and the path up to it.
 //!
-//! Everything here comes from the `sim.stock` registry command, which the shell runs: the
-//! first call with the path and the steps, then stocks alone, a batch of steps per call
-//! (`at_many`: the oracle sweeps the program once up to the furthest step asked), kept in a
-//! [`StockCache`], so playing and stepping show the oracle's stock without a request per step.
-//! Nothing here simulates: the stock is the oracle's, never the preview's. The parts are
-//! GPU-independent and tested without one: [`SimData::from_value`] and
-//! [`StockField::from_value`] decode and check the result, [`Player`] is the playback state
-//! machine, [`StockPolicy`] decides when to ask, [`stock_batch`] for which steps and
-//! [`StockState`] what the bar says of the stock shown, [`StockCache`] keeps the stocks, and
-//! [`build_path`], [`field_mesh`] and [`tool_lines`] make the vertex data the GPU draws.
+//! Everything here comes from registry commands, which the shell runs: `sim.stock` once with
+//! the path, the steps and the stock at the step playback opens on, then `sim.advance` as the
+//! step shown moves (M2e.2): the engine keeps the oracle's resumable stock simulation and
+//! returns only the cells that changed since the stock the view has, which [`StockField::apply`]
+//! writes into the grid and [`update_field_mesh`] into the rows of the mesh around them; the GPU
+//! rewrites only those rows ([`FieldFrame`]). Nothing here simulates: the stock is the oracle's,
+//! never the preview's. The parts are GPU-independent and tested without one:
+//! [`SimData::from_value`], [`StockField::from_value`] and [`StockChange::from_value`] decode and
+//! check the results, [`Player`] is the playback state machine, [`Pace`] what the bar says of a
+//! speed the stock cannot keep up with, and [`build_path`], [`field_mesh`] and [`tool_lines`]
+//! make the vertex data the GPU draws.
 //!
 //! Playback runs in machine time (M2e.3): `sim.stock` gives each segment's seconds and each
 //! rest (dwell) from the cycle-time estimate the Verify tab shows, or by length over feed where
@@ -19,9 +20,17 @@
 //! then, and the tool moves along the segment it is on ([`SimData::pose_at_time`]), so a long
 //! move plays smoothly; Back and Forward stay step by step. The bar shows the machine time as
 //! elapsed / total ([`clock_text`]) beside the controls, in fixed-width digits.
+//!
+//! The stock follows the clock (M2e.2). Each frame the shell moves the clock on, then asks for
+//! the stock at the new step, in calls of [`Playback::chunk`] steps for at most
+//! [`STOCK_BUDGET`] of the frame (measured with the front end's `WorkClock`; without one, one
+//! call reaches the step). When the stock could not get there, the clock waits at the end of the
+//! step the stock has ([`Player::hold`]), so the tool and the stock stay in step and the speed
+//! played is what the stock allows, which the bar says (`10× (limited to 6×)`, [`Pace`]). A
+//! step moved by a control (Back, Forward, Start, End, the timeline, a located finding) gets its
+//! stock in the same frame, from the engine's keyframes going back.
 
 use super::View3d;
-use super::ViewAction;
 use super::ViewState;
 use super::buffers::LINE_VERTEX_BYTES;
 use super::scene::Bounds;
@@ -42,6 +51,7 @@ use pathcraft_engine::sim::seg;
 use pathcraft_geom::m;
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::sync::Arc;
 
 /// Line classes of the playback (palette entries next to the move classes 0…8).
@@ -60,11 +70,9 @@ pub const SPEEDS: [f64; 7] = [1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0];
 /// long one at 50× or 100×.
 pub const DEFAULT_SPEED: f64 = 10.0;
 
-/// The playback bar's labels (M2b.22): the button one step on, the speed's choice and the
-/// button that asks for the stock at the step shown.
+/// The playback bar's labels (M2b.22): the button one step on and the speed's choice.
 pub const FORWARD: &str = "Forward";
 pub const SPEED: &str = "Speed";
-pub const REFRESH: &str = "Refresh stock";
 
 /// Below this width of the bar, *Play* and *Pause* show their icons alone.
 const NARROW: f32 = 480.0;
@@ -127,12 +135,18 @@ pub fn step_text(p: &Playback, k: usize) -> String {
 /// Most cells the view asks for: enough for a picture, small enough to rebuild on each step.
 pub const VIEW_MAX_CELLS: usize = 1 << 18;
 
-/// Most steps one stock request asks for (`at` and `at_many`; fewer when the grid's
-/// `max_stocks` is smaller).
-pub const BATCH: usize = 16;
-
-/// Most stocks the view keeps (each at most [`VIEW_MAX_CELLS`] heights, 1 MB).
-pub const CACHE_STOCKS: usize = 48;
+/// The time of a frame the stock may take while playing, s: half a frame at 60 Hz, leaving the
+/// rest for the mesh, the bar and drawing.
+pub const STOCK_BUDGET: f64 = 0.008;
+/// Steps of the first `sim.advance` call of a playback; then tuned to the time a call takes.
+pub const FIRST_CHUNK: usize = 8;
+/// The most steps of one call.
+pub const MAX_CHUNK: usize = 4096;
+/// The most `sim.advance` calls in one frame (a bound on the loop, whatever the clock says).
+pub const MAX_CALLS: usize = 64;
+/// Changes of the stock mesh remembered for the GPU, which rewrites the rows they name; one
+/// further behind uploads the whole mesh.
+pub const FIELD_EDITS: usize = 32;
 
 /// Bytes of one stock vertex: position and normal (6 × f32), and 1.0 where the stock is cut
 /// (below its top, or cut through inside the stock box), 0.0 where it is not.
@@ -377,6 +391,122 @@ impl StockField {
             return None;
         }
         self.heights.get(j * self.nx + i).copied()
+    }
+
+    /// Writes `c` into the grid: its rectangle of heights, and its step. Returns the rectangle
+    /// of cells written (`None` when none changed).
+    pub fn apply(&mut self, c: &StockChange) -> Option<CellBox> {
+        self.at = c.at;
+        let r = c.rect;
+        if r.nx == 0 || r.ny == 0 {
+            return None;
+        }
+        for (row, src) in c.heights.chunks(r.nx).enumerate() {
+            let start = (r.j + row).saturating_mul(self.nx).saturating_add(r.i);
+            if let Some(dst) = self.heights.get_mut(start..start.saturating_add(r.nx)) {
+                dst.copy_from_slice(src);
+            }
+        }
+        Some(r)
+    }
+}
+
+/// A rectangle of the stock's cells: columns `i..i + nx`, rows `j..j + ny`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CellBox {
+    pub i: usize,
+    pub j: usize,
+    pub nx: usize,
+    pub ny: usize,
+}
+
+impl CellBox {
+    /// The smallest rectangle holding both.
+    pub fn union(self, o: CellBox) -> CellBox {
+        let (i, j) = (self.i.min(o.i), self.j.min(o.j));
+        let i1 = (self.i + self.nx).max(o.i + o.nx);
+        let j1 = (self.j + self.ny).max(o.j + o.ny);
+        CellBox {
+            i,
+            j,
+            nx: i1 - i,
+            ny: j1 - j,
+        }
+    }
+}
+
+/// What `sim.advance` returned: the oracle's stock after `at` steps as the rectangle of cells
+/// that changed from the stock the view has, or the whole grid (`full`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StockChange {
+    pub at: usize,
+    pub full: bool,
+    pub rect: CellBox,
+    /// The rectangle's heights, row-major, each finite.
+    pub heights: Vec<f32>,
+}
+
+impl StockChange {
+    /// The change of a `sim.advance` value for the stock `shown`: the grid must be the one
+    /// shown, the rectangle inside it, its heights finite and as many as its cells. Anything else
+    /// is an error, never a panic or a part of the change.
+    pub fn from_value(v: &Value, shown: &StockField) -> Result<StockChange, String> {
+        let at = count(v, "", "at")?;
+        let full = field(v, "", "full")?
+            .as_bool()
+            .ok_or("/full is not a boolean")?;
+        let g = field(v, "", "grid")?;
+        let p = "/grid";
+        let o = field(g, p, "origin")?
+            .as_array()
+            .filter(|a| a.len() == 2)
+            .ok_or_else(|| format!("{p}/origin is not a point"))?;
+        let same = count(g, p, "nx")? == shown.nx
+            && count(g, p, "ny")? == shown.ny
+            && count(g, p, "stride")? == shown.stride as usize
+            && finite(g, p, "cell_mm")? == shown.cell
+            && finite(g, p, "bottom")? == shown.bottom
+            && finite(g, p, "top")? == shown.top
+            && o.iter()
+                .zip(shown.origin)
+                .all(|(x, want)| x.as_f64() == Some(want));
+        if !same {
+            return Err(format!(
+                "{p}: not the grid of the stock shown ({} × {} cells at stride {}); simulate again",
+                shown.nx, shown.ny, shown.stride
+            ));
+        }
+        let p = "/rect";
+        let r = field(v, "", "rect")?;
+        let rect = CellBox {
+            i: count(r, p, "i")?,
+            j: count(r, p, "j")?,
+            nx: count(r, p, "nx")?,
+            ny: count(r, p, "ny")?,
+        };
+        let fits = |a: usize, n: usize, max: usize| a.checked_add(n).is_some_and(|e| e <= max);
+        if !(fits(rect.i, rect.nx, shown.nx) && fits(rect.j, rect.ny, shown.ny)) {
+            return Err(format!(
+                "{p}: {} × {} cells at ({}, {}) outside the {} × {} grid",
+                rect.nx, rect.ny, rect.i, rect.j, shown.nx, shown.ny
+            ));
+        }
+        if full && (rect.i, rect.j, rect.nx, rect.ny) != (0, 0, shown.nx, shown.ny) {
+            return Err(format!("{p}: a whole grid that is not the grid"));
+        }
+        let key = "/heights_f32";
+        let bytes =
+            base64::decode(text(v, "", "heights_f32")?).map_err(|e| format!("{key}: {e}"))?;
+        let n = rect.nx * rect.ny;
+        if Some(bytes.len()) != n.checked_mul(4) {
+            return Err(format!("{key}: {} bytes for {n} cells", bytes.len()));
+        }
+        Ok(StockChange {
+            at,
+            full,
+            rect,
+            heights: floats(&bytes, key)?,
+        })
     }
 }
 
@@ -726,16 +856,6 @@ impl Player {
             .min(self.steps())
     }
 
-    /// The steps playing moves on in `wall` seconds at the speed (the stock policy's look
-    /// ahead).
-    pub fn steps_in(&self, wall: f64) -> usize {
-        let t = self.time + wall * self.speed;
-        if t.is_nan() {
-            return 0;
-        }
-        self.position_at(t).saturating_sub(self.position)
-    }
-
     /// Plays from the position, or from the start when at the end. Nothing to play without
     /// steps.
     pub fn play(&mut self) {
@@ -815,230 +935,105 @@ impl Player {
         }
         self.position != before
     }
-}
 
-/// When to ask for stocks. A request runs the oracle over the program up to the furthest step
-/// it asks for and holds the frame until it returns, so it asks for a batch ([`stock_batch`])
-/// and the view keeps what comes back ([`StockCache`]). Paused, it asks once the position has
-/// rested [`StockPolicy::SETTLE`] on a step without a stock; playing, once no stock is kept for
-/// the next [`StockPolicy::gap`] steps, at most every [`StockPolicy::PLAY_INTERVAL`] seconds and
-/// never more often than four times what the last request took. Once a request has taken longer
-/// than [`StockPolicy::AUTO_MAX`], stocks are asked for only on the user's *Refresh stock* (a
-/// long program: the oracle needs seconds); the stocks kept are still shown.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct StockPolicy {
-    /// When the position last changed, s (egui's clock).
-    pub changed: f64,
-    /// When the last request was made, s.
-    pub requested: f64,
-    /// How long the last request took, s: the time from the frame that made it to the next
-    /// frame, which it held up (egui's clock; no wall clock is read).
-    pub cost: f64,
-    /// A request was made and its cost is measured on the next frame.
-    pub measuring: bool,
-    /// A position whose request failed: not asked again from there.
-    pub failed: Option<usize>,
-}
-
-impl StockPolicy {
-    /// Paused, the position must rest this long, s.
-    pub const SETTLE: f64 = 0.15;
-    /// Playing, the shortest time between requests, s.
-    pub const PLAY_INTERVAL: f64 = 0.25;
-    /// Requests that took longer than this, s, are not made automatically any more.
-    pub const AUTO_MAX: f64 = 1.0;
-
-    /// Whether stocks follow the position by themselves.
-    pub fn automatic(&self) -> bool {
-        self.cost <= Self::AUTO_MAX
-    }
-
-    /// The time between requests while playing, s.
-    fn interval(&self) -> f64 {
-        Self::PLAY_INTERVAL.max(4.0 * self.cost)
-    }
-
-    /// Playing, the steps between the stocks of one batch: `n` of them cover what playing
-    /// moves on between two requests, so the stock shown changes every `gap` steps.
-    pub fn gap(&self, player: &Player, n: usize) -> usize {
-        let ahead = player.steps_in(self.interval()) as f64;
-        let n = n.max(1) as f64;
-        let g = (ahead / n).ceil();
-        if g.is_finite() && g >= 1.0 {
-            (g.min(player.steps().max(1) as f64)) as usize
-        } else {
-            1
-        }
-    }
-
-    /// Whether to ask for stocks at `now`, with `shown` the step of the stock shown.
-    pub fn want(
-        &self,
-        player: &Player,
-        shown: usize,
-        cache: &StockCache,
-        n: usize,
-        now: f64,
-    ) -> bool {
-        let k = player.position();
-        if self.failed == Some(k) || !self.automatic() {
+    /// The clock waits for the stock (M2e.2): past step `ready`, the last whose stock is
+    /// there, it goes back to that step's end, so the tool is where the stock shown has it.
+    /// Returns whether it waited.
+    pub fn hold(&mut self, ready: usize) -> bool {
+        if self.position <= ready {
             return false;
         }
-        if player.playing() {
-            let end = k.saturating_add(self.gap(player, n)).min(player.steps());
-            let covered = k >= player.steps() || cache.any_in(k + 1, end);
-            !covered && now - self.requested >= self.interval()
-        } else {
-            k != shown && !cache.contains(k) && now - self.changed >= Self::SETTLE
-        }
-    }
-
-    /// What the stock shown, the oracle's after `shown` steps, is to the position (M2e.4).
-    /// Playing, stocks come every [`StockPolicy::gap`] steps (the clock's look-ahead over the
-    /// time between requests, [`Player::steps_in`], over a batch), so the one shown is behind the
-    /// position by less than a gap on most frames: that is the stock following, as current as
-    /// paused on its step. Only a stock farther behind is late, so the bar's line does not
-    /// change on every frame the position passes a step with a stock and the next without.
-    pub fn stock_state(&self, player: &Player, shown: usize, n: usize) -> StockState {
-        let k = player.position();
-        let following = match k.checked_sub(shown) {
-            Some(0) => true,
-            Some(behind) => player.playing() && self.automatic() && behind < self.gap(player, n),
-            None => false,
-        };
-        if following {
-            StockState::Following
-        } else if self.automatic() {
-            StockState::Updating
-        } else {
-            StockState::OnDemand
-        }
-    }
-
-    /// How long until [`StockPolicy::want`] may say yes, s (for a repaint).
-    pub fn wait(&self, player: &Player, now: f64) -> f64 {
-        let due = if player.playing() {
-            self.requested + self.interval()
-        } else {
-            self.changed + Self::SETTLE
-        };
-        (due - now).max(0.0)
+        self.position = ready.min(self.steps());
+        self.time = self.time_of(self.position);
+        true
     }
 }
 
-/// What the playback bar says of the stock shown ([`StockPolicy::stock_state`]).
+/// What the bar says of the stock shown ([`Playback::stock_state`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StockState {
-    /// The position's stock, or, playing, the one the stocks every gap steps put just behind it.
+    /// The oracle's stock after the step shown.
     Following,
-    /// Late, and asked for by itself once the position settles or the next request is due.
-    Updating,
-    /// Late, and asked for only on *Refresh stock* (requests take too long to follow).
-    OnDemand,
+    /// Another step's: getting the step's stock failed (the bar shows why).
+    Behind,
 }
 
-/// The steps to ask the oracle's stock for in one request at the position: playing, every
-/// `gap` steps from the position on; paused, the position and the steps around it, nearest
-/// first (Back and Step then find their stock kept). Never a step kept in `cache`, at most `n`,
-/// each within `0..=steps`.
-pub fn stock_batch(
-    k: usize,
-    steps: usize,
-    playing: bool,
-    gap: usize,
-    n: usize,
-    cache: &StockCache,
-) -> Vec<usize> {
-    let k = k.min(steps);
-    let mut out = Vec::new();
-    let take = |s: usize, out: &mut Vec<usize>| {
-        if s <= steps && !cache.contains(s) && !out.contains(&s) {
-            out.push(s);
-        }
-    };
-    if playing {
-        let gap = gap.max(1);
-        let mut s = k;
-        while s <= steps && out.len() < n {
-            take(s, &mut out);
-            s = match s.checked_add(gap) {
-                Some(next) => next,
-                None => break,
-            };
-        }
-    } else {
-        take(k, &mut out);
-        for d in 1..=steps {
-            if out.len() >= n || (d > k && k.saturating_add(d) > steps) {
-                break;
-            }
-            take(k.saturating_add(d), &mut out);
-            if out.len() < n
-                && let Some(b) = k.checked_sub(d)
-            {
-                take(b, &mut out);
-            }
-        }
-    }
-    out.truncate(n);
-    out
-}
-
-/// The oracle's stocks the view has, by step: at most [`CACHE_STOCKS`]; past that the ones
-/// farthest from the position go (behind it first on a tie).
+/// The speed playback runs at when the stock cannot keep up (M2e.2): the clock waits for the
+/// stock, so the machine time played per second is below the speed chosen, and the bar says by
+/// how much (`10× (limited to 6×)`). It is measured over about [`Pace::WINDOW`] of frames, and
+/// what the bar shows changes at most every [`Pace::STEADY`], so nothing in it comes and goes
+/// from frame to frame (M2e.4).
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct StockCache {
-    stocks: BTreeMap<usize, StockField>,
+pub struct Pace {
+    /// Means over the window of a frame's time, the machine time it played and whether the
+    /// clock waited (0 or 1), s.
+    wall: f64,
+    machine: f64,
+    held: f64,
+    /// The speed shown as limited, when it is.
+    shown: Option<f64>,
+    /// When what is shown last changed (egui's clock), s.
+    changed: Option<f64>,
 }
 
-impl StockCache {
-    /// Keeps `s`, then drops the farthest from `position` beyond the cap.
-    pub fn insert(&mut self, s: StockField, position: usize) {
-        self.stocks.insert(s.at, s);
-        while self.stocks.len() > CACHE_STOCKS {
-            let far = self
-                .stocks
-                .keys()
-                .copied()
-                .max_by_key(|&k| (k.abs_diff(position), std::cmp::Reverse(k)));
-            match far {
-                Some(k) => {
-                    self.stocks.remove(&k);
-                }
-                None => break,
-            }
+impl Pace {
+    /// The time the speed is measured over, s.
+    pub const WINDOW: f64 = 1.0;
+    /// The least time between changes of what the bar shows, s.
+    pub const STEADY: f64 = 0.5;
+    /// The share of frames over the window the clock must have waited for the speed to be
+    /// limited.
+    const WAITS: f64 = 0.2;
+
+    /// A frame at `now` of `wall` seconds that played `machine` seconds of machine time at
+    /// `speed`, waiting for the stock (`held`) or not.
+    pub fn record(&mut self, now: f64, wall: f64, machine: f64, speed: f64, held: bool) {
+        if !(wall.is_finite() && wall > 0.0 && machine.is_finite() && now.is_finite()) {
+            return;
+        }
+        let a = (wall / Self::WINDOW).min(1.0);
+        if self.wall == 0.0 {
+            (self.wall, self.machine) = (wall, machine.max(0.0));
+        } else {
+            self.wall += (wall - self.wall) * a;
+            self.machine += (machine.max(0.0) - self.machine) * a;
+        }
+        self.held += (f64::from(u8::from(held)) - self.held) * a;
+        let rate = (self.machine / self.wall).min(speed);
+        let want = (self.held > Self::WAITS && rate < speed).then(|| round_speed(rate));
+        let steady = self.changed.is_none_or(|t| now - t >= Self::STEADY);
+        if want != self.shown && steady {
+            self.shown = want;
+            self.changed = Some(now);
         }
     }
 
-    pub fn len(&self) -> usize {
-        self.stocks.len()
+    /// The speed the stock limits playback to, as the bar shows it; `None` when it keeps up.
+    pub fn limited(&self) -> Option<f64> {
+        self.shown
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.stocks.is_empty()
-    }
-
-    pub fn contains(&self, k: usize) -> bool {
-        self.stocks.contains_key(&k)
-    }
-
-    /// The steps kept, in order.
-    pub fn steps(&self) -> impl Iterator<Item = usize> + '_ {
-        self.stocks.keys().copied()
-    }
-
-    /// Whether a stock is kept for a step in `from..=to`.
-    pub fn any_in(&self, from: usize, to: usize) -> bool {
-        from <= to && self.stocks.range(from..=to).next().is_some()
-    }
-
-    /// The stock to show at step `k`: the latest kept at or before it.
-    pub fn latest_until(&self, k: usize) -> Option<&StockField> {
-        self.stocks.range(..=k).next_back().map(|(_, s)| s)
+    /// Paused or stopped: nothing is limited.
+    pub fn reset(&mut self) {
+        *self = Pace::default();
     }
 }
 
-/// The playback's line and mesh data, relative to the scene's origin like
+/// A measured speed as the bar shows it: whole numbers from 1×, one decimal below.
+pub fn round_speed(x: f64) -> f64 {
+    if x >= 1.0 {
+        x.round()
+    } else {
+        (x.max(0.0) * 10.0).round() / 10.0
+    }
+}
+
+/// The speed chosen and the one the stock limits it to: `10× (limited to 6×)`.
+pub fn limited_text(speed: f64, limited: f64) -> String {
+    format!("{} (limited to {})", speed_text(speed), speed_text(limited))
+}
+
+/// The playback's path as line data, relative to the scene's origin like
 /// [`super::buffers::SceneBuffers`].
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PlaybackBuffers {
@@ -1048,14 +1043,29 @@ pub struct PlaybackBuffers {
     /// Index pairs, one per segment in program order, so the first `k` segments are the
     /// first `2k` indices.
     pub path_indices: Vec<u8>,
-    /// The stock's top as a mesh ([`STOCK_VERTEX_BYTES`] per vertex) and its triangles.
-    pub field: Vec<u8>,
-    pub field_vertices: u32,
-    pub field_indices: Vec<u8>,
-    pub field_index_count: u32,
+}
+
+/// The stock's top as a mesh ([`field_mesh`]), relative to the scene's origin: a vertex per
+/// cell and two triangles per square of four cells, in fixed places, so a change of some cells
+/// rewrites only the rows around them ([`update_field_mesh`]).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FieldMesh {
+    pub nx: usize,
+    pub ny: usize,
+    /// [`STOCK_VERTEX_BYTES`] per cell, row-major (`j * nx + i`).
+    pub vertices: Vec<u8>,
+    /// Six `u32` indices per square, row-major (`j * (nx - 1) + i`); all six the same vertex
+    /// (no triangle) where the square holds no material.
+    pub indices: Vec<u8>,
+    pub index_count: u32,
     /// Top and bottom of the stock relative to the origin (the colour ramp of cut stock).
     pub stock_z: [f32; 2],
+    origin: [f64; 3],
+    stock_box: Option<Bounds>,
 }
+
+/// Bytes of one square's indices.
+const SQUARE_BYTES: usize = 24;
 
 fn class_of(b: u8) -> u32 {
     match b & !ARC_FLAG {
@@ -1101,7 +1111,7 @@ pub fn build_path(
 }
 
 /// The stock's top as a mesh through the cell centres, with normals from central
-/// differences. Squares whose four corners hold no material (at the bottom) are left out, so
+/// differences. Squares whose four corners hold no material (at the bottom) draw nothing, so
 /// cut-through and outside cells show nothing; the edge of the material slopes down over one
 /// cell. A vertex is marked cut where its cell is below the stock's top, or has no material
 /// left inside `stock_box` (cut through); the stock's own sides stay uncut.
@@ -1109,21 +1119,65 @@ pub fn field_mesh(
     s: &StockField,
     origin: [f64; 3],
     stock_box: Option<Bounds>,
-    out: &mut PlaybackBuffers,
-) -> Result<(), String> {
+) -> Result<FieldMesh, String> {
     let n = s.nx.checked_mul(s.ny).ok_or("the grid is too large")?;
-    let vertices = u32::try_from(n).map_err(|_| "too many stock cells for 32-bit indices")?;
+    u32::try_from(n).map_err(|_| "too many stock cells for 32-bit indices")?;
+    let squares = s.nx.saturating_sub(1) * s.ny.saturating_sub(1);
+    let index_count = squares
+        .checked_mul(6)
+        .and_then(|c| u32::try_from(c).ok())
+        .ok_or("too many stock triangles")?;
+    let mut m = FieldMesh {
+        nx: s.nx,
+        ny: s.ny,
+        vertices: vec![0; n.saturating_mul(STOCK_VERTEX_BYTES)],
+        indices: vec![0; squares.saturating_mul(SQUARE_BYTES)],
+        index_count,
+        stock_z: [(s.top - origin[2]) as f32, (s.bottom - origin[2]) as f32],
+        origin,
+        stock_box,
+    };
+    let all = CellBox {
+        i: 0,
+        j: 0,
+        nx: s.nx,
+        ny: s.ny,
+    };
+    update_field_mesh(&mut m, s, all)?;
+    Ok(m)
+}
+
+/// Rewrites the vertices and squares of `m` that the cells of `changed` touch (their normals
+/// reach one cell around them) from `s`, the stock whose grid `m` was made for. Returns the rows
+/// of vertices rewritten; the squares rewritten are those between them.
+pub fn update_field_mesh(
+    m: &mut FieldMesh,
+    s: &StockField,
+    changed: CellBox,
+) -> Result<Range<usize>, String> {
+    if (m.nx, m.ny) != (s.nx, s.ny) || s.heights.len() != s.nx.saturating_mul(s.ny) {
+        return Err(format!(
+            "a {} × {} stock for a {} × {} mesh",
+            s.nx, s.ny, m.nx, m.ny
+        ));
+    }
+    if changed.nx == 0 || changed.ny == 0 || s.nx == 0 || s.ny == 0 {
+        return Ok(0..0);
+    }
+    let cols = changed.i.saturating_sub(1)..changed.i.saturating_add(changed.nx + 1).min(s.nx);
+    let rows = changed.j.saturating_sub(1)..changed.j.saturating_add(changed.ny + 1).min(s.ny);
     let bottom = s.bottom as f32;
-    let h = |i: usize, j: usize| s.height(i, j).unwrap_or(bottom);
-    out.field = Vec::with_capacity(n.saturating_mul(STOCK_VERTEX_BYTES));
     let top = s.top as f32;
+    let h = |i: usize, j: usize| s.height(i, j).unwrap_or(bottom);
+    let stock_box = m.stock_box;
+    let origin = m.origin;
     let inside = |x: f64, y: f64| {
         stock_box.is_some_and(|b| {
             (b.min[0]..=b.max[0]).contains(&x) && (b.min[1]..=b.max[1]).contains(&y)
         })
     };
-    for j in 0..s.ny {
-        for i in 0..s.nx {
+    for j in rows.clone() {
+        for i in cols.clone() {
             let x = s.origin[0] + i as f64 * s.cell;
             let y = s.origin[1] + j as f64 * s.cell;
             let z = f64::from(h(i, j));
@@ -1138,39 +1192,102 @@ pub fn field_mesh(
             };
             let hz = h(i, j);
             let cut = if hz > bottom { hz < top } else { inside(x, y) };
-            for v in [x - origin[0], y - origin[1], z - origin[2]]
+            let at = (j * s.nx + i) * STOCK_VERTEX_BYTES;
+            let Some(dst) = m.vertices.get_mut(at..at + STOCK_VERTEX_BYTES) else {
+                continue;
+            };
+            let values = [x - origin[0], y - origin[1], z - origin[2]]
                 .into_iter()
                 .chain(nrm)
-                .chain([if cut { 1.0 } else { 0.0 }])
-            {
-                out.field.extend_from_slice(&(v as f32).to_le_bytes());
+                .chain([if cut { 1.0 } else { 0.0 }]);
+            for (d, v) in dst.as_chunks_mut::<4>().0.iter_mut().zip(values) {
+                d.copy_from_slice(&(v as f32).to_le_bytes());
             }
         }
     }
-    out.field_vertices = vertices;
-    out.field_indices = Vec::new();
-    let mut count = 0u32;
-    for j in 0..s.ny.saturating_sub(1) {
-        for i in 0..s.nx.saturating_sub(1) {
-            if [h(i, j), h(i + 1, j), h(i, j + 1), h(i + 1, j + 1)]
-                .iter()
-                .all(|&z| z <= bottom)
-            {
-                continue;
-            }
+    let sx = s.nx - 1;
+    for j in rows.start..rows.end.min(s.ny - 1) {
+        for i in cols.start..cols.end.min(sx) {
             let a = (j * s.nx + i) as u32;
             let b = a + 1;
             let c = a + s.nx as u32;
             let d = c + 1;
-            for k in [a, b, d, a, d, c] {
-                out.field_indices.extend_from_slice(&k.to_le_bytes());
+            let empty = [h(i, j), h(i + 1, j), h(i, j + 1), h(i + 1, j + 1)]
+                .iter()
+                .all(|&z| z <= bottom);
+            let square = if empty { [a; 6] } else { [a, b, d, a, d, c] };
+            let at = (j * sx + i) * SQUARE_BYTES;
+            let Some(dst) = m.indices.get_mut(at..at + SQUARE_BYTES) else {
+                continue;
+            };
+            for (d, k) in dst.as_chunks_mut::<4>().0.iter_mut().zip(square) {
+                d.copy_from_slice(&k.to_le_bytes());
             }
-            count = count.checked_add(6).ok_or("too many stock triangles")?;
         }
     }
-    out.field_index_count = count;
-    out.stock_z = [(s.top - origin[2]) as f32, (s.bottom - origin[2]) as f32];
-    Ok(())
+    Ok(rows)
+}
+
+impl FieldMesh {
+    /// The bytes of the vertex rows `rows`, with their offset in [`FieldMesh::vertices`].
+    pub fn vertex_rows(&self, rows: &Range<usize>) -> Option<(usize, &[u8])> {
+        let row = self.nx.checked_mul(STOCK_VERTEX_BYTES)?;
+        let (a, b) = (
+            rows.start.checked_mul(row)?,
+            rows.end.min(self.ny).checked_mul(row)?,
+        );
+        Some((a, self.vertices.get(a..b)?))
+    }
+
+    /// The bytes of the squares between the vertex rows `rows`, with their offset in
+    /// [`FieldMesh::indices`].
+    pub fn square_rows(&self, rows: &Range<usize>) -> Option<(usize, &[u8])> {
+        let row = self.nx.saturating_sub(1).checked_mul(SQUARE_BYTES)?;
+        let end = rows.end.min(self.ny.saturating_sub(1));
+        let (a, b) = (
+            rows.start.checked_mul(row)?,
+            end.max(rows.start).checked_mul(row)?,
+        );
+        Some((a, self.indices.get(a..b)?))
+    }
+}
+
+/// The stock mesh a frame draws: the mesh, the version of it, and the rows changed by each
+/// recent version, so the GPU can rewrite only those rows of the copy it has.
+#[derive(Debug, Clone)]
+pub struct FieldFrame {
+    pub mesh: Arc<FieldMesh>,
+    /// Changes when the mesh is made anew (its size, the origin): the GPU uploads it whole.
+    pub layout: u64,
+    pub version: u64,
+    /// `(version, vertex rows)` of the last changes, oldest first: the rows that version
+    /// rewrote ([`FIELD_EDITS`] of them).
+    pub edits: Vec<(u64, Range<usize>)>,
+}
+
+impl FieldFrame {
+    /// The vertex rows to rewrite on a copy of version `had` of the same layout to make it this
+    /// version: `Some(empty)` when it is this version, `None` when the edits do not reach back
+    /// to it (upload it whole).
+    pub fn rows_since(&self, had: u64) -> Option<Range<usize>> {
+        if had == self.version {
+            return Some(0..0);
+        }
+        if had > self.version {
+            return None;
+        }
+        let first = self.edits.first()?.0;
+        if first > had.saturating_add(1) {
+            return None;
+        }
+        self.edits
+            .iter()
+            .filter(|(v, _)| *v > had)
+            .map(|(_, r)| r.clone())
+            .filter(|r| !r.is_empty())
+            .reduce(|a, b| a.start.min(b.start)..a.end.max(b.end))
+            .or(Some(0..0))
+    }
 }
 
 /// The tool's outline at a pose: circles at the tip and at the top of the flutes, joined by
@@ -1229,19 +1346,32 @@ pub fn tool_lines(pose: PathPoint, tool: SimTool, origin: [f64; 3]) -> Vec<u8> {
 pub struct Playback {
     pub data: SimData,
     pub player: Player,
-    pub policy: StockPolicy,
     /// The stock shown: the oracle's after `stock.at` steps.
     pub stock: StockField,
-    /// The stocks the oracle returned, by step.
-    pub cache: StockCache,
+    /// The path's buffers; their generation is `generation`.
     pub buffers: Arc<PlaybackBuffers>,
+    /// The stock's mesh, its layout and version, and the rows recent versions changed.
+    pub field: Arc<FieldMesh>,
+    pub field_layout: u64,
+    pub field_version: u64,
+    pub field_edits: Vec<(u64, Range<usize>)>,
+    /// Cells written into `stock` since the mesh was last brought up to date.
+    pending: Option<CellBox>,
     /// The scene origin the buffers are relative to.
     pub origin: [f64; 3],
     /// The scene's stock box (where a cell without material was cut through).
     pub stock_box: Option<Bounds>,
     pub generation: u64,
-    /// The last stock request that failed, with its error.
+    /// The last stock that did not come, with its error.
     pub error: Option<String>,
+    /// The step whose stock did not come: not asked for again from there.
+    pub failed: Option<usize>,
+    /// Steps per `sim.advance` call while playing, tuned to the time calls take.
+    pub chunk: usize,
+    /// The speed the stock allows, for the bar.
+    pub pace: Pace,
+    /// The clock before this frame moved it, s; `None` when not playing.
+    tick: Option<(f64, f64)>,
     pub show_field: bool,
     /// The steps split by operation, with the findings marked (M2b.22).
     pub timeline: Timeline,
@@ -1250,18 +1380,6 @@ pub struct Playback {
 }
 
 impl Playback {
-    fn build(
-        data: &SimData,
-        stock: &StockField,
-        origin: [f64; 3],
-        stock_box: Option<Bounds>,
-    ) -> Result<PlaybackBuffers, String> {
-        let mut b = PlaybackBuffers::default();
-        build_path(data, origin, &mut b)?;
-        field_mesh(stock, origin, stock_box, &mut b)?;
-        Ok(b)
-    }
-
     /// The tool's pose: at the step shown's end when the clock is there (Back, Forward, a
     /// seek), else where the clock has it on its way ([`SimData::pose_at_time`]).
     pub fn tool_pose(&self) -> Option<PathPoint> {
@@ -1285,48 +1403,108 @@ impl Playback {
         }
     }
 
-    /// Steps per stock request: [`BATCH`], or fewer when the grid allows fewer.
-    pub fn batch_size(&self) -> usize {
-        BATCH.min(self.data.max_stocks).max(1)
-    }
-
-    /// The steps the next stock request asks for at the position.
-    pub fn next_batch(&self) -> Vec<usize> {
-        let n = self.batch_size();
-        stock_batch(
-            self.player.position(),
-            self.player.steps(),
-            self.player.playing(),
-            self.policy.gap(&self.player, n),
-            n,
-            &self.cache,
-        )
-    }
-
-    /// Shows the kept stock nearest at or before the position, when it is nearer than the one
-    /// shown (or the one shown is past the position). Returns whether the shown stock changed.
-    fn show_kept(&mut self, generation: &mut u64) -> bool {
-        let k = self.player.position();
-        let Some(best) = self.cache.latest_until(k) else {
-            return false;
-        };
-        let shown = self.stock.at;
-        if best.at == shown || (shown <= k && best.at < shown) {
-            return false;
+    /// What the stock shown is to the step shown.
+    pub fn stock_state(&self) -> StockState {
+        if self.stock.at == self.player.position() {
+            StockState::Following
+        } else {
+            StockState::Behind
         }
-        let mut b = (*self.buffers).clone();
-        match field_mesh(best, self.origin, self.stock_box, &mut b) {
-            Ok(()) => {
-                self.stock = best.clone();
-                self.buffers = Arc::new(b);
-                *generation = generation.wrapping_add(1);
-                self.generation = *generation;
-                true
+    }
+
+    /// The steps of the stock to ask for (`from` the stock shown, `to` the step shown), when
+    /// they differ and the step's stock has not failed.
+    pub fn stock_wanted(&self) -> Option<(usize, usize)> {
+        let k = self.player.position();
+        (self.stock.at != k && self.failed != Some(k)).then_some((self.stock.at, k))
+    }
+
+    /// The stock mesh as a frame draws it.
+    pub fn field_frame(&self) -> FieldFrame {
+        FieldFrame {
+            mesh: Arc::clone(&self.field),
+            layout: self.field_layout,
+            version: self.field_version,
+            edits: self.field_edits.clone(),
+        }
+    }
+
+    /// Takes a `sim.advance` result: its cells go into the stock shown (the mesh follows in
+    /// [`Playback::flush_stock`]). A failure, or a result that does not decode, is shown and
+    /// stops the playback at the step, never drawn in part. Returns the steps it ran.
+    pub fn take_stock(&mut self, result: Result<Value, CommandError>) -> Result<usize, String> {
+        let k = self.player.position();
+        let change = result
+            .map_err(|e| format!("{}: {}", e.code, e.message))
+            .and_then(|v| {
+                let value = v.get("value").ok_or("the result has no value")?;
+                let steps = count(value, "", "steps")?;
+                if steps != self.data.steps() {
+                    return Err(format!(
+                        "the program changed ({steps} steps, not {}); simulate it again",
+                        self.data.steps()
+                    ));
+                }
+                let c = StockChange::from_value(value, &self.stock)?;
+                if c.at > steps {
+                    return Err(format!("/at: step {} of {steps}", c.at));
+                }
+                Ok(c)
+            });
+        match change {
+            Ok(c) => {
+                let ran = c.at.abs_diff(self.stock.at);
+                if let Some(r) = self.stock.apply(&c) {
+                    self.pending = Some(self.pending.map_or(r, |p| p.union(r)));
+                }
+                self.error = None;
+                self.failed = None;
+                Ok(ran)
             }
             Err(e) => {
-                self.error = Some(format!("the stock at step {} does not draw: {e}", best.at));
-                false
+                self.failed = Some(k);
+                self.player.pause();
+                let e = format!("the stock at step {k} does not load: {e}");
+                self.error = Some(e.clone());
+                Err(e)
             }
+        }
+    }
+
+    /// Brings the mesh up to the stock shown: rewrites the rows the cells written since touch,
+    /// a new version for the GPU.
+    pub fn flush_stock(&mut self) {
+        let Some(r) = self.pending.take() else {
+            return;
+        };
+        let mesh = Arc::make_mut(&mut self.field);
+        match update_field_mesh(mesh, &self.stock, r) {
+            Ok(rows) => {
+                self.field_version = self.field_version.wrapping_add(1);
+                self.field_edits.push((self.field_version, rows));
+                if self.field_edits.len() > FIELD_EDITS {
+                    self.field_edits.remove(0);
+                }
+            }
+            Err(e) => {
+                self.error = Some(format!(
+                    "the stock at step {} does not draw: {e}",
+                    self.stock.at
+                ));
+            }
+        }
+    }
+
+    /// Tunes [`Playback::chunk`] to a call that ran `ran` steps in `seconds`: a call should
+    /// take about a quarter of [`STOCK_BUDGET`], so the frame stops near it.
+    pub fn tune_chunk(&mut self, ran: usize, seconds: f64) {
+        if !seconds.is_finite() {
+            return;
+        }
+        if seconds > STOCK_BUDGET / 2.0 {
+            self.chunk = (self.chunk / 2).max(1);
+        } else if ran >= self.chunk && seconds < STOCK_BUDGET / 8.0 {
+            self.chunk = self.chunk.saturating_mul(2).min(MAX_CHUNK);
         }
     }
 }
@@ -1407,27 +1585,30 @@ impl View3d {
             return Err(format!("stock at step {} of {}", stock.at, data.steps()));
         }
         let (origin, stock_box) = self.origin().ok_or("the view has no scene")?;
-        let buffers = Playback::build(&data, &stock, origin, stock_box)?;
+        let mut buffers = PlaybackBuffers::default();
+        build_path(&data, origin, &mut buffers)?;
+        let field = field_mesh(&stock, origin, stock_box)?;
         self.generation = self.generation.wrapping_add(1);
         let player = Player::timed(Arc::clone(&data.step_times), data.total, stock.at);
-        let mut cache = StockCache::default();
-        cache.insert(stock.clone(), player.position());
         let timeline = Timeline::build(&data, self.timeline_source.as_deref());
         self.playback = Some(Box::new(Playback {
-            cache,
             data,
             player,
-            policy: StockPolicy {
-                changed: self.now,
-                requested: self.now,
-                ..StockPolicy::default()
-            },
             stock,
             buffers: Arc::new(buffers),
+            field: Arc::new(field),
+            field_layout: self.generation,
+            field_version: 0,
+            field_edits: Vec::new(),
+            pending: None,
             origin,
             stock_box,
             generation: self.generation,
             error: None,
+            failed: None,
+            chunk: FIRST_CHUNK,
+            pace: Pace::default(),
+            tick: None,
             show_field: true,
             timeline,
             bar_height: 0.0,
@@ -1438,65 +1619,51 @@ impl View3d {
         Ok(())
     }
 
-    /// Takes a stock-only `sim.stock` result for the steps `asked` (`at`, then `at_many`):
-    /// every stock is kept and the nearest at or before the position is shown. A result for
-    /// other steps or another program is refused whole and said, never kept in part.
-    pub fn load_stocks(&mut self, asked: &[usize], result: Result<Value, CommandError>) {
+    /// Moves a playing clock on by the frame's time × the speed (the first part of a frame of
+    /// playback; the shell then asks for the stock at the new step and calls
+    /// [`View3d::playback_settle`]). Paused, nothing is limited. Returns whether it played.
+    pub fn playback_tick(&mut self, now: f64, dt: f64) -> bool {
+        self.now = now;
+        let Some(p) = self.playback.as_deref_mut() else {
+            return false;
+        };
+        if !p.player.playing() {
+            p.tick = None;
+            p.pace.reset();
+            return false;
+        }
+        // A frame held up (by a slow call, a window move) does not jump playback ahead.
+        let dt = if dt.is_finite() {
+            dt.clamp(0.0, 0.25)
+        } else {
+            0.0
+        };
+        p.tick = Some((p.player.time(), dt));
+        p.player.advance(dt);
+        true
+    }
+
+    /// The end of a frame's playback: the stock's mesh follows the cells that came, and a clock
+    /// past the stock waits for it ([`Player::hold`]); the speed played goes into [`Pace`].
+    pub fn playback_settle(&mut self) {
         let now = self.now;
         let Some(p) = self.playback.as_deref_mut() else {
             return;
         };
-        p.policy.requested = now;
-        p.policy.measuring = true;
-        let steps_asked = asked
-            .iter()
-            .map(|k| k.to_string())
-            .collect::<Vec<_>>()
-            .join(", ");
-        let stocks = result
-            .map_err(|e| format!("{}: {}", e.code, e.message))
-            .and_then(|v| {
-                let value = v.get("value").ok_or("the result has no value")?;
-                let steps = count(value, "", "steps")?;
-                if steps != p.data.steps() {
-                    return Err(format!(
-                        "the program changed ({steps} steps, not {}); simulate it again",
-                        p.data.steps()
-                    ));
-                }
-                let mut got = vec![StockField::from_value(value)?];
-                if let Some(more) = value.get("stocks") {
-                    let more = more.as_array().ok_or("/stocks is not a list")?;
-                    for (i, m) in more.iter().enumerate() {
-                        got.push(StockField::from_value(m).map_err(|e| format!("/stocks/{i}{e}"))?);
-                    }
-                }
-                let at: Vec<usize> = got.iter().map(|s| s.at).collect();
-                if at != asked {
-                    let at = at.iter().map(|k| k.to_string()).collect::<Vec<_>>();
-                    return Err(format!(
-                        "asked for step {steps_asked}, got step {}",
-                        at.join(", ")
-                    ));
-                }
-                Ok(got)
-            });
-        match stocks {
-            Ok(got) => {
-                let position = p.player.position();
-                for s in got {
-                    p.cache.insert(s, position);
-                }
-                p.error = None;
-                p.policy.failed = None;
-                p.show_kept(&mut self.generation);
-            }
-            Err(e) => {
-                p.policy.failed = Some(p.player.position());
-                p.error = Some(format!(
-                    "the stocks at steps {steps_asked} do not load: {e}"
-                ));
-            }
+        p.flush_stock();
+        let Some((before, dt)) = p.tick.take() else {
+            return;
+        };
+        let held = p.failed.is_none() && p.player.hold(p.stock.at);
+        if held && !p.player.playing() {
+            // The clock ran to the end this frame, the stock not yet: it plays on.
+            p.player.play();
+        }
+        if p.player.playing() {
+            let played = p.player.time() - before;
+            p.pace.record(now, dt, played, p.player.speed(), held);
+        } else {
+            p.pace.reset();
         }
     }
 
@@ -1526,12 +1693,19 @@ impl View3d {
         if p.origin == origin && p.stock_box == stock_box {
             return;
         }
-        match Playback::build(&p.data, &p.stock, origin, stock_box) {
-            Ok(b) => {
-                p.buffers = Arc::new(b);
+        let mut buffers = PlaybackBuffers::default();
+        let built = build_path(&p.data, origin, &mut buffers)
+            .and_then(|()| field_mesh(&p.stock, origin, stock_box));
+        match built {
+            Ok(field) => {
+                self.generation = self.generation.wrapping_add(1);
+                p.buffers = Arc::new(buffers);
+                p.field = Arc::new(field);
+                p.field_layout = self.generation;
+                p.field_edits.clear();
+                p.pending = None;
                 p.origin = origin;
                 p.stock_box = stock_box;
-                self.generation = self.generation.wrapping_add(1);
                 p.generation = self.generation;
             }
             Err(e) => {
@@ -1563,22 +1737,15 @@ impl View3d {
 
     /// The playback bar over the bottom of the canvas `canvas` (M2b.22, review findings S1 and
     /// S2): the timeline split by operation, the controls (start, back, play or pause, forward,
-    /// end, the speed, the simulated stock, close), and the step and the stock shown. Advances
-    /// playing by the frame's time and returns the steps whose stocks to ask for.
-    pub(super) fn playback_bar(&mut self, ui: &mut Ui, canvas: egui::Rect) -> Option<ViewAction> {
+    /// end, the speed, the simulated stock, close), and the step and the stock shown. The clock
+    /// moved before ([`View3d::playback_tick`]); a control that moves the step gets its stock
+    /// from the shell after the view.
+    pub(super) fn playback_bar(&mut self, ui: &mut Ui, canvas: egui::Rect) {
         use crate::icons::Icon;
         use crate::theme::ActionButton;
-        let (now, dt) = ui.input(|i| (i.time, f64::from(i.stable_dt)));
-        self.now = now;
-        let p = self.playback.as_deref_mut()?;
-        if p.policy.measuring {
-            p.policy.measuring = false;
-            let cost = now - p.policy.requested;
-            p.policy.cost = if cost.is_finite() { cost.max(0.0) } else { 0.0 };
-        }
-        let before = p.player.position();
-        // A frame held up by a stock request does not jump playback ahead.
-        p.player.advance(dt.min(0.25));
+        let Some(p) = self.playback.as_deref_mut() else {
+            return;
+        };
         // Laid out at the height it took last frame; a frame that finds another height is laid
         // out again (`request_discard`).
         let height = if p.bar_height > 0.0 {
@@ -1715,44 +1882,28 @@ impl View3d {
                 .on_hover_text("Show the stock as the verifier simulated it after the step shown");
         });
         let k = p.player.position();
-        if k != before {
-            p.policy.changed = now;
-        }
-        p.show_kept(&mut self.generation);
-        // One line: where playback is, which step the stock is for, and the verdict on a
-        // failing program, cut at the bar's width with the whole of it in its tooltip. The text
-        // starts at the bar's left edge and *Refresh stock*, when the stock is late, sits at the
-        // right end, so the text stays put when the button comes or goes (M2e.4).
-        let mut update = false;
-        let n = p.batch_size();
-        let state = p.policy.stock_state(&p.player, p.stock.at, n);
+        // One line: where playback is, which step the stock is for, the speed the stock limits
+        // playing to, and the verdict on a failing program, cut at the bar's width with the
+        // whole of it in its tooltip. It starts at the bar's left edge, and what may come and go
+        // (the limited speed, at most every `Pace::STEADY`) comes after the text that stays, so
+        // the text stays put (M2e.4).
         let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
         ui.allocate_ui_with_layout(row, rtl, |ui| {
             let mut parts = vec![(step_text(p, k), crate::theme::color::TEXT)];
-            let note = match state {
-                StockState::Following => None,
-                StockState::Updating => Some("updating"),
-                StockState::OnDemand => Some("not this step"),
-            };
-            if let Some(note) = note {
-                parts.push((
-                    format!("Stock after step {} ({note})", p.stock.at),
-                    crate::theme::color::WARNING,
-                ));
-                let r = ui
-                    .add(ActionButton::new(REFRESH).icon(Icon::Reload))
-                    .on_hover_text(format!(
-                        "Ask the verifier for the stock after step {k} and up to {} steps around or ahead of it, in one pass (sim.stock); the last request took {:.1} s",
-                        n - 1,
-                        p.policy.cost
-                    ));
-                if r.clicked() {
-                    update = true;
-                }
-            } else {
-                parts.push((
+            match p.stock_state() {
+                StockState::Following => parts.push((
                     format!("Stock after step {}", p.stock.at),
                     crate::theme::color::LABEL,
+                )),
+                StockState::Behind => parts.push((
+                    format!("Stock after step {} (not this step)", p.stock.at),
+                    crate::theme::color::WARNING,
+                )),
+            }
+            if let Some(limited) = p.pace.limited() {
+                parts.push((
+                    limited_text(p.player.speed(), limited),
+                    crate::theme::color::WARNING,
                 ));
             }
             if !p.data.pass {
@@ -1769,7 +1920,13 @@ impl View3d {
                 }
                 job.append(text, 0.0, egui::TextFormat::simple(font.clone(), *color));
             }
-            let whole = job.text.clone();
+            let whole = match p.pace.limited() {
+                Some(_) => format!(
+                    "{}\nThe stock simulation cannot keep up with this speed: the clock waits for it, so the tool and the stock stay in step",
+                    job.text
+                ),
+                None => job.text.clone(),
+            };
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.add(egui::Label::new(job).truncate())
                     .on_hover_text(whole);
@@ -1786,22 +1943,11 @@ impl View3d {
         }
         if close {
             self.clear_playback();
-            return None;
+            return;
         }
         if p.player.playing() {
             ui.ctx().request_repaint();
         }
-        let want = update
-            || p.policy
-                .want(&p.player, p.stock.at, &p.cache, p.batch_size(), now);
-        let batch = if want { p.next_batch() } else { Vec::new() };
-        if batch.is_empty() && p.stock.at != k && p.policy.failed != Some(k) && p.policy.automatic()
-        {
-            let wait = p.policy.wait(&p.player, now);
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_secs_f64(wait.min(1.0)));
-        }
-        (!batch.is_empty()).then_some(ViewAction::SimStock(batch))
     }
 
     /// What the GPU draws of the playback this frame.
@@ -1814,6 +1960,7 @@ impl View3d {
             return Some(super::gpu::PlaybackFrame {
                 generation: f.generation,
                 buffers: Arc::clone(&f.buffers),
+                field: None,
                 path_segments: u32::try_from(f.program.data.classes.len()).unwrap_or(u32::MAX),
                 show_field: false,
                 tool: Vec::new(),
@@ -1828,6 +1975,7 @@ impl View3d {
         Some(super::gpu::PlaybackFrame {
             generation: p.generation,
             buffers: Arc::clone(&p.buffers),
+            field: Some(p.field_frame()),
             path_segments: u32::try_from(p.segments_shown()).unwrap_or(u32::MAX),
             show_field: p.show_field,
             tool,

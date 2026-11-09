@@ -22,6 +22,10 @@ pub struct Action {
     /// user's tool library (M2b.18): one `job.edit` copies the tool into the job and adds or
     /// changes the operation, one undo step.
     pub with_library_tool: &'static [&'static str],
+    /// Run first when the action has to open a playback of a program the oracle passed (as
+    /// Simulate does); not when one is open, nor for a failing program, which plays from what
+    /// Calculate read (M2b.13).
+    pub to_open: &'static [&'static str],
 }
 
 const fn act(label: &'static str, commands: &'static [&'static str]) -> Action {
@@ -30,6 +34,7 @@ const fn act(label: &'static str, commands: &'static [&'static str]) -> Action {
         commands,
         on_failure: &[],
         with_library_tool: &[],
+        to_open: &[],
     }
 }
 
@@ -41,6 +46,7 @@ const fn op_apply(label: &'static str, commands: &'static [&'static str]) -> Act
         commands,
         on_failure: &[],
         with_library_tool: &["job.edit"],
+        to_open: &[],
     }
 }
 
@@ -50,6 +56,19 @@ const fn calculate(label: &'static str) -> Action {
         commands: &["job.run"],
         on_failure: &["sim.render_png", "sim.stock"],
         with_library_tool: &[],
+        to_open: &[],
+    }
+}
+
+/// *Locate* into playback (M2b.13): the stock at the finding's step ([`FOLLOW`]), after
+/// `sim.stock` when it opens a playback of a passing program.
+const fn locate(label: &'static str) -> Action {
+    Action {
+        label,
+        commands: &[FOLLOW],
+        on_failure: &[],
+        with_library_tool: &[],
+        to_open: &["sim.stock"],
     }
 }
 
@@ -163,12 +182,11 @@ pub const ACTIONS: &[Action] = &[
     // 3D view, and its playback bar (M2.6). Simulate is also the ribbon's Simulation tab's
     // button, under the same name (M2b.19).
     act(crate::ribbon::SIMULATE, &["sim.stock"]),
-    act(crate::view3d::playback::REFRESH, &["sim.stock"]),
     // Locate on an oracle finding, in the Verify tab or as a message's *Show in 3D view*:
     // playback paused at the finding's step (M2b.13), started as Simulate starts it for a
-    // passing program (a failing one plays from what Calculate read), with the stocks there.
-    act("Locate", &["sim.stock"]),
-    act(crate::messages::SHOW_PLACE, &["sim.stock"]),
+    // passing program (a failing one plays from what Calculate read), with the stock there.
+    locate("Locate"),
+    locate(crate::messages::SHOW_PLACE),
     // The prompt before unsaved edits are replaced (M2b.14): *Save changes* runs `job.save`
     // (or *Save as…*'s dialog) and then what was asked for, *Don't save* runs that with
     // `discard: true`: a new job, a job opened, or a drop that opens one and imports parts
@@ -223,9 +241,9 @@ pub const GESTURES: &[Action] = &[
     act(crate::job_tree::MOVE_DOWN, &["op.move"]),
 ];
 
-/// The playback bar's controls (M2.6, M2b.22) other than *Refresh stock*: they move the step
-/// shown or change what is drawn, and run nothing themselves. While a playback is open the shell
-/// follows the step shown with [`FOLLOW`] once the position rests, whichever control moved it.
+/// The playback bar's controls (M2.6, M2b.22): they move the step shown or change what is
+/// drawn, and run nothing themselves. While a playback is open the shell brings the stock to the
+/// step shown with [`FOLLOW`], whichever control or the clock moved it.
 /// The bar's timeline and its speed are no buttons; they run nothing either.
 pub const PLAYBACK: &[&str] = &[
     "Start",
@@ -238,10 +256,11 @@ pub const PLAYBACK: &[&str] = &[
     "Close playback",
 ];
 
-/// The stocks for the step a playback shows and the steps around or ahead of it, in one pass:
-/// `sim.stock` without the path (`include_path: false`, `at` and `at_many`), run by the
-/// shell's stock policy while a playback is open and by *Refresh stock*. It changes nothing.
-pub const FOLLOW: &str = "sim.stock";
+/// The stock at the step a playback shows: `sim.advance` from the stock the view has, run by the
+/// shell each frame while playing and when a control moves the step (M2e.2), one entry of the
+/// Commands tab for a run of calls (`crate::COLLAPSED`). It changes nothing but the engine's
+/// cache of the playback.
+pub const FOLLOW: &str = "sim.advance";
 
 /// Buttons that open an editor or a prompt and run nothing themselves, with the action that
 /// applies it.

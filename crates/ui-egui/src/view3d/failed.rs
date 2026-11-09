@@ -213,13 +213,11 @@ impl View3d {
     /// Moves the open playback to step `k`, paused (a located finding). Returns false without
     /// a playback.
     pub fn seek_playback(&mut self, k: usize) -> bool {
-        let now = self.now;
         let Some(p) = self.playback.as_deref_mut() else {
             return false;
         };
         p.player.pause();
         p.player.seek(k);
-        p.policy.changed = now;
         true
     }
 

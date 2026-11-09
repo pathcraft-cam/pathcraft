@@ -37,7 +37,9 @@ use pathcraft_oracle::StockShape;
 use pathcraft_oracle::VerifyInput;
 use pathcraft_oracle::arc::ArcPath;
 use pathcraft_oracle::fk;
+use pathcraft_oracle::heightmap::CellRect;
 use pathcraft_oracle::heightmap::Heightmap;
+use std::sync::Arc;
 
 /// The rapid speed of the feed timing when the machine states none above 0, mm/min.
 pub const FALLBACK_RAPID_MM_MIN: f64 = 5000.0;
@@ -66,16 +68,20 @@ pub const MAX_STRIDE: u32 = 256;
 #[derive(Debug, Clone)]
 pub struct Simulation {
     pub setup: String,
-    /// The files in order, as the oracle judged them (one sequence on one stock).
-    pub files: Vec<ProgramFile>,
+    /// The files in order, as the oracle judged them (one sequence on one stock); shared with
+    /// playback's player (`engine::play`).
+    pub files: Arc<[ProgramFile]>,
     /// The oracle's inputs for the setup.
-    pub input: VerifyInput,
+    pub input: Arc<VerifyInput>,
     /// Whether the oracle passed the program.
     pub pass: bool,
     /// The oracle's final stock model; `None` when it could not model the stock.
     pub final_stock: Option<Heightmap>,
     /// The job's machine as the cycle-time estimate needs it, for playback in machine time.
     pub limits: crate::cycle_time::Limits,
+    /// Playback's resumable stock (`sim.advance`), made on its first call; it goes with the
+    /// simulation when `job.run` replaces it.
+    pub play: Option<Box<crate::play::Play>>,
 }
 
 /// One step of the timeline: a line of a file with at least one move.
@@ -453,7 +459,7 @@ fn build(
         clock: None,
     };
     let mut programs = Vec::with_capacity(sim.files.len());
-    for file in &sim.files {
+    for file in sim.files.iter() {
         programs.push(match gcode::read(&file.text, &profile, &machine, &limits) {
             Ok(p) => Some(p),
             Err(d) => {
@@ -727,4 +733,82 @@ pub fn reduce(hm: &Heightmap, shape: &StockShape, stride: u32) -> Result<StockGr
         heights,
         material_cells,
     })
+}
+
+/// A rectangle of a reduced grid: columns `i..i + nx`, rows `j..j + ny`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GridRect {
+    pub i: usize,
+    pub j: usize,
+    pub nx: usize,
+    pub ny: usize,
+}
+
+/// The cells of the grid reduced by `stride` that cover the oracle cells of `rect`, clamped to
+/// the reduced grid (`nx × ny` of them); `None` for the whole grid.
+pub fn reduced_rect(hm: &Heightmap, stride: u32, rect: Option<CellRect>) -> GridRect {
+    let g = hm.grid;
+    let s = stride.clamp(1, MAX_STRIDE) as usize;
+    let (nx, ny) = (g.nx.div_ceil(s), g.ny.div_ceil(s));
+    match rect {
+        None => GridRect { i: 0, j: 0, nx, ny },
+        Some(r) => {
+            let (i0, i1) = ((r.i0 / s).min(nx), r.i1.div_ceil(s).min(nx));
+            let (j0, j1) = ((r.j0 / s).min(ny), r.j1.div_ceil(s).min(ny));
+            GridRect {
+                i: i0,
+                j: j0,
+                nx: i1.saturating_sub(i0),
+                ny: j1.saturating_sub(j0),
+            }
+        }
+    }
+}
+
+/// The heights of the reported cells of `rect` (on the grid reduced by `stride`), row-major:
+/// each the lowest of the oracle cells it covers, clamped to `[bottom, top]` of the stock box,
+/// as [`reduce`] gives them (the same values, bit for bit).
+pub fn reduce_rect(
+    hm: &Heightmap,
+    shape: &StockShape,
+    stride: u32,
+    rect: GridRect,
+) -> Result<Vec<f32>, CommandError> {
+    let StockShape::Box { min, max } = *shape else {
+        return Err(CommandError::new(
+            code::UNSUPPORTED_AXIS_MODE,
+            "cylindrical stock has no height field (tri-dexel: roadmap M6)",
+        ));
+    };
+    let g = hm.grid;
+    let s = stride.clamp(1, MAX_STRIDE) as usize;
+    let (bottom, top) = (min.z, max.z);
+    let clamp = |h: f32| f64::from(h).clamp(bottom, top) as f32;
+    let src = hm.heights();
+    let mut out = Vec::with_capacity(rect.nx.saturating_mul(rect.ny));
+    for jr in rect.j..rect.j.saturating_add(rect.ny) {
+        let rows = jr.saturating_mul(s)..jr.saturating_add(1).saturating_mul(s).min(g.ny);
+        for ir in rect.i..rect.i.saturating_add(rect.nx) {
+            let cols = ir.saturating_mul(s)..ir.saturating_add(1).saturating_mul(s).min(g.nx);
+            let mut low = f32::INFINITY;
+            for j in rows.clone() {
+                let start = j.saturating_mul(g.nx);
+                let row = src
+                    .get(start.saturating_add(cols.start)..start.saturating_add(cols.end))
+                    .unwrap_or(&[]);
+                if row.len() < cols.len() {
+                    // A cell the map lacks has no material.
+                    low = f32::NEG_INFINITY;
+                }
+                for &h in row {
+                    let h = if h.is_finite() { h } else { f32::NEG_INFINITY };
+                    if h < low {
+                        low = h;
+                    }
+                }
+            }
+            out.push(clamp(low));
+        }
+    }
+    Ok(out)
 }

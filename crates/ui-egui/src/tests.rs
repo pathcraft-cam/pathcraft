@@ -122,6 +122,7 @@ fn a_cli_line_quotes_single_quotes() {
         id: "job.validate".into(),
         params: json!({ "path": "it's.json" }),
         error: None,
+        count: 1,
     };
     assert_eq!(
         r.cli_line(),

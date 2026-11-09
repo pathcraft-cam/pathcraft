@@ -308,6 +308,7 @@ pub fn ui_state(shell: &mut Shell) -> Value {
                 "params": r.params,
                 "error": r.error.as_ref().map(|(c, m)| json!({ "code": c, "message": m })),
                 "cli": r.cli_line(),
+                "count": r.count,
             })
         })
         .collect();
