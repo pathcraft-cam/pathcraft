@@ -126,6 +126,46 @@ pub struct SimPath {
     pub tool_changes: Vec<ToolFrom>,
     /// The chord tolerance used, mm.
     pub tolerance: f64,
+    /// Base64 of little-endian `f32`, one per segment: the seconds of machine time its motion
+    /// takes (0 for a jump), so playback runs in real time; `timing` says by which model.
+    pub seconds_f32: String,
+    /// Where the tool rests (dwells), in program order.
+    pub waits: Vec<SimWait>,
+    pub timing: SimTiming,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct SimWait {
+    /// The tool rests after this many segments (0: at the program start).
+    pub segments: usize,
+    pub seconds: f64,
+}
+
+/// Where playback's times come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TimingModel {
+    /// The cycle-time estimate, as `job.run`'s `cycle_time` (each move's share of its
+    /// acceleration-limited profile, each dwell).
+    Estimate,
+    /// No estimate (`reason`): each move's length over its programmed feed, rapids at
+    /// `rapid_mm_min`, dwells as programmed.
+    Feed,
+}
+
+/// Playback's clock: where its times come from and the program's machine time.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct SimTiming {
+    pub model: TimingModel,
+    /// The program's machine time: every segment's and every rest's seconds (tool changes and
+    /// pauses are not timed), rounded to 0.001.
+    pub total_s: f64,
+    /// With `feed`: the rapid speed used, mm/min (the machine's `rapid_estimate`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rapid_mm_min: Option<f64>,
+    /// With `feed`: why there is no estimate.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -207,6 +247,41 @@ fn u32_le(values: impl Iterator<Item = usize>) -> Result<Vec<u8>, CommandError> 
     Ok(out)
 }
 
+/// The timing of a timed timeline; a note when it is length over feed.
+fn timing(t: &sim::Timeline, diagnostics: &mut Vec<Diagnostic>) -> SimTiming {
+    let total_s = (t.total_seconds() * 1000.0).round() / 1000.0;
+    match &t.timing {
+        Some(sim::Timing::Feed {
+            rapid_mm_min,
+            reason,
+        }) => {
+            diagnostics.push(Diagnostic::new(
+                Severity::Info,
+                PLAYBACK_BY_FEED,
+                format!(
+                    "playback times are each move's length over its programmed feed, rapids at {rapid_mm_min} mm/min, because there is no cycle-time estimate: {reason}"
+                ),
+                None,
+            ));
+            SimTiming {
+                model: TimingModel::Feed,
+                total_s,
+                rapid_mm_min: Some(*rapid_mm_min),
+                reason: Some(reason.clone()),
+            }
+        }
+        _ => SimTiming {
+            model: TimingModel::Estimate,
+            total_s,
+            rapid_mm_min: None,
+            reason: None,
+        },
+    }
+}
+
+/// The note that playback runs by length over feed (no cycle-time estimate).
+pub const PLAYBACK_BY_FEED: &str = "playback_by_feed";
+
 impl Command for Stock {
     const ID: &'static str = "sim.stock";
     type Params = StockParams;
@@ -229,8 +304,10 @@ impl Command for Stock {
                    error, never a cut-off grid. The path (`include_path`) is the program read \
                    with the dialect's profile and the oracle's forward kinematics, arcs as chords \
                    within `tolerance`, with each step's file and line so a G-code view can \
-                   follow. Bulk arrays are base64 of little-endian numbers. No G-code is returned \
-                   or written."
+                   follow, and each segment's seconds of machine time (`seconds_f32`, `waits`) \
+                   from the cycle-time estimate of `job.run`, or, where there is none, from \
+                   length over feed (`timing` says which and why). Bulk arrays are base64 of \
+                   little-endian numbers. No G-code is returned or written."
                 .into(),
             read_only: true,
             examples: vec![
@@ -326,6 +403,7 @@ impl Command for Stock {
             let c = pipeline::check_setup(ctx, &loaded, Some(&setup_id))?;
             diagnostics.extend(c.generated.diagnostics);
             let (files, pass, final_stock) = c.judged.playback_parts();
+            let limits = crate::cycle_time::Limits::of_machine(pipeline::machine(ctx, &loaded)?);
             ctx.session.simulations.insert(
                 key.clone(),
                 Simulation {
@@ -334,6 +412,7 @@ impl Command for Stock {
                     input: c.input,
                     pass,
                     final_stock,
+                    limits,
                 },
             );
             diagnostics.push(Diagnostic::new(
@@ -350,7 +429,12 @@ impl Command for Stock {
             .simulations
             .get(&key)
             .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no simulation"))?;
-        let timeline = sim::timeline(sim, tol, max_segments)?;
+        let include_path = p.include_path.unwrap_or(true);
+        let timeline = if include_path {
+            sim::timed_timeline(sim, tol, max_segments)?
+        } else {
+            sim::timeline(sim, tol, max_segments)?
+        };
         diagnostics.extend(timeline.diagnostics.iter().cloned());
         let steps = timeline.steps.len();
         let at = p.at.unwrap_or(steps);
@@ -465,7 +549,7 @@ impl Command for Stock {
                 flute_length: t.flute_length,
             })
             .collect();
-        let path = if p.include_path.unwrap_or(true) {
+        let path = if include_path {
             let mut pts = Vec::with_capacity(timeline.points.len().saturating_mul(24));
             for q in &timeline.points {
                 for v in [
@@ -492,6 +576,19 @@ impl Command for Stock {
                     .map(|&(step, tool)| ToolFrom { step, tool })
                     .collect(),
                 tolerance: tol,
+                seconds_f32: base64::encode(
+                    &timeline
+                        .seconds
+                        .iter()
+                        .flat_map(|&s| (s as f32).to_le_bytes())
+                        .collect::<Vec<u8>>(),
+                ),
+                waits: timeline
+                    .waits
+                    .iter()
+                    .map(|&(segments, seconds)| SimWait { segments, seconds })
+                    .collect(),
+                timing: timing(&timeline, &mut diagnostics),
             })
         } else {
             None

@@ -504,3 +504,179 @@ fn strides_fit_the_cap_or_say_which_would() {
     assert!(e.message.contains("stride 2 fits"), "{}", e.message);
     assert!(sim::pick_stride(100_000, 100_000, None, 1).is_err());
 }
+
+/// The sum of a timeline's segment and rest times, s.
+fn seconds_of(path: &Value) -> f64 {
+    let moves: f64 = f32s(&path["seconds_f32"])
+        .iter()
+        .map(|&s| f64::from(s))
+        .sum();
+    let rests: f64 = path["waits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["seconds"].as_f64().unwrap())
+        .sum();
+    moves + rests
+}
+
+/// M2e.3: playback's times are the cycle-time estimate's, so the simulation runs as long as the
+/// Verify tab says: every segment's and rest's time add up to `job.run`'s `cycle_time`.
+#[test]
+fn playback_times_add_up_to_the_cycle_time_estimate() {
+    let (mut ctx, _) = block_ctx(&[]);
+    let run = Registry::new()
+        .invoke(&mut ctx, "job.run", json!({ "path": JOB }))
+        .unwrap();
+    let total = run["value"]["cycle_time"]["total_s"].as_f64().unwrap();
+    assert!(total > 10.0, "{total}");
+    let v = call(&mut ctx, json!({ "path": JOB, "at": 0 })).unwrap();
+    assert!(!has_code(&v, "playback_by_feed"), "{}", v["diagnostics"]);
+    let path = &v["value"]["path"];
+    assert_eq!(path["timing"]["model"], json!("estimate"));
+    assert!(path["timing"].get("reason").is_none());
+    let seconds = f32s(&path["seconds_f32"]);
+    assert_eq!(seconds.len() as u64, path["segments"].as_u64().unwrap());
+    assert!(seconds.iter().all(|s| s.is_finite() && *s >= 0.0));
+    // A jump to the next file's start is not a move: it takes no time.
+    let classes = base64::decode(path["classes_u8"].as_str().unwrap()).unwrap();
+    for (c, s) in classes.iter().zip(&seconds) {
+        if *c == sim::seg::JUMP {
+            assert_eq!(*s, 0.0);
+        }
+    }
+    let sum = seconds_of(path);
+    assert!((sum - total).abs() < 2e-3, "{sum} {total}");
+    assert!((path["timing"]["total_s"].as_f64().unwrap() - total).abs() < 2e-3);
+    // Stocks alone come without a path, so without times.
+    let v = call(
+        &mut ctx,
+        json!({ "path": JOB, "at": 1, "include_path": false }),
+    )
+    .unwrap();
+    assert!(v["value"].get("path").is_none());
+}
+
+/// A simulation of the block job with `text` as its one file.
+fn block_sim_with(text: &str) -> sim::Simulation {
+    let (mut ctx, _) = block_ctx(&[]);
+    call(&mut ctx, json!({ "path": JOB, "include_path": false })).unwrap();
+    let mut s = ctx.session.simulations.values().next().cloned().unwrap();
+    s.files = vec![pathcraft_oracle::ProgramFile {
+        name: "T1".into(),
+        text: text.as_bytes().to_vec(),
+        tool: Some(1),
+    }];
+    s
+}
+
+const PRE: &str = "G21\nG17 G90 G91.1 G94\nG54\nM3 S18000\n";
+
+/// M2e.3: each move's estimated time is spread over its segments by their length (the chords of
+/// an arc, all of one length here, take equal shares); a dwell is a rest where the tool is,
+/// before the first move too; the whole is the estimate's total.
+#[test]
+fn a_move_s_time_is_spread_over_its_chords_and_dwells_rest() {
+    let text = format!(
+        "{PRE}G4 P1.5\nG0 X10 Y10\nG1 Z-1 F300\nG2 X20 Y10 I5 J0 F600\nG4 P0.5\nG0 Z5\nM30\n"
+    );
+    let s = block_sim_with(&text);
+    let t = sim::timed_timeline(&s, 0.01, 1_000_000).unwrap();
+    assert_eq!(t.timing, Some(sim::Timing::Estimate));
+    assert_eq!(t.seconds.len(), t.classes.len());
+    // The estimate of the same events, event by event.
+    let profile = pathcraft_gcode::Profile {
+        strict: true,
+        ..s.input.dialect.clone()
+    };
+    let events = pathcraft_gcode::read(
+        text.as_bytes(),
+        &profile,
+        &sim::reader_machine(&s.input),
+        &pathcraft_gcode::Limits::default(),
+    )
+    .unwrap()
+    .events;
+    let (estimate, times) =
+        crate::cycle_time::estimate_events(&[("T1", &events[..])], &s.limits).unwrap();
+    let of = |pred: fn(&pathcraft_gcode::EventKind) -> bool| {
+        let i = events.iter().position(|e| pred(&e.kind)).unwrap();
+        times[0][i]
+    };
+    let arc_time = of(|k| matches!(k, pathcraft_gcode::EventKind::Arc { .. }));
+    let plunge_time = of(|k| matches!(k, pathcraft_gcode::EventKind::Linear { .. }));
+    // Steps: the rapid, the plunge, the arc, the rapid up.
+    assert_eq!(t.steps.len(), 4);
+    let plunge = &t.seconds[t.steps[0].end..t.steps[1].end];
+    assert_eq!(plunge, [plunge_time]);
+    let arc = &t.seconds[t.steps[1].end..t.steps[2].end];
+    assert!(arc.len() > 10, "{}", arc.len());
+    let sum: f64 = arc.iter().sum();
+    assert!((sum - arc_time).abs() < 1e-9, "{sum} {arc_time}");
+    let share = arc_time / arc.len() as f64;
+    assert!(arc.iter().all(|s| (s - share).abs() < 1e-9), "{arc:?}");
+    // The dwells rest at the program start and where the arc ends.
+    assert_eq!(t.waits, [(0, 1.5), (t.steps[2].end, 0.5)]);
+    assert!((t.total_seconds() - estimate.total_s).abs() < 1e-3);
+    let whole = crate::cycle_time::estimate_files(&s.files, &s.input, &s.limits, &[]).unwrap();
+    assert!((t.total_seconds() - whole.total_s).abs() < 1e-3);
+}
+
+/// M2e.3: where there is no estimate (here G95, feed per revolution), a move takes its length
+/// over its programmed feed (G95: per revolution at the spindle's speed; G93: 1/F minutes), a
+/// rapid its length at the machine's rapid estimate, a dwell its seconds, and the result says so.
+#[test]
+fn without_an_estimate_playback_runs_by_length_over_feed() {
+    let text = format!(
+        "{PRE}G0 X10 Y10\nG95\nG1 X40 F0.1\nG94\nG4 P2\nG93\nG1 X50 F12\nG94\nG1 Y40 F600\nM30\n"
+    );
+    let mut s = block_sim_with(&text);
+    s.input.dialect.g95 = true;
+    let t = sim::timed_timeline(&s, 0.01, 1_000_000).unwrap();
+    let Some(sim::Timing::Feed {
+        rapid_mm_min,
+        reason,
+    }) = &t.timing
+    else {
+        panic!("{:?}", t.timing);
+    };
+    assert_eq!(*rapid_mm_min, s.limits.rapid);
+    assert!(
+        reason.contains("G95") && reason.contains("T1 line 7"),
+        "{reason}"
+    );
+    let start = t.points[0].p;
+    let rapid = ((start.x - 10.0) * (start.x - 10.0) + (start.y - 10.0) * (start.y - 10.0)).sqrt()
+        / (rapid_mm_min / 60.0);
+    // 30 mm at 0.1 mm × 18 000 rev/min = 30 mm/s; 1/12 min; 30 mm at 10 mm/s.
+    let want = [rapid, 1.0, 5.0, 3.0];
+    assert_eq!(t.seconds.len(), 4);
+    for (got, want) in t.seconds.iter().zip(want) {
+        assert!((got - want).abs() < 1e-9, "{:?} {want:?}", t.seconds);
+    }
+    assert_eq!(t.waits, [(2, 2.0)]);
+    // Without the machine's limits there is no estimate either.
+    let mut s = block_sim_with(&format!("{PRE}G0 X10 Y10\nG1 X40 F600\nM30\n"));
+    s.limits.axes[0] = None;
+    let t = sim::timed_timeline(&s, 0.01, 1_000_000).unwrap();
+    assert!(
+        matches!(&t.timing, Some(sim::Timing::Feed { reason, .. }) if reason.contains("axis X"))
+    );
+    assert!((t.seconds[1] - 3.0).abs() < 1e-9, "{:?}", t.seconds);
+    // The command says so: the model, the rapid speed, why, and a note.
+    let (mut ctx, _) = block_ctx(&[]);
+    call(&mut ctx, json!({ "path": JOB, "include_path": false })).unwrap();
+    for sim in ctx.session.simulations.values_mut() {
+        sim.limits.axes[2] = None;
+    }
+    let v = call(&mut ctx, json!({ "path": JOB, "at": 0 })).unwrap();
+    assert!(has_code(&v, "playback_by_feed"), "{}", v["diagnostics"]);
+    let timing = &v["value"]["path"]["timing"];
+    assert_eq!(timing["model"], json!("feed"));
+    assert_eq!(timing["rapid_mm_min"], json!(s.limits.rapid));
+    assert!(
+        timing["reason"].as_str().unwrap().contains("axis Z"),
+        "{timing}"
+    );
+    assert!((seconds_of(&v["value"]["path"]) - timing["total_s"].as_f64().unwrap()).abs() < 2e-3);
+}

@@ -16,6 +16,12 @@
 //!   moves that turn a rotary joint) and its arc paths (`oracle::arc`, chords of equal angle).
 //! * A reduced grid takes the lowest height of each `stride × stride` block of cells (min
 //!   pooling), so a cut narrower than a reduced cell still shows.
+//! * Playback runs in machine time (M2e.3, [`timed_timeline`]): each event of the reader takes
+//!   the time the cycle-time estimate gives it (`engine::cycle_time::estimate_events`, the model
+//!   behind the Verify tab's cycle time), spread over its segments (an arc's chords, the pieces
+//!   of a rotary move) by their length; a dwell is a rest where the tool is. Where there is no
+//!   estimate (G95, rotary motion, G28), a move takes its length over the programmed feed and a
+//!   rapid its length over the machine's `rapid_estimate` ([`Timing::Feed`] says why).
 
 use crate::CommandError;
 use crate::Diagnostic;
@@ -32,6 +38,9 @@ use pathcraft_oracle::VerifyInput;
 use pathcraft_oracle::arc::ArcPath;
 use pathcraft_oracle::fk;
 use pathcraft_oracle::heightmap::Heightmap;
+
+/// The rapid speed of the feed timing when the machine states none above 0, mm/min.
+pub const FALLBACK_RAPID_MM_MIN: f64 = 5000.0;
 
 /// Segment kinds in `classes_u8` (low four bits); [`ARC_FLAG`] marks chords of an arc.
 pub mod seg {
@@ -65,6 +74,8 @@ pub struct Simulation {
     pub pass: bool,
     /// The oracle's final stock model; `None` when it could not model the stock.
     pub final_stock: Option<Heightmap>,
+    /// The job's machine as the cycle-time estimate needs it, for playback in machine time.
+    pub limits: crate::cycle_time::Limits,
 }
 
 /// One step of the timeline: a line of a file with at least one move.
@@ -89,6 +100,40 @@ pub struct Timeline {
     pub tools: Vec<(usize, u32)>,
     /// Files the reader rejected (their moves are not simulated; the oracle reports them).
     pub diagnostics: Vec<Diagnostic>,
+    /// With [`timed_timeline`]: the seconds each segment's motion takes (0 for a jump), one per
+    /// segment; empty otherwise.
+    pub seconds: Vec<f64>,
+    /// With [`timed_timeline`]: `(segments, seconds)`, the tool resting after that many
+    /// segments (a dwell), in program order.
+    pub waits: Vec<(usize, f64)>,
+    /// With [`timed_timeline`]: where the times come from.
+    pub timing: Option<Timing>,
+}
+
+/// Where playback's times come from.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Timing {
+    /// The cycle-time estimate (`engine::cycle_time`), as the Verify tab shows it.
+    Estimate,
+    /// No estimate (`reason`): a move takes its length over the programmed feed (G93: `1/F`
+    /// minutes; G95: `F` per revolution at the last spindle speed), a rapid its length at
+    /// `rapid_mm_min`, a dwell its seconds.
+    Feed { rapid_mm_min: f64, reason: String },
+}
+
+impl Timeline {
+    /// The program's time: every segment's and every rest's, s.
+    pub fn total_seconds(&self) -> f64 {
+        self.seconds.iter().sum::<f64>() + self.waits.iter().map(|w| w.1).sum::<f64>()
+    }
+}
+
+/// How the builder times events.
+enum Clock {
+    /// `times[f][i]`: the estimate's seconds of event `i` of file `f`.
+    Estimate(Vec<Vec<f64>>),
+    /// Length over feed; `rapid` mm/s, `rpm` the last spindle speed (G95).
+    Feed { rapid: f64, rpm: f64 },
 }
 
 /// The rotary axes the chain has start at 0, as the oracle's reader assumes (oracle.md §1).
@@ -141,6 +186,7 @@ struct Builder<'a> {
     input: &'a VerifyInput,
     max: usize,
     t: Timeline,
+    clock: Option<Clock>,
 }
 
 impl Builder<'_> {
@@ -244,9 +290,152 @@ impl Builder<'_> {
     }
 }
 
+impl Builder<'_> {
+    /// The time of event `ev` (index `i` of file `fi`) whose segments are `from..` (a jump among
+    /// them takes none): the estimate's or length over feed, spread over the segments by their
+    /// length; a time without a segment to spread it on is a rest where the tool is.
+    fn time(&mut self, fi: usize, i: usize, ev: &gcode::Event, from: usize) {
+        let Some(clock) = self.clock.as_mut() else {
+            return;
+        };
+        let to = self.t.classes.len();
+        let points = &self.t.points;
+        let lengths: Vec<f64> = (from..to)
+            .map(
+                |s| match (self.t.classes.get(s), points.get(s), points.get(s + 1)) {
+                    (Some(&c), Some(a), Some(b)) if c != seg::JUMP => (b.p - a.p).length(),
+                    _ => 0.0,
+                },
+            )
+            .collect();
+        let moving: Vec<bool> = (from..to)
+            .map(|s| self.t.classes.get(s).is_some_and(|&c| c != seg::JUMP))
+            .collect();
+        let length: f64 = lengths.iter().sum();
+        let seconds = match clock {
+            Clock::Estimate(times) => times.get(fi).and_then(|t| t.get(i)).copied().unwrap_or(0.0),
+            Clock::Feed { rapid, rpm } => feed_seconds(&ev.kind, length, *rapid, rpm),
+        };
+        self.t.seconds.resize(to, 0.0);
+        let seconds = if seconds.is_finite() && seconds > 0.0 {
+            seconds
+        } else {
+            return;
+        };
+        let count = moving.iter().filter(|&&m| m).count();
+        let Some(slots) = self.t.seconds.get_mut(from..to) else {
+            return;
+        };
+        if count == 0 {
+            match self.t.waits.last_mut() {
+                Some((at, s)) if *at == to => *s += seconds,
+                _ => self.t.waits.push((to, seconds)),
+            }
+        } else if length > 0.0 {
+            for (slot, l) in slots.iter_mut().zip(&lengths) {
+                *slot = seconds * l / length;
+            }
+        } else {
+            for (slot, m) in slots.iter_mut().zip(&moving) {
+                if *m {
+                    *slot = seconds / count as f64;
+                }
+            }
+        }
+    }
+}
+
+/// Length over the programmed feed (module docs), s; updates the spindle speed G95 runs at.
+fn feed_seconds(kind: &EventKind, length: f64, rapid: f64, rpm: &mut f64) -> f64 {
+    let over = |speed: f64| {
+        if speed.is_finite() && speed > 0.0 {
+            length / speed
+        } else {
+            length / rapid
+        }
+    };
+    match kind {
+        EventKind::Rapid { .. } => length / rapid,
+        EventKind::Linear { f, feed_mode, .. } | EventKind::Arc { f, feed_mode, .. } => {
+            match feed_mode {
+                gcode::FeedMode::PerMinute => over(f / 60.0),
+                gcode::FeedMode::InverseTime if f.is_finite() && *f > 0.0 => 60.0 / f,
+                gcode::FeedMode::InverseTime => over(0.0),
+                gcode::FeedMode::PerRevolution => over(f * *rpm / 60.0),
+            }
+        }
+        EventKind::Dwell { seconds } => *seconds,
+        EventKind::Spindle { rpm: r, .. } => {
+            *rpm = *r;
+            0.0
+        }
+        _ => 0.0,
+    }
+}
+
+/// How `sim` is timed: the estimate's times of the programs read, or length over feed with the
+/// reason there is no estimate.
+fn clock(sim: &Simulation, programs: &[Option<gcode::Program>]) -> (Clock, Timing) {
+    let files: Vec<(&str, &[gcode::Event])> = sim
+        .files
+        .iter()
+        .zip(programs)
+        .map(|(f, p)| {
+            (
+                f.name.as_str(),
+                p.as_ref().map_or(&[][..], |p| &p.events[..]),
+            )
+        })
+        .collect();
+    match crate::cycle_time::estimate_events(&files, &sim.limits) {
+        Ok((_, times)) => (Clock::Estimate(times), Timing::Estimate),
+        Err(e) => {
+            let rapid = sim.limits.rapid;
+            let rapid = if rapid.is_finite() && rapid > 0.0 {
+                rapid
+            } else {
+                FALLBACK_RAPID_MM_MIN
+            };
+            let place = match (&e.file, e.line) {
+                (Some(f), Some(l)) => format!(" ({f} line {l})"),
+                (Some(f), None) => format!(" ({f})"),
+                _ => String::new(),
+            };
+            (
+                Clock::Feed {
+                    rapid: rapid / 60.0,
+                    rpm: 0.0,
+                },
+                Timing::Feed {
+                    rapid_mm_min: rapid,
+                    reason: format!("{}{place}: {}", e.code, e.message),
+                },
+            )
+        }
+    }
+}
+
 /// The timeline of `sim`: arcs as chords within `tol` mm, at most `max_segments` segments (more
 /// is an error, never a shorter path).
 pub fn timeline(sim: &Simulation, tol: f64, max_segments: usize) -> Result<Timeline, CommandError> {
+    build(sim, tol, max_segments, false)
+}
+
+/// [`timeline`] with the time of each segment and rest (module docs).
+pub fn timed_timeline(
+    sim: &Simulation,
+    tol: f64,
+    max_segments: usize,
+) -> Result<Timeline, CommandError> {
+    build(sim, tol, max_segments, true)
+}
+
+fn build(
+    sim: &Simulation,
+    tol: f64,
+    max_segments: usize,
+    timed: bool,
+) -> Result<Timeline, CommandError> {
     let input = &sim.input;
     let profile = gcode::Profile {
         strict: true,
@@ -261,19 +450,12 @@ pub fn timeline(sim: &Simulation, tol: f64, max_segments: usize) -> Result<Timel
         input,
         max: max_segments,
         t: Timeline::default(),
+        clock: None,
     };
-    for (fi, file) in sim.files.iter().enumerate() {
-        let first_step = b.t.steps.len();
-        match file.tool {
-            Some(t) => b.t.tools.push((first_step, t)),
-            None => {
-                if let (1, Some(&t)) = (input.tools.len(), input.tools.keys().next()) {
-                    b.t.tools.push((first_step, t));
-                }
-            }
-        }
-        let program = match gcode::read(&file.text, &profile, &machine, &limits) {
-            Ok(p) => p,
+    let mut programs = Vec::with_capacity(sim.files.len());
+    for file in &sim.files {
+        programs.push(match gcode::read(&file.text, &profile, &machine, &limits) {
+            Ok(p) => Some(p),
             Err(d) => {
                 b.t.diagnostics.push(Diagnostic::new(
                     Severity::Warning,
@@ -289,11 +471,33 @@ pub fn timeline(sim: &Simulation, tol: f64, max_segments: usize) -> Result<Timel
                         column: Some(d.column),
                     }),
                 ));
-                continue;
+                None
             }
+        });
+    }
+    if timed {
+        let (clock, timing) = clock(sim, &programs);
+        b.clock = Some(clock);
+        b.t.timing = Some(timing);
+    }
+    for (fi, (file, program)) in sim.files.iter().zip(&programs).enumerate() {
+        let first_step = b.t.steps.len();
+        match file.tool {
+            Some(t) => b.t.tools.push((first_step, t)),
+            None => {
+                if let (1, Some(&t)) = (input.tools.len(), input.tools.keys().next()) {
+                    b.t.tools.push((first_step, t));
+                }
+            }
+        }
+        let Some(program) = program else {
+            continue;
         };
-        for ev in &program.events {
-            if b.event(ev, tol, &file.name)? {
+        for (i, ev) in program.events.iter().enumerate() {
+            let from = b.t.classes.len();
+            let moved = b.event(ev, tol, &file.name)?;
+            b.time(fi, i, ev, from);
+            if moved {
                 let end = b.t.classes.len();
                 match b.t.steps.last_mut() {
                     Some(s) if s.file == fi && s.line == ev.line => s.end = end,
@@ -305,6 +509,10 @@ pub fn timeline(sim: &Simulation, tol: f64, max_segments: usize) -> Result<Timel
                 }
             }
         }
+    }
+    if timed {
+        let n = b.t.classes.len();
+        b.t.seconds.resize(n, 0.0);
     }
     if b.t.points.is_empty() {
         b.t.points

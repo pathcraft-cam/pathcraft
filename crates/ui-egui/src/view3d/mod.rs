@@ -711,7 +711,7 @@ impl View3d {
             playback: self
                 .playback
                 .as_deref()
-                .map(|p| (&p.data, p.data.segments_at(p.player.position()))),
+                .map(|p| (&p.data, p.segments_shown())),
         };
         self.pick
             .as_mut()?
@@ -1239,10 +1239,7 @@ impl View3d {
                     generation: self.generation,
                     hidden: self.hidden.clone(),
                     show_part: self.show_part,
-                    upto: self
-                        .playback
-                        .as_deref()
-                        .map(|p| p.data.segments_at(p.player.position())),
+                    upto: self.playback.as_deref().map(|p| p.segments_shown()),
                     focus: self.op_focus(),
                     choosing: self.choosing.as_ref().map(|c| c.part.clone()),
                     kinds: self.filter.kinds(),

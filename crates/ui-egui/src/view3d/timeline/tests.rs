@@ -29,6 +29,7 @@ fn data(lines: &[u32]) -> SimData {
         step_lines: lines.to_vec(),
         tool_changes: vec![(0, 1)],
         max_stocks: 16,
+        ..SimData::default()
     }
 }
 

@@ -476,3 +476,42 @@ fn gcode_verify_returns_the_estimate() {
     assert!(t.get("ops").is_none());
     assert!(v["value"]["report"].get("cycle_time").is_none());
 }
+
+/// M2e.3: each event's time, for playback: a move's profile time, a dwell's seconds, nothing for
+/// the rest; together the unrounded total.
+#[test]
+fn each_event_has_its_share_of_the_total() {
+    let text = "G0 X10\nG1 X20 F600\nG4 P2\nM5\nG1 X30 F600";
+    let events = events(text, &gcode::Machine::three_axis(Vec3::ZERO));
+    let (total, times) = estimate_events(&[("t.nc", &events[..])], &limits()).unwrap();
+    assert_eq!(times.len(), 1);
+    assert_eq!(times[0].len(), events.len());
+    let one = run(text);
+    let sum: f64 = times[0].iter().sum();
+    close(sum, one.cutting + one.rapid + one.dwell);
+    assert!((sum - total.total_s).abs() <= 5e-4);
+    let kinds: Vec<f64> = events
+        .iter()
+        .zip(&times[0])
+        .filter(|(e, _)| matches!(e.kind, EventKind::Rapid { .. }))
+        .map(|(_, t)| *t)
+        .collect();
+    close(kinds.iter().sum(), one.rapid);
+    for (e, t) in events.iter().zip(&times[0]) {
+        match e.kind {
+            EventKind::Dwell { seconds } => close(*t, seconds),
+            EventKind::Rapid { .. } | EventKind::Linear { .. } => assert!(*t > 0.0),
+            _ => assert_eq!(*t, 0.0),
+        }
+    }
+    // An event without an estimate is an error, as for the whole estimate.
+    let g95 = gcode::read(
+        b"M3 S1000\nG95\nG1 X10 F0.1",
+        &Profile::rs274ngc().lenient(),
+        &gcode::Machine::three_axis(Vec3::ZERO),
+        &gcode::Limits::default(),
+    )
+    .unwrap()
+    .events;
+    assert!(estimate_events(&[("t.nc", &g95[..])], &limits()).is_err());
+}
