@@ -1078,3 +1078,86 @@ fn the_clock_plays_in_machine_time() {
     let shown = clock_text(p.player.time(), total);
     h.get_by_label(&shown);
 }
+
+/// M2e.4: the stock's state in the bar. Paused, only the position's stock is current; playing,
+/// one behind it by less than the gap between the stocks asked for is the stock following.
+#[test]
+fn the_stock_shown_follows_within_a_gap_while_playing() {
+    // 100 steps of half a second each, at step 40 (20 s).
+    let times: Vec<f64> = (0..=100).map(|k| f64::from(k) * 0.5).collect();
+    let mut player = Player::timed(times.into(), 50.0, 40);
+    let mut policy = StockPolicy::default();
+    assert_eq!(policy.stock_state(&player, 40, 16), StockState::Following);
+    assert_eq!(policy.stock_state(&player, 39, 16), StockState::Updating);
+    // A stock past the position is never the position's.
+    assert_eq!(policy.stock_state(&player, 41, 16), StockState::Updating);
+    // The gap is the clock's look-ahead: at 10× a request every 2 s runs 20 s of the program,
+    // 40 steps, which 16 stocks cover every 3 steps.
+    player.set_speed(10.0);
+    player.play();
+    policy.cost = 0.5;
+    assert_eq!(player.steps_in(2.0), 40);
+    let gap = policy.gap(&player, 16);
+    assert_eq!(gap, 3, "40 steps over 16 stocks");
+    assert_eq!(
+        policy.stock_state(&player, 40 - 2, 16),
+        StockState::Following
+    );
+    assert_eq!(
+        policy.stock_state(&player, 40 - 3, 16),
+        StockState::Updating
+    );
+    assert_eq!(policy.stock_state(&player, 41, 16), StockState::Updating);
+    // Stocks on demand only: late is late, playing or not.
+    policy.cost = 5.0;
+    assert_eq!(policy.stock_state(&player, 39, 16), StockState::OnDemand);
+    assert_eq!(policy.stock_state(&player, 40, 16), StockState::Following);
+    player.pause();
+    assert_eq!(policy.stock_state(&player, 39, 16), StockState::OnDemand);
+}
+
+/// M2e.4, the owner's flicker: playing, the line under the controls stays where it is and says
+/// the same thing from frame to frame. Before, *Refresh stock* stood in front of the text on
+/// every frame whose step had no stock of its own and went on the next with one, so the text
+/// jumped sideways by the button's width and changed colour many times a second.
+#[test]
+fn the_line_under_the_controls_is_steady_while_playing() {
+    let mut h = shell_with(two_ops_job());
+    h.get_by_label("Calculate all").click();
+    h.run();
+    h.get_by_label("Simulate").click();
+    h.run();
+    let steps = h.state().view().playback().unwrap().player.steps();
+    let line = |h: &Harness<'_, Shell>| h.get_by_label_contains(" · Stock after step").rect();
+    let left = line(&h).left();
+    // In machine time at 20×: a few steps a frame, so stocks come every other step.
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, SPEED)
+        .click();
+    h.run();
+    h.get_by_label("20×").click();
+    h.run();
+    h.get_by_label("Play").click();
+    h.step();
+    let mut frames = Vec::new();
+    while h.state().view().playback().unwrap().player.playing() {
+        h.step();
+        let p = h.state().view().playback().unwrap();
+        frames.push((
+            p.player.position(),
+            p.stock.at,
+            line(&h).left(),
+            h.query_by_label(REFRESH).is_some(),
+        ));
+        assert!(frames.len() < 1000, "playing does not end");
+    }
+    assert!(frames.len() > 6, "{frames:?}");
+    assert_eq!(frames.last().map(|f| f.0), Some(steps));
+    assert!(frames.iter().all(|f| f.2 == left), "{frames:?}");
+    // The stock follows: it is the step's own or less than a gap behind on every frame but the
+    // one before a request when the batch has run out. The harness runs 4 frames a second, so a
+    // request seems to take a frame (0.25 s) and the next waits a second (4 × that): a late
+    // frame comes at most once a request, never two in a row.
+    let late: Vec<usize> = (0..frames.len()).filter(|&i| frames[i].3).collect();
+    assert!(late.len() <= 2, "{frames:?}");
+    assert!(late.windows(2).all(|w| w[1] > w[0] + 1), "{frames:?}");
+}

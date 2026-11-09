@@ -8,9 +8,9 @@
 //! Nothing here simulates: the stock is the oracle's, never the preview's. The parts are
 //! GPU-independent and tested without one: [`SimData::from_value`] and
 //! [`StockField::from_value`] decode and check the result, [`Player`] is the playback state
-//! machine, [`StockPolicy`] decides when to ask and [`stock_batch`] for which steps,
-//! [`StockCache`] keeps the stocks, and [`build_path`], [`field_mesh`] and [`tool_lines`] make
-//! the vertex data the GPU draws.
+//! machine, [`StockPolicy`] decides when to ask, [`stock_batch`] for which steps and
+//! [`StockState`] what the bar says of the stock shown, [`StockCache`] keeps the stocks, and
+//! [`build_path`], [`field_mesh`] and [`tool_lines`] make the vertex data the GPU draws.
 //!
 //! Playback runs in machine time (M2e.3): `sim.stock` gives each segment's seconds and each
 //! rest (dwell) from the cycle-time estimate the Verify tab shows, or by length over feed where
@@ -823,8 +823,8 @@ impl Player {
 /// rested [`StockPolicy::SETTLE`] on a step without a stock; playing, once no stock is kept for
 /// the next [`StockPolicy::gap`] steps, at most every [`StockPolicy::PLAY_INTERVAL`] seconds and
 /// never more often than four times what the last request took. Once a request has taken longer
-/// than [`StockPolicy::AUTO_MAX`], stocks are asked for only on the user's *Update stock* (a long
-/// program: the oracle needs seconds); the stocks kept are still shown.
+/// than [`StockPolicy::AUTO_MAX`], stocks are asked for only on the user's *Refresh stock* (a
+/// long program: the oracle needs seconds); the stocks kept are still shown.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct StockPolicy {
     /// When the position last changed, s (egui's clock).
@@ -893,6 +893,28 @@ impl StockPolicy {
         }
     }
 
+    /// What the stock shown, the oracle's after `shown` steps, is to the position (M2e.4).
+    /// Playing, stocks come every [`StockPolicy::gap`] steps (the clock's look-ahead over the
+    /// time between requests, [`Player::steps_in`], over a batch), so the one shown is behind the
+    /// position by less than a gap on most frames: that is the stock following, as current as
+    /// paused on its step. Only a stock farther behind is late, so the bar's line does not
+    /// change on every frame the position passes a step with a stock and the next without.
+    pub fn stock_state(&self, player: &Player, shown: usize, n: usize) -> StockState {
+        let k = player.position();
+        let following = match k.checked_sub(shown) {
+            Some(0) => true,
+            Some(behind) => player.playing() && self.automatic() && behind < self.gap(player, n),
+            None => false,
+        };
+        if following {
+            StockState::Following
+        } else if self.automatic() {
+            StockState::Updating
+        } else {
+            StockState::OnDemand
+        }
+    }
+
     /// How long until [`StockPolicy::want`] may say yes, s (for a repaint).
     pub fn wait(&self, player: &Player, now: f64) -> f64 {
         let due = if player.playing() {
@@ -902,6 +924,17 @@ impl StockPolicy {
         };
         (due - now).max(0.0)
     }
+}
+
+/// What the playback bar says of the stock shown ([`StockPolicy::stock_state`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StockState {
+    /// The position's stock, or, playing, the one the stocks every gap steps put just behind it.
+    Following,
+    /// Late, and asked for by itself once the position settles or the next request is due.
+    Updating,
+    /// Late, and asked for only on *Refresh stock* (requests take too long to follow).
+    OnDemand,
 }
 
 /// The steps to ask the oracle's stock for in one request at the position: playing, every
@@ -1687,23 +1720,25 @@ impl View3d {
         }
         p.show_kept(&mut self.generation);
         // One line: where playback is, which step the stock is for, and the verdict on a
-        // failing program, cut at the bar's width with the whole of it in its tooltip.
+        // failing program, cut at the bar's width with the whole of it in its tooltip. The text
+        // starts at the bar's left edge and *Refresh stock*, when the stock is late, sits at the
+        // right end, so the text stays put when the button comes or goes (M2e.4).
         let mut update = false;
-        ui.horizontal(|ui| {
+        let n = p.batch_size();
+        let state = p.policy.stock_state(&p.player, p.stock.at, n);
+        let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(row, rtl, |ui| {
             let mut parts = vec![(step_text(p, k), crate::theme::color::TEXT)];
-            if p.stock.at == k {
-                parts.push((format!("Stock after step {k}"), crate::theme::color::LABEL));
-            } else {
-                let note = if p.policy.automatic() {
-                    "updating"
-                } else {
-                    "not this step"
-                };
+            let note = match state {
+                StockState::Following => None,
+                StockState::Updating => Some("updating"),
+                StockState::OnDemand => Some("not this step"),
+            };
+            if let Some(note) = note {
                 parts.push((
                     format!("Stock after step {} ({note})", p.stock.at),
                     crate::theme::color::WARNING,
                 ));
-                let n = p.batch_size();
                 let r = ui
                     .add(ActionButton::new(REFRESH).icon(Icon::Reload))
                     .on_hover_text(format!(
@@ -1714,6 +1749,11 @@ impl View3d {
                 if r.clicked() {
                     update = true;
                 }
+            } else {
+                parts.push((
+                    format!("Stock after step {}", p.stock.at),
+                    crate::theme::color::LABEL,
+                ));
             }
             if !p.data.pass {
                 parts.push((
@@ -1730,8 +1770,10 @@ impl View3d {
                 job.append(text, 0.0, egui::TextFormat::simple(font.clone(), *color));
             }
             let whole = job.text.clone();
-            ui.add(egui::Label::new(job).truncate())
-                .on_hover_text(whole);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(job).truncate())
+                    .on_hover_text(whole);
+            });
         });
         if let Some(e) = &p.error {
             ui.colored_label(ui.visuals().error_fg_color, e.clone());
