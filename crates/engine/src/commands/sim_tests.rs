@@ -284,7 +284,7 @@ fn the_timeline_reads_arcs_and_files() {
         text: text.into_bytes(),
         tool: Some(1),
     };
-    s.files = vec![file("T1", a), file("T1b", b), file("T1c", c)];
+    s.files = vec![file("T1", a), file("T1b", b), file("T1c", c)].into();
     let t = sim::timeline(&s, 0.01, 1_000_000).unwrap();
     let lines: Vec<(usize, usize)> = t.steps.iter().map(|s| (s.file, s.line)).collect();
     // `\r\n` and `\r` end lines as for the reader.
@@ -566,7 +566,8 @@ fn block_sim_with(text: &str) -> sim::Simulation {
         name: "T1".into(),
         text: text.as_bytes().to_vec(),
         tool: Some(1),
-    }];
+    }]
+    .into();
     s
 }
 
@@ -631,7 +632,7 @@ fn without_an_estimate_playback_runs_by_length_over_feed() {
         "{PRE}G0 X10 Y10\nG95\nG1 X40 F0.1\nG94\nG4 P2\nG93\nG1 X50 F12\nG94\nG1 Y40 F600\nM30\n"
     );
     let mut s = block_sim_with(&text);
-    s.input.dialect.g95 = true;
+    std::sync::Arc::make_mut(&mut s.input).dialect.g95 = true;
     let t = sim::timed_timeline(&s, 0.01, 1_000_000).unwrap();
     let Some(sim::Timing::Feed {
         rapid_mm_min,

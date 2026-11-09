@@ -46,4 +46,5 @@ pub fn register(r: &mut Registry) {
     r.add::<render::RenderPng>();
     r.add::<view::Scene>();
     r.add::<sim::Stock>();
+    r.add::<sim::Advance>();
 }

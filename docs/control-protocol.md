@@ -87,7 +87,8 @@ When a request could not be read far enough to find its `id`, the response's `id
   `bottom_tab`, `selected_node`, `panels` (each panel's collapsed state and the size the user
   gave it), `setups`, `selected_setup`, `notices`, `status_bar`,
   `messages` (the Messages tab: counts, current and earlier messages, the toast),
-  `command_count`, `log` (every command the UI ran, oldest first, with its `cli` line),
+  `command_count`, `log` (every command the UI ran, oldest first, with its `cli` line and its
+  `count`: a run of playback's `sim.advance` calls is one entry with the last call),
   `open_job` (the `job.get` value, or `null` with no job open) and `open_job_error` (`null`, or
   the `code` and `message` of any other `job.get` failure). `ui_state` in
   `crates/ui-egui/src/control.rs` and `messages_state` in `crates/ui-egui/src/messages.rs` build

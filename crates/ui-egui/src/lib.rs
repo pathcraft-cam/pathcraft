@@ -75,6 +75,19 @@ pub trait Dispatch {
     fn invoke(&mut self, id: &str, params: Value) -> Result<Value, CommandError>;
 }
 
+/// A monotonic clock in seconds, supplied by the front end, that bounds the work of a frame
+/// (playback's stock, M2e.2: `view3d::playback::STOCK_BUDGET`). It decides only how much is
+/// done in a frame, never what a command returns or writes (architecture §10).
+pub trait WorkClock {
+    fn seconds(&self) -> f64;
+}
+
+/// Commands run once or more a frame while playback plays (M2e.2): the Commands tab shows a run
+/// of them, one after another in consecutive frames, as one entry with its count and the last
+/// call, which gives the same result alone (`sim.advance` depends only on its params and the
+/// session's program).
+pub const COLLAPSED: &[&str] = &["sim.advance"];
+
 /// The ribbon tabs (§9.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RibbonTab {
@@ -136,9 +149,13 @@ impl BottomTab {
 #[derive(Debug, Clone, PartialEq)]
 pub struct CommandRecord {
     pub id: String,
+    /// The call's params; for a run of [`COLLAPSED`] calls, the last one's.
     pub params: Value,
     /// `None` on success, else the error code and message.
     pub error: Option<(String, String)>,
+    /// The calls this entry stands for: 1, or a run of [`COLLAPSED`] calls one after another,
+    /// all but the last successful.
+    pub count: usize,
 }
 
 impl CommandRecord {
@@ -163,6 +180,13 @@ pub struct Shell {
     setups: Vec<String>,
     setup: Option<String>,
     log: Vec<CommandRecord>,
+    /// The front end's clock for a frame's work budget; without one, playback's stock gets to
+    /// the clock's step in one call each frame.
+    work_clock: Option<Box<dyn WorkClock>>,
+    /// Frames shown so far, and the frame of the last call logged as a run of [`COLLAPSED`]
+    /// calls: a call of the same id in that frame or the next joins its entry.
+    frame: u64,
+    collapsed_at: Option<u64>,
     /// Problems found while starting (machine library, fonts); shown in the Messages tab, never
     /// dropped.
     notices: Vec<String>,
@@ -241,6 +265,9 @@ impl Shell {
             setups: Vec::new(),
             setup: None,
             log: Vec::new(),
+            work_clock: None,
+            frame: 0,
+            collapsed_at: None,
             notices: Vec::new(),
             command_count: None,
             started: false,
@@ -262,6 +289,12 @@ impl Shell {
             prefs: prefs::PrefsState::default(),
             geometry_mode: None,
         }
+    }
+
+    /// The front end's clock for bounding a frame's work (playback's stock, M2e.2).
+    pub fn with_work_clock(mut self, clock: Box<dyn WorkClock>) -> Self {
+        self.work_clock = Some(clock);
+        self
     }
 
     /// The front end installed the 3D view's GPU renderer (`view3d::gpu::install`).
@@ -355,14 +388,29 @@ impl Shell {
     /// Runs registry command `id` and records it in the Commands tab.
     pub fn call(&mut self, id: &str, params: Value) -> Result<Value, CommandError> {
         let result = self.dispatch.invoke(id, params.clone());
-        self.log.push(CommandRecord {
-            id: id.to_owned(),
-            params,
-            error: result
-                .as_ref()
-                .err()
-                .map(|e| (e.code.clone(), e.message.clone())),
-        });
+        let error = result
+            .as_ref()
+            .err()
+            .map(|e| (e.code.clone(), e.message.clone()));
+        let collapse = COLLAPSED.contains(&id);
+        let recent = self
+            .collapsed_at
+            .is_some_and(|f| self.frame <= f.saturating_add(1));
+        match self.log.last_mut() {
+            // A run of calls made once or more a frame is one entry (`COLLAPSED`).
+            Some(last) if collapse && recent && last.id == id && last.error.is_none() => {
+                last.params = params;
+                last.error = error;
+                last.count = last.count.saturating_add(1);
+            }
+            _ => self.log.push(CommandRecord {
+                id: id.to_owned(),
+                params,
+                error,
+                count: 1,
+            }),
+        }
+        self.collapsed_at = collapse.then_some(self.frame);
         result
     }
 
@@ -401,6 +449,7 @@ impl Shell {
 
     /// Draws the whole window into `ui` (the root `Ui` of the frame).
     pub fn ui(&mut self, ui: &mut Ui) {
+        self.frame = self.frame.wrapping_add(1);
         self.start();
         // The tooltip delay and the hints the preferences ask for (M2c.4).
         self.apply_prefs(ui.ctx());
@@ -409,6 +458,8 @@ impl Shell {
         // The window's close button and the keyboard (M2b.14), before anything is drawn.
         self.close_request(ui.ctx());
         self.shortcuts(ui.ctx());
+        // Playback's clock and the stock at its step, before anything shows the step (M2e.2).
+        self.play_frame(ui.ctx());
         use theme::color;
         use theme::panel_frame;
         // The layout's guard rails (M2b.8): the ribbon and the status bar have fixed heights,
@@ -544,6 +595,8 @@ impl Shell {
         };
         let action = central.inner;
         self.view_action(action);
+        // A control of the bar moved the step: its stock at once.
+        self.follow_stock(ui.ctx());
         self.view_clicks();
         self.follow_playback();
         // The sizes the user dragged the panels to, and the bottom panel opened by a blocking

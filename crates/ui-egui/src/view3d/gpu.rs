@@ -4,7 +4,9 @@
 //! from eframe. The same [`ViewRenderer`] renders without egui for the benchmark
 //! (`examples/view3d_bench.rs`). Simulation playback (M2.6) adds the oracle's stock as a
 //! height-field mesh, the path up to the current step and the tool, from
-//! [`super::playback::PlaybackBuffers`].
+//! [`super::playback::PlaybackBuffers`] and [`super::playback::FieldFrame`]; a change of the
+//! stock rewrites only the rows of the mesh it touched (`queue.write_buffer` at their offsets,
+//! M2e.2).
 //!
 //! Source: the wgpu 30 API documentation (render pipelines, vertex buffers, `LineList` and
 //! `TriangleList` primitives, depth testing) and egui_wgpu's `CallbackTrait` documentation.
@@ -14,6 +16,7 @@ use super::buffers::MESH_VERTEX_BYTES;
 use super::buffers::OpFocus;
 use super::buffers::PALETTE_LEN;
 use super::buffers::SceneBuffers;
+use super::playback::FieldFrame;
 use super::playback::PlaybackBuffers;
 use super::playback::STOCK_VERTEX_BYTES;
 use super::playback::TOOL_VERTICES;
@@ -117,6 +120,8 @@ pub struct PlaybackFrame {
     /// Changes whenever the buffers do.
     pub generation: u64,
     pub buffers: Arc<PlaybackBuffers>,
+    /// The stock's mesh (none for a failing program drawn outside its playback).
+    pub field: Option<FieldFrame>,
     /// Path segments to draw (those run so far).
     pub path_segments: u32,
     /// Draw the simulated stock.
@@ -132,7 +137,17 @@ pub struct PlaybackFrame {
 struct UploadedPlayback {
     generation: u64,
     path: Option<(wgpu::Buffer, wgpu::Buffer)>,
-    field: Option<(wgpu::Buffer, wgpu::Buffer, u32)>,
+}
+
+/// The stock's mesh on the GPU: its vertex and index buffers, index count, and the layout and
+/// version of [`FieldFrame`] they hold.
+struct UploadedField {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    count: u32,
+    layout: u64,
+    version: u64,
+    stock_z: [f32; 2],
 }
 
 /// A scene's buffers on the GPU.
@@ -164,6 +179,7 @@ pub struct ViewRenderer {
     bind: wgpu::BindGroup,
     scene: Option<Uploaded>,
     playback: Option<UploadedPlayback>,
+    field: Option<UploadedField>,
     /// The tool's outline, rewritten each frame.
     tool: wgpu::Buffer,
     target: Option<Target>,
@@ -419,6 +435,7 @@ impl ViewRenderer {
             bind,
             scene: None,
             playback: None,
+            field: None,
             tool,
             target: None,
             max_buffer: limits.max_buffer_size,
@@ -501,8 +518,27 @@ impl ViewRenderer {
         Ok(())
     }
 
-    /// Uploads the playback's buffers unless generation `generation` is already on the GPU.
+    /// Uploads the playback's path unless its generation is already on the GPU, and brings the
+    /// stock's mesh up to the frame's version: the rows changed since the version on the GPU
+    /// (`queue.write_buffer` at their offsets), or the whole mesh when its layout changed or the
+    /// changes do not reach back to it.
     pub fn upload_playback(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &PlaybackFrame,
+    ) -> Result<(), String> {
+        self.upload_path(device, frame.generation, &frame.buffers)?;
+        match &frame.field {
+            Some(f) => self.upload_field(device, queue, f),
+            None => {
+                self.field = None;
+                Ok(())
+            }
+        }
+    }
+
+    fn upload_path(
         &mut self,
         device: &wgpu::Device,
         generation: u64,
@@ -516,11 +552,69 @@ impl ViewRenderer {
             return Ok(());
         }
         self.playback = None;
+        for (what, len) in [("path", b.path.len()), ("path index", b.path_indices.len())] {
+            if len as u64 > self.max_buffer {
+                return Err(format!(
+                    "the {what} buffer needs {len} bytes; this GPU allows {}",
+                    self.max_buffer
+                ));
+            }
+        }
+        let created = guarded(device, || {
+            (b.path_vertices > 1).then(|| {
+                (
+                    init(
+                        device,
+                        "pathcraft playback path",
+                        &b.path,
+                        wgpu::BufferUsages::VERTEX,
+                    ),
+                    init(
+                        device,
+                        "pathcraft playback path indices",
+                        &b.path_indices,
+                        wgpu::BufferUsages::INDEX,
+                    ),
+                )
+            })
+        });
+        let path = created.map_err(|e| format!("uploading the playback: {e}"))?;
+        self.playback = Some(UploadedPlayback { generation, path });
+        Ok(())
+    }
+
+    fn upload_field(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        f: &FieldFrame,
+    ) -> Result<(), String> {
+        let m = &f.mesh;
+        if let Some(up) = self.field.as_mut().filter(|u| u.layout == f.layout)
+            && let Some(rows) = f.rows_since(up.version)
+        {
+            if !rows.is_empty() {
+                let written = guarded(device, || {
+                    if let Some((at, bytes)) = m.vertex_rows(&rows)
+                        && !bytes.is_empty()
+                    {
+                        queue.write_buffer(&up.vertices, at as u64, bytes);
+                    }
+                    if let Some((at, bytes)) = m.square_rows(&rows)
+                        && !bytes.is_empty()
+                    {
+                        queue.write_buffer(&up.indices, at as u64, bytes);
+                    }
+                });
+                written.map_err(|e| format!("updating the stock: {e}"))?;
+            }
+            up.version = f.version;
+            return Ok(());
+        }
+        self.field = None;
         for (what, len) in [
-            ("path", b.path.len()),
-            ("path index", b.path_indices.len()),
-            ("stock", b.field.len()),
-            ("stock index", b.field_indices.len()),
+            ("stock", m.vertices.len()),
+            ("stock index", m.indices.len()),
         ] {
             if len as u64 > self.max_buffer {
                 return Err(format!(
@@ -529,51 +623,30 @@ impl ViewRenderer {
                 ));
             }
         }
-        let init = |label: &str, contents: &[u8], usage: wgpu::BufferUsages| {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(label),
-                contents,
-                usage,
-            })
-        };
-        let created = guarded(device, || {
-            let path = (b.path_vertices > 1).then(|| {
-                (
-                    init(
-                        "pathcraft playback path",
-                        &b.path,
-                        wgpu::BufferUsages::VERTEX,
-                    ),
-                    init(
-                        "pathcraft playback path indices",
-                        &b.path_indices,
-                        wgpu::BufferUsages::INDEX,
-                    ),
-                )
-            });
-            let field = (b.field_index_count > 0).then(|| {
-                (
-                    init(
-                        "pathcraft playback stock",
-                        &b.field,
-                        wgpu::BufferUsages::VERTEX,
-                    ),
-                    init(
-                        "pathcraft playback stock indices",
-                        &b.field_indices,
-                        wgpu::BufferUsages::INDEX,
-                    ),
-                    b.field_index_count,
-                )
-            });
-            (path, field)
+        if m.index_count == 0 {
+            return Ok(());
+        }
+        // COPY_DST: later versions rewrite rows of them in place.
+        let usage = |u: wgpu::BufferUsages| u | wgpu::BufferUsages::COPY_DST;
+        let created = guarded(device, || UploadedField {
+            vertices: init(
+                device,
+                "pathcraft playback stock",
+                &m.vertices,
+                usage(wgpu::BufferUsages::VERTEX),
+            ),
+            indices: init(
+                device,
+                "pathcraft playback stock indices",
+                &m.indices,
+                usage(wgpu::BufferUsages::INDEX),
+            ),
+            count: m.index_count,
+            layout: f.layout,
+            version: f.version,
+            stock_z: m.stock_z,
         });
-        let (path, field) = created.map_err(|e| format!("uploading the playback: {e}"))?;
-        self.playback = Some(UploadedPlayback {
-            generation,
-            path,
-            field,
-        });
+        self.field = Some(created.map_err(|e| format!("uploading the stock: {e}"))?);
         Ok(())
     }
 
@@ -620,7 +693,10 @@ impl ViewRenderer {
         if self.target.as_ref().is_none_or(|t| t.size != size) {
             self.target = Some(self.make_target(device, size));
         }
-        let stock_z = playback.filter(|p| p.show_field).map(|p| p.buffers.stock_z);
+        let stock_z = playback
+            .filter(|p| p.show_field && p.field.is_some())
+            .and(self.field.as_ref())
+            .map(|f| f.stock_z);
         queue.write_buffer(&self.uniforms, 0, &u.bytes_with_stock(stock_z, size));
         let tool_vertices = playback.map_or(0, |p| {
             let n = p.tool.len().min(TOOL_VERTICES * LINE_VERTEX_BYTES);
@@ -683,12 +759,13 @@ impl ViewRenderer {
             return;
         };
         if frame.show_field
-            && let Some((vb, ib, n)) = &up.field
+            && frame.field.is_some()
+            && let Some(f) = &self.field
         {
             pass.set_pipeline(&self.stock);
-            pass.set_vertex_buffer(0, vb.slice(..));
-            pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..*n, 0, 0..1);
+            pass.set_vertex_buffer(0, f.vertices.slice(..));
+            pass.set_index_buffer(f.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..f.count, 0, 0..1);
         }
         pass.set_pipeline(if frame.on_top {
             &self.line_on_top
@@ -828,7 +905,7 @@ impl egui_wgpu::CallbackTrait for ViewCallback {
         });
         let uploaded = r.upload(device, self.generation, &self.buffers);
         let playback = match &self.playback {
-            Some(p) => r.upload_playback(device, p.generation, &p.buffers),
+            Some(p) => r.upload_playback(device, queue, p),
             None => Ok(()),
         };
         let drawn = r.render_with(
@@ -861,6 +938,20 @@ pub fn install(state: &egui_wgpu::RenderState) -> Result<(), String> {
     let r = ViewRenderer::new(&state.device, state.target_format)?;
     state.renderer.write().callback_resources.insert(r);
     Ok(())
+}
+
+/// A buffer holding `contents`.
+fn init(
+    device: &wgpu::Device,
+    label: &str,
+    contents: &[u8],
+    usage: wgpu::BufferUsages,
+) -> wgpu::Buffer {
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some(label),
+        contents,
+        usage,
+    })
 }
 
 #[cfg(test)]

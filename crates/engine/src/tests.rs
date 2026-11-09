@@ -173,6 +173,7 @@ fn command_list_and_describe() {
             "op.update",
             "part.import",
             "part.transform",
+            "sim.advance",
             "sim.render_png",
             "sim.stock",
             "toolpath.generate",

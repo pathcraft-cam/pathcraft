@@ -60,9 +60,6 @@ use std::sync::Arc;
 pub enum ViewAction {
     /// Start playback: `sim.stock` with the path.
     Simulate,
-    /// The oracle's stocks after these step counts, in one pass: `sim.stock` without the path,
-    /// `at` the first, `at_many` the others.
-    SimStock(Vec<usize>),
 }
 
 /// The codes of `view.scene` diagnostics the view does not list above the canvas: the part's
@@ -922,7 +919,10 @@ impl View3d {
             .show(ui, |ui| self.rows_ui(ui))
             .inner;
         match loaded {
-            Some(l) => self.canvas_ui(ui, &l).or(action),
+            Some(l) => {
+                self.canvas_ui(ui, &l);
+                action
+            }
             None if matches!(self.state, ViewState::Empty) => {
                 self.empty_canvas_ui(ui);
                 action
@@ -1141,7 +1141,7 @@ impl View3d {
     /// The canvas, and over its bottom the playback's bar (M2b.22), which returns what needs a
     /// command. The scene is painted under the bar but after it is laid out, so that what the
     /// bar changed this frame (the step) is drawn this frame.
-    fn canvas_ui(&mut self, ui: &mut Ui, l: &Loaded) -> Option<ViewAction> {
+    fn canvas_ui(&mut self, ui: &mut Ui, l: &Loaded) {
         let size = ui.available_size().max(egui::vec2(32.0, 32.0));
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
         let aspect = f64::from(rect.width() / rect.height().max(1.0));
@@ -1159,11 +1159,11 @@ impl View3d {
         self.paint_picks(ui, rect);
         self.paint_overlay(ui, rect);
         self.filter_ui(ui, rect);
-        let action = self.playback_bar(ui, rect);
+        self.playback_bar(ui, rect);
         if !self.gpu {
             #[cfg(not(feature = "wgpu"))]
             let _ = (l, scene);
-            return action;
+            return;
         }
         #[cfg(feature = "wgpu")]
         {
@@ -1215,7 +1215,6 @@ impl View3d {
         }
         #[cfg(not(feature = "wgpu"))]
         let _ = (l, scene);
-        action
     }
 
     /// Hover and click picking (M2b.6). The hover pick is computed again only when the

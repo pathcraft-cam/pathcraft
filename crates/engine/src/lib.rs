@@ -24,6 +24,7 @@ pub mod explain;
 mod load;
 pub use load::PartGeom;
 mod pipeline;
+pub mod play;
 pub mod preview;
 pub mod sha256;
 pub mod sim;
