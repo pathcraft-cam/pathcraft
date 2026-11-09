@@ -1004,7 +1004,11 @@ show (programs, failing ones included, or an operation's area) and write no G-co
 * `sim.stock` is simulation playback from the oracle's stock model, never from the preview: the
   stock after the first k steps of the program the oracle judged is the oracle's own
   (`stock_snapshots`; oracle.md §2 step 3, "Snapshots"), with the path as the oracle reads it
-  (`engine::sim`). The engine simulates nothing itself.
+  (`engine::sim`). `sim.advance` gives the same stocks step by step: the session keeps the
+  oracle's resumable stock (`StockPlayer`, oracle.md §2 step 3, "Playback") per playback with
+  keyframes within a memory budget to go back from, and returns only the cells changed from the
+  stock the caller has; its result depends only on its params (`engine::play`). The engine
+  simulates nothing itself.
 
 **Editing** (`engine::edit`, `commands/edit.rs`). The session holds at most one job open for
 editing, with its undo and redo stacks (`job.new`, `job.open`, `job.get`, `job.save`). Opening
@@ -1105,7 +1109,7 @@ the reason.
 `GESTURES` (a drag or a key without a button) give each action's label and the registry ids it runs
 (with `on_failure` after `verification_failed`). Everything else is classified too: `OPENERS` (open
 an editor), `PLAYBACK`, `READS` (`job.get`, `view.scene`), `ON_LEAVE` (`job.validate`), `REFERENCES`
-(`job.references` when an item's name changes), `FOLLOW` (`sim.stock` for a playback's stocks),
+(`job.references` when an item's name changes), `FOLLOW` (`sim.advance` for a playback's stock),
 `CUT_REGION` (`op.region` while an operation's geometry is chosen), `START`, and the host-local
 actions in `LOCAL` and `LOCAL_PREFIXES`. A local action changes only what is shown or held in a form
 (selection, the job tree's rows and placeholders, the camera, masks, filters, panels, preferences,
@@ -1113,8 +1117,10 @@ Cancel, Acknowledge, copy), or asks the desktop for something outside the regist
 through `FileManager`, like the file dialog); it never changes the job or writes a file other than
 the app's own settings (below, "Files and dialogs"). Each command the shell runs is logged in the
 Commands tab as `pathcraft-cli call <id> '<params>'` and as MCP `tools/call` params, copyable; that
-tab and the command lines in tooltips stay (D60). The one command run unlogged is the control
-channel's `ui.state` reading the job (`job.get`, which changes nothing).
+tab and the command lines in tooltips stay (D60). A run of the calls playback makes each frame
+(`COLLAPSED`: `sim.advance`) is one entry with its count and the last call, which gives the same
+result alone. The one command run unlogged is the control channel's `ui.state` reading the job
+(`job.get`, which changes nothing).
 
 **The action test.** `every_ui_action_maps_to_a_registry_id` (`action_tests.rs`) works every action
 of the table under a recording `Dispatch`, with a failing calculation, a playback and every kind of
@@ -1290,8 +1296,10 @@ the mode itself changes nothing. While it is on, the area the operation would cu
 chosen is shaded under them, read with `op.region` once per change of the choice, never every frame
 (`geometry_mode.rs`). **Playback shows what the oracle checked:** the stock comes from `sim.stock`,
 the oracle's stock model, never from the toolpath preview, and the path is the program as the oracle
-read it. Stocks are fetched in batches and cached (`view3d/playback.rs`, `StockPolicy`), timed by
-egui's clock, never a wall clock. The G-code tab's current line follows playback.
+read it. The stock follows the step shown through `sim.advance` within a per-frame budget measured
+by the front end's `WorkClock` (which decides only how much a frame does), the clock waiting for
+the stock where it cannot keep up, and only the rows of the stock mesh around the changed cells are
+rewritten (`view3d/playback.rs`, `simulation.rs`). The G-code tab's current line follows playback.
 
 **The tool library** (D58). Tools live in a persistent library in the user's configuration directory
 (`pathcraft.tools/1`, `pathcraft_job::ToolLibrary`, §3), read with caps and checked with the job

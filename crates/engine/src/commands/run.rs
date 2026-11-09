@@ -250,11 +250,12 @@ impl Command for Run {
             (loaded.label(), g.setup_id.clone()),
             crate::sim::Simulation {
                 setup: g.setup_id.clone(),
-                files,
-                input: c.input,
+                files: files.into(),
+                input: std::sync::Arc::new(c.input),
                 pass,
                 final_stock,
                 limits,
+                play: None,
             },
         );
         let written = write_if_verified(ctx, &c.judged, p.output.as_deref())?;

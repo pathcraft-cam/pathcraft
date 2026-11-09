@@ -1,13 +1,22 @@
-//! Simulation playback in the shell (architecture §9.1, M2.6): runs `sim.stock` for the 3D
-//! view's playback through the shell's `Dispatch`, so each request is in the Commands tab like
-//! every action, and tells the G-code tab where playback is ([`Shell::current_line`]). It hands
-//! the view what the playback's timeline shows of the calculation (M2b.22,
-//! [`Shell::timeline_source`]).
+//! Simulation playback in the shell (architecture §9.1, M2.6): runs `sim.stock` to open the
+//! 3D view's playback and `sim.advance` for the stock at the step shown, through the shell's
+//! `Dispatch`, so each call is in the Commands tab like every action (a run of `sim.advance`
+//! calls as one entry, `crate::COLLAPSED`), and tells the G-code tab where playback is
+//! ([`Shell::current_line`]). It hands the view what the playback's timeline shows of the
+//! calculation (M2b.22, [`Shell::timeline_source`]).
+//!
+//! A frame of playback (M2e.2, [`Shell::play_frame`]): the clock moves on, then `sim.advance`
+//! brings the stock from the step it is at to the clock's, in calls of the view's chunk of
+//! steps while the frame's budget lasts (`STOCK_BUDGET`, by the front end's `WorkClock`), and the
+//! clock waits where the stock got to. After the view, a step moved by a control gets its stock
+//! in one call ([`Shell::follow_stock`]).
 
 use crate::Shell;
 use crate::findings::Level;
 use crate::view3d::ViewAction;
+use crate::view3d::playback::MAX_CALLS;
 use crate::view3d::playback::PlaybackLine;
+use crate::view3d::playback::STOCK_BUDGET;
 use crate::view3d::playback::VIEW_MAX_CELLS;
 use crate::view3d::timeline::FindingLine;
 use crate::view3d::timeline::OpLines;
@@ -58,7 +67,6 @@ impl Shell {
     pub(crate) fn view_action(&mut self, action: Option<ViewAction>) {
         match action {
             Some(ViewAction::Simulate) => self.start_playback(),
-            Some(ViewAction::SimStock(at)) => self.playback_stocks(&at),
             None => {}
         }
     }
@@ -123,19 +131,73 @@ impl Shell {
         })
     }
 
-    /// The oracle's stocks after each of `at` steps for the playback shown, in one
-    /// `sim.stock` call (`at` the first, `at_many` the others), which the view keeps.
-    pub fn playback_stocks(&mut self, at: &[usize]) {
-        let Some((&first, rest)) = at.split_first() else {
-            return;
-        };
-        let mut params = self.sim_params();
-        params["at"] = json!(first);
-        if !rest.is_empty() {
-            params["at_many"] = json!(rest);
+    /// The first part of a frame: playback's clock moves on by the frame's time, the stock
+    /// follows it within the frame's budget, and the clock waits where the stock got to.
+    pub(crate) fn play_frame(&mut self, ctx: &egui::Context) {
+        let (now, dt) = ctx.input(|i| (i.time, f64::from(i.stable_dt)));
+        if self.view.playback_tick(now, dt) {
+            self.sync_stock(true);
         }
-        params["include_path"] = json!(false);
-        let result = self.call("sim.stock", params);
-        self.view.load_stocks(at, result);
+        self.view.playback_settle();
+    }
+
+    /// After the view: a step a control moved to (Back, Forward, Start, End, the timeline) gets
+    /// its stock in one call, drawn on the next frame.
+    pub(crate) fn follow_stock(&mut self, ctx: &egui::Context) {
+        if self
+            .view
+            .playback()
+            .and_then(|p| p.stock_wanted())
+            .is_none()
+        {
+            return;
+        }
+        self.sync_stock(false);
+        self.view.playback_settle();
+        ctx.request_repaint();
+    }
+
+    /// Brings the playback's stock to the step shown with `sim.advance`. `budgeted` (playing):
+    /// in calls of the view's chunk of steps until [`STOCK_BUDGET`] of the front end's clock is
+    /// spent (without a clock, one call to the step); else in one call, from the engine's
+    /// keyframes going back.
+    pub(crate) fn sync_stock(&mut self, budgeted: bool) {
+        let timed = budgeted && self.work_clock.is_some();
+        let start = self.work_seconds();
+        for _ in 0..MAX_CALLS {
+            let Some((from, to, chunk)) = self
+                .view
+                .playback()
+                .and_then(|p| p.stock_wanted().map(|(f, t)| (f, t, p.chunk)))
+            else {
+                return;
+            };
+            let mut params = self.sim_params();
+            params["from"] = json!(from);
+            params["to"] = json!(to);
+            if timed && from < to {
+                params["max_steps"] = json!(chunk);
+            }
+            let t0 = self.work_seconds();
+            let result = self.call("sim.advance", params);
+            let now = self.work_seconds();
+            let Some(p) = self.view.playback_mut() else {
+                return;
+            };
+            let Ok(ran) = p.take_stock(result) else {
+                return;
+            };
+            if let (true, Some(t0), Some(start), Some(now)) = (timed, t0, start, now) {
+                p.tune_chunk(ran, now - t0);
+                if now - start >= STOCK_BUDGET {
+                    return;
+                }
+            }
+        }
+    }
+
+    /// The front end's work clock, s.
+    fn work_seconds(&self) -> Option<f64> {
+        self.work_clock.as_deref().map(|c| c.seconds())
     }
 }

@@ -1,6 +1,6 @@
-//! Tests of simulation playback (M2.6): decoding and rejecting `sim.stock` results, the player
-//! and the stock request policy, the vertex data, and the playback in the shell through the
-//! headless harness.
+//! Tests of simulation playback (M2.6, M2e.2): decoding and rejecting `sim.stock` and
+//! `sim.advance` results, the player and the clock waiting for the stock, the vertex data and its
+//! partial updates, and the playback in the shell through the headless harness.
 
 use super::playback::*;
 use super::scene::Bounds;
@@ -331,10 +331,6 @@ fn playing_runs_on_machine_time() {
     p.to_end();
     p.play();
     assert_eq!((p.position(), p.time()), (0, 0.0));
-    // The stock policy's look ahead: what 3.5 s at 1× runs from the start.
-    p.set_speed(1.0);
-    assert_eq!(p.steps_in(3.5), 2);
-    assert_eq!(p.steps_in(f64::NAN), 0);
     // Times that are not finite or decrease never run the clock backwards.
     let q = Player::timed(vec![1.0, f64::NAN, 2.0, 1.5].into(), f64::INFINITY, 9);
     assert_eq!(
@@ -415,120 +411,131 @@ fn field_at(at: usize) -> StockField {
     s
 }
 
+/// M2e.2: past the step whose stock is there, the clock waits at that step's end, so the
+/// tool is where the stock has it; it moves on from there on the next frame.
 #[test]
-fn the_stock_is_asked_for_when_the_position_settles() {
-    let mut player = Player::new(100, 100);
-    let mut policy = StockPolicy::default();
-    let mut cache = StockCache::default();
-    cache.insert(field_at(100), 100);
-    assert!(
-        !policy.want(&player, 100, &cache, 16, 10.0),
-        "the stock shown is current"
-    );
-    player.seek(40);
-    policy.changed = 10.0;
-    assert!(
-        !policy.want(&player, 100, &cache, 16, 10.05),
-        "still scrubbing"
-    );
-    assert!(policy.wait(&player, 10.05) > 0.0);
-    assert!(policy.want(&player, 100, &cache, 16, 10.2));
-    // A kept stock needs no request.
-    cache.insert(field_at(40), 40);
-    assert!(!policy.want(&player, 100, &cache, 16, 10.2));
-    // A failed position is not asked again until the position moves.
-    player.seek(41);
-    policy.failed = Some(41);
-    assert!(!policy.want(&player, 100, &cache, 16, 11.0));
-    // Playing: when nothing is kept for the next `gap` steps, at most every PLAY_INTERVAL and
-    // at most a quarter of the time.
-    policy.failed = None;
-    player.set_speed(20.0);
-    player.play();
-    policy.requested = 20.0;
-    policy.cost = 0.01;
-    assert_eq!(
-        policy.gap(&player, 16),
-        1,
-        "20× over steps of 1 s: 5 steps in 0.25 s over 16 stocks"
-    );
-    assert!(!policy.want(&player, 100, &cache, 16, 20.1));
-    assert!(policy.want(&player, 100, &cache, 16, 20.3));
-    cache.insert(field_at(42), 41);
-    assert!(
-        !policy.want(&player, 100, &cache, 16, 20.3),
-        "the next step is kept"
-    );
-    policy.cost = 0.9;
-    assert_eq!(
-        policy.gap(&player, 16),
-        4,
-        "20× over steps of 1 s for 3.6 s is past the end: the 59 steps left over 16 stocks"
-    );
-    player.seek(50);
-    assert!(!policy.want(&player, 100, &cache, 16, 23.0));
-    assert!(policy.want(&player, 100, &cache, 16, 23.7));
-    // A request that took seconds (a long program): stocks are asked for on demand only.
-    policy.cost = 1.5;
-    assert!(!policy.automatic());
-    assert!(!policy.want(&player, 100, &cache, 16, 100.0));
-    player.pause();
-    assert!(!policy.want(&player, 100, &cache, 16, 100.0));
-    // At the end there is nothing ahead to ask for.
-    policy.cost = 0.0;
-    player.seek(100);
-    player.play();
-    player.seek(100);
-    assert!(!policy.want(&player, 100, &cache, 16, 200.0));
+fn the_clock_waits_for_the_stock() {
+    // 100 steps of half a second each.
+    let times: Vec<f64> = (0..=100).map(|k| f64::from(k) * 0.5).collect();
+    let mut p = Player::timed(times.into(), 50.0, 10);
+    p.set_speed(10.0);
+    p.play();
+    assert!(!p.hold(10), "nothing to wait for");
+    p.advance(0.25);
+    assert_eq!((p.position(), p.time()), (15, 7.5));
+    // The stock got to step 12: the clock goes back to the end of step 12.
+    assert!(p.hold(12));
+    assert_eq!((p.position(), p.time()), (12, 6.0));
+    assert!(p.at_step() && p.playing());
+    // The next frame plays on from there.
+    p.advance(0.25);
+    assert_eq!(p.position(), 17);
+    assert!(!p.hold(17) && !p.hold(40));
 }
 
+/// M2e.2: the bar says the speed the stock limits playing to once the clock has waited over
+/// part of a second, rounded, and changes what it says at most every `Pace::STEADY`: it neither
+/// comes nor goes from frame to frame.
 #[test]
-fn a_batch_is_the_steps_around_or_ahead_without_the_kept_ones() {
-    let mut cache = StockCache::default();
-    // Paused: the position, then nearest first on both sides.
-    assert_eq!(
-        stock_batch(10, 100, false, 1, 5, &cache),
-        [10, 11, 9, 12, 8]
-    );
-    // At the ends of the program, the side that is left.
-    assert_eq!(stock_batch(0, 100, false, 1, 4, &cache), [0, 1, 2, 3]);
-    assert_eq!(stock_batch(100, 100, false, 1, 3, &cache), [100, 99, 98]);
-    assert_eq!(stock_batch(1, 2, false, 1, 16, &cache), [1, 2, 0]);
-    // Kept steps are not asked again.
-    cache.insert(field_at(11), 10);
-    cache.insert(field_at(9), 10);
-    assert_eq!(stock_batch(10, 100, false, 1, 3, &cache), [10, 12, 8]);
-    // Playing: every `gap` steps from the position on, within the program.
-    assert_eq!(stock_batch(10, 100, true, 1, 3, &cache), [10, 12, 13]);
-    assert_eq!(stock_batch(90, 100, true, 4, 16, &cache), [90, 94, 98]);
-    assert_eq!(stock_batch(500, 100, true, 4, 16, &cache), [100]);
-    assert_eq!(stock_batch(10, 100, true, usize::MAX, 16, &cache), [10]);
-    assert!(stock_batch(10, 100, false, 1, 0, &cache).is_empty());
-    let mut all = StockCache::default();
-    for k in 0..=3 {
-        all.insert(field_at(k), 0);
+fn the_limited_speed_is_measured_and_steady() {
+    let mut pace = Pace::default();
+    let dt = 1.0 / 60.0;
+    let mut now = 0.0;
+    let mut shown = Vec::new();
+    // 10× chosen; the stock lets 6 s of machine time play per second, waiting on every frame
+    // but one in four (where it kept up with 10×).
+    for f in 0..240 {
+        now += dt;
+        let (played, held) = if f % 4 == 0 {
+            (10.0 * dt, false)
+        } else {
+            (dt * (6.0 * 4.0 - 10.0) / 3.0, true)
+        };
+        pace.record(now, dt, played, 10.0, held);
+        shown.push(pace.limited());
     }
-    assert!(stock_batch(1, 3, false, 1, 16, &all).is_empty());
+    assert_eq!(shown.last(), Some(&Some(6.0)), "{shown:?}");
+    assert_eq!(limited_text(10.0, 6.0), "10× (limited to 6×)");
+    // What is shown changes rarely: never twice within `Pace::STEADY`.
+    let changes: Vec<usize> = (1..shown.len())
+        .filter(|&i| shown[i] != shown[i - 1])
+        .collect();
+    assert!(
+        changes
+            .windows(2)
+            .all(|w| (w[1] - w[0]) as f64 * dt >= Pace::STEADY),
+        "{changes:?} {shown:?}"
+    );
+    assert!(changes.len() <= 4, "{changes:?} {shown:?}");
+    // Keeping up again: the note goes, once.
+    for _ in 0..240 {
+        now += dt;
+        pace.record(now, dt, 10.0 * dt, 10.0, false);
+    }
+    assert_eq!(pace.limited(), None);
+    // Below 1×, one decimal.
+    assert_eq!(round_speed(0.44), 0.4);
+    assert_eq!(round_speed(6.4), 6.0);
+    pace.reset();
+    assert_eq!(pace, Pace::default());
 }
 
+/// A `sim.advance` value for the 4 × 3 grid of [`sim_value`]: the stock after `at` steps as
+/// the rectangle `(i, j, nx, ny)` with `heights`.
+fn change_value(at: usize, rect: [usize; 4], heights: &[f32]) -> Value {
+    let full = rect == [0, 0, 4, 3];
+    json!({
+        "setup": "top", "steps": 3, "at": at, "full": full,
+        "grid": {
+            "nx": 4, "ny": 3, "stride": 1, "cell_mm": 1.0, "oracle_cell_mm": 1.0,
+            "origin": [0.5, 0.5], "bottom": -10.0, "top": 0.0
+        },
+        "rect": { "i": rect[0], "j": rect[1], "nx": rect[2], "ny": rect[3] },
+        "heights_f32": f32_b64(heights)
+    })
+}
+
+/// M2e.2: a change decodes against the stock shown and writes its rectangle into it; a change
+/// for another grid, a rectangle outside the grid, a wrong count or a non-finite height is an
+/// error, never a panic or a part of it.
 #[test]
-fn the_cache_is_bounded_and_drops_the_farthest() {
-    let mut cache = StockCache::default();
-    for k in 0..CACHE_STOCKS + 10 {
-        cache.insert(field_at(k), 30);
-    }
-    assert_eq!(cache.len(), CACHE_STOCKS);
-    // About step 30, the steps farthest from it went; behind it first on a tie.
-    let kept: Vec<usize> = cache.steps().collect();
-    assert!(
-        kept.contains(&30) && kept.contains(&7) && !kept.contains(&6),
-        "{kept:?}"
+fn a_stock_change_is_checked_and_written() {
+    let mut s = field_at(1);
+    let c = StockChange::from_value(
+        &change_value(2, [1, 0, 2, 2], &[-1.0, -2.0, -3.0, -4.0]),
+        &s,
+    )
+    .unwrap();
+    assert_eq!(
+        s.apply(&c),
+        Some(CellBox {
+            i: 1,
+            j: 0,
+            nx: 2,
+            ny: 2
+        })
     );
-    assert!(kept.contains(&54) && !kept.contains(&55), "{kept:?}");
-    assert_eq!(cache.latest_until(1000).unwrap().at, 54);
-    assert_eq!(cache.latest_until(31).unwrap().at, 31);
-    assert!(cache.latest_until(5).is_none());
-    assert!(cache.any_in(54, 60) && !cache.any_in(55, 60) && !cache.any_in(9, 8));
+    assert_eq!(s.at, 2);
+    assert_eq!(&s.heights[0..4], &[-10.0, -1.0, -2.0, 0.0]);
+    assert_eq!(&s.heights[4..8], &[-2.0, -3.0, -4.0, -2.0]);
+    // Nothing changed: the step moves, no cell.
+    let none = StockChange::from_value(&change_value(3, [0, 0, 0, 0], &[]), &s).unwrap();
+    assert_eq!(s.apply(&none), None);
+    assert_eq!(s.at, 3);
+    let bad = |v: Value| StockChange::from_value(&v, &s).unwrap_err();
+    let mut other = change_value(2, [0, 0, 1, 1], &[0.0]);
+    other["grid"]["nx"] = json!(5);
+    assert!(bad(other).contains("not the grid"));
+    let mut moved = change_value(2, [0, 0, 1, 1], &[0.0]);
+    moved["grid"]["origin"] = json!([0.5, 0.75]);
+    assert!(bad(moved).contains("not the grid"));
+    assert!(bad(change_value(2, [3, 0, 2, 1], &[0.0, 0.0])).contains("outside"));
+    assert!(bad(change_value(2, [usize::MAX, 0, 2, 1], &[0.0, 0.0])).contains("outside"));
+    assert!(bad(change_value(2, [0, 0, 2, 1], &[0.0])).contains("bytes for 2 cells"));
+    assert!(bad(change_value(2, [0, 0, 1, 1], &[f32::NAN])).contains("heights_f32"));
+    let mut part = change_value(2, [0, 0, 1, 1], &[0.0]);
+    part["full"] = json!(true);
+    assert!(bad(part).contains("whole grid"));
 }
 
 fn index_list(bytes: &[u8]) -> Vec<u32> {
@@ -563,34 +570,191 @@ fn the_vertex_data_follows_the_oracle_data() {
         min: [0.0, 0.0, -10.0],
         max: [3.0, 3.0, 0.0],
     });
-    field_mesh(&s, origin, stock_box, &mut b).unwrap();
-    assert_eq!(b.field_vertices, 12);
-    assert_eq!(b.field.len(), 12 * STOCK_VERTEX_BYTES);
-    // Six squares; none has four corners without material.
-    assert_eq!(b.field_index_count, 36);
-    assert_eq!(b.stock_z, [5.0, -5.0]);
-    let floats = |b: &PlaybackBuffers| -> Vec<f32> {
-        b.field
+    let m = field_mesh(&s, origin, stock_box).unwrap();
+    assert_eq!((m.nx, m.ny), (4, 3));
+    assert_eq!(m.vertices.len(), 12 * STOCK_VERTEX_BYTES);
+    // Six squares in fixed places; none has four corners without material.
+    assert_eq!(m.index_count, 36);
+    assert_eq!(triangles(&m), 12);
+    assert_eq!(m.stock_z, [5.0, -5.0]);
+    let floats = |m: &FieldMesh| -> Vec<f32> {
+        m.vertices
             .chunks(4)
             .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
             .collect()
     };
-    let cut = |b: &PlaybackBuffers, cell: usize| floats(b)[cell * 7 + 6];
+    let cut = |m: &FieldMesh, cell: usize| floats(m)[cell * 7 + 6];
     // Cut through inside the stock, cut below the top, uncut at the top.
-    assert_eq!([cut(&b, 0), cut(&b, 5), cut(&b, 1)], [1.0, 1.0, 0.0]);
-    // A corner square whose four corners are all at the bottom is left out; a cell without
+    assert_eq!([cut(&m, 0), cut(&m, 5), cut(&m, 1)], [1.0, 1.0, 0.0]);
+    // A corner square whose four corners are all at the bottom draws nothing; a cell without
     // material outside the stock box is its side, not a cut.
     let mut holed = s.clone();
     for i in [0, 1, 4, 5, 7] {
         holed.heights[i] = -10.0;
     }
-    field_mesh(&holed, origin, stock_box, &mut b).unwrap();
-    assert_eq!(b.field_index_count, 30);
-    assert_eq!(cut(&b, 7), 0.0);
-    let f = floats(&b);
+    let m = field_mesh(&holed, origin, stock_box).unwrap();
+    assert_eq!(m.index_count, 36);
+    assert_eq!(triangles(&m), 10);
+    assert_eq!(cut(&m, 7), 0.0);
+    let f = floats(&m);
     assert!(f.iter().all(|x| x.is_finite()));
     // Vertex 5 (cell (1, 1)) sits at its cell centre, its height, relative to the origin.
     assert_eq!(&f[5 * 7..5 * 7 + 3], &[1.5 - 2.0, 1.5 - 1.5, -10.0 + 5.0]);
+}
+
+/// The triangles a mesh draws: its squares with corners that differ.
+fn triangles(m: &FieldMesh) -> usize {
+    index_list(&m.indices)
+        .chunks(3)
+        .filter(|t| !(t[0] == t[1] && t[1] == t[2]))
+        .count()
+}
+
+/// M2e.2: the mesh rewritten around a changed rectangle is, byte for byte, the mesh made whole
+/// from the changed stock: the vertices (their normals reach one cell around), the squares
+/// (one drawn or not as its corners have material), on a grid of 40 × 30 cells; the rows it
+/// names are the ones that differ, and only those rows reach the GPU.
+#[test]
+fn the_mesh_rewritten_around_a_change_equals_a_whole_rebuild() {
+    let (nx, ny) = (40, 30);
+    let mut s = StockField {
+        at: 0,
+        nx,
+        ny,
+        stride: 1,
+        cell: 0.5,
+        origin: [0.25, 0.25],
+        bottom: -10.0,
+        top: 0.0,
+        heights: vec![0.0; nx * ny],
+    };
+    let origin = [1.0, 2.0, -3.0];
+    let stock_box = Some(Bounds {
+        min: [0.0, 0.0, -10.0],
+        max: [15.0, 12.0, 0.0],
+    });
+    let mut m = field_mesh(&s, origin, stock_box).unwrap();
+    // Cuts: a slot, a hole through, the grid's corner and edge, a cell back up.
+    let cuts: [(CellBox, f32); 5] = [
+        (
+            CellBox {
+                i: 5,
+                j: 4,
+                nx: 12,
+                ny: 3,
+            },
+            -2.0,
+        ),
+        (
+            CellBox {
+                i: 20,
+                j: 10,
+                nx: 4,
+                ny: 4,
+            },
+            -10.0,
+        ),
+        (
+            CellBox {
+                i: 0,
+                j: 0,
+                nx: 2,
+                ny: 2,
+            },
+            -10.0,
+        ),
+        (
+            CellBox {
+                i: 35,
+                j: 25,
+                nx: 5,
+                ny: 5,
+            },
+            -4.5,
+        ),
+        (
+            CellBox {
+                i: 21,
+                j: 11,
+                nx: 1,
+                ny: 1,
+            },
+            -1.0,
+        ),
+    ];
+    for (k, (r, z)) in cuts.into_iter().enumerate() {
+        let before = m.clone();
+        let heights: Vec<f32> = (0..r.nx * r.ny).map(|c| z - c as f32 * 0.01).collect();
+        let c = StockChange {
+            at: k + 1,
+            full: false,
+            rect: r,
+            heights,
+        };
+        let written = s.apply(&c).unwrap();
+        let rows = update_field_mesh(&mut m, &s, written).unwrap();
+        let whole = field_mesh(&s, origin, stock_box).unwrap();
+        assert_eq!(m.vertices, whole.vertices, "cut {k}: vertices");
+        assert_eq!(m.indices, whole.indices, "cut {k}: squares");
+        assert_eq!(
+            rows,
+            r.j.saturating_sub(1)..(r.j + r.ny + 1).min(ny),
+            "cut {k}"
+        );
+        // Outside the rows, nothing changed; the GPU gets the rows named.
+        let row = nx * STOCK_VERTEX_BYTES;
+        let (at, bytes) = m.vertex_rows(&rows).unwrap();
+        assert_eq!((at, bytes.len()), (rows.start * row, rows.len() * row));
+        assert_eq!(&m.vertices[..at], &before.vertices[..at], "cut {k}");
+        assert_eq!(
+            &m.vertices[at + bytes.len()..],
+            &before.vertices[at + bytes.len()..]
+        );
+        let (at, bytes) = m.square_rows(&rows).unwrap();
+        assert_eq!(&m.indices[..at], &before.indices[..at], "cut {k}");
+        assert_eq!(
+            &m.indices[at + bytes.len()..],
+            &before.indices[at + bytes.len()..]
+        );
+    }
+    // A mesh of another grid is refused.
+    let other = StockField {
+        nx: 3,
+        ny: 3,
+        heights: vec![0.0; 9],
+        ..s.clone()
+    };
+    assert!(
+        update_field_mesh(
+            &mut m,
+            &other,
+            CellBox {
+                i: 0,
+                j: 0,
+                nx: 1,
+                ny: 1
+            }
+        )
+        .is_err()
+    );
+}
+
+/// M2e.2: the GPU rewrites the rows changed since the version it has, or uploads the mesh whole
+/// when the changes it keeps do not reach back that far.
+#[test]
+fn the_gpu_rewrites_the_rows_changed_since_its_version() {
+    let f = FieldFrame {
+        mesh: Arc::new(FieldMesh::default()),
+        layout: 1,
+        version: 7,
+        edits: vec![(5, 10..12), (6, 0..0), (7, 3..6)],
+    };
+    assert_eq!(f.rows_since(7), Some(0..0));
+    assert_eq!(f.rows_since(6), Some(3..6));
+    assert_eq!(f.rows_since(5), Some(3..6));
+    assert_eq!(f.rows_since(4), Some(3..12));
+    assert_eq!(f.rows_since(3), None, "version 4's rows are gone");
+    assert_eq!(f.rows_since(9), None);
 }
 
 /// The tool is drawn about its own axis (rule 7), never assumed +Z.
@@ -655,52 +819,40 @@ fn the_view_plays_back_and_reports_the_line() {
     assert_eq!(v.current_line().unwrap().line, 9);
     v.playback_mut().unwrap().player.to_start();
     assert_eq!(v.current_line(), None);
-    // A stock for another step than asked, or for another program, is refused and shown.
-    v.load_stocks(&[0], Ok(json!({ "value": sim_value(2) })));
-    let p = v.playback().unwrap();
-    assert!(p.error.as_deref().unwrap().contains("asked for step 0"));
-    assert_eq!(p.policy.failed, Some(0));
-    assert_eq!(p.stock.at, 3);
-    // A batch must hold every step asked, in order: otherwise nothing of it is kept.
-    let mut short = sim_value(0);
-    short["stocks"] = json!([{ "at": 1, "stock": sim_value(1)["stock"] }]);
-    v.load_stocks(&[0, 1, 2], Ok(json!({ "value": short })));
-    assert!(
-        v.playback()
-            .unwrap()
-            .error
-            .as_deref()
-            .unwrap()
-            .contains("asked for step 0, 1, 2, got step 0, 1"),
-        "{:?}",
-        v.playback().unwrap().error
-    );
-    assert_eq!(v.playback().unwrap().cache.len(), 1, "only the final stock");
-    let mut other = sim_value(0);
+    // A stock for another program, or that does not decode, is refused and shown, and the
+    // step's stock is not asked for again; the playback pauses there.
+    let p = v.playback_mut().unwrap();
+    assert_eq!(p.stock_wanted(), Some((3, 0)));
+    let mut other = change_value(0, [0, 0, 4, 3], &heights());
     other["steps"] = json!(7);
-    v.load_stocks(&[0], Ok(json!({ "value": other })));
-    assert!(
-        v.playback()
-            .unwrap()
-            .error
-            .as_deref()
-            .unwrap()
-            .contains("program changed")
-    );
-    let generation = v.playback().unwrap().generation;
-    let mut batch = sim_value(0);
-    batch["stocks"] = json!([
-        { "at": 2, "file": 0, "line": 9, "stock": sim_value(2)["stock"] },
-        { "at": 1, "file": 0, "line": 8, "stock": sim_value(1)["stock"] }
-    ]);
-    v.load_stocks(&[0, 2, 1], Ok(json!({ "value": batch })));
-    let p = v.playback().unwrap();
+    let e = p.take_stock(Ok(json!({ "value": other }))).unwrap_err();
+    assert!(e.contains("program changed"), "{e}");
+    assert_eq!((p.failed, p.stock.at), (Some(0), 3));
+    assert_eq!(p.stock_wanted(), None);
+    assert_eq!(p.stock_state(), StockState::Behind);
+    let e = p
+        .take_stock(Err(CommandError::new("invalid_params", "no step 9")))
+        .unwrap_err();
+    assert!(e.contains("invalid_params: no step 9"), "{e}");
+    // The step's stock: the whole grid, written into the stock and the mesh, a new version.
+    let version = p.field_version;
+    let mut cut = heights();
+    cut[2] = -7.0;
+    let ran = p
+        .take_stock(Ok(json!({ "value": change_value(0, [0, 0, 4, 3], &cut) })))
+        .unwrap();
+    assert_eq!(ran, 3);
+    assert_eq!((p.stock.at, p.error.as_deref(), p.failed), (0, None, None));
+    assert_eq!(p.stock_state(), StockState::Following);
+    p.flush_stock();
+    assert_eq!(p.field_version, version + 1);
+    assert_eq!(p.field_edits.last(), Some(&(version + 1, 0..3)));
     assert_eq!(
-        (p.stock.at, p.error.as_deref(), p.policy.failed),
-        (0, None, None)
+        p.field.vertices,
+        field_mesh(&p.stock, p.origin, p.stock_box)
+            .unwrap()
+            .vertices
     );
-    assert_ne!(p.generation, generation, "new buffers for the GPU");
-    assert_eq!(p.cache.steps().collect::<Vec<_>>(), [0, 1, 2, 3]);
     // Reloading the same setup keeps the playback; another setup ends it.
     v.load(Ok(scene_value("top")));
     assert!(v.playback().is_some());
@@ -731,10 +883,27 @@ fn sim_calls(h: &Harness<'_, Shell>) -> Vec<Value> {
         .collect()
 }
 
-/// M2.6 and M2b.22 through the harness: Simulate shows the playback at step 0, the stock before
-/// the first move; going to the end, stepping, scrubbing and playing change the step shown and
-/// the line the G-code tab follows, and once the position settles the view asks the oracle's
-/// stock for it with `sim.stock`.
+/// The last `sim.advance` entry of the Commands tab: its params and how many calls it stands
+/// for.
+fn last_advance(h: &Harness<'_, Shell>) -> Option<(Value, usize)> {
+    h.state()
+        .log()
+        .iter()
+        .rev()
+        .find(|r| r.id == "sim.advance")
+        .map(|r| (r.params.clone(), r.count))
+}
+
+/// The step shown and the step of the stock shown.
+fn steps_shown(h: &Harness<'_, Shell>) -> (usize, usize) {
+    let p = h.state().view().playback().unwrap();
+    (p.player.position(), p.stock.at)
+}
+
+/// M2.6, M2b.22 and M2e.2 through the harness: Simulate shows the playback at step 0, the stock
+/// before the first move; going to the end, stepping, scrubbing and playing change the step shown
+/// and the line the G-code tab follows, and the stock is the step's in the same frame, from
+/// `sim.advance` (no *Refresh stock*).
 #[test]
 fn playback_shows_and_scrubbing_changes_the_step() {
     let mut h = shell_with_job();
@@ -749,6 +918,11 @@ fn playback_shows_and_scrubbing_changes_the_step() {
         sim_calls(&h),
         [json!({ "session": true, "setup": "top", "max_cells": VIEW_MAX_CELLS, "at": 0 })]
     );
+    assert_eq!(
+        last_advance(&h),
+        None,
+        "the stock at step 0 came with the path"
+    );
     let p = h.state().view().playback().expect("the playback").clone();
     let steps = p.player.steps();
     assert!(steps > 20, "{steps}");
@@ -761,7 +935,7 @@ fn playback_shows_and_scrubbing_changes_the_step() {
     h.get_by_label_contains(" · Stock after step 0");
     assert_eq!(h.state().current_line(), None);
 
-    // To the end: the last line, and once settled the final stock and the steps before it.
+    // To the end: the last line and the final stock, at once, the cells changed from step 0.
     h.get_by_label("End").click();
     h.run();
     let last = h.state().current_line().unwrap();
@@ -769,39 +943,44 @@ fn playback_shows_and_scrubbing_changes_the_step() {
         (last.setup.as_str(), last.file, last.name.as_str()),
         ("top", 0, "T1")
     );
-    h.run_steps(2);
-    let calls = sim_calls(&h);
-    assert_eq!(calls.len(), 2);
-    assert_eq!(calls[1]["at"], json!(steps));
-    let before: Vec<usize> = (1..BATCH).map(|d| steps - d).collect();
-    assert_eq!(calls[1]["at_many"], json!(before));
-    assert_eq!(calls[1]["include_path"], json!(false));
-    assert_eq!(h.state().view().playback().unwrap().stock.at, steps);
+    assert_eq!(steps_shown(&h), (steps, steps));
+    let (params, _) = last_advance(&h).unwrap();
+    assert_eq!(
+        params,
+        json!({ "session": true, "setup": "top", "max_cells": VIEW_MAX_CELLS, "from": 0, "to": steps })
+    );
     h.get_by_label_contains(&format!(" · Stock after step {steps}"));
+    // The stock is the oracle's: `sim.stock` at the end gives the same heights.
+    let want = h
+        .state_mut()
+        .call(
+            "sim.stock",
+            json!({ "session": true, "setup": "top", "max_cells": VIEW_MAX_CELLS, "include_path": false }),
+        )
+        .unwrap();
+    let want = StockField::from_value(&want["value"]).unwrap();
+    assert_eq!(
+        h.state().view().playback().unwrap().stock.heights,
+        want.heights
+    );
 
-    // One step back: the line moves up, and its stock is kept already.
+    // One step back: the line moves up, and its stock comes at once (a keyframe going back).
     h.get_by_label("Back").click();
     h.run();
     let back = h.state().current_line().unwrap();
     assert!(back.line < last.line, "{back:?} {last:?}");
     // The G-code tab (M2.5) follows the step shown.
     assert_eq!(h.state().gcode_line(), (back.file, Some(back.line)));
-    h.run_steps(2);
-    let p = h.state().view().playback().unwrap();
-    assert_eq!(p.stock.at, steps - 1);
-    assert_eq!(p.cache.len(), BATCH + 1);
-    assert!(p.error.is_none(), "{:?}", p.error);
-    // Back and Forward within the kept stocks show the oracle's stock at once, without a
-    // request.
+    assert_eq!(steps_shown(&h), (steps - 1, steps - 1));
+    assert_eq!(last_advance(&h).unwrap().0["from"], json!(steps));
     for _ in 0..3 {
         h.get_by_label("Back").click();
-        h.run_steps(2);
+        h.run();
     }
     h.get_by_label(FORWARD).click();
-    h.run_steps(2);
-    assert_eq!(sim_calls(&h).len(), 2);
-    let p = h.state().view().playback().unwrap();
-    assert_eq!((p.player.position(), p.stock.at), (steps - 3, steps - 3));
+    h.run();
+    assert_eq!(steps_shown(&h), (steps - 3, steps - 3));
+    assert!(h.state().view().playback().unwrap().error.is_none());
 
     // Scrub to the start: the stock before the first move, and no line yet.
     h.state_mut()
@@ -810,34 +989,28 @@ fn playback_shows_and_scrubbing_changes_the_step() {
         .unwrap()
         .player
         .seek(0);
-    h.run_steps(3);
+    h.run();
     assert_eq!(h.state().current_line(), None);
-    assert_eq!(h.state().view().playback().unwrap().stock.at, 0);
+    assert_eq!(steps_shown(&h), (0, 0));
     h.get_by_label_contains(&format!("Step 0 of {steps} · before the first move · "));
 
-    // Play: the step advances frame by frame, and the line follows; the stocks ahead come in
-    // one call, and the stock shown follows the step from them.
-    let before_play = sim_calls(&h).len();
+    // Play: the step advances frame by frame, the line follows, and on every frame the stock is
+    // the step's; the calls are one entry of the Commands tab.
+    let entries = h.state().log().len();
     h.get_by_label("Play").click();
-    h.run_steps(4);
-    let p = h.state().view().playback().unwrap();
-    assert!(p.player.position() > 0);
+    for _ in 0..4 {
+        h.step();
+        let (k, at) = steps_shown(&h);
+        assert_eq!(k, at);
+    }
+    let (k, _) = steps_shown(&h);
+    assert!(k > 0);
+    let (params, count) = last_advance(&h).unwrap();
+    assert!(count >= 2, "{count}");
+    assert_eq!(params["to"], json!(k));
     assert!(
-        p.stock.at > 0 && p.stock.at <= p.player.position(),
-        "{}",
-        p.stock.at
-    );
-    let calls = sim_calls(&h);
-    assert!(calls.len() > before_play);
-    // The steps ahead, in order.
-    let c = &calls[before_play];
-    let asked: Vec<u64> = std::iter::once(&c["at"])
-        .chain(c["at_many"].as_array().into_iter().flatten())
-        .map(|v| v.as_u64().unwrap())
-        .collect();
-    assert!(
-        asked[0] > 0 && asked.windows(2).all(|w| w[0] < w[1]),
-        "{asked:?}"
+        h.state().log().len() <= entries + 1,
+        "one entry for the playing"
     );
     let playing = h.state().current_line().unwrap();
     assert!(playing.line >= 8, "{playing:?}");
@@ -846,37 +1019,16 @@ fn playback_shows_and_scrubbing_changes_the_step() {
         Some(h.state().current_line().unwrap().line)
     );
     h.get_by_label("Pause").click();
-    h.run_steps(2);
+    h.run();
     assert!(!h.state().view().playback().unwrap().player.playing());
-
-    // After a slow request (a long program) the stock waits for Refresh stock.
-    let calls = sim_calls(&h).len();
-    {
-        let p = h.state_mut().view_mut().playback_mut().unwrap();
-        p.policy.cost = 5.0;
-        p.policy.measuring = false;
-        p.cache = StockCache::default();
-        p.player.seek(5);
-    }
-    h.run_steps(3);
-    assert_eq!(sim_calls(&h).len(), calls, "nothing asked by itself");
-    h.get_by_label_contains("(not this step)");
-    h.get_by_label(REFRESH).click();
-    h.run_steps(2);
-    let all = sim_calls(&h);
-    assert_eq!(all.len(), calls + 1);
-    assert_eq!(all[calls]["at"], json!(5));
-    assert_eq!(h.state().view().playback().unwrap().stock.at, 5);
-    // The stocks around it came with it: a step on shows its stock without a request.
-    h.get_by_label(FORWARD).click();
-    h.run_steps(2);
-    assert_eq!(sim_calls(&h).len(), calls + 1);
-    assert_eq!(h.state().view().playback().unwrap().stock.at, 6);
+    let (k, at) = steps_shown(&h);
+    assert_eq!(k, at);
 
     // End, then Close: the playback goes away.
     h.get_by_label("End").click();
-    h.run_steps(2);
+    h.run();
     assert_eq!(h.state().current_line(), Some(last));
+    assert_eq!(steps_shown(&h), (steps, steps));
     h.get_by_label("Close playback").click();
     h.run();
     assert!(h.state().view().playback().is_none());
@@ -982,7 +1134,7 @@ fn the_timeline_splits_the_program_by_operation_and_seeks() {
     // A click near the start goes back to the first steps.
     click_at(&mut h, egui::pos2(bar.left() + 1.0, bar.center().y));
     assert!(h.state().view().playback().unwrap().player.position() <= 1);
-    // Clicks ran nothing but the stock policy's follow.
+    // Clicks ran nothing but the stock's follow.
     assert!(h.state().log().iter().all(|r| r.error.is_none()));
 }
 
@@ -1079,47 +1231,11 @@ fn the_clock_plays_in_machine_time() {
     h.get_by_label(&shown);
 }
 
-/// M2e.4: the stock's state in the bar. Paused, only the position's stock is current; playing,
-/// one behind it by less than the gap between the stocks asked for is the stock following.
-#[test]
-fn the_stock_shown_follows_within_a_gap_while_playing() {
-    // 100 steps of half a second each, at step 40 (20 s).
-    let times: Vec<f64> = (0..=100).map(|k| f64::from(k) * 0.5).collect();
-    let mut player = Player::timed(times.into(), 50.0, 40);
-    let mut policy = StockPolicy::default();
-    assert_eq!(policy.stock_state(&player, 40, 16), StockState::Following);
-    assert_eq!(policy.stock_state(&player, 39, 16), StockState::Updating);
-    // A stock past the position is never the position's.
-    assert_eq!(policy.stock_state(&player, 41, 16), StockState::Updating);
-    // The gap is the clock's look-ahead: at 10× a request every 2 s runs 20 s of the program,
-    // 40 steps, which 16 stocks cover every 3 steps.
-    player.set_speed(10.0);
-    player.play();
-    policy.cost = 0.5;
-    assert_eq!(player.steps_in(2.0), 40);
-    let gap = policy.gap(&player, 16);
-    assert_eq!(gap, 3, "40 steps over 16 stocks");
-    assert_eq!(
-        policy.stock_state(&player, 40 - 2, 16),
-        StockState::Following
-    );
-    assert_eq!(
-        policy.stock_state(&player, 40 - 3, 16),
-        StockState::Updating
-    );
-    assert_eq!(policy.stock_state(&player, 41, 16), StockState::Updating);
-    // Stocks on demand only: late is late, playing or not.
-    policy.cost = 5.0;
-    assert_eq!(policy.stock_state(&player, 39, 16), StockState::OnDemand);
-    assert_eq!(policy.stock_state(&player, 40, 16), StockState::Following);
-    player.pause();
-    assert_eq!(policy.stock_state(&player, 39, 16), StockState::OnDemand);
-}
-
 /// M2e.4, the owner's flicker: playing, the line under the controls stays where it is and says
 /// the same thing from frame to frame. Before, *Refresh stock* stood in front of the text on
 /// every frame whose step had no stock of its own and went on the next with one, so the text
-/// jumped sideways by the button's width and changed colour many times a second.
+/// jumped sideways by the button's width and changed colour many times a second. Since M2e.2
+/// the stock is the step's on every frame, without a button.
 #[test]
 fn the_line_under_the_controls_is_steady_while_playing() {
     let mut h = shell_with(two_ops_job());
@@ -1128,9 +1244,15 @@ fn the_line_under_the_controls_is_steady_while_playing() {
     h.get_by_label("Simulate").click();
     h.run();
     let steps = h.state().view().playback().unwrap().player.steps();
-    let line = |h: &Harness<'_, Shell>| h.get_by_label_contains(" · Stock after step").rect();
-    let left = line(&h).left();
-    // In machine time at 20×: a few steps a frame, so stocks come every other step.
+    let line = |h: &Harness<'_, Shell>| {
+        let n = h.get_by_label_contains(" · Stock after step");
+        (
+            n.rect().left(),
+            n.accesskit_node().label().unwrap_or_default(),
+        )
+    };
+    let left = line(&h).0;
+    // In machine time at 20×: a few steps a frame.
     h.get_by_role_and_label(egui::accesskit::Role::ComboBox, SPEED)
         .click();
     h.run();
@@ -1141,23 +1263,96 @@ fn the_line_under_the_controls_is_steady_while_playing() {
     let mut frames = Vec::new();
     while h.state().view().playback().unwrap().player.playing() {
         h.step();
-        let p = h.state().view().playback().unwrap();
-        frames.push((
-            p.player.position(),
-            p.stock.at,
-            line(&h).left(),
-            h.query_by_label(REFRESH).is_some(),
-        ));
+        let (k, at) = steps_shown(&h);
+        let (x, label) = line(&h);
+        let text: String = label.chars().filter(|c| !c.is_ascii_digit()).collect();
+        frames.push((k, at, x, text));
         assert!(frames.len() < 1000, "playing does not end");
     }
     assert!(frames.len() > 6, "{frames:?}");
     assert_eq!(frames.last().map(|f| f.0), Some(steps));
     assert!(frames.iter().all(|f| f.2 == left), "{frames:?}");
-    // The stock follows: it is the step's own or less than a gap behind on every frame but the
-    // one before a request when the batch has run out. The harness runs 4 frames a second, so a
-    // request seems to take a frame (0.25 s) and the next waits a second (4 × that): a late
-    // frame comes at most once a request, never two in a row.
-    let late: Vec<usize> = (0..frames.len()).filter(|&i| frames[i].3).collect();
-    assert!(late.len() <= 2, "{frames:?}");
-    assert!(late.windows(2).all(|w| w[1] > w[0] + 1), "{frames:?}");
+    // The stock is the step's on every frame.
+    assert!(frames.iter().all(|f| f.0 == f.1), "{frames:?}");
+    assert!(h.query_by_label("Refresh stock").is_none());
+    // The words stay; only the numbers run (the operation's name changes once, between the
+    // operations).
+    let changes = frames.windows(2).filter(|w| w[0].3 != w[1].3).count();
+    assert!(changes <= 2, "{frames:?}");
+}
+
+/// A work clock that moves on by `step` seconds each time it is read: each `sim.advance` call
+/// "takes" a read's time.
+struct Ticking(std::rc::Rc<std::cell::Cell<f64>>, f64);
+
+impl crate::WorkClock for Ticking {
+    fn seconds(&self) -> f64 {
+        let t = self.0.get() + self.1;
+        self.0.set(t);
+        t
+    }
+}
+
+/// M2e.2: when the stock cannot keep up with the speed, the clock waits for it: on every frame
+/// the stock is the step's and the tool is at that step, the clock runs slower than the speed
+/// chosen, and the bar says so steadily (`100× (limited to …)`), once it has measured it,
+/// without coming and going.
+#[test]
+fn the_clock_waits_for_a_slow_stock_and_the_bar_says_so() {
+    let mut h = shell_with(two_ops_job());
+    h.get_by_label("Calculate all").click();
+    h.run();
+    h.get_by_label("Simulate").click();
+    h.run();
+    // Each read of the clock takes 5 ms: one call a frame spends the budget, and the chunk of
+    // steps halves as calls take more than half of it.
+    h.state_mut().work_clock = Some(Box::new(Ticking(Default::default(), 0.005)));
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, SPEED)
+        .click();
+    h.run();
+    h.get_by_label("100×").click();
+    h.run();
+    h.get_by_label("Play").click();
+    h.step();
+    let mut frames = Vec::new();
+    for _ in 0..40 {
+        h.step();
+        let p = h.state().view().playback().unwrap();
+        if !p.player.playing() {
+            break;
+        }
+        let limited = h.query_by_label_contains("100× (limited to ").is_some();
+        frames.push((
+            p.player.position(),
+            p.stock.at,
+            p.player.at_step(),
+            p.player.time(),
+            limited,
+        ));
+    }
+    assert!(frames.len() > 10, "{frames:?}");
+    // The stock and the tool are in step on every frame: the clock waits at the step's end.
+    assert!(frames.iter().all(|f| f.0 == f.1 && f.2), "{frames:?}");
+    // Each frame runs one call of the chunk; the clock is far below 100×.
+    assert!(
+        frames.windows(2).all(|w| w[1].0 - w[0].0 <= FIRST_CHUNK),
+        "{frames:?}"
+    );
+    assert_eq!(h.state().view().playback().unwrap().chunk, 1);
+    let played = frames.last().unwrap().3 - frames[0].3;
+    let wall = (frames.len() - 1) as f64 * 0.25;
+    assert!(played < 100.0 * wall / 2.0, "{played} s in {wall} s");
+    // The bar says so, once measured, then on every frame.
+    let first = frames
+        .iter()
+        .position(|f| f.4)
+        .expect("the limited speed is shown");
+    assert!(frames[first..].iter().all(|f| f.4), "{frames:?}");
+    let p = h.state().view().playback().unwrap();
+    let limited = p.pace.limited().unwrap();
+    assert!(limited < 100.0, "{limited}");
+    // A pause ends it.
+    h.get_by_label("Pause").click();
+    h.run();
+    assert!(h.query_by_label_contains("(limited to ").is_none());
 }

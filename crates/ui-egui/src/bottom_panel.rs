@@ -512,6 +512,13 @@ impl Shell {
                         {
                             copy = Some(r.mcp_call());
                         }
+                        // A run of calls made each frame (playback's stock): how many.
+                        if r.count > 1 {
+                            ui.weak(format!("×{}", r.count)).on_hover_text(format!(
+                                "{} calls one after another; the line is the last, which gives the same result alone",
+                                r.count
+                            ));
+                        }
                         if let Some((code, message)) = &r.error {
                             ui.colored_label(
                                 ui.visuals().error_fg_color,
@@ -635,6 +642,7 @@ mod tests {
             id: "job.run".into(),
             params: serde_json::json!({ "session": true }),
             error: None,
+            count: 1,
         };
         assert_eq!(
             r.mcp_call(),

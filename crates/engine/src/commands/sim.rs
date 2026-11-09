@@ -279,6 +279,52 @@ fn timing(t: &sim::Timeline, diagnostics: &mut Vec<Diagnostic>) -> SimTiming {
     }
 }
 
+/// The session's simulation of the job source's setup (its key), made when there is none: the
+/// pipeline of `job.run` (nothing written), said in a note.
+fn simulation(
+    ctx: &mut Ctx,
+    source: JobSource,
+    setup: Option<&str>,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<(String, String), CommandError> {
+    let loaded = load_job(ctx, &source)?;
+    let index = pipeline::setup_index(&loaded, setup)?;
+    let setup_id = loaded
+        .job
+        .setups
+        .get(index)
+        .map(|s| s.id.clone())
+        .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no setup"))?;
+    let key = (loaded.label(), setup_id.clone());
+    if !ctx.session.simulations.contains_key(&key) {
+        let c = pipeline::check_setup(ctx, &loaded, Some(&setup_id))?;
+        diagnostics.extend(c.generated.diagnostics);
+        let (files, pass, final_stock) = c.judged.playback_parts();
+        let limits = crate::cycle_time::Limits::of_machine(pipeline::machine(ctx, &loaded)?);
+        ctx.session.simulations.insert(
+            key.clone(),
+            Simulation {
+                setup: setup_id.clone(),
+                files: files.into(),
+                input: std::sync::Arc::new(c.input),
+                pass,
+                final_stock,
+                limits,
+                play: None,
+            },
+        );
+        diagnostics.push(Diagnostic::new(
+            Severity::Info,
+            "simulated",
+            format!(
+                "no program of setup `{setup_id}` in this session yet: generated, posted and verified it (nothing written)"
+            ),
+            None,
+        ));
+    }
+    Ok(key)
+}
+
 /// The note that playback runs by length over feed (no cycle-time estimate).
 pub const PLAYBACK_BY_FEED: &str = "playback_by_feed";
 
@@ -382,48 +428,17 @@ impl Command for Stock {
                 format!("stride {s} is outside 1 to {}", sim::MAX_STRIDE),
             ));
         }
-        let loaded = load_job(
+        let mut diagnostics = Vec::new();
+        let key = simulation(
             ctx,
-            &JobSource {
+            JobSource {
                 path: p.path,
                 job: p.job,
                 session: p.session,
             },
+            p.setup.as_deref(),
+            &mut diagnostics,
         )?;
-        let index = pipeline::setup_index(&loaded, p.setup.as_deref())?;
-        let setup_id = loaded
-            .job
-            .setups
-            .get(index)
-            .map(|s| s.id.clone())
-            .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no setup"))?;
-        let key = (loaded.label(), setup_id.clone());
-        let mut diagnostics = Vec::new();
-        if !ctx.session.simulations.contains_key(&key) {
-            let c = pipeline::check_setup(ctx, &loaded, Some(&setup_id))?;
-            diagnostics.extend(c.generated.diagnostics);
-            let (files, pass, final_stock) = c.judged.playback_parts();
-            let limits = crate::cycle_time::Limits::of_machine(pipeline::machine(ctx, &loaded)?);
-            ctx.session.simulations.insert(
-                key.clone(),
-                Simulation {
-                    setup: setup_id.clone(),
-                    files,
-                    input: c.input,
-                    pass,
-                    final_stock,
-                    limits,
-                },
-            );
-            diagnostics.push(Diagnostic::new(
-                Severity::Info,
-                "simulated",
-                format!(
-                    "no program of setup `{setup_id}` in this session yet: generated, posted and verified it (nothing written)"
-                ),
-                None,
-            ));
-        }
         let sim = ctx
             .session
             .simulations
@@ -607,6 +622,275 @@ impl Command for Stock {
                 stocks,
                 max_stocks,
                 path,
+            },
+            diagnostics,
+        })
+    }
+}
+
+pub struct Advance;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AdvanceParams {
+    /// Path of the job file. Give this, `session` or `job`.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// True: the job open in the session.
+    #[serde(default)]
+    pub session: bool,
+    /// The job itself.
+    #[serde(default)]
+    pub job: Option<serde_json::Value>,
+    /// The setup id. Default: the job's only setup.
+    #[serde(default)]
+    pub setup: Option<String>,
+    /// The stock after this many steps (0 to the step count).
+    pub to: usize,
+    /// The step count of the stock the caller has (0 to the step count). At or before `to`:
+    /// only the cells changed from it come back, and at most `max_steps` steps are run. Absent,
+    /// or after `to`: the whole grid at `to`.
+    #[serde(default)]
+    pub from: Option<usize>,
+    /// Most steps to run past `from` in this call (at least 1); the result's `at` says where it
+    /// got to. Default: as far as `to`.
+    #[serde(default)]
+    pub max_steps: Option<usize>,
+    /// Report every `stride × stride` block of the oracle's cells as one cell, the lowest of
+    /// them (1 to 256). Default: the smallest stride that fits `max_cells`.
+    #[serde(default)]
+    pub stride: Option<u32>,
+    /// Most cells of the grid (1 to 64 000 000), as `sim.stock`. Default 1 048 576.
+    #[serde(default)]
+    pub max_cells: Option<usize>,
+}
+
+/// The grid of the stock, without its heights.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct SimGridShape {
+    pub nx: usize,
+    pub ny: usize,
+    /// Oracle cells per reported cell along each side.
+    pub stride: u32,
+    /// Spacing of the reported cells, mm.
+    pub cell_mm: f64,
+    /// The oracle's cell size, mm.
+    pub oracle_cell_mm: f64,
+    /// Centre of cell (0, 0) in the workpiece frame, mm.
+    pub origin: [f64; 2],
+    /// The stock box's bottom and top, mm.
+    pub bottom: f64,
+    pub top: f64,
+}
+
+/// A rectangle of the reported cells: columns `i..i + nx`, rows `j..j + ny`.
+#[derive(Debug, Clone, Copy, Serialize, JsonSchema)]
+pub struct SimRect {
+    pub i: usize,
+    pub j: usize,
+    pub nx: usize,
+    pub ny: usize,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct SimAdvance {
+    pub setup: String,
+    /// Steps of the timeline, as `sim.stock` counts them.
+    pub steps: usize,
+    /// The stock is the oracle's after this many steps: `to`, or fewer when `max_steps` ran out.
+    pub at: usize,
+    /// The file and line of the last step run (absent at step 0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
+    /// The rectangle is the whole grid (no `from`, or `from` after `to`).
+    pub full: bool,
+    pub grid: SimGridShape,
+    /// The cells that changed from the stock after `from` steps (every cell outside it is
+    /// unchanged; cells inside may be too); 0 × 0 when none did.
+    pub rect: SimRect,
+    /// Base64 of little-endian `f32`, the rectangle's heights row-major (`j · nx + i` within
+    /// it), each in `[bottom, top]`; `bottom` where no material is left.
+    pub heights_f32: String,
+}
+
+impl Command for Advance {
+    const ID: &'static str = "sim.advance";
+    type Params = AdvanceParams;
+    type Output = SimAdvance;
+
+    fn docs() -> CommandDocs {
+        CommandDocs {
+            summary: "Simulation playback, step by step: the oracle's stock of a setup after `to` steps, as the cells changed from the stock after `from`.".into(),
+            body: "The stock of `sim.stock`, bit for bit, on the same grid (`stride`, \
+                   `max_cells`), for a player that moves on frame by frame. The session keeps \
+                   the oracle's resumable stock simulation per playback: forward it runs only \
+                   the moves between `from` and `to` (at most `max_steps` steps; `at` says where \
+                   it got), and returns the rectangle of cells that changed with their heights. \
+                   Without `from`, or with `from` after `to`, it returns the whole grid at `to`, \
+                   from the nearest of the keyframes it keeps while it advances (a memory budget \
+                   of 128 MiB). The result depends only on the parameters, never on earlier \
+                   calls, which only make it faster. Uses the program of the last `job.run` of \
+                   the session for the job source and setup, or runs that pipeline first, as \
+                   `sim.stock`. No G-code is returned or written."
+                .into(),
+            read_only: true,
+            examples: vec![
+                Example {
+                    before: vec![],
+                    title: "No job open in the session".into(),
+                    params: serde_json::json!({ "session": true, "to": 0 }),
+                    expect: Expect::Error(code::NO_OPEN_JOB.into()),
+                },
+                Example {
+                    before: vec![],
+                    title: "No steps to run".into(),
+                    params: serde_json::json!({ "session": true, "to": 3, "from": 0, "max_steps": 0 }),
+                    expect: Expect::Error(code::INVALID_PARAMS.into()),
+                },
+                Example {
+                    before: vec![],
+                    title: "A job whose part file is missing".into(),
+                    params: serde_json::json!({ "job": crate::commands::job::example_job(), "to": 0 }),
+                    expect: Expect::Error(code::IO.into()),
+                },
+            ],
+        }
+    }
+
+    fn run(ctx: &mut Ctx, p: AdvanceParams) -> Result<Output<SimAdvance>, CommandError> {
+        let max_cells = p.max_cells.unwrap_or(DEFAULT_MAX_CELLS);
+        if !(1..=sim::MAX_CELLS).contains(&max_cells) {
+            return Err(param_error(
+                "/max_cells",
+                format!("max_cells {max_cells} is outside 1 to {}", sim::MAX_CELLS),
+            ));
+        }
+        if let Some(s) = p.stride
+            && !(1..=sim::MAX_STRIDE).contains(&s)
+        {
+            return Err(param_error(
+                "/stride",
+                format!("stride {s} is outside 1 to {}", sim::MAX_STRIDE),
+            ));
+        }
+        if p.max_steps == Some(0) {
+            return Err(param_error(
+                "/max_steps",
+                "max_steps 0 runs no step; give at least 1".to_owned(),
+            ));
+        }
+        let mut diagnostics = Vec::new();
+        let key = simulation(
+            ctx,
+            JobSource {
+                path: p.path,
+                job: p.job,
+                session: p.session,
+            },
+            p.setup.as_deref(),
+            &mut diagnostics,
+        )?;
+        let sim = ctx
+            .session
+            .simulations
+            .get_mut(&key)
+            .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no simulation"))?;
+        let no_model = |diagnostics: &[Diagnostic]| {
+            let mut e = CommandError::new(
+                crate::commands::render::NO_STOCK_MODEL,
+                "the oracle could not model the stock, so there is nothing to play back",
+            );
+            e.diagnostics = diagnostics.to_vec();
+            e
+        };
+        let Some(final_grid) = sim.final_stock.as_ref().map(|s| s.grid) else {
+            return Err(no_model(&diagnostics));
+        };
+        let stride = sim::pick_stride(final_grid.nx, final_grid.ny, p.stride, max_cells)?;
+        if sim.play.is_none() {
+            // The steps do not depend on the chord tolerance (a step is a line with a move), so
+            // the coarsest makes the fewest segments.
+            let t = sim::timeline(sim, 10.0, crate::preview::MAX_SEGMENTS)?;
+            sim.play = Some(Box::new(crate::play::Play::new(sim, &t.steps)));
+        }
+        let setup = sim.setup.clone();
+        let shape = sim.input.stock;
+        let play = sim
+            .play
+            .as_deref_mut()
+            .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no playback"))?;
+        let steps = play.steps();
+        if p.to > steps {
+            return Err(param_error(
+                "/to",
+                format!("to {} is past the last step ({steps})", p.to),
+            ));
+        }
+        if let Some(f) = p.from
+            && f > steps
+        {
+            return Err(param_error(
+                "/from",
+                format!("from {f} is past the last step ({steps})"),
+            ));
+        }
+        let (at, change) = play.serve(p.from, p.to, p.max_steps.unwrap_or(usize::MAX))?;
+        let point = play.point(at);
+        let hm = play.stock().ok_or_else(|| no_model(&diagnostics))?;
+        let (full, rect) = match change {
+            crate::play::Change::Full => (true, sim::reduced_rect(hm, stride, None)),
+            crate::play::Change::Cells(None) => (
+                false,
+                sim::GridRect {
+                    i: 0,
+                    j: 0,
+                    nx: 0,
+                    ny: 0,
+                },
+            ),
+            crate::play::Change::Cells(Some(r)) => (false, sim::reduced_rect(hm, stride, Some(r))),
+        };
+        let heights = sim::reduce_rect(hm, &shape, stride, rect)?;
+        let (bottom, top) = match shape {
+            pathcraft_oracle::StockShape::Box { min, max } => (min.z, max.z),
+            pathcraft_oracle::StockShape::Cylinder { .. } => {
+                return Err(CommandError::new(
+                    code::UNSUPPORTED_AXIS_MODE,
+                    "cylindrical stock has no height field (tri-dexel: roadmap M6)",
+                ));
+            }
+        };
+        let g = hm.grid;
+        let s = stride.max(1) as usize;
+        let half = (s as f64 - 1.0) / 2.0 * g.cell;
+        let bytes: Vec<u8> = heights.iter().flat_map(|h| h.to_le_bytes()).collect();
+        Ok(Output {
+            value: SimAdvance {
+                setup,
+                steps,
+                at,
+                file: point.map(|p| p.file),
+                line: point.map(|p| p.line),
+                full,
+                grid: SimGridShape {
+                    nx: g.nx.div_ceil(s),
+                    ny: g.ny.div_ceil(s),
+                    stride: s as u32,
+                    cell_mm: g.cell * s as f64,
+                    oracle_cell_mm: g.cell,
+                    origin: [g.cx(0) + half, g.cy(0) + half],
+                    bottom,
+                    top,
+                },
+                rect: SimRect {
+                    i: rect.i,
+                    j: rect.j,
+                    nx: rect.nx,
+                    ny: rect.ny,
+                },
+                heights_f32: base64::encode(&bytes),
             },
             diagnostics,
         })

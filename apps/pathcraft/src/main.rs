@@ -3,7 +3,8 @@
 //!
 //! The app supplies what the shell must not own: the desktop `Host` (files by absolute path,
 //! atomic writes), the machine library, the native file dialogs and the settings store with the
-//! recent files (M2b.5), the fonts, the window icon (drawn in code), and the
+//! recent files (M2b.5), the fonts, the window icon (drawn in code), the clock that bounds a
+//! frame's playback work (M2e.2, [`FrameClock`]), and the
 //! last-resort panic guard around every command (§13): an escaped panic becomes `internal_panic` with a local crash report, the
 //! session is cleared, and nothing is written.
 #![forbid(unsafe_code)]
@@ -25,6 +26,26 @@ mod fonts;
 mod host;
 mod icon;
 mod settings;
+
+/// The shell's work clock (`pathcraft_ui_egui::WorkClock`): seconds since the app started, to
+/// stop a frame's playback work at its budget. It decides only how much a frame does, never what
+/// a command returns or writes (architecture §10).
+struct FrameClock(std::time::Instant);
+
+impl FrameClock {
+    // A frame's work budget is what wall-clock time is for here; nothing it times reaches a
+    // result or a file.
+    #[allow(clippy::disallowed_methods)]
+    fn start() -> FrameClock {
+        FrameClock(std::time::Instant::now())
+    }
+}
+
+impl pathcraft_ui_egui::WorkClock for FrameClock {
+    fn seconds(&self) -> f64 {
+        self.0.elapsed().as_secs_f64()
+    }
+}
 
 use pathcraft_engine::CommandError;
 use pathcraft_engine::Ctx;
@@ -192,7 +213,8 @@ fn main() -> ExitCode {
     // The file manager behind the export toast's Show folder (M2b.23).
     let mut ui = Shell::new(Box::new(engine))
         .with_dialog(Box::new(dialog::NativeDialog))
-        .with_file_manager(Box::new(folder::NativeFolders));
+        .with_file_manager(Box::new(folder::NativeFolders))
+        .with_work_clock(Box::new(FrameClock::start()));
     match settings::config_dir_from(&|k| std::env::var(k).ok()) {
         Ok(dir) => ui = ui.with_settings(Box::new(settings::ConfigStore::new(dir))),
         Err(e) => notices.push(format!("recent files are not kept: {e}")),

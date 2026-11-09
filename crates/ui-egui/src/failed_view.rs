@@ -12,8 +12,8 @@
 //! * *Locate* on an oracle finding opens playback of the setup's program paused at the
 //!   finding's step, with the tool shown: the step that runs the finding's line, or the last
 //!   step for a finding of the whole program. A failing program plays from the result Calculate
-//!   already has; a passing one as *Simulate* starts it (`sim.stock`). The stocks at and
-//!   around that step are asked for at once, so the stock shown is the oracle's at that step.
+//!   already has; a passing one as *Simulate* starts it (`sim.stock`). The stock at that step
+//!   is asked for at once (`sim.advance`), so the stock shown is the oracle's at that step.
 
 use crate::Shell;
 use crate::findings::Finding;
@@ -138,12 +138,9 @@ impl Shell {
         self.view.seek_playback(k);
         // The G-code tab follows the step now; a finding's own line, set after this, stays.
         self.follow_playback();
-        let batch = self
-            .view
-            .playback()
-            .map(|p| p.next_batch())
-            .unwrap_or_default();
-        self.playback_stocks(&batch);
+        // The stock at the finding's step, at once.
+        self.sync_stock(false);
+        self.view.playback_settle();
         true
     }
 }

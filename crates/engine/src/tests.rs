@@ -172,6 +172,7 @@ fn command_list_and_describe() {
             "op.remove",
             "op.update",
             "part.import",
+            "sim.advance",
             "sim.render_png",
             "sim.stock",
             "toolpath.generate",
