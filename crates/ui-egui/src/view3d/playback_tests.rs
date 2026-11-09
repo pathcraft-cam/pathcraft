@@ -886,3 +886,75 @@ fn the_speed_is_chosen_and_the_arrows_step() {
     assert_eq!(h.state().view().playback().unwrap().player.position(), 1);
     assert!(!h.state().view().playback().unwrap().player.playing());
 }
+
+/// M2e.4: the stock's state in the bar. Paused, only the position's stock is current; playing,
+/// one behind it by less than the gap between the stocks asked for is the stock following.
+#[test]
+fn the_stock_shown_follows_within_a_gap_while_playing() {
+    let mut player = Player::new(100, 40);
+    let mut policy = StockPolicy::default();
+    assert_eq!(policy.stock_state(&player, 40, 16), StockState::Following);
+    assert_eq!(policy.stock_state(&player, 39, 16), StockState::Updating);
+    // A stock past the position is never the position's.
+    assert_eq!(policy.stock_state(&player, 41, 16), StockState::Updating);
+    player.set_speed(100.0);
+    player.play();
+    policy.cost = 0.5;
+    let gap = policy.gap(&player, 16);
+    assert_eq!(gap, 13, "100 steps/s × 2 s over 16 stocks");
+    assert_eq!(
+        policy.stock_state(&player, 40 - 12, 16),
+        StockState::Following
+    );
+    assert_eq!(
+        policy.stock_state(&player, 40 - 13, 16),
+        StockState::Updating
+    );
+    assert_eq!(policy.stock_state(&player, 41, 16), StockState::Updating);
+    // Stocks on demand only: late is late, playing or not.
+    policy.cost = 5.0;
+    assert_eq!(policy.stock_state(&player, 39, 16), StockState::OnDemand);
+    assert_eq!(policy.stock_state(&player, 40, 16), StockState::Following);
+    player.pause();
+    assert_eq!(policy.stock_state(&player, 39, 16), StockState::OnDemand);
+}
+
+/// M2e.4, the owner's flicker: playing, the line under the controls stays where it is and says
+/// the same thing from frame to frame. Before, *Refresh stock* stood in front of the text on
+/// every frame whose step had no stock of its own and went on the next with one, so the text
+/// jumped sideways by the button's width and changed colour many times a second.
+#[test]
+fn the_line_under_the_controls_is_steady_while_playing() {
+    let mut h = shell_with(two_ops_job());
+    h.get_by_label("Calculate all").click();
+    h.run();
+    h.get_by_label("Simulate").click();
+    h.run();
+    let steps = h.state().view().playback().unwrap().player.steps();
+    let line = |h: &Harness<'_, Shell>| h.get_by_label_contains(" · Stock after step").rect();
+    let left = line(&h).left();
+    h.get_by_label("Play").click();
+    h.step();
+    let mut frames = Vec::new();
+    while h.state().view().playback().unwrap().player.playing() {
+        h.step();
+        let p = h.state().view().playback().unwrap();
+        frames.push((
+            p.player.position(),
+            p.stock.at,
+            line(&h).left(),
+            h.query_by_label(REFRESH).is_some(),
+        ));
+        assert!(frames.len() < 1000, "playing does not end");
+    }
+    assert!(frames.len() > 6, "{frames:?}");
+    assert_eq!(frames.last().map(|f| f.0), Some(steps));
+    assert!(frames.iter().all(|f| f.2 == left), "{frames:?}");
+    // The stocks come every other step here, so the one shown is a step behind on every other
+    // frame: that is following, not late. The harness runs 4 frames a second, so its first
+    // request seems to take 0.25 s and the next waits a second (4 × that); the first 16
+    // stocks run out once before it, the one late frame.
+    assert!(frames.iter().any(|f| f.1 + 1 == f.0), "{frames:?}");
+    let late = frames.iter().filter(|f| f.3).count();
+    assert!(late <= 1, "{frames:?}");
+}
