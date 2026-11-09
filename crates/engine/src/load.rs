@@ -416,19 +416,15 @@ pub(crate) fn transform_drawing(
     curves: Vec<Polyline>,
     t: &[[f64; 4]; 3],
 ) -> Result<(Vec<Polyline>, f64), String> {
-    let [r0, r1, r2] = t;
-    let (a, b, c, d) = (r0[0], r0[1], r1[0], r1[1]);
-    let flat = r0[2] == 0.0 && r1[2] == 0.0 && r2[0] == 0.0 && r2[1] == 0.0;
-    let s1 = (a * a + c * c).sqrt();
-    let s2 = (b * b + d * d).sqrt();
-    let similar = (s1 - s2).abs() <= 1e-9 * s1.max(s2) && (a * b + c * d).abs() <= 1e-9 * s1 * s2;
-    let det = a * d - b * c;
-    if !flat || !similar || det == 0.0 || !det.is_finite() {
+    if !crate::transform::keeps_drawing_level(t) {
         return Err(
             "a 2D drawing's transform must turn it about Z, mirror it in its plane, scale it uniformly and move it; it cannot tilt or stretch it"
                 .to_owned(),
         );
     }
+    let [r0, r1, r2] = t;
+    let (a, b, c, d) = (r0[0], r0[1], r1[0], r1[1]);
+    let det = a * d - b * c;
     // A mirror reverses the turning direction of every arc (D43), as the DXF reader does for a
     // mirrored object plane.
     let flip = if det < 0.0 { -1.0 } else { 1.0 };

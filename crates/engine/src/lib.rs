@@ -27,6 +27,7 @@ mod pipeline;
 pub mod preview;
 pub mod sha256;
 pub mod sim;
+pub mod transform;
 mod verified;
 
 use pathcraft_job::Machine;
@@ -399,6 +400,9 @@ mod edit_tests;
 
 #[cfg(test)]
 mod explain_tests;
+
+#[cfg(test)]
+mod part_transform_tests;
 
 #[cfg(test)]
 mod step_tests;

@@ -140,7 +140,7 @@ fn result(d: &JobDoc, changed: Vec<String>, op_id: Option<String>) -> EditResult
 }
 
 /// Records the validated job `new` as one undo step.
-fn commit(
+pub(crate) fn commit(
     ctx: &mut Ctx,
     new: Job,
     command: &str,
@@ -221,7 +221,7 @@ fn open_call() -> Call {
     }
 }
 
-fn open_example() -> Vec<Call> {
+pub(crate) fn open_example() -> Vec<Call> {
     vec![open_call()]
 }
 
@@ -646,7 +646,11 @@ fn op_pointer(s: usize, o: usize) -> String {
 }
 
 /// Applies internally built patch operations and validates the result.
-fn apply_and_validate(ctx: &Ctx, ops: &[PatchOp], origin: &str) -> Result<Job, CommandError> {
+pub(crate) fn apply_and_validate(
+    ctx: &Ctx,
+    ops: &[PatchOp],
+    origin: &str,
+) -> Result<Job, CommandError> {
     let mut v = doc(ctx)?.value();
     for op in ops {
         apply_op(&mut v, op)
