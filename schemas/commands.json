@@ -10189,6 +10189,1062 @@
   },
   {
     "docs": {
+      "body": "Each step is composed onto the part's `transform` in order: `move` by a vector, `turn` by degrees about an axis (`x`, `y`, `z` or a direction, counter-clockwise looking against it), `mirror` in the plane normal to an axis, `scale` uniformly, and `lay_flat`, which turns a face's outward normal to point down. A turn, mirror or scale keeps its `about` point where it is: `centre` (the default: the centre of the part's bounding box before the step, which reads the part's file), `origin`, or a point. With `setup`, the steps' axes, vectors and points are in that setup's workpiece frame (as it is before the steps), otherwise in the job frame. The transform belongs to the job, so the part moves in every setup. A turn by a multiple of 90° about an axis and a mirror in an axis plane give exact matrices; linear entries within 1e-12 of an integer become it and the moved column is rounded to 0.0001 mm, so a step and its opposite return the transform as it was. A drawing only turns about Z, mirrors in its plane, scales and moves: any other step is `unsupported`, located at it. The job is validated as a whole; an error changes nothing.",
+      "examples": [
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "ok": {
+              "changed": [
+                "/parts/0/transform"
+              ],
+              "modified": true,
+              "redo": 0,
+              "undo": 1
+            }
+          },
+          "params": {
+            "steps": [
+              {
+                "move": {
+                  "by": [
+                    10,
+                    0,
+                    0
+                  ]
+                }
+              }
+            ]
+          },
+          "title": "Move the part 10 mm along X"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "ok": {
+              "changed": [
+                "/parts/0/transform"
+              ],
+              "modified": true,
+              "redo": 0,
+              "undo": 1
+            }
+          },
+          "params": {
+            "part": "block",
+            "steps": [
+              {
+                "turn": {
+                  "about": "origin",
+                  "axis": "z",
+                  "degrees": 90
+                }
+              }
+            ]
+          },
+          "title": "A quarter turn about Z through the job frame's zero"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "dxf",
+                        "path": "plate.dxf",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "error": "unsupported"
+          },
+          "params": {
+            "steps": [
+              {
+                "turn": {
+                  "about": "origin",
+                  "axis": "x",
+                  "degrees": 90
+                }
+              }
+            ]
+          },
+          "title": "A drawing cannot be tilted"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "error": "invalid_params"
+          },
+          "params": {
+            "steps": [
+              {
+                "scale": {
+                  "about": "origin",
+                  "factor": 0
+                }
+              }
+            ]
+          },
+          "title": "A scale of 0 is rejected"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "error": "unknown_reference"
+          },
+          "params": {
+            "part": "lid",
+            "steps": [
+              {
+                "move": {
+                  "by": [
+                    1,
+                    0,
+                    0
+                  ]
+                }
+              }
+            ]
+          },
+          "title": "An unknown part"
+        }
+      ],
+      "read_only": true,
+      "summary": "Move, turn, mirror, scale or lay flat a part of the open job by steps; one undo step."
+    },
+    "id": "part.transform",
+    "output_schema": {
+      "$defs": {
+        "Diagnostic": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Location"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            }
+          },
+          "required": [
+            "severity",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "EditResult": {
+          "description": "The result of an edit, undo or redo.",
+          "properties": {
+            "changed": {
+              "description": "JSON pointers into the job of every value the step changed (empty when nothing changed).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "modified": {
+              "type": "boolean"
+            },
+            "op_id": {
+              "description": "The id of the added operation (`op.add`).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "redo": {
+              "description": "Steps that can be redone now.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "undo": {
+              "description": "Steps that can be undone now.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "changed",
+            "modified",
+            "undo",
+            "redo"
+          ],
+          "type": "object"
+        },
+        "Location": {
+          "description": "Where a diagnostic points.",
+          "oneOf": [
+            {
+              "description": "A JSON pointer into the command's params.",
+              "properties": {
+                "kind": {
+                  "const": "param",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A place in a file: a JSON pointer, or a line and column.",
+              "properties": {
+                "column": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "file",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An operation by id.",
+              "properties": {
+                "kind": {
+                  "const": "op",
+                  "type": "string"
+                },
+                "op_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "op_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A point in the workpiece frame (mm).",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "point",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A line of a G-code program (1-based).",
+              "properties": {
+                "kind": {
+                  "const": "gcode_line",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "line"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A command's result: the value plus every warning (warnings never vanish).",
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "type": "array"
+        },
+        "value": {
+          "$ref": "#/$defs/EditResult"
+        }
+      },
+      "required": [
+        "value",
+        "diagnostics"
+      ],
+      "title": "Output",
+      "type": "object"
+    },
+    "params_schema": {
+      "$defs": {
+        "Axis": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AxisName",
+              "description": "`x`, `y` or `z`."
+            },
+            {
+              "description": "A direction `[x, y, z]`; its length does not matter, but it must not be zero.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            }
+          ],
+          "description": "A coordinate axis by name, or any direction."
+        },
+        "AxisName": {
+          "enum": [
+            "x",
+            "y",
+            "z"
+          ],
+          "type": "string"
+        },
+        "Pivot": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PivotName",
+              "description": "`centre`: the centre of the part's bounding box as it is before the step (rounded to\n0.0001 mm); `origin`: the zero of the frame the steps are given in."
+            },
+            {
+              "description": "A point `[x, y, z]` of that frame, mm.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            }
+          ],
+          "description": "The point a turn, mirror or scale keeps where it is."
+        },
+        "PivotName": {
+          "enum": [
+            "centre",
+            "origin"
+          ],
+          "type": "string"
+        },
+        "Step": {
+          "description": "One change of a part's place, in the frame the steps are given in.",
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "description": "Move the part by `by` (mm).",
+              "properties": {
+                "move": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "by": {
+                      "items": {
+                        "format": "double",
+                        "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "by"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "move"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Turn the part by `degrees` about `axis` through `about` (default: its centre);\ncounter-clockwise looking against the axis (the right-hand rule).",
+              "properties": {
+                "turn": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "about": {
+                      "$ref": "#/$defs/Pivot"
+                    },
+                    "axis": {
+                      "$ref": "#/$defs/Axis"
+                    },
+                    "degrees": {
+                      "format": "double",
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "axis",
+                    "degrees"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "turn"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Mirror the part in the plane normal to `axis` through `about` (default: its centre).",
+              "properties": {
+                "mirror": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "about": {
+                      "$ref": "#/$defs/Pivot"
+                    },
+                    "axis": {
+                      "$ref": "#/$defs/Axis"
+                    }
+                  },
+                  "required": [
+                    "axis"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "mirror"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Scale the part by `factor` (0.001 to 1000) in every direction, about `about` (default:\nits centre).",
+              "properties": {
+                "scale": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "about": {
+                      "$ref": "#/$defs/Pivot"
+                    },
+                    "factor": {
+                      "format": "double",
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "factor"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "scale"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Turn the part about its centre so that the direction `face` (a face's outward normal)\npoints down (−Z), the face then lying flat: by the shortest way, half a turn about X when\n`face` points up, nothing when it already points down.",
+              "properties": {
+                "lay_flat": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "face": {
+                      "items": {
+                        "format": "double",
+                        "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "face"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "lay_flat"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "part": {
+          "default": null,
+          "description": "The part's id. Default: the job's only part.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "setup": {
+          "default": null,
+          "description": "The setup whose workpiece frame the steps are given in (its axes and, for `origin` and\npoints, its zero, as they are before the steps). Default: the job frame.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "steps": {
+          "description": "The steps, applied in order (1 to 64).",
+          "items": {
+            "$ref": "#/$defs/Step"
+          },
+          "type": "array"
+        },
+        "summary": {
+          "default": null,
+          "description": "What the change does, for the history. Default: the steps in words.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "steps"
+      ],
+      "title": "TransformParams",
+      "type": "object"
+    }
+  },
+  {
+    "docs": {
       "body": "The stock of `sim.stock`, bit for bit, on the same grid (`stride`, `max_cells`), for a player that moves on frame by frame. The session keeps the oracle's resumable stock simulation per playback: forward it runs only the moves between `from` and `to` (at most `max_steps` steps; `at` says where it got), and returns the rectangle of cells that changed with their heights. Without `from`, or with `from` after `to`, it returns the whole grid at `to`, from the nearest of the keyframes it keeps while it advances (a memory budget of 128 MiB). The result depends only on the parameters, never on earlier calls, which only make it faster. Uses the program of the last `job.run` of the session for the job source and setup, or runs that pipeline first, as `sim.stock`. No G-code is returned or written.",
       "examples": [
         {

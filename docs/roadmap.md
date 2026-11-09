@@ -291,7 +291,7 @@ Exit criteria:
 - [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id` and the byte-identical pocket script pass.
 - [ ] The owner's walkthrough of the review's points, signed off in the pull request that closes M2d.
 
-## M2e — Simulation playback review (≈ 32 h)
+## M2e — Simulation playback review and part transforms (≈ 62 h)
 
 Blocked by: —
 
@@ -302,15 +302,26 @@ per second. The fixes: the stock advanced from where it is by the moves played, 
 again from the program start; machine time played at 1× to 100×; and a stable bar. The stock
 shown stays the oracle's (architecture §9.1).
 
+Added by the owner (2026-11-09): **part transforms**. A part's transform was typed as a matrix;
+the common changes become commands and ribbon buttons, and moving and turning a part becomes a
+mode in the 3D view. They are worked out in the selected setup's workpiece frame (rule 7), a
+turn by a multiple of 90° and a mirror give an exact matrix, a drawing keeps to the transforms
+it allows (architecture §3), and each change is one `job.edit`, one undo step. The transform
+belongs to the job, so it moves the part in every setup.
+
 | ID | Work package | h | Done |
 |---|---|---|---|
-| M2e.1 | Oracle: a resumable stock simulation (`StockPlayer`: advance to a line, the stock, the cells changed since the last read, cloned for keyframes), bit for bit the stock of `stock_snapshots` (#202; D33: the oracle-only session the owner assigned; lands before M2e.2) | 12 | ✓ #204 (2 h) |
-| M2e.2 | Playback on the resumable stock: the engine keeps a player per playback with keyframes to seek back from; the view advances it within a per-frame budget and rewrites only the changed part of the stock mesh; the stock follows the tool without *Refresh stock* (after M2e.1) | 12 | ✓ #207 (2.2 h) |
-| M2e.3 | Playback in machine time: each step's duration from the cycle-time model (M4.10), speeds 1×, 2×, 5×, 10×, 20×, 50× and 100×, the tool moving smoothly within a move, the bar showing elapsed and total machine time | 6 | ✓ #206 (1.9 h) |
-| M2e.4 | The playback bar's text stays still: the cause of the flicker under the play button found and fixed, with a test over frames | 2 | ✓ #205 (1.5 h) |
+| M2e.1 | Oracle: a resumable stock simulation (`StockPlayer`: advance to a line, the stock, the cells changed since the last read, cloned for keyframes), bit for bit the stock of `stock_snapshots` (#202; D33: the oracle-only session the owner assigned; lands before M2e.2) | 12 | |
+| M2e.2 | Playback on the resumable stock: the engine keeps a player per playback with keyframes to seek back from; the view advances it within a per-frame budget and rewrites only the changed part of the stock mesh; the stock follows the tool without *Refresh stock* (after M2e.1) | 12 | |
+| M2e.3 | Playback in machine time: each step's duration from the cycle-time model (M4.10), speeds 1×, 2×, 5×, 10×, 20×, 50× and 100×, the tool moving smoothly within a move, the bar showing elapsed and total machine time | 6 | |
+| M2e.4 | The playback bar's text stays still: the cause of the flicker under the play button found and fixed, with a test over frames | 2 | |
+| M2e.5 | `part.transform`: a part's transform changed by steps (move, turn about an axis through a pivot, mirror in a plane, uniform scale about a pivot, lay flat: a direction turned to face down) given in the selected setup's workpiece frame or the job frame; exact at multiples of 90°, moves on the placement grid; a drawing's disallowed step is `unsupported`; CLI and MCP | 8 | |
+| M2e.6 | An *Arrange* group on the Geometry tab, buttons only: turn the selected part 90° about X, Y or Z, mirror it in X or Y, and *Lay flat*, a mode in which a click on a face of the part turns that face down (Escape cancels); each a `part.transform`, disabled with the reason when no part is selected or the part is a drawing that cannot take it (after M2e.5) | 8 | |
+| M2e.7 | Move and turn in the 3D view: a mode with handles along and about the workpiece frame's axes, a ghost of the part while dragging, snapping to the stock's sides and centre, a grid and 15°; *Done* applies one `part.transform`, *Cancel* and Escape change nothing (after M2e.5) | 14 | |
 
 Exit criteria:
 - [ ] Each package's behaviour has its tests; M2e.1's player matches `stock_snapshots` bit for bit at many points of every corpus job.
+- [ ] `part.transform` round-trips: a step and its inverse return the job's transform exactly for turns by multiples of 90°, mirrors and moves on the grid; every UI transform action runs only `part.transform` (`every_ui_action_maps_to_a_registry_id`).
 - [ ] The owner's walkthrough of the review's points on `17-hemisphere-r25`, signed off in the pull request that closes M2e.
 
 ## M3 — 3D finishing and roughing (≈ 184 h)
@@ -638,8 +649,7 @@ Items that belong to no work package yet. Remove an item when a package takes it
   findings' points; a report in the error would save that run. A finding in a failing program
   that has only a line selects no operation.
 - Verifying a foreign G-code file from the UI (`gcode.verify` works from the CLI and MCP).
-- Editors: an editor for fixtures, rotate, scale and mirror helpers for the part transform
-  (typed as a matrix).
+- Editors: an editor for fixtures.
 - Contour numbers: the UI counts contours from 1, the job and the engine's messages from 0.
 - Placement notices skip a machine with a rotary axis (M6) and cover the selected setup only
   (D59).
