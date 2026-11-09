@@ -37,7 +37,7 @@ has every package done.
 | M2b | UI usability, taken before the open M3 packages | packages done; closes with the owner's walkthrough sign-off | — |
 | M2c | UI review 2: names, stock by size, job tree structure and dragging, preferences, inch display, selection filter | packages done; closes with the owner's walkthrough sign-off | — |
 | M2d | UI review 3: geometry selection mode, quieter ribbon and inspector, operations switched on in the tree, tool library files | packages done; closes with the owner's walkthrough sign-off | — |
-| M2e | Simulation playback review: the stock advanced from where it is, machine-time speeds, a stable bar | under way | — |
+| M2e | Simulation playback review: the stock advanced from where it is, machine-time speeds, a stable bar | packages done; closes with the owner's walkthrough sign-off | — |
 | M3 | 3D finishing and roughing, STEP and 3MF import | packages done; the exit criteria wait for the full CI (D46), the oracle's work cap (#189) and a corpus credential for CI | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | under way | — |
 | M5 | v1.0 release: v1 controllers, machine library, V-carving, nesting, laser engraving, unsigned installers | not started | — |
@@ -57,7 +57,9 @@ Agent time is not what limits progress; these items are (D39). In order:
 4. The M2 frame-rate criterion on the reference GPU (`view3d_bench` on the development machine;
    docs/roadmap.md, "Open"), and reinstating the full CI (D46), without which no exit criterion
    of M1 or M2 is ticked.
-5. The walkthrough sign-offs that close M2b, M2c and M2d; all their packages are in. To judge in
+5. The walkthrough sign-offs that close M2b, M2c, M2d and M2e; all their packages are in. M2e's
+   is on `17-hemisphere-r25`: the stock follows the tool, speeds 1× to 100× in machine time (the
+   bar shows the speed reached where the stock cannot keep up), the bar's text still. To judge in
    M2c's and M2d's: an editor field has no hint line under it, so an error that appears or
    disappears as the field is left moves the rows below it; the part and tool editors have no
    *Remove part* / *Remove tool* button, their footer's *Delete* removes them.
@@ -83,12 +85,10 @@ Agent time is not what limits progress; these items are (D39). In order:
    - a read-only credential for `p3rd1x/pathcraft-corpus` as a repository secret, so CI runs
      `step-corpus` (it reads "not run" without one);
    - oracle.md §5 lists the hemisphere, stepped bosses and thin wall as planned (oracle path).
-9. M2e: M2e.1, the oracle's resumable stock simulation (#202), assigned to the oracle-only
-   session; M2e.2's playback waits for it.
-10. M4: review its work packages (docs/roadmap.md); assign M4.1, the oracle's engagement metric,
+9. M4: review its work packages (docs/roadmap.md); assign M4.1, the oracle's engagement metric,
    to the oracle-only session (D33), whose tolerance values are yours; and the logs of two
    machines' measured run times for the cycle-time criterion (M4.13).
-11. Open pull requests waiting for review or merge.
+10. Open pull requests waiting for review or merge.
 
 The other docs: [architecture](docs/architecture.md), the [oracle](docs/oracle.md) (owner-owned),
 the [G-code subset](docs/gcode.md) and the rules in [AGENTS.md](AGENTS.md).
