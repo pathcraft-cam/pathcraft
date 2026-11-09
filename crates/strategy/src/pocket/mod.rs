@@ -20,6 +20,19 @@
 //! straight move inside the zone reaches; a closed ring is first turned to start where that
 //! point is nearest.
 //!
+//! **Feed modulation** (`feed_modulation`, off by default). The paths stay as they are; each
+//! chain gets a feed scale per move from its engagement at equal maximum chip load with the
+//! stepover's (`strategy::feed`, Bae et al. 2003). A level's chains are measured in their
+//! order, each removing what it cuts (`engagement::along_removing`), on the material of the
+//! level's layer inside the region: the in-process material's section just above the level
+//! when the context has it (a tool removes everything above its tip within its radius, so the
+//! section at the bottom of a layer holds the material of the whole layer), else the stock's
+//! outline. Regions are disjoint and each tool sweep stays inside its
+//! region, so the order in which linking takes the regions changes nothing. Where a bound of
+//! the scale binds, a `feed_scale_bound` diagnostic gives the count and the first move.
+//! Feed modulation of a rest pocket's passes is not built: the two together are an
+//! `unsupported` error, never a rest pocket at the plain feed.
+//!
 //! With `rest`, each level clears only what the setup's earlier operations left inside the
 //! regions, with the same passes over the tool-centre area that reaches it (`leftover`).
 
@@ -39,6 +52,7 @@ use crate::StrategyError;
 use crate::Toolpath;
 use crate::code;
 use crate::facing::DEFAULT_STEP_DOWN;
+use crate::feed;
 use crate::fixed_axis;
 use crate::flat_end_mill;
 use crate::planar;
@@ -49,7 +63,9 @@ use pathcraft_geom::OffsetLimits;
 use pathcraft_geom::Polyline;
 use pathcraft_geom::Region;
 use pathcraft_geom::Side;
+use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec2;
+use pathcraft_geom::Vec3;
 use pathcraft_geom::m;
 use pathcraft_job::CutDirection;
 use pathcraft_job::Pocket;
@@ -248,6 +264,15 @@ impl Strategy for Pocket {
         // on the left); conventional reverses them.
         let reverse = self.direction == CutDirection::Conventional;
 
+        if self.rest && self.feed_modulation {
+            return err(
+                code::UNSUPPORTED,
+                "/kind/pocket/feed_modulation",
+                "feed modulation of a rest pocket is not supported yet; switch off one of \
+                 `rest` and `feed_modulation`"
+                    .to_owned(),
+            );
+        }
         // Rest machining reads the material the earlier operations left, at every level.
         let sections = if self.rest {
             Some(rest_sections(ctx, axis, &levels)?)
@@ -260,6 +285,7 @@ impl Strategy for Pocket {
         let mut chains = Vec::new();
         let mut crumbs: Vec<(f64, Vec2, f64)> = Vec::new();
         let mut budget = MAX_POINTS;
+        let mut tally = Tally::default();
         let geo = |e: String| StrategyError::new(code::INVALID_VALUE, format!("{op}/geometry"), e);
         let big = |e: String| StrategyError::new(code::TOO_LARGE, format!("{op}/geometry"), e);
         for (ri, region) in regions.iter().enumerate() {
@@ -320,6 +346,7 @@ impl Strategy for Pocket {
             }
             let paths = clear(region, &zone, &clearing, &mut budget).map_err(clear_err)?;
             let mut prev = ctx.stock.max.z.max(top);
+            let first = chains.len();
             for &z in &levels {
                 for (p, room) in &paths {
                     let room = *room;
@@ -340,7 +367,25 @@ impl Strategy for Pocket {
                 }
                 prev = z;
             }
+            if self.feed_modulation
+                && let Some(region_chains) = chains.get_mut(first..)
+            {
+                modulate_region(
+                    ctx,
+                    axis,
+                    region,
+                    &levels,
+                    paths.len(),
+                    region_chains,
+                    &Modulation {
+                        radius: d / 2.0,
+                        stepover: self.stepover,
+                    },
+                    &mut tally,
+                )?;
+            }
         }
+        diagnostics.extend(tally.diagnostics(op));
         if self.rest {
             diagnostics.extend(crumb_note(&crumbs, op));
             if chains.is_empty() {
@@ -370,6 +415,122 @@ impl Strategy for Pocket {
             diagnostics,
         })
     }
+}
+
+/// The spacing of the engagement samples along a chain, as a share of the tool radius.
+pub const FEED_SAMPLE_SPACING: f64 = 0.125;
+/// The most engagement samples of one chain under feed modulation (`too_large` beyond).
+pub const MAX_FEED_SAMPLES: usize = 1_000_000;
+/// How far (mm) above a level its material is taken: just above the level, so that an earlier
+/// cut down to the level itself counts as removed.
+const LAYER_ABOVE: f64 = 1e-6;
+/// The in-process material's section tolerance (mm) for feed modulation: it holds more
+/// material than the true section by at most this, which only lowers feeds.
+const SECTION_TOL: f64 = 0.01;
+
+/// What feed modulation needs of the operation.
+struct Modulation {
+    /// The tool's effective radius (mm).
+    radius: f64,
+    /// The stepover as a fraction of the diameter (the nominal engagement).
+    stepover: f64,
+}
+
+/// Where the bounds of the feed scale bound, over the whole operation.
+#[derive(Default)]
+struct Tally {
+    /// Moves at the low and at the high bound, and the start of the first of each.
+    at_min: (usize, Option<Vec3>),
+    at_max: (usize, Option<Vec3>),
+}
+
+impl Tally {
+    fn add(&mut self, s: &feed::Scales, chain: &Chain) {
+        for (t, b) in [(&mut self.at_min, &s.at_min), (&mut self.at_max, &s.at_max)] {
+            t.0 = t.0.saturating_add(b.moves);
+            if t.1.is_none() {
+                t.1 = b.first.and_then(|k| chain.points.get(k).copied());
+            }
+        }
+    }
+
+    fn diagnostics(&self, op: &str) -> Vec<Diagnostic> {
+        let at = |p: Option<Vec3>| {
+            p.map_or_else(String::new, |p| {
+                let r = |x: f64| (x * 1000.0).round() / 1000.0;
+                format!(", the first from ({}, {}, {})", r(p.x), r(p.y), r(p.z))
+            })
+        };
+        let pointer = format!("{op}/kind/pocket/feed_modulation");
+        let mut out = Vec::new();
+        if self.at_min.0 > 0 {
+            out.push(Diagnostic {
+                severity: Severity::Warning,
+                code: code::FEED_SCALE_BOUND,
+                pointer: pointer.clone(),
+                message: format!(
+                    "feed modulation: {} moves engage so much that the nominal chip load would \
+                     need less than {} times the cut feed; they run at {} times it and cut a \
+                     larger chip{} (a larger stepover or a lower cut feed avoids it)",
+                    self.at_min.0,
+                    feed::MIN_SCALE,
+                    feed::MIN_SCALE,
+                    at(self.at_min.1)
+                ),
+            });
+        }
+        if self.at_max.0 > 0 {
+            out.push(Diagnostic {
+                severity: Severity::Info,
+                code: code::FEED_SCALE_BOUND,
+                pointer,
+                message: format!(
+                    "feed modulation: {} moves engage little or no material; they run at {} \
+                     times the cut feed, the most feed modulation allows{}",
+                    self.at_max.0,
+                    feed::MAX_SCALE,
+                    at(self.at_max.1)
+                ),
+            });
+        }
+        out
+    }
+}
+
+/// Sets the feed scales of one region's chains, `per_level` chains for each of `levels` in
+/// order (see the module note).
+#[allow(clippy::too_many_arguments)]
+fn modulate_region(
+    ctx: &Context,
+    axis: UnitVec3,
+    region: &Region,
+    levels: &[f64],
+    per_level: usize,
+    chains: &mut [Chain],
+    m: &Modulation,
+    tally: &mut Tally,
+) -> Result<(), StrategyError> {
+    let at = format!("{}/kind/pocket/feed_modulation", ctx.op_pointer);
+    let fail = |e: feed::FeedError| StrategyError::new(e.code(), at.clone(), e.to_string());
+    let nominal = feed::nominal_engagement(m.stepover).map_err(fail)?;
+    if per_level == 0 {
+        return Ok(());
+    }
+    let sampling = crate::engagement::Sampling {
+        spacing: m.radius * FEED_SAMPLE_SPACING,
+        max_samples: MAX_FEED_SAMPLES,
+    };
+    for (level, &z) in chains.chunks_mut(per_level).zip(levels) {
+        let mut material = material_at(ctx, axis, region, z, &at)?;
+        for chain in level {
+            let (s, after) = feed::modulate(chain, axis, &material, m.radius, nominal, sampling)
+                .map_err(fail)?;
+            tally.add(&s, chain);
+            chain.feed_scale = s.scales;
+            material = after;
+        }
+    }
+    Ok(())
 }
 
 /// The in-process material's section at each level, for a rest pocket: an error where there is
@@ -483,6 +644,64 @@ fn rest_chains(
         done.push((z, lv));
     }
     Ok(())
+}
+
+/// The material a level at `z` cuts inside `region`: the in-process material's section just
+/// above it, or the stock's outline, clipped to the region.
+fn material_at(
+    ctx: &Context,
+    axis: UnitVec3,
+    region: &Region,
+    z: f64,
+    at: &str,
+) -> Result<Vec<Region>, StrategyError> {
+    let h = z + LAYER_ABOVE;
+    let geo = |e: pathcraft_geom::GeomError| {
+        StrategyError::new(
+            code::INVALID_VALUE,
+            at,
+            format!("the material at z = {z}: {e}"),
+        )
+    };
+    let stock = ctx.stock;
+    let section = match &ctx.material {
+        Some(ip) => ip.regions_at(axis, h, SECTION_TOL)?,
+        None if h >= stock.min.z && h <= stock.max.z => {
+            vec![rect(stock.min.xy(), stock.max.xy()).map_err(geo)?]
+        }
+        None => Vec::new(),
+    };
+    if section.is_empty() {
+        return Ok(section);
+    }
+    // Inside the region: the section less a frame around the region with the region cut out.
+    let bb = section
+        .iter()
+        .map(Region::bbox)
+        .fold(region.bbox(), pathcraft_geom::Aabb2::union);
+    let grow = Vec2::new(1.0, 1.0);
+    let frame = rect(bb.min - grow, bb.max + grow).map_err(geo)?;
+    let outside = pathcraft_geom::difference(
+        &[frame],
+        std::slice::from_ref(region),
+        OffsetLimits::default(),
+    )
+    .map_err(geo)?;
+    pathcraft_geom::difference(&section, &outside, OffsetLimits::default()).map_err(geo)
+}
+
+/// The rectangle from `min` to `max` as a region.
+fn rect(min: Vec2, max: Vec2) -> Result<Region, pathcraft_geom::GeomError> {
+    let outer = Polyline::new(
+        vec![
+            pathcraft_geom::Vertex::line(min),
+            pathcraft_geom::Vertex::line(Vec2::new(max.x, min.y)),
+            pathcraft_geom::Vertex::line(max),
+            pathcraft_geom::Vertex::line(Vec2::new(min.x, max.y)),
+        ],
+        true,
+    )?;
+    Region::new(outer, Vec::new())
 }
 
 /// The info for the leftover crumbs a rest pocket leaves uncut (`(level, point, area)`), if any.

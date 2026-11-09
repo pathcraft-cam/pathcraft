@@ -91,6 +91,7 @@ fn pocket(rest: bool, pattern: PocketPattern) -> OpKind {
         angle: 0.0,
         direction: CutDirection::Climb,
         rest,
+        feed_modulation: false,
     })
 }
 
@@ -379,4 +380,20 @@ fn crumbs_below_the_minimum_area_are_left_and_reported() {
         info[0].message
     );
     assert!(p.diagnostics.iter().any(|d| d.code == code::NOTHING_TO_CUT));
+}
+
+#[test]
+fn rest_with_feed_modulation_is_unsupported() {
+    let (_, c) = after_rough(vec![square()], 6.0, 2.0);
+    let kind = OpKind::Pocket(Pocket {
+        stepover: 0.4,
+        pattern: PocketPattern::Offset,
+        angle: 0.0,
+        direction: CutDirection::Climb,
+        rest: true,
+        feed_modulation: true,
+    });
+    let e = plan(&kind, &c).unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED);
+    assert_eq!(e.pointer, format!("{OP}/kind/pocket/feed_modulation"));
 }

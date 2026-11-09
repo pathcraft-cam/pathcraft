@@ -391,6 +391,17 @@ pub const EXPLANATIONS: &[Explanation] = &[
          allows it.",
     ),
     e(
+        "feed_scale_bound",
+        "Feed modulation reached its limit",
+        "Feed modulation sets each move's feed from how much of the tool cuts, so that the \
+         thickest chip stays the one of the stepover. Some moves would need a feed outside 0.2 \
+         to 3 times the cut feed: either they cut so much that they run at 0.2 times it with a \
+         thicker chip (a warning), or they cut little or nothing and run at 3 times it (an \
+         info). The message gives their number and where the first one starts.",
+        "For a thicker chip: use a larger stepover or a lower cut feed. For the fast moves \
+         nothing is required.",
+    ),
+    e(
         "no_open_job",
         "No job is open",
         "The command works on the open job, and no job is open.",

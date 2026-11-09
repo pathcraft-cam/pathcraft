@@ -402,6 +402,7 @@ fn profile_pocket_and_drill_parse_with_defaults() {
             pattern: PocketPattern::Offset,
             angle: 0.0,
             direction: CutDirection::Climb,
+            feed_modulation: false,
             rest: false
         })
     );
@@ -457,6 +458,18 @@ fn planar_operations_are_validated() {
         planar_errors(json!({ "pocket": { "stepover": 0 } }), |_| {}),
         one("invalid_value", &format!("{op}/kind/pocket/stepover"))
     );
+    // Feed modulation is on or off: any other value, or a misspelt name, is rejected.
+    assert!(planar_errors(json!({ "pocket": { "feed_modulation": true } }), |_| {}).is_empty());
+    for bad in [
+        json!({ "feed_modulation": "yes" }),
+        json!({ "feed_modulation": 1 }),
+        json!({ "feed_modulation": null }),
+        json!({ "feed_modulate": true }),
+    ] {
+        let e = planar_errors(json!({ "pocket": bad }), |_| {});
+        assert_eq!(e.len(), 1, "{bad}: {e:?}");
+        assert_eq!(e[0].0, "parse", "{bad}: {e:?}");
+    }
     assert_eq!(
         planar_errors(
             json!({ "drill": { "cycle": { "dwell": { "seconds": 0 } } } }),

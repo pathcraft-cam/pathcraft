@@ -870,6 +870,7 @@ fn a_planned_pocket_leaves_its_island_and_its_surroundings() {
             pattern,
             angle: 0.0,
             direction: CutDirection::Climb,
+            feed_modulation: false,
             rest: false,
         });
         let plan = crate::plan(&kind, &ctx).unwrap();

@@ -93,6 +93,7 @@ fn pocket() -> OpKind {
         pattern: PocketPattern::Offset,
         angle: 0.0,
         direction: CutDirection::Climb,
+        feed_modulation: false,
         rest: false,
     })
 }
