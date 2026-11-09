@@ -54,7 +54,7 @@ pub struct StockParams {
     #[serde(default)]
     pub at: Option<usize>,
     /// More step counts (each 0 to the step count), whose stocks come in `stocks` in this
-    /// order, from the same pass over the program as `at` (playback prefetches with it). With
+    /// order, from the same pass over the program as `at`. With
     /// `at` at most `max_stocks` stocks per call; more is an error, never a shorter list.
     #[serde(default)]
     pub at_many: Option<Vec<usize>>,
@@ -66,7 +66,7 @@ pub struct StockParams {
     /// error. Default 1 048 576.
     #[serde(default)]
     pub max_cells: Option<usize>,
-    /// Include the path and the steps (default true); a player that has them asks for the stock
+    /// Include the path and the steps (default true); a caller that has them asks for the stock
     /// alone.
     #[serde(default)]
     pub include_path: Option<bool>,

@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-11-07 (M3 close)
+> **Last reviewed:** 2026-11-09 (M2e close)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md); `cargo xtask roadmap`
 prints each milestone's progress.
@@ -364,7 +364,7 @@ estimator with acceleration limits.
 
 | ID | Work package | h | Done |
 |---|---|---|---|
-| M4.1 | Oracle: the radial engagement of every cutting move against the simulated stock, its maximum per operation and where it occurs in the report (D33: the oracle-only session the owner assigns; lands before M4.4–M4.7) | 16 | |
+| M4.1 | Oracle: the radial engagement of every cutting move against the simulated stock, its maximum per operation and where it occurs in the report (D33: the oracle-only session the owner assigns; lands before M4.4, M4.5 and M4.7) | 16 | |
 | M4.2 | Shared change: a setup's in-process material for the generators: the 2D regions left at a height after the earlier operations, and a heightfield of the stock after them for a 3D part; in the strategy crate, sharing no code with the oracle | 14 | |
 | M4.3 | Engagement geometry: the radial engagement angle of a round tool moving along a path through a material region, sampled along the path (Choy & Chan 2003; Bae et al. 2003) | 10 | |
 | M4.4 | `adaptive` 2.5D: offset paths smoothed (Pateloup et al. 2004), with corner loops where the engagement would pass the target (Choy & Chan 2003) (after M4.1–M4.3) | 16 | |
@@ -374,7 +374,7 @@ estimator with acceleration limits.
 | M4.8 | 2D rest machining: the material an earlier tool left (M4.2, `rest`) cleared with a smaller tool, as pocket or adaptive passes (after M4.2) | 12 | |
 | M4.9 | 3D rest machining from the simulated stock: Z-level and drop-cutter passes limited to where the heightfield (M4.2) stands above the part plus allowance | 16 | |
 | M4.10 | Cycle-time estimator: the posted program's moves with per-axis acceleration limits and junction speeds (trapezoidal velocity profiles from a textbook source, never a firmware's planner), beside the verify report (the report itself is the oracle's) in CLI, MCP and UI | 12 | |
-| M4.11 | The `adaptive` kind and the rest options in job, engine, CLI, MCP and UI (after M4.4, M4.8) | 10 | |
+| M4.11 | The `adaptive` kind in job, engine, CLI and MCP, and it, the rest options and feed modulation in the UI (after M4.4, M4.8) | 10 | |
 | M4.12 | Corpus: engagement pockets (open pocket, slot, sharp corners, island) and a rest part (6 mm rough, 2 mm rest), with goldens, floors and injected faults; the exit-criterion tests, adaptive against offset cycle time (after M4.4–M4.11) | 10 | |
 | M4.13 | Cycle-time check against the times measured on two machines (the owner's logs) (after M4.10) | 4 | |
 
@@ -598,10 +598,24 @@ Items that belong to no work package yet. Remove an item when a package takes it
   finds a wide shank or a short stickout in a deep pocket.
 - Waterline: free space narrower than the CL-net's spacing can get no loop and no diagnostic (the
   oracle sees the leftover); a check against `zlevel::material` or a finer net would find it.
-  Every loop ends with a feed up to the stock top; a stock model (M4's rest machining) would let
-  it stop lower.
+  Every loop ends with a feed up to the stock top; the in-process material
+  (`strategy::material`), which a `rest` raster reads, would let it and a plain raster stop lower.
 - Oracle run time for rounded cutters (oracle path): one waterline loop of about 200 moves takes
   about 90 s with a bull-nose in the test build; the waterline tests are the suite's slowest.
+
+**Rest machining and feed modulation**
+
+- `op.region` shades a rest pocket's whole regions, not what the rest pass cuts
+  (`strategy::area` takes no `rest`). A crumb standing only within the 0.01 mm ring at a tool's
+  edge is not seen by `material_top` (the oracle would block such a program, never pass it).
+- Feed modulation of a rest pocket is an `unsupported` error.
+- A modulated move runs at the scale of its highest engagement, so a long edge ending in a corner
+  runs at the corner's feed along its whole length; splitting moves would change the paths.
+- `geom::difference` and `engagement::along_removing` cost a boolean per move over the touched
+  material, so taking many moves out of one region is quadratic in the number of moves
+  (`MAX_FEED_SAMPLES` caps feed modulation with `too_large`).
+- A Z-level rest's time is dominated by the section (`regions_at`) when the earlier cuts are
+  rounded, which gets no reuse.
 
 **Desktop UI, engine and front ends**
 
@@ -613,8 +627,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Screen-reader support (eframe's `accesskit`, which pulls zbus and an async runtime on Linux) is
   off; decide before beta. Pixel snapshot tests are not in CI (an M2b exit criterion);
   `crates/ui-egui/examples/view3d_bench.rs` checks the 3D view by hand on a wgpu adapter.
-- Commands run on the UI thread, so a slow one (Calculate, a late `sim.stock` batch: about 2 s
-  on 08-pocket-island) holds the window; a worker for long commands is open.
+- Commands run on the UI thread, so a slow one (Calculate, or the `sim.stock` that opens a
+  playback) holds the window; playback's `sim.advance` calls are bounded per frame. A worker for
+  long commands is open.
+- Playback on `17-hemisphere-r25`: a seek back takes up to about 0.4 s (the keyframes end 2048
+  steps apart), and 100× plays at about 67× (the clock waits for the stock).
 - Simulation bar: at 800 × 600 it covers most of the canvas; a bar that folds to its timeline is
   open.
 - After `verification_failed`, Calculate runs the pipeline again (`sim.render_png`) for the
