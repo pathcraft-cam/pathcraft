@@ -932,3 +932,82 @@ fn a_ball_ramp_cuts_with_the_radius_of_each_height() {
     }
     assert!(holds(&regions, p2(49.0, 30.0)));
 }
+
+/// The bounds of a bounded heightfield hold all the material in their cells: against a fine
+/// heightfield (cells a tenth the size, at the smallest tolerance) for a ball slot, a ramp, a
+/// plunge and an arc, every fine top inside a coarse cell lies at or below its bound, and the
+/// bound over a disc at or above every fine top in it. Covered cells are bounded well below the
+/// stock top.
+#[test]
+fn a_bounded_heightfield_holds_the_material_anywhere_in_its_cells() {
+    let ramp = cut(
+        1,
+        flat(6.0),
+        vec![chain(vec![v(10.0, 10.0, 0.0), v(90.0, 50.0, -6.0)], vec![])],
+    );
+    let plunge = cut(2, ball(8.0), vec![chain(vec![v(70.0, 15.0, -4.0)], vec![])]);
+    let arc = cut(
+        3,
+        ball(4.0),
+        vec![chain(
+            vec![v(40.0, 30.0, -3.0), v(20.0, 30.0, -2.0)],
+            vec![Bend::Arc {
+                center: v(30.0, 30.0, 0.0),
+                ccw: true,
+            }],
+        )],
+    );
+    let ip = material(vec![slot(ball(6.0), -3.0), ramp, plunge, arc]);
+    let coarse = ip.heightfield_bounded(UnitVec3::Z, 1.0, TOL).unwrap();
+    let fine = ip.heightfield(UnitVec3::Z, 0.1, MIN_TOL).unwrap();
+    // Without bounds there are none.
+    assert_eq!(
+        ip.heightfield(UnitVec3::Z, 1.0, TOL).unwrap().bound(0, 0),
+        None
+    );
+    assert_eq!(coarse.bound(1000, 0), None);
+    let (cx, cy) = coarse.dims();
+    let (fx, fy) = fine.dims();
+    let mut low = 0;
+    for j in 0..cy {
+        for i in 0..cx {
+            let b = coarse.bound(i, j).unwrap();
+            assert!(b >= coarse.top(i, j).unwrap());
+            assert!(b <= 0.0);
+            if b < -1.0 {
+                low += 1;
+            }
+        }
+    }
+    assert!(low > 300, "{low}");
+    for j in 0..fy {
+        for i in 0..fx {
+            let p = fine.centre(i, j).unwrap();
+            let t = fine.top(i, j).unwrap();
+            let (ci, cj) = ((p.x / 1.0) as usize, (p.y / 1.0) as usize);
+            let b = coarse.bound(ci, cj).unwrap();
+            assert!(t <= b + MIN_TOL, "{p}: {t} above the bound {b}");
+        }
+    }
+    for c in [
+        p2(30.0, 30.0),
+        p2(70.0, 15.0),
+        p2(50.5, 30.2),
+        p2(99.0, 1.0),
+    ] {
+        for r in [0.0, 1.5, 4.0] {
+            let b = coarse.bound_in_disc(c, r).unwrap();
+            for j in 0..fy {
+                for i in 0..fx {
+                    let p = fine.centre(i, j).unwrap();
+                    if (p - c).length() <= r {
+                        assert!(fine.top(i, j).unwrap() <= b + MIN_TOL, "{c} {r}: {p}");
+                    }
+                }
+            }
+        }
+    }
+    // A disc beside the stock meets no cell: no material there.
+    assert_eq!(coarse.bound_in_disc(p2(-10.0, 30.0), 2.0), Some(-20.0));
+    assert_eq!(coarse.bound_in_disc(p2(f64::NAN, 30.0), 2.0), None);
+}

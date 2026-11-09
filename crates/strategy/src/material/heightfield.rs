@@ -12,18 +12,37 @@
 //! that much higher). Moves are split into pieces whose tip heights differ by at most the
 //! tolerance, so every cell holds the true top or at most `tol` more, never less. Arcs stay
 //! arcs. Cells are no larger than asked: the stock is divided into whole cells.
+//!
+//! **Bounds over a whole cell** ([`InProcess::heightfield_bounded`]). A cell's centre says
+//! nothing about the rest of the cell: beside a wall the material between two centres stands
+//! higher than at either. A bounded heightfield also holds, per cell, a height that no material
+//! anywhere in the cell passes: the distance from a point to a segment is convex, so its largest
+//! value over the cell's square is at one of the four corners (S. Boyd, L. Vandenberghe, "Convex
+//! Optimization", 2004, §3.1); a piece of a move whose segment lies within the cutter's radius
+//! of every corner cut every point of the cell down to its highest tip plus the profile at that
+//! largest distance (the profile does not decrease). An arc is bounded by its chords: every
+//! point of the chord of an arc of at most an eighth of a turn lies within the chord's sagitta
+//! of the arc, so the distance to the arc is at most the distance to the chord plus it. A cell
+//! that no single piece covers keeps the stock's top. This is the height a rapid must stay
+//! above (architecture §3, rapid policy).
 
 use super::InProcess;
 use super::MAX_CELLS;
 use super::MAX_PIECES;
+use super::Path;
 use super::cut_paths;
 use crate::StrategyError;
 use crate::code;
 use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec2;
+use pathcraft_geom::m;
 
 /// The most cell updates a heightfield's construction makes (bounded work, AGENTS.md rule 3).
 const MAX_WORK: u64 = 400_000_000;
+/// A cell counts as covered by a piece only with this much (mm) of the cutter's radius to spare,
+/// and its bound takes the profile that much further out: a cutter that cuts a little less
+/// than the strategy planned (chords for arcs, rounding) still leaves no material above it.
+const COVER_SLACK: f64 = 0.01;
 
 /// The material's top over a grid of cells (architecture §3, strategy input). Cell (i, j)
 /// covers `origin + (i, j)·cell_size` to one cell further, and holds the top of the material
@@ -39,6 +58,8 @@ pub struct Heightfield {
     floor: f64,
     tol: f64,
     tops: Vec<f64>,
+    /// Per cell, a height no material anywhere in the cell passes (a bounded heightfield).
+    bounds: Option<Vec<f64>>,
 }
 
 /// A cell whose material stands above a surface.
@@ -161,13 +182,113 @@ impl Heightfield {
     pub fn above_height(&self, z: f64, margin: f64) -> Result<Vec<Above>, StrategyError> {
         self.above(&|_| z, margin)
     }
+
+    /// A height that no material anywhere in cell (i, j) passes; `None` outside the grid or
+    /// for a heightfield built without bounds ([`InProcess::heightfield`]).
+    pub fn bound(&self, i: usize, j: usize) -> Option<f64> {
+        if i >= self.nx {
+            return None;
+        }
+        self.bounds
+            .as_ref()?
+            .get(j.checked_mul(self.nx)?.checked_add(i)?)
+            .copied()
+    }
+
+    /// A height that no material within the disc of radius `r` about `c` passes: the highest
+    /// bound of the cells the disc meets, the stock's bottom where it meets none (no material
+    /// lies outside the stock). `None` for a heightfield built without bounds, or a centre or
+    /// radius that is not a finite number.
+    pub fn bound_in_disc(&self, c: Vec2, r: f64) -> Option<f64> {
+        let bounds = self.bounds.as_ref()?;
+        if !(c.is_finite() && r.is_finite() && r >= 0.0) {
+            return None;
+        }
+        // The cells whose squares meet the disc's bounding box, then the disc itself.
+        let cells = |lo: f64, hi: f64, o: f64, d: f64, n: usize| -> Option<(usize, usize)> {
+            let first = ((lo - o) / d).floor().max(0.0);
+            let last = ((hi - o) / d).floor().min(n as f64 - 1.0);
+            (first <= last).then_some((first as usize, last as usize))
+        };
+        let mut best = self.floor;
+        let (Some((i0, i1)), Some((j0, j1))) = (
+            cells(c.x - r, c.x + r, self.origin.x, self.cell.x, self.nx),
+            cells(c.y - r, c.y + r, self.origin.y, self.cell.y, self.ny),
+        ) else {
+            return Some(best);
+        };
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                let lo = Vec2::new(
+                    self.origin.x + i as f64 * self.cell.x,
+                    self.origin.y + j as f64 * self.cell.y,
+                );
+                let hi = lo + self.cell;
+                let near = Vec2::new(c.x.clamp(lo.x, hi.x), c.y.clamp(lo.y, hi.y));
+                if (near - c).length() > r {
+                    continue;
+                }
+                if let Some(&b) = bounds.get(j * self.nx + i) {
+                    best = best.max(b);
+                }
+            }
+        }
+        Some(best)
+    }
 }
+
+/// The largest distance from the corners of the square `[lo, hi]` to the segment `ab`: the
+/// largest distance from any point of the square (the distance to a segment is convex).
+fn farthest(lo: Vec2, hi: Vec2, a: Vec2, b: Vec2) -> f64 {
+    [lo, Vec2::new(hi.x, lo.y), hi, Vec2::new(lo.x, hi.y)]
+        .into_iter()
+        .map(|q| seg_dist(q, a, b))
+        .fold(0.0, f64::max)
+}
+
+fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
+    let d = b - a;
+    let dd = d.dot(d);
+    let t = if dd > 0.0 {
+        ((p - a).dot(d) / dd).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (p - (a + d * t)).length()
+}
+
+/// The chords of a piece in the plane with the sagitta of each (0 for a line): every point of a
+/// chord lies within its sagitta of the piece. An arc is split into chords of at most an eighth
+/// of a turn ([`CHORDS_PER_TURN`]).
+fn chords(piece: &Path) -> Vec<(Vec2, Vec2, f64)> {
+    match *piece {
+        Path::Line { a, b } => vec![(a.xy(), b.xy(), 0.0)],
+        Path::Arc { r, sweep, .. } => {
+            let n = ((sweep.abs() / (2.0 * m::PI) * CHORDS_PER_TURN as f64).ceil() as usize)
+                .clamp(1, CHORDS_PER_TURN);
+            let sag = r * (1.0 - m::cos(sweep.abs() / n as f64 / 2.0));
+            (0..n)
+                .map(|k| {
+                    let (p, q) = (
+                        piece.at(k as f64 / n as f64),
+                        piece.at((k + 1) as f64 / n as f64),
+                    );
+                    (p.xy(), q.xy(), sag)
+                })
+                .collect()
+        }
+    }
+}
+
+/// An arc's bounding chords per full turn.
+const CHORDS_PER_TURN: usize = 8;
 
 pub(super) fn build(
     ip: &InProcess,
     axis: UnitVec3,
     cell: f64,
     tol: f64,
+    bounded: bool,
 ) -> Result<Heightfield, StrategyError> {
     ip.check_axis(axis)?;
     ip.check_tol("heightfield tolerance", tol)?;
@@ -211,6 +332,7 @@ pub(super) fn build(
         floor: stock.min.z,
         tol,
         tops: vec![stock.max.z; n],
+        bounds: bounded.then(|| vec![stock.max.z; n]),
     };
     let mut work: u64 = 0;
     for cut in &ip.cuts {
@@ -252,6 +374,9 @@ pub(super) fn build(
                     continue;
                 };
                 let cells = ((i1 - i0 + 1) as u64).saturating_mul((j1 - j0 + 1) as u64);
+                // The bounds cost a cell update per chord.
+                let chords = if bounded { chords(&piece) } else { Vec::new() };
+                let cells = cells.saturating_mul(1 + chords.len() as u64);
                 work = work.saturating_add(cells);
                 if work > MAX_WORK {
                     return Err(too_large(format!(
@@ -262,6 +387,28 @@ pub(super) fn build(
                 for j in j0..=j1 {
                     for i in i0..=i1 {
                         let Some(p) = hf.centre(i, j) else { continue };
+                        if let Some(bounds) = hf.bounds.as_mut() {
+                            let lo = Vec2::new(
+                                hf.origin.x + i as f64 * hf.cell.x,
+                                hf.origin.y + j as f64 * hf.cell.y,
+                            );
+                            let hi = lo + hf.cell;
+                            for &(a, b, sag) in &chords {
+                                let far = farthest(lo, hi, a, b) + sag + COVER_SLACK;
+                                if far > big_r {
+                                    continue;
+                                }
+                                let Some(h) = cut.tool.profile(far) else {
+                                    continue;
+                                };
+                                let z = piece.zmax() + h;
+                                if let Some(top) = bounds.get_mut(j * nx + i)
+                                    && z < *top
+                                {
+                                    *top = z;
+                                }
+                            }
+                        }
                         let (t, d) = piece.closest(p);
                         if d > big_r {
                             continue;
@@ -282,6 +429,12 @@ pub(super) fn build(
     }
     for top in &mut hf.tops {
         *top = top.max(hf.floor);
+    }
+    if let Some(bounds) = hf.bounds.as_mut() {
+        // Never below the centre's top, which is itself never below the true top there.
+        for (b, &t) in bounds.iter_mut().zip(&hf.tops) {
+            *b = b.max(t);
+        }
     }
     Ok(hf)
 }

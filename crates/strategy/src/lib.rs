@@ -26,6 +26,7 @@ pub mod planar;
 pub mod pocket;
 pub mod profile;
 pub mod rest;
+pub mod rest3d;
 pub mod slope;
 mod track;
 pub mod waterline;

@@ -789,3 +789,241 @@ fn bad_parameters_and_unsupported_set_ups_are_errors() {
     let c = ctx(inside, heights(0.0));
     check(&c, &d, code::NOTHING_TO_CUT, at("/geometry"));
 }
+
+// ---- Rest roughing (M4.9) ----
+
+use crate::material::Cut;
+use crate::material::InProcess;
+use pathcraft_geom::UnitVec3;
+use std::sync::Arc;
+
+const REST_OP: &str = "/setups/0/operations/1";
+
+/// A hemisphere R10 on the block `[-15, 15]² × [0, 2]` in stock to z = 14, roughed with a 6 mm
+/// flat end mill at step-down 2 mm, leaving 0.3 mm: the part, the rough's context and plan.
+fn rest_case() -> (Mesh, Context, Plan) {
+    let part = dome(10.0, 2.0, 15.0, 64, 16);
+    let stock = Aabb3 {
+        min: v3(-15.0, -15.0, 0.0),
+        max: v3(15.0, 15.0, 14.0),
+    };
+    let c = ctx(stock, heights(0.3));
+    let rough = plan(&ZLevel::default(), &c, &part).unwrap();
+    (part, c, rough)
+}
+
+/// The rest context: operation 1 with a `d` mm flat end mill at step-down `step`, after `cuts`.
+fn rest_ctx(rough: &Context, d: f64, step: f64, cuts: Vec<Arc<Cut>>) -> Context {
+    let mut c = rough.clone();
+    c.op_pointer = REST_OP.into();
+    c.tool = tool(Cutter::Flat { d });
+    c.heights.step_down = Some(step);
+    c.material = Some(Arc::new(InProcess::new(REST_OP, c.stock, cuts)));
+    c
+}
+
+fn cut_of(c: &Context, p: &Plan) -> Arc<Cut> {
+    Arc::new(Cut {
+        op_pointer: c.op_pointer.clone(),
+        tool: c.tool.clone(),
+        toolpath: p.toolpath.clone(),
+    })
+}
+
+fn length(p: &Plan) -> f64 {
+    p.toolpath
+        .chains
+        .iter()
+        .map(|c| {
+            dense(c)
+                .windows(2)
+                .map(|w| (w[1] - w[0]).length())
+                .sum::<f64>()
+        })
+        .sum()
+}
+
+/// The dome of [`rest_case`]: its height at `p` (the block top outside it).
+fn rest_dome_height(p: Vec2) -> f64 {
+    2.0 + (100.0 - p.dot(p)).max(0.0).sqrt()
+}
+
+/// The volume (mm³) of `ip`'s material standing more than `over` above the dome of
+/// [`rest_case`] where it is no steeper than 53° (within 8 mm of its axis; on steeper flanks a
+/// height above the surface says little), on cells of `cell`.
+fn excess(ip: &InProcess, cell: f64, over: f64) -> f64 {
+    let hf = ip.heightfield(UnitVec3::Z, cell, 0.01).unwrap();
+    let (nx, ny) = hf.dims();
+    let a = hf.cell_size().x * hf.cell_size().y;
+    let mut v = 0.0;
+    for j in 0..ny {
+        for i in 0..nx {
+            let q = hf.centre(i, j).unwrap();
+            if q.length() <= 8.0 {
+                v += (hf.top(i, j).unwrap() - rest_dome_height(q) - over).max(0.0) * a;
+            }
+        }
+    }
+    v
+}
+
+/// How far (mm, in the plane) a tool position lies outside the dome of [`rest_case`] at its
+/// height.
+fn outside_dome(p: Vec3) -> f64 {
+    p.xy().length() - (100.0 - (p.z - 2.0) * (p.z - 2.0)).max(0.0).sqrt()
+}
+
+#[test]
+fn rest_roughing_cuts_only_the_steps_the_bigger_tool_left() {
+    let (part, c, rough) = rest_case();
+    let first = cut_of(&c, &rough);
+    let rc = rest_ctx(&c, 3.0, 0.5, vec![Arc::clone(&first)]);
+    let rest = ZLevel {
+        rest: true,
+        ..ZLevel::default()
+    };
+    let r = plan(&rest, &rc, &part).unwrap();
+    let full = plan(&ZLevel::default(), &rc, &part).unwrap();
+    // A tenth of a full rough with the small tool (measured: 1515 of 14 776 mm).
+    let (lr, lf) = (length(&r), length(&full));
+    assert!(lr < 0.2 * lf, "{lr} of {lf}");
+    // Only near the steps: every position within the big tool's diameter of the dome (it cut
+    // everything farther out), where the full rough reaches the stock's corners.
+    let pos = positions(&r, 0.2);
+    let far = pos.iter().map(|&p| outside_dome(p)).fold(0.0, f64::max);
+    assert!(far < 6.0, "{far}");
+    let far_full = positions(&full, 0.5)
+        .iter()
+        .map(|&p| outside_dome(p))
+        .fold(0.0, f64::max);
+    assert!(far_full > 10.0, "{far_full}");
+    // With the same allowance as the full pass.
+    let xy = xy_clearance(&part, &pos, 0.3 + WALL_MARGIN);
+    assert!(xy >= 1.5 + 0.3 + WALL_MARGIN - 1e-6, "{xy}");
+    // The steps go: of the material standing more than the small tool's step (0.5 mm) above
+    // the allowance on the dome, a fraction is left (measured: 138 to 9 mm³), and nothing more
+    // than 1 mm above it (69 to 0 mm³).
+    let after_ip = InProcess::new(REST_OP, rc.stock, vec![first, cut_of(&rc, &r)]);
+    let material = rc.material.as_deref().unwrap();
+    let (before, after) = (excess(material, 0.1, 0.8), excess(&after_ip, 0.1, 0.8));
+    assert!(after < 0.1 * before, "{before} → {after}");
+    let (before, after) = (excess(material, 0.1, 1.3), excess(&after_ip, 0.1, 1.3));
+    assert!(before > 50.0 && after < 1.0, "{before} → {after}");
+}
+
+#[test]
+fn rest_roughing_entries_stop_above_the_material_left() {
+    let (part, c, rough) = rest_case();
+    let first = cut_of(&c, &rough);
+    let rc = rest_ctx(&c, 3.0, 0.5, vec![Arc::clone(&first)]);
+    let rest = ZLevel {
+        rest: true,
+        ..ZLevel::default()
+    };
+    let r = plan(&rest, &rc, &part).unwrap();
+    let mut lowered = 0;
+    for k in 0..r.toolpath.chains.len() {
+        // The material when chain k starts: the rough and the rest's own chains before it.
+        let done = Toolpath {
+            chains: r.toolpath.chains[..k].to_vec(),
+            ..r.toolpath.clone()
+        };
+        let ip = InProcess::new(
+            REST_OP,
+            rc.stock,
+            vec![
+                Arc::clone(&first),
+                Arc::new(Cut {
+                    op_pointer: REST_OP.into(),
+                    tool: rc.tool.clone(),
+                    toolpath: done,
+                }),
+            ],
+        );
+        let hf = ip.heightfield(UnitVec3::Z, 0.1, 0.01).unwrap();
+        let ch = &r.toolpath.chains[k];
+        let start = ch.points[0];
+        let (nx, ny) = hf.dims();
+        let mut worst = f64::NEG_INFINITY;
+        for j in 0..ny {
+            for i in 0..nx {
+                if (hf.centre(i, j).unwrap() - start.xy()).length() <= 1.5 {
+                    worst = worst.max(hf.top(i, j).unwrap());
+                }
+            }
+        }
+        assert!(
+            ch.material_top >= worst - 1e-9,
+            "chain {k}: {} < {worst}",
+            ch.material_top
+        );
+        assert!(ch.material_top <= rc.stock.max.z);
+        if ch.material_top < 13.0 {
+            lowered += 1;
+        }
+    }
+    // Most entries stop well below the stock top.
+    assert!(2 * lowered > r.toolpath.chains.len(), "{lowered}");
+}
+
+#[test]
+fn rest_off_plans_exactly_as_without_the_material() {
+    let (part, c, rough) = rest_case();
+    let rc = rest_ctx(&c, 3.0, 1.0, vec![cut_of(&c, &rough)]);
+    let mut bare = rc.clone();
+    bare.material = None;
+    assert_eq!(
+        plan(&ZLevel::default(), &rc, &part).unwrap(),
+        plan(&ZLevel::default(), &bare, &part).unwrap()
+    );
+}
+
+#[test]
+fn rest_roughing_errors() {
+    let (part, c, rough) = rest_case();
+    let rest = ZLevel {
+        rest: true,
+        ..ZLevel::default()
+    };
+    let at = |f: &str| format!("{REST_OP}{f}");
+    let check = |c: &Context, code: &str, pointer: String| {
+        let e = plan(&rest, c, &part).unwrap_err();
+        assert_eq!((e.code, &e.pointer), (code, &pointer), "{e:?}");
+        e
+    };
+    // No earlier operation: no material at all, or none cut before.
+    let mut none = rest_ctx(&c, 3.0, 1.0, vec![]);
+    let e = check(&none, code::INVALID_VALUE, at("/kind/zlevel/rest"));
+    assert!(
+        e.message.contains("no enabled operation comes before"),
+        "{}",
+        e.message
+    );
+    none.material = None;
+    check(&none, code::INVALID_VALUE, at("/kind/zlevel/rest"));
+    // Another tool axis.
+    let mut tilted = rest_ctx(&c, 3.0, 1.0, vec![cut_of(&c, &rough)]);
+    tilted.tool_axis = ToolAxis::Fixed([0.0, 1.0, 0.0]);
+    check(&tilted, code::UNSUPPORTED_AXIS_MODE, at("/tool_axis/fixed"));
+    // A grid past the cap: a 0.1 mm tool (cells of 0.05 mm) over a 200 mm stock.
+    let mut big = rest_ctx(&c, 0.1, 1.0, vec![cut_of(&c, &rough)]);
+    big.stock.min = v3(-100.0, -100.0, 0.0);
+    big.stock.max = v3(100.0, 100.0, 14.0);
+    big.material = Some(Arc::new(InProcess::new(
+        REST_OP,
+        big.stock,
+        vec![cut_of(&c, &rough)],
+    )));
+    let e = check(&big, code::TOO_LARGE, at("/kind/zlevel/rest"));
+    assert!(e.message.contains("0.05 mm"), "{}", e.message);
+    // An earlier operation that left nothing this tool reaches: the same tool and steps again.
+    let mut again = c.clone();
+    again.op_pointer = REST_OP.into();
+    again.material = Some(Arc::new(InProcess::new(
+        REST_OP,
+        c.stock,
+        vec![cut_of(&c, &rough)],
+    )));
+    let e = check(&again, code::NOTHING_TO_CUT, at("/kind/zlevel/rest"));
+    assert!(e.message.contains("left no material"), "{}", e.message);
+}

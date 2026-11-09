@@ -419,6 +419,10 @@ mod zlevel_tests;
 mod material_tests;
 
 #[cfg(test)]
+mod rest3d_tests;
+
+#[cfg(test)]
 mod feed_tests;
+
 #[cfg(test)]
 mod rest_tests;

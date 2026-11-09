@@ -84,7 +84,13 @@
 //! waste side and no lead room: a lead or a helix needs room the strategy has not measured on a
 //! 3D surface, and linking refuses it, as it refuses a ramp along a chain that rises above its
 //! start within the ramp's reach.
+//!
+//! **Rest finishing** (`rest`): only the cutter locations where the earlier operations of the
+//! setup left material above the cutter are kept, each run its own chain, entered and left
+//! over the in-process heightfield's bound instead of the stock top (`leftover`,
+//! [`crate::rest3d`]).
 
+mod leftover;
 pub mod surface;
 
 #[cfg(test)]
@@ -99,6 +105,7 @@ use crate::StrategyError;
 use crate::Toolpath;
 use crate::code;
 use crate::fixed_axis;
+use crate::rest3d::Rest;
 use crate::slope::SlopeRegion;
 use pathcraft_geom::Region;
 use pathcraft_geom::Vec2;
@@ -155,6 +162,8 @@ pub struct Raster {
     /// Cut only where the cutter's footprint covers a facet with its slope in this range
     /// (D53, [`crate::slope`]); `None`: everywhere in the boundary.
     pub slope: Option<Slope>,
+    /// Keep only where the earlier operations of the setup left material (`leftover`).
+    pub rest: bool,
 }
 
 impl Raster {
@@ -166,6 +175,7 @@ impl Raster {
             pattern: d.pattern,
             boundary: Boundary::Stock,
             slope: d.slope,
+            rest: d.rest,
         }
     }
 }
@@ -269,6 +279,11 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
              implemented yet (a boundary limits where it cuts)",
         ));
     }
+    let rest = if r.rest {
+        Some(Rest::prepare(ctx, axis, "/kind/dropcutter/rest")?)
+    } else {
+        None
+    };
 
     let geo_at = format!("{op}/geometry/part");
     let bvh =
@@ -440,6 +455,45 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
                 "the cutter touches the part nowhere inside the boundary".to_owned(),
             ),
         };
+    }
+    if let Some(rest) = &rest {
+        let radius = d / 2.0;
+        let mut budget = leftover::MAX_SAMPLES;
+        let mut runs: Vec<Vec<Vec3>> = Vec::new();
+        for c in &chains {
+            let split = leftover::split(c, rest, tool, &mut budget).ok_or_else(|| {
+                StrategyError::new(
+                    code::TOO_LARGE,
+                    format!("{op}/kind/dropcutter/rest"),
+                    format!(
+                        "rest finishing would sample the passes at more than {} locations; use \
+                         a larger stepover",
+                        leftover::MAX_SAMPLES
+                    ),
+                )
+            })?;
+            runs.extend(split);
+        }
+        let chains = leftover::chains(runs, rest, radius);
+        if chains.is_empty() {
+            return err(
+                code::NOTHING_TO_CUT,
+                "/kind/dropcutter/rest",
+                format!(
+                    "the earlier operations left no material more than {} mm above this \
+                     cutter's passes",
+                    crate::rest3d::HEIGHT_MARGIN
+                ),
+            );
+        }
+        return Ok(Plan {
+            toolpath: Toolpath {
+                axis,
+                chains,
+                reorder: false,
+            },
+            diagnostics,
+        });
     }
     let top = stock.max.z;
     let chains = chains

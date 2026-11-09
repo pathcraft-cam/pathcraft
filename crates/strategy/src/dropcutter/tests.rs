@@ -63,6 +63,7 @@ fn raster(stepover: f64) -> Raster {
         pattern: FacingPattern::Zigzag,
         boundary: Boundary::Stock,
         slope: None,
+        rest: false,
     }
 }
 
@@ -754,4 +755,229 @@ fn a_slope_limit_keeps_the_passes_where_the_footprint_covers_shallow_facets() {
             "/setups/0/operations/0/kind/dropcutter/slope"
         )
     );
+}
+
+// ---- Rest finishing (M4.9) ----
+
+use crate::material::Cut;
+use crate::material::InProcess;
+use std::sync::Arc;
+
+/// A V-shaped valley along Y, its sides 30° steep (z = tan 30° · |x|), over `[-15, 15]²`.
+fn valley() -> Mesh {
+    let mut b = Builder::default();
+    b.field((-15.0, 15.0), (-15.0, 15.0), 30, &|x, _| {
+        x.abs() * m::tan(m::PI / 6.0)
+    });
+    b.mesh()
+}
+
+fn valley_stock() -> Aabb3 {
+    Aabb3 {
+        min: v3(-15.0, -15.0, 0.0),
+        max: v3(15.0, 15.0, 9.0),
+    }
+}
+
+/// The valley finished with an 8 mm ball at stepover 0.5 mm (passes across the valley), and
+/// the context of a rest pass with a 3 mm ball after it.
+fn valley_rest() -> (Mesh, Context, Plan, Context) {
+    let part = valley();
+    let big = ctx(valley_stock(), Cutter::Ball { d: 8.0 });
+    let rough = plan(&raster(0.5), &big, &part).unwrap();
+    let mut c = ctx(valley_stock(), Cutter::Ball { d: 3.0 });
+    c.op_pointer = "/setups/0/operations/1".into();
+    c.material = Some(Arc::new(InProcess::new(
+        c.op_pointer.clone(),
+        c.stock,
+        vec![Arc::new(Cut {
+            op_pointer: big.op_pointer.clone(),
+            tool: big.tool.clone(),
+            toolpath: rough.toolpath.clone(),
+        })],
+    )));
+    (part, big, rough, c)
+}
+
+fn path_length(p: &Plan) -> f64 {
+    p.toolpath
+        .chains
+        .iter()
+        .map(|c| {
+            c.points
+                .windows(2)
+                .map(|w| (w[1] - w[0]).length())
+                .sum::<f64>()
+        })
+        .sum()
+}
+
+/// The highest cell top of `hf` within `r` of `c`.
+fn highest_within(hf: &crate::material::Heightfield, c: Vec2, r: f64) -> f64 {
+    let (nx, ny) = hf.dims();
+    let mut worst = f64::NEG_INFINITY;
+    for j in 0..ny {
+        for i in 0..nx {
+            if (hf.centre(i, j).unwrap() - c).length() <= r {
+                worst = worst.max(hf.top(i, j).unwrap());
+            }
+        }
+    }
+    worst
+}
+
+/// The volume (mm³) of `ip`'s material standing more than `over` above the valley.
+fn valley_excess(ip: &InProcess, over: f64) -> f64 {
+    let hf = ip.heightfield(UnitVec3::Z, 0.25, 0.02).unwrap();
+    let (nx, ny) = hf.dims();
+    let a = hf.cell_size().x * hf.cell_size().y;
+    let mut v = 0.0;
+    for j in 0..ny {
+        for i in 0..nx {
+            let q = hf.centre(i, j).unwrap();
+            let part = q.x.abs() * m::tan(m::PI / 6.0);
+            v += (hf.top(i, j).unwrap() - part - over).max(0.0) * a;
+        }
+    }
+    v
+}
+
+#[test]
+fn rest_finishing_cuts_only_where_the_bigger_ball_could_not_reach() {
+    let (part, big, rough, c) = valley_rest();
+    let rest = Raster {
+        rest: true,
+        ..raster(0.5)
+    };
+    let r = plan(&rest, &c, &part).unwrap();
+    let full = plan(&raster(0.5), &c, &part).unwrap();
+    // The 8 mm ball touches the 30° sides at |x| = 4 · sin 30° = 2 when it sits in the valley,
+    // and leaves the groove inside; the 3 mm ball cuts only there (measured: |x| ≤ 1.12), each
+    // pass across the valley its own chain, a tenth of the full raster (273 of 2651 mm).
+    let widest = r
+        .toolpath
+        .chains
+        .iter()
+        .flat_map(|ch| &ch.points[..ch.points.len() - 1])
+        .map(|p| p.x.abs())
+        .fold(0.0, f64::max);
+    assert!(widest < 2.0, "{widest}");
+    assert!(r.toolpath.chains.len() >= 60, "{}", r.toolpath.chains.len());
+    let (lr, lf) = (path_length(&r), path_length(&full));
+    assert!(lr < 0.2 * lf, "{lr} of {lf}");
+    // The same surface where it does cut: every location is one of the full raster's moves.
+    let surface = cl(&part, Cutter::Ball { d: 3.0 }, 0.0);
+    let (dip, _) = worst_dip(&r, &surface, 8);
+    assert!(dip <= CHORD_TOL + 1e-9, "{dip}");
+    // Entered and left over the material: the rapid descent stops above the highest material
+    // under the whole tool at the start, the chain ends above all of it under its end.
+    let ip = c.material.as_deref().unwrap();
+    let hf = ip.heightfield(UnitVec3::Z, 0.1, 0.02).unwrap();
+    for ch in &r.toolpath.chains {
+        let (first, last) = (ch.points[0], *ch.points.last().unwrap());
+        assert!(
+            ch.material_top >= highest_within(&hf, first.xy(), 1.5),
+            "{first}"
+        );
+        assert!(ch.material_top < 3.0, "{} at {first}", ch.material_top);
+        assert!(
+            last.z >= highest_within(&hf, last.xy(), 1.5) + 1.0 - 1e-9,
+            "{last}"
+        );
+        assert!(ch.enters_material);
+    }
+    // The groove goes: of the material more than 0.25 mm above the part (the 3 mm ball's own
+    // groove is 0.23 mm deep), nothing is left (measured: 10.9 to 0.0 mm³).
+    let after = InProcess::new(
+        c.op_pointer.clone(),
+        c.stock,
+        vec![
+            Arc::clone(&ip.cuts()[0]),
+            Arc::new(Cut {
+                op_pointer: c.op_pointer.clone(),
+                tool: c.tool.clone(),
+                toolpath: r.toolpath.clone(),
+            }),
+        ],
+    );
+    let (before, after) = (valley_excess(ip, 0.25), valley_excess(&after, 0.25));
+    assert!(before > 5.0 && after < 0.1, "{before} → {after}");
+    let _ = (big, rough);
+}
+
+#[test]
+fn rest_off_finishes_exactly_as_without_the_material() {
+    let (part, _, _, c) = valley_rest();
+    let mut bare = c.clone();
+    bare.material = None;
+    assert_eq!(
+        plan(&raster(1.0), &c, &part).unwrap(),
+        plan(&raster(1.0), &bare, &part).unwrap()
+    );
+}
+
+#[test]
+fn rest_finishing_errors() {
+    let (part, big, rough, c) = valley_rest();
+    let rest = Raster {
+        rest: true,
+        ..raster(1.0)
+    };
+    let at = |f: &str| format!("/setups/0/operations/1{f}");
+    let check = |c: &Context, code: &str, pointer: String| {
+        let e = plan(&rest, c, &part).unwrap_err();
+        assert_eq!((e.code, &e.pointer), (code, &pointer), "{e:?}");
+        e
+    };
+    let mut none = c.clone();
+    none.material = Some(Arc::new(InProcess::new(
+        c.op_pointer.clone(),
+        c.stock,
+        vec![],
+    )));
+    check(&none, code::INVALID_VALUE, at("/kind/dropcutter/rest"));
+    none.material = None;
+    check(&none, code::INVALID_VALUE, at("/kind/dropcutter/rest"));
+    let mut tilted = c.clone();
+    tilted.tool_axis = ToolAxis::Fixed([1.0, 0.0, 0.0]);
+    check(&tilted, code::UNSUPPORTED_AXIS_MODE, at("/tool_axis/fixed"));
+    // A 0.2 mm ball (cells of 0.05 mm) over a 150 mm stock: past the grid's cap.
+    let mut tiny = c.clone();
+    tiny.tool = tool(Cutter::Ball { d: 0.2 });
+    tiny.stock.min = v3(-75.0, -75.0, 0.0);
+    tiny.stock.max = v3(75.0, 75.0, 9.0);
+    tiny.material = Some(Arc::new(InProcess::new(
+        c.op_pointer.clone(),
+        tiny.stock,
+        c.material.as_deref().unwrap().cuts().to_vec(),
+    )));
+    let mut thin = rest.clone();
+    thin.stepover = 0.2;
+    let e = plan(&thin, &tiny, &part).unwrap_err();
+    assert_eq!(
+        (e.code, e.pointer.as_str()),
+        (code::TOO_LARGE, at("/kind/dropcutter/rest").as_str()),
+        "{e:?}"
+    );
+    // The same ball again finds nothing left.
+    let mut again = big.clone();
+    again.op_pointer = "/setups/0/operations/1".into();
+    again.material = c.material.clone();
+    let e = plan(&raster(0.5), &again, &part);
+    assert!(e.is_ok());
+    let e = plan(
+        &Raster {
+            rest: true,
+            ..raster(0.5)
+        },
+        &again,
+        &part,
+    )
+    .unwrap_err();
+    assert_eq!(
+        (e.code, e.pointer.as_str()),
+        (code::NOTHING_TO_CUT, at("/kind/dropcutter/rest").as_str()),
+        "{e:?}"
+    );
+    let _ = rough;
 }
