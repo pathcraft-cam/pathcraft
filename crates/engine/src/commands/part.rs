@@ -185,3 +185,487 @@ impl Command for Import {
         Ok(Output { value, diagnostics })
     }
 }
+
+pub struct Transform;
+
+/// A coordinate axis by name, or any direction.
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Axis {
+    /// `x`, `y` or `z`.
+    Named(AxisName),
+    /// A direction `[x, y, z]`; its length does not matter, but it must not be zero.
+    Vector([f64; 3]),
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AxisName {
+    X,
+    Y,
+    Z,
+}
+
+impl Axis {
+    fn vector(self) -> [f64; 3] {
+        match self {
+            Axis::Named(AxisName::X) => [1.0, 0.0, 0.0],
+            Axis::Named(AxisName::Y) => [0.0, 1.0, 0.0],
+            Axis::Named(AxisName::Z) => [0.0, 0.0, 1.0],
+            Axis::Vector(v) => v,
+        }
+    }
+
+    fn describe(self) -> String {
+        match self {
+            Axis::Named(AxisName::X) => "X".into(),
+            Axis::Named(AxisName::Y) => "Y".into(),
+            Axis::Named(AxisName::Z) => "Z".into(),
+            Axis::Vector(v) => format!("[{}, {}, {}]", v[0], v[1], v[2]),
+        }
+    }
+}
+
+/// The point a turn, mirror or scale keeps where it is.
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Pivot {
+    /// `centre`: the centre of the part's bounding box as it is before the step (rounded to
+    /// 0.0001 mm); `origin`: the zero of the frame the steps are given in.
+    Named(PivotName),
+    /// A point `[x, y, z]` of that frame, mm.
+    Point([f64; 3]),
+}
+
+impl Default for Pivot {
+    fn default() -> Self {
+        Pivot::Named(PivotName::Centre)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PivotName {
+    Centre,
+    Origin,
+}
+
+impl Pivot {
+    fn is_centre(self) -> bool {
+        matches!(self, Pivot::Named(PivotName::Centre))
+    }
+
+    fn describe(self) -> String {
+        match self {
+            Pivot::Named(PivotName::Centre) => "its centre".into(),
+            Pivot::Named(PivotName::Origin) => "the origin".into(),
+            Pivot::Point(p) => format!("[{}, {}, {}]", p[0], p[1], p[2]),
+        }
+    }
+}
+
+/// One change of a part's place, in the frame the steps are given in.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Step {
+    /// Move the part by `by` (mm).
+    Move { by: [f64; 3] },
+    /// Turn the part by `degrees` about `axis` through `about` (default: its centre);
+    /// counter-clockwise looking against the axis (the right-hand rule).
+    Turn {
+        axis: Axis,
+        degrees: f64,
+        #[serde(default)]
+        about: Pivot,
+    },
+    /// Mirror the part in the plane normal to `axis` through `about` (default: its centre).
+    Mirror {
+        axis: Axis,
+        #[serde(default)]
+        about: Pivot,
+    },
+    /// Scale the part by `factor` (0.001 to 1000) in every direction, about `about` (default:
+    /// its centre).
+    Scale {
+        factor: f64,
+        #[serde(default)]
+        about: Pivot,
+    },
+    /// Turn the part about its centre so that the direction `face` (a face's outward normal)
+    /// points down (−Z), the face then lying flat: by the shortest way, half a turn about X when
+    /// `face` points up, nothing when it already points down.
+    LayFlat { face: [f64; 3] },
+}
+
+impl Step {
+    fn about(&self) -> Option<Pivot> {
+        match self {
+            Step::Move { .. } => None,
+            Step::Turn { about, .. } | Step::Mirror { about, .. } | Step::Scale { about, .. } => {
+                Some(*about)
+            }
+            Step::LayFlat { .. } => Some(Pivot::default()),
+        }
+    }
+
+    fn describe(&self) -> String {
+        match self {
+            Step::Move { by } => format!("move by [{}, {}, {}]", by[0], by[1], by[2]),
+            Step::Turn {
+                axis,
+                degrees,
+                about,
+            } => format!(
+                "turn {degrees}° about {} through {}",
+                axis.describe(),
+                about.describe()
+            ),
+            Step::Mirror { axis, about } => {
+                format!("mirror in {} through {}", axis.describe(), about.describe())
+            }
+            Step::Scale { factor, about } => {
+                format!("scale by {factor} about {}", about.describe())
+            }
+            Step::LayFlat { face } => {
+                format!("lay flat on [{}, {}, {}]", face[0], face[1], face[2])
+            }
+        }
+    }
+}
+
+/// Most steps in one call.
+pub const MAX_STEPS: usize = 64;
+/// The least and largest scale factor.
+pub const SCALE_RANGE: (f64, f64) = (1e-3, 1e3);
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TransformParams {
+    /// The part's id. Default: the job's only part.
+    #[serde(default)]
+    pub part: Option<String>,
+    /// The setup whose workpiece frame the steps are given in (its axes and, for `origin` and
+    /// points, its zero, as they are before the steps). Default: the job frame.
+    #[serde(default)]
+    pub setup: Option<String>,
+    /// The steps, applied in order (1 to 64).
+    pub steps: Vec<Step>,
+    /// What the change does, for the history. Default: the steps in words.
+    #[serde(default)]
+    pub summary: Option<String>,
+}
+
+/// The frame the steps are given in: its rotation from the job frame and, once needed, its
+/// zero in the job frame.
+struct StepFrame {
+    rotation: crate::transform::Mat3,
+    origin: Option<[f64; 3]>,
+}
+
+/// The part's geometry as the job places it, for its centre.
+fn centre(geom: &PartGeom, delta: &crate::transform::Affine) -> Result<[f64; 3], String> {
+    let b = match geom {
+        PartGeom::Solid(mesh) => {
+            let map = |p: &pathcraft_geom::Vec3| {
+                let q = [p.x, p.y, p.z];
+                [0, 1, 2].map(|i| (0..3).map(|k| delta[i][k] * q[k]).sum::<f64>() + delta[i][3])
+            };
+            let mut it = mesh.vertices().iter().map(map);
+            let first = it.next().ok_or("the part has no vertices")?;
+            let (min, max) = it.fold((first, first), |(lo, hi), p| {
+                (
+                    [0, 1, 2].map(|i| lo[i].min(p[i])),
+                    [0, 1, 2].map(|i| hi[i].max(p[i])),
+                )
+            });
+            (min, max)
+        }
+        PartGeom::Drawing { curves, z } => {
+            let (curves, _) = crate::load::transform_drawing(curves.clone(), delta)?;
+            let zz = delta[2][2] * z + delta[2][3];
+            let b = PartGeom::Drawing { curves, z: zz }.bbox();
+            ([b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z])
+        }
+    };
+    let c = [0, 1, 2].map(|i| crate::transform::on_grid((b.0[i] + b.1[i]) / 2.0));
+    if c.iter().all(|v| v.is_finite()) {
+        Ok(c)
+    } else {
+        Err("the part's centre is not a finite point".into())
+    }
+}
+
+impl Command for Transform {
+    const ID: &'static str = "part.transform";
+    type Params = TransformParams;
+    type Output = crate::commands::edit::EditResult;
+
+    fn docs() -> CommandDocs {
+        let open = crate::commands::edit::open_example;
+        let open_drawing = || {
+            vec![crate::Call {
+                command: "job.open".into(),
+                params: serde_json::json!({ "job": crate::commands::job::example_job_with(|v| {
+                    v["parts"][0]["source"]["path"] = serde_json::json!("plate.dxf");
+                    v["parts"][0]["source"]["format"] = serde_json::json!("dxf");
+                }) }),
+            }]
+        };
+        CommandDocs {
+            summary: "Move, turn, mirror, scale or lay flat a part of the open job by steps; one undo step.".into(),
+            body: "Each step is composed onto the part's `transform` in order: `move` by a \
+                   vector, `turn` by degrees about an axis (`x`, `y`, `z` or a direction, \
+                   counter-clockwise looking against it), `mirror` in the plane normal to an \
+                   axis, `scale` uniformly, and `lay_flat`, which turns a face's outward normal \
+                   to point down. A turn, mirror or scale keeps its `about` point where it is: \
+                   `centre` (the default: the centre of the part's bounding box before the \
+                   step, which reads the part's file), `origin`, or a point. With `setup`, the \
+                   steps' axes, vectors and points are in that setup's workpiece frame (as it is \
+                   before the steps), otherwise in the job frame. The transform belongs to the \
+                   job, so the part moves in every setup. A turn by a multiple of 90° about an \
+                   axis and a mirror in an axis plane give exact matrices; linear entries \
+                   within 1e-12 of an integer become it and the moved column is rounded to \
+                   0.0001 mm, so a step and its opposite return the transform as it was. A \
+                   drawing only turns about Z, mirrors in its plane, scales and moves: any other \
+                   step is `unsupported`, located at it. The job is validated as a whole; an \
+                   error changes nothing."
+                .into(),
+            read_only: true,
+            examples: vec![
+                Example {
+                    title: "Move the part 10 mm along X".into(),
+                    before: open(),
+                    params: serde_json::json!({ "steps": [{ "move": { "by": [10, 0, 0] } }] }),
+                    expect: Expect::Ok(Some(serde_json::json!({
+                        "changed": ["/parts/0/transform"],
+                        "modified": true, "undo": 1, "redo": 0
+                    }))),
+                },
+                Example {
+                    title: "A quarter turn about Z through the job frame's zero".into(),
+                    before: open(),
+                    params: serde_json::json!({ "part": "block", "steps": [
+                        { "turn": { "axis": "z", "degrees": 90, "about": "origin" } }
+                    ] }),
+                    expect: Expect::Ok(Some(serde_json::json!({
+                        "changed": ["/parts/0/transform"],
+                        "modified": true, "undo": 1, "redo": 0
+                    }))),
+                },
+                Example {
+                    title: "A drawing cannot be tilted".into(),
+                    before: open_drawing(),
+                    params: serde_json::json!({ "steps": [
+                        { "turn": { "axis": "x", "degrees": 90, "about": "origin" } }
+                    ] }),
+                    expect: Expect::Error(code::UNSUPPORTED.into()),
+                },
+                Example {
+                    title: "A scale of 0 is rejected".into(),
+                    before: open(),
+                    params: serde_json::json!({ "steps": [
+                        { "scale": { "factor": 0, "about": "origin" } }
+                    ] }),
+                    expect: Expect::Error(code::INVALID_PARAMS.into()),
+                },
+                Example {
+                    title: "An unknown part".into(),
+                    before: open(),
+                    params: serde_json::json!({ "part": "lid", "steps": [{ "move": { "by": [1, 0, 0] } }] }),
+                    expect: Expect::Error(code::UNKNOWN_REFERENCE.into()),
+                },
+            ],
+        }
+    }
+
+    fn run(
+        ctx: &mut Ctx,
+        p: TransformParams,
+    ) -> Result<Output<crate::commands::edit::EditResult>, CommandError> {
+        use crate::transform as tf;
+        let param = |pointer: &str| crate::Location::Param {
+            pointer: pointer.to_owned(),
+        };
+        if p.steps.is_empty() || p.steps.len() > MAX_STEPS {
+            return Err(CommandError::new(
+                code::INVALID_PARAMS,
+                format!("give 1 to {MAX_STEPS} steps, not {}", p.steps.len()),
+            )
+            .at(param("/steps")));
+        }
+        let loaded = crate::load::load_job(
+            ctx,
+            &crate::load::JobSource {
+                session: true,
+                ..Default::default()
+            },
+        )?;
+        let job = &loaded.job;
+        let index = match &p.part {
+            Some(id) => job.parts.iter().position(|q| &q.id == id).ok_or_else(|| {
+                CommandError::new(
+                    code::UNKNOWN_REFERENCE,
+                    format!("no part `{id}` in the job"),
+                )
+                .at(param("/part"))
+            })?,
+            None if job.parts.len() == 1 => 0,
+            None => {
+                return Err(CommandError::new(
+                    code::INVALID_PARAMS,
+                    format!(
+                        "the job has {} parts; name one with `part`",
+                        job.parts.len()
+                    ),
+                )
+                .at(param("/part")));
+            }
+        };
+        let part = job
+            .parts
+            .get(index)
+            .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no part"))?;
+        let drawing = matches!(part.source.format, PartFormat::Dxf | PartFormat::Svg);
+
+        // The frame of the steps: the job frame, or a setup's workpiece frame.
+        let setup = match &p.setup {
+            Some(id) => Some(crate::pipeline::setup_index(&loaded, Some(id))?),
+            None => None,
+        };
+        let mut frame = StepFrame {
+            rotation: setup
+                .and_then(|s| job.setups.get(s))
+                .map_or(tf::MAT_IDENTITY, |s| s.wcs.orientation),
+            origin: setup.is_none().then_some([0.0; 3]),
+        };
+        let needs_origin = p.steps.iter().any(|s| {
+            s.about()
+                .is_some_and(|a| matches!(a, Pivot::Named(PivotName::Origin) | Pivot::Point(_)))
+        });
+        let needs_geometry = p
+            .steps
+            .iter()
+            .any(|s| s.about().is_some_and(Pivot::is_centre));
+        let mut diagnostics = Vec::new();
+        if needs_origin && frame.origin.is_none() {
+            let parts = crate::pipeline::load_parts(ctx, &loaded, &mut diagnostics)?;
+            let s = setup.unwrap_or_default();
+            let f = crate::pipeline::setup_frame(&loaded, s, &parts)?;
+            frame.origin = Some([f.wcs_origin.x, f.wcs_origin.y, f.wcs_origin.z]);
+        }
+        let geom = if needs_geometry {
+            let (g, d) = crate::load::load_part(ctx, &loaded, index, part, true)?;
+            diagnostics.extend(d);
+            Some(g)
+        } else {
+            None
+        };
+
+        let mut t = part.transform;
+        // The steps so far in the job frame, before tidying: where the placed part has gone.
+        let mut delta = tf::about(&tf::MAT_IDENTITY, [0.0; 3]);
+        for (i, step) in p.steps.iter().enumerate() {
+            let at = format!("/steps/{i}");
+            let bad = |what: &str| {
+                CommandError::new(code::INVALID_PARAMS, format!("step {i}: {what}")).at(param(&at))
+            };
+            let finite = |v: &[f64]| v.iter().all(|x| x.is_finite());
+            let pivot = |about: Pivot| -> Result<[f64; 3], CommandError> {
+                match about {
+                    Pivot::Named(PivotName::Centre) => {
+                        let g = geom.as_ref().ok_or_else(|| bad("the part was not read"))?;
+                        centre(g, &delta).map_err(|e| bad(&e))
+                    }
+                    Pivot::Named(PivotName::Origin) | Pivot::Point(_) => {
+                        let local = match about {
+                            Pivot::Point(q) if finite(&q) => q,
+                            Pivot::Point(_) => return Err(bad("the point is not finite")),
+                            _ => [0.0; 3],
+                        };
+                        let o = frame
+                            .origin
+                            .ok_or_else(|| bad("the frame's zero is unknown"))?;
+                        let v = tf::vector_in_job_frame(&frame.rotation, local);
+                        Ok([0, 1, 2].map(|k| o[k] + v[k]))
+                    }
+                }
+            };
+            let axis = |a: Axis| {
+                tf::unit(a.vector()).ok_or_else(|| bad("the axis must be a non-zero direction"))
+            };
+            let linear = |m: tf::Mat3| tf::in_job_frame(&frame.rotation, &m);
+            let s = match step {
+                Step::Move { by } => {
+                    if !finite(by) {
+                        return Err(bad("the move is not finite"));
+                    }
+                    tf::translation(tf::vector_in_job_frame(&frame.rotation, *by))
+                }
+                Step::Turn {
+                    axis: a,
+                    degrees,
+                    about,
+                } => {
+                    if !degrees.is_finite() {
+                        return Err(bad("the angle is not finite"));
+                    }
+                    tf::about(&linear(tf::turn(axis(*a)?, *degrees)), pivot(*about)?)
+                }
+                Step::Mirror { axis: a, about } => {
+                    tf::about(&linear(tf::mirror(axis(*a)?)), pivot(*about)?)
+                }
+                Step::Scale { factor, about } => {
+                    if !(SCALE_RANGE.0..=SCALE_RANGE.1).contains(factor) {
+                        return Err(bad(&format!(
+                            "the scale factor {factor} is outside {} to {}",
+                            SCALE_RANGE.0, SCALE_RANGE.1
+                        )));
+                    }
+                    tf::about(&linear(tf::scale(*factor)), pivot(*about)?)
+                }
+                Step::LayFlat { face } => {
+                    let d = tf::unit(*face)
+                        .ok_or_else(|| bad("the face direction must be non-zero"))?;
+                    tf::about(&linear(tf::lay_flat(d)), pivot(Pivot::default())?)
+                }
+            };
+            delta = tf::compose(&s, &delta);
+            t = tf::tidy(&tf::compose(&s, &t));
+            if !t.iter().all(|r| finite(r)) {
+                return Err(bad(
+                    "the part would be placed at a point that is not finite",
+                ));
+            }
+            if drawing && !tf::keeps_drawing_level(&t) {
+                return Err(CommandError::new(
+                    code::UNSUPPORTED,
+                    format!(
+                        "step {i} ({}): part `{}` is a 2D drawing, which can only turn about Z, mirror in its plane, scale uniformly and move",
+                        step.describe(),
+                        part.id
+                    ),
+                )
+                .at(param(&at)));
+            }
+        }
+        let pointer = format!("/parts/{index}/transform");
+        let new = crate::commands::edit::apply_and_validate(
+            ctx,
+            &[crate::edit::PatchOp::Add {
+                path: pointer,
+                value: serde_json::to_value(t).map_err(|e| {
+                    CommandError::new(code::INVALID_PARAMS, format!("the transform: {e}"))
+                })?,
+            }],
+            "/steps",
+        )?;
+        let summary = p.summary.unwrap_or_else(|| {
+            let steps: Vec<String> = p.steps.iter().map(Step::describe).collect();
+            format!("part {}: {}", part.id, steps.join(", then "))
+        });
+        let mut out = crate::commands::edit::commit(ctx, new, Self::ID, summary, None)?;
+        diagnostics.retain(|d| d.severity != crate::Severity::Info);
+        out.diagnostics.extend(diagnostics);
+        Ok(out)
+    }
+}

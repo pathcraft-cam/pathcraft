@@ -37,7 +37,7 @@ pub(crate) fn ctx_with(files: &[(&str, Vec<u8>)]) -> Ctx {
 }
 
 /// A box part (closed, 12 triangles) as binary STL.
-fn box_stl(min: Vec3, max: Vec3) -> Vec<u8> {
+pub(crate) fn box_stl(min: Vec3, max: Vec3) -> Vec<u8> {
     let c = |i: usize| {
         Vec3::new(
             if i & 1 == 0 { min.x } else { max.x },
@@ -172,6 +172,7 @@ fn command_list_and_describe() {
             "op.remove",
             "op.update",
             "part.import",
+            "part.transform",
             "sim.advance",
             "sim.render_png",
             "sim.stock",
@@ -399,7 +400,7 @@ fn job_run_end_to_end_passes_the_oracle_and_writes() {
 }
 
 /// A DXF in mm with one closed LWPOLYLINE through `pts`.
-fn dxf_loop(pts: &[(f64, f64)]) -> Vec<u8> {
+pub(crate) fn dxf_loop(pts: &[(f64, f64)]) -> Vec<u8> {
     let mut t = String::from(
         "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
     );

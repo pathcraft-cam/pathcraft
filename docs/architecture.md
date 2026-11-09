@@ -1015,7 +1015,10 @@ editing, with its undo and redo stacks (`job.new`, `job.open`, `job.get`, `job.s
 or creating a job over unsaved edits is `unsaved_changes` unless `discard: true`. Edits are
 `job.edit` (a JSON Patch, RFC 6902, so every field is editable with one general command),
 `op.add`, `op.update` (a JSON Merge Patch, RFC 7396, of one operation by its stable id),
-`op.remove`, `op.move`, `job.rename`, `job.undo` and `job.redo`. An item's id is its one name,
+`op.remove`, `op.move`, `job.rename`, `part.transform` (a part's transform changed by steps,
+move, turn, mirror, scale and lay flat, in the job frame or a setup's workpiece frame; exact at
+quarter turns and axis mirrors, its moved column on the placement grid), `job.undo` and
+`job.redo`. An item's id is its one name,
 unique per kind (operations across the job) and 1 to 64 of the POSIX portable file name
 characters (A-Z a-z 0-9 - _ .), since a setup's id is part of an export's suggested file name:
 `job.rename` changes it together with every field that names the item, which the job
