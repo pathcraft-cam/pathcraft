@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-11-07 (M3 close)
+> **Last reviewed:** 2026-11-09 (M2e close)
 
 **Stage: pre-alpha (Phase 1)** since 2026-10-27 (D37): every M0 exit criterion passes in CI.
 Next: **alpha** at the end of M1 ([stages](docs/roadmap.md#stages)).
@@ -57,7 +57,9 @@ Agent time is not what limits progress; these items are (D39). In order:
 4. The M2 frame-rate criterion on the reference GPU (`view3d_bench` on the development machine;
    docs/roadmap.md, "Open"), and reinstating the full CI (D46), without which no exit criterion
    of M1 or M2 is ticked.
-5. The walkthrough sign-offs that close M2b, M2c and M2d; all their packages are in. To judge in
+5. The walkthrough sign-offs that close M2b, M2c, M2d and M2e; all their packages are in. M2e's
+   is on `17-hemisphere-r25`: the stock follows the tool, speeds 1× to 100× in machine time (the
+   bar shows the speed reached where the stock cannot keep up), the bar's text still. To judge in
    M2c's and M2d's: an editor field has no hint line under it, so an error that appears or
    disappears as the field is left moves the rows below it; the part and tool editors have no
    *Remove part* / *Remove tool* button, their footer's *Delete* removes them.
@@ -82,13 +84,12 @@ Agent time is not what limits progress; these items are (D39). In order:
      wall's height (floors of 5.0 and 16.0 mm on 18-stepped-bosses and 19-thin-wall);
    - a read-only credential for `p3rd1x/pathcraft-corpus` as a repository secret, so CI runs
      `step-corpus` (it reads "not run" without one);
-   - oracle.md §5 lists the hemisphere, stepped bosses and thin wall as planned (oracle path).
-9. M2e: M2e.1, the oracle's resumable stock simulation (#202), assigned to the oracle-only
-   session; M2e.2's playback waits for it.
-10. M4: review its work packages (docs/roadmap.md); assign M4.1, the oracle's engagement metric,
+   - oracle.md §5 lists the hemisphere, stepped bosses and thin wall as planned and the STEP
+     corpus fetch (M3.12) as not built (oracle path).
+9. M4: review its work packages (docs/roadmap.md); assign M4.1, the oracle's engagement metric,
    to the oracle-only session (D33), whose tolerance values are yours; and the logs of two
    machines' measured run times for the cycle-time criterion (M4.13).
-11. Open pull requests waiting for review or merge.
+10. Open pull requests waiting for review or merge.
 
 The other docs: [architecture](docs/architecture.md), the [oracle](docs/oracle.md) (owner-owned),
 the [G-code subset](docs/gcode.md) and the rules in [AGENTS.md](AGENTS.md).

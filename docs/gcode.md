@@ -1,6 +1,6 @@
 # G-code output and input rules
 
-> **Last reviewed:** 2026-11-07 (M3 close)
+> **Last reviewed:** 2026-11-09 (M2e close)
 
 The detailed rules for the G-code PathCraft writes and reads. The post-processor design is in
 [architecture §6](architecture.md#6-post-processor-design-pathcraft-post-l4) and the parser
@@ -151,6 +151,9 @@ is a documented divergence between controllers; a post that ignores one can cras
 - **Program markers.** `%` lines follow the NIST rule: the opening `%` must have a closing one,
   and content after the second `%` is ignored [V] NIST §3.1. Also accept Mach-style "a line
   starting with `%` is a comment" as a warning [V] M3-MAN.
+- **Forward only.** Lines are read in order, and nothing a line gives depends on the lines after
+  it; the one check at the end of the text is an opening `%` without its closing one
+  (`pathcraft_gcode::Reader`; the oracle's playback, oracle.md §2 step 3, relies on it).
 - **Line numbers.** `N` must come first after `/`. Accept up to 7 digits (GRBL range
   1–9,999,999 [V] GR-IF) and `N<int>.<int>` (LinuxCNC [V] LC-OV). Warn above 5 digits (NIST
   [V]). N is not a word, and duplicates are allowed [V] NIST §3.3.1.

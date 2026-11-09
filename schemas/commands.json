@@ -13383,7 +13383,7 @@
         },
         "at_many": {
           "default": null,
-          "description": "More step counts (each 0 to the step count), whose stocks come in `stocks` in this\norder, from the same pass over the program as `at` (playback prefetches with it). With\n`at` at most `max_stocks` stocks per call; more is an error, never a shorter list.",
+          "description": "More step counts (each 0 to the step count), whose stocks come in `stocks` in this\norder, from the same pass over the program as `at`. With\n`at` at most `max_stocks` stocks per call; more is an error, never a shorter list.",
           "items": {
             "format": "uint",
             "minimum": 0,
@@ -13396,7 +13396,7 @@
         },
         "include_path": {
           "default": null,
-          "description": "Include the path and the steps (default true); a player that has them asks for the stock\nalone.",
+          "description": "Include the path and the steps (default true); a caller that has them asks for the stock\nalone.",
           "type": [
             "boolean",
             "null"

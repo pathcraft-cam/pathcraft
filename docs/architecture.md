@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-11-07 (M3 close)
+> **Last reviewed:** 2026-11-09 (M2e close)
 
 Status: the design as built on `main`; where something is planned, the text names the milestone
 that adds it. Text marked **(proposed, open: Dn)** is a recommendation waiting for an owner
@@ -59,14 +59,14 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 
 | Layer | Crate | Contents | May depend on |
 |---|---|---|---|
-| L0 | `pathcraft-geom` | Vectors (f64, mm), `Pose` (point + tool-axis vector), rigid transforms, polylines with arcs, polygons with holes, offsetting (PathCraft's own, see below), planar arrangement, triangulation, robust predicates, `geom::m` for deterministic trig | external only |
+| L0 | `pathcraft-geom` | Vectors (f64, mm), `Pose` (point + tool-axis vector), rigid transforms, polylines with arcs, polygons with holes, offsetting (PathCraft's own, see below), boolean difference of regions with arcs (`geom::difference`), planar arrangement, triangulation, robust predicates, `geom::m` for deterministic trig | external only |
 | L0 | `pathcraft-mesh` | Indexed triangle mesh, STL read/write (binary and ASCII, from bytes), the BVH over its triangles and the drop-cutter (§3, "Spatial index and drop-cutter") | geom, tool (the cutter profile) |
 | L0 | `pathcraft-tool` | Cutter shapes, holder stack, tool data types; *data plus profile function* (§3, "Tool") | geom |
 | L0 | `pathcraft-kin` | Kinematic chains: linear and rotary joints, axis directions, pivots, limits. Forward and inverse kinematics, rotary unwrapping (§5.1) | geom |
 | L1 | `pathcraft-job` | Pure serde job model: parts, stock, setups, WCS, machine definition, tool library, operations (§3, §5) | L0 |
 | L1 | `pathcraft-ir` | Machine-neutral toolpath IR (§4) | L0 |
 | L1 | `pathcraft-import` | DXF, SVG, 3MF and STEP (§3) to geom/mesh; tessellation. Takes `&[u8]`, never touches the file system | L0 |
-| L2 | `pathcraft-strategy` | One module per operation kind (`facing`, `profile`, `pocket`, `drill`, `dropcutter`, `waterline`, `zlevel`) behind a common `Strategy` trait, plus the shared selection, track, slope and unreachable-material code the area an operation cuts (`area`) and a setup's in-process material (`material`) | L0, L1 |
+| L2 | `pathcraft-strategy` | One module per operation kind (`facing`, `profile`, `pocket`, `drill`, `dropcutter`, `waterline`, `zlevel`) behind a common `Strategy` trait, plus the shared selection, track, slope and unreachable-material code, the area an operation cuts (`area`), a setup's in-process material (`material`), engagement geometry (`engagement`), feed modulation (`feed`) and 3D rest machining (`rest3d`) | L0, L1 |
 | L3 | `pathcraft-linking` | Entries (plunge, ramp, helix), leads, retract policy, ordering, keep-down links, feeds within the machine's limits (`crates/linking/src/`) | L0–L2 |
 | L4 | `pathcraft-post` | Post processors: IR to joint values (inverse kinematics) to text, driven by dialect data (§6) | L0–L3 |
 | L4 | `pathcraft-gcode` | G-code lexer, parser and modal interpreter producing canonical motions (§7) | **geom only** |
@@ -431,11 +431,11 @@ against (a `verify_part` info).
 workpiece frame once per setup, and plans every operation on it; the oracle judges the setup
 against the same mesh (D30). Every 3D operation keeps at least the smaller allowance from the
 part everywhere, `allowance_z` above floors and `allowance_xy` beside walls (each module's docs
-give its rule). A finishing chain (raster, waterline) cannot know what earlier operations left,
-so it ends with a feed straight up to the stock top: a rapid retract from the surface would
-sweep the cutter's cylinder (as the oracle judges rapids) through material. A `rest` raster does
-know: it enters and leaves 1 mm above a bound of the in-process material under the whole tool. Planning sizes are
-capped (`too_large`), never truncated.
+give its rule). A finishing chain (raster, waterline) without `rest` does not read what earlier
+operations left, so it ends with a feed straight up to the stock top: a rapid retract from the
+surface would sweep the cutter's cylinder (as the oracle judges rapids) through material. A
+`rest` raster reads it: it enters and leaves 1 mm above a bound of the in-process material under
+the whole tool. Planning sizes are capped (`too_large`), never truncated.
 
 **Slope regions** (D53, `strategy::slope`). `slope: { min_deg, max_deg }` limits a raster or a
 waterline to where the part has that slope (a raster for the shallow part, a waterline for the
@@ -886,7 +886,7 @@ the oracle sees, so the parser is part of the oracle's trust boundary and owned 
   radius tolerance, or whether M6 is an error). The default is strict RS274NGC; the oracle reads
   strictly, the preview leniently. Every input-sized quantity is capped (`Limits`).
 
-The interface (`gcode::read`, `gcode::lex`, `Profile`, `Machine`, `Limits`, the events) is
+The interface (`gcode::read`, `gcode::Reader` (`read` one line at a time, forward only), `gcode::lex`, `Profile`, `Machine`, `Limits`, the events) is
 documented in `crates/gcode/src/`. The detailed parser specification (lexical layer, modal
 groups, per-line semantics, the diagnostics catalogue and the round-trip requirement) is in
 [gcode.md](gcode.md) §3–7.
@@ -985,10 +985,12 @@ on the job's machine from the canonical motions the oracle's reader gives, per-a
 `max_feed`/`max_accel`, trapezoidal profiles and corner speeds, in total, per kind of motion
 and per operation. Its sources, its model and its assumptions (rapids, corners, tool changes)
 are the module's docs. It judges nothing; when a program cannot be estimated (rotary motion,
-G28), the field is absent and a warning says why.
+G28), the field is absent and a warning says why. `sim.stock` times each segment of the path by
+the same model, so playback runs in machine time; without an estimate it uses each move's length
+over its feed, rapids at the machine's `rapid_estimate` (the info `playback_by_feed`).
 
-**Looking is not verifying.** `sim.render_png`, `view.scene`, `op.region` and `sim.stock` only
-show (programs, failing ones included, or an operation's area) and write no G-code:
+**Looking is not verifying.** `sim.render_png`, `view.scene`, `op.region`, `sim.stock` and
+`sim.advance` only show (programs, failing ones included, or an operation's area) and write no G-code:
 
 * `sim.render_png` draws the oracle's final heightmap (read only; the engine simulates nothing
   itself) as a PNG whose bytes depend only on the inputs (`commands/render.rs`).
@@ -1105,8 +1107,9 @@ may change the job it reads it again (`job.get`) with the 3D view's scene (`view
 true`) and shows only that. It has no file system, thread or socket of its own: the front end
 supplies a `Host` (the app's `DesktopHost` takes absolute paths only and writes atomically, because
 a desktop app's working directory is wherever its launcher started it) and the traits `FileDialog`,
-`Settings` and `FileManager` (`files.rs`); without one, the buttons that need it are disabled with
-the reason.
+`Settings` and `FileManager` (`files.rs`), and optionally a `WorkClock` (`lib.rs`) that bounds
+playback's work per frame; without one, the buttons that need it are disabled with the reason, and
+without a `WorkClock` one `sim.advance` call reaches the step.
 
 **Every action is a registry command.** `actions.rs` is the table: `ACTIONS`, `ROWS`, `DROPS` and
 `GESTURES` (a drag or a key without a button) give each action's label and the registry ids it runs
@@ -1299,7 +1302,8 @@ the mode itself changes nothing. While it is on, the area the operation would cu
 chosen is shaded under them, read with `op.region` once per change of the choice, never every frame
 (`geometry_mode.rs`). **Playback shows what the oracle checked:** the stock comes from `sim.stock`,
 the oracle's stock model, never from the toolpath preview, and the path is the program as the oracle
-read it. The stock follows the step shown through `sim.advance` within a per-frame budget measured
+read it. Playback runs in machine time from `sim.stock`'s segment times, at 1× to 100× (the bar
+shows elapsed and total machine time). The stock follows the step shown through `sim.advance` within a per-frame budget measured
 by the front end's `WorkClock` (which decides only how much a frame does), the clock waiting for
 the stock where it cannot keep up, and only the rows of the stock mesh around the changed cells are
 rewritten (`view3d/playback.rs`, `simulation.rs`). The G-code tab's current line follows playback.
@@ -1391,7 +1395,7 @@ it: the oracle verifies every program on the platform that produced it.
 | Dependencies | A dependency that influences output (offset kernels, geometry, import) is audited for `std` transcendental calls before it is adopted, and the audit is recorded in `ATTRIBUTION.md`. One that uses them is fixed upstream, forked, or kept out of output-affecting code. The cross-platform golden comparison catches any slip. truck (STEP import, §3) uses them while it converts the file and is used as it is (accepted for v1, D51); none of its float results reaches a STEP part's mesh, which PathCraft computes itself. Goldens use parts generated in code. |
 | FMA / fast-math | Rust never fuses implicitly. `mul_add` is banned outside `geom::m`. |
 | Float formatting | `core::fmt` (exact, platform independent) via `post::fmt_fixed`. |
-| Time, randomness, environment | No timestamps, user names, hostnames or paths in output. Optional header metadata comes only from the job. Any RNG is seeded from the job. `Instant::now` and `SystemTime::now` are disallowed methods. |
+| Time, randomness, environment | No timestamps, user names, hostnames or paths in output. Optional header metadata comes only from the job. Any RNG is seeded from the job. `Instant::now` and `SystemTime::now` are disallowed methods, except in the desktop app's `WorkClock` (`apps/pathcraft`), which bounds how much playback work a frame does and never reaches a command's result or a file (§9.1). |
 | Inverse kinematics | Solution choice follows the fixed policy in §5.1 (hints, least travel, fixed tie-breaks). No iterative solver whose result depends on start values or thread count. |
 | IDs | Op ids and region ids are deterministic (sequential, or derived from the input). No UUIDv4. |
 | Inputs | Part files are hashed. Import is deterministic (stable triangle order). |
