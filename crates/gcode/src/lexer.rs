@@ -95,6 +95,13 @@ impl<'a> Lines<'a> {
     }
 }
 
+impl Lines<'_> {
+    /// The number of the last line returned (0 before the first).
+    pub(crate) fn line(&self) -> usize {
+        self.line
+    }
+}
+
 impl<'a> Iterator for Lines<'a> {
     type Item = Result<(usize, &'a [u8]), Diagnostic>;
 

@@ -40,42 +40,123 @@ pub struct Program {
 
 /// Reads G-code text: lexes and interprets every line up to M2/M30 or the closing `%`. The
 /// first error ends the read; warnings are returned with the program.
+///
+/// It is [`Reader`] run over every line, then [`Reader::finish`].
 pub fn read(
     text: &[u8],
     profile: &Profile,
     machine: &Machine,
     limits: &Limits,
 ) -> Result<Program, Diagnostic> {
-    check_args(profile, machine)?;
-    let mut sink = Sink::new(limits.max_warnings);
-    let mut pct = Percent::default();
-    let mut it = Interp::new(profile, machine, limits);
-    let mut after_end_warned = false;
-    for item in Lines::new(text, limits.max_lines) {
-        let (line, bytes) = item?;
-        if !pct.on_line(line, bytes, profile.strict, &mut sink)? {
-            continue;
+    let mut r = Reader::new(text, profile, machine, limits)?;
+    while r.next_line()?.is_some() {}
+    r.finish()
+}
+
+/// [`read`] one line at a time. Lines are read forward only and nothing a line gives depends
+/// on the lines after it, so the reader after its first `n` lines holds exactly what [`read`]
+/// holds there: [`read`] of the text cut after line `n` is `Err` when one of those lines failed
+/// or [`Reader::check_end`] fails, and otherwise has the events [`Reader::events`] has.
+pub struct Reader<'a> {
+    lines: Lines<'a>,
+    pct: Percent,
+    it: Interp<'a>,
+    sink: Sink,
+    profile: &'a Profile,
+    limits: &'a Limits,
+    after_end_warned: bool,
+    /// The read failed (at the line [`Reader::line`] names): no further lines are read.
+    failed: bool,
+}
+
+impl<'a> Reader<'a> {
+    /// A reader before the first line; `Err` where [`read`] fails before reading any line
+    /// (an invalid profile or machine).
+    pub fn new(
+        text: &'a [u8],
+        profile: &'a Profile,
+        machine: &'a Machine,
+        limits: &'a Limits,
+    ) -> Result<Self, Diagnostic> {
+        check_args(profile, machine)?;
+        Ok(Reader {
+            lines: Lines::new(text, limits.max_lines),
+            pct: Percent::default(),
+            it: Interp::new(profile, machine, limits),
+            sink: Sink::new(limits.max_warnings),
+            profile,
+            limits,
+            after_end_warned: false,
+            failed: false,
+        })
+    }
+
+    /// Reads the next line: its number, `None` at the end of the text, or the error that ends
+    /// the read (every later call then returns `None`).
+    pub fn next_line(&mut self) -> Result<Option<usize>, Diagnostic> {
+        if self.failed {
+            return Ok(None);
         }
-        if it.ended {
-            if !after_end_warned {
-                after_end_warned = true;
-                sink.push(Diagnostic::new(
+        let r = self.step();
+        if r.is_err() {
+            self.failed = true;
+        }
+        r
+    }
+
+    fn step(&mut self) -> Result<Option<usize>, Diagnostic> {
+        let Some(item) = self.lines.next() else {
+            return Ok(None);
+        };
+        let (line, bytes) = item?;
+        if !self
+            .pct
+            .on_line(line, bytes, self.profile.strict, &mut self.sink)?
+        {
+            return Ok(Some(line));
+        }
+        if self.it.ended {
+            if !self.after_end_warned {
+                self.after_end_warned = true;
+                self.sink.push(Diagnostic::new(
                     code::W_AFTEREND,
                     line,
                     1,
                     "content after M2/M30 is ignored",
                 ));
             }
-            continue;
+            return Ok(Some(line));
         }
-        let block = lex_line(bytes, line, profile, limits, &mut sink)?;
-        it.block(&block, &mut sink)?;
+        let block = lex_line(bytes, line, self.profile, self.limits, &mut self.sink)?;
+        self.it.block(&block, &mut self.sink)?;
+        Ok(Some(line))
     }
-    pct.finish()?;
-    Ok(Program {
-        events: it.events,
-        warnings: sink.finish(),
-    })
+
+    /// The number of the last line read or attempted (0 before the first).
+    pub fn line(&self) -> usize {
+        self.lines.line()
+    }
+
+    /// The events of the lines read so far.
+    pub fn events(&self) -> &[Event] {
+        &self.it.events
+    }
+
+    /// The check [`read`] makes at the end of the text, as if the text ended here: an opening
+    /// `%` without its closing `%` is an error.
+    pub fn check_end(&self) -> Result<(), Diagnostic> {
+        self.pct.finish()
+    }
+
+    /// The program read so far, as [`read`] of the text cut here returns it: the end-of-text
+    /// check, then the events and warnings.
+    pub fn finish(self) -> Result<Program, Diagnostic> {
+        self.pct.finish()?;
+        Ok(Program {
+            events: self.it.events,
+            warnings: self.sink.finish(),
+        })
+    }
 }
 
 fn check_args(profile: &Profile, machine: &Machine) -> Result<(), Diagnostic> {

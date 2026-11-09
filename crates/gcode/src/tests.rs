@@ -865,3 +865,79 @@ fn reference_moves_lose_the_position() {
     assert_eq!(fails("G21 G90\nG28\nG0 X1\n"), (code::E_REFPOS, 3));
     assert_eq!(fails("G21 G90\nG30\nG30\n"), (code::E_REFPOS, 3));
 }
+
+/// The text cut after its first `n` lines, terminators included (as the oracle cuts it).
+fn first_lines(text: &[u8], n: usize) -> &[u8] {
+    let mut pos = 0;
+    for _ in 0..n {
+        let rest = &text[pos..];
+        if rest.is_empty() {
+            break;
+        }
+        let end = rest
+            .iter()
+            .position(|&c| c == b'\n' || c == b'\r')
+            .unwrap_or(rest.len());
+        let mut next = (end + 1).min(rest.len());
+        if rest.get(end) == Some(&b'\r') && rest.get(end + 1) == Some(&b'\n') {
+            next += 1;
+        }
+        pos += next;
+    }
+    &text[..pos]
+}
+
+#[test]
+fn reader_after_n_lines_is_read_of_the_first_n_lines() {
+    let texts = [
+        "G21 G90 G17\nG0 X1 Y2\nG1 Z-1 F100\nM30\nG0 X9\n",
+        "%\nG21 G90 G17\n\nG0 X1\r\nG1 Y1 F200\r%\n\nG0 X5\n",
+        "%\nG21 G90 G17\nG0 X1\n",
+        "G21 G90 G17\nG0 X1\nG1 X2 Q?\nG0 X3\n",
+        "G21 G90 G17\nG0 X1\n%\nG0 X2\n",
+        "\n\n  \nG21 G90 G17 T1 M6\nG2 X10 Y0 I5 J0 F100\n",
+        "",
+    ];
+    let p = Profile::rs274ngc();
+    let m = machine();
+    let limits = Limits::default();
+    for t in texts {
+        let text = t.as_bytes();
+        let lines = text.iter().filter(|&&c| c == b'\n' || c == b'\r').count() + 2;
+        let mut r = Reader::new(text, &p, &m, &limits).unwrap();
+        let mut failed = false;
+        for n in 0..=lines {
+            if n > 0 && !failed {
+                failed = r.next_line().is_err();
+            }
+            let want = read(first_lines(text, n), &p, &m, &limits);
+            match &want {
+                Ok(w) => {
+                    assert!(
+                        !failed,
+                        "{t:?} after {n} lines: the reader failed, read did not"
+                    );
+                    assert!(r.check_end().is_ok(), "{t:?} after {n} lines");
+                    assert_eq!(r.events(), w.events.as_slice(), "{t:?} after {n} lines");
+                }
+                Err(_) => assert!(
+                    failed || r.check_end().is_err(),
+                    "{t:?} after {n} lines: read failed, the reader did not"
+                ),
+            }
+        }
+        // Whole: the reader and read agree, warnings included.
+        let mut r = Reader::new(text, &p, &m, &limits).unwrap();
+        let whole = loop {
+            match r.next_line() {
+                Ok(Some(_)) => {}
+                Ok(None) => break r.finish(),
+                Err(e) => break Err(e),
+            }
+        };
+        assert_eq!(whole, read(text, &p, &m, &limits), "{t:?}");
+    }
+    // An invalid machine fails before the first line, as read does.
+    let bad = Machine::three_axis(Vec3::new(f64::NAN, 0.0, 0.0));
+    assert!(Reader::new(b"G0 X1\n", &p, &bad, &limits).is_err());
+}

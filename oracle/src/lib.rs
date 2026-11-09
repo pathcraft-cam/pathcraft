@@ -9,7 +9,9 @@
 //!
 //! Entry points: [`verify`] for one program and [`verify_sequence`] for a split job (one file per
 //! tool, verified as one sequence on one stock model, oracle.md §1). Both return a [`Report`];
-//! a program passes only when the report has no `block` finding.
+//! a program passes only when the report has no `block` finding. Simulation playback reads the
+//! stock part-way through a sequence: [`stock_snapshots`] at a set of points in one pass, and
+//! [`StockPlayer`] advanced forward on demand.
 //!
 //! Scope (roadmap M0.7, M1.15): flat cutters, 3-axis line, arc and helix moves, fixtures, and
 //! leftover judged against the achievable surface. Other cutter shapes and rotary motion are
@@ -32,6 +34,7 @@ pub mod fixture;
 pub mod fk;
 pub mod heightmap;
 mod input;
+mod play;
 pub mod profile;
 mod report;
 pub mod solid;
@@ -51,6 +54,7 @@ pub use input::RegionShape;
 pub use input::Resolution;
 pub use input::StockShape;
 pub use input::VerifyInput;
+pub use play::StockPlayer;
 pub use report::FileReport;
 pub use report::Finding;
 pub use report::Metrics;
