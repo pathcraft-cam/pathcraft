@@ -179,6 +179,20 @@ pub trait HeightField: StockModel {
      computed from the cut-off sequence itself. Snapshots × cells is capped
      (`MAX_SNAPSHOT_CELLS`, 64 M); past it the call is an error. It changes no verdict: verify
      runs the same code with every check.
+   * **Playback** (simulation playback, architecture §9.1): `StockPlayer` keeps the snapshot
+     pass's stock and moves it forward on demand. `advance_to(point)` runs the moves from where
+     it is to that line (only forward; an earlier point is an error, and the caller goes back
+     from a clone it kept), `stock()` is then bit for bit `stock_snapshots` at that point, and
+     `take_changed()` gives the smallest rectangle of grid cells holding every cell whose height
+     changed since it was last called. The reader goes forward only: nothing a line gives
+     depends on the lines after it, and the one check at the end of the text is an opening `%`
+     without its closing one (`pathcraft_gcode::Reader`, one line at a time; `read` is it run
+     to the end). So the snapshot rules come to one: the stock at line `L` of a file is the
+     stock before the file, plus the events of its first `L` lines if they read without an
+     error (no failing line, no `%` still open), and plus nothing otherwise. Entering a file
+     reads it once; each call then costs the moves it runs. Memory is one stock model and the
+     current file's events, plus, only inside a file whose reading fails after lines that cut,
+     the stock from before that file.
    * **Rapids** (G0) are checked conservatively, because some controllers move axes
      independently ("dog-leg") rather than in a straight line. The tool is swept over the
      axis-aligned box spanned by start and end, at the *lower* of the two Z values, without

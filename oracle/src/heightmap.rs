@@ -226,6 +226,51 @@ fn box_dist(x: f64, y: f64, x0: f64, x1: f64, y0: f64, y1: f64) -> f64 {
     (dx * dx + dy * dy).sqrt()
 }
 
+/// A rectangle of grid cells: columns `i0..i1` and rows `j0..j1` (ends excluded).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellRect {
+    pub i0: usize,
+    pub j0: usize,
+    pub i1: usize,
+    pub j1: usize,
+}
+
+impl CellRect {
+    /// The single cell `(i, j)`.
+    pub fn cell(i: usize, j: usize) -> CellRect {
+        CellRect {
+            i0: i,
+            j0: j,
+            i1: i.saturating_add(1),
+            j1: j.saturating_add(1),
+        }
+    }
+
+    /// The smallest rectangle holding both.
+    pub fn union(self, o: CellRect) -> CellRect {
+        CellRect {
+            i0: self.i0.min(o.i0),
+            j0: self.j0.min(o.j0),
+            i1: self.i1.max(o.i1),
+            j1: self.j1.max(o.j1),
+        }
+    }
+
+    /// Whether cell `(i, j)` is in it.
+    pub fn contains(&self, i: usize, j: usize) -> bool {
+        (self.i0..self.i1).contains(&i) && (self.j0..self.j1).contains(&j)
+    }
+}
+
+/// The union of two optional rectangles.
+pub fn union_rect(a: Option<CellRect>, b: Option<CellRect>) -> Option<CellRect> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.union(b)),
+        (a, None) => a,
+        (None, b) => b,
+    }
+}
+
 /// What a feed move did, with the order-dependent observations of oracle.md §2 step 3.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct FeedContact {
@@ -237,6 +282,8 @@ pub struct FeedContact {
     /// Shank contact: largest height of stock above `tip + flute_length` under the shank,
     /// `(x, y, excess)`.
     pub shank: Option<[f64; 3]>,
+    /// The smallest rectangle holding every cell the move lowered (`None`: it lowered none).
+    pub changed: Option<CellRect>,
 }
 
 /// Rapid contact over the conservative dog-leg box (oracle.md §2 step 3, "Rapids").
@@ -498,6 +545,7 @@ impl Heightmap {
                 if let Some(c) = self.blame.get_mut(k) {
                     *c = tag;
                 }
+                out.changed = union_rect(out.changed, Some(CellRect::cell(i, j)));
             }
         }
         out.contact.max_depth = deepest;

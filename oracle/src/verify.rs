@@ -10,10 +10,12 @@ use crate::fixture::Obstacle;
 use crate::fixture::ToolColumn;
 use crate::fk;
 use crate::fk::PoseSegment;
+use crate::heightmap::CellRect;
 use crate::heightmap::Heightmap;
 use crate::heightmap::StockModel;
 use crate::heightmap::Unsupported;
 use crate::heightmap::part_surface;
+use crate::heightmap::union_rect;
 use crate::input::Clearance;
 use crate::input::ProgramFile;
 use crate::input::RapidPolicy;
@@ -42,6 +44,7 @@ use pathcraft_geom::Vec3;
 use pathcraft_geom::m;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 /// Largest part mesh the oracle accepts (triangles).
 pub const MAX_TRIANGLES: usize = 50_000_000;
@@ -89,7 +92,7 @@ pub fn verify_sequence_with_stock(
             return (finish(col, Vec::new(), empty_metrics(0.0)), None);
         }
     };
-    let mut run = Run::new(input, &tol, &mut col, true);
+    let mut run = Run::new(InputRef::Borrowed(input), &tol, &mut col, true);
     let mut file_reports = Vec::new();
     for (fi, file) in files.iter().enumerate() {
         let (removed, moves) = run.file(fi, file, &mut col);
@@ -182,7 +185,7 @@ pub fn stock_snapshots(
         return Ok(out); // as verify_sequence_with_stock: no stock model
     };
     let mut col = Collector::default();
-    let mut run = Run::new(input, &tol, &mut col, false);
+    let mut run = Run::new(InputRef::Borrowed(input), &tol, &mut col, false);
     let Some(cells) = run.hm.as_ref().map(|h| h.grid.cells() as u64) else {
         return Ok(out);
     };
@@ -314,16 +317,37 @@ fn fin(x: f64) -> bool {
     x.is_finite()
 }
 
+/// The input a [`Run`] reads: borrowed for one verification, shared for a [`crate::StockPlayer`]
+/// that outlives the call that made it.
+#[derive(Clone)]
+pub(crate) enum InputRef<'a> {
+    Borrowed(&'a VerifyInput),
+    Shared(Arc<VerifyInput>),
+}
+
+impl std::ops::Deref for InputRef<'_> {
+    type Target = VerifyInput;
+    fn deref(&self) -> &VerifyInput {
+        match self {
+            InputRef::Borrowed(i) => i,
+            InputRef::Shared(i) => i,
+        }
+    }
+}
+
 /// State shared by the files of one sequence.
-struct Run<'a> {
-    input: &'a VerifyInput,
-    tol: &'a Tolerances,
+#[derive(Clone)]
+pub(crate) struct Run<'a> {
+    input: InputRef<'a>,
+    tol: Tolerances,
     tools: BTreeMap<u32, ToolModel>,
     hm: Option<Heightmap>,
     exact: Option<ExactPart>,
     part_closed: bool,
-    /// (file, line, column) of every feed move, by blame tag − 1.
+    /// (file, line, column) of every feed move, by blame tag − 1 (with `checks` only).
     moves: Vec<(usize, usize, usize)>,
+    /// Feed moves tagged so far (the next blame tag is one more).
+    tagged: usize,
     /// Joint value span per axis letter (span envelope check without `wcs_origin`).
     spans: BTreeMap<char, (f64, f64, usize, usize, usize)>,
     /// XY box of stock ∪ part: rapids over it must stay on the clearance surface.
@@ -340,15 +364,17 @@ struct Run<'a> {
     had_arcs: bool,
     /// False for a snapshot run: only what changes the stock runs.
     checks: bool,
+    /// The smallest rectangle holding every cell the feed moves lowered since it was last taken.
+    pub(crate) changed: Option<CellRect>,
 }
 
 impl<'a> Run<'a> {
-    /// `checks: false` builds a run for stock snapshots only ([`stock_snapshots`]): it skips the
-    /// closed-mesh check, the exact part, the rapid checks and the per-feed fixture and exact
-    /// checks, none of which changes the stock.
-    fn new(
-        input: &'a VerifyInput,
-        tol: &'a Tolerances,
+    /// `checks: false` builds a run for stock snapshots only ([`stock_snapshots`],
+    /// [`crate::StockPlayer`]): it skips the closed-mesh check, the exact part, the rapid checks
+    /// and the per-feed fixture and exact checks, none of which changes the stock.
+    pub(crate) fn new(
+        input: InputRef<'a>,
+        tol: &Tolerances,
         col: &mut Collector,
         checks: bool,
     ) -> Run<'a> {
@@ -586,12 +612,13 @@ impl<'a> Run<'a> {
         };
         Run {
             input,
-            tol,
+            tol: tol.clone(),
             tools,
             hm,
             exact,
             part_closed,
             moves: Vec::new(),
+            tagged: 0,
             spans: BTreeMap::new(),
             work,
             missing_axes: BTreeSet::new(),
@@ -601,10 +628,12 @@ impl<'a> Run<'a> {
             used_tools: BTreeSet::new(),
             had_arcs: false,
             checks,
+            changed: None,
         }
     }
 
-    fn machine(&self) -> gcode::Machine {
+    /// The machine the oracle reads with: the job's start position and WCS origin.
+    pub(crate) fn machine(&self) -> gcode::Machine {
         let chain = &self.input.kinematics;
         let has = |l: &str| {
             chain
@@ -625,7 +654,13 @@ impl<'a> Run<'a> {
     }
 
     /// Reads a program as the oracle does: strictly, with the target dialect's profile.
-    fn read(&self, text: &[u8]) -> Result<gcode::Program, gcode::Diagnostic> {
+    pub(crate) fn read(&self, text: &[u8]) -> Result<gcode::Program, gcode::Diagnostic> {
+        let (profile, limits) = self.reading();
+        gcode::read(text, &profile, &self.machine(), &limits)
+    }
+
+    /// The profile and limits the oracle reads with: the target dialect's, strictly.
+    pub(crate) fn reading(&self) -> (gcode::Profile, gcode::Limits) {
         let profile = gcode::Profile {
             strict: true,
             ..self.input.dialect.clone()
@@ -634,7 +669,12 @@ impl<'a> Run<'a> {
             max_warnings: 100_000,
             ..gcode::Limits::default()
         };
-        gcode::read(text, &profile, &self.machine(), &limits)
+        (profile, limits)
+    }
+
+    /// The stock model, if the run has one.
+    pub(crate) fn stock(&self) -> Option<&Heightmap> {
+        self.hm.as_ref()
     }
 
     /// Runs one file; returns its removed volume and move count.
@@ -675,7 +715,12 @@ impl<'a> Run<'a> {
     }
 
     /// The state at the start of a file: the tool named for it, or the job's only tool.
-    fn begin_file(&mut self, fi: usize, file: &ProgramFile, col: &mut Collector) -> FileState {
+    pub(crate) fn begin_file(
+        &mut self,
+        fi: usize,
+        file: &ProgramFile,
+        col: &mut Collector,
+    ) -> FileState {
         let mut st = FileState {
             fi,
             tool: None,
@@ -717,7 +762,7 @@ impl<'a> Run<'a> {
         st
     }
 
-    fn event(&mut self, st: &mut FileState, ev: &gcode::Event, col: &mut Collector) {
+    pub(crate) fn event(&mut self, st: &mut FileState, ev: &gcode::Event, col: &mut Collector) {
         let (fi, line, column) = (st.fi, ev.line, ev.column);
         let at = |f: Finding| f.at_line(fi, line, column);
         match &ev.kind {
@@ -1110,16 +1155,19 @@ impl<'a> Run<'a> {
             }
         }
         let tag = if feed.is_some() {
-            let tag = u32::try_from(self.moves.len().saturating_add(1)).unwrap_or(u32::MAX);
-            if self.moves.len() < u32::MAX as usize {
-                self.moves.push((fi, line, column));
+            let tag = u32::try_from(self.tagged.saturating_add(1)).unwrap_or(u32::MAX);
+            if self.tagged < u32::MAX as usize {
+                self.tagged += 1;
+                if self.checks {
+                    self.moves.push((fi, line, column));
+                }
             }
             tag
         } else {
             0
         };
         let mut found: Vec<Finding> = Vec::new();
-        let input = self.input;
+        let input = self.input.clone();
         let chain = &input.kinematics;
         for (ja, jb, descent) in pieces {
             let seg = match (fk::values(chain, &ja), fk::values(chain, &jb)) {
@@ -1337,6 +1385,7 @@ impl<'a> Run<'a> {
             }
         };
         st.removed += c.contact.removed_volume;
+        self.changed = union_rect(self.changed, c.changed);
         if c.contact.cells > 0 && !st.spindle_on {
             let p = c.deepest.unwrap_or([s.to.p.x, s.to.p.y, s.to.p.z]);
             out.push(
@@ -1776,7 +1825,8 @@ fn descent_deg(t: Vec3) -> f64 {
     m::atan2(-t.z, horiz) * (180.0 / m::PI)
 }
 
-struct FileState {
+#[derive(Clone)]
+pub(crate) struct FileState {
     fi: usize,
     tool: Option<ToolModel>,
     units: bool,

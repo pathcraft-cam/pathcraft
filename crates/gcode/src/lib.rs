@@ -4,8 +4,11 @@
 //! absolute WCS millimetres and A/B/C in degrees for the rotary axes the machine has. It is the
 //! oracle's reader, so it never guesses: anything it cannot interpret exactly is an error with a
 //! line and column, and anything whose meaning depends on controller configuration is a warning
-//! the oracle can turn into a blocking finding (oracle.md §2, step 1). [`lex`] gives the
-//! lexical layer alone (words and comments per block) for tools that need the text structure.
+//! the oracle can turn into a blocking finding (oracle.md §2, step 1). [`Reader`] is [`read`]
+//! one line at a time: lines are read forward only, so the text cut after any line reads
+//! exactly as the reader stands there (the oracle's simulation playback relies on it). [`lex`]
+//! gives the lexical layer alone (words and comments per block) for tools that need the text
+//! structure.
 //!
 //! Every input is hostile: any bytes give `Ok` or `Err`, never a panic, and every input-sized
 //! quantity is capped by [`Limits`].
@@ -40,6 +43,7 @@ pub use event::Plane;
 pub use event::SpindleDir;
 pub use event::StopKind;
 pub use interp::Program;
+pub use interp::Reader;
 pub use interp::read;
 pub use lexer::Block;
 pub use lexer::Comment;
