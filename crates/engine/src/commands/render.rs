@@ -27,6 +27,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
+use std::sync::Arc;
 
 pub const NO_STOCK_MODEL: &str = "no_stock_model";
 
@@ -200,8 +201,9 @@ impl Command for RenderPng {
     fn docs() -> CommandDocs {
         CommandDocs {
             summary: "Render the oracle's final stock model of a setup as a hillshade PNG.".into(),
-            body: "Runs the pipeline of `job.run` (or, with `gcode`, reads those files as \
-                   `gcode.verify` does) and draws the oracle's final heightmap seen from above: \
+            body: "Runs the pipeline of `job.run`, or takes the run the session judged for the \
+                   same inputs as `job.run` does (or, with `gcode`, reads those files as \
+                   `gcode.verify` does), and draws the oracle's final heightmap seen from above: \
                    +Y up, light from the north-west, uncut stock sand-coloured, cut stock blue \
                    from the stock bottom (dark) to its top (light), no stock dark grey. The \
                    picture is drawn whether or not the program passes, so a gouge can be seen; \
@@ -245,7 +247,7 @@ impl Command for RenderPng {
                 session: p.session,
             },
         )?;
-        let (input, report, stock, diagnostics, ops) = if p.gcode.is_empty() {
+        let (shape, report, stock, diagnostics, ops) = if p.gcode.is_empty() {
             if !p.tools.is_empty() {
                 return Err(CommandError::new(
                     code::INVALID_PARAMS,
@@ -255,18 +257,30 @@ impl Command for RenderPng {
                     pointer: "/tools".into(),
                 }));
             }
-            let c = pipeline::check_setup(ctx, &loaded, p.setup.as_deref())?;
+            // The session's judged run when nothing it depends on changed (M2e.11): after a
+            // `job.run` of the same job this draws its stock without running the pipeline.
+            let c = crate::reuse::checked(ctx, &loaded, p.setup.as_deref())?;
             let ops = pipeline::op_lines(&c.generated.program, &c.lines);
-            let mut d = c.generated.diagnostics;
+            let mut d = c.generated.diagnostics.clone();
             d.extend(pipeline::report_diagnostics(
                 c.judged.report(),
                 c.judged.names(),
             ));
-            let (report, stock) = c.judged.into_report_and_stock();
-            (c.input, report, stock, d, ops)
+            let report = (
+                c.judged.report().pass,
+                pipeline::report_value(c.judged.report()),
+            );
+            (c.input.stock, report, c.judged.stock().cloned(), d, ops)
         } else {
             let c = pipeline::check_files(ctx, &loaded, p.setup.as_deref(), &p.gcode, &p.tools)?;
-            (c.input, c.report, c.stock, c.diagnostics, Vec::new())
+            let report = (c.report.pass, pipeline::report_value(&c.report));
+            (
+                c.input.stock,
+                report,
+                c.stock.map(Arc::new),
+                c.diagnostics,
+                Vec::new(),
+            )
         };
         let Some(hm) = stock else {
             let mut e = CommandError::new(
@@ -276,7 +290,7 @@ impl Command for RenderPng {
             e.diagnostics = diagnostics;
             return Err(e);
         };
-        let top = match input.stock {
+        let top = match shape {
             pathcraft_oracle::StockShape::Box { max, .. } => max.z,
             pathcraft_oracle::StockShape::Cylinder { .. } => {
                 return Err(CommandError::new(
@@ -304,11 +318,11 @@ impl Command for RenderPng {
                 height: img.height,
                 cell_mm: hm.grid.cell,
                 cells_per_pixel: hm.grid.nx as f64 / f64::from(img.width.max(1)),
-                pass: report.pass,
+                pass: report.0,
                 sha256: sha256::hex(&bytes),
                 png_base64: p.output.is_none().then(|| base64::encode(&bytes)),
                 path: p.output,
-                report: pipeline::report_value(&report),
+                report: report.1,
                 ops,
             },
             diagnostics,

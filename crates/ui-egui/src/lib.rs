@@ -825,6 +825,8 @@ mod cut_region_tests;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]
+mod reuse_tests;
+#[cfg(test)]
 mod ribbon_tests;
 #[cfg(test)]
 mod selection_filter_tests;

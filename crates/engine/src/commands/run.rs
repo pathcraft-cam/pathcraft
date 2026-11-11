@@ -211,7 +211,10 @@ impl Command for Run {
                    warnings with the written program. `cycle_time` is the program's estimated \
                    run time on the machine (per-axis feed and acceleration limits, trapezoidal \
                    profiles, corner speeds), in total, per kind of motion and per operation; it \
-                   is beside the oracle's report, not part of it."
+                   is beside the oracle's report, not part of it. The session keeps the last \
+                   judged run per job source and setup: a run whose job, machine and part files \
+                   are the same as that one's is not run again, and returns and writes the same \
+                   bytes (`engine::reuse`)."
                 .into(),
             read_only: false,
             examples: vec![Example {
@@ -232,47 +235,49 @@ impl Command for Run {
                 session: p.session,
             },
         )?;
-        let c = pipeline::check_setup(ctx, &loaded, p.setup.as_deref())?;
-        let g = c.generated;
+        // The session's judged run when nothing it depends on changed (M2e.11), else a fresh one.
+        let c = crate::reuse::checked(ctx, &loaded, p.setup.as_deref())?;
+        let g = &c.generated;
         let ops = pipeline::op_lines(&g.program, &c.lines);
-        // Kept for playback (`sim.stock`) whether or not the oracle passed it, so a failing
-        // program can be watched; it is never written or returned from there.
-        let (files, pass, final_stock) = c.judged.playback_parts();
         let mut estimate_notes = Vec::new();
         let machine = pipeline::machine(ctx, &loaded)?;
         let limits = crate::cycle_time::Limits::of_machine(machine);
-        let cycle_time = if pass {
-            pipeline::cycle_time(machine, &files, &c.input, &ops, &mut estimate_notes)
+        // Kept for playback (`sim.stock`) whether or not the oracle passed it, so a failing
+        // program can be watched; it is never written or returned from there.
+        let simulation = c.simulation(limits);
+        let cycle_time = if simulation.pass {
+            pipeline::cycle_time(
+                machine,
+                &simulation.files,
+                &c.input,
+                &ops,
+                &mut estimate_notes,
+            )
         } else {
             None
         };
-        ctx.session.simulations.insert(
-            (loaded.label(), g.setup_id.clone()),
-            crate::sim::Simulation {
-                setup: g.setup_id.clone(),
-                files: files.into(),
-                input: std::sync::Arc::new(c.input),
-                pass,
-                final_stock,
-                limits,
-                play: None,
-            },
-        );
+        ctx.session
+            .simulations
+            .insert((loaded.label(), g.setup_id.clone()), simulation);
         let written = write_if_verified(ctx, &c.judged, p.output.as_deref())?;
         let report = c.judged.report();
-        let mut diagnostics = g.diagnostics;
+        let mut diagnostics = g.diagnostics.clone();
         diagnostics.extend(
             pipeline::report_diagnostics(report, c.judged.names())
                 .into_iter()
                 .filter(|d| d.severity != crate::Severity::Error),
         );
         diagnostics.extend(estimate_notes);
-        ctx.session.programs.insert(loaded.label(), g.program);
-        ctx.session.program_lines.insert(loaded.label(), c.lines);
+        ctx.session
+            .programs
+            .insert(loaded.label(), g.program.clone());
+        ctx.session
+            .program_lines
+            .insert(loaded.label(), c.lines.clone());
         Ok(Output {
             value: RunResult {
-                setup: g.setup_id,
-                dialect: c.dialect,
+                setup: g.setup_id.clone(),
+                dialect: c.dialect.clone(),
                 files: written,
                 report: pipeline::report_value(report),
                 ops,

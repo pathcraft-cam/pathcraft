@@ -718,8 +718,9 @@ impl Shell {
                     at.outcome = Err((e.code.clone(), e.message.clone()));
                     if e.code == VERIFICATION_FAILED {
                         // job.run hands out no text and no report of a program the oracle
-                        // failed; sim.render_png runs the same pipeline and reports on failing
-                        // programs too, with the point of each finding (M2.5, click-to-locate).
+                        // failed; sim.render_png reports on failing programs too, with the
+                        // point of each finding (M2.5, click-to-locate), from the run job.run
+                        // judged, which the engine keeps (M2e.11): nothing runs twice.
                         let params = json!({ "session": true, "setup": at.id, "size": 1 });
                         at.stage = Stage::Render;
                         return calc_step(c, at, "sim.render_png", params);

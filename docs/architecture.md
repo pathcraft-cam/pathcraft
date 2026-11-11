@@ -984,7 +984,9 @@ a front end may set from another thread. The engine checks it between parts, ope
 pipeline's stages, the strategies inside their long loops (through their `Context`) and the STEP
 import while it tessellates; once it is set the command returns `cancelled`. Every check comes
 before the command changes the session or writes a file, so a cancelled command has changed
-nothing and written nothing. The oracle and the verification part check no token (D33): a cancel
+nothing and written nothing. The one exception is the parts cache (see "Reuse"): a part imported
+before the cancel stays cached, which changes no result, and the command that follows needs
+not import it again. The oracle and the verification part check no token (D33): a cancel
 during the verification takes effect when it returns, and its result is discarded. Checking a
 token changes no result (§10). Only the desktop app's worker sets one (the CLI and MCP do not).
 
@@ -997,6 +999,20 @@ are the module's docs. It judges nothing; when a program cannot be estimated (ro
 G28), the field is absent and a warning says why. `sim.stock` times each segment of the path by
 the same model, so playback runs in machine time; without an estimate it uses each move's length
 over its feed, rapids at the machine's `rapid_estimate` (the info `playback_by_feed`).
+
+**Reuse** (`engine::reuse`, `engine::parts_cache`, M2e.11). The session keeps the last judged
+run (program, posted files, the oracle's `Judged` with its report and final stock) per job source
+and setup, keyed by everything the run depends on: the job as parsed, its source, the setup, the
+machine it resolves to, and the part files, which are read and hashed again on every lookup and
+must still have the `sha256` the job states. `job.run` (Calculate and Export alike),
+`sim.render_png` of a setup's own program and `sim.stock`/`sim.advance` without a simulation take
+that run when the key is the same, instead of running the pipeline again. The invariant: **a
+reused result is the judged one for an identical key**, byte for byte what a fresh run returns
+and writes (the pipeline is deterministic, §10); reuse never makes a `Judged`, files are written
+only from its `Verified`, a run that ended in an error is never kept, and any change to what the
+key covers runs the pipeline. Imported parts are kept the same way, by resolved path, file
+content hash, format, units and transform, bounded in count and bytes; a file that does not
+import is never kept. The caches go with the session (`session_reset`).
 
 **Looking is not verifying.** `sim.render_png`, `view.scene`, `op.region`, `sim.stock` and
 `sim.advance` only show (programs, failing ones included, or an operation's area) and write no G-code:
@@ -1259,14 +1275,15 @@ anything its result depends on differs from the job as its setup was calculated:
 parts, the setup without its operations, its tool, itself, or an operation before it. Comparing jobs
 rather than collecting edits makes an undo back to the calculated state current again. `job.run`
 hands out no report of a program the oracle failed, so after `verification_failed` the shell runs
-`sim.render_png` for the findings and `sim.stock` for the failing path. Whether automatic
-recalculation is fast enough is open (roadmap, "Open").
+`sim.render_png` for the findings and `sim.stock` for the failing path; both take the run `job.run`
+judged (Reuse, §9). Whether automatic recalculation is fast enough is open (roadmap, "Open").
 
 **Verification and export.** The UI judges nothing; it shows what the engine returned.
 
 * **No export without a passing verification.** *Export G-code* runs `job.run` with `session: true`,
-  the setup and `output`, the engine's only G-code write path: it generates, posts and verifies
-  again and writes only files the oracle passed. The UI writes no G-code itself. Export is locked,
+  the setup and `output`, the engine's only G-code write path: it writes only files the oracle
+  passed, those of the run the session judged for identical inputs (the Calculate before it) or of
+  a fresh generate, post and verify. The UI writes no G-code itself. Export is locked,
   with the reason in the status bar, the Export tab and the program node (`Shell::export_block`),
   while the setup has no enabled operation, is not calculated, or its calculation failed or has a
   `block` finding. The written files' sha256 is compared with the program the G-code tab shows, and

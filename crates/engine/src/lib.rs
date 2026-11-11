@@ -23,9 +23,11 @@ pub mod edit;
 pub mod explain;
 mod load;
 pub use load::PartGeom;
+pub mod parts_cache;
 mod pipeline;
 pub mod play;
 pub mod preview;
+pub mod reuse;
 pub mod sha256;
 pub mod sim;
 pub mod transform;
@@ -227,6 +229,17 @@ pub struct Session {
     /// The programs the last `job.run` posted and the oracle judged, by job source (as
     /// `programs`) and setup id, for simulation playback (`sim.stock`).
     pub simulations: BTreeMap<(String, String), sim::Simulation>,
+    /// The last judged run per job source and setup, reused on identical inputs (M2e.11).
+    pub runs: reuse::Runs,
+    /// Imported parts, reused while their file and placement are the same (M2e.11).
+    pub part_cache: parts_cache::Parts,
+}
+
+impl Session {
+    /// How many part imports this session ran; the others came from its cache (M2e.11).
+    pub fn part_imports(&self) -> u64 {
+        self.part_cache.imports()
+    }
 }
 
 pub struct Ctx {
@@ -457,3 +470,5 @@ mod rest_tests;
 
 #[cfg(test)]
 mod cancel_tests;
+#[cfg(test)]
+mod reuse_tests;
