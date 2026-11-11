@@ -304,8 +304,10 @@ impl Strategy for Pocket {
             };
             let reached =
                 rest::opening(&target, d / 2.0).map_err(|e| geo(format!("region {ri}: {e}")))?;
+            let left = rest::pieces(&target, &reached, d / 2.0, &ctx.cancel)
+                .map_err(|_| crate::cancelled(op))?;
             diagnostics.extend(rest::report(
-                &rest::pieces(&target, &reached, d / 2.0),
+                &left,
                 &format!("{op}/geometry"),
                 &format!("of region {ri} the tool cannot reach, left uncut"),
             ));
@@ -320,6 +322,7 @@ impl Strategy for Pocket {
             let clear_err = |e| match e {
                 ClearError::Geom(e) => geo(format!("region {ri}: {e}")),
                 ClearError::TooLarge(e) => big(e),
+                ClearError::Cancelled => crate::cancelled(op),
             };
             if let Some(sections) = &sections {
                 rest_chains(
@@ -331,6 +334,7 @@ impl Strategy for Pocket {
                         overlap: leftover::overlap(d),
                         top: ctx.stock.max.z.max(top),
                         clearing,
+                        cancel: &ctx.cancel,
                     },
                     &levels,
                     sections,
@@ -344,7 +348,8 @@ impl Strategy for Pocket {
                 })?;
                 continue;
             }
-            let paths = clear(region, &zone, &clearing, &mut budget).map_err(clear_err)?;
+            let paths =
+                clear(region, &zone, &clearing, &mut budget, &ctx.cancel).map_err(clear_err)?;
             let mut prev = ctx.stock.max.z.max(top);
             let first = chains.len();
             for &z in &levels {
@@ -578,6 +583,8 @@ struct RestRegion<'a> {
     /// The highest material before the first level: the stock top or the operation's top.
     top: f64,
     clearing: Clearing,
+    /// The operation's cancellation token.
+    cancel: &'a pathcraft_geom::Cancel,
 }
 
 enum RestError {
@@ -610,12 +617,21 @@ fn rest_chains(
         ..rr.clearing
     };
     for (&z, section) in levels.iter().zip(sections) {
+        rr.cancel
+            .check()
+            .map_err(|_| RestError::Clear(ClearError::Cancelled))?;
         let lv = leftover::level(rr.target, rr.zone, section, rr.r, rr.overlap)
             .map_err(RestError::Geom)?;
         crumbs.extend(lv.crumbs.iter().map(|&(p, a)| (z, p, a)));
         for piece in &lv.pieces {
-            let paths = clear(piece, std::slice::from_ref(piece), &clearing, budget)
-                .map_err(RestError::Clear)?;
+            let paths = clear(
+                piece,
+                std::slice::from_ref(piece),
+                &clearing,
+                budget,
+                rr.cancel,
+            )
+            .map_err(RestError::Clear)?;
             for (path, room) in paths {
                 let Some(start) = path.first() else {
                     continue;
@@ -785,6 +801,8 @@ pub(crate) enum ClearError {
     Geom(String),
     /// A work cap was reached.
     TooLarge(String),
+    /// The command's cancellation token was set.
+    Cancelled,
 }
 
 /// The tool-centre paths that clear `region`, whose zone (the region shrunk by `c.base`) is
@@ -795,7 +813,10 @@ pub(crate) fn clear(
     zone: &[Region],
     c: &Clearing,
     budget: &mut usize,
+    cancel: &pathcraft_geom::Cancel,
 ) -> Result<Vec<(Track, f64)>, ClearError> {
+    let stop = |_| ClearError::Cancelled;
+    cancel.check().map_err(stop)?;
     let mut rings: Vec<Ring> = Vec::new();
     let mut edges = Vec::new();
     for z in zone {
@@ -813,6 +834,7 @@ pub(crate) fn clear(
                 if rings.len() > MAX_RINGS {
                     return Err(ClearError::TooLarge(format!("more than {MAX_RINGS} rings")));
                 }
+                cancel.check().map_err(stop)?;
                 let inner = region
                     .offset(-(c.base + c.over * k as f64), OffsetLimits::default())
                     .map_err(|e| ClearError::Geom(e.to_string()))?;
@@ -827,6 +849,7 @@ pub(crate) fn clear(
                 }
                 k += 1;
             }
+            cancel.check().map_err(stop)?;
             offset_paths(&rings, &edges)
         }
         PocketPattern::Zigzag => {
@@ -840,6 +863,7 @@ pub(crate) fn clear(
             paths
         }
     };
+    cancel.check().map_err(stop)?;
     let mut paths = paths;
     // A helix entry needs room at the start; zigzag passes start on the zone's edge.
     // Such a path gets an entry point in front: the nearest point of the zone with the

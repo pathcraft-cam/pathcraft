@@ -31,6 +31,7 @@ pub mod sim;
 pub mod transform;
 mod verified;
 
+pub use pathcraft_geom::Cancel;
 use pathcraft_job::Machine;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -185,6 +186,14 @@ impl CommandError {
     }
 }
 
+/// The error of a command stopped by its cancellation token ([`Ctx::cancel`]).
+pub fn cancelled() -> CommandError {
+    CommandError::new(
+        code::CANCELLED,
+        "the command was cancelled; it changed nothing and wrote nothing",
+    )
+}
+
 impl fmt::Display for CommandError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}: {}", self.code, self.message)
@@ -225,6 +234,11 @@ pub struct Ctx {
     pub host: Box<dyn Host>,
     /// The machine library by id (loaded by the front end).
     pub machines: BTreeMap<String, Machine>,
+    /// The running command's cancellation token (M2e.9, `geom::cancel`): a front end that can
+    /// cancel sets a fresh one before each command and may set it from another thread while the
+    /// command runs. Never set by default. A command stopped by it returns `cancelled` and has
+    /// changed nothing and written nothing ([`Ctx::checkpoint`]).
+    pub cancel: Cancel,
 }
 
 impl Ctx {
@@ -233,7 +247,16 @@ impl Ctx {
             session: Session::default(),
             host,
             machines,
+            cancel: Cancel::never(),
         }
+    }
+
+    /// A checkpoint of the running command: `cancelled` once its token is set. Commands check
+    /// only before they change the session or write a file, so a cancelled command leaves both
+    /// as they were.
+    #[track_caller]
+    pub fn checkpoint(&self) -> Result<(), CommandError> {
+        self.cancel.check().map_err(|_| cancelled())
     }
 
     /// Reads a file through the host; errors carry the path.
@@ -431,3 +454,6 @@ mod feed_tests;
 
 #[cfg(test)]
 mod rest_tests;
+
+#[cfg(test)]
+mod cancel_tests;

@@ -328,6 +328,9 @@ pub const LOCAL: &[&str] = &[
     crate::view3d::SHOW_ONLY_OP,
     crate::view3d::DIM_OTHER_OPS,
     crate::view3d::SHOW_ALL_OPS,
+    // The overlay's Cancel over the job tree while a long command runs (M2e.9): it asks the
+    // dispatcher to stop the command, whose `cancelled` then changes nothing; no command runs.
+    crate::busy::CANCEL,
     "Acknowledge",
     "Copy",
     "Copy MCP",

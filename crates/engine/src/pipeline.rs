@@ -61,7 +61,14 @@ pub(crate) struct Generated {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// What the oracle's stretch is called while it runs ([`crate::Cancel::unchecked`]): a cancel
+/// takes effect after it.
+pub const VERIFICATION: &str = "the verification";
+
 pub(crate) fn strategy_error(loaded: &Loaded, e: StrategyError) -> CommandError {
+    if e.code == code::CANCELLED {
+        return crate::cancelled();
+    }
     CommandError::new(e.code, e.message).at(loaded.locate(&e.pointer))
 }
 
@@ -94,6 +101,7 @@ pub(crate) fn load_parts(
 ) -> Result<BTreeMap<String, PartGeom>, CommandError> {
     let mut parts = BTreeMap::new();
     for (i, part) in loaded.job.parts.iter().enumerate() {
+        ctx.checkpoint()?;
         let (mesh, d) = load_part(ctx, loaded, i, part, true)?;
         diagnostics.extend(d);
         parts.insert(part.id.clone(), mesh);
@@ -181,8 +189,10 @@ pub(crate) fn generate(
             ));
             continue;
         }
+        ctx.checkpoint()?;
         let fail = |e: StrategyError| strategy_error(loaded, e);
         let mut c = Context::from_job(job, setup_index, j, &bbox).map_err(fail)?;
+        c.cancel = ctx.cancel.clone();
         if let Some((id, p)) = op_part(job, op).and_then(|id| parts.get(id).map(|p| (id, p))) {
             c.planar = planar_in_workpiece(p, c.wcs_origin).map_err(|e| {
                 CommandError::new(
@@ -215,6 +225,7 @@ pub(crate) fn generate(
         #[cfg(test)]
         tests_hook::record(&op.id, &c);
         let plan = pathcraft_strategy::plan(&op.kind, &c).map_err(fail)?;
+        ctx.checkpoint()?;
         for d in &plan.diagnostics {
             let severity = match d.severity {
                 pathcraft_strategy::Severity::Warning => Severity::Warning,
@@ -237,6 +248,7 @@ pub(crate) fn generate(
             tool_radius: c.tool.effective_diameter() / 2.0,
         };
         let mut linked = pathcraft_linking::link(&plan.toolpath, &params, at).map_err(fail)?;
+        ctx.checkpoint()?;
         if let Some(limits) = &feed_limits {
             let lowered = pathcraft_linking::limit_feeds(&mut linked.items, at.p, limits);
             if let Some(d) = feed_limited_note(loaded, &c.op_pointer, &op.id, &lowered) {
@@ -1014,6 +1026,7 @@ pub(crate) fn check_setup(
         },
         dialect,
     ) = post_mapped(loaded, machine, &g)?;
+    ctx.checkpoint()?;
     let (input, note) = verify_input(
         loaded,
         machine,
@@ -1022,10 +1035,17 @@ pub(crate) fn check_setup(
         &g.parts,
         g.start,
     )?;
-    let judged = crate::verified::judge(
-        posted.into_iter().map(|f| (f.tool, f.text)).collect(),
-        &input,
-    );
+    ctx.checkpoint()?;
+    // The oracle and the verification part are no generator code and check no token (D33): a
+    // cancel while they run takes effect when they return, and their result is discarded.
+    let judged = {
+        let _oracle = ctx.cancel.unchecked(VERIFICATION);
+        crate::verified::judge(
+            posted.into_iter().map(|f| (f.tool, f.text)).collect(),
+            &input,
+        )
+    };
+    ctx.checkpoint()?;
     g.diagnostics.push(note);
     Ok(Checked {
         generated: g,
@@ -1081,6 +1101,7 @@ pub(crate) fn check_files(
     let machine = machine(ctx, loaded)?;
     let start = Pose::new(Vec3::new(0.0, 0.0, context.safe_z), UnitVec3::Z);
     let (input, note) = verify_input(loaded, machine, setup, &context, &parts, start)?;
+    ctx.checkpoint()?;
     diagnostics.push(note);
     let mut files = Vec::new();
     for (i, path) in gcode.iter().enumerate() {
@@ -1090,7 +1111,11 @@ pub(crate) fn check_files(
             tool: tools.get(i).copied(),
         });
     }
-    let (report, stock) = pathcraft_oracle::verify_sequence_with_stock(&files, &input);
+    let (report, stock) = {
+        let _oracle = ctx.cancel.unchecked(VERIFICATION);
+        pathcraft_oracle::verify_sequence_with_stock(&files, &input)
+    };
+    ctx.checkpoint()?;
     diagnostics.extend(report_diagnostics(&report, gcode));
     Ok(CheckedFiles {
         input,

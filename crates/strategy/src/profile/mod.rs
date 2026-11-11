@@ -343,9 +343,13 @@ impl Strategy for Profile {
                     let left = if grown.is_empty() {
                         vec![] // already reported as too narrow
                     } else if outside {
-                        rest::pieces(&rest::closing(&target, rad).map_err(geo)?, &target, rad)
+                        let closed = rest::closing(&target, rad).map_err(geo)?;
+                        rest::pieces(&closed, &target, rad, &ctx.cancel)
+                            .map_err(|_| crate::cancelled(op))?
                     } else {
-                        rest::pieces(&target, &rest::opening(&target, rad).map_err(geo)?, rad)
+                        let opened = rest::opening(&target, rad).map_err(geo)?;
+                        rest::pieces(&target, &opened, rad, &ctx.cancel)
+                            .map_err(|_| crate::cancelled(op))?
                     };
                     diagnostics.extend(rest::report(
                         &left,

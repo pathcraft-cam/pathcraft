@@ -979,6 +979,15 @@ line, so a front end can name the operation of a finding. `gcode.verify` builds 
 inputs for files given by path; a failed verification is a result (`pass: false`), not a
 command error.
 
+**Cancellation** (M2e.9, `geom::cancel`). `Ctx::cancel` holds the running command's token, which
+a front end may set from another thread. The engine checks it between parts, operations and the
+pipeline's stages, the strategies inside their long loops (through their `Context`) and the STEP
+import while it tessellates; once it is set the command returns `cancelled`. Every check comes
+before the command changes the session or writes a file, so a cancelled command has changed
+nothing and written nothing. The oracle and the verification part check no token (D33): a cancel
+during the verification takes effect when it returns, and its result is discarded. Checking a
+token changes no result (§10). Only the desktop app's worker sets one (the CLI and MCP do not).
+
 **Cycle time** (`engine::cycle_time`, M4.10). `job.run` and `gcode.verify` return `cycle_time`
 beside the report, never in it (the report is the oracle's): the program's estimated run time
 on the job's machine from the canonical motions the oracle's reader gives, per-axis
@@ -1110,11 +1119,14 @@ a desktop app's working directory is wherever its launcher started it) and the t
 `Settings` and `FileManager` (`files.rs`), and optionally a `WorkClock` (`lib.rs`) that bounds
 playback's work per frame; without one, the buttons that need it are disabled with the reason, and
 without a `WorkClock` one `sim.advance` call reaches the step. A long command (`busy::LONG`:
-`job.run`, `sim.render_png`, `sim.stock`) goes through `Dispatch::start` and `poll`; the app's
-dispatcher is a worker thread that owns the engine and runs every command in order (M2e.8), and
-the defaults run it at once, with the same result. While one runs the shell invokes nothing: frames
-keep drawing, every action that would run a command is disabled with the reason, and the control
-channel's commands wait (`busy.rs`).
+`job.run`, `sim.render_png`, `sim.stock`, `part.import`, `view.scene`) goes through
+`Dispatch::start` and `poll`; the app's dispatcher is a worker thread that owns the engine and runs
+every command in order (M2e.8), and the defaults run it at once, with the same result. While one
+runs the shell invokes nothing: frames keep drawing, every action that would run a command is
+disabled with the reason, the job tree is greyed under an overlay with *Cancel*, and the control
+channel's commands wait (`busy.rs`). *Cancel* sets the command's token (`Dispatch::cancel`, §9
+"Cancellation"); the shell applies the `cancelled` that follows as a change of nothing, and a
+cancel after the result is in leaves the result as it is.
 
 **Every action is a registry command.** `actions.rs` is the table: `ACTIONS`, `ROWS`, `DROPS` and
 `GESTURES` (a drag or a key without a button) give each action's label and the registry ids it runs
@@ -1491,6 +1503,8 @@ location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 5-axis 
   the guard is a safety net only; the lints and input rules are the real defence.
   `tests::every_command_survives_empty_and_garbage_params` runs every registry command with
   empty and garbage params and asserts an error, not a panic.
+* A command stopped by its cancellation token returns `cancelled` (§9, "Cancellation"): no
+  diagnostic is lost, because the command has changed and written nothing.
 * Errors are typed per crate (hand-written error types with a code and `Display`). The engine
   maps them to `CommandError { code, message, location }`.
 * Strategies return `Result<Plan, StrategyError>` (`Plan`: the `Toolpath` and its diagnostics).

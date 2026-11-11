@@ -85,7 +85,9 @@ pub(super) fn build(
     solids: &[SolidMesh],
     scale: f64,
     limits: &Limits,
+    cancel: &pathcraft_geom::Cancel,
 ) -> Result<Mesh, StepError> {
+    let stop = || cancel.check().map_err(|_| StepError::Cancelled);
     check_faces(part, solids)?;
     let mut vertices: Vec<Vec3> = Vec::new();
     let mut triangles: Vec<[u32; 3]> = Vec::new();
@@ -94,6 +96,7 @@ pub(super) fn build(
         let first_triangle = triangles.len();
         let mut weld = Weld::new();
         for face in meshed.faces.iter().flatten() {
+            stop()?;
             let mut local = Vec::with_capacity(face.positions.len());
             for p in &face.positions {
                 let v = Vec3::new(p[0], p[1], p[2]) * scale;
@@ -129,11 +132,14 @@ pub(super) fn build(
         }
         let origin = vertices.get(first_vertex).copied();
         let shell_triangles = triangles.get(first_triangle..).unwrap_or_default();
+        stop()?;
         check_closed(solid.shell, &vertices, shell_triangles)?;
+        stop()?;
         if signed_volume(&vertices, shell_triangles, origin) <= 0.0 {
             return Err(StepError::Inverted { shell: solid.shell });
         }
     }
+    stop()?;
     Mesh::new(vertices, triangles).map_err(|e| StepError::Malformed {
         id: None,
         message: format!("the tessellation is not a valid mesh: {e}"),

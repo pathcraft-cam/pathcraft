@@ -43,6 +43,7 @@ fn ctx() -> Context {
         wants_leads: false,
         helix_r: None,
         material: None,
+        cancel: Default::default(),
     }
 }
 

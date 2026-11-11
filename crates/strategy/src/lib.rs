@@ -34,6 +34,8 @@ pub mod zlevel;
 
 pub use context::Context;
 pub use context::SetupFrame;
+pub use context::cancelled;
+pub use context::checkpoint;
 pub use context::setup_frame;
 use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec3;

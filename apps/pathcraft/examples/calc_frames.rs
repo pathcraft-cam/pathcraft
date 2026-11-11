@@ -55,6 +55,18 @@ impl Dispatch for Engine {
     }
 }
 
+impl worker::Engine for Engine {
+    fn run(
+        &mut self,
+        id: &str,
+        params: Value,
+        cancel: pathcraft_engine::Cancel,
+    ) -> Result<Value, CommandError> {
+        self.ctx.cancel = cancel;
+        self.registry.invoke(&mut self.ctx, id, params)
+    }
+}
+
 fn engine() -> Engine {
     Engine {
         registry: Registry::new(),
