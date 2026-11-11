@@ -1164,15 +1164,17 @@ shown or done in the area whose role it is:
 | 3D view | the job's geometry and the active setup's program | selects by picking, plays a program back |
 | Bottom panel | the active setup's reports (Verify, G-code) and the app's log (Commands, Messages) | goes where a line points |
 
-Each fact has one home and each action one place. An element's state is on its row in the job tree
-and, while it is selected, in the inspector; the job-wide state is in the status bar; nothing is
-shown twice beyond that. An action has one button; its key and the gestures of the 3D view and the
-bottom panel (a pick, a message's *Locate*) are other ways to the same code, never other actions.
-The one exception is the 3D view's empty state (`empty_state.rs`): while the canvas has nothing to
-draw, a card on it names the next step with the ribbon's button for it, the same action under the
-same code, because an empty canvas is where a new user looks. Why (D62): a state shown in several
-places in slightly different words, and actions reachable from areas that disagree on what they are
-for, make a window hard to learn and its areas hard to tell apart. Tests:
+Each fact has one home. An element's state is on its row in the job tree and, while it is
+selected, in the inspector; the job-wide state is in the status bar; nothing is shown twice beyond
+that. Each action has one **home**, the area its kind belongs to by the table, with its button
+there, and may be reached by the **secondary routes**, which are the same for every action: its key;
+the context menu (a right click) of what it acts on or creates in, on a tree row or in the 3D view,
+which offers the actions of that thing's homes; the 3D view's empty state (`empty_state.rs`), whose
+card names the next step with the button for it while the canvas has nothing to show; and what
+points somewhere (a pick, a message's *Locate*), which selects. A secondary route runs the home
+button's code under its name, and no action is only on a secondary route. Why (D62): a state shown
+in several places in slightly different words, and actions reachable from areas that disagree on
+what they are for, make a window hard to learn and its areas hard to tell apart. Tests:
 `ribbon_tests.rs`, `job_tree/tests.rs`, `editors/tests.rs` and `action_tests.rs`, which checks that
 every button is in the area its kind of action belongs to.
 
@@ -1243,9 +1245,11 @@ operations whose lines hold its blocking findings; the setup's others read "not 
 else: no state of the job as a whole, of another element, or of a collection the tree lists. Its
 actions are those that change the selected element: its form with *Apply* and *Cancel*, its modes
 (*Select geometry*), and what fills its fields (a part's placement presets, the library's feeds for
-an operation, *Reset from library* for a tool). It runs no tool of the ribbon (no Calculate, no
-Export), deletes nothing (the tree does), creates nothing but the new element whose editor it is, and
-changes nothing outside the job's element: the tool library is changed in its own window. It may
+an operation, *Reset from library* for a tool), and the selected element's own entry in the user's
+tool library, which is the same tool or preset kept outside the job (*Update library tool*, *Save
+feeds to library*, after a prompt and outside the job's undo; the library as a whole is managed in
+its own window). It runs no tool of the ribbon (no Calculate, no Export), deletes nothing (the tree
+does) and creates nothing but the new element whose editor it is. It may
 point to where the selected element is shown at length (a program's G-code and Verify tabs), running
 no command. The Job's inspector is the job's own editor (its name, `editors/nodes.rs`); its machine,
 parts, setups and programs are on their own rows. A Program's inspector shows its state, its files
@@ -1367,15 +1371,13 @@ rewritten (`view3d/playback.rs`, `simulation.rs`). The G-code tab's current line
 validator's tool checks through `tools.load` and `tools.check`, the parser CLI and MCP share. A tool
 added to a job is copied into it, so a job stays complete on its own; "linked" is a status, not a
 live link (`tool_library::Link`: the same id and values, the T number aside), and a changed tool is
-reset from the library in its inspector (one `job.edit`) or updated into the library in the
-library's window (after a prompt, outside the job's undo) by the user. The library is browsed where a tool is chosen and managed in its own modal window (Job
+updated into the library (after a prompt, outside the job's undo) or reset from it (one `job.edit`)
+by the user. The library is browsed where a tool is chosen and managed in its own modal window (Job
 tab, *Tool library…*), never as a node of the job tree, since a library gets long
 (`tool_library/link_tests.rs`). An operation's editor compares its feeds and speeds with its library
 tool's preset for the stock material and, where they differ, loads the preset into its fields
-(applied as any edit, `editors/library_feeds.rs`). The library's window lists the job's tools and
-operations whose values differ from the library and saves one as its library tool or preset (after
-a prompt, outside the job's undo; the job does not change), the one place the library is changed
-(D62: the inspector changes only the selected element).
+(applied as any edit) or saves its values as that preset (after a prompt, outside the job's undo;
+the job does not change), the one place a single preset is saved (`editors/library_feeds.rs`).
 Library files of the user's are imported with `tools.load` and merged (a clash of ids asks once per
 import) and exported with `tools.save`, which writes through the host (`tool_library.rs`). The demo
 tools of a fresh installation take their presets from cited public sources
