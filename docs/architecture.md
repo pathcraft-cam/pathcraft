@@ -1144,73 +1144,121 @@ job through the UI; `pathcraft-cli run` on the corpus job and on the saved file 
 bytes, which are the corpus golden.
 
 **Layout** (D42). A **ribbon** in tabs (Job, Geometry, Toolpaths, Simulation, Export) with a strip
-visible on every tab (*Calculate all*, the job status); the **job tree** on the left; the **3D
-view** in the middle; the **inspector** on the right; the **bottom panel** (Verify, G-code,
-Commands, Messages); a one-line **status bar**. Panels collapse (`panels.rs`, D55): the bottom panel
-to its tab row, with no separate results bar, opening by itself only on a blocking finding of the
-active setup (Verify) or a new error (Messages); the side panels to a strip. Collapsed states and
-dragged sizes persist as `ui.json` (`pathcraft.ui/1`) in the settings store. Lengths are shown and
-typed in the display units of the preferences (mm or inches, `prefs.rs`, `pathcraft.prefs/1`
-beside `ui.json`).
+visible on every tab (*Calculate all*); the **job tree** on the left; the **3D view** in the middle;
+the **inspector** on the right; the **bottom panel** (Verify, G-code, Commands, Messages); a one-line
+**status bar**. Panels collapse (`panels.rs`, D55): the bottom panel to its tab row, with no separate
+results bar, opening by itself only on a blocking finding of the active setup (Verify) or a new error
+(Messages); the side panels to a strip. Collapsed states and dragged sizes persist as `ui.json`
+(`pathcraft.ui/1`) in the settings store. Lengths are shown and typed in the display units of the
+preferences (mm or inches, `prefs.rs`, `pathcraft.prefs/1` beside `ui.json`).
 
-**The layout's guard rails.** No state of the job and no text can take the 3D view's room: it keeps
-at least `theme::size::view_min` (two fifths of the window each way, at least 320 × 240 points),
-`PanelSizes` bounds every panel size, dragged or restored, and the rows above the canvas scroll
-beyond `theme::size::canvas_min`. The ribbon and the status bar have fixed heights in every state:
-the ribbon's groups stay in one row (icon-only buttons in a narrow window, `theme::ribbon_compact`,
-the name in tooltip and accessibility label), and the status bar's slots depend on its width alone
-(`status_bar::slots`, the export state first). Text longer than its room is cut with an ellipsis,
-whole in its tooltip, never wrapped a letter per line. The least window is 800 × 600; `layout_tests`
-check these sizes after every scripted step (`Script::checked`) at 800 × 600, 1280 × 800 and 1920 ×
-1080.
+**One role per area** (D62). Each area of the window has one role, and what its role leaves out is
+shown or done in the area whose role it is:
 
-**The ribbon** (`ribbon.rs`, `ribbon_tests.rs`) holds buttons only: no text field, drop-down or
-checkbox. What an action needs typed or chosen is in the inspector (a new job is for the
-Preferences' default machine, else the library's first, changed on the Machine node; a part is read
-in the units its file states, STL in mm, changed in its inspector), and a file is picked in the file
-dialog or dropped, never typed. No note stands under or beside a button: what it would say is in the
-button's tooltip and accessibility description, and a group shows besides its buttons only states
-the user must see (verification, export). No button only selects a node of the job tree, which does
-that itself. The inspector follows the same rule: what a field, a heading or a group is for is in
-its tooltip and description (a field's hint first in its label's tooltip), and only errors, warnings
-and states (out of date, switched off, linked or changed, unsaved) are lines of their own
-(`form.rs`, `ribbon_tests.rs`). One action has one name wherever it appears. At most one button is
-in the accent, the next step of the job's state (`Shell::ribbon_primary`), and never a disabled one.
-Every tooltip says in plain words what the action does, then why it is disabled, its keys, and last,
-dimmed, the commands it runs (D60).
+| Area | Shows | Does |
+|------|-------|------|
+| Ribbon | tools, never the job's state | creates, calculates, exports, opens files, windows and dialogs |
+| Job tree | the job's elements, each with its state | structure only: selects, folds, deletes, reorders, switches on and off |
+| Inspector | the selected element, nothing of the job as a whole | changes the selected element |
+| Status bar | the job-wide context and state | nothing |
+| 3D view | the job's geometry and the active setup's program | selects by picking, plays a program back |
+| Bottom panel | the active setup's reports (Verify, G-code) and the app's log (Commands, Messages) | goes where a line points |
 
-**The job tree** (`job_tree.rs`, D56) is the navigation model and the setup selector, in the order
-work is done in the shop: Machine; Tools, each marked linked to the user's tool library, changed, or
-not in it (the library itself is no node); Parts; then each setup with its properties (Stock,
-Origin, Workholding, Clearance) in one group, its operations in run order in a group of their own,
-and its Program after both, each row with its status in the Verify tab's words. The top-level nodes
-are headings; a node selected while a fold hides it unfolds the rows above it (details in
-`job_tree.rs`). **One setup stays quiet**: while a job has one setup (or none yet) and no second is
-being added, the setup has no row of its own: its properties, operations and program are headings of
-the job, the setup's node gives way to its properties, and nothing but the Job tab's Setups group
-(*Add setup*, *Remove setup*) says "setup"; a new job's first setup is its stock and origin, chosen
-as the job's properties and named `top`. With two or more, each setup is a heading with its groups
-under it. Only the display is quiet: the setup is in the job as the format has it
-(`Shell::quiet_setup`, `job_tree/quiet_tests.rs`). Rows are built as data (`Shell::tree_rows`) and
-drawn after, so the tree is tested without drawing it; each row's accessibility label names its node
-("Operation pocket"). A row only selects its node and runs no command, with two exceptions: the run
-order is edited in the tree, an operation's row dragged within its setup and the bin on it each
-running the one command the keys run (`op.move`, `op.remove`; one undo step, no question), and the
-ribbon has no buttons for it (`job_tree/order_tests.rs`); and an operation is switched on and off
-only there, by the eye on its row or the H key (`op.update` of `enabled`, one undo step, no
-calculation). A switched-off operation's toolpath is hidden in the view at once by a mask, and its
-setup is out of date, so an export recalculates first (D61) and never drops an operation from a
-verified program without the oracle verifying the result (`job_tree/switch_tests.rs`). Any node of a
-setup makes it the active setup, which the view, the bottom panel, export and new operations follow.
-What points somewhere (*Locate*, a message, a pick) selects a node. **Placeholders only navigate**
+Each fact has one home and each action one place. An element's state is on its row in the job tree
+and, while it is selected, in the inspector; the job-wide state is in the status bar; nothing is
+shown twice beyond that. An action has one button; its key and the gestures of the 3D view and the
+bottom panel (a pick, a message's *Locate*) are other ways to the same code, never other actions.
+The one exception is the 3D view's empty state (`empty_state.rs`): while the canvas has nothing to
+draw, a card on it names the next step with the ribbon's button for it, the same action under the
+same code, because an empty canvas is where a new user looks. Why (D62): a state shown in several
+places in slightly different words, and actions reachable from areas that disagree on what they are
+for, make a window hard to learn and its areas hard to tell apart. Tests:
+`ribbon_tests.rs`, `job_tree/tests.rs`, `editors/tests.rs` and `action_tests.rs`, which checks that
+every button is in the area its kind of action belongs to.
+
+**The ribbon** (`ribbon.rs`, `ribbon_tests.rs`) holds tools: buttons that act on the job (create an
+element, undo, calculate, export) or open a file, a window or a dialog. It shows no state of the job:
+no status line, verdict, export state or last result beside a button, in a group or in the strip.
+The job's state decides only whether a tool is enabled, with the reason in its tooltip, and which one
+button is in the accent: the next step of the job's state (`Shell::ribbon_primary`), never a
+disabled one. No text field, drop-down or checkbox: what a tool needs typed or chosen is in the
+inspector (a new job is for the Preferences' default machine, else the library's first, changed on
+the Machine node; a part is read in the units its file states, STL in mm, changed in its inspector),
+and a file is picked in the file dialog or dropped, never typed. No note stands under or beside a
+button: what it would say is in the button's tooltip and accessibility description. Every new
+element (a part, a tool, a setup, an operation) starts from a ribbon button, which opens the new
+element's editor in the inspector; nothing else creates one. What acts on one existing element
+(deleting it, switching it on and off, moving it in the run order) is the job tree's, and no ribbon
+button does it. A button that only selects a node or only opens a tab of the bottom panel is no tool
+and is not in the ribbon. One action has one name wherever it appears. Every tooltip says in plain
+words what the action does, then why it is disabled, its keys, and last, dimmed, the commands it runs
+(D60).
+
+**The job tree** (`job_tree.rs`, D56) is where the job's state is: the navigation model and the
+setup selector, in the order work is done in the shop: the Job; Machine; Tools, each marked linked
+to the user's tool library, changed, or not in it (the library itself is no node); Parts; then each
+setup with its properties (Stock, Origin, Workholding, Clearance) in one group, its operations in
+run order in a group of their own, and its Program after both, each row with its status in the
+Verify tab's words; the Program's status says whether export is locked, the reason in its tooltip.
+The top-level nodes are headings; a node selected while a fold hides it unfolds the rows above it
+(details in `job_tree.rs`). **One setup stays quiet**: while a job has one setup (or none yet) and no
+second is being added, the setup has no row of its own: its properties, operations and program are
+headings of the job, the setup's node gives way to its properties, and nothing but the Job tab's
+*Add setup* says "setup"; a new job's first setup is its stock and origin, chosen as the job's
+properties and named `top`. With two or more, each setup is a heading with its groups under it. Only
+the display is quiet: the setup is in the job as the format has it (`Shell::quiet_setup`,
+`job_tree/quiet_tests.rs`). Rows are built as data (`Shell::tree_rows`) and drawn after, so the tree
+is tested without drawing it; each row's accessibility label names its node ("Operation pocket").
+**A row edits structure, never a value.** It selects its node and runs no command, with three
+exceptions, each one command, one undo step and no question, and no other area offers them:
+
+* *deleting*: the bin on the hovered or selected row of a tool, a part, a setup or an operation, and
+  the Delete key on the selected or focused one (`op.remove` for an operation, `job.edit` for the
+  rest; a setup goes with its operations). The Job, the Machine and a Program have no bin: a job has
+  one machine, and a program is a result. A removal the validator rejects changes nothing and its
+  error is in the Messages tab;
+* *the run order*: an operation's row dragged within its setup, or Alt+Up and Alt+Down (`op.move`,
+  `job_tree/order_tests.rs`);
+* *switching an operation on and off*: the eye on its row or the H key (`op.update` of `enabled`, no
+  calculation). A switched-off operation's toolpath is hidden in the view at once by a mask, and its
+  setup is out of date, so an export recalculates first (D61) and never drops an operation from a
+  verified program without the oracle verifying the result (`job_tree/switch_tests.rs`).
+
+A click into the tree's or the 3D view's empty space, or Escape on a row, selects the Job. Any node
+of a setup makes it the active setup, which the view, the bottom panel, export and new operations
+follow. What points somewhere (*Locate*, a message, a pick) selects a node. The headings of the
+collections (Tools, Parts, a setup's Properties and Operations) fold and unfold; selecting one shows
+its name and count in the inspector and nothing else, since its rows are the list (a quiet setup's
+Properties heading is the setup's node and shows its editor). **Placeholders only navigate**
 (`job_tree::Todo`): what the job still needs (the machine, a part, a setup, an operation, the
 calculation) shows as a row where it will be, exactly one marked as the next step; its label starts
 with `job_tree::TODO` (in `LOCAL_PREFIXES`), it never blocks other work and runs no command, it
-shows where its step is done. A tool is no step: an operation's Tool choice offers the library's
+selects where its step is done. A tool is no step: an operation's Tool choice offers the library's
 tools too (`editors/tool_choice.rs`), and applying copies the tool into the job in the same
 `job.edit` (one undo step), never over a job tool of the same id. A failed calculation shows on the
 operations whose lines hold its blocking findings; the setup's others read "not verified". Tests:
 `job_tree/tests.rs`, `job_tree/todo_tests.rs`.
+
+**The inspector** (`editors.rs`, `editors/`) shows the selected element and changes it, and nothing
+else: no state of the job as a whole, of another element, or of a collection the tree lists. Its
+actions are those that change the selected element: its form with *Apply* and *Cancel*, its modes
+(*Select geometry*), and what fills its fields (a part's placement presets, the library's feeds for
+an operation, *Reset from library* for a tool). It runs no tool of the ribbon (no Calculate, no
+Export), deletes nothing (the tree does), creates nothing but the new element whose editor it is, and
+changes nothing outside the job's element: the tool library is changed in its own window. It may
+point to where the selected element is shown at length (a program's G-code and Verify tabs), running
+no command. The Job's inspector is the job's own editor (its name, `editors/nodes.rs`); its machine,
+parts, setups and programs are on their own rows. A Program's inspector shows its state, its files
+and, while export is locked, why: a program is a result of its setup, so its inspector changes
+nothing. What a field, a heading or a group is for is in its tooltip and description (a field's
+hint first in its label's tooltip), and only errors, warnings and states (out of date, switched off,
+linked or changed, unsaved) are lines of their own (`form.rs`, `editors/tests.rs`).
+
+**The status bar** (`status_bar.rs`) holds the job-wide context and state and does nothing: the
+job's status (out of date, or the verdict of every program, the busy command while one runs), the
+active setup's export state with why it is locked, the display units, the bounding boxes of the part
+and the stock, the machine, its controller dialect and its axes. Its slots depend on its width alone,
+the job's status and the export state first (`status_bar::slots`).
 
 **Editors and validation** (`editors.rs`, `editors/`, `form.rs`). An editor is a form over a value
 of the job: it knows which field is a number, a choice or a list, not what values mean. Applying
@@ -1220,8 +1268,8 @@ it, and nothing is sent. What values mean is the job validator's alone: the edit
 `job.validate` through the `Dispatch` on the job as the edit would leave it, so there is no second
 set of rules in the UI. Each problem is marked beside its field (`Form::mark`, by pointer) and
 listed in the Messages tab, and nothing is sent while there is one; leaving a field runs the same
-check once per change, sending nothing. An existing item's editor deletes it with *Delete* in its
-footer, the command its other remove actions run (one undo step, no question). A required field is
+check once per change, sending nothing. An existing item is deleted in the job tree, never in its
+editor. A required field is
 never hidden under "Advanced", and a collapsed section opens while a field in it is marked. Defaults
 are never made up: a new operation's feeds, step down and stepover come from its tool's preset for
 the stock's material, saying so, or stay empty and required; an empty field shows the default it
@@ -1255,7 +1303,8 @@ recalculation is fast enough is open (roadmap, "Open").
 * **No export without a passing verification.** *Export G-code* runs `job.run` with `session: true`,
   the setup and `output`, the engine's only G-code write path: it generates, posts and verifies
   again and writes only files the oracle passed. The UI writes no G-code itself. Export is locked,
-  with the reason in the status bar, the Export tab and the program node (`Shell::export_block`),
+  with the reason in the status bar, on the Program's row and in its inspector, and in the
+  tooltip of the disabled *Export G-code…* (`Shell::export_block`),
   while the setup has no enabled operation, is not calculated, or its calculation failed or has a
   `block` finding. The written files' sha256 is compared with the program the G-code tab shows, and
   a difference is an error.
@@ -1266,8 +1315,8 @@ recalculation is fast enough is open (roadmap, "Open").
   only without warnings, "passed with N warnings" in the warning colour (a leftover,
   `unexpected_leftover`, among them), "failed with N blocking findings", or "not verified". Export
   needs no acknowledgement for a warning (a leftover is uncut material the operator can see, not a
-  gouge or a collision); blocking findings lock it. Strip, status bar, Export tab and job tree use
-  the same words.
+  gouge or a collision); blocking findings lock it. The status bar, the job tree and the Program's
+  inspector use the same words.
 * **Warnings cannot disappear silently.** Findings stay in the Verify tab while the job is the one
   calculated; they can be acknowledged (dimmed), not hidden. Grouping them is presentation only:
   none is hidden, and the groups' counts add up to the report's (`findings_tests.rs`).
@@ -1318,13 +1367,15 @@ rewritten (`view3d/playback.rs`, `simulation.rs`). The G-code tab's current line
 validator's tool checks through `tools.load` and `tools.check`, the parser CLI and MCP share. A tool
 added to a job is copied into it, so a job stays complete on its own; "linked" is a status, not a
 live link (`tool_library::Link`: the same id and values, the T number aside), and a changed tool is
-updated into the library (after a prompt, outside the job's undo) or reset from it (one `job.edit`)
-by the user. The library is browsed where a tool is chosen and managed in its own modal window (Job
+reset from the library in its inspector (one `job.edit`) or updated into the library in the
+library's window (after a prompt, outside the job's undo) by the user. The library is browsed where a tool is chosen and managed in its own modal window (Job
 tab, *Tool library…*), never as a node of the job tree, since a library gets long
 (`tool_library/link_tests.rs`). An operation's editor compares its feeds and speeds with its library
 tool's preset for the stock material and, where they differ, loads the preset into its fields
-(applied as any edit) or saves its values as that preset (after a prompt, outside the job's undo;
-the job does not change), the one place a single preset is saved (`editors/library_feeds.rs`).
+(applied as any edit, `editors/library_feeds.rs`). The library's window lists the job's tools and
+operations whose values differ from the library and saves one as its library tool or preset (after
+a prompt, outside the job's undo; the job does not change), the one place the library is changed
+(D62: the inspector changes only the selected element).
 Library files of the user's are imported with `tools.load` and merged (a clash of ids asks once per
 import) and exported with `tools.save`, which writes through the host (`tool_library.rs`). The demo
 tools of a fresh installation take their presets from cited public sources
