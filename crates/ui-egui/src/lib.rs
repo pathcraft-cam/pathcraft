@@ -96,6 +96,25 @@ pub trait Dispatch {
     fn poll(&mut self) -> Option<Result<Value, CommandError>> {
         None
     }
+
+    /// Whether [`Dispatch::cancel`] can stop a command this dispatcher left running (M2e.9).
+    /// The default runs every command at once, so there is never one to stop.
+    fn can_cancel(&self) -> bool {
+        false
+    }
+
+    /// Asks the command [`Dispatch::start`] left running to stop: it then ends with the error
+    /// `cancelled`, having changed nothing, or, when it was done already, with its result.
+    /// False when nothing runs that could be asked (the default).
+    fn cancel(&mut self) -> bool {
+        false
+    }
+
+    /// While a cancel is asked: the stretch of the running command that checks for none and
+    /// that the cancel waits for ("the verification"), if it runs it now.
+    fn cancel_waits_for(&self) -> Option<&'static str> {
+        None
+    }
 }
 
 /// What [`Dispatch::start`] did.
@@ -359,17 +378,38 @@ impl Shell {
     /// Reloads the 3D view from the open job (`view.scene` with `session: true`, for the
     /// selected setup; a job without a setup shows its parts in the job frame, M2b.10). Call
     /// it after anything that changes what the view shows: opening a job, an edit, a
-    /// Calculate.
+    /// Calculate. `view.scene` imports the job's parts again, which takes seconds for a large
+    /// STEP part, so it runs as a long command ([`busy`], M2e.9); [`Shell::scene_loaded`]
+    /// applies it.
     pub fn refresh_view(&mut self) {
+        if self.busy() {
+            // Once the long command under way is done (the central panel reloads it then).
+            self.view_stale = true;
+            return;
+        }
         // The area an operation whose contours are chosen would cut follows the job (M2d.2).
         self.job_changed_while_choosing();
         let mut params = json!({ "session": true });
         if let Some(s) = &self.setup {
             params["setup"] = json!(s);
         }
-        let result = self.call("view.scene", params);
+        let setup = self.setup.clone();
+        self.drive(busy::Next::Run(busy::Run {
+            id: "view.scene".to_owned(),
+            params,
+            doing: "Loading the 3D view".to_owned(),
+            then: busy::Task::Scene { setup },
+        }));
+    }
+
+    /// Applies the `view.scene` [`Shell::refresh_view`] started for `setup`.
+    pub(crate) fn scene_loaded(
+        &mut self,
+        setup: Option<String>,
+        result: Result<Value, CommandError>,
+    ) {
         // The first calculation of the setup shown: fit the view to it, once (M2b.21).
-        if let Some(s) = &self.setup
+        if let Some(s) = &setup
             && self.ws.fit_pending.remove(s)
         {
             self.view.fit_next_load();
@@ -381,19 +421,34 @@ impl Shell {
             .ws
             .job
             .as_ref()
-            .zip(self.setup_index())
-            .and_then(|(j, i)| {
+            .zip(setup.as_deref())
+            .and_then(|(j, id)| {
+                let i = j.setup_index(id)?;
                 j.setups().get(i)?["wcs"]["register"]
                     .as_str()
                     .map(str::to_owned)
             });
         self.view.set_origin_label(register);
         self.view_stale = false;
-        self.view_setup = self.setup.clone();
+        self.view_setup = setup;
         // The placement notices of the new scene (M2b.16, D59).
         self.update_notices();
         // The status bar, drawn before the view, shows the scene's bounding boxes.
         self.repaint = true;
+    }
+
+    /// A cancelled `view.scene`: the view shows that it was not loaded (it loads again when the
+    /// job or the selected setup changes).
+    pub(crate) fn scene_cancelled(&mut self, setup: Option<String>, error: CommandError) {
+        self.view.load(Err(error));
+        self.view_stale = false;
+        self.view_setup = setup;
+        self.update_notices();
+        self.cancel_note(
+            "Loading the 3D view cancelled: it shows nothing until the job or the selected \
+             setup changes"
+                .to_owned(),
+        );
     }
 
     /// Adds problems found while starting; they stay visible in the Messages tab.
@@ -580,7 +635,12 @@ impl Shell {
                 .size_range(SIDE_MIN..=layout.left.1)
                 .show(ui, |ui| {
                     self.side_header(ui, Pane::Tree);
-                    self.busy_region(ui, |shell, ui| shell.left_ui(ui));
+                    // While a long command runs: greyed, under the overlay with Cancel (M2e.9).
+                    // The overlay says why, so the greyed tree has no tooltip of its own.
+                    let area = ui.available_rect_before_wrap();
+                    let idle = !self.busy();
+                    ui.add_enabled_ui(idle, |ui| self.left_ui(ui));
+                    self.busy_overlay(ui, area);
                 })
                 .response
                 .rect
@@ -745,6 +805,8 @@ mod basics_tests;
 mod bottom_tests;
 #[cfg(test)]
 mod busy_tests;
+#[cfg(test)]
+mod cancel_tests;
 #[cfg(test)]
 mod editor_tests;
 #[cfg(test)]

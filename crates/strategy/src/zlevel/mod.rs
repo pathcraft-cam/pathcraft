@@ -438,10 +438,13 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
         if material.is_empty() {
             break;
         }
+        ctx.checkpoint()?;
         let slab = material::slab(part, level.h, h_prev);
         let section = slice::section(part, level.h).map_err(|e| geo(e.to_string()))?;
+        ctx.checkpoint()?;
         material = material::subtract(&material, &slab, &section, MAX_ARRANGE_SEGMENTS)
             .map_err(|e| geo(format!("the material at z = {}: {e}", num(level.z))))?;
+        ctx.checkpoint()?;
         h_prev = level.h;
         if let Some(r) = &rest {
             let reuse = matches!(&leftover_at, Some((z_prev, _))
@@ -466,6 +469,7 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
             if !material::meets_rect(face, smin, smax) {
                 continue;
             }
+            ctx.checkpoint()?;
             let at_level = |e: pathcraft_geom::GeomError| {
                 geo(format!("the material at z = {}: {e}", num(level.z)))
             };
@@ -475,8 +479,12 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
             } else {
                 vec![face.clone()]
             };
+            ctx.checkpoint()?;
             let reached = rest::opening(&target, radius).map_err(at_level)?;
-            for (p, area) in rest::pieces(&target, &reached, radius) {
+            ctx.checkpoint()?;
+            let found = rest::pieces(&target, &reached, radius, &ctx.cancel)
+                .map_err(|_| crate::cancelled(op))?;
+            for (p, area) in found {
                 // A rest pass reports only what is still there.
                 let left_there = left.is_none_or(|l| l.left.iter().any(|r| r.contains(p)));
                 if in_stock(p) && left_there {
@@ -499,12 +507,14 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
                 if zone.is_empty() {
                     continue;
                 }
-                let found =
-                    pocket::clear(region, &zone, &clearing, &mut budget).map_err(|e| match e {
+                ctx.checkpoint()?;
+                let found = pocket::clear(region, &zone, &clearing, &mut budget, &ctx.cancel)
+                    .map_err(|e| match e {
                         ClearError::Geom(e) => {
                             geo(format!("the material at z = {}: {e}", num(level.z)))
                         }
                         ClearError::TooLarge(e) => big(e),
+                        ClearError::Cancelled => crate::cancelled(op),
                     })?;
                 paths.extend(found);
             }
@@ -528,6 +538,7 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
             order.push(next);
         }
 
+        ctx.checkpoint()?;
         let mut segs = Vec::new();
         for (track, room) in &order {
             let Some(start) = track.first() else { continue };
@@ -554,6 +565,7 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
             });
             segments(track, &mut segs);
         }
+        ctx.checkpoint()?;
         if !segs.is_empty() {
             swept.push(Swept::new(level.z, radius.max(1.0), segs, radius));
         }

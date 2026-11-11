@@ -149,7 +149,7 @@ impl Command for Import {
                 (PartGeom::Solid(mesh.into()), d, u)
             }
             PartFormat::Step => {
-                let (mesh, d, u) = import_step(&p.path, &bytes, units)?;
+                let (mesh, d, u) = import_step(&p.path, &bytes, units, &ctx.cancel)?;
                 (PartGeom::Solid(mesh.into()), d, u)
             }
             PartFormat::ThreeMf => {
@@ -161,6 +161,9 @@ impl Command for Import {
                 (PartGeom::Drawing { curves, z: 0.0 }, d, u)
             }
         };
+        // The last checkpoint: the session gains the part only when the command was not
+        // cancelled.
+        ctx.checkpoint()?;
         let b = part.bbox();
         let s = b.size();
         let (triangles, vertices, curves) = match &part {

@@ -515,6 +515,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Calculate again; the parts are read again from their files.",
     ),
     e(
+        "cancelled",
+        "Cancelled",
+        "The command was stopped before it finished, because you cancelled it. It changed \
+         nothing and wrote nothing: the job, its programs and its files are as they were.",
+        "Nothing to do; run it again when you want its result.",
+    ),
+    e(
         "internal_panic",
         "Internal error",
         "PathCraft hit an internal error (a bug) while running the command. It was caught, \

@@ -658,7 +658,8 @@ impl Shell {
             return c.then.map_or(Next::Done, Next::Export);
         };
         let done = c.total.saturating_sub(c.queue.len());
-        let mut doing = format!("Calculating {}", self.setup_words(&id));
+        // The owner's words for it (2026-11-11): "Calculating toolpaths…".
+        let mut doing = format!("Calculating toolpaths{}", self.of_setup(&id));
         if c.total > 1 {
             doing.push_str(&format!(" ({done} of {})", c.total));
         }
@@ -757,6 +758,53 @@ impl Shell {
         }
         self.calc_done(at);
         self.calc_next(c)
+    }
+
+    /// A calculation whose command was cancelled, or not started after a cancel
+    /// ([`Shell::cancelled`]): the setups not calculated keep their last calculation and the
+    /// session its programs; a setup whose `job.run` was done before the cancel (its
+    /// verification failed, and the failing program was being loaded for the 3D view) is
+    /// recorded as calculated, without the program in the view; setups calculated before stay.
+    pub(crate) fn calc_cancelled(&mut self, mut c: Calculation) {
+        let mut not: Vec<String> = Vec::new();
+        let mut shown_without_view = None;
+        if let Some(at) = c.at.take() {
+            match at.stage {
+                Stage::Run => not.push(at.id),
+                Stage::Render | Stage::Stock => {
+                    shown_without_view = Some(at.id.clone());
+                    self.calc_done(at);
+                }
+            }
+        }
+        not.extend(c.queue.drain(..));
+        if not.len() < c.total {
+            // Something was calculated: the view shows it.
+            self.view_stale = true;
+            self.view.clear_playback();
+        }
+        let mut text = match not.as_slice() {
+            [] => "Calculation cancelled".to_owned(),
+            [one] => format!(
+                "Calculation cancelled: {} is as it was",
+                self.setup_words(one)
+            ),
+            many => format!(
+                "Calculation cancelled: setups {} are as they were",
+                many.join(", ")
+            ),
+        };
+        if let Some(id) = shown_without_view {
+            text.push_str(&format!(
+                "; {} failed its verification, and the 3D view does not show the failing \
+                 program",
+                self.setup_words(&id)
+            ));
+        }
+        if c.then.is_some() {
+            text.push_str("; the export did not start");
+        }
+        self.cancel_note(text);
     }
 
     /// Records the outcome of one setup's calculation.

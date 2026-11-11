@@ -40,6 +40,8 @@ pub(crate) enum PlaceError {
     Unresolved {
         at: Vec2,
     },
+    /// The command's cancellation token was set.
+    Cancelled,
 }
 
 impl From<DropError> for PlaceError {

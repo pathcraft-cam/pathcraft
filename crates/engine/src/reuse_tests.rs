@@ -353,3 +353,39 @@ fn imported_parts_are_reused_while_the_file_is_the_same() {
     }
     assert_eq!(ctx.session.part_cache.len(), kept);
 }
+
+/// A cancelled `job.run` keeps no run, so the next `job.run` runs the pipeline again with the
+/// same result as an uncancelled one. The part it imported before the cancel stays cached (the
+/// exception to "a cancelled command changes nothing", architecture §9), so the next command
+/// does not import it again.
+#[test]
+fn a_cancelled_run_keeps_its_imported_parts_and_no_run() {
+    let (mut whole_ctx, _host) = opened(false);
+    whole_ctx.cancel = crate::Cancel::new();
+    let whole = ok(&mut whole_ctx, "job.run", json!({ "session": true }));
+    let n = whole_ctx.cancel.checks();
+    assert!(n > 2, "{n} checkpoints");
+
+    let (mut ctx, _host) = opened(false);
+    let imports = ctx.session.part_imports();
+    // The last checkpoint comes after the oracle: the part is imported by then.
+    ctx.cancel = crate::Cancel::after(n - 1);
+    let e = call(&mut ctx, "job.run", json!({ "session": true })).unwrap_err();
+    assert_eq!(e.code, crate::code::CANCELLED);
+    let imported = ctx.session.part_imports();
+    assert!(imported > imports, "the cancelled run imported the part");
+
+    ctx.cancel = crate::Cancel::new();
+    let (pipeline, _) = runs(&ctx);
+    assert_eq!(ok(&mut ctx, "job.run", json!({ "session": true })), whole);
+    assert_eq!(
+        runs(&ctx).0,
+        pipeline + 1,
+        "no run was kept from the cancel"
+    );
+    assert_eq!(
+        ctx.session.part_imports(),
+        imported,
+        "the cached part was reused"
+    );
+}
