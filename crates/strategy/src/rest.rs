@@ -12,6 +12,8 @@ use crate::Diagnostic;
 use crate::Severity;
 use crate::code;
 use pathcraft_geom::Aabb2;
+use pathcraft_geom::Cancel;
+use pathcraft_geom::Cancelled;
 use pathcraft_geom::GeomError;
 use pathcraft_geom::OffsetLimits;
 use pathcraft_geom::Region;
@@ -26,6 +28,8 @@ const CELL: f64 = 0.05;
 const MAX_GRID: usize = 512;
 /// At most this many pieces are reported one by one; the rest are counted.
 const MAX_REPORTED: usize = 20;
+/// Boundary points searched between two checks of the cancellation token.
+const CHECK_POINTS: usize = 16;
 
 /// The opening of `target` by a disc of radius `r`: what a tool of radius r inside it reaches.
 pub fn opening(target: &[Region], r: f64) -> Result<Vec<Region>, GeomError> {
@@ -96,14 +100,25 @@ fn near_any(rings: &[Vec<Vec2>], p: Vec2) -> bool {
 }
 
 /// The pieces of `larger` minus `smaller` (with `smaller` ⊆ `larger`): for each, a point inside
-/// it and its area. `reach` widens the measuring box around a piece's boundary samples.
-pub fn pieces(larger: &[Region], smaller: &[Region], reach: f64) -> Vec<(Vec2, f64)> {
+/// it and its area. `reach` widens the measuring box around a piece's boundary samples. The
+/// search takes seconds on a large level of Z-level roughing, so it checks `cancel` as it goes
+/// (M2e.9).
+pub fn pieces(
+    larger: &[Region],
+    smaller: &[Region],
+    reach: f64,
+    cancel: &Cancel,
+) -> Result<Vec<(Vec2, f64)>, Cancelled> {
     let large_b = boundary_points(larger);
     let small_b = boundary_points(smaller);
     // Runs of consecutive boundary points of `larger` that are off `smaller`'s boundary.
     let mut clusters: Vec<Vec<Vec2>> = Vec::new();
     for ring in &large_b {
-        let off: Vec<bool> = ring.iter().map(|p| !near_any(&small_b, *p)).collect();
+        let mut off: Vec<bool> = Vec::with_capacity(ring.len());
+        for chunk in ring.chunks(CHECK_POINTS) {
+            cancel.check()?;
+            off.extend(chunk.iter().map(|p| !near_any(&small_b, *p)));
+        }
         if !off.iter().any(|&o| o) {
             continue;
         }
@@ -142,6 +157,7 @@ pub fn pieces(larger: &[Region], smaller: &[Region], reach: f64) -> Vec<(Vec2, f
         let mut hits = 0usize;
         let mut sum = Vec2::ZERO;
         for i in 0..nx {
+            cancel.check()?;
             for j in 0..ny {
                 let p = bb.min + Vec2::new(cell.x * (i as f64 + 0.5), cell.y * (j as f64 + 0.5));
                 if contains(larger, p) && !contains(smaller, p) {
@@ -154,7 +170,7 @@ pub fn pieces(larger: &[Region], smaller: &[Region], reach: f64) -> Vec<(Vec2, f
             out.push((sum * (1.0 / hits as f64), hits as f64 * cell.x * cell.y));
         }
     }
-    out
+    Ok(out)
 }
 
 /// Warnings for the pieces larger than [`MIN_AREA`]: what the tool leaves in corners and necks.
@@ -214,7 +230,7 @@ mod tests {
         ])];
         let r = 3.0;
         let open = opening(&sq, r).unwrap();
-        let p = pieces(&sq, &open, r);
+        let p = pieces(&sq, &open, r, &Cancel::never()).unwrap();
         assert_eq!(p.len(), 4, "{p:?}");
         // Each corner leaves r²(1 − π/4); the 0.05 mm sampling grid measures it within 5 %.
         let corner = r * r * (1.0 - m::PI / 4.0);
@@ -230,7 +246,7 @@ mod tests {
         assert_eq!(d.len(), 4);
         assert!(d[0].message.contains("left uncut near"));
         // A small tool's corners are below the reporting threshold: r = 0.5 leaves 0.054 mm².
-        let p = pieces(&sq, &opening(&sq, 0.5).unwrap(), 0.5);
+        let p = pieces(&sq, &opening(&sq, 0.5).unwrap(), 0.5, &Cancel::never()).unwrap();
         assert!(report(&p, "/x", "left uncut").is_empty());
     }
 
@@ -247,7 +263,7 @@ mod tests {
         ])];
         let r = 3.0;
         let close = closing(&l, r).unwrap();
-        let p = pieces(&close, &l, r);
+        let p = pieces(&close, &l, r, &Cancel::never()).unwrap();
         assert_eq!(p.len(), 1, "{p:?}");
         assert!((p[0].0 - v(10.0, 10.0)).length() < r);
         let corner = r * r * (1.0 - m::PI / 4.0);
@@ -263,6 +279,10 @@ mod tests {
             (10.0, 10.0),
             (0.0, 10.0),
         ])];
-        assert!(pieces(&closing(&sq, r).unwrap(), &sq, r).is_empty());
+        assert!(
+            pieces(&closing(&sq, r).unwrap(), &sq, r, &Cancel::never())
+                .unwrap()
+                .is_empty()
+        );
     }
 }

@@ -4,6 +4,7 @@ use crate::StrategyError;
 use crate::code;
 use crate::material::InProcess;
 use pathcraft_geom::Aabb3;
+use pathcraft_geom::Cancel;
 use pathcraft_geom::Polyline;
 use pathcraft_geom::Vec3;
 use pathcraft_job::Clearance;
@@ -62,6 +63,10 @@ pub struct Context {
     /// operations before it in the same setup, in order (architecture §3). `None` where the
     /// caller has none (previews); set by the caller after `from_job`, like `planar`.
     pub material: Option<Arc<InProcess>>,
+    /// The command's cancellation token (`geom::cancel`, M2e.9): the strategy checks it between
+    /// its long steps ([`Context::checkpoint`]) and stops with `cancelled`. Never set by
+    /// default; it changes no result.
+    pub cancel: Cancel,
 }
 
 impl Context {
@@ -188,8 +193,31 @@ impl Context {
                 _ => None,
             },
             material: None,
+            cancel: Cancel::never(),
         })
     }
+
+    /// A checkpoint of the operation's planning: `cancelled` at the operation once its token is
+    /// set.
+    #[track_caller]
+    pub fn checkpoint(&self) -> Result<(), StrategyError> {
+        checkpoint(&self.cancel, &self.op_pointer)
+    }
+}
+
+/// A checkpoint on `cancel`: `cancelled` at `pointer` once it is set.
+#[track_caller]
+pub fn checkpoint(cancel: &Cancel, pointer: &str) -> Result<(), StrategyError> {
+    cancel.check().map_err(|_| cancelled(pointer))
+}
+
+/// The error of an operation stopped by its cancellation token.
+pub fn cancelled(pointer: &str) -> StrategyError {
+    StrategyError::new(
+        code::CANCELLED,
+        pointer,
+        "the calculation was cancelled; nothing of it was kept",
+    )
 }
 
 /// A setup's stock and coordinate origin, which need no operation (architecture §3): the

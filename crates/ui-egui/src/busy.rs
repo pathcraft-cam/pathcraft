@@ -31,8 +31,26 @@
 //! - The control channel holds `command.run` (and whatever came after it) until the command is
 //!   done, and answers `ui.state` with the `busy` it reports (docs/control-protocol.md).
 //!
-//! There is no Cancel: the engine has no cancellation, and a result thrown away would leave the
-//! session holding the program it made (roadmap, "Open").
+//! **Import** (M2e.9): `part.import` reads a part off the UI thread too, from every place the
+//! UI imports (the ribbon, the 3D view's empty state, the start screen, the recent files,
+//! dropped files); the `job.new` and `job.edit` that follow it are quick and run when it is
+//! done, and the 3D view's `view.scene`, which imports the job's parts again, is a long command
+//! of its own ([`Task::Scene`]). Several dropped parts are one [`Task::Import`], one part after
+//! another.
+//!
+//! **Cancel** (M2e.9, the owner's request of 2026-11-11). While a long command runs, the job
+//! tree is greyed under an overlay that says what runs, for how long, and has *Cancel*
+//! ([`Shell::busy_overlay`], [`CANCEL`]; the strip says the same, [`Shell::busy_lines`]).
+//! *Cancel* asks the dispatcher ([`Dispatch::cancel`](crate::Dispatch::cancel)) to stop the
+//! command, and the overlay says it is stopping: at once at the engine's next checkpoint, or
+//! after the oracle's verification, which checks for none
+//! ([`Dispatch::cancel_waits_for`](crate::Dispatch::cancel_waits_for)). The command then ends
+//! with `cancelled`, having changed nothing, and the shell applies that as a cancellation
+//! ([`Shell::cancelled`]): nothing of the task is applied, nothing that would follow it runs,
+//! and the Messages tab says what stayed as it was. A cancel that comes after the command was
+//! done changes nothing of its result, which applies as usual; only what would follow it does
+//! not start. Of a calculation of several setups, those calculated before stay calculated.
+//! A dispatcher that cannot cancel (the defaults) shows *Cancel* disabled.
 
 use crate::Shell;
 use crate::Started;
@@ -47,7 +65,20 @@ use std::sync::mpsc;
 
 /// The commands the shell starts with [`Dispatch::start`](crate::Dispatch::start), and the
 /// control channel's `command.run` too: the ones that can take seconds.
-pub const LONG: [&str; 3] = ["job.run", "sim.render_png", "sim.stock"];
+pub const LONG: [&str; 5] = [
+    "job.run",
+    "sim.render_png",
+    "sim.stock",
+    "part.import",
+    "view.scene",
+];
+
+/// The accessibility name of the overlay's *Cancel* (its text: "Cancel").
+pub const CANCEL: &str = "Cancel the running command";
+
+/// The width of the overlay over the job tree at most (points); it never depends on its text,
+/// so the text does not move while its seconds count (M2e.4's rule for the playback bar).
+const OVERLAY_WIDTH: f32 = 260.0;
 
 /// Whether `id` is one of [`LONG`].
 pub fn is_long(id: &str) -> bool {
@@ -72,6 +103,8 @@ pub(crate) struct Long {
     /// control channel serves: no long command changes the open job, and the job cannot be read
     /// while one runs.
     pub open_job: Option<(Value, Value)>,
+    /// A cancel was asked ([`Shell::cancel_long`]).
+    pub cancel: bool,
 }
 
 /// A command a [`Task`] runs, and what applies its result.
@@ -100,6 +133,10 @@ pub(crate) enum Task {
     Playback { locate: Option<Box<Finding>> },
     /// `command.run` of the control channel: the reply goes back on this channel.
     Reply(mpsc::Sender<Reply>),
+    /// Parts imported one after another (`crate::files`).
+    Import(Box<crate::files::Import>),
+    /// The 3D view's scene, for the setup selected when it started.
+    Scene { setup: Option<String> },
 }
 
 /// The egui memory key of the running command's reason ([`reason`]).
@@ -145,10 +182,106 @@ impl Shell {
             .map(|l| (l.doing.as_str(), (self.now - l.since).max(0.0)))
     }
 
-    /// The strip's text while a long command runs: "Calculating setup top… 12 s".
+    /// While a cancel is asked: "Stopping…", or "Stopping after the verification…" while the
+    /// command runs what checks for no cancel ([`Dispatch::cancel_waits_for`](crate::Dispatch::cancel_waits_for)).
+    pub fn busy_stopping(&self) -> Option<String> {
+        if !self.long.as_ref()?.cancel {
+            return None;
+        }
+        Some(match self.dispatch.cancel_waits_for() {
+            Some(what) => format!("Stopping after {what}…"),
+            None => "Stopping…".to_owned(),
+        })
+    }
+
+    /// The overlay's two lines while a long command runs, the one source of the busy wording:
+    /// what runs ("Calculating toolpaths…") and its time ("12 s"; once a cancel is asked,
+    /// "Stopping… 12 s").
+    pub fn busy_lines(&self) -> Option<(String, String)> {
+        let (doing, s) = self.busy_doing()?;
+        let time = format!("{s:.0} s");
+        let detail = match self.busy_stopping() {
+            Some(stopping) => format!("{stopping} {time}"),
+            None => time,
+        };
+        Some((format!("{doing}…"), detail))
+    }
+
+    /// The strip's text while a long command runs: the overlay's lines on one,
+    /// "Calculating toolpaths… 12 s".
     pub fn busy_status(&self) -> Option<String> {
-        self.busy_doing()
-            .map(|(doing, s)| format!("{doing}… {s:.0} s"))
+        self.busy_lines()
+            .map(|(doing, time)| format!("{doing} {time}"))
+    }
+
+    /// Whether the overlay's *Cancel* can stop the long command under way: one runs, no cancel
+    /// was asked yet, and the dispatcher can cancel.
+    pub fn can_cancel_long(&self) -> bool {
+        self.long.as_ref().is_some_and(|l| !l.cancel) && self.dispatch.can_cancel()
+    }
+
+    /// *Cancel* (the overlay's, or the control channel's `ui.cancel`): asks the dispatcher to
+    /// stop the long command under way. False when none runs, a cancel was asked already, or
+    /// the dispatcher cannot cancel.
+    pub fn cancel_long(&mut self) -> bool {
+        if !self.can_cancel_long() || !self.dispatch.cancel() {
+            return false;
+        }
+        if let Some(l) = &mut self.long {
+            l.cancel = true;
+        }
+        self.repaint = true;
+        true
+    }
+
+    /// Says in the Messages tab what a cancellation left as it was (an info).
+    pub(crate) fn cancel_note(&mut self, text: String) {
+        self.msgs.push(
+            pathcraft_engine::Severity::Info,
+            pathcraft_engine::code::CANCELLED,
+            text,
+            None,
+            None,
+        );
+        self.repaint = true;
+    }
+
+    /// Applies a cancellation: the command `id` of `then` ended with `cancelled` (`error`), or
+    /// was not started because an earlier one was cancelled. Nothing of the task applies.
+    pub(crate) fn cancelled(&mut self, then: Task, error: CommandError) {
+        match then {
+            Task::Calc(c) => self.calc_cancelled(*c),
+            Task::Export { setup, .. } => {
+                let words = self.setup_words(&setup);
+                self.cancel_note(format!("Export of {words} cancelled; nothing was written"));
+            }
+            Task::Playback { .. } => {
+                self.cancel_note("Opening the playback cancelled".to_owned());
+            }
+            Task::Reply(reply) => {
+                // A client that went away no longer needs its answer.
+                let _ = reply.send(reply_of(Err(error)));
+            }
+            Task::Import(im) => self.import_cancelled(*im),
+            Task::Scene { setup } => self.scene_cancelled(setup, error),
+        }
+    }
+
+    /// What follows a command whose cancel came after it was done: it does not start.
+    fn stop(&mut self, next: Next) {
+        match next {
+            Next::Done => {}
+            Next::Export(_) => {
+                self.cancel_note("Export cancelled: it did not start".to_owned());
+            }
+            Next::Run(run) => {
+                let e = CommandError::new(
+                    pathcraft_engine::code::CANCELLED,
+                    format!("{} did not start: cancelled", run.id),
+                );
+                self.cancelled(run.then, e);
+            }
+        }
     }
 
     /// Why an action that runs a command is disabled while a long command runs: "Calculating
@@ -242,6 +375,7 @@ impl Shell {
                                 since: self.now,
                                 then: run.then,
                                 open_job,
+                                cancel: false,
                             });
                             self.repaint = true;
                             return;
@@ -274,8 +408,26 @@ impl Shell {
         };
         self.record(&long.id, long.params, &result);
         self.repaint = true;
-        let next = self.resume(long.then, result);
-        self.drive(next);
+        match result {
+            Err(e) if e.code == pathcraft_engine::code::CANCELLED => self.cancelled(long.then, e),
+            result => {
+                let next = self.resume(long.then, result);
+                if long.cancel {
+                    // The cancel came after the command was done: its result stands, and
+                    // nothing after it starts.
+                    if !matches!(next, Next::Done) {
+                        self.stop(next);
+                    } else {
+                        self.cancel_note(format!(
+                            "{} was done before it could stop; its result stands",
+                            long.doing
+                        ));
+                    }
+                } else {
+                    self.drive(next);
+                }
+            }
+        }
     }
 
     /// Applies a long command's result; what runs next.
@@ -295,6 +447,71 @@ impl Shell {
                 let _ = reply.send(reply_of(result));
                 Next::Done
             }
+            Task::Import(im) => self.import_resume(*im, result),
+            Task::Scene { setup } => {
+                self.scene_loaded(setup, result);
+                Next::Done
+            }
+        }
+    }
+
+    /// The overlay over the job tree while a long command runs (`area`, the tree's room): the
+    /// tree drawn under it is greyed, and the overlay says what runs, for how long, and has
+    /// *Cancel*. Its box has a fixed width and its text starts at its left edge, so nothing
+    /// moves while the seconds count.
+    pub(crate) fn busy_overlay(&mut self, ui: &mut Ui, area: egui::Rect) {
+        use crate::theme;
+        let Some((doing, detail)) = self.busy_lines() else {
+            return;
+        };
+        ui.painter()
+            .rect_filled(area, 0.0, theme::color::PANEL.gamma_multiply(0.75));
+        let margin = theme::space::M;
+        let width = (area.width() - 2.0 * margin).clamp(80.0, OVERLAY_WIDTH);
+        let top = area.top() + (area.height() / 3.0).min(160.0);
+        let rect = egui::Rect::from_min_size(
+            egui::pos2(area.center().x - width / 2.0, top),
+            egui::vec2(width, area.bottom() - top),
+        );
+        let can = self.can_cancel_long();
+        let asked = self.long.as_ref().is_some_and(|l| l.cancel);
+        let mut clicked = false;
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        egui::Frame::new()
+            .fill(theme::color::RIBBON)
+            .stroke(egui::Stroke::new(1.0, theme::color::GROUP_STROKE))
+            .corner_radius(egui::CornerRadius::same(theme::GROUP_RADIUS))
+            .inner_margin(egui::Margin::same(margin as i8))
+            .show(&mut child, |ui| {
+                let inner = width - 2.0 * margin;
+                ui.set_width(inner);
+                ui.horizontal(|ui| {
+                    ui.add(egui::Spinner::new().size(theme::size::ICON));
+                    ui.add(egui::Label::new(doing.as_str()).truncate())
+                        .on_hover_text(doing.as_str());
+                });
+                ui.add(egui::Label::new(detail.as_str()).truncate());
+                ui.add_space(theme::space::S);
+                let why = if asked {
+                    "Stopping: the command ends at its next checkpoint, or after the \
+                     verification when that runs"
+                } else {
+                    "This front end cannot cancel a command"
+                };
+                let r = ui
+                    .add_enabled(can, theme::ActionButton::new("Cancel").named(CANCEL))
+                    .on_hover_text(
+                        "Stops it: nothing it would change is changed, nothing is written",
+                    )
+                    .on_disabled_hover_text(why);
+                clicked = r.clicked();
+            });
+        if clicked {
+            self.cancel_long();
         }
     }
 

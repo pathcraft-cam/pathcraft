@@ -20,16 +20,33 @@
 //! [`crate::messages::code`]; a problem with the stored recent files is a start-up notice.
 
 use crate::Shell;
+use crate::busy::Next;
+use crate::busy::Run;
+use crate::busy::Task;
 use crate::icons::Icon;
 use crate::messages::Scope;
 use crate::messages::code;
 use crate::theme;
 use crate::theme::ActionButton;
 use egui::Ui;
+use pathcraft_engine::CommandError;
 use pathcraft_engine::Severity;
 use serde_json::Value;
 use serde_json::json;
 use std::path::Path;
+
+/// Parts imported one after another off the UI thread (M2e.9, [`crate::busy`]): an import
+/// from the dialog, the recent files or the empty state, or the parts of a drop.
+pub(crate) struct Import {
+    /// The parts still to import.
+    pub queue: std::collections::VecDeque<String>,
+    /// The part whose `part.import` runs.
+    pub path: String,
+    /// What the action says after the parts (a drop's files it does not use).
+    pub problems: Vec<(&'static str, String)>,
+    /// The `discard` of a new job for the parts, as the action had it when it started.
+    pub discard: bool,
+}
 
 /// A file filter of a dialog: its name and the extensions it shows (without the dot).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -751,10 +768,31 @@ impl Shell {
     /// dialog or the recent files, a drop); without one, a new job for the first machine of the
     /// library, named after the file, is started once the file was read, so a file that cannot
     /// be read leaves no empty new job behind (finding M8 of the UI review, M2b.11). One import
-    /// action, the new job included.
+    /// action, the new job included. `part.import` runs off the UI thread ([`crate::busy`]).
     fn import_into_job_in(&mut self, path: &str) {
-        if self.ws.job.is_none() {
-            if self.ws.new_machine.is_empty() {
+        self.import_parts(vec![path.to_owned()], Vec::new());
+    }
+
+    /// Imports `parts` one after another as [`Shell::import_into_job_in`] imports one, then
+    /// says the `problems` of the action (a drop's files it does not use).
+    pub(crate) fn import_parts(
+        &mut self,
+        parts: Vec<String>,
+        problems: Vec<(&'static str, String)>,
+    ) {
+        let next = self.import_next(Import {
+            queue: parts.into(),
+            path: String::new(),
+            problems,
+            discard: self.ws.discard,
+        });
+        self.drive(next);
+    }
+
+    /// The next part's `part.import`, or the end of the import with its problems said.
+    fn import_next(&mut self, mut im: Import) -> Next {
+        while let Some(path) = im.queue.pop_front() {
+            if self.ws.job.is_none() && self.ws.new_machine.is_empty() {
                 self.file_error(
                     code::NO_MACHINE,
                     format!(
@@ -762,26 +800,72 @@ impl Shell {
                          job can be started for it"
                     ),
                 );
-                return;
+                continue;
             }
-            let Some(read) = self.read_part(path) else {
-                return;
-            };
-            let p = json!({
-                "machine": self.ws.new_machine,
-                "name": stem(path),
-                "discard": self.ws.discard,
+            let doing = format!("Importing part {}", file_name(&path));
+            let params = json!({ "path": path });
+            im.path = path;
+            return Next::Run(Run {
+                id: "part.import".to_owned(),
+                params,
+                doing,
+                then: Task::Import(Box::new(im)),
             });
-            if !self.open_job_in("job.new", p) {
-                return;
-            }
-            if self.add_part(path, &read) {
-                self.remember(path, FileKind::Part);
-            }
-            return;
         }
-        if self.import_part_at(path) {
-            self.remember(path, FileKind::Part);
+        for (code, text) in std::mem::take(&mut im.problems) {
+            self.file_error(code, text);
+        }
+        Next::Done
+    }
+
+    /// Applies a part's `part.import` (as `act` would: its notes or its error in the Messages
+    /// tab): `job.new` when no job is open, then `job.edit` adds the part; then the next part.
+    pub(crate) fn import_resume(
+        &mut self,
+        im: Import,
+        result: Result<Value, CommandError>,
+    ) -> Next {
+        let read = match result {
+            Ok(v) => {
+                self.msgs.diagnostics(&v, "part.import");
+                Some(v)
+            }
+            Err(e) => {
+                self.msgs.error(&e, "part.import");
+                None
+            }
+        };
+        if let Some(read) = read {
+            let path = im.path.clone();
+            let opened = self.ws.job.is_some() || {
+                let p = json!({
+                    "machine": self.ws.new_machine,
+                    "name": stem(&path),
+                    "discard": im.discard,
+                });
+                self.open_job_in("job.new", p)
+            };
+            if opened && self.add_part(&path, &read) {
+                self.remember(&path, FileKind::Part);
+            }
+        }
+        self.import_next(im)
+    }
+
+    /// A cancelled import: the part being read and those after it are not imported, and the
+    /// job is as it was before that part (a part imported earlier in the same drop stays).
+    pub(crate) fn import_cancelled(&mut self, mut im: Import) {
+        let mut text = format!(
+            "Import of {} cancelled; the job is as it was",
+            file_name(&im.path)
+        );
+        let rest: Vec<&str> = im.queue.iter().map(|p| file_name(p)).collect();
+        if !rest.is_empty() {
+            text.push_str(&format!("; not imported either: {}", rest.join(", ")));
+        }
+        self.cancel_note(text);
+        for (code, text) in std::mem::take(&mut im.problems) {
+            self.file_error(code, text);
         }
     }
 
@@ -897,12 +981,9 @@ impl Shell {
             ));
             parts.clear();
         }
-        for p in parts {
-            self.import_into_job_in(&p);
-        }
-        for (code, text) in problems {
-            self.file_error(code, text);
-        }
+        // The parts are read off the UI thread, one after another; the problems are said
+        // after them (M2e.9).
+        self.import_parts(parts, problems);
     }
 
     /// While files are dragged over the window: what dropping them does.

@@ -30,35 +30,60 @@ use std::time::Duration;
 
 /// What the test lets the deferred dispatcher do, and what it saw.
 #[derive(Default)]
-struct GateState {
+pub(crate) struct GateState {
     /// Long commands to finish on their next poll.
-    release: usize,
+    pub release: usize,
     /// Every long command started, in order.
-    started: Vec<String>,
+    pub started: Vec<String>,
     /// Commands invoked while a long one ran (none may be).
-    invoked_while_running: Vec<String>,
+    pub invoked_while_running: Vec<String>,
     /// The next long command's result, in place of the engine's.
-    fail_with: Option<CommandError>,
+    pub fail_with: Option<CommandError>,
+    /// Commands the shell asked to cancel, in order (M2e.9).
+    pub cancels: Vec<String>,
+    /// A cancel came too late: the command still finishes with its result.
+    pub too_late: bool,
+    /// The stretch without checkpoints the running command is in ("the verification").
+    pub waits_for: Option<&'static str>,
+    /// Long commands the dispatcher runs at once (as the worker does within its grace).
+    pub quick: Vec<&'static str>,
 }
 
 #[derive(Clone, Default)]
-struct Gate(Rc<RefCell<GateState>>);
+pub(crate) struct Gate(pub Rc<RefCell<GateState>>);
 
 impl Gate {
-    fn release(&self) {
+    pub fn release(&self) {
         self.0.borrow_mut().release += 1;
     }
-    fn started(&self) -> Vec<String> {
+    pub fn started(&self) -> Vec<String> {
         self.0.borrow().started.clone()
     }
 }
 
 /// The bare registry, whose long commands run when the test releases them: the shape of the
-/// app's worker, without a thread.
-struct Deferred {
-    inner: EngineDispatch,
-    gate: Gate,
-    pending: Option<(String, Value)>,
+/// app's worker, without a thread. A cancelled one ends with `cancelled` on its release
+/// without running, as the engine stops at its next checkpoint; `view.scene` runs at once
+/// unless the test defers it.
+pub(crate) struct Deferred {
+    pub inner: EngineDispatch,
+    pub gate: Gate,
+    pub pending: Option<(String, Value)>,
+    /// A cancel was asked for the pending command.
+    pub cancelled: bool,
+}
+
+/// The deferred dispatcher over `files` and its gate.
+pub(crate) fn deferred(files: &Files) -> (Deferred, Gate) {
+    let gate = Gate::default();
+    gate.0.borrow_mut().quick = vec!["view.scene"];
+    let d = Deferred {
+        inner: dispatch(files),
+        gate: gate.clone(),
+        pending: None,
+        cancelled: false,
+    };
+    (d, gate)
 }
 
 impl Dispatch for Deferred {
@@ -75,9 +100,30 @@ impl Dispatch for Deferred {
 
     fn start(&mut self, id: &str, params: Value) -> Started {
         assert!(self.pending.is_none(), "{id} started while another ran");
+        if self.gate.0.borrow().quick.contains(&id) {
+            return Started::Done(self.inner.invoke(id, params));
+        }
         self.gate.0.borrow_mut().started.push(id.to_owned());
         self.pending = Some((id.to_owned(), params));
+        self.cancelled = false;
         Started::Running
+    }
+
+    fn can_cancel(&self) -> bool {
+        true
+    }
+
+    fn cancel(&mut self) -> bool {
+        let Some((id, _)) = &self.pending else {
+            return false;
+        };
+        self.gate.0.borrow_mut().cancels.push(id.clone());
+        self.cancelled = true;
+        true
+    }
+
+    fn cancel_waits_for(&self) -> Option<&'static str> {
+        self.gate.0.borrow().waits_for
     }
 
     fn poll(&mut self) -> Option<Result<Value, CommandError>> {
@@ -87,8 +133,15 @@ impl Dispatch for Deferred {
         }
         g.release -= 1;
         let fail = g.fail_with.take();
+        let too_late = g.too_late;
         drop(g);
         let (id, params) = self.pending.take()?;
+        if self.cancelled && !too_late {
+            return Some(Err(CommandError::new(
+                pathcraft_engine::code::CANCELLED,
+                "the command was cancelled; it changed nothing and wrote nothing",
+            )));
+        }
         Some(match fail {
             Some(e) => Err(e),
             None => self.inner.invoke(&id, params),
@@ -97,13 +150,8 @@ impl Dispatch for Deferred {
 }
 
 /// The shell over `files` with the deferred dispatcher, a fake dialog, at 1400 × 1000.
-fn deferred_ui(files: &Files) -> (Harness<'static, Shell>, Gate) {
-    let gate = Gate::default();
-    let d = Deferred {
-        inner: dispatch(files),
-        gate: gate.clone(),
-        pending: None,
-    };
+pub(crate) fn deferred_ui(files: &Files) -> (Harness<'static, Shell>, Gate) {
+    let (d, gate) = deferred(files);
     let shell =
         Shell::new(Box::new(d)).with_dialog(Box::new(crate::harness::FakeDialog::default()));
     (crate::harness::harness_sized(shell, [1400.0, 1000.0]), gate)
@@ -111,19 +159,19 @@ fn deferred_ui(files: &Files) -> (Harness<'static, Shell>, Gate) {
 
 /// Clicks `label` and draws two frames (`click` of `bottom_tests` waits for the UI to settle,
 /// which it does not while a long command runs: its time keeps frames coming).
-fn press(h: &mut Harness<'_, Shell>, label: &str) {
+pub(crate) fn press(h: &mut Harness<'_, Shell>, label: &str) {
     h.get_by_label(label).click();
     h.step();
     h.step();
 }
 
-fn disabled(h: &Harness<'_, Shell>, label: &str) -> bool {
+pub(crate) fn disabled(h: &Harness<'_, Shell>, label: &str) -> bool {
     h.get_by_label(label).accesskit_node().is_disabled()
 }
 
 /// The calls the shell refused while a long command ran (`command_running` in the Commands
 /// tab): none but the test's own.
-fn refused(h: &Harness<'_, Shell>) -> usize {
+pub(crate) fn refused(h: &Harness<'_, Shell>) -> usize {
     h.state()
         .log()
         .iter()
@@ -137,7 +185,7 @@ fn refused(h: &Harness<'_, Shell>) -> usize {
 
 /// Steps frames until the shell is idle, releasing each long command it starts; the commands it
 /// started.
-fn finish(h: &mut Harness<'_, Shell>, gate: &Gate) -> Vec<String> {
+pub(crate) fn finish(h: &mut Harness<'_, Shell>, gate: &Gate) -> Vec<String> {
     for _ in 0..20 {
         if !h.state().busy() {
             break;
@@ -153,9 +201,9 @@ fn finish(h: &mut Harness<'_, Shell>, gate: &Gate) -> Vec<String> {
 
 /// What a calculation leaves that a user sees: the Commands tab, the problems, the G-code, the
 /// verdict.
-type Outcome = (Vec<String>, Vec<String>, Vec<(u64, String)>, Option<String>);
+pub(crate) type Outcome = (Vec<String>, Vec<String>, Vec<(u64, String)>, Option<String>);
 
-fn outcome(shell: &Shell) -> Outcome {
+pub(crate) fn outcome(shell: &Shell) -> Outcome {
     let log = shell
         .log()
         .iter()
@@ -189,8 +237,9 @@ fn calculate_runs_while_frames_keep_drawing() {
     // Nothing logged yet: the entry comes with the result.
     assert_eq!(h.state().log().len(), before);
     let status = h.state().busy_status().unwrap();
-    assert!(status.starts_with("Calculating the program… "), "{status}");
-    h.get_by_label_contains("Calculating the program…");
+    assert!(status.starts_with("Calculating toolpaths… "), "{status}");
+    // The overlay over the job tree says the same.
+    h.get_by_label("Calculating toolpaths…");
     // The actions wait, with the reason; the tabs do not.
     assert!(disabled(&h, "Calculate all"));
     assert!(disabled(&h, "Simulate"));
@@ -207,7 +256,7 @@ fn calculate_runs_while_frames_keep_drawing() {
         h.state()
             .problem_lines()
             .iter()
-            .any(|l| l.contains("Undo did not run: PathCraft is calculating the program")),
+            .any(|l| l.contains("Undo did not run: PathCraft is calculating toolpaths")),
         "{:?}",
         h.state().problem_lines()
     );
@@ -458,12 +507,7 @@ fn files_dropped_while_busy_wait() {
 #[test]
 fn the_control_channel_waits_for_a_long_command() {
     let files = block_files();
-    let gate = Gate::default();
-    let d = Deferred {
-        inner: dispatch(&files),
-        gate: gate.clone(),
-        pending: None,
-    };
+    let (d, gate) = deferred(&files);
     let (outbox, inbox) = crate::control::channel();
     let mut h = crate::harness::controlled(Controlled {
         shell: Shell::new(Box::new(d)),

@@ -10,7 +10,8 @@
 //!
 //! While a long command runs (M2e.8, [`crate::busy`]), `command.run` and every request after it
 //! wait in order until it is done; `ui.state` and `ui.screenshot` before them are answered at
-//! once, `ui.state` with its `busy`. A `command.run` of a long command ([`crate::busy::LONG`])
+//! once, `ui.state` with its `busy`, and `ui.cancel` asks the long command to stop as the
+//! overlay's *Cancel* does (M2e.9). A `command.run` of a long command ([`crate::busy::LONG`])
 //! starts as the UI's do and is answered once it is done, so the window stays live.
 //!
 //! Waking the UI: [`Outbox::submit`] queues the request and calls `request_repaint` on the egui
@@ -84,6 +85,9 @@ pub enum UiRequest {
     State,
     /// `ui.screenshot`: a PNG of the next frame.
     Screenshot,
+    /// `ui.cancel`: the overlay's *Cancel* on the long command under way (M2e.9). Answered at
+    /// once, ahead of the requests that wait for that command.
+    Cancel,
 }
 
 /// A request with the channel its answer goes back on.
@@ -203,7 +207,8 @@ impl Inbox {
                 },
             };
             // While a long command runs, a command waits, and so does everything after it.
-            let waits = matches!(p.request, UiRequest::CommandRun { .. }) || !self.held.is_empty();
+            let waits = matches!(p.request, UiRequest::CommandRun { .. })
+                || (!self.held.is_empty() && p.request != UiRequest::Cancel);
             if shell.busy() && waits {
                 self.held.push_back(p);
                 continue;
@@ -221,6 +226,14 @@ impl Inbox {
                     let _ = p.reply.send(Ok(ui_state(shell)));
                 }
                 UiRequest::Screenshot => self.request_screenshot(ctx, p.reply),
+                UiRequest::Cancel => {
+                    let command = shell.long.as_ref().map(|l| l.id.clone());
+                    let cancelling = shell.cancel_long();
+                    let _ = p.reply.send(Ok(json!({
+                        "command": command,
+                        "cancelling": cancelling,
+                    })));
+                }
             }
         }
         // More may be waiting: take them next frame.
@@ -352,6 +365,7 @@ pub fn ui_state(shell: &mut Shell) -> Value {
             "command": l.id,
             "doing": l.doing,
             "seconds": (shell.now - l.since).max(0.0),
+            "stopping": shell.busy_stopping(),
         })
     });
     json!({

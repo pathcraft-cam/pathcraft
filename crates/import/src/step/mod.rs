@@ -85,6 +85,7 @@ pub use sample::torus_file;
 
 use crate::Warning;
 use pathcraft_geom::Aabb3;
+use pathcraft_geom::Cancel;
 use pathcraft_geom::Vec3;
 use pathcraft_mesh::Mesh;
 use pathcraft_mesh::stl::Units;
@@ -183,6 +184,8 @@ pub enum StepError {
     BoundingBox { message: String },
     /// PathCraft cannot tessellate this face (or edge, by its id).
     Tessellation { face: u64, message: String },
+    /// The import was stopped by its cancellation token ([`read_cancellable`]).
+    Cancelled,
 }
 
 const HINT: &str = "export the part as STL or 3MF instead";
@@ -269,6 +272,8 @@ impl fmt::Display for StepError {
             StepError::Tessellation { face, message } => {
                 write!(f, "#{face}: cannot be tessellated: {message}")
             }
+            // Nothing is wrong with the file.
+            StepError::Cancelled => return write!(f, "the import was cancelled"),
         }?;
         write!(f, "; {HINT}")
     }
@@ -324,6 +329,18 @@ pub fn read(
     units_in_file: Units,
     limits: Limits,
 ) -> Result<(Mesh, StepReport), StepError> {
+    read_cancellable(bytes, units_in_file, limits, &Cancel::never())
+}
+
+/// [`read`], checking `cancel` between its stages and while it tessellates (M2e.9): a set token
+/// stops it with [`StepError::Cancelled`]. truck's parse and conversion run to their end.
+pub fn read_cancellable(
+    bytes: &[u8],
+    units_in_file: Units,
+    limits: Limits,
+    cancel: &Cancel,
+) -> Result<(Mesh, StepReport), StepError> {
+    stop(cancel)?;
     if bytes.len() > limits.max_bytes {
         return Err(StepError::TooLarge {
             what: "bytes",
@@ -332,8 +349,10 @@ pub fn read(
     }
     let text = scan::decode(bytes);
     let statements = scan::statements(&text, &limits)?;
+    stop(cancel)?;
     let (data, unread) = tessellate::guarded(|| parse_data(scan::data_section(&statements)?))??;
     drop(statements);
+    stop(cancel)?;
 
     let index = model::Index::new(&data.entities, &unread)?;
     let part = model::Part::read(&index, &limits)?;
@@ -346,9 +365,18 @@ pub fn read(
     }
 
     let tolerance_file = TOLERANCE_MM / unit.scale;
-    let (solids, work) =
-        tessellate::solids(&index, &data, &part, tolerance_file, unit.scale, &limits)?;
-    let mesh = validate::build(&part, &solids, unit.scale, &limits)?;
+    let (solids, work) = tessellate::solids(
+        &index,
+        &data,
+        &part,
+        tolerance_file,
+        unit.scale,
+        &limits,
+        cancel,
+    )?;
+    stop(cancel)?;
+    let mesh = validate::build(&part, &solids, unit.scale, &limits, cancel)?;
+    stop(cancel)?;
     validate::bounding_boxes(&index, &part, &mesh, unit.scale)?;
 
     let mut warnings = Vec::new();
@@ -385,6 +413,12 @@ pub fn read(
         warnings,
     };
     Ok((mesh, report))
+}
+
+/// A checkpoint of the import: [`StepError::Cancelled`] once `cancel` is set.
+#[track_caller]
+fn stop(cancel: &Cancel) -> Result<(), StepError> {
+    cancel.check().map_err(|_| StepError::Cancelled)
 }
 
 /// An entity instance the parser could not read: its line and entity name.

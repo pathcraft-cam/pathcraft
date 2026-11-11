@@ -368,6 +368,7 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
         arc,
         bvh: &bvh,
         w: margin,
+        cancel: &ctx.cancel,
     };
     let unresolved = |z: f64, at: Vec2| {
         StrategyError::new(
@@ -386,6 +387,7 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
         move |e: PlaceError| match e {
             PlaceError::Drop(e) => drop_err(e),
             PlaceError::Unresolved { at } => unresolved(z, at),
+            PlaceError::Cancelled => crate::cancelled(op),
         }
     };
 
@@ -401,10 +403,12 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
         if z >= stock_top {
             continue;
         }
+        ctx.checkpoint()?;
         let found = net.contours(&probe.cut, limit).map_err(place_err(z))?;
         // Closed loops, and open pieces of loops where they leave the slope region.
         let mut loops: Vec<(Vec<Vec2>, bool)> = Vec::with_capacity(found.len());
         for ring in found {
+            ctx.checkpoint()?;
             let mut ring = probe.refine(&ring, limit).map_err(place_err(z))?;
             // Loops whose tool never overlaps the stock cut air.
             if !ring.iter().any(|&p| rect_dist(p, smin, smax) < radius) {
@@ -454,6 +458,7 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
 
         // Nearest first from where the previous loop ended, each entered at its vertex nearest
         // to there.
+        ctx.checkpoint()?;
         let mut left = loops;
         while !left.is_empty() {
             // A closed loop is entered at its nearest vertex, an open piece at its start.

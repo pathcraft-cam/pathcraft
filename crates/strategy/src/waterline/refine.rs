@@ -32,6 +32,8 @@ pub(crate) struct Probe<'a> {
     pub bvh: &'a Bvh,
     /// The vertex cutter's growth over the check cutter (mm).
     pub w: f64,
+    /// The operation's cancellation token, checked while a loop is refined.
+    pub cancel: &'a pathcraft_geom::Cancel,
 }
 
 /// Arcs are checked as chords within this (mm), with the check cutter grown by it.
@@ -48,6 +50,9 @@ impl Probe<'_> {
         let n = pts.len();
         let mut out = Vec::with_capacity(n);
         for i in 0..n {
+            if i % 32 == 0 {
+                self.cancel.check().map_err(|_| PlaceError::Cancelled)?;
+            }
             let (Some(&a), Some(&b)) = (pts.get(i), pts.get((i + 1) % n)) else {
                 continue;
             };

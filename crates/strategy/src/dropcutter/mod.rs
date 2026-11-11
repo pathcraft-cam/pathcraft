@@ -313,6 +313,7 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
         )?),
         None => None,
     };
+    ctx.checkpoint()?;
     let mut surf = Surface::new(&bvh, cutter, a_xy, a_z, bottom, MAX_DROPS).map_err(drop_err)?;
     surf.mask = region.as_ref();
     let spacing = sample_spacing(surf.grown());
@@ -352,6 +353,7 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
         }
         let count = ordered.len();
         for (k, &(p, q)) in ordered.iter().enumerate() {
+            ctx.checkpoint()?;
             let t: Traced = surf.trace(p, q, spacing).map_err(drop_err)?;
             gaps.extend(t.gaps.iter().copied());
             let n_runs = t.runs.len();
@@ -461,6 +463,7 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
         let mut budget = leftover::MAX_SAMPLES;
         let mut runs: Vec<Vec<Vec3>> = Vec::new();
         for c in &chains {
+            ctx.checkpoint()?;
             let split = leftover::split(c, rest, tool, &mut budget).ok_or_else(|| {
                 StrategyError::new(
                     code::TOO_LARGE,
@@ -474,6 +477,7 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
             })?;
             runs.extend(split);
         }
+        ctx.checkpoint()?;
         let chains = leftover::chains(runs, rest, radius);
         if chains.is_empty() {
             return err(

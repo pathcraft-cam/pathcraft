@@ -51,7 +51,13 @@ pub const REPLY_TIMEOUT: Duration = Duration::from_secs(600);
 /// The shortest token accepted from `PATHCRAFT_CONTROL_TOKEN`.
 pub const MIN_TOKEN_LEN: usize = 16;
 /// The methods, as `hello` lists them.
-pub const METHODS: [&str; 4] = ["hello", "command.run", "ui.state", "ui.screenshot"];
+pub const METHODS: [&str; 5] = [
+    "hello",
+    "command.run",
+    "ui.state",
+    "ui.screenshot",
+    "ui.cancel",
+];
 
 /// A fresh token: 32 hex digits from the standard library's per-process random hash keys (no
 /// random-number dependency) and the process id; the keys come from the operating system's
@@ -165,6 +171,7 @@ pub fn parse(line: &[u8]) -> Result<(Value, Request), (Value, Value)> {
         }
         "ui.state" => Request::Ui(UiRequest::State),
         "ui.screenshot" => Request::Ui(UiRequest::Screenshot),
+        "ui.cancel" => Request::Ui(UiRequest::Cancel),
         other => {
             return fail(
                 code::UNKNOWN_METHOD,
