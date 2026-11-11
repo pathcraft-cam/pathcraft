@@ -122,11 +122,19 @@ impl Shell {
                     return false;
                 }
             } else if self.view.has_path() {
-                self.start_playback();
+                // The seek follows once the playback is open (it may open in a later frame).
+                self.start_playback_then(Some(f.clone()));
+                return self.busy() || self.view.playback().is_some();
             } else {
                 return false;
             }
         }
+        self.seek_to_finding(f)
+    }
+
+    /// Seeks the open playback to finding `f`'s step, the stock there at once; false without
+    /// a playback.
+    pub(crate) fn seek_to_finding(&mut self, f: &Finding) -> bool {
         let Some(p) = self.view.playback() else {
             return false;
         };

@@ -89,8 +89,10 @@ When a request could not be read far enough to find its `id`, the response's `id
   `messages` (the Messages tab: counts, current and earlier messages, the toast),
   `command_count`, `log` (every command the UI ran, oldest first, with its `cli` line and its
   `count`: a run of playback's `sim.advance` calls is one entry with the last call),
-  `open_job` (the `job.get` value, or `null` with no job open) and `open_job_error` (`null`, or
-  the `code` and `message` of any other `job.get` failure). `ui_state` in
+  `open_job` (the `job.get` value, or `null` with no job open), `open_job_error` (`null`, or
+  the `code` and `message` of any other `job.get` failure) and `busy` (`null`, or the long command
+  under way: its `command` id, what it is `doing` as the window says it, and its `seconds` so
+  far; `open_job` is then the job as it was when that command started). `ui_state` in
   `crates/ui-egui/src/control.rs` and `messages_state` in `crates/ui-egui/src/messages.rs` build
   them; `crates/ui-egui/src/control/tests.rs` tests them. Reading the job is not logged, because
   it changes nothing.
@@ -107,6 +109,11 @@ thread takes up to 16 requests in arrival order and runs them; the frame then sh
 effects. So a command from the channel runs between UI actions, never during one, and the
 requests of one connection run in the order sent. A connection waits for each answer before it
 reads its next line.
+
+A long command (`job.run`, `sim.render_png`, `sim.stock`), whether the UI or `command.run` started
+it, runs while the window keeps drawing. Meanwhile a `command.run`, and every request that arrives
+after it, waits in order until the long command is done; a `ui.state` or `ui.screenshot` before
+them is answered at once. A `command.run` of a long command is answered when it is done.
 
 A request waits at most 600 s for the UI (`timeout`; the request may still run later). A
 minimized window may draw no frames, so its requests wait. When the window closes, waiting

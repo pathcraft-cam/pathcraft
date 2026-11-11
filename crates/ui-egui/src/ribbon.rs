@@ -347,6 +347,14 @@ fn ribbon_button_note(
     enabled: Result<(), &str>,
     note: Option<&str>,
 ) -> bool {
+    // In a region disabled while a long command runs (M2e.8), the reason is that command.
+    let busy = (!ui.is_enabled())
+        .then(|| crate::busy::reason(ui.ctx()))
+        .flatten();
+    let enabled = match (enabled, &busy) {
+        (Ok(()), Some(why)) => Err(why.as_str()),
+        (e, _) => e,
+    };
     let tone = if enabled.is_ok() { tone } else { Tone::Normal };
     if tone == Tone::Primary {
         ui.data_mut(|d| {
@@ -434,13 +442,15 @@ impl Shell {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = theme::space::M;
-                    match self.ribbon {
+                    // The groups' buttons wait while a long command runs; the tabs do not
+                    // (M2e.8).
+                    ui.add_enabled_ui(!self.busy(), |ui| match self.ribbon {
                         RibbonTab::Job => self.job_tab(ui),
                         RibbonTab::Geometry => self.geometry_tab(ui),
                         RibbonTab::Toolpaths => self.toolpaths_tab(ui),
                         RibbonTab::Simulation => self.simulation_tab(ui),
                         RibbonTab::Export => self.export_tab(ui),
-                    }
+                    });
                 });
             });
         if !compact {
@@ -497,7 +507,14 @@ impl Shell {
             (Some(_), _) if self.failed_ops() > 0 => (Icon::Error, theme::color::ERROR),
             (Some(_), _) => (Icon::OutOfDate, theme::color::WARNING),
         };
-        let status = self.job_status();
+        // While a long command runs, the status says what runs and for how long (M2e.8).
+        let busy = self.busy_status();
+        let (icon, color) = match busy {
+            Some(_) => (Icon::Calculate, theme::color::LABEL),
+            None => (icon, color),
+        };
+        let status = busy.clone().unwrap_or_else(|| self.job_status());
+        let why = self.busy_reason();
         // What the tabs left, less Calculate all and the frame (as wide as they were last
         // frame).
         let id = ui.scope_id().with("strip_controls");
@@ -511,16 +528,20 @@ impl Shell {
             .inner_margin(egui::Margin::symmetric(theme::space::M as i8, 2))
             .show(ui, |ui| {
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    let enabled = match &self.ws.job {
-                        None => Err("Open a job first"),
-                        Some(_) if all == 0 => Err("The job has no enabled operations"),
-                        Some(_) => Ok(()),
+                    let enabled = match (&self.ws.job, &why) {
+                        (_, Some(why)) => Err(why.as_str()),
+                        (None, _) => Err("Open a job first"),
+                        (Some(_), _) if all == 0 => Err("The job has no enabled operations"),
+                        (Some(_), _) => Ok(()),
                     };
                     if ribbon_button(ui, "Calculate all", Size::Strip, enabled) {
                         let setups = self.setups.clone();
                         self.calculate(setups);
                     }
                     theme::divider(ui);
+                    if busy.is_some() {
+                        ui.add(egui::Spinner::new().size(theme::size::ICON));
+                    }
                     status_left = theme::status_fit(ui, icon, color, status, room).rect.left();
                 });
             });

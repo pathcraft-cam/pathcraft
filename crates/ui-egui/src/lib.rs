@@ -5,6 +5,9 @@
 //! [`Dispatch`] the front end supplies: the desktop app wraps `Registry::invoke` in its
 //! last-resort panic guard (§13), a test uses the bare registry ([`harness`]). The shell holds no
 //! CAM logic; each command it runs is logged as that command, copyable for the CLI or MCP.
+//! A long command (Calculate, Export, opening a playback) runs where it does not hold the
+//! window, through [`Dispatch::start`] and [`Dispatch::poll`]; the shell stays live meanwhile
+//! and lets no other command run ([`busy`], M2e.8).
 //!
 //! Fonts: egui's bundled fonts, with fonts the front end supplies in front of them ([`fonts`];
 //! AGENTS.md rule 8, D45).
@@ -23,6 +26,7 @@
 pub mod actions;
 pub mod basics;
 mod bottom_panel;
+pub mod busy;
 pub mod control;
 mod corner_picker;
 mod editors;
@@ -70,9 +74,37 @@ use serde_json::json;
 
 /// Runs registry commands for the shell. Every UI action goes through here, so the UI has no
 /// path to the engine that the CLI and MCP lack (§9).
+///
+/// A front end with a worker thread runs a long command ([`busy::LONG`]) there:
+/// [`Dispatch::start`] hands it over and [`Dispatch::poll`] returns its result in a later frame.
+/// The defaults run it at once, as [`Dispatch::invoke`]. Whichever ran it, the result is the
+/// same (architecture §10); the shell applies it with the same code ([`busy`]).
 pub trait Dispatch {
     /// `Registry::invoke`: `{ "value", "diagnostics" }` or the command's error.
     fn invoke(&mut self, id: &str, params: Value) -> Result<Value, CommandError>;
+
+    /// Starts `id`: [`Started::Done`] with its result when it finished at once (the default
+    /// runs it here), [`Started::Running`] when it runs on and [`Dispatch::poll`] returns its
+    /// result. The shell starts nothing and invokes nothing while one runs.
+    fn start(&mut self, id: &str, params: Value) -> Started {
+        Started::Done(self.invoke(id, params))
+    }
+
+    /// The result of the command [`Dispatch::start`] left running, once it is in; `None` while
+    /// it runs. A dispatcher that can no longer deliver it (its thread has gone) returns an
+    /// error, never `None` for ever.
+    fn poll(&mut self) -> Option<Result<Value, CommandError>> {
+        None
+    }
+}
+
+/// What [`Dispatch::start`] did.
+#[derive(Debug)]
+pub enum Started {
+    /// It ran to its end: the result.
+    Done(Result<Value, CommandError>),
+    /// It runs on; [`Dispatch::poll`] returns its result.
+    Running,
 }
 
 /// A monotonic clock in seconds, supplied by the front end, that bounds the work of a frame
@@ -227,6 +259,15 @@ pub struct Shell {
     prefs: prefs::PrefsState,
     /// An operation's contours being chosen in the 3D view (M2d.1).
     geometry_mode: Option<geometry_mode::GeometryMode>,
+    /// The long command under way, and what applies its result (M2e.8, [`busy`]).
+    long: Option<busy::Long>,
+    /// The UI's clock at the start of this frame, s (egui's input time).
+    now: f64,
+    /// Files dropped while a long command ran: opened once it is done.
+    dropped: Vec<Result<String, String>>,
+    /// The control channel serves this shell: a long command keeps the open job for `ui.state`
+    /// ([`busy::Long::open_job`]).
+    controlled: bool,
 }
 
 /// Where the regions of the layout were drawn in a frame, in points.
@@ -288,6 +329,10 @@ impl Shell {
             export_ui: export::ExportUi::default(),
             prefs: prefs::PrefsState::default(),
             geometry_mode: None,
+            long: None,
+            now: 0.0,
+            dropped: Vec::new(),
+            controlled: false,
         }
     }
 
@@ -385,9 +430,21 @@ impl Shell {
         self.command_count
     }
 
-    /// Runs registry command `id` and records it in the Commands tab.
+    /// Runs registry command `id` and records it in the Commands tab. While a long command
+    /// runs ([`Shell::busy`]) it runs nothing and returns `command_running`, recorded as well:
+    /// the dispatcher would make the window wait for the long command (no UI path gets here
+    /// then; this is the safety net).
     pub fn call(&mut self, id: &str, params: Value) -> Result<Value, CommandError> {
-        let result = self.dispatch.invoke(id, params.clone());
+        let result = match self.refusal(id) {
+            Some(e) => Err(e),
+            None => self.dispatch.invoke(id, params.clone()),
+        };
+        self.record(id, params, &result);
+        result
+    }
+
+    /// Records a command's call in the Commands tab.
+    fn record(&mut self, id: &str, params: Value, result: &Result<Value, CommandError>) {
         let error = result
             .as_ref()
             .err()
@@ -411,7 +468,6 @@ impl Shell {
             }),
         }
         self.collapsed_at = collapse.then_some(self.frame);
-        result
     }
 
     /// First frame: ask the registry what it offers, through the same path as every action.
@@ -450,7 +506,12 @@ impl Shell {
     /// Draws the whole window into `ui` (the root `Ui` of the frame).
     pub fn ui(&mut self, ui: &mut Ui) {
         self.frame = self.frame.wrapping_add(1);
+        self.now = ui.input(|i| i.time);
         self.start();
+        // A long command's result, applied before anything shows the state it changes; while
+        // one runs, what the widgets say about it (M2e.8).
+        self.poll_long();
+        self.publish_busy(ui.ctx());
         // The tooltip delay and the hints the preferences ask for (M2c.4).
         self.apply_prefs(ui.ctx());
         // Files dropped onto the window (M2b.5), before anything shows the job.
@@ -459,7 +520,10 @@ impl Shell {
         self.close_request(ui.ctx());
         self.shortcuts(ui.ctx());
         // Playback's clock and the stock at its step, before anything shows the step (M2e.2).
-        self.play_frame(ui.ctx());
+        // While a long command runs the clock waits: the stock could not follow it.
+        if !self.busy() {
+            self.play_frame(ui.ctx());
+        }
         use theme::color;
         use theme::panel_frame;
         // The layout's guard rails (M2b.8): the ribbon and the status bar have fixed heights,
@@ -516,7 +580,7 @@ impl Shell {
                 .size_range(SIDE_MIN..=layout.left.1)
                 .show(ui, |ui| {
                     self.side_header(ui, Pane::Tree);
-                    self.left_ui(ui)
+                    self.busy_region(ui, |shell, ui| shell.left_ui(ui));
                 })
                 .response
                 .rect
@@ -542,7 +606,7 @@ impl Shell {
                     if std::mem::take(&mut self.ws.focus_inspector) {
                         theme::focus_next_here(ui);
                     }
-                    self.inspector_ui(ui)
+                    self.busy_region(ui, |shell, ui| shell.inspector_ui(ui));
                 })
                 .response
                 .rect
@@ -551,8 +615,8 @@ impl Shell {
             .frame(panel_frame(color::APP))
             .show(ui, |ui| {
                 // Reload what the view shows after the job, a calculation or the selected
-                // setup changed, before drawing it.
-                if self.view_stale || self.view_setup != self.setup {
+                // setup changed, before drawing it; after a long command that runs (M2e.8).
+                if !self.busy() && (self.view_stale || self.view_setup != self.setup) {
                     if self.ws.job.is_some() {
                         // A job without a setup too: its parts, in the job frame (M2b.10).
                         self.refresh_view();
@@ -572,17 +636,20 @@ impl Shell {
                 // An operation's contours being chosen (M2d.1): the view draws and picks them.
                 self.sync_geometry_mode();
                 let action = self.view.ui(ui);
-                if self.geometry_mode.is_some() {
-                    // The mode's banner in place of what to do next.
-                    self.geometry_banner_ui(ui);
-                } else {
-                    // What to do next while the canvas has no toolpath to show (M2b.10).
-                    self.empty_state_ui(ui);
-                }
-                // No job: the start screen in the view's place (M2b.5).
-                if self.ws.job.is_none() {
-                    self.start_screen(ui);
-                }
+                // The canvas's buttons wait while a long command runs (M2e.8).
+                ui.add_enabled_ui(!self.busy(), |ui| {
+                    if self.geometry_mode.is_some() {
+                        // The mode's banner in place of what to do next.
+                        self.geometry_banner_ui(ui);
+                    } else {
+                        // What to do next while the canvas has no toolpath to show (M2b.10).
+                        self.empty_state_ui(ui);
+                    }
+                    // No job: the start screen in the view's place (M2b.5).
+                    if self.ws.job.is_none() {
+                        self.start_screen(ui);
+                    }
+                });
                 action
             });
         self.regions = Regions {
@@ -595,8 +662,10 @@ impl Shell {
         };
         let action = central.inner;
         self.view_action(action);
-        // A control of the bar moved the step: its stock at once.
-        self.follow_stock(ui.ctx());
+        // A control of the bar moved the step: its stock at once (after a long command).
+        if !self.busy() {
+            self.follow_stock(ui.ctx());
+        }
         self.view_clicks();
         self.follow_playback();
         // The sizes the user dragged the panels to, and the bottom panel opened by a blocking
@@ -674,6 +743,8 @@ mod action_tests;
 mod basics_tests;
 #[cfg(test)]
 mod bottom_tests;
+#[cfg(test)]
+mod busy_tests;
 #[cfg(test)]
 mod editor_tests;
 #[cfg(test)]

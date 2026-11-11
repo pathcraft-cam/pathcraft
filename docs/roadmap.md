@@ -291,7 +291,7 @@ Exit criteria:
 - [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id` and the byte-identical pocket script pass.
 - [ ] The owner's walkthrough of the review's points, signed off in the pull request that closes M2d.
 
-## M2e — Simulation playback review and part transforms (≈ 62 h)
+## M2e — Simulation playback review and part transforms (≈ 68 h)
 
 Blocked by: —
 
@@ -318,6 +318,7 @@ belongs to the job, so it moves the part in every setup.
 | M2e.5 | `part.transform`: a part's transform changed by steps (move, turn about an axis through a pivot, mirror in a plane, uniform scale about a pivot, lay flat: a direction turned to face down) given in the selected setup's workpiece frame or the job frame; exact at multiples of 90°, moves on the placement grid; a drawing's disallowed step is `unsupported`; CLI and MCP | 8 | |
 | M2e.6 | An *Arrange* group on the Geometry tab, buttons only: turn the selected part 90° about X, Y or Z, mirror it in X or Y, and *Lay flat*, a mode in which a click on a face of the part turns that face down (Escape cancels); each a `part.transform`, disabled with the reason when no part is selected or the part is a drawing that cannot take it (after M2e.5) | 8 | |
 | M2e.7 | Move and turn in the 3D view: a mode with handles along and about the workpiece frame's axes, a ghost of the part while dragging, snapping to the stock's sides and centre, a grid and 15°; *Done* applies one `part.transform`, *Cancel* and Escape change nothing (after M2e.5) | 14 | |
+| M2e.8 | Long commands off the UI thread (the owner, 2026-11-11): Calculate, Export and the `sim.stock` that opens a playback run on the app's engine thread, in order with every other command; frames keep drawing, the strip shows what runs and for how long, actions that run a command are disabled with the reason, the control channel's commands wait; results byte-identical to the synchronous path | 6 | |
 
 Exit criteria:
 - [ ] Each package's behaviour has its tests; M2e.1's player matches `stock_snapshots` bit for bit at many points of every corpus job.
@@ -638,9 +639,12 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Screen-reader support (eframe's `accesskit`, which pulls zbus and an async runtime on Linux) is
   off; decide before beta. Pixel snapshot tests are not in CI (an M2b exit criterion);
   `crates/ui-egui/examples/view3d_bench.rs` checks the 3D view by hand on a wgpu adapter.
-- Commands run on the UI thread, so a slow one (Calculate, or the `sim.stock` that opens a
-  playback) holds the window; playback's `sim.advance` calls are bounded per frame. A worker for
-  long commands is open.
+- Only `job.run`, `sim.render_png` and `sim.stock` run off the UI thread (M2e.8). `part.import`
+  of a large STEP part and the `view.scene` that follows hold the window while they run; their
+  callers expect the result at once. A long command cannot be cancelled: the engine has no
+  cancellation, and a result thrown away would leave the session holding what it made.
+- While a long command runs, the job tree and the inspector are disabled as a whole, so a node
+  cannot be selected to look at it meanwhile (selecting one may run `job.validate`).
 - Playback on `17-hemisphere-r25`: a seek back takes up to about 0.4 s (the keyframes end 2048
   steps apart), and 100× plays at about 67× (the clock waits for the stock).
 - Simulation bar: at 800 × 600 it covers most of the canvas; a bar that folds to its timeline is

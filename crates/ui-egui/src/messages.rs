@@ -108,8 +108,11 @@ pub mod code {
     pub const SHOW_FOLDER_FAILED: &str = "show_folder_failed";
     /// The preferences could not be stored (M2c.4).
     pub const PREFS_NOT_SAVED: &str = "prefs_not_saved";
+    /// A command or an action that runs one was asked for while a long command runs; it did
+    /// not run (M2e.8).
+    pub const COMMAND_RUNNING: &str = "command_running";
 
-    pub const ALL: [&str; 28] = [
+    pub const ALL: [&str; 29] = [
         START_UP,
         INVALID_FIELD,
         NOTHING_CHANGED,
@@ -138,6 +141,7 @@ pub mod code {
         LAYOUT_NOT_SAVED,
         SHOW_FOLDER_FAILED,
         PREFS_NOT_SAVED,
+        COMMAND_RUNNING,
     ];
 }
 
@@ -361,6 +365,13 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
         "The preferences were applied, but they could not be written to the settings; they \
          stay in force until PathCraft closes.",
         "Check that PathCraft's settings directory (in the user's configuration directory) can be written.",
+    ),
+    ui(
+        code::COMMAND_RUNNING,
+        "Waiting for a command",
+        "A long command (a calculation, an export or opening a playback) was running, so this \
+         action ran nothing: PathCraft runs one command at a time, in order.",
+        "Wait until the command named at the top right is done, then try again.",
     ),
 ];
 

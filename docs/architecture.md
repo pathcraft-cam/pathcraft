@@ -1109,7 +1109,12 @@ supplies a `Host` (the app's `DesktopHost` takes absolute paths only and writes 
 a desktop app's working directory is wherever its launcher started it) and the traits `FileDialog`,
 `Settings` and `FileManager` (`files.rs`), and optionally a `WorkClock` (`lib.rs`) that bounds
 playback's work per frame; without one, the buttons that need it are disabled with the reason, and
-without a `WorkClock` one `sim.advance` call reaches the step.
+without a `WorkClock` one `sim.advance` call reaches the step. A long command (`busy::LONG`:
+`job.run`, `sim.render_png`, `sim.stock`) goes through `Dispatch::start` and `poll`; the app's
+dispatcher is a worker thread that owns the engine and runs every command in order (M2e.8), and
+the defaults run it at once, with the same result. While one runs the shell invokes nothing: frames
+keep drawing, every action that would run a command is disabled with the reason, and the control
+channel's commands wait (`busy.rs`).
 
 **Every action is a registry command.** `actions.rs` is the table: `ACTIONS`, `ROWS`, `DROPS` and
 `GESTURES` (a drag or a key without a button) give each action's label and the registry ids it runs

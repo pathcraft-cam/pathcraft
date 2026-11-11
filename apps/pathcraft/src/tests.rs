@@ -267,3 +267,191 @@ fn the_tool_library_persists_in_the_config_directory() {
     drop(h);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A command that takes a while (the worker's tests).
+struct Slow;
+impl Command for Slow {
+    const ID: &'static str = "test.slow";
+    type Params = serde_json::Map<String, Value>;
+    type Output = ();
+    fn docs() -> CommandDocs {
+        CommandDocs {
+            summary: "Waits 1.5 s.".into(),
+            body: String::new(),
+            read_only: true,
+            examples: vec![],
+        }
+    }
+    fn run(_: &mut Ctx, _: Self::Params) -> Result<Output<()>, CommandError> {
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        Ok(Output::new(()))
+    }
+}
+
+/// The guarded engine over the repository's machine library, with the test commands.
+fn library_engine() -> GuardedEngine {
+    let mut registry = Registry::new();
+    registry.add::<Boom>();
+    registry.add::<Slow>();
+    GuardedEngine {
+        registry,
+        ctx: Ctx::new(
+            Box::new(host::DesktopHost),
+            pathcraft_ui_egui::harness::library(),
+        ),
+    }
+}
+
+/// A corpus job by its absolute path.
+fn corpus(case: &str) -> String {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus")
+        .join(case)
+        .join("job.json")
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Runs `id` on the worker as the shell runs a long command: started, then polled until done.
+fn run_long(w: &mut worker::Worker, id: &str, params: Value) -> Result<Value, CommandError> {
+    match w.start(id, params) {
+        pathcraft_ui_egui::Started::Done(r) => r,
+        pathcraft_ui_egui::Started::Running => loop {
+            if let Some(r) = w.poll() {
+                return r;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        },
+    }
+}
+
+/// The same commands on the engine's thread and on the UI thread give byte-identical results:
+/// the program, the report, the simulation and the scene (architecture §10).
+#[test]
+fn the_worker_gives_the_results_of_the_synchronous_path() {
+    let job = corpus("01-block");
+    let (mut w, thread) = worker::spawn(library_engine, std::time::Duration::ZERO).unwrap();
+    let mut sync = library_engine();
+    let steps: [(&str, Value); 6] = [
+        ("job.open", json!({ "path": job })),
+        ("job.run", json!({ "session": true })),
+        ("sim.render_png", json!({ "session": true, "size": 1 })),
+        (
+            "sim.stock",
+            json!({ "session": true, "at": 0, "max_cells": 20000 }),
+        ),
+        (
+            "sim.advance",
+            json!({ "session": true, "from": 0, "to": 5, "max_cells": 20000 }),
+        ),
+        ("view.scene", json!({ "session": true })),
+    ];
+    for (id, params) in steps {
+        let expected = sync.invoke(id, params.clone());
+        let got = if pathcraft_ui_egui::busy::is_long(id) {
+            run_long(&mut w, id, params)
+        } else {
+            w.invoke(id, params)
+        };
+        assert!(expected.is_ok(), "{id}: {expected:?}");
+        let text = |r: &Result<Value, CommandError>| serde_json::to_string(r).unwrap();
+        assert_eq!(text(&got), text(&expected), "{id}");
+    }
+    drop(w);
+    thread.finish(std::time::Duration::from_secs(5)).unwrap();
+}
+
+/// The shell over the engine's thread: Calculate all runs while frames go on, and the result is
+/// the synchronous shell's (the same G-code, verdict and Commands tab).
+#[test]
+fn the_shell_calculates_on_the_engine_thread() {
+    use pathcraft_ui_egui::harness::Script;
+    let job = corpus("01-block");
+    let mut outcome = Vec::new();
+    for threaded in [true, false] {
+        let mut thread = None;
+        let engine: Box<dyn Dispatch> = if threaded {
+            let (w, t) = worker::spawn(library_engine, std::time::Duration::ZERO).unwrap();
+            thread = Some(t);
+            Box::new(w)
+        } else {
+            Box::new(library_engine())
+        };
+        let mut h = harness(Shell::new(engine));
+        Script::new(&mut h).pick_file("Open…", &job);
+        assert!(h.state().log().iter().any(|r| r.id == "job.open"));
+        h.get_by_label("Calculate all").click();
+        h.step();
+        if threaded {
+            assert!(h.state().busy(), "{:?}", h.state().log().last());
+        }
+        for _ in 0..2000 {
+            if !h.state().busy() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            h.step();
+        }
+        assert!(!h.state().busy());
+        h.run();
+        let s = h.state();
+        let gcode: Vec<(u64, String)> = s
+            .program_files("top")
+            .into_iter()
+            .map(|(t, g)| (t, g.to_owned()))
+            .collect();
+        assert!(!gcode.is_empty());
+        let log: Vec<String> = s.log().iter().map(|r| r.cli_line()).collect();
+        outcome.push((gcode, s.verdict("top").map(|v| v.words()), log));
+        drop(h);
+        if let Some(t) = thread {
+            t.finish(std::time::Duration::from_secs(5)).unwrap();
+        }
+    }
+    assert_eq!(outcome[0], outcome[1]);
+}
+
+/// A panic on the engine's thread is caught there as on the UI thread: `internal_panic`, the
+/// session reset, and the thread goes on.
+#[test]
+fn a_panic_on_the_engine_thread_is_caught() {
+    let (mut w, thread) = worker::spawn(engine, std::time::Duration::ZERO).unwrap();
+    let e = run_long(&mut w, "test.boom", json!({})).unwrap_err();
+    assert_eq!(e.code, pathcraft_mcp::INTERNAL_PANIC);
+    assert!(e.diagnostics.iter().any(|d| d.code == "session_reset"));
+    assert!(w.invoke("command.list", json!({})).is_ok());
+    drop(w);
+    thread.finish(std::time::Duration::from_secs(5)).unwrap();
+}
+
+/// While a started command runs, the worker answers another at once (`command_running`), never
+/// by waiting; the window closing then gives up on a command still running instead of hanging,
+/// and joins a thread that is idle.
+#[test]
+// The test times that nothing waits; no time reaches a result.
+#[allow(clippy::disallowed_methods)]
+fn the_engine_thread_never_holds_the_window() {
+    let (mut w, thread) = worker::spawn(library_engine, std::time::Duration::ZERO).unwrap();
+    assert!(matches!(
+        w.start("test.slow", json!({})),
+        pathcraft_ui_egui::Started::Running
+    ));
+    let t = std::time::Instant::now();
+    let e = w.invoke("command.list", json!({})).unwrap_err();
+    assert_eq!(e.code, "command_running");
+    assert!(matches!(
+        w.start("job.run", json!({})),
+        pathcraft_ui_egui::Started::Done(Err(_))
+    ));
+    assert!(w.poll().is_none());
+    drop(w);
+    let e = thread
+        .finish(std::time::Duration::from_millis(10))
+        .unwrap_err();
+    assert!(e.contains("still running"), "{e}");
+    assert!(t.elapsed() < std::time::Duration::from_secs(1));
+
+    let (w, thread) = worker::spawn(library_engine, worker::GRACE).unwrap();
+    drop(w);
+    thread.finish(std::time::Duration::from_secs(5)).unwrap();
+}

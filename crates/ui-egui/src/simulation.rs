@@ -12,6 +12,9 @@
 //! in one call ([`Shell::follow_stock`]).
 
 use crate::Shell;
+use crate::busy::Next;
+use crate::busy::Run;
+use crate::busy::Task;
 use crate::findings::Level;
 use crate::view3d::ViewAction;
 use crate::view3d::playback::MAX_CALLS;
@@ -80,12 +83,49 @@ impl Shell {
     }
 
     /// Starts playback of the selected setup's last calculated program: `sim.stock` with the
-    /// path, at step 0, the stock before the first move (M2b.22, review finding S1).
+    /// path, at step 0, the stock before the first move (M2b.22, review finding S1). It runs
+    /// off the UI thread where the front end has a worker ([`crate::busy`]): it re-runs the
+    /// pipeline when the session has no simulation of the setup.
     pub fn start_playback(&mut self) {
+        self.start_playback_then(None);
+    }
+
+    /// [`Shell::start_playback`], then *Locate*'s seek to finding `locate` once it is open.
+    pub(crate) fn start_playback_then(&mut self, locate: Option<crate::findings::Finding>) {
         let mut params = self.sim_params();
         params["at"] = json!(0);
-        let result = self.call("sim.stock", params);
+        let doing = match self.setup.clone() {
+            Some(s) => format!("Opening the playback{}", self.of_setup(&s)),
+            None => "Opening the playback".to_owned(),
+        };
+        self.drive(Next::Run(Run {
+            id: "sim.stock".to_owned(),
+            params,
+            doing,
+            then: Task::Playback {
+                locate: locate.map(Box::new),
+            },
+        }));
+    }
+
+    /// The playback's `sim.stock` result: the view opens it, and *Locate* seeks it to its
+    /// finding, whose line the G-code tab then shows.
+    pub(crate) fn playback_loaded(
+        &mut self,
+        result: Result<Value, pathcraft_engine::CommandError>,
+        locate: Option<crate::findings::Finding>,
+    ) {
         self.view.load_playback(result);
+        self.repaint = true;
+        let Some(f) = locate else {
+            return;
+        };
+        if self.seek_to_finding(&f)
+            && let (Some(setup), Some(g)) = (self.setup.clone(), f.gcode)
+            && g.file < self.program_files(&setup).len()
+        {
+            self.set_gcode_line(g.file, g.line);
+        }
     }
 
     /// What the playback's timeline shows of `setup`'s last calculation (M2b.22): the lines

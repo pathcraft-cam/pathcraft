@@ -382,6 +382,7 @@ impl Shell {
         // "Advanced" section holding it opens as for them.
         let focus = self.ws.focus.take_if(|f| f.editor == key);
         let choosing = self.geometry_mode.as_ref().is_some_and(|m| m.form == key);
+        let busy = self.busy();
         let quiet = self.quiet_setup();
         let units = self.units();
         let form = form_in(&mut self.ws.forms, key, source, fields, units);
@@ -423,7 +424,8 @@ impl Shell {
             delete: item.map(|(kind, _)| delete_label(kind)),
         };
         let clicked = footer_ui(ui, key, top, state, &buttons);
-        let left = std::mem::take(&mut form.left);
+        // A field left while a long command runs is checked once it is done (M2e.8).
+        let left = !busy && std::mem::take(&mut form.left);
         if requested.is_some() {
             self.start_geometry_mode(key);
             return (None, false);

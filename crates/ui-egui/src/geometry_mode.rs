@@ -373,6 +373,10 @@ impl Shell {
     /// Runs `op.region` when its request changed (M2d.2, module docs) and gives the view the
     /// area, or the banner the reason there is none.
     fn sync_cut_region(&mut self) {
+        // Asked once a long command is done (M2e.8).
+        if self.busy() {
+            return;
+        }
         let request = self.cut_region_request();
         if self.geometry_mode.as_ref().map(|m| &m.asked) == Some(&request) {
             return;

@@ -14,6 +14,9 @@
 //! to the calculated state up to date again.
 
 use crate::Shell;
+use crate::busy::Next;
+use crate::busy::Run;
+use crate::busy::Task;
 use pathcraft_engine::CommandError;
 use pathcraft_engine::Location;
 use pathcraft_engine::commands::run::VERIFICATION_FAILED;
@@ -112,6 +115,53 @@ impl Calc {
         };
         crate::findings::Verdict::of(outcome, &self.report)
     }
+}
+
+/// A calculation under way ([`Shell::calculate`]): the setups still to calculate, and the one
+/// whose commands run.
+pub(crate) struct Calculation {
+    queue: std::collections::VecDeque<String>,
+    total: usize,
+    /// The export to go on with once it is done (*Recalculate*, D61).
+    then: Option<crate::export::Ask>,
+    at: Option<Calculating>,
+}
+
+/// One setup's calculation: what its commands returned so far.
+struct Calculating {
+    id: String,
+    /// The job as it is calculated.
+    snapshot: Value,
+    doing: String,
+    stage: Stage,
+    outcome: Result<Value, (String, String)>,
+    report: Option<Value>,
+    ops: Option<Value>,
+    diagnostics: Vec<Value>,
+    error: Option<Value>,
+    failed: Option<Result<std::sync::Arc<crate::view3d::failed::FailedProgram>, String>>,
+}
+
+/// The command of a setup's calculation whose result comes next.
+enum Stage {
+    /// `job.run`.
+    Run,
+    /// `sim.render_png`, after `verification_failed`.
+    Render,
+    /// `sim.stock` of the failing program.
+    Stock,
+}
+
+/// The next command of `at`'s calculation.
+fn calc_step(mut c: Calculation, at: Calculating, id: &str, params: Value) -> Next {
+    let doing = at.doing.clone();
+    c.at = Some(at);
+    Next::Run(Run {
+        id: id.to_owned(),
+        params,
+        doing,
+        then: Task::Calc(Box::new(c)),
+    })
 }
 
 /// An operation's state in the list (§9.1: verified or out of date).
@@ -577,25 +627,79 @@ impl Shell {
     }
 
     /// Calculates setups (`job.run` on the session's job: generate, post and verify, never one
-    /// without the others) and records each outcome.
+    /// without the others) and records each outcome. The commands run off the UI thread where
+    /// the front end has a worker ([`crate::busy`]); the outcome is recorded when each is done.
     pub(crate) fn calculate(&mut self, setups: Vec<String>) {
-        for id in setups {
-            self.begin(crate::messages::Scope::Calc(id.clone()));
-            let Some(snapshot) = self.ws.job.as_ref().map(|j| j.job.clone()) else {
-                return;
-            };
-            let mut report = None;
-            // The lines each operation wrote, which name the operation of a finding.
-            let mut ops = None;
-            let mut diagnostics: Vec<Value>;
-            let mut error = None;
-            let mut failed = None;
-            let outcome = match self.call("job.run", json!({ "session": true, "setup": id })) {
+        self.calculate_then(setups, None);
+    }
+
+    /// [`Shell::calculate`], then the export the prompt asked for (D61), once it is done.
+    pub(crate) fn calculate_then(&mut self, setups: Vec<String>, then: Option<crate::export::Ask>) {
+        let total = setups.len();
+        let next = self.calc_next(Calculation {
+            queue: setups.into(),
+            total,
+            then,
+            at: None,
+        });
+        self.drive(next);
+    }
+
+    /// The next setup's `job.run`, or the end of the calculation.
+    fn calc_next(&mut self, mut c: Calculation) -> Next {
+        let Some(id) = c.queue.pop_front() else {
+            self.view_stale = true;
+            // The playback showed the program before this calculation.
+            self.view.clear_playback();
+            return c.then.map_or(Next::Done, Next::Export);
+        };
+        self.begin(crate::messages::Scope::Calc(id.clone()));
+        let Some(snapshot) = self.ws.job.as_ref().map(|j| j.job.clone()) else {
+            return c.then.map_or(Next::Done, Next::Export);
+        };
+        let done = c.total.saturating_sub(c.queue.len());
+        let mut doing = format!("Calculating {}", self.setup_words(&id));
+        if c.total > 1 {
+            doing.push_str(&format!(" ({done} of {})", c.total));
+        }
+        let params = json!({ "session": true, "setup": id });
+        c.at = Some(Calculating {
+            id,
+            snapshot,
+            doing: doing.clone(),
+            stage: Stage::Run,
+            outcome: Ok(Value::Null),
+            report: None,
+            ops: None,
+            diagnostics: Vec::new(),
+            error: None,
+            failed: None,
+        });
+        Next::Run(Run {
+            id: "job.run".to_owned(),
+            params,
+            doing,
+            then: Task::Calc(Box::new(c)),
+        })
+    }
+
+    /// Applies a result of the calculation under way; what runs next.
+    pub(crate) fn calc_resume(
+        &mut self,
+        mut c: Calculation,
+        result: Result<Value, CommandError>,
+    ) -> Next {
+        let Some(mut at) = c.at.take() else {
+            return self.calc_next(c);
+        };
+        match at.stage {
+            Stage::Run => match result {
                 Ok(v) => {
-                    report = Some(v["value"]["report"].clone());
-                    ops = Some(v["value"]["ops"].clone());
-                    diagnostics = v["diagnostics"].as_array().cloned().unwrap_or_default();
-                    Ok(v["value"].clone())
+                    at.report = Some(v["value"]["report"].clone());
+                    // The lines each operation wrote, which name the operation of a finding.
+                    at.ops = Some(v["value"]["ops"].clone());
+                    at.diagnostics = v["diagnostics"].as_array().cloned().unwrap_or_default();
+                    at.outcome = Ok(v["value"].clone());
                 }
                 Err(e) => {
                     if e.code == VERIFICATION_FAILED {
@@ -605,75 +709,95 @@ impl Shell {
                     } else {
                         self.msgs.error(&e, "job.run");
                     }
-                    diagnostics = e
+                    at.diagnostics = e
                         .diagnostics
                         .iter()
                         .filter_map(|d| serde_json::to_value(d).ok())
                         .collect();
+                    at.outcome = Err((e.code.clone(), e.message.clone()));
                     if e.code == VERIFICATION_FAILED {
                         // job.run hands out no text and no report of a program the oracle
                         // failed; sim.render_png runs the same pipeline and reports on failing
                         // programs too, with the point of each finding (M2.5, click-to-locate).
-                        let p = json!({ "session": true, "setup": id, "size": 1 });
-                        if let Ok(r) = self.call("sim.render_png", p) {
-                            report = Some(r["value"]["report"].clone());
-                            ops = Some(r["value"]["ops"].clone());
-                            diagnostics = r["diagnostics"].as_array().cloned().unwrap_or_default();
-                        }
-                        // The failing program for the 3D view (M2b.13): job.run kept it for
-                        // playback, sim.stock reads it, the path as the oracle read it and its
-                        // final stock, as Simulate would.
-                        let p = json!({
-                            "session": true,
-                            "setup": id,
-                            "max_cells": crate::view3d::playback::VIEW_MAX_CELLS,
-                        });
-                        let r = self.call("sim.stock", p);
-                        failed = Some(
-                            crate::view3d::failed::FailedProgram::from_result(&r)
-                                .map(std::sync::Arc::new),
-                        );
-                    } else {
-                        error = Some(json!({
-                            "code": e.code,
-                            "message": e.message,
-                            "location": e.location,
-                        }));
+                        let params = json!({ "session": true, "setup": at.id, "size": 1 });
+                        at.stage = Stage::Render;
+                        return calc_step(c, at, "sim.render_png", params);
                     }
-                    Err((e.code, e.message))
+                    at.error = Some(json!({
+                        "code": e.code,
+                        "message": e.message,
+                        "location": e.location,
+                    }));
                 }
-            };
-            let report = crate::findings::build(
-                &snapshot,
-                report.as_ref(),
-                ops.as_ref(),
-                &diagnostics,
-                error.as_ref(),
-            );
-            // A blocking finding of the active setup opens the collapsed bottom panel on the
-            // Verify tab (M2b.9, D55).
-            if report.count(crate::findings::Level::Block) > 0 && self.setup.as_ref() == Some(&id) {
-                self.panes.open_on = Some(crate::BottomTab::Verify);
+            },
+            Stage::Render => {
+                if let Ok(r) = result {
+                    at.report = Some(r["value"]["report"].clone());
+                    at.ops = Some(r["value"]["ops"].clone());
+                    at.diagnostics = r["diagnostics"].as_array().cloned().unwrap_or_default();
+                }
+                // The failing program for the 3D view (M2b.13): job.run kept it for playback,
+                // sim.stock reads it, the path as the oracle read it and its final stock, as
+                // Simulate would.
+                let params = json!({
+                    "session": true,
+                    "setup": at.id,
+                    "max_cells": crate::view3d::playback::VIEW_MAX_CELLS,
+                });
+                at.stage = Stage::Stock;
+                return calc_step(c, at, "sim.stock", params);
             }
-            let calc = Calc {
-                snapshot,
-                outcome,
-                report,
-                failed,
-            };
-            // The Verify tab's words for the same state (D57).
-            self.ws.last_result = Some(format!(
-                "{} {}",
-                self.setup_words(&id),
-                calc.verdict().words()
-            ));
-            if self.ws.calcs.insert(id.clone(), calc).is_none() {
-                self.ws.fit_pending.insert(id);
+            Stage::Stock => {
+                at.failed = Some(
+                    crate::view3d::failed::FailedProgram::from_result(&result)
+                        .map(std::sync::Arc::new),
+                );
             }
         }
-        self.view_stale = true;
-        // The playback showed the program before this calculation.
-        self.view.clear_playback();
+        self.calc_done(at);
+        self.calc_next(c)
+    }
+
+    /// Records the outcome of one setup's calculation.
+    fn calc_done(&mut self, at: Calculating) {
+        let Calculating {
+            id,
+            snapshot,
+            outcome,
+            report,
+            ops,
+            diagnostics,
+            error,
+            failed,
+            ..
+        } = at;
+        let report = crate::findings::build(
+            &snapshot,
+            report.as_ref(),
+            ops.as_ref(),
+            &diagnostics,
+            error.as_ref(),
+        );
+        // A blocking finding of the active setup opens the collapsed bottom panel on the
+        // Verify tab (M2b.9, D55).
+        if report.count(crate::findings::Level::Block) > 0 && self.setup.as_ref() == Some(&id) {
+            self.panes.open_on = Some(crate::BottomTab::Verify);
+        }
+        let calc = Calc {
+            snapshot,
+            outcome,
+            report,
+            failed,
+        };
+        // The Verify tab's words for the same state (D57).
+        self.ws.last_result = Some(format!(
+            "{} {}",
+            self.setup_words(&id),
+            calc.verdict().words()
+        ));
+        if self.ws.calcs.insert(id.clone(), calc).is_none() {
+            self.ws.fit_pending.insert(id);
+        }
     }
 
     /// The verdict on `setup`'s last calculation while the job is, for that setup, the one it
