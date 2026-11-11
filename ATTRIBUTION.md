@@ -42,6 +42,12 @@ crates that influence output; dev-only crates are not audited.
 | `adler2` | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | `LICENSE-0BSD`, `LICENSE-MIT`, `LICENSE-APACHE` | yes | via miniz_oxide (checksum) | audited: no float code |
 | `roxmltree` | 0.21.2 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | import (SVG and 3MF: XML parsing; default features off, `std` and `positions` on) | audited: no float code, no hash maps, `#![forbid(unsafe_code)]`; DTDs refused (`allow_dtd: false`), node count capped. Its parser recurses per element level (about 300 levels overflow a 2 MiB debug stack), so `import::svg` and `import::threemf` reject deeper nesting with a linear pre-scan before parsing. Held at 0.21.1: 0.21.2 was less than two weeks old |
 | `simd-adler32` | 0.3.10 | MIT | `LICENSE.md` | yes | via fdeflate, miniz_oxide (checksum) | audited: no float code |
+| `rayon` | 1.12.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | strategy (default `parallel` feature, native targets only; `strategy::par`), engine through it; also truck-assembly, truck-topology (STEP), whose parallel code the import does not call | audited: no float code outside its tests; only its order-preserving `par_iter().map().collect()` is used (architecture §10), no parallel reductions |
+| `rayon-core` | 1.13.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | via rayon | the thread pool (native only); no float code outside its tests; `build.rs` only prints a rerun line (its `links` key keeps one copy), no C |
+| `crossbeam-deque` | 0.8.8 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | via rayon-core | rayon's work queues; no float code |
+| `crossbeam-epoch` | 0.9.21 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | via crossbeam-deque | rayon's work queues; no float code |
+| `crossbeam-utils` | 0.8.23 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | via rayon-core, crossbeam-deque, crossbeam-epoch | synchronisation primitives; no float code |
+| `either` | 1.19.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | via rayon | a sum type; no float code |
 
 ### STEP import (the native-only `step` feature of `pathcraft-import`)
 
@@ -74,9 +80,10 @@ Notes:
 * **No randomness, clock or network reaches the import**: `rand` (with `chacha20`, `getrandom`)
   is linked only through truck-geotrait's public random-test helpers, `chrono` only through
   truck-stepio's STEP export header; neither is called when reading.
-* **Threads**: `rayon` is linked through `truck-assembly` and `truck-topology`; the import calls
-  none of their parallel code (the conversion iterates sequentially, and PathCraft's
-  tessellation is single-threaded).
+* **Threads**: `rayon` (with `rayon-core`, `crossbeam-deque`, `crossbeam-epoch`; rows in the
+  Dependencies table, where PathCraft's strategies use it) is also linked through
+  `truck-assembly` and `truck-topology`; the import calls none of their parallel code (the
+  conversion iterates sequentially, and PathCraft's tessellation is single-threaded).
 * **Also reached through the feature**, with rows in the tables above (their licences unchanged;
   through STEP they reach the import, not only the UI): `allocator-api2`, `autocfg`, `bytemuck`,
   `bytemuck_derive`, `cfg-if`, `crossbeam-utils`, `either`, `equivalent`, `foldhash`,
@@ -100,8 +107,6 @@ Notes:
 | `convert_case` | 0.10.0 | MIT | `LICENSE` | yes | derive_more-impl | build time only |
 | `convert_case` | 0.4.0 | MIT | none in the crate or at its published commit (`rutrum/convert-case@300d9eef9e`); the repository's current `LICENSE` is MIT | yes | derive_more | build time only |
 | `cpufeatures` | 0.3.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | chacha20 | through chacha20; no float code |
-| `crossbeam-deque` | 0.8.8 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | rayon-core | rayon's work queues; no float code |
-| `crossbeam-epoch` | 0.9.21 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | crossbeam-deque | rayon's work queues; no float code |
 | `derive-new` | 0.5.9 | MIT | `LICENSE` | yes | ruststep | build time only (proc-macro) |
 | `derive_more-impl` | 2.1.1 | MIT | `LICENSE` | yes | derive_more | build time only (proc-macro) |
 | `derive_more` | 0.99.20 | MIT | `LICENSE` | yes | ruststep | build time only (proc-macro) |
@@ -121,8 +126,6 @@ Notes:
 | `proc-macro-error` | 1.0.4 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | ruststep-derive, truck-derivers | build time only. Unmaintained (RUSTSEC-2024-0370, `deny.toml` ignore, D51) |
 | `rand` | 0.10.3 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | truck-geotrait | through truck-geotrait's public random-test helpers; never called by the import, so no randomness reaches the mesh |
 | `rand_core` | 0.10.1 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | chacha20, getrandom, rand | through rand; never called by the import |
-| `rayon-core` | 1.13.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | rayon | rayon's thread pool (native only) |
-| `rayon` | 1.12.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | truck-assembly, truck-topology | not called on the import path |
 | `rclite` | 0.4.2 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | truck-topology | reference counting for truck-topology; no float code |
 | `regex-automata` | 0.4.18 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | regex | through regex; no float code |
 | `regex-syntax` | 0.8.11 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | regex, regex-automata | through regex; no float code |
@@ -253,7 +256,7 @@ Notes:
 | `core-foundation-sys` | 0.8.7 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `core-graphics` | 0.23.2 | MIT OR Apache-2.0 | `COPYRIGHT`, `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `core-graphics-types` | 0.1.3 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; macOS | UI only (L6/L7); does not reach G-code or any command output |
-| `crossbeam-utils` | 0.8.23 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
+| `crossbeam-utils` | 0.8.23 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | winit; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7) through it; also linked through rayon (Dependencies table), no float code |
 | `crunchy` | 0.2.4 | MIT | `LICENSE` | yes | eframe; other targets only (Android, iOS, web, Redox), not built for the Tier 1/2 desktops | UI only (L6/L7); does not reach G-code or any command output |
 | `cursor-icon` | 1.2.0 | MIT OR Apache-2.0 OR Zlib | `LICENSE-APACHE`, `LICENSE-MIT`, `LICENSE-ZLIB` | yes | winit; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `dispatch` | 0.2.0 | MIT | **none**: no licence file in the crate or its repository (`SSheldon/rust-dispatch`); only the `license = "MIT"` field | yes | winit; macOS | UI only (L6/L7); does not reach G-code or any command output |
@@ -268,7 +271,7 @@ Notes:
 | `egui-wgpu` | 0.37.0 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@841a328ba2` (the `0.37.0` tag; its published commit 7c0b404022 is not on GitHub) | yes | eframe; ui-egui (the 3D view's paint callback, feature `wgpu`); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `egui-winit` | 0.37.0 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@841a328ba2` (the `0.37.0` tag; its published commit 7c0b404022 is not on GitHub) | yes | eframe; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `egui_kittest` | 0.37.0 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@9d317be94f` (its published commit) | yes | ui-egui (dev, `harness` feature: headless test harness); pathcraft (feature `snapshot`, with its `wgpu` feature: the offscreen snapshot example); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
-| `either` | 1.19.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
+| `either` | 1.19.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | egui; Linux/Windows/macOS | UI only (L6/L7) through it; also linked through rayon (Dependencies table), no float code |
 | `emath` | 0.37.0 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@841a328ba2` (the `0.37.0` tag; its published commit 7c0b404022 is not on GitHub) | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `epaint` | 0.37.0 | MIT OR Apache-2.0 | none in the crate; `LICENSE-MIT`, `LICENSE-APACHE` at `emilk/egui@841a328ba2` (the `0.37.0` tag; its published commit 7c0b404022 is not on GitHub) | yes | egui; Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |
 | `epaint_default_fonts` | 0.37.0 | (MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0 | none for the code in the crate; `fonts/UFL.txt`, `fonts/OFL.txt`, `fonts/Hack-Regular.txt` (MIT and Bitstream Vera), `fonts/emoji-icon-font-mit-license.txt`, `fonts/egui-icons.txt` (a subset of emoji-icon-font, its MIT licence) | no (fonts: OFL-1.1, Ubuntu Font Licence; D45, this crate only) | epaint (`default_fonts` and `monochrome_emoji_fonts`, the bundled UI fonts); Linux/Windows/macOS | UI only (L6/L7); does not reach G-code or any command output |

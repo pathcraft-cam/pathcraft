@@ -2211,6 +2211,7 @@ dependencies = [
  "pathcraft-job",
  "pathcraft-mesh",
  "pathcraft-tool",
+ "rayon",
  "serde_json",
 ]
 

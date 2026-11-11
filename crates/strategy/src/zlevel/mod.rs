@@ -131,6 +131,23 @@ struct Level {
     h: f64,
 }
 
+/// A level of the material chain: its index among the levels, the level, the material there
+/// and the leftover a rest pass clears around (an index into the leftovers).
+struct Prepared {
+    li: usize,
+    level: Level,
+    material: Vec<pathcraft_geom::Region>,
+    left: Option<usize>,
+}
+
+/// What one face of a level's material needs: the material the tool cannot reach there and
+/// the clearing paths, each with the room for a helix at its start.
+#[derive(Default)]
+struct FaceWork {
+    pieces: Vec<Piece>,
+    paths: Vec<(Track, f64)>,
+}
+
 /// Where earlier levels' tool centres went, for measuring the material they left.
 struct Swept {
     z: f64,
@@ -423,100 +440,205 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
     let geo = |e: String| StrategyError::new(code::INVALID_VALUE, geo_at.clone(), e);
     let big = |e: String| StrategyError::new(code::TOO_LARGE, geo_at.clone(), e);
 
-    let mut material =
-        vec![material::grown_rect(smin, smax, base).map_err(|e| geo(e.to_string()))?];
+    // The material chain, level by level from the top: each level's material is the one above
+    // it minus what the part keeps there, so it runs in order. It stops where the material runs
+    // out or at its first error, which is returned once the levels before it are done.
+    let initial = vec![material::grown_rect(smin, smax, base).map_err(|e| geo(e.to_string()))?];
+    let mut prepared: Vec<Prepared> = Vec::new();
+    let mut chain_end: Option<StrategyError> = None;
     let mut h_prev = f64::INFINITY;
+    for (li, level) in levels.iter().enumerate() {
+        let above = prepared.last().map_or(&initial, |p| &p.material);
+        if above.is_empty() {
+            break;
+        }
+        let next = (|| -> Result<_, StrategyError> {
+            ctx.checkpoint()?;
+            let slab = material::slab(part, level.h, h_prev);
+            let section = slice::section(part, level.h).map_err(|e| geo(e.to_string()))?;
+            ctx.checkpoint()?;
+            let m = material::subtract(above, &slab, &section, MAX_ARRANGE_SEGMENTS)
+                .map_err(|e| geo(format!("the material at z = {}: {e}", num(level.z))))?;
+            ctx.checkpoint()?;
+            Ok(m)
+        })();
+        let material = match next {
+            Ok(m) => m,
+            // A cancel stops the run here: nothing after it is planned.
+            Err(e) if e.code == code::CANCELLED => return Err(e),
+            Err(e) => {
+                chain_end = Some(e);
+                break;
+            }
+        };
+        h_prev = level.h;
+        prepared.push(Prepared {
+            li,
+            level: *level,
+            material,
+            left: None,
+        });
+    }
+
+    // A rest pass's leftovers: the sections of the earlier operations' material, one for each
+    // level whose section differs from the one above it (`leftover::same_section`), each on its
+    // own core. A level whose leftover fails ends the chain there.
+    let mut leftovers: Vec<leftover::Leftover> = Vec::new();
+    if let Some(r) = &rest {
+        let mut fresh: Vec<usize> = Vec::new();
+        let mut leftover_z: Option<f64> = None;
+        for (pi, p) in prepared.iter_mut().enumerate() {
+            let z = p.level.z;
+            if !matches!(leftover_z, Some(z_prev) if leftover::same_section(r, z, z_prev)) {
+                fresh.push(pi);
+                leftover_z = Some(z);
+            }
+            p.left = fresh.len().checked_sub(1);
+        }
+        let of = |&pi: &usize| {
+            let z = prepared.get(pi).map_or(f64::NAN, |p| p.level.z);
+            leftover::leftover(r, axis, z, radius, base).map_err(|e| match e {
+                leftover::LeftoverError::Material(e) => e,
+                leftover::LeftoverError::Geom(e) => geo(format!(
+                    "the material left at z = {} by the earlier operations: {e}",
+                    num(z)
+                )),
+            })
+        };
+        let found = crate::par::map_until(&fresh, of, Result::is_err);
+        let mut failed: Option<(usize, StrategyError)> = None;
+        for (pi, l) in fresh.iter().zip(found) {
+            match l.unwrap_or_else(|| of(pi)) {
+                Ok(l) => leftovers.push(l),
+                Err(e) => {
+                    failed = Some((*pi, e));
+                    break;
+                }
+            }
+        }
+        if let Some((pi, e)) = failed {
+            prepared.truncate(pi);
+            chain_end = Some(e);
+        }
+    }
+
+    // What each face of each level's material needs, on several cores (`crate::par`): the
+    // target, the material the tool cannot reach, and the clearing paths. Each face is planned
+    // with a point budget of its own; the shared budget is taken in order below, and a face
+    // whose own planning failed or that would overrun what the faces before it left is planned
+    // again in order with that budget, which gives exactly the sequential result.
+    let faces: Vec<(usize, usize)> = prepared
+        .iter()
+        .enumerate()
+        .flat_map(|(pi, p)| (0..p.material.len()).map(move |fi| (pi, fi)))
+        .collect();
+    let face_work = |&(pi, fi): &(usize, usize),
+                     budget: &mut usize|
+     -> Result<Option<FaceWork>, StrategyError> {
+        let (Some(p), Some(face)) = (
+            prepared.get(pi),
+            prepared.get(pi).and_then(|p| p.material.get(fi)),
+        ) else {
+            return Ok(None);
+        };
+        let level = p.level;
+        let left = p.left.and_then(|i| leftovers.get(i));
+        // Material outside the stock (the band the outline was grown by) is air.
+        if !material::meets_rect(face, smin, smax) {
+            return Ok(None);
+        }
+        let mut out = FaceWork::default();
+        ctx.checkpoint()?;
+        let at_level = |e: pathcraft_geom::GeomError| {
+            geo(format!("the material at z = {}: {e}", num(level.z)))
+        };
+        let target = if a_xy > 0.0 {
+            face.offset(-a_xy, OffsetLimits::default())
+                .map_err(at_level)?
+        } else {
+            vec![face.clone()]
+        };
+        ctx.checkpoint()?;
+        let reached = rest::opening(&target, radius).map_err(at_level)?;
+        ctx.checkpoint()?;
+        let found = rest::pieces(&target, &reached, radius, &ctx.cancel)
+            .map_err(|_| crate::cancelled(op))?;
+        for (p, area) in found {
+            // A rest pass reports only what is still there.
+            let left_there = left.is_none_or(|l| l.left.iter().any(|r| r.contains(p)));
+            if in_stock(p) && left_there {
+                out.pieces.push(Piece {
+                    at: p,
+                    area,
+                    z: level.z,
+                });
+            }
+        }
+        // A rest level clears only the face's part around the leftover.
+        let regions = match left {
+            Some(l) => leftover::within(face, &l.grown).map_err(at_level)?,
+            None => vec![face.clone()],
+        };
+        for region in &regions {
+            let zone = region
+                .offset(-base, OffsetLimits::default())
+                .map_err(at_level)?;
+            if zone.is_empty() {
+                continue;
+            }
+            ctx.checkpoint()?;
+            let found = pocket::clear(region, &zone, &clearing, budget, &ctx.cancel).map_err(
+                |e| match e {
+                    ClearError::Geom(e) => {
+                        geo(format!("the material at z = {}: {e}", num(level.z)))
+                    }
+                    ClearError::TooLarge(e) => big(e),
+                    ClearError::Cancelled => crate::cancelled(op),
+                },
+            )?;
+            out.paths.extend(found);
+        }
+        Ok(Some(out))
+    };
+    let planned = crate::par::map_until(
+        &faces,
+        |face| {
+            let mut own = pocket::MAX_POINTS;
+            let r = face_work(face, &mut own);
+            (r, pocket::MAX_POINTS.saturating_sub(own))
+        },
+        |(r, _)| r.is_err(),
+    );
+    // A cancel ends the plan where it was met; nothing after it checks the token again.
+    if let Some(e) = planned.iter().flatten().find_map(|(r, _)| match r {
+        Err(e) if e.code == code::CANCELLED => Some(e.clone()),
+        _ => None,
+    }) {
+        return Err(e);
+    }
+    let mut planned = faces.iter().zip(planned).peekable();
+
     let mut budget = pocket::MAX_POINTS;
     let mut pieces: Vec<Piece> = Vec::new();
     let mut swept: Vec<Swept> = Vec::new();
     let mut chains: Vec<Chain> = Vec::new();
     let start_top = stock_top.max(top);
     let mut at: Option<Vec2> = None;
-    // A rest pass's leftover and the height it was computed at.
-    let mut leftover_at: Option<(f64, leftover::Leftover)> = None;
-    for (li, level) in levels.iter().enumerate() {
-        if material.is_empty() {
-            break;
-        }
-        ctx.checkpoint()?;
-        let slab = material::slab(part, level.h, h_prev);
-        let section = slice::section(part, level.h).map_err(|e| geo(e.to_string()))?;
-        ctx.checkpoint()?;
-        material = material::subtract(&material, &slab, &section, MAX_ARRANGE_SEGMENTS)
-            .map_err(|e| geo(format!("the material at z = {}: {e}", num(level.z))))?;
-        ctx.checkpoint()?;
-        h_prev = level.h;
-        if let Some(r) = &rest {
-            let reuse = matches!(&leftover_at, Some((z_prev, _))
-                if leftover::same_section(r, level.z, *z_prev));
-            if !reuse {
-                let l =
-                    leftover::leftover(r, axis, level.z, radius, base).map_err(|e| match e {
-                        leftover::LeftoverError::Material(e) => e,
-                        leftover::LeftoverError::Geom(e) => geo(format!(
-                            "the material left at z = {} by the earlier operations: {e}",
-                            num(level.z)
-                        )),
-                    })?;
-                leftover_at = Some((level.z, l));
-            }
-        }
-        let left = leftover_at.as_ref().map(|(_, l)| l);
-
+    for (pi, prep) in prepared.iter().enumerate() {
+        let (li, level) = (prep.li, &prep.level);
         let mut paths: Vec<(Track, f64)> = Vec::new();
-        for face in &material {
-            // Material outside the stock (the band the outline was grown by) is air.
-            if !material::meets_rect(face, smin, smax) {
-                continue;
-            }
-            ctx.checkpoint()?;
-            let at_level = |e: pathcraft_geom::GeomError| {
-                geo(format!("the material at z = {}: {e}", num(level.z)))
-            };
-            let target = if a_xy > 0.0 {
-                face.offset(-a_xy, OffsetLimits::default())
-                    .map_err(at_level)?
-            } else {
-                vec![face.clone()]
-            };
-            ctx.checkpoint()?;
-            let reached = rest::opening(&target, radius).map_err(at_level)?;
-            ctx.checkpoint()?;
-            let found = rest::pieces(&target, &reached, radius, &ctx.cancel)
-                .map_err(|_| crate::cancelled(op))?;
-            for (p, area) in found {
-                // A rest pass reports only what is still there.
-                let left_there = left.is_none_or(|l| l.left.iter().any(|r| r.contains(p)));
-                if in_stock(p) && left_there {
-                    pieces.push(Piece {
-                        at: p,
-                        area,
-                        z: level.z,
-                    });
+        while let Some((face, done)) = planned.next_if(|((p, _), _)| *p == pi) {
+            let work = match done {
+                // Planned alone within what the faces before it left: the same as in order.
+                Some((Ok(w), used)) if used < budget => {
+                    budget -= used;
+                    w
                 }
-            }
-            // A rest level clears only the face's part around the leftover.
-            let regions = match left {
-                Some(l) => leftover::within(face, &l.grown).map_err(at_level)?,
-                None => vec![face.clone()],
+                _ => face_work(face, &mut budget)?,
             };
-            for region in &regions {
-                let zone = region
-                    .offset(-base, OffsetLimits::default())
-                    .map_err(at_level)?;
-                if zone.is_empty() {
-                    continue;
-                }
-                ctx.checkpoint()?;
-                let found = pocket::clear(region, &zone, &clearing, &mut budget, &ctx.cancel)
-                    .map_err(|e| match e {
-                        ClearError::Geom(e) => {
-                            geo(format!("the material at z = {}: {e}", num(level.z)))
-                        }
-                        ClearError::TooLarge(e) => big(e),
-                        ClearError::Cancelled => crate::cancelled(op),
-                    })?;
-                paths.extend(found);
+            if let Some(w) = work {
+                pieces.extend(w.pieces);
+                paths.extend(w.paths);
             }
         }
 
@@ -569,6 +691,9 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
         if !segs.is_empty() {
             swept.push(Swept::new(level.z, radius.max(1.0), segs, radius));
         }
+    }
+    if let Some(e) = chain_end {
+        return Err(e);
     }
 
     diagnostics.extend(report(&pieces, radius, &format!("{op}/geometry")));

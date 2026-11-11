@@ -198,8 +198,6 @@ pub(crate) struct Net {
     pub ny: usize,
     /// Row by row; `+∞` on the border.
     values: Vec<f64>,
-    /// Heights at cell centres, measured where a saddle needs them.
-    centres: BTreeMap<(usize, usize), f64>,
 }
 
 impl Net {
@@ -211,14 +209,33 @@ impl Net {
         nx: usize,
         ny: usize,
     ) -> Result<Net, DropError> {
-        let mut points = Vec::with_capacity((nx + 1) * (ny + 1));
-        for j in 0..=ny {
-            for i in 0..=nx {
-                let p = origin + Vec2::new(i as f64 * h, j as f64 * h);
-                points.push(Vec3::new(p.x, p.y, 0.0));
+        // Row by row on several cores (`crate::par`), each row's drops in order; the first
+        // error in row order is the one a single pass over all nodes meets first.
+        let rows: Vec<usize> = (0..=ny).collect();
+        let row = |&j: &usize| -> Result<Vec<Option<Contact>>, DropError> {
+            let points: Vec<Vec3> = (0..=nx)
+                .map(|i| {
+                    let p = origin + Vec2::new(i as f64 * h, j as f64 * h);
+                    Vec3::new(p.x, p.y, 0.0)
+                })
+                .collect();
+            base.drop_many(&points).map_err(|e| match e {
+                DropError::BadPoint { index } => DropError::BadPoint {
+                    index: j.saturating_mul(nx + 1).saturating_add(index),
+                },
+                e => e,
+            })
+        };
+        let mut drops: Vec<Option<Contact>> = Vec::with_capacity((nx + 1) * (ny + 1));
+        for (j, r) in rows
+            .iter()
+            .zip(crate::par::map_until(&rows, row, Result::is_err))
+        {
+            match r {
+                Some(r) => drops.extend(r?),
+                None => drops.extend(row(j)?),
             }
         }
-        let drops = base.drop_many(&points)?;
         let mut values: Vec<f64> = drops
             .iter()
             .map(|c| c.map_or(f64::NEG_INFINITY, |c| c.tip.z))
@@ -238,7 +255,6 @@ impl Net {
             nx,
             ny,
             values,
-            centres: BTreeMap::new(),
         })
     }
 
@@ -276,14 +292,9 @@ impl Net {
             .all(|&(a, b)| self.value(a, b) <= limit)
     }
 
-    fn centre(&mut self, dc: &DropCutter, i: usize, j: usize) -> Result<f64, DropError> {
-        if let Some(&v) = self.centres.get(&(i, j)) {
-            return Ok(v);
-        }
-        let p = self.node(i, j) + Vec2::new(0.5 * self.h, 0.5 * self.h);
-        let v = height(dc, p)?;
-        self.centres.insert((i, j), v);
-        Ok(v)
+    /// The height at the centre of cell `(i, j)`, which decides a saddle.
+    fn centre(&self, dc: &DropCutter, i: usize, j: usize) -> Result<f64, DropError> {
+        height(dc, self.node(i, j) + Vec2::new(0.5 * self.h, 0.5 * self.h))
     }
 
     /// The ids of the edges of cell `(i, j)`, counter-clockwise from its bottom: edge k runs
@@ -310,7 +321,7 @@ impl Net {
 
     /// The closed contours of the level at `limit`, each with the blocked side on its left, as
     /// points free for the vertex cutter beside the boundary, in the order of their first edge.
-    pub fn contours(&mut self, cut: &Cutters, limit: f64) -> Result<Vec<Vec<Vec2>>, PlaceError> {
+    pub fn contours(&self, cut: &Cutters, limit: f64) -> Result<Vec<Vec<Vec2>>, PlaceError> {
         // Contour segments, from the edge where the blocked side is left behind (going
         // counter-clockwise round the cell) to the edge where it is met again.
         let mut next: BTreeMap<usize, usize> = BTreeMap::new();

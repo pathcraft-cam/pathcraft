@@ -336,12 +336,9 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
     })?;
 
     let zigzag = r.pattern == FacingPattern::Zigzag;
-    let mut chains: Vec<Vec<Vec3>> = Vec::new();
-    // The chain being built, and whether it may continue with the next pass (it ended at the end
-    // of the last interval of its pass).
-    let mut open: Option<Vec<Vec3>> = None;
-    let mut joinable = false;
-    let mut gaps: Vec<(Vec2, Vec2)> = Vec::new();
+    // The intervals to trace, in the order they are cut: (interval within its pass, intervals of
+    // the pass, from, to).
+    let mut lines: Vec<(usize, usize, Vec2, Vec2)> = Vec::new();
     let mut forward = true;
     for intervals in passes.iter().filter(|p| !p.is_empty()) {
         let mut ordered: Vec<(Vec2, Vec2)> = intervals.clone();
@@ -353,49 +350,79 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
         }
         let count = ordered.len();
         for (k, &(p, q)) in ordered.iter().enumerate() {
-            ctx.checkpoint()?;
-            let t: Traced = surf.trace(p, q, spacing).map_err(drop_err)?;
-            gaps.extend(t.gaps.iter().copied());
-            let n_runs = t.runs.len();
-            for (j, run) in t.runs.into_iter().enumerate() {
-                let first_here = k == 0 && j == 0 && t.from_start;
-                let mut joined = false;
-                if zigzag
-                    && first_here
-                    && joinable
-                    && let Some(chain) = open.as_mut()
-                    && let (Some(&end), Some(&start)) = (chain.last(), run.first())
-                    && inside(&rings, end.xy(), start.xy())
-                {
-                    let c = surf
-                        .trace(end.xy(), start.xy(), spacing)
-                        .map_err(drop_err)?;
-                    if c.from_start
-                        && c.to_end
-                        && c.runs.len() == 1
-                        && let Some(link) = c.runs.into_iter().next()
-                    {
-                        // The link's ends are the chain's end and the run's start.
-                        let inner = link.get(1..link.len().saturating_sub(1)).unwrap_or(&[]);
-                        chain.extend_from_slice(inner);
-                        chain.extend(run.iter().copied());
-                        joined = true;
-                    }
-                }
-                if !joined {
-                    if let Some(done) = open.take() {
-                        chains.push(done);
-                    }
-                    open = Some(run);
-                }
-                joinable = k + 1 == count && j + 1 == n_runs && t.to_end;
-            }
-            if n_runs == 0 {
-                joinable = false;
-            }
+            lines.push((k, count, p, q));
         }
         if zigzag {
             forward = !forward;
+        }
+    }
+    // Each interval traced on its own (on several cores, `crate::par`), with a budget of its
+    // own; the shared budget, the floored count and the joins between passes are then taken in
+    // order below, so the result is the sequential one. An interval whose own trace failed, or
+    // that would overrun what the intervals before it left of the shared budget, is traced again
+    // in order with that budget, which gives exactly the sequential error.
+    let traced = crate::par::map_until(
+        &lines,
+        |&(_, _, p, q)| -> Result<Option<surface::Fork>, StrategyError> {
+            ctx.checkpoint()?;
+            Ok(surf.fork().trace_alone(p, q, spacing))
+        },
+        |r| !matches!(r, Ok(Some(_))),
+    );
+
+    let mut chains: Vec<Vec<Vec3>> = Vec::new();
+    // The chain being built, and whether it may continue with the next pass (it ended at the end
+    // of the last interval of its pass).
+    let mut open: Option<Vec<Vec3>> = None;
+    let mut joinable = false;
+    let mut gaps: Vec<(Vec2, Vec2)> = Vec::new();
+    for (&(k, count, p, q), done) in lines.iter().zip(traced) {
+        let t: Traced = match done {
+            Some(Err(e)) => return Err(e),
+            Some(Ok(Some(f))) if surf.absorb(p, q, spacing, &f) => f.traced,
+            Some(Ok(_)) => surf.trace(p, q, spacing).map_err(drop_err)?,
+            None => {
+                ctx.checkpoint()?;
+                surf.trace(p, q, spacing).map_err(drop_err)?
+            }
+        };
+        gaps.extend(t.gaps.iter().copied());
+        let n_runs = t.runs.len();
+        for (j, run) in t.runs.into_iter().enumerate() {
+            let first_here = k == 0 && j == 0 && t.from_start;
+            let mut joined = false;
+            if zigzag
+                && first_here
+                && joinable
+                && let Some(chain) = open.as_mut()
+                && let (Some(&end), Some(&start)) = (chain.last(), run.first())
+                && inside(&rings, end.xy(), start.xy())
+            {
+                let c = surf
+                    .trace(end.xy(), start.xy(), spacing)
+                    .map_err(drop_err)?;
+                if c.from_start
+                    && c.to_end
+                    && c.runs.len() == 1
+                    && let Some(link) = c.runs.into_iter().next()
+                {
+                    // The link's ends are the chain's end and the run's start.
+                    let inner = link.get(1..link.len().saturating_sub(1)).unwrap_or(&[]);
+                    chain.extend_from_slice(inner);
+                    chain.extend(run.iter().copied());
+                    joined = true;
+                }
+            }
+            if !joined {
+                if let Some(done) = open.take() {
+                    chains.push(done);
+                }
+                open = Some(run);
+            }
+            joinable = k + 1 == count && j + 1 == n_runs && t.to_end;
+        }
+        if n_runs == 0 {
+            joinable = false;
         }
     }
     if let Some(done) = open.take() {

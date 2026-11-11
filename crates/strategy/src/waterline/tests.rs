@@ -774,3 +774,51 @@ fn a_slope_limit_keeps_the_levels_whose_loops_reach_steep_facets() {
     let e = super::plan(&none, &c, &part).unwrap_err();
     assert_eq!(e.code, code::NOTHING_TO_CUT, "{e:?}");
 }
+
+// ---- Several cores (M2e.12) ----
+
+#[test]
+fn the_loops_are_the_same_on_any_number_of_threads() {
+    // A freeform bump with ripples, three cutters, leads, climb and conventional, levels at the
+    // flats, a slope limit (open pieces), and a pocket with an island.
+    let part = height_field(15.0, 30, |x, y| {
+        2.0 + 6.0 / (1.0 + (x * x + y * y) / 30.0) + 0.5 * m::cos(0.6 * x + 0.3 * y)
+    });
+    let st = stock(16.0, 9.0);
+    for (cutter, direction) in [
+        (Cutter::Flat { d: 6.0 }, CutDirection::Climb),
+        (Cutter::Ball { d: 6.0 }, CutDirection::Conventional),
+        (Cutter::Bull { d: 6.0, r: 1.0 }, CutDirection::Climb),
+    ] {
+        let mut c = ctx(st, cutter, step(1.0));
+        c.wants_leads = true;
+        let mut w = Waterline {
+            direction,
+            ..Waterline::default()
+        };
+        let p = crate::par::testing::same_on_any_threads(|| super::plan(&w, &c, &part)).unwrap();
+        assert!(p.toolpath.chains.len() > 5);
+        w.slope = Some(Slope {
+            min_deg: Some(30.0),
+            max_deg: None,
+        });
+        crate::par::testing::same_on_any_threads(|| super::plan(&w, &c, &part)).unwrap();
+    }
+    let island = pocket_with_island();
+    let c = ctx(stock(25.0, 10.0), Cutter::Flat { d: 4.0 }, step(2.0));
+    let w = Waterline {
+        flat_levels: true,
+        ..Waterline::default()
+    };
+    crate::par::testing::same_on_any_threads(|| super::plan(&w, &c, &island)).unwrap();
+}
+
+#[test]
+fn on_one_thread_a_cancel_stops_the_waterline_at_its_checkpoint() {
+    let part = hemisphere(10.0, 48, 12);
+    let c = ctx(stock(14.0, 12.0), Cutter::Ball { d: 6.0 }, step(2.0));
+    let n = crate::par::testing::cancels_where_counted(&c, |c| {
+        super::plan(&Waterline::default(), c, &part)
+    });
+    assert!(n > 10, "{n}");
+}

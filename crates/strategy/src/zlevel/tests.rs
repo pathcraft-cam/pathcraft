@@ -1028,3 +1028,45 @@ fn rest_roughing_errors() {
     let e = check(&again, code::NOTHING_TO_CUT, at("/kind/zlevel/rest"));
     assert!(e.message.contains("left no material"), "{}", e.message);
 }
+
+// ---- Several cores (M2e.12) ----
+
+#[test]
+fn the_levels_are_the_same_on_any_number_of_threads() {
+    // A dome with an allowance (unreachable pieces reported), zigzag and offset clearing, a
+    // mushroom (an overhang), and rest roughing after a rough.
+    let (part, c) = dome_case();
+    for pattern in [PocketPattern::Offset, PocketPattern::Zigzag] {
+        let z = ZLevel {
+            pattern,
+            stepover: 0.5,
+            ..ZLevel::default()
+        };
+        let p = crate::par::testing::same_on_any_threads(|| plan(&z, &c, &part)).unwrap();
+        assert!(p.toolpath.chains.len() > 10);
+    }
+    let mushroom = mushroom();
+    let b = mushroom.bbox();
+    let stock = Aabb3 {
+        min: v3(b.min.x - 2.0, b.min.y - 2.0, b.min.z),
+        max: v3(b.max.x + 2.0, b.max.y + 2.0, b.max.z + 1.0),
+    };
+    crate::par::testing::same_on_any_threads(|| {
+        plan(&ZLevel::default(), &ctx(stock, heights(0.2)), &mushroom)
+    })
+    .unwrap();
+    let (part, c, rough) = rest_case();
+    let rc = rest_ctx(&c, 3.0, 0.5, vec![cut_of(&c, &rough)]);
+    let rest = ZLevel {
+        rest: true,
+        ..ZLevel::default()
+    };
+    crate::par::testing::same_on_any_threads(|| plan(&rest, &rc, &part)).unwrap();
+}
+
+#[test]
+fn on_one_thread_a_cancel_stops_the_levels_at_their_checkpoint() {
+    let (part, c, _) = rest_case();
+    let n = crate::par::testing::cancels_where_counted(&c, |c| plan(&ZLevel::default(), c, &part));
+    assert!(n > 20, "{n}");
+}

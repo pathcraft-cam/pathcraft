@@ -1424,7 +1424,7 @@ it: the oracle verifies every program on the platform that produced it.
 | Source of nondeterminism | Rule |
 |---|---|
 | Hash-map iteration | No `HashMap`/`HashSet` iteration in anything that influences output. Use `BTreeMap`/`IndexMap`. Enforced by the `disallowed-types` list of the workspace `clippy.toml`, with an allow-attribute and comment where only lookup is used. |
-| Parallelism | `rayon` only as `par_iter().map(pure).collect()` (order-preserving). No parallel float reductions. `xtask golden` runs each case with `RAYON_NUM_THREADS=1` and `=8` and compares bytes. |
+| Parallelism | `rayon` only as `par_iter().map(pure).collect()` (order-preserving, `strategy::par`). No parallel float reductions; budgets, counts and orders that accumulate across items are evaluated sequentially over the ordered results. `xtask golden` runs each case with `RAYON_NUM_THREADS=1` and `=8` and compares bytes. |
 | Transcendentals | `sin/cos/atan2/sqrt…`: `sqrt` is IEEE-exact. Everything else goes through the `libm` crate (pure Rust), wrapped in `geom::m`, never `f64::sin`. Platform libm results differ in the last ulp. `disallowed-methods` enforces this. |
 | Dependencies | A dependency that influences output (offset kernels, geometry, import) is audited for `std` transcendental calls before it is adopted, and the audit is recorded in `ATTRIBUTION.md`. One that uses them is fixed upstream, forked, or kept out of output-affecting code. The cross-platform golden comparison catches any slip. truck (STEP import, §3) uses them while it converts the file and is used as it is (accepted for v1, D51); none of its float results reaches a STEP part's mesh, which PathCraft computes itself. Goldens use parts generated in code. |
 | FMA / fast-math | Rust never fuses implicitly. `mul_add` is banned outside `geom::m`. |
@@ -1449,8 +1449,12 @@ Linux x86_64 run is on.
 * Rules for those crates: no `std::fs`, `std::net`, `std::process`, `std::thread::spawn`, or
   `std::time::Instant` (no wall-clock time at all: `Host` offers only `read` and `write`; a
   report that needs the time would get it through a `Host` method). No C/C++ build
-  dependencies (no `cc`, no `bindgen`), and no `getrandom`. No PathCraft crate uses `rayon`
-  yet; when one does, it sits behind a default-on `parallel` feature, which is off for wasm.
+  dependencies (no `cc`, no `bindgen`), and no `getrandom`. `rayon` sits behind the default-on
+  `parallel` feature of `pathcraft-strategy` (forwarded by `pathcraft-engine`), and is a
+  dependency of native targets only, so a wasm32 build runs the same loops in order, feature on
+  or off, and starts no thread. `strategy::par` is PathCraft's only use of it: independent
+  items (raster passes, waterline levels, Z-level faces) mapped in order, everything that
+  accumulates across them taken in order afterwards (§10).
 * I/O is bytes in and bytes out (`&[u8]` importers, `Host` trait in engine).
 * **Native-only features.** A portable crate may have a feature that only native builds turn on,
   listed as `native_features` in its `[package.metadata.pathcraft]`: `step` in
