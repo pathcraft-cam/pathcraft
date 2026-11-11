@@ -28,7 +28,7 @@ const CENTRE: [f64; 3] = [0.0, 0.0, 10.0];
 const BALL_R: f64 = 3.0;
 
 /// The job of a corpus part, its part's path made relative to the repository root.
-fn job_value(name: &str) -> Value {
+pub(crate) fn job_value(name: &str) -> Value {
     let path = format!("corpus/{name}/job.json");
     let text = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -93,7 +93,7 @@ fn cuts(program: &pathcraft_ir::Program, op: &str) -> Vec<(Vec3, Vec3, Shape)> {
 /// shallower than 45° and waterline at step-down 0.8 mm where it is steeper, down to the block
 /// top. The waterline's step-down keeps its passes at most 1.0 mm apart along the sphere where
 /// it starts (0.8 / sin 45° · 25 / 28 mm), so it declares no larger scallop than the raster.
-fn d53_job() -> Value {
+pub(crate) fn d53_job() -> Value {
     let mut job = job_value("17-hemisphere-r25");
     let top = job["setups"][0]["stock"]["shape"]["box"]["max"][2]
         .as_f64()

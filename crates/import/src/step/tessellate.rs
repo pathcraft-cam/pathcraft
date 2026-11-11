@@ -13,6 +13,7 @@ use super::model::Index;
 use super::model::Part;
 use super::shorten;
 use super::work::Work;
+use pathcraft_geom::Cancel;
 use std::any::Any;
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
@@ -107,9 +108,11 @@ pub(super) fn solids(
     tolerance: f64,
     scale: f64,
     limits: &Limits,
+    cancel: &Cancel,
 ) -> Result<(Vec<SolidMesh>, u64), StepError> {
     let truck = guarded(|| convert(data, part))??;
-    let mut work = Work::new(limits.max_work);
+    cancel.check().map_err(|_| StepError::Cancelled)?;
+    let mut work = Work::cancellable(limits.max_work, cancel.clone());
     let mut out = Vec::with_capacity(part.solids.len());
     for (solid, shell) in part.solids.iter().zip(&truck) {
         let brep = Brep::read(index, solid)?;

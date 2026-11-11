@@ -431,6 +431,7 @@ fn facing_end_to_end() {
         wants_leads: false,
         helix_r: None,
         material: None,
+        cancel: Default::default(),
     };
     let f = Facing {
         stepover: 0.6,

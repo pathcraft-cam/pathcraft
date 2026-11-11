@@ -10,10 +10,18 @@
 //! applied in the frame that asked for it, and otherwise leaves it running for
 //! [`Worker::poll`]. A dispatcher whose thread has gone answers with an error, never not at all.
 //!
+//! **Cancel** (M2e.9). Each command [`Worker::start`] leaves running carries a fresh
+//! cancellation token ([`Cancel`]); [`Dispatch::cancel`] sets it from the UI thread, and the
+//! engine stops at its next checkpoint with `cancelled`, having changed nothing. A cancel after
+//! the command finished sets a token nothing reads any more, so it has no effect; the next
+//! command gets a token of its own. While the command runs the oracle, which checks no token,
+//! [`Dispatch::cancel_waits_for`] says so.
+//!
 //! The thread ends when the [`Worker`] is dropped and its command, if any, is done;
 //! [`WorkerThread::finish`] joins it then, and gives up waiting for one that still runs (the
 //! process ends it: files are written atomically, so nothing is left half-written).
 
+use pathcraft_engine::Cancel;
 use pathcraft_engine::CommandError;
 use pathcraft_ui_egui::Dispatch;
 use pathcraft_ui_egui::Started;
@@ -38,14 +46,22 @@ type Answer = Result<Value, CommandError>;
 struct Request {
     id: String,
     params: Value,
+    cancel: Cancel,
+}
+
+/// What runs commands on the engine's thread: the registry and its session, which take each
+/// command's cancellation token.
+pub trait Engine {
+    /// Runs command `id`; `cancel` is the token the UI may set while it runs.
+    fn run(&mut self, id: &str, params: Value, cancel: Cancel) -> Answer;
 }
 
 /// The UI's end: a `Dispatch` that hands every command to the engine's thread.
 pub struct Worker {
     requests: mpsc::Sender<Request>,
     answers: mpsc::Receiver<Answer>,
-    /// The command [`Worker::start`] left running.
-    running: Option<String>,
+    /// The command [`Worker::start`] left running, and its cancellation token.
+    running: Option<(String, Cancel)>,
     grace: Duration,
 }
 
@@ -60,7 +76,7 @@ pub struct WorkerThread {
 /// not be `Send`); `start` waits `grace` for a command before it is left running.
 pub fn spawn<D, F>(make: F, grace: Duration) -> std::io::Result<(Worker, WorkerThread)>
 where
-    D: Dispatch + 'static,
+    D: Engine + 'static,
     F: FnOnce() -> D + Send + 'static,
 {
     let (requests, inbox) = mpsc::channel::<Request>();
@@ -73,7 +89,7 @@ where
             let _ended = ended_tx;
             let mut engine = make();
             while let Ok(r) = inbox.recv() {
-                let answer = engine.invoke(&r.id, r.params);
+                let answer = engine.run(&r.id, r.params, r.cancel);
                 // The UI has gone: nothing waits for the answer.
                 if outbox.send(answer).is_err() {
                     break;
@@ -105,7 +121,7 @@ fn stopped(id: &str) -> CommandError {
 impl Worker {
     /// `command_running` for `id` while a started command has not been polled yet.
     fn waits(&self, id: &str) -> Option<CommandError> {
-        self.running.as_ref().map(|r| {
+        self.running.as_ref().map(|(r, _)| {
             CommandError::new(
                 COMMAND_RUNNING,
                 format!("{id} did not run: {r} is still running; try again when it is done"),
@@ -113,11 +129,12 @@ impl Worker {
         })
     }
 
-    fn send(&self, id: &str, params: Value) -> Result<(), CommandError> {
+    fn send(&self, id: &str, params: Value, cancel: Cancel) -> Result<(), CommandError> {
         self.requests
             .send(Request {
                 id: id.to_owned(),
                 params,
+                cancel,
             })
             .map_err(|_| stopped(id))
     }
@@ -128,7 +145,8 @@ impl Dispatch for Worker {
         if let Some(e) = self.waits(id) {
             return Err(e);
         }
-        self.send(id, params)?;
+        // The shell waits for it: nothing can cancel it.
+        self.send(id, params, Cancel::never())?;
         self.answers.recv().unwrap_or_else(|_| Err(stopped(id)))
     }
 
@@ -136,13 +154,14 @@ impl Dispatch for Worker {
         if let Some(e) = self.waits(id) {
             return Started::Done(Err(e));
         }
-        if let Err(e) = self.send(id, params) {
+        let cancel = Cancel::new();
+        if let Err(e) = self.send(id, params, cancel.clone()) {
             return Started::Done(Err(e));
         }
         match self.answers.recv_timeout(self.grace) {
             Ok(answer) => Started::Done(answer),
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                self.running = Some(id.to_owned());
+                self.running = Some((id.to_owned(), cancel));
                 Started::Running
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => Started::Done(Err(stopped(id))),
@@ -150,7 +169,7 @@ impl Dispatch for Worker {
     }
 
     fn poll(&mut self) -> Option<Result<Value, CommandError>> {
-        let id = self.running.clone()?;
+        let id = self.running.as_ref()?.0.clone();
         match self.answers.try_recv() {
             Ok(answer) => {
                 self.running = None;
@@ -162,6 +181,24 @@ impl Dispatch for Worker {
                 Some(Err(stopped(&id)))
             }
         }
+    }
+
+    fn can_cancel(&self) -> bool {
+        true
+    }
+
+    fn cancel(&mut self) -> bool {
+        match &self.running {
+            Some((_, token)) => {
+                token.set();
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn cancel_waits_for(&self) -> Option<&'static str> {
+        self.running.as_ref()?.1.unchecked_now()
     }
 }
 

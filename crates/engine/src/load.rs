@@ -213,7 +213,8 @@ pub(crate) fn load_part(
             Ok((PartGeom::Drawing { curves, z }, diags))
         }
         PartFormat::Step => {
-            let (mesh, d, _) = import_step(&path, &bytes, UnitsIn::Given(part.units_in_file))
+            let units = UnitsIn::Given(part.units_in_file);
+            let (mesh, d, _) = import_step(&path, &bytes, units, &ctx.cancel)
                 .map_err(|e| unsupported_here(e, loaded.locate(&format!("{at}/format"))))?;
             diags.extend(d);
             Ok((PartGeom::Solid(transform(&mesh, &part.transform)?), diags))
@@ -502,6 +503,7 @@ pub(crate) fn import_step(
     path: &str,
     bytes: &[u8],
     units: UnitsIn,
+    cancel: &crate::Cancel,
 ) -> Result<(Mesh, Vec<Diagnostic>, pathcraft_job::Units), CommandError> {
     use pathcraft_import::step;
     let at_line = |line: Option<usize>| Location::File {
@@ -518,8 +520,11 @@ pub(crate) fn import_step(
         step::StepError::UnitsMismatch { file, .. } => Some(*file),
         _ => None,
     };
-    let read = |u| step::read(bytes, u, step::Limits::default());
+    let read = |u| step::read_cancellable(bytes, u, step::Limits::default(), cancel);
     let ((mesh, report), read) = read_in(units, read, stated).map_err(|e| {
+        if e == step::StepError::Cancelled {
+            return crate::cancelled();
+        }
         CommandError::new(code::IMPORT_FAILED, format!("{path}: {e}")).at(at_line(line(&e)))
     })?;
     let mut diags = vec![Diagnostic::new(
@@ -556,6 +561,7 @@ pub(crate) fn import_step(
     path: &str,
     _bytes: &[u8],
     _units: UnitsIn,
+    _cancel: &crate::Cancel,
 ) -> Result<(Mesh, Vec<Diagnostic>, pathcraft_job::Units), CommandError> {
     Err(CommandError::new(
         code::UNSUPPORTED,

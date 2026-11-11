@@ -46,6 +46,7 @@ fn ctx(stock: Aabb3, cutter: Cutter, heights: Heights) -> Context {
         wants_leads: false,
         helix_r: None,
         material: None,
+        cancel: Default::default(),
     }
 }
 

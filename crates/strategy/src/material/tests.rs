@@ -863,6 +863,7 @@ fn a_planned_pocket_leaves_its_island_and_its_surroundings() {
         wants_leads: false,
         helix_r: None,
         material: None,
+        cancel: Default::default(),
     };
     for pattern in [PocketPattern::Offset, PocketPattern::Zigzag] {
         let kind = OpKind::Pocket(Pocket {

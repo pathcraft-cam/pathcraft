@@ -455,3 +455,95 @@ fn the_engine_thread_never_holds_the_window() {
     drop(w);
     thread.finish(std::time::Duration::from_secs(5)).unwrap();
 }
+
+/// Cancel on the engine's thread (M2e.9): a `job.run` of `17-hemisphere-r25` cancelled in its
+/// strategy stage returns `cancelled` promptly, the session keeps no program, and the thread
+/// runs the next command normally. A cancel with nothing running, or after the result is in,
+/// does nothing.
+#[test]
+// The test times how long a cancel takes; no time reaches a result.
+#[allow(clippy::disallowed_methods)]
+fn cancel_stops_a_long_calculation_on_the_engine_thread() {
+    let (mut w, thread) = worker::spawn(library_engine, std::time::Duration::ZERO).unwrap();
+    assert!(w.can_cancel());
+    assert!(!w.cancel(), "nothing runs");
+    w.invoke("job.open", json!({ "path": corpus("17-hemisphere-r25") }))
+        .unwrap();
+    assert!(matches!(
+        w.start("job.run", json!({ "session": true })),
+        pathcraft_ui_egui::Started::Running
+    ));
+    // Well into the Z-level roughing, which takes about 28 s in a release build.
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert!(w.poll().is_none());
+    assert_eq!(w.cancel_waits_for(), None);
+    let t = std::time::Instant::now();
+    assert!(w.cancel());
+    let result = loop {
+        if let Some(r) = w.poll() {
+            break r;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    };
+    let latency = t.elapsed();
+    println!("cancel latency in the strategy stage: {latency:?}");
+    assert_eq!(result.unwrap_err().code, pathcraft_engine::code::CANCELLED);
+    assert!(latency < std::time::Duration::from_secs(2), "{latency:?}");
+    // Nothing of the calculation is in the session: the scene has no toolpath.
+    let scene = run_long(&mut w, "view.scene", json!({ "session": true })).unwrap();
+    assert!(scene["value"]["toolpath"].is_null(), "{}", scene["value"]);
+    // The thread runs the next command normally, with a fresh token.
+    w.invoke(
+        "job.open",
+        json!({ "path": corpus("01-block"), "discard": true }),
+    )
+    .unwrap();
+    let ran = run_long(&mut w, "job.run", json!({ "session": true })).unwrap();
+    assert!(ran["value"]["files"].is_array());
+    assert!(!w.cancel(), "a cancel after the result is in does nothing");
+    drop(w);
+    thread.finish(std::time::Duration::from_secs(5)).unwrap();
+}
+
+/// The shell over the engine's thread: Calculate all on the hemisphere, then the overlay's
+/// Cancel; the shell is idle again within a second or two, with no program, and says so.
+#[test]
+fn the_overlay_cancels_on_the_engine_thread() {
+    let (w, thread) = worker::spawn(library_engine, worker::GRACE).unwrap();
+    let dialog = pathcraft_ui_egui::harness::FakeDialog::default();
+    dialog.pick(&corpus("17-hemisphere-r25"));
+    let mut h = harness(Shell::new(Box::new(w)).with_dialog(Box::new(dialog)));
+    let idle = |h: &mut pathcraft_ui_egui::harness::Harness<'_, Shell>| {
+        for _ in 0..5000 {
+            if !h.state().busy() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            h.step();
+        }
+        panic!("still busy");
+    };
+    h.get_by_label("Open…").click();
+    h.step();
+    assert!(h.state().log().iter().any(|r| r.id == "job.open"));
+    // The 3D view loads the part (view.scene) on the engine's thread too.
+    h.step();
+    idle(&mut h);
+    h.step();
+    h.get_by_label("Calculate all").click();
+    h.step();
+    h.step();
+    assert!(h.state().busy());
+    h.get_by_label("Calculating toolpaths…");
+    h.get_by_label(pathcraft_ui_egui::busy::CANCEL).click();
+    h.step();
+    idle(&mut h);
+    assert!(h.state().program_files("top").is_empty());
+    let last = h.state().log().iter().rfind(|r| r.id == "job.run").unwrap();
+    assert_eq!(
+        last.error.as_ref().map(|e| e.0.as_str()),
+        Some(pathcraft_engine::code::CANCELLED)
+    );
+    drop(h);
+    thread.finish(std::time::Duration::from_secs(5)).unwrap();
+}

@@ -14,6 +14,8 @@ pub mod code {
     /// A value this build does not implement yet.
     pub const UNSUPPORTED: &str = "unsupported";
     pub const TOO_LARGE: &str = "too_large";
+    /// A command stopped by its cancellation token (`geom::cancel`).
+    pub use pathcraft_geom::cancel::CANCELLED;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
