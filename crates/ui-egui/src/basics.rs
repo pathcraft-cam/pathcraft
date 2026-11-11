@@ -402,6 +402,7 @@ impl Shell {
             }
         };
         let mut answer = None;
+        let busy = self.busy_reason();
         let modal = egui::Modal::new(egui::Id::unique("unsaved_prompt"))
             .frame(
                 egui::Frame::new()
@@ -423,19 +424,36 @@ impl Shell {
                 }
                 ui.add_space(theme::space::M);
                 ui.horizontal(|ui| {
+                    // Saving waits while a long command runs (M2e.8), and so does going on
+                    // without saving to anything but closing, which runs no command.
                     let save = ui
-                        .add(ActionButton::new(SAVE_CHANGES).icon(Icon::Save).primary())
+                        .add_enabled(
+                            busy.is_none(),
+                            ActionButton::new(SAVE_CHANGES).icon(Icon::Save).primary(),
+                        )
                         .on_hover_text(if has_file {
                             "Runs job.save, then goes on"
                         } else {
                             "Asks where to save the job (Save as…), runs job.save, then goes on"
                         });
+                    let save = match &busy {
+                        Some(why) => save.on_disabled_hover_text(why.as_str()),
+                        None => save,
+                    };
                     if save.clicked() {
                         answer = Some(SAVE_CHANGES);
                     }
+                    let skip_waits = busy.as_ref().filter(|_| then != Replace::Close);
                     let skip = ui
-                        .add(ActionButton::new(DONT_SAVE).icon(Icon::Remove))
+                        .add_enabled(
+                            skip_waits.is_none(),
+                            ActionButton::new(DONT_SAVE).icon(Icon::Remove),
+                        )
                         .on_hover_text("Goes on without saving: the edits are discarded");
+                    let skip = match skip_waits {
+                        Some(why) => skip.on_disabled_hover_text(why.as_str()),
+                        None => skip,
+                    };
                     if skip.clicked() {
                         answer = Some(DONT_SAVE);
                     }

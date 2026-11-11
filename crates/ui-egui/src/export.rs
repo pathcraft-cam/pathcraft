@@ -181,7 +181,12 @@ impl Shell {
             self.panel.last_export = Some(Err(text));
             return;
         }
-        self.calculate(vec![ask.setup.clone()]);
+        self.calculate_then(vec![ask.setup.clone()], Some(ask));
+    }
+
+    /// The export *Recalculate* asked for, once the calculation is done: what the oracle passed
+    /// is exported; otherwise the Messages and Export tabs say why nothing was.
+    pub(crate) fn after_recalculate(&mut self, ask: Ask) {
         self.begin(Scope::Export(ask.setup.clone()));
         match self.export_block() {
             None => match ask.via {

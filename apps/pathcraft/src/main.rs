@@ -4,9 +4,10 @@
 //! The app supplies what the shell must not own: the desktop `Host` (files by absolute path,
 //! atomic writes), the machine library, the native file dialogs and the settings store with the
 //! recent files (M2b.5), the fonts, the window icon (drawn in code), the clock that bounds a
-//! frame's playback work (M2e.2, [`FrameClock`]), and the
+//! frame's playback work (M2e.2, [`FrameClock`]), the
 //! last-resort panic guard around every command (§13): an escaped panic becomes `internal_panic` with a local crash report, the
-//! session is cleared, and nothing is written.
+//! session is cleared, and nothing is written; and the engine's own thread, which runs every
+//! command in order so that a long one does not hold the window (M2e.8, [`worker`]).
 #![forbid(unsafe_code)]
 #![deny(
     clippy::unwrap_used,
@@ -26,6 +27,7 @@ mod fonts;
 mod host;
 mod icon;
 mod settings;
+mod worker;
 
 /// The shell's work clock (`pathcraft_ui_egui::WorkClock`): seconds since the app started, to
 /// stop a frame's playback work at its budget. It decides only how much a frame does, never what
@@ -204,14 +206,29 @@ fn main() -> ExitCode {
     for n in &notices {
         eprintln!("pathcraft: warning: {n}");
     }
-    let engine = GuardedEngine {
+    // The engine runs on its own thread (M2e.8); without one, on the UI thread as before.
+    let fallback = machines.clone();
+    let make = move || GuardedEngine {
         registry: Registry::new(),
         ctx: Ctx::new(Box::new(host::DesktopHost), machines),
+    };
+    let (engine, engine_thread): (Box<dyn Dispatch>, _) = match worker::spawn(make, worker::GRACE) {
+        Ok((w, t)) => (Box::new(w), Some(t)),
+        Err(e) => {
+            notices.push(format!(
+                "no thread for the engine ({e}): long commands hold the window while they run"
+            ));
+            let engine = GuardedEngine {
+                registry: Registry::new(),
+                ctx: Ctx::new(Box::new(host::DesktopHost), fallback),
+            };
+            (Box::new(engine), None)
+        }
     };
     // Native dialogs (M2b.5): rfd tells failures only to the `log` crate.
     dialog::install_capture();
     // The file manager behind the export toast's Show folder (M2b.23).
-    let mut ui = Shell::new(Box::new(engine))
+    let mut ui = Shell::new(engine)
         .with_dialog(Box::new(dialog::NativeDialog))
         .with_file_manager(Box::new(folder::NativeFolders))
         .with_work_clock(Box::new(FrameClock::start()));
@@ -268,8 +285,14 @@ fn main() -> ExitCode {
             }),
         )
     }));
-    // The window is gone: close the control channel's connections and join its threads.
+    // The window is gone: close the control channel's connections and join its threads, then
+    // the engine's (a command still running ends with the process).
     drop(control);
+    if let Some(t) = engine_thread
+        && let Err(e) = t.finish(std::time::Duration::from_secs(2))
+    {
+        eprintln!("pathcraft: {e}");
+    }
     match result {
         Ok(Ok(())) => ExitCode::SUCCESS,
         Ok(Err(e)) => {

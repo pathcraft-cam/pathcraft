@@ -84,16 +84,18 @@ impl Shell {
         // The tabs, with the button that collapses the panel to them (M2b.9).
         self.bottom_tabs(ui);
         ui.add_space(theme::space::XS);
+        // Locating a finding or a message waits while a long command runs (M2e.8); the
+        // G-code and the Commands run nothing.
         match self.bottom {
-            BottomTab::Verify => {
+            BottomTab::Verify => self.busy_region(ui, |shell, ui| {
                 egui::ScrollArea::vertical()
                     .id_salt("verify_scroll")
                     .auto_shrink([false, false])
-                    .show(ui, |ui| self.verify_ui(ui));
-            }
+                    .show(ui, |ui| shell.verify_ui(ui));
+            }),
             BottomTab::Gcode => self.gcode_ui(ui),
             BottomTab::Commands => self.commands_ui(ui),
-            BottomTab::Messages => self.messages_ui(ui),
+            BottomTab::Messages => self.busy_region(ui, |shell, ui| shell.messages_ui(ui)),
         }
     }
 

@@ -8,6 +8,11 @@
 //! [`Shell::call`], the same guarded `Dispatch` every UI action uses, and is logged in the
 //! Commands tab like one.
 //!
+//! While a long command runs (M2e.8, [`crate::busy`]), `command.run` and every request after it
+//! wait in order until it is done; `ui.state` and `ui.screenshot` before them are answered at
+//! once, `ui.state` with its `busy`. A `command.run` of a long command ([`crate::busy::LONG`])
+//! starts as the UI's do and is answered once it is done, so the window stays live.
+//!
 //! Waking the UI: [`Outbox::submit`] queues the request and calls `request_repaint` on the egui
 //! context, which the inbox records on its first frame; requests sent before that frame wait in
 //! the queue for it.
@@ -17,7 +22,6 @@ use egui::ColorImage;
 use egui::Context;
 use egui::ScreenshotCallback;
 use egui::ViewportCommand;
-use pathcraft_engine::code::NO_OPEN_JOB;
 use pathcraft_engine::commands::render::Image;
 use pathcraft_engine::commands::render::encode_png;
 use serde_json::Value;
@@ -129,6 +133,9 @@ impl Outbox {
 /// The UI thread's end: runs queued requests at the start of each frame.
 pub struct Inbox {
     rx: mpsc::Receiver<Pending>,
+    /// Requests taken while a long command ran that wait for it, in arrival order (at most
+    /// [`MAX_QUEUED`]).
+    held: std::collections::VecDeque<Pending>,
     waker: Waker,
     /// Ticket, the frame it was requested in, the reply.
     screenshots: Vec<(u64, u64, mpsc::Sender<Reply>)>,
@@ -152,6 +159,7 @@ pub fn channel() -> (Outbox, Inbox) {
         },
         Inbox {
             rx,
+            held: std::collections::VecDeque::new(),
             waker,
             screenshots: Vec::new(),
             captured_tx,
@@ -173,20 +181,39 @@ impl Inbox {
             }
         }
         self.frame = self.frame.wrapping_add(1);
-        // The shell's own first-frame command goes first, as without a control channel.
+        // The shell's own first-frame command goes first, as without a control channel; then a
+        // long command's result, if it is in.
+        shell.controlled = true;
         shell.start();
+        shell.poll_long();
         self.deliver_screenshots(ctx);
         self.expire_screenshots(ctx);
         for _ in 0..MAX_PER_FRAME {
-            let Ok(p) = self.rx.try_recv() else {
-                return;
+            let held = if shell.busy() {
+                None
+            } else {
+                self.held.pop_front()
             };
+            let p = match held {
+                Some(p) => p,
+                None if shell.busy() && self.held.len() >= MAX_QUEUED => return,
+                None => match self.rx.try_recv() {
+                    Ok(p) => p,
+                    Err(_) => return,
+                },
+            };
+            // While a long command runs, a command waits, and so does everything after it.
+            let waits = matches!(p.request, UiRequest::CommandRun { .. }) || !self.held.is_empty();
+            if shell.busy() && waits {
+                self.held.push_back(p);
+                continue;
+            }
             match p.request {
+                UiRequest::CommandRun { id, params } if crate::busy::is_long(&id) => {
+                    shell.run_for_control(id, params, p.reply);
+                }
                 UiRequest::CommandRun { id, params } => {
-                    let reply = shell.call(&id, params).map_err(|e| {
-                        serde_json::to_value(&e)
-                            .unwrap_or_else(|_| error(&e.code, e.message.clone()))
-                    });
+                    let reply = crate::busy::reply_of(shell.call(&id, params));
                     // A client that went away no longer needs its answer.
                     let _ = p.reply.send(reply);
                 }
@@ -262,6 +289,11 @@ impl Inbox {
         }
     }
 
+    /// Requests waiting for a long command to finish.
+    pub fn held(&self) -> usize {
+        self.held.len()
+    }
+
     /// Screenshots requested and not yet captured.
     pub fn screenshots_waiting(&self) -> usize {
         self.screenshots.len()
@@ -296,8 +328,10 @@ pub fn screenshot_result(image: &ColorImage, pixels_per_point: f32) -> Reply {
 }
 
 /// The `ui.state` result: what the shell shows (tabs, setups, notices, the Messages tab, the
-/// Commands log) and the open job. The job is read with `job.get` through the shell's `Dispatch` without a log
-/// entry, because reading it changes nothing and is not a user action.
+/// Commands log, the long command under way) and the open job. The job is read with `job.get`
+/// through the shell's `Dispatch` without a log entry, because reading it changes nothing and is
+/// not a user action; while a long command runs, as it was when that started
+/// ([`Shell::read_open_job`]).
 pub fn ui_state(shell: &mut Shell) -> Value {
     let log: Vec<Value> = shell
         .log
@@ -312,11 +346,14 @@ pub fn ui_state(shell: &mut Shell) -> Value {
             })
         })
         .collect();
-    let (open_job, open_job_error) = match shell.dispatch.invoke("job.get", json!({})) {
-        Ok(v) => (v.get("value").cloned().unwrap_or(Value::Null), Value::Null),
-        Err(e) if e.code == NO_OPEN_JOB => (Value::Null, Value::Null),
-        Err(e) => (Value::Null, json!({ "code": e.code, "message": e.message })),
-    };
+    let (open_job, open_job_error) = shell.read_open_job();
+    let busy = shell.long.as_ref().map_or(Value::Null, |l| {
+        json!({
+            "command": l.id,
+            "doing": l.doing,
+            "seconds": (shell.now - l.since).max(0.0),
+        })
+    });
     json!({
         "ribbon_tab": shell.ribbon.label(),
         // The left panel is the job tree (M2b.17): one view, and the node selected in it.
@@ -334,6 +371,7 @@ pub fn ui_state(shell: &mut Shell) -> Value {
         "log": log,
         "open_job": open_job,
         "open_job_error": open_job_error,
+        "busy": busy,
     })
 }
 

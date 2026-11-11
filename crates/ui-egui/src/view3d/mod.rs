@@ -1001,11 +1001,16 @@ impl View3d {
             ui.add_enabled(ready, egui::Checkbox::new(&mut self.show_stock, "Stock"));
             crate::theme::divider(ui);
             let has_path = self.has_path();
-            let r = ui.add_enabled(has_path, ActionButton::new("Simulate").icon(Icon::Simulate));
-            let r = if has_path {
-                r.on_hover_text("Runs sim.stock: play the program back on the oracle's stock model")
-            } else {
-                r.on_disabled_hover_text("Calculate the program first")
+            // While a long command runs, Simulate waits for it (M2e.8).
+            let busy = crate::busy::reason(ui.ctx());
+            let enabled = has_path && busy.is_none();
+            let r = ui.add_enabled(enabled, ActionButton::new("Simulate").icon(Icon::Simulate));
+            let r = match busy {
+                _ if enabled => r.on_hover_text(
+                    "Runs sim.stock: play the program back on the oracle's stock model",
+                ),
+                Some(why) => r.on_disabled_hover_text(why),
+                None => r.on_disabled_hover_text("Calculate the program first"),
             };
             if r.clicked() {
                 action = Some(ViewAction::Simulate);

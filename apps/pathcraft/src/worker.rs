@@ -1,0 +1,190 @@
+//! The engine's own thread (M2e.8): the shell's `Dispatch` with the registry, its session and
+//! the panic guard on a worker thread, so a long command (`pathcraft_ui_egui::busy::LONG`) does
+//! not hold the window.
+//!
+//! The thread owns the dispatcher it builds and runs one command at a time from a queue, in the
+//! order sent, so the UI's and the control channel's commands keep their order and the session
+//! sees exactly the calls the synchronous path makes: the results are the same (architecture
+//! §10). [`Worker::invoke`] sends a command and waits for its answer (the shell invokes only
+//! while nothing runs); [`Worker::start`] waits at most [`GRACE`] for it, so a quick command is
+//! applied in the frame that asked for it, and otherwise leaves it running for
+//! [`Worker::poll`]. A dispatcher whose thread has gone answers with an error, never not at all.
+//!
+//! The thread ends when the [`Worker`] is dropped and its command, if any, is done;
+//! [`WorkerThread::finish`] joins it then, and gives up waiting for one that still runs (the
+//! process ends it: files are written atomically, so nothing is left half-written).
+
+use pathcraft_engine::CommandError;
+use pathcraft_ui_egui::Dispatch;
+use pathcraft_ui_egui::Started;
+use serde_json::Value;
+use std::sync::mpsc;
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+/// How long [`Worker::start`] waits for a command before the shell shows it as running: below
+/// what reads as a delay, so a quick command neither flickers the busy state nor waits a frame.
+pub const GRACE: Duration = Duration::from_millis(50);
+
+/// The worker's stack: the engine's recursion was sized on a main thread (8 MiB on Linux and
+/// macOS); a spawned thread gets 2 MiB unless asked.
+const STACK: usize = 16 << 20;
+
+/// The error code of a command a long command made wait (the shell's `command_running`).
+const COMMAND_RUNNING: &str = "command_running";
+
+type Answer = Result<Value, CommandError>;
+
+struct Request {
+    id: String,
+    params: Value,
+}
+
+/// The UI's end: a `Dispatch` that hands every command to the engine's thread.
+pub struct Worker {
+    requests: mpsc::Sender<Request>,
+    answers: mpsc::Receiver<Answer>,
+    /// The command [`Worker::start`] left running.
+    running: Option<String>,
+    grace: Duration,
+}
+
+/// The engine's thread, to join once the window is gone.
+pub struct WorkerThread {
+    handle: JoinHandle<()>,
+    /// Disconnected when the thread has ended (it holds the sender).
+    ended: mpsc::Receiver<()>,
+}
+
+/// Starts the engine's thread with the dispatcher `make` builds there (the session's host need
+/// not be `Send`); `start` waits `grace` for a command before it is left running.
+pub fn spawn<D, F>(make: F, grace: Duration) -> std::io::Result<(Worker, WorkerThread)>
+where
+    D: Dispatch + 'static,
+    F: FnOnce() -> D + Send + 'static,
+{
+    let (requests, inbox) = mpsc::channel::<Request>();
+    let (outbox, answers) = mpsc::channel::<Answer>();
+    let (ended_tx, ended) = mpsc::channel::<()>();
+    let handle = std::thread::Builder::new()
+        .name("pathcraft-engine".to_owned())
+        .stack_size(STACK)
+        .spawn(move || {
+            let _ended = ended_tx;
+            let mut engine = make();
+            while let Ok(r) = inbox.recv() {
+                let answer = engine.invoke(&r.id, r.params);
+                // The UI has gone: nothing waits for the answer.
+                if outbox.send(answer).is_err() {
+                    break;
+                }
+            }
+        })?;
+    Ok((
+        Worker {
+            requests,
+            answers,
+            running: None,
+            grace,
+        },
+        WorkerThread { handle, ended },
+    ))
+}
+
+/// The answer of a thread that has gone.
+fn stopped(id: &str) -> CommandError {
+    CommandError::new(
+        pathcraft_mcp::INTERNAL_PANIC,
+        format!(
+            "PathCraft's engine thread has stopped, so {id} did not run or its result was lost; \
+             nothing was written by it after that. Please report it, and restart PathCraft."
+        ),
+    )
+}
+
+impl Worker {
+    /// `command_running` for `id` while a started command has not been polled yet.
+    fn waits(&self, id: &str) -> Option<CommandError> {
+        self.running.as_ref().map(|r| {
+            CommandError::new(
+                COMMAND_RUNNING,
+                format!("{id} did not run: {r} is still running; try again when it is done"),
+            )
+        })
+    }
+
+    fn send(&self, id: &str, params: Value) -> Result<(), CommandError> {
+        self.requests
+            .send(Request {
+                id: id.to_owned(),
+                params,
+            })
+            .map_err(|_| stopped(id))
+    }
+}
+
+impl Dispatch for Worker {
+    fn invoke(&mut self, id: &str, params: Value) -> Result<Value, CommandError> {
+        if let Some(e) = self.waits(id) {
+            return Err(e);
+        }
+        self.send(id, params)?;
+        self.answers.recv().unwrap_or_else(|_| Err(stopped(id)))
+    }
+
+    fn start(&mut self, id: &str, params: Value) -> Started {
+        if let Some(e) = self.waits(id) {
+            return Started::Done(Err(e));
+        }
+        if let Err(e) = self.send(id, params) {
+            return Started::Done(Err(e));
+        }
+        match self.answers.recv_timeout(self.grace) {
+            Ok(answer) => Started::Done(answer),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                self.running = Some(id.to_owned());
+                Started::Running
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => Started::Done(Err(stopped(id))),
+        }
+    }
+
+    fn poll(&mut self) -> Option<Result<Value, CommandError>> {
+        let id = self.running.clone()?;
+        match self.answers.try_recv() {
+            Ok(answer) => {
+                self.running = None;
+                Some(answer)
+            }
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.running = None;
+                Some(Err(stopped(&id)))
+            }
+        }
+    }
+}
+
+impl WorkerThread {
+    /// Joins the thread once its [`Worker`] is dropped, waiting at most `wait` for a command
+    /// still running; an error says it still ran, or that the thread panicked.
+    pub fn finish(self, wait: Duration) -> Result<(), String> {
+        match self.ended.recv_timeout(wait) {
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(format!(
+                "a command was still running after {} s; it ends with PathCraft and its result \
+                 is not used",
+                wait.as_secs_f64()
+            )),
+            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                self.handle.join().map_err(|payload| {
+                    format!(
+                        "the engine's thread failed: {}",
+                        pathcraft_mcp::crash::sanitize(&pathcraft_mcp::crash::payload_text(
+                            payload.as_ref()
+                        ))
+                    )
+                })
+            }
+        }
+    }
+}

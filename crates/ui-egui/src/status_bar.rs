@@ -19,6 +19,9 @@
 //! of date), a *Calculate* button beside it calculates the setup as *Calculate setup* does.
 
 use crate::Shell;
+use crate::busy::Next;
+use crate::busy::Run;
+use crate::busy::Task;
 use crate::messages::Scope;
 use crate::messages::code;
 use crate::units::Units;
@@ -611,6 +614,7 @@ impl Shell {
     /// generates, posts and verifies it again and writes what the oracle passed. The files
     /// written must be the program the G-code tab shows (their sha256); the toast names them
     /// (M2b.23).
+    /// It runs off the UI thread where the front end has a worker ([`crate::busy`]).
     pub(crate) fn write_export(&mut self, setup: &str, path: &str) {
         let shown: Vec<String> = match self.calculation(setup) {
             Some(Ok(v)) => v["files"]
@@ -624,7 +628,27 @@ impl Shell {
             _ => Vec::new(),
         };
         let params = json!({ "session": true, "setup": setup, "output": path });
-        match self.call("job.run", params) {
+        let doing = format!("Exporting {}", self.setup_words(setup));
+        self.drive(Next::Run(Run {
+            id: "job.run".to_owned(),
+            params,
+            doing,
+            then: Task::Export {
+                setup: setup.to_owned(),
+                shown,
+            },
+        }));
+    }
+
+    /// Applies the export's `job.run` result: the files written, checked against the program
+    /// the G-code tab shows (`shown`, their sha256), or why nothing was written.
+    pub(crate) fn export_written(
+        &mut self,
+        setup: &str,
+        shown: &[String],
+        result: Result<Value, pathcraft_engine::CommandError>,
+    ) {
+        match result {
             Ok(v) => {
                 self.msgs.diagnostics(&v, "job.run");
                 let files = v["value"]["files"].as_array().cloned().unwrap_or_default();

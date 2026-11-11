@@ -87,6 +87,17 @@ impl Shell {
         let Some(&first) = s.actions.first() else {
             return;
         };
+        // While a long command runs, a key whose button would run a command says why it did
+        // not (M2e.8); the view's, the panels' and playback's own keys work.
+        let local = matches!(
+            first,
+            "Fit" | "Top" | "Front" | "Right" | "Iso" | "Back" | crate::prefs::PREFERENCES
+        ) || first == crate::view3d::playback::FORWARD
+            || crate::panels::Pane::of_label(first).is_some()
+            || (first == "Play" && self.view.playback().is_some());
+        if !local && self.refused(first) {
+            return;
+        }
         let job = self.ws.job.is_some();
         match first {
             "New job" => self.new_job(),

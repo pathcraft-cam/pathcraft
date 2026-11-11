@@ -790,6 +790,12 @@ impl Shell {
     /// at a time; every file that is not used is said, with why.
     pub(crate) fn drop_files(&mut self, ctx: &egui::Context) {
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+        // Files dropped while a long command ran are opened once it is done (M2e.8).
+        if !self.busy() && !self.dropped.is_empty() {
+            let waited = std::mem::take(&mut self.dropped);
+            self.open_dropped(waited);
+            self.repaint = true;
+        }
         if dropped.is_empty() {
             return;
         }
@@ -810,6 +816,26 @@ impl Shell {
                 }
             })
             .collect();
+        if self.busy() {
+            // At most one drop's worth waits; more is left out, never dropped unsaid.
+            let room = MAX_DROPPED.saturating_sub(self.dropped.len());
+            let left_out = paths.len().saturating_sub(room);
+            self.dropped.extend(paths.into_iter().take(room));
+            if left_out > 0 {
+                self.msgs.push(
+                    pathcraft_engine::Severity::Warning,
+                    code::DROP_LEFT_OUT,
+                    format!(
+                        "{left_out} dropped files were left out: at most {MAX_DROPPED} wait \
+                         while a command runs"
+                    ),
+                    None,
+                    None,
+                );
+            }
+            self.repaint = true;
+            return;
+        }
         self.open_dropped(paths);
         self.repaint = true;
     }
