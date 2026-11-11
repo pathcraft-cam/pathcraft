@@ -291,7 +291,7 @@ Exit criteria:
 - [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id` and the byte-identical pocket script pass.
 - [ ] The owner's walkthrough of the review's points, signed off in the pull request that closes M2d.
 
-## M2e — Simulation playback review and part transforms (≈ 68 h)
+## M2e — Simulation playback review and part transforms (≈ 72 h)
 
 Blocked by: —
 
@@ -319,6 +319,7 @@ belongs to the job, so it moves the part in every setup.
 | M2e.6 | An *Arrange* group on the Geometry tab, buttons only: turn the selected part 90° about X, Y or Z, mirror it in X or Y, and *Lay flat*, a mode in which a click on a face of the part turns that face down (Escape cancels); each a `part.transform`, disabled with the reason when no part is selected or the part is a drawing that cannot take it (after M2e.5) | 8 | |
 | M2e.7 | Move and turn in the 3D view: a mode with handles along and about the workpiece frame's axes, a ghost of the part while dragging, snapping to the stock's sides and centre, a grid and 15°; *Done* applies one `part.transform`, *Cancel* and Escape change nothing (after M2e.5) | 14 | |
 | M2e.8 | Long commands off the UI thread (the owner, 2026-11-11): Calculate, Export and the `sim.stock` that opens a playback run on the app's engine thread, in order with every other command; frames keep drawing, the strip shows what runs and for how long, actions that run a command are disabled with the reason, the control channel's commands wait; results byte-identical to the synchronous path | 6 | |
+| M2e.10 | `rest::pieces` by row crossings (the owner, 2026-11-11): each sample row's boundary crossings computed once and sorted, a sample inside when an odd number lie right of it, the same decisions as the point test per sample; an arc above or below a row passed over before its angles are computed; results byte-identical | 4 | |
 
 Exit criteria:
 - [ ] Each package's behaviour has its tests; M2e.1's player matches `stock_snapshots` bit for bit at many points of every corpus job.
