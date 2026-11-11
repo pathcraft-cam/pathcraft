@@ -7,6 +7,7 @@ use pathcraft_oracle::ProgramFile;
 use pathcraft_oracle::Report;
 use pathcraft_oracle::VerifyInput;
 use pathcraft_oracle::heightmap::Heightmap;
+use std::sync::Arc;
 
 /// Posted programs by T number, the oracle's report on them as one sequence, and its final
 /// stock model. The fields are private, so the report always belongs to these files.
@@ -15,11 +16,11 @@ pub(crate) struct Judged {
     names: Vec<String>,
     files: Vec<(u32, String)>,
     report: Report,
-    /// `None` when the oracle could not model the stock.
-    stock: Option<Heightmap>,
+    /// `None` when the oracle could not model the stock. Shared with simulation playback.
+    stock: Option<Arc<Heightmap>>,
     /// The files exactly as the oracle judged them, for simulation playback (`sim.stock`),
     /// which returns no G-code.
-    program_files: Vec<ProgramFile>,
+    program_files: Arc<[ProgramFile]>,
 }
 
 /// The files of a [`Judged`] whose report passed (no `block` finding); only
@@ -41,12 +42,14 @@ pub(crate) fn judge(files: Vec<(u32, String)>, input: &VerifyInput) -> Judged {
         })
         .collect();
     let (report, stock) = pathcraft_oracle::verify_sequence_with_stock(&program_files, input);
+    #[cfg(test)]
+    probe::judged();
     Judged {
         names,
         files,
         report,
-        stock,
-        program_files,
+        stock: stock.map(Arc::new),
+        program_files: program_files.into(),
     }
 }
 
@@ -64,16 +67,22 @@ impl Judged {
         self.report.pass.then_some(Verified { files: &self.files })
     }
 
-    /// The report and the stock model, for commands that write no G-code.
+    /// The report and the stock model (the engine's tests).
+    #[cfg(test)]
     pub(crate) fn into_report_and_stock(self) -> (Report, Option<Heightmap>) {
-        (self.report, self.stock)
+        (self.report, self.stock.map(Arc::unwrap_or_clone))
+    }
+
+    /// The oracle's final stock model, for commands that write no G-code (`sim.render_png`).
+    pub(crate) fn stock(&self) -> Option<&Arc<Heightmap>> {
+        self.stock.as_ref()
     }
 
     /// What simulation playback needs (`sim.stock`, which writes and returns no G-code): the
-    /// files as the oracle judged them, whether they passed, and the final stock model.
-    pub(crate) fn playback_parts(&self) -> (Vec<ProgramFile>, bool, Option<Heightmap>) {
+    /// files as the oracle judged them, whether they passed, and the final stock model, shared.
+    pub(crate) fn playback_parts(&self) -> (Arc<[ProgramFile]>, bool, Option<Arc<Heightmap>>) {
         (
-            self.program_files.clone(),
+            Arc::clone(&self.program_files),
             self.report.pass,
             self.stock.clone(),
         )
@@ -83,5 +92,25 @@ impl Judged {
 impl Verified<'_> {
     pub(crate) fn files(&self) -> &[(u32, String)] {
         self.files
+    }
+}
+
+/// Test-only count of the oracle runs on this thread ([`judge`]): the engine's tests check that
+/// a reused run (`crate::reuse`) judges nothing again.
+#[cfg(test)]
+pub(crate) mod probe {
+    use std::cell::Cell;
+
+    thread_local! {
+        static JUDGED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(crate) fn judged() {
+        JUDGED.with(|n| n.set(n.get().saturating_add(1)));
+    }
+
+    /// How often [`super::judge`] ran on this thread.
+    pub(crate) fn count() -> usize {
+        JUDGED.with(Cell::get)
     }
 }

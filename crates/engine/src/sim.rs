@@ -75,8 +75,9 @@ pub struct Simulation {
     pub input: Arc<VerifyInput>,
     /// Whether the oracle passed the program.
     pub pass: bool,
-    /// The oracle's final stock model; `None` when it could not model the stock.
-    pub final_stock: Option<Heightmap>,
+    /// The oracle's final stock model; `None` when it could not model the stock. Shared with
+    /// the judged run the session keeps for reuse (`engine::reuse`).
+    pub final_stock: Option<Arc<Heightmap>>,
     /// The job's machine as the cycle-time estimate needs it, for playback in machine time.
     pub limits: crate::cycle_time::Limits,
     /// Playback's resumable stock (`sim.advance`), made on its first call; it goes with the
@@ -596,7 +597,7 @@ pub fn stocks_after(
         .zip(index)
         .map(|(&k, i)| {
             if k >= steps.len() {
-                return sim.final_stock.clone();
+                return sim.final_stock.as_deref().cloned();
             }
             let i = i?;
             let left = uses.get_mut(i)?;

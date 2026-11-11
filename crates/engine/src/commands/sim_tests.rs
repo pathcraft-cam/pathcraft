@@ -399,7 +399,7 @@ fn one_pass_stocks_equal_the_cut_off_programs() {
         let stocks = sim::stocks_after(&s, &t.steps, &ks).unwrap();
         for (&k, got) in ks.iter().zip(&stocks) {
             let want = if k == n {
-                s.final_stock.clone()
+                s.final_stock.as_deref().cloned()
             } else {
                 let at = sim::snapshot_at(&t.steps, k);
                 let prefix = pathcraft_oracle::prefix_files(&s.files, at);

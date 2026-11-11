@@ -19,6 +19,7 @@ use pathcraft_mesh::stl;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
+use std::sync::Arc;
 
 /// A job given as a file, inline, or as the job open in the session. Exactly one of the three.
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
@@ -196,7 +197,14 @@ pub(crate) fn load_part(
             Some(loaded.locate(&format!("{at}/sha256"))),
         ));
     }
-    match part.source.format {
+    // A part already imported from the same bytes the same way is not imported again (M2e.11).
+    let key = crate::parts_cache::Key::of(&path, &hash, part);
+    if let Some((geom, d)) = ctx.session.part_cache.get(&key) {
+        diags.extend(d);
+        return Ok((geom, diags));
+    }
+    let own = diags.len();
+    let imported = match part.source.format {
         PartFormat::Stl => {
             let (mesh, d) = import_stl(&path, &bytes, part.units_in_file)?;
             diags.extend(d);
@@ -223,14 +231,20 @@ pub(crate) fn load_part(
             diags.extend(d);
             Ok((PartGeom::Solid(transform(&mesh, &part.transform)?), diags))
         }
+    };
+    if let Ok((geom, d)) = &imported {
+        let own = d.get(own..).unwrap_or_default();
+        ctx.session.part_cache.insert(key, geom, own);
     }
+    imported
 }
 
 /// A part as imported, in the job frame: a solid, or the curves of a 2D drawing lying in the
 /// plane at height `z` (2D operations take their depths from the job, not from the drawing).
+/// A solid is shared: the session keeps imported parts for reuse (`engine::parts_cache`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum PartGeom {
-    Solid(Mesh),
+    Solid(Arc<Mesh>),
     Drawing { curves: Vec<Polyline>, z: f64 },
 }
 
@@ -625,9 +639,9 @@ pub(crate) fn import_3mf(
 
 /// Applies a row-major 3×4 affine transform to every vertex. A mirror (negative determinant)
 /// also reverses every triangle, so the normals keep pointing out of the solid (D43).
-pub(crate) fn transform(mesh: &Mesh, t: &[[f64; 4]; 3]) -> Result<Mesh, CommandError> {
+pub(crate) fn transform(mesh: &Mesh, t: &[[f64; 4]; 3]) -> Result<Arc<Mesh>, CommandError> {
     if *t == pathcraft_job::IDENTITY {
-        return Ok(mesh.clone());
+        return Ok(Arc::new(mesh.clone()));
     }
     let row = |r: &[f64; 4], p: Vec3| r[0] * p.x + r[1] * p.y + r[2] * p.z + r[3];
     let vertices = mesh
@@ -646,7 +660,7 @@ pub(crate) fn transform(mesh: &Mesh, t: &[[f64; 4]; 3]) -> Result<Mesh, CommandE
     } else {
         mesh.triangles().to_vec()
     };
-    Mesh::new(vertices, triangles).map_err(|e| {
+    Mesh::new(vertices, triangles).map(Arc::new).map_err(|e| {
         CommandError::new(
             code::IMPORT_FAILED,
             format!("the transformed part is invalid: {e}"),

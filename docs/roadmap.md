@@ -291,7 +291,7 @@ Exit criteria:
 - [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id` and the byte-identical pocket script pass.
 - [ ] The owner's walkthrough of the review's points, signed off in the pull request that closes M2d.
 
-## M2e — Simulation playback review and part transforms (≈ 68 h)
+## M2e — Simulation playback review and part transforms (≈ 74 h)
 
 Blocked by: —
 
@@ -319,6 +319,7 @@ belongs to the job, so it moves the part in every setup.
 | M2e.6 | An *Arrange* group on the Geometry tab, buttons only: turn the selected part 90° about X, Y or Z, mirror it in X or Y, and *Lay flat*, a mode in which a click on a face of the part turns that face down (Escape cancels); each a `part.transform`, disabled with the reason when no part is selected or the part is a drawing that cannot take it (after M2e.5) | 8 | |
 | M2e.7 | Move and turn in the 3D view: a mode with handles along and about the workpiece frame's axes, a ghost of the part while dragging, snapping to the stock's sides and centre, a grid and 15°; *Done* applies one `part.transform`, *Cancel* and Escape change nothing (after M2e.5) | 14 | |
 | M2e.8 | Long commands off the UI thread (the owner, 2026-11-11): Calculate, Export and the `sim.stock` that opens a playback run on the app's engine thread, in order with every other command; frames keep drawing, the strip shows what runs and for how long, actions that run a command are disabled with the reason, the control channel's commands wait; results byte-identical to the synchronous path | 6 | |
+| M2e.11 | No whole run twice (the owner, 2026-11-11): the engine session keeps the last judged run per job source and setup, keyed by everything it depends on (the job, its source, the setup, the machine, the part files' content), and `job.run` (Export after Calculate), `sim.render_png` and `sim.stock` reuse it on identical inputs instead of running strategy, post and oracle again; imported parts are kept by file content, format, units and placement, so a command no longer imports them again; results byte-identical to a fresh run, any edit a miss | 6 | |
 
 Exit criteria:
 - [ ] Each package's behaviour has its tests; M2e.1's player matches `stock_snapshots` bit for bit at many points of every corpus job.
@@ -649,9 +650,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
   steps apart), and 100× plays at about 67× (the clock waits for the stock).
 - Simulation bar: at 800 × 600 it covers most of the canvas; a bar that folds to its timeline is
   open.
-- After `verification_failed`, Calculate runs the pipeline again (`sim.render_png`) for the
-  findings' points; a report in the error would save that run. A finding in a failing program
-  that has only a line selects no operation.
+- A finding in a failing program that has only a line selects no operation.
+- Reuse (M2e.11) is per whole run: after any edit every operation of the setup is planned again,
+  also those the edit does not reach; a per-operation cache (the operation, its tool, the setup's
+  stock and WCS, the part's hash and, for operations that read the in-process material, the
+  earlier operations) would plan only what changed.
 - Verifying a foreign G-code file from the UI (`gcode.verify` works from the CLI and MCP).
 - Editors: an editor for fixtures.
 - Contour numbers: the UI counts contours from 1, the job and the engine's messages from 0.
