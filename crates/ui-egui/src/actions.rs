@@ -92,9 +92,8 @@ pub const ACTIONS: &[Action] = &[
     // Ribbon, Export tab. A program out of date asks first (D61, M2b.23): the click runs
     // nothing, the prompt's *Recalculate* runs the calculation and the export.
     act("Export G-code…", &["job.run"]),
-    // *Calculate* beside the export state where a calculation clears it (M2b.23): in the
-    // status bar and in the program node (the Export tab has *Calculate setup*).
-    calculate(crate::status_bar::CALCULATE),
+    // *Calculate* beside the export state where a calculation clears it (M2b.23), in the
+    // program node.
     calculate(crate::editors::CALCULATE_PROGRAM),
     // The program node's export (M2b.23): the save dialog, then as *Export G-code…*.
     act(crate::editors::EXPORT_PROGRAM, &["job.run"]),
@@ -366,7 +365,7 @@ pub const LOCAL: &[&str] = &[
     crate::editors::LOAD_FEEDS,
     crate::editors::CANCEL_SAVE_FEEDS,
     // The Program node's buttons that show the bottom panel's G-code and Verify tabs
-    // (M2b.17); the Simulation tab's shows the Verify tab under the same name (M2b.19).
+    // (M2b.17).
     crate::editors::SHOW_GCODE,
     crate::editors::SHOW_REPORT,
     // An editor's collapsed section of the fields most jobs leave at their defaults (M2b.1),

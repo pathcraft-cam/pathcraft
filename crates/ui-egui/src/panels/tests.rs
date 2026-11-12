@@ -198,9 +198,10 @@ fn a_blocking_finding_opens_the_bottom_panel_on_verify() {
     assert_eq!(s.shell().bottom_tab(), BottomTab::Verify);
 }
 
-/// Explicit requests to show something open the panel it is shown in: *Show verify report*
-/// the bottom panel, *Add tool* (a new item's editor) the inspector; the job tree stays as it
-/// is (the ribbon has no button that only selects a node of it, M2d.3).
+/// Explicit requests to show something open the panel it is shown in: a tab of the bottom
+/// panel opens it, *Add tool* (a new item's editor) the inspector; the job tree stays as it
+/// is (the ribbon has no button that only selects a node of it, M2d.3, or only opens a tab,
+/// D62).
 #[test]
 fn show_buttons_open_their_panel() {
     let (mut h, _) = with_store(None);
@@ -209,8 +210,7 @@ fn show_buttons_open_their_panel() {
     for label in [COLLAPSE_TREE, COLLAPSE_INSPECTOR, COLLAPSE_BOTTOM] {
         s.click(label);
     }
-    s.click("Simulation");
-    s.click(crate::editors::SHOW_REPORT);
+    s.click("Verify");
     assert!(!s.shell().is_collapsed(Pane::Bottom));
     assert_eq!(s.shell().bottom_tab(), BottomTab::Verify);
     s.click("Job");

@@ -256,7 +256,7 @@ pub struct Shell {
     followed: Option<(usize, usize)>,
     /// Something the panels drawn earlier in the frame show changed: draw another frame.
     repaint: bool,
-    /// The bottom panel's G-code and Commands tabs and the Export tab (M2.5).
+    /// The bottom panel's G-code and Commands tabs and the export's path and last result (M2.5).
     panel: bottom_panel::Panel,
     /// File dialogs, the settings store, the recent files and the examples (M2b.5).
     files: files::Files,

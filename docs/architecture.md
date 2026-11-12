@@ -1184,14 +1184,43 @@ job through the UI; `pathcraft-cli run` on the corpus job and on the saved file 
 bytes, which are the corpus golden.
 
 **Layout** (D42). A **ribbon** in tabs (Job, Geometry, Toolpaths, Simulation, Export) with a strip
-visible on every tab (*Calculate all*, the job status); the **job tree** on the left; the **3D
-view** in the middle; the **inspector** on the right; the **bottom panel** (Verify, G-code,
-Commands, Messages); a one-line **status bar**. Panels collapse (`panels.rs`, D55): the bottom panel
+visible on every tab (*Calculate all*); the **job tree** on the left; the **3D view** in the
+middle; the **inspector** on the right; the **bottom panel** (Verify, G-code, Commands, Messages);
+a one-line **status bar**. Panels collapse (`panels.rs`, D55): the bottom panel
 to its tab row, with no separate results bar, opening by itself only on a blocking finding of the
 active setup (Verify) or a new error (Messages); the side panels to a strip. Collapsed states and
 dragged sizes persist as `ui.json` (`pathcraft.ui/1`) in the settings store. Lengths are shown and
 typed in the display units of the preferences (mm or inches, `prefs.rs`, `pathcraft.prefs/1`
 beside `ui.json`).
+
+**One role per area** (D62). Each area of the window has one role, and what its role leaves out is
+shown or done in the area whose role it is:
+
+| Area | Shows | Does |
+|------|-------|------|
+| Ribbon | tools, never the job's state | creates, calculates, exports, opens files, windows and dialogs |
+| Job tree | the job's elements, each with its state | structure only: selects, folds, deletes, reorders, switches on and off |
+| Inspector | the selected element and its entry in the user's tool library, nothing of the job as a whole | changes the selected element |
+| Status bar | the job-wide context and state | nothing |
+| 3D view | the job's geometry, the active setup's program, and in its empty state why the canvas shows what it shows | selects by picking, plays a program back |
+| Bottom panel | the active setup's reports (Verify, G-code) and the app's log (Commands, Messages) | goes where a line points |
+
+Each fact has one home. An element's state is on its row in the job tree and, while it is selected,
+in the inspector; the job-wide state is in the status bar; nothing is shown twice beyond that but
+the 3D view's empty state, which says why the canvas shows what it shows (no part, no stock, no
+operation, nothing calculated, out of date, failed verification, a failed calculation), since that
+is where the user looks for the toolpath. Each action has one **home**, the area its kind belongs to
+by the table, with its button there, and may be reached by the **secondary routes**, which are the
+same for every action: its key; the context menu (a right click) of what it acts on or creates in,
+on a tree row or in the 3D view, which offers the actions of that thing's homes; the 3D view's empty
+state (`empty_state.rs`, a card on an empty canvas, a strip along its foot over a scene), whose one
+button is the next step or opens the tab that says what went wrong; and what points somewhere (a
+pick, a message's *Locate*), which selects. A secondary route runs the home button's code under its
+name, and no action is only on a secondary route. Why: a state shown in several places in slightly
+different words, and actions reachable from areas that disagree on what they are for, make a window
+hard to learn and its areas hard to tell apart. The ribbon and the status bar follow these roles;
+the job tree's deletion, the Job node, the inspector and the context menus follow with the open
+packages of M2f ([roadmap](roadmap.md)).
 
 **The layout's guard rails.** No state of the job and no text can take the 3D view's room: it keeps
 at least `theme::size::view_min` (two fifths of the window each way, at least 320 × 240 points),
@@ -1199,25 +1228,38 @@ at least `theme::size::view_min` (two fifths of the window each way, at least 32
 beyond `theme::size::canvas_min`. The ribbon and the status bar have fixed heights in every state:
 the ribbon's groups stay in one row (icon-only buttons in a narrow window, `theme::ribbon_compact`,
 the name in tooltip and accessibility label), and the status bar's slots depend on its width alone
-(`status_bar::slots`, the export state first). Text longer than its room is cut with an ellipsis,
-whole in its tooltip, never wrapped a letter per line. The least window is 800 × 600; `layout_tests`
-check these sizes after every scripted step (`Script::checked`) at 800 × 600, 1280 × 800 and 1920 ×
-1080.
+(`status_bar::slots`, the job's status and the export state first). Text longer than its room is cut
+with an ellipsis, whole in its tooltip, never wrapped a letter per line. The least window is 800 ×
+600; `layout_tests` check these sizes after every scripted step (`Script::checked`) at 800 × 600,
+1280 × 800 and 1920 × 1080.
 
-**The ribbon** (`ribbon.rs`, `ribbon_tests.rs`) holds buttons only: no text field, drop-down or
-checkbox. What an action needs typed or chosen is in the inspector (a new job is for the
-Preferences' default machine, else the library's first, changed on the Machine node; a part is read
-in the units its file states, STL in mm, changed in its inspector), and a file is picked in the file
-dialog or dropped, never typed. No note stands under or beside a button: what it would say is in the
-button's tooltip and accessibility description, and a group shows besides its buttons only states
-the user must see (verification, export). No button only selects a node of the job tree, which does
-that itself. The inspector follows the same rule: what a field, a heading or a group is for is in
+**The ribbon** (`ribbon.rs`, `ribbon_tests.rs`) holds tools: buttons that act on the job (create an
+element, undo, calculate, export) or open a file, a window or a dialog. It shows no state of the
+job: no status line, verdict, export state or last result beside a button, in a group or in the
+strip. The job's state decides only whether a tool is enabled, with the reason in its tooltip, and
+which one button is in the accent. No text field, drop-down or checkbox: what a tool needs typed or
+chosen is in the inspector (a new job is for the Preferences' default machine, else the library's
+first, changed on the Machine node; a part is read in the units its file states, STL in mm, changed
+in its inspector), and a file is picked in the file dialog or dropped, never typed. No note stands
+under or beside a button: what it would say is in the button's tooltip and accessibility
+description. A new part, setup or operation starts from a ribbon button, which opens its editor in
+the inspector or the file dialog; a new tool from *Add tool* or from the tool library (its window's
+*Add to job*, an operation's Tool choice). A button that only selects a node of the job tree or only
+opens a tab of the bottom panel is no tool and is not in the ribbon. The inspector follows the same
+rule: what a field, a heading or a group is for is in
 its tooltip and description (a field's hint first in its label's tooltip), and only errors, warnings
 and states (out of date, switched off, linked or changed, unsaved) are lines of their own
 (`form.rs`, `ribbon_tests.rs`). One action has one name wherever it appears. At most one button is
 in the accent, the next step of the job's state (`Shell::ribbon_primary`), and never a disabled one.
 Every tooltip says in plain words what the action does, then why it is disabled, its keys, and last,
 dimmed, the commands it runs (D60).
+
+**The status bar** (`status_bar.rs`) holds the job-wide context and state and does nothing: the
+job's status (the command running while one runs, else how many operations are out of date, failed
+or not verified, in the verdicts' colours), the active setup's export state with why it is locked,
+the display units, the bounding boxes of the part and the stock, the machine, its controller dialect
+and its axes. It has no button: what clears a state is the ribbon's (*Calculate all*, *Calculate
+setup*) or the job tree's.
 
 **The job tree** (`job_tree.rs`, D56) is the navigation model and the setup selector, in the order
 work is done in the shop: Machine; Tools, each marked linked to the user's tool library, changed, or
@@ -1296,7 +1338,8 @@ judged (Reuse, §9). Whether automatic recalculation is fast enough is open (roa
   the setup and `output`, the engine's only G-code write path: it writes only files the oracle
   passed, those of the run the session judged for identical inputs (the Calculate before it) or of
   a fresh generate, post and verify. The UI writes no G-code itself. Export is locked,
-  with the reason in the status bar, the Export tab and the program node (`Shell::export_block`),
+  with the reason in the status bar, on the program node and in the tooltip of the disabled
+  *Export G-code…* (`Shell::export_block`),
   while the setup has no enabled operation, is not calculated, or its calculation failed or has a
   `block` finding. The written files' sha256 is compared with the program the G-code tab shows, and
   a difference is an error.
@@ -1307,8 +1350,8 @@ judged (Reuse, §9). Whether automatic recalculation is fast enough is open (roa
   only without warnings, "passed with N warnings" in the warning colour (a leftover,
   `unexpected_leftover`, among them), "failed with N blocking findings", or "not verified". Export
   needs no acknowledgement for a warning (a leftover is uncut material the operator can see, not a
-  gouge or a collision); blocking findings lock it. Strip, status bar, Export tab and job tree use
-  the same words.
+  gouge or a collision); blocking findings lock it. The status bar, the program node and the job
+  tree use the same words.
 * **Warnings cannot disappear silently.** Findings stay in the Verify tab while the job is the one
   calculated; they can be acknowledged (dimmed), not hidden. Grouping them is presentation only:
   none is hidden, and the groups' counts add up to the report's (`findings_tests.rs`).

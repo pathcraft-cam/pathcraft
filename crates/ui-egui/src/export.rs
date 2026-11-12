@@ -15,7 +15,7 @@
 //! * *Recalculate* calculates the setup (`job.run`, as *Calculate setup*) and then exports what
 //!   the oracle passed: `job.run` with the output file, or the save dialog first when the
 //!   export came from *Export G-code…* or the program node. A recalculation that does not pass
-//!   exports nothing and says why (the Messages tab and the Export tab).
+//!   exports nothing and says why (the Messages tab and the Program node).
 //! * *Cancel* (or Escape, or a click beside the prompt) exports nothing and runs nothing.
 //!
 //! Nothing is ever exported from a stale calculation: the export itself is `job.run` on the job

@@ -141,7 +141,7 @@ const SCREENS: &[&str] = &[
     "keyboard-tree",
     "keyboard-ribbon",
     // Export feedback (M2b.23; `exported` shows the toast): the uncalculated job with
-    // Calculate beside the lock reason in the status bar, the Export tab and the program node,
+    // the lock reason in the status bar and Calculate beside it in the program node,
     // and the "Program out of date – recalculate?" prompt (D61).
     "export-locked",
     "recalculate",

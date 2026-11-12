@@ -986,7 +986,7 @@ impl Shell {
             .count()
     }
 
-    /// The job status of the strip (§9.1): operations that failed and operations out of date
+    /// The job status of the status bar (§9.1, M2f.1): operations that failed and operations out of date
     /// are counted apart.
     pub fn job_status(&self) -> String {
         let Some(j) = &self.ws.job else {

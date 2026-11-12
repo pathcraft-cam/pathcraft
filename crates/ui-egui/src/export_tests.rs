@@ -167,26 +167,26 @@ fn the_toast_names_the_files_written_and_shows_their_folder() {
     assert!(h.get_by_label(SHOW_FOLDER).accesskit_node().is_disabled());
 }
 
-/// *Calculate* sits beside every export reason a calculation clears (not calculated yet, out
-/// of date): in the status bar, in the Export tab (*Calculate setup*) and in the program node
-/// (*Calculate program*); each calculates the setup with `job.run` as *Calculate setup* does.
-/// A reason a calculation does not clear (a failed verification, no job) has none.
+/// *Calculate program* sits beside every export reason a calculation clears (not calculated
+/// yet, out of date) in the program node, and calculates the setup with `job.run` as
+/// *Calculate setup* does. The status bar and the Export tab say no more than the reason and
+/// have no button (D62, M2f.1). A reason a calculation does not clear (a failed verification,
+/// no job) has none.
 #[test]
 fn calculate_sits_beside_every_reason_a_calculation_clears() {
     let files = block_files();
     let mut h = ui_with(&files, None, None);
     // No job: no Calculate.
-    assert!(h.query_by_label(crate::status_bar::CALCULATE).is_none());
+    assert!(
+        h.query_by_label(crate::editors::CALCULATE_PROGRAM)
+            .is_none()
+    );
     open(&mut h, block_job(100.0, false));
     click(&mut h, "Export");
     click(&mut h, "Program of top");
     let beside = |h: &Harness<'_, Shell>| {
-        [
-            crate::status_bar::CALCULATE,
-            "Calculate setup",
-            crate::editors::CALCULATE_PROGRAM,
-        ]
-        .map(|l| h.query_by_label(l).is_some())
+        h.query_by_label(crate::editors::CALCULATE_PROGRAM)
+            .is_some()
     };
     assert_eq!(
         h.state().export_block(),
@@ -195,37 +195,38 @@ fn calculate_sits_beside_every_reason_a_calculation_clears() {
             calculate: true
         })
     );
-    assert_eq!(beside(&h), [true; 3]);
+    assert!(beside(&h));
     h.get_by_label("Export is locked: the program is not calculated yet");
+    // The status bar says it once; the Export tab says nothing, its button is disabled with
+    // the reason.
+    h.get_by_label("Export locked: the program is not calculated yet");
+    assert!(
+        h.get_by_label("Export G-code…")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert!(h.query_by_label("Calculate setup").is_none());
 
-    // The status bar's.
     let from = h.state().log().len();
-    click(&mut h, crate::status_bar::CALCULATE);
+    click(&mut h, crate::editors::CALCULATE_PROGRAM);
     assert_eq!(commands(&h, from), ["job.run"]);
     assert_eq!(h.state().export_block(), None);
-    assert_eq!(beside(&h), [false; 3]);
+    assert!(!beside(&h));
 
-    // Out of date: the Export tab's.
+    // Out of date: the reason in the status bar and the program node, nowhere in the ribbon.
     change_feed(&mut h, 1000);
     let why = "1 of 1 operations are out of date";
     assert_eq!(
         h.state().export_block(),
         Some(ExportBlock::OutOfDate(why.into()))
     );
-    assert_eq!(beside(&h), [true; 3]);
+    assert!(beside(&h));
     assert_eq!(
         h.get_all_by_label(&format!("Export asks to recalculate: {why}"))
             .count(),
-        3,
-        "the status bar, the Export tab and the program node"
+        2,
+        "the status bar and the program node"
     );
-    let from = h.state().log().len();
-    click(&mut h, "Calculate setup");
-    assert_eq!(commands(&h, from), ["job.run"]);
-    assert_eq!(h.state().export_block(), None);
-
-    // Out of date again: the program node's.
-    change_feed(&mut h, 900);
     let from = h.state().log().len();
     click(&mut h, crate::editors::CALCULATE_PROGRAM);
     assert_eq!(commands(&h, from), ["job.run"]);
@@ -236,8 +237,8 @@ fn calculate_sits_beside_every_reason_a_calculation_clears() {
     let files = block_files();
     let mut h = ui_with(&files, None, None);
     open(&mut h, block_job(100.0, true));
-    click(&mut h, "Export");
-    click(&mut h, "Calculate");
+    click(&mut h, "Calculate all");
+    click(&mut h, "Program of top");
     let lock = h.state().export_lock().unwrap();
     assert!(lock.starts_with("the program failed with "), "{lock}");
     assert!(matches!(
@@ -247,8 +248,7 @@ fn calculate_sits_beside_every_reason_a_calculation_clears() {
             ..
         })
     ));
-    assert!(h.query_by_label(crate::status_bar::CALCULATE).is_none());
-    assert!(h.query_by_label("Calculate setup").is_none());
+    assert!(!beside(&h));
 }
 
 /// D61: exporting a program out of date asks "Program out of date – recalculate?". *Cancel*
@@ -374,7 +374,6 @@ fn a_failing_recalculation_exports_nothing_and_says_why() {
     assert_eq!(h.state().panel.last_export, Some(Err(why.clone())));
     assert!(has_message(&h, crate::messages::code::EXPORT_LOCKED));
     assert!(h.state().problem_lines().iter().any(|l| l.contains(&why)));
-    h.get_by_label(&why);
     assert!(h.state().export_toast().is_none());
 }
 

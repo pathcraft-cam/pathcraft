@@ -236,7 +236,6 @@ fn one_setup_says_setup_nowhere_but_add_setup() {
         assert_eq!(setup_words(&h), Vec::<String>::new(), "{tab}");
     }
     click(&mut h, "Simulation");
-    h.get_by_label("Program verified");
     assert_eq!(setup_words(&h), Vec::<String>::new());
     // The Job tab's Setups group is where a second setup comes from.
     click(&mut h, "Job");
