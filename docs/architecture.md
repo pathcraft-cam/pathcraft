@@ -1161,22 +1161,25 @@ shown or done in the area whose role it is:
 | Job tree | the job's elements, each with its state | structure only: selects, folds, deletes, reorders, switches on and off |
 | Inspector | the selected element, nothing of the job as a whole | changes the selected element |
 | Status bar | the job-wide context and state | nothing |
-| 3D view | the job's geometry and the active setup's program | selects by picking, plays a program back |
+| 3D view | the job's geometry, the active setup's program, and in its empty state why the canvas shows what it shows | selects by picking, plays a program back |
 | Bottom panel | the active setup's reports (Verify, G-code) and the app's log (Commands, Messages) | goes where a line points |
 
-Each fact has one home. An element's state is on its row in the job tree and, while it is
-selected, in the inspector; the job-wide state is in the status bar; nothing is shown twice beyond
-that. Each action has one **home**, the area its kind belongs to by the table, with its button
-there, and may be reached by the **secondary routes**, which are the same for every action: its key;
-the context menu (a right click) of what it acts on or creates in, on a tree row or in the 3D view,
-which offers the actions of that thing's homes; the 3D view's empty state (`empty_state.rs`), whose
-card names the next step with the button for it while the canvas has nothing to show; and what
-points somewhere (a pick, a message's *Locate*), which selects. A secondary route runs the home
-button's code under its name, and no action is only on a secondary route. Why (D62): a state shown
-in several places in slightly different words, and actions reachable from areas that disagree on
-what they are for, make a window hard to learn and its areas hard to tell apart. Tests:
-`ribbon_tests.rs`, `job_tree/tests.rs`, `editors/tests.rs` and `action_tests.rs`, which checks that
-every button is in the area its kind of action belongs to.
+Each fact has one home. An element's state is on its row in the job tree and, while it is selected,
+in the inspector; the job-wide state is in the status bar; nothing is shown twice beyond that but
+the 3D view's empty state, which says why the canvas shows what it shows (no part, no stock, no
+operation, nothing calculated, out of date, failed verification, a failed calculation), since that
+is where the user looks for the toolpath. Each action has one **home**, the area its kind belongs to
+by the table, with its button there, and may be reached by the **secondary routes**, which are the
+same for every action: its key; the context menu (a right click) of what it acts on or creates in,
+on a tree row or in the 3D view, which offers the actions of that thing's homes; the 3D view's empty
+state (`empty_state.rs`, a card on an empty canvas, a strip along its foot over a scene), whose one
+button is the next step or opens the tab that says what went wrong; and what points somewhere (a
+pick, a message's *Locate*), which selects. A secondary route runs the home button's code under its
+name, and no action is only on a secondary route. Why (D62): a state shown in several places in
+slightly different words, and actions reachable from areas that disagree on what they are for, make
+a window hard to learn and its areas hard to tell apart. Tests: `ribbon_tests.rs`,
+`job_tree/tests.rs`, `editors/tests.rs` and `action_tests.rs`, which checks that every button is in
+the area its kind of action belongs to.
 
 **The ribbon** (`ribbon.rs`, `ribbon_tests.rs`) holds tools: buttons that act on the job (create an
 element, undo, calculate, export) or open a file, a window or a dialog. It shows no state of the job:
