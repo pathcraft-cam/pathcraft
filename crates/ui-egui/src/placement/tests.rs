@@ -668,7 +668,10 @@ fn notices_come_and_go_with_their_condition() {
     s.click("Add the setup");
     s.click("Setup top");
     s.click("Remove setup top");
-    assert_eq!(s.shell().job().unwrap()["setups"].as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        s.shell().job().unwrap()["setups"].as_array().map(Vec::len),
+        Some(1)
+    );
     assert!(!notices(s.shell()).contains(&notice));
 }
 
