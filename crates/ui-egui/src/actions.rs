@@ -164,9 +164,8 @@ pub const ACTIONS: &[Action] = &[
     act(crate::tool_library::KEEP_BOTH, &["tools.check"]),
     act(crate::tool_library::EXPORT, &["tools.save"]),
     act(crate::tool_library::APPLY_NUMBER, &["tools.check"]),
-    // 3D view, and its playback bar (M2.6). Simulate is also the ribbon's Simulation tab's
-    // button, under the same name (M2b.19).
-    act(crate::ribbon::SIMULATE, &["sim.stock"]),
+    // 3D view, and its playback bar (M2.6). Simulate is the 3D view's alone (D62, M2f.6).
+    act(crate::view3d::SIMULATE, &["sim.stock"]),
     // Locate on an oracle finding, in the Verify tab or as a message's *Show in 3D view*:
     // playback paused at the finding's step (M2b.13), started as Simulate starts it for a
     // passing program (a failing one plays from what Calculate read), with the stock there.
@@ -576,7 +575,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     key(
         PLAIN,
         egui::Key::Space,
-        &["Play", "Pause", crate::ribbon::SIMULATE],
+        &["Play", "Pause", crate::view3d::SIMULATE],
         When::Unfocused,
     ),
     // One step back or on in an open playback (M2b.22).
@@ -649,6 +648,39 @@ pub fn action(label: &str) -> Option<&'static Action> {
         .chain(GESTURES)
         .find(|a| a.label == label)
         .or_else(|| ROWS.iter().find(|a| label.starts_with(a.label)))
+}
+
+/// The areas of the window an action's button may have as its home (D62, architecture §9.1,
+/// "One role per area"): the ribbon holds the tools, the job tree the structure edits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Area {
+    Ribbon,
+    Tree,
+}
+
+/// The home of the action labelled `label`, for the actions D62 places (M2f.6): the job tree's
+/// structure edits (a row's bin and eye, the run order) and the ribbon's tools (its buttons and
+/// the strip's). `None` for the rest: an editor's own buttons, the 3D view's and the bottom
+/// panel's controls, windows and prompts. A button of a placed action stands in its home only;
+/// its secondary routes (keys, context menus) are no buttons of an area.
+pub fn home(label: &str) -> Option<Area> {
+    let tree = [
+        crate::job_tree::REMOVE_OP,
+        crate::job_tree::REMOVE_TOOL,
+        crate::job_tree::REMOVE_PART,
+        crate::job_tree::REMOVE_SETUP,
+        crate::job_tree::SWITCH_OFF_OP,
+        crate::job_tree::SWITCH_ON_OP,
+    ];
+    if tree.iter().any(|p| label.starts_with(p))
+        || [crate::job_tree::MOVE_UP, crate::job_tree::MOVE_DOWN].contains(&label)
+    {
+        return Some(Area::Tree);
+    }
+    if crate::ribbon::action_icon(label).is_some() || label == "Open recent" {
+        return Some(Area::Ribbon);
+    }
+    None
 }
 
 /// Whether the button labelled `label` is an action of the table: one that runs commands (a

@@ -146,16 +146,14 @@ pub enum RibbonTab {
     Job,
     Geometry,
     Toolpaths,
-    Simulation,
     Export,
 }
 
 impl RibbonTab {
-    pub const ALL: [RibbonTab; 5] = [
+    pub const ALL: [RibbonTab; 4] = [
         RibbonTab::Job,
         RibbonTab::Geometry,
         RibbonTab::Toolpaths,
-        RibbonTab::Simulation,
         RibbonTab::Export,
     ];
 
@@ -164,7 +162,6 @@ impl RibbonTab {
             RibbonTab::Job => "Job",
             RibbonTab::Geometry => "Geometry",
             RibbonTab::Toolpaths => "Toolpaths",
-            RibbonTab::Simulation => "Simulation",
             RibbonTab::Export => "Export",
         }
     }
@@ -814,6 +811,8 @@ pub fn apply_style(ctx: &egui::Context) {
 mod a11y_tests;
 #[cfg(test)]
 mod action_tests;
+#[cfg(test)]
+mod area_tests;
 #[cfg(test)]
 mod basics_tests;
 #[cfg(test)]

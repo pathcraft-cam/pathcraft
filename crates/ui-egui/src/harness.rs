@@ -303,9 +303,9 @@ pub fn controlled<'a>(c: crate::control::Controlled) -> Harness<'a, crate::contr
     h
 }
 
-/// The ribbon's buttons that may be on screen twice, one action under one name in two places:
-/// Simulate (the 3D view's).
-const SHOWN_TWICE: [&str; 1] = [crate::ribbon::SIMULATE];
+/// The buttons that may be on screen twice, one action under one name in two places: none
+/// (D62: an action has one home; *Simulate* is the 3D view's alone, M2f.6).
+const SHOWN_TWICE: [&str; 0] = [];
 
 /// One step of a [`Script`]: the label of the widget the user worked, and the commands the
 /// step ran (a range of [`Shell::log`]).

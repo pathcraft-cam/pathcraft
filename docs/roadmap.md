@@ -353,7 +353,7 @@ into architecture §9.1 as it lands. Every action stays a registry command.
 | M2f.3 | The Job node: the job's name as the tree's first row; a click into empty space and Escape select it; its inspector is the job's own editor (its name); the overview of machine, parts, setups, programs and the next step goes from the inspector (the tree's rows and placeholders show them) | 4 | |
 | M2f.4 | An inspector of the selected element: a collection's heading (Tools, Parts, Operations) shows its name and count, no list and no *Open tool library…* (what the texts said goes into tooltips); the Program's inspector shows its state, files and why export is locked, without *Calculate program* and *Export program…* (the ribbon's tools), keeping its links to the G-code and Verify tabs | 4 | |
 | M2f.5 | Context menus: a right click on a job tree row, on a part or a toolpath in the 3D view, offers the actions of that thing's homes (its delete, switch, run-order moves; on a collection's heading or a part, the ribbon's buttons that create in it), each under its home button's name and running its code; disabled entries with the reason, as their buttons | 8 | |
-| M2f.6 | The areas checked: `actions.rs` names each action's home area and its secondary routes; `action_tests.rs` fails when a button stands outside its home or a secondary route offers an action without a home button, and when the ribbon draws a status line | 4 | |
+| M2f.6 | The areas checked: `actions.rs` names each action's home area and its secondary routes; `action_tests.rs` fails when a button stands outside its home or a secondary route offers an action without a home button, and when the ribbon draws a status line; *Simulate* keeps its one home in the 3D view and the ribbon's Simulation tab goes (the owner, 2026-11-12) | 4 | |
 
 Exit criteria:
 - [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id`, M2f.6's area check and the byte-identical pocket script pass.
@@ -541,6 +541,8 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 **Owner decisions and actions**
 
+- *Dim the other operations* (D62, M2f.5): whether the 3D view's *Operations shown* keeps
+  dimming beside hiding, and with it the row menus' entry.
 - Reinstate the full CI (D46): set `FULL_CI` to `true`, check the first full run on `main`, then
   remove the D46 switch from `.github/workflows/ci.yml` and the "Reduced CI" paragraph above.
 - Arm runners (`ubuntu-24.04-arm`, `windows-11-arm`) may be unavailable to a private repository

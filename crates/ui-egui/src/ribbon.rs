@@ -13,7 +13,7 @@
 //! The ribbon holds buttons only (M2c.9): no text field, drop-down or checkbox on any tab, and
 //! no note under or beside a button (M2d.3, the owner's UI review 3: they crowded it). What a
 //! note said is in the button's tooltip: *New job*'s machine, *Import part…*'s formats and
-//! units, what *Simulate*'s bar holds, that every program is verified when it is calculated.
+//! units.
 //! The ribbon holds tools and shows no state of the job (D62, M2f.1): no status line, verdict,
 //! export state or last result in a group or in the strip. The job's state only enables a tool
 //! (the reason in its tooltip) and picks the one button in the accent. The job's status is the
@@ -27,8 +27,7 @@
 //! its units are changed in the part's inspector; a file is chosen in the file dialog (Open…,
 //! Save as…, Import part…, Export G-code…), dropped onto the window or opened from the recent
 //! files, never typed (the UI tests answer a fake dialog, `harness::FakeDialog`). One action
-//! has one name (the 3D view's Simulate, the program node's "Open the Verify tab"), and one
-//! button is in the accent at a time, the next step of the job's state
+//! has one name, and one button is in the accent at a time, the next step of the job's state
 //! ([`Shell::ribbon_primary`], M2b.19).
 //!
 //! The groups ([`groups`]; each name is a label of its own):
@@ -45,7 +44,6 @@
 //!   with one, the strip's Calculate all is the same action. The run order is the job tree's
 //!   (M2c.7: an operation's row dragged, its bin, *Alt+Up*, *Alt+Down* and *Delete*), so the
 //!   ribbon has no buttons for it;
-//! * Simulation: Playback (Simulate);
 //! * Export: Output (Export G-code… with the file dialog). Verifying a program from elsewhere is
 //!   a CLI command
 //!   (`pathcraft-cli verify`); the ribbon offers it once the app has it.
@@ -80,9 +78,6 @@ pub const KINDS_3D: [&str; 3] = ["zlevel", "dropcutter", "waterline"];
 /// (M2d.3; a line beside the button before).
 pub const NEW_JOB_FOR: &str = "For ";
 
-/// The Simulation tab's playback: the 3D view's Simulate, under the same name (M2b.19).
-pub const SIMULATE: &str = "Simulate";
-
 /// The entry point of a tab: its leftmost large button, the action a user starts it with (the
 /// UI tests check that it is).
 #[cfg(test)]
@@ -91,7 +86,6 @@ pub fn entry_point(tab: RibbonTab) -> &'static str {
         RibbonTab::Job => "New job",
         RibbonTab::Geometry => "Import part…",
         RibbonTab::Toolpaths => "Add facing",
-        RibbonTab::Simulation => SIMULATE,
         RibbonTab::Export => "Export G-code…",
     }
 }
@@ -113,7 +107,6 @@ pub fn groups(tab: RibbonTab, setups: usize) -> Vec<&'static str> {
             }
             g
         }
-        RibbonTab::Simulation => vec!["Playback"],
         RibbonTab::Export => vec!["Output"],
     }
 }
@@ -140,7 +133,6 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         "Add raster finishing" => Icon::Raster,
         "Add waterline" => Icon::Waterline,
         "Calculate setup" | "Calculate all" => Icon::Calculate,
-        SIMULATE => Icon::Simulate,
         "Export G-code…" => Icon::Export,
         _ => return None,
     })
@@ -204,11 +196,6 @@ pub fn what(label: &str) -> Option<&'static str> {
         "Calculate all" => {
             "Makes the job's toolpaths and G-code, every program of it, and checks them in the \
              verifier"
-        }
-        SIMULATE => {
-            "Plays the program the 3D view shows back, cutting the stock as the verifier does; \
-             the bar at the foot of the 3D view holds the program by operation, play, step, \
-             speed and the simulated stock"
         }
         "Export G-code…" => {
             "Writes the G-code of the program the 3D view shows to a file chosen in the file \
@@ -438,7 +425,6 @@ impl Shell {
                         RibbonTab::Job => self.job_tab(ui),
                         RibbonTab::Geometry => self.geometry_tab(ui),
                         RibbonTab::Toolpaths => self.toolpaths_tab(ui),
-                        RibbonTab::Simulation => self.simulation_tab(ui),
                         RibbonTab::Export => self.export_tab(ui),
                     });
                 });
@@ -729,20 +715,5 @@ impl Shell {
                 }
             });
         }
-    }
-
-    /// The Simulation tab: playback of the selected setup's program (the 3D view's Simulate,
-    /// under its name). Its findings are the Verify tab's, linked from the Program node.
-    fn simulation_tab(&mut self, ui: &mut Ui) {
-        theme::ribbon_group(ui, "Playback", |ui| {
-            let ready = if self.view.has_path() {
-                Ok(())
-            } else {
-                Err("Calculate the program first")
-            };
-            if ribbon_button(ui, SIMULATE, Size::Large, ready) {
-                self.start_playback();
-            }
-        });
     }
 }

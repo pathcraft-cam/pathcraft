@@ -91,7 +91,6 @@ const SCREENS: &[&str] = &[
     // The ribbon's tabs over the calculated job (M2b.2).
     "job-tab",
     "geometry-tab",
-    "simulation-tab",
     "export-tab",
     "picked-contour",
     "picked-segment",
@@ -674,7 +673,6 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         "job-tab"
         | "geometry-tab"
         | "toolpaths-tab"
-        | "simulation-tab"
         | "export-tab"
         | "ribbon-quiet"
         | "ribbon-quiet-geometry" => {
@@ -683,7 +681,6 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
                 "job-tab" | "ribbon-quiet" => "Job",
                 "geometry-tab" | "ribbon-quiet-geometry" => "Geometry",
                 "toolpaths-tab" => "Toolpaths",
-                "simulation-tab" => "Simulation",
                 _ => "Export",
             };
             s.click(tab);
@@ -755,7 +752,8 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             }
             s.click("Calculate all");
             match name {
-                "playback" => s.click("Simulation"),
+                // Simulate is the 3D view's (D62, M2f.6).
+                "playback" => {}
                 "operation-dimmed" => {
                     s.open_menu("Operation outline");
                     s.click(pathcraft_ui_egui::view3d::DIM_OTHER_OPS);

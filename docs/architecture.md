@@ -1183,15 +1183,14 @@ programs, reports, stocks, errors) and writes the same files, so nothing the UI 
 job through the UI; `pathcraft-cli run` on the corpus job and on the saved file writes the same
 bytes, which are the corpus golden.
 
-**Layout** (D42). A **ribbon** in tabs (Job, Geometry, Toolpaths, Simulation, Export) with a strip
-visible on every tab (*Calculate all*); the **job tree** on the left; the **3D view** in the
-middle; the **inspector** on the right; the **bottom panel** (Verify, G-code, Commands, Messages);
-a one-line **status bar**. Panels collapse (`panels.rs`, D55): the bottom panel
-to its tab row, with no separate results bar, opening by itself only on a blocking finding of the
-active setup (Verify) or a new error (Messages); the side panels to a strip. Collapsed states and
-dragged sizes persist as `ui.json` (`pathcraft.ui/1`) in the settings store. Lengths are shown and
-typed in the display units of the preferences (mm or inches, `prefs.rs`, `pathcraft.prefs/1`
-beside `ui.json`).
+**Layout** (D42). A **ribbon** in tabs (Job, Geometry, Toolpaths, Export) with a strip visible on
+every tab (*Calculate all*); the **job tree** on the left; the **3D view** in the middle; the
+**inspector** on the right; the **bottom panel** (Verify, G-code, Commands, Messages); a one-line
+**status bar**. Panels collapse (`panels.rs`, D55): the bottom panel to its tab row, with no
+separate results bar, opening by itself only on a blocking finding of the active setup (Verify) or a
+new error (Messages); the side panels to a strip. Collapsed states and dragged sizes persist as
+`ui.json` (`pathcraft.ui/1`) in the settings store. Lengths are shown and typed in the display units
+of the preferences (mm or inches, `prefs.rs`, `pathcraft.prefs/1` beside `ui.json`).
 
 **One role per area** (D62). Each area of the window has one role, and what its role leaves out is
 shown or done in the area whose role it is:
@@ -1216,11 +1215,15 @@ on a tree row or in the 3D view, which offers the actions of that thing's homes;
 state (`empty_state.rs`, a card on an empty canvas, a strip along its foot over a scene), whose one
 button is the next step or opens the tab that says what went wrong; and what points somewhere (a
 pick, a message's *Locate*), which selects. A secondary route runs the home button's code under its
-name, and no action is only on a secondary route. Why: a state shown in several places in slightly
-different words, and actions reachable from areas that disagree on what they are for, make a window
-hard to learn and its areas hard to tell apart. The context menus (`context_menu.rs`) hold only
-actions with a home button, under its name (`context_menu_tests.rs`); a check of every button's area
-follows with M2f.6 ([roadmap](roadmap.md)).
+name (the empty state's button says the step in its own words: *Import the part…*, *Choose the stock
+and origin*), and no action is only on a secondary route. Why: a state shown in several places in
+slightly different words, and actions reachable from areas that disagree on what they are for, make
+a window hard to learn and its areas hard to tell apart. The context menus (`context_menu.rs`) hold
+only actions with a home button, under its name (`context_menu_tests.rs`); after every step of a
+walkthrough over every kind of node, the button of each action placed in the ribbon or the job tree
+(`actions::home`) stands in its home and the status bar holds none (`area_tests.rs`). Playing a
+program back is the 3D view's, so *Simulate* is its button alone and the ribbon has no Simulation
+tab.
 
 **The layout's guard rails.** No state of the job and no text can take the 3D view's room: it keeps
 at least `theme::size::view_min` (two fifths of the window each way, at least 320 × 240 points),

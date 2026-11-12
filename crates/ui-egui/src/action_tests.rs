@@ -470,9 +470,8 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click(crate::editors::SHOW_GCODE);
     s.click(crate::editors::SHOW_REPORT);
 
-    // The ribbon's Simulate (M2b.2) is the 3D view's, under its name (M2b.19).
-    s.click("Simulation");
-    s.click(crate::ribbon::SIMULATE);
+    // Simulate, the 3D view's (D62, M2f.6).
+    s.click(crate::view3d::SIMULATE);
     s.click("Close playback");
     s.click("Job");
 

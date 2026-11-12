@@ -87,6 +87,14 @@ pub const ORIGIN_COLORS: [egui::Color32; 3] = [
 /// ribbon does in a narrow window, M2b.8).
 pub const VIEW_LABELS_MIN: f32 = 560.0;
 
+/// The view's playback button (M2b.22): its one home, since playing a program back is the 3D
+/// view's (D62; the ribbon's Simulation tab went with M2f.6).
+pub const SIMULATE: &str = "Simulate";
+/// What *Simulate* does, its tooltip's first line.
+pub const SIMULATE_ABOUT: &str = "Plays the program the 3D view shows back, cutting the stock \
+    as the verifier does; the bar at the foot of the 3D view holds the program by operation, \
+    play, step, speed and the simulated stock";
+
 /// The legend's choice of the operations shown (M2b.21), and its first entry.
 pub const OPERATIONS: &str = "Operations shown";
 pub const ALL_OPERATIONS: &str = "All operations";
@@ -1014,11 +1022,11 @@ impl View3d {
             // While a long command runs, Simulate waits for it (M2e.8).
             let busy = crate::busy::reason(ui.ctx());
             let enabled = has_path && busy.is_none();
-            let r = ui.add_enabled(enabled, ActionButton::new("Simulate").icon(Icon::Simulate));
+            let r = ui.add_enabled(enabled, ActionButton::new(SIMULATE).icon(Icon::Simulate));
+            r.ctx
+                .accesskit_node_builder(r.id, |node| node.set_description(SIMULATE_ABOUT));
             let r = match busy {
-                _ if enabled => r.on_hover_text(
-                    "Runs sim.stock: play the program back on the oracle's stock model",
-                ),
+                _ if enabled => r.on_hover_text(format!("{SIMULATE_ABOUT}\nRuns sim.stock")),
                 Some(why) => r.on_disabled_hover_text(why),
                 None => r.on_disabled_hover_text("Calculate the program first"),
             };

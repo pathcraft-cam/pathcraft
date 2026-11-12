@@ -221,7 +221,6 @@ fn every_ribbon_button_says_what_it_does_and_which_commands_it_runs() {
         "Add profile",
         "Add pocket",
         "Add drill",
-        crate::ribbon::SIMULATE,
         "Export G-code…",
     ] {
         assert!(seen.contains(label), "{label}: {seen:?}");
@@ -310,11 +309,17 @@ fn the_ribbon_opens_the_library_and_plays_back() {
     h.run();
     assert!(!h.state().library_window_open());
 
-    open_tab(&mut h, RibbonTab::Simulation);
     assert_eq!(h.state().log().len(), before, "a button ran a command");
-
+    // Simulate is the 3D view's alone (D62, M2f.6): no ribbon tab plays back.
+    assert!(
+        h.query_all_by_label(crate::view3d::SIMULATE).all(|n| !h
+            .state()
+            .regions()
+            .ribbon
+            .contains_rect(n.rect()))
+    );
     assert!(h.state().view().playback().is_none());
-    in_ribbon(&h, crate::ribbon::SIMULATE).click();
+    h.get_by_label(crate::view3d::SIMULATE).click();
     h.run();
     let ran: Vec<&str> = h.state().log()[before..]
         .iter()
@@ -446,12 +451,11 @@ fn the_job_status_is_in_the_status_bar_not_the_ribbon() {
     );
 }
 
-/// Before a calculation there is nothing to play back, and Simulate says so.
+/// Before a calculation there is nothing to play back, and the 3D view's Simulate says so.
 #[test]
 fn simulate_waits_for_a_calculation() {
     let mut h = harness(shell());
-    open_tab(&mut h, RibbonTab::Simulation);
-    let node = in_ribbon(&h, crate::ribbon::SIMULATE);
+    let node = h.get_by_label(crate::view3d::SIMULATE);
     assert!(node.accesskit_node().is_disabled());
     node.hover();
     h.run();
@@ -827,8 +831,7 @@ fn the_ribbon_holds_no_notes() {
     ] {
         assert!(import.contains(words), "{import}");
     }
-    open_tab(&mut h2, RibbonTab::Simulation);
-    let simulate = in_band(&h2, crate::ribbon::SIMULATE);
+    let simulate = crate::harness::description(&h2, crate::view3d::SIMULATE);
     assert!(
         simulate.contains("the bar at the foot of the 3D view"),
         "{simulate}"
