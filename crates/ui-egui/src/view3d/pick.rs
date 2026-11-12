@@ -130,6 +130,18 @@ impl Picked {
     }
 }
 
+/// Where the ray through the pointer meets the nearest solid ([`PickScene::solid_at`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SolidHit {
+    /// The solid's (the part's) id.
+    pub part: String,
+    /// The triangle's index in the solid's mesh, and its corners (scene frame, mm).
+    pub triangle: usize,
+    pub corners: [V3; 3],
+    /// The point hit.
+    pub point: V3,
+}
+
 /// A solid of the scene with its mesh, and its BVH once a pick needed it.
 #[derive(Debug, Clone)]
 struct Solid {
@@ -396,11 +408,23 @@ impl PickScene {
 
     /// The nearest solid hit of the ray through `ndc`: (solid index, depth towards the eye).
     fn solid_hit(&mut self, camera: &Camera, aspect: f64, ndc: [f64; 2]) -> Option<(usize, f64)> {
+        self.solid_ray_hit(camera, aspect, ndc)
+            .map(|(i, depth, _)| (i, depth))
+    }
+
+    /// The nearest solid hit of the ray through `ndc`: (solid index, depth towards the eye, the
+    /// hit's triangle and point).
+    fn solid_ray_hit(
+        &mut self,
+        camera: &Camera,
+        aspect: f64,
+        ndc: [f64; 2],
+    ) -> Option<(usize, f64, pathcraft_mesh::RayHit)> {
         let ray = camera.ray(ndc, aspect);
         let origin = Vec3::new(ray.origin[0], ray.origin[1], ray.origin[2]);
         let dir = Vec3::new(ray.dir[0], ray.dir[1], ray.dir[2]);
         let plane = Plane::of(camera);
-        let mut best: Option<(usize, f64)> = None;
+        let mut best: Option<(usize, f64, pathcraft_mesh::RayHit)> = None;
         for (i, s) in self.solids.iter_mut().enumerate() {
             let Some(mesh) = &s.mesh else { continue };
             let bvh = s
@@ -411,11 +435,37 @@ impl PickScene {
                 continue;
             };
             let depth = plane.map([hit.point.x, hit.point.y, hit.point.z])[2];
-            if best.is_none_or(|(_, d)| depth > d) {
-                best = Some((i, depth));
+            if best.is_none_or(|(_, d, _)| depth > d) {
+                best = Some((i, depth, hit));
             }
         }
         best
+    }
+
+    /// The solid nearest to the eye under normalised device point `ndc` (−1…1, +y up) in a view
+    /// of `aspect`, and where the ray meets it: what *Lay flat* picks a face of (M2e.6,
+    /// [`super::face`]). `None` for empty space, a hostile query or a scene without solids.
+    pub fn solid_at(&mut self, camera: &Camera, aspect: f64, ndc: [f64; 2]) -> Option<SolidHit> {
+        if !(ndc.iter().all(|x| x.is_finite()) && aspect.is_finite() && aspect > 0.0) {
+            return None;
+        }
+        let (i, _, hit) = self.solid_ray_hit(camera, aspect, ndc)?;
+        let s = self.solids.get(i)?;
+        let corners = s.mesh.as_ref()?.triangle(hit.triangle)?;
+        Some(SolidHit {
+            part: s.id.clone(),
+            triangle: hit.triangle,
+            corners: corners.map(|v| [v.x, v.y, v.z]),
+            point: [hit.point.x, hit.point.y, hit.point.z],
+        })
+    }
+
+    /// The mesh of the solid with this id, as the scene gave it (scene frame, mm).
+    pub fn solid_mesh(&self, id: &str) -> Option<&Mesh> {
+        self.solids
+            .iter()
+            .find(|s| s.id == id)
+            .and_then(|s| s.mesh.as_ref())
     }
 
     /// What lies under normalised device point `ndc` (−1…1, +y up) in a view of `aspect`,

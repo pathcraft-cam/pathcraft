@@ -109,10 +109,19 @@ pub enum Icon {
     Unlinked,
     // The 3D view's selection filter (M2c.12): a funnel.
     Filter,
+    // The Geometry tab's Arrange group (M2e.6): a quarter turn about X, Y or Z (an axis with an
+    // arrow around it), a mirror in X or Y (a shape and its outline beyond a dashed line), and
+    // Lay flat (a tilted block, the face to lay down drawn twice, an arrow down to the table).
+    TurnX,
+    TurnY,
+    TurnZ,
+    MirrorX,
+    MirrorY,
+    LayFlat,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 67] = [
+    pub const ALL: [Icon; 73] = [
         Icon::NewJob,
         Icon::Open,
         Icon::Save,
@@ -180,6 +189,12 @@ impl Icon {
         Icon::LinkChanged,
         Icon::Unlinked,
         Icon::Filter,
+        Icon::TurnX,
+        Icon::TurnY,
+        Icon::TurnZ,
+        Icon::MirrorX,
+        Icon::MirrorY,
+        Icon::LayFlat,
     ];
 
     /// The shapes of the icon in `rect` (a square is best; a wider or taller one centres the
@@ -616,6 +631,30 @@ impl Icon {
                     (6.5, 8.5),
                 ]);
             }
+            // The axes as the 3D view's triad draws them: X across, Y back to the right, Z up.
+            Icon::TurnX => g.spin((1.0, 0.0)),
+            Icon::TurnY => g.spin((
+                std::f32::consts::FRAC_1_SQRT_2,
+                -std::f32::consts::FRAC_1_SQRT_2,
+            )),
+            Icon::TurnZ => g.spin((0.0, -1.0)),
+            Icon::MirrorX => {
+                g.dashed((8.0, 1.0), (8.0, 15.0));
+                g.fill(&[(1.5, 12.5), (6.5, 12.5), (6.5, 3.5)]);
+                g.closed(&[(9.5, 12.5), (14.5, 12.5), (9.5, 3.5)]);
+            }
+            Icon::MirrorY => {
+                g.dashed((1.0, 8.0), (15.0, 8.0));
+                g.fill(&[(3.5, 1.5), (3.5, 6.5), (12.5, 6.5)]);
+                g.closed(&[(3.5, 9.5), (3.5, 14.5), (12.5, 9.5)]);
+            }
+            Icon::LayFlat => {
+                // A block turned 30°, its lower left face drawn twice: the face that goes down.
+                g.closed(&[(10.03, 8.98), (12.03, 5.52), (5.97, 2.02), (3.97, 5.48)]);
+                g.line((3.47, 6.35), (9.53, 9.85));
+                g.arrow_down(7.0, 9.3, 13.5);
+                g.line((1.0, 14.5), (15.0, 14.5));
+            }
             Icon::Preferences => {
                 // Three sliders, each knob at another place on its track.
                 for (y, x) in [(3.5, 10.5), (8.0, 5.0), (12.5, 9.0)] {
@@ -792,6 +831,57 @@ impl Grid {
         let (nx, ny) = (-dy * r, dx * r);
         self.line((c1.0 + nx, c1.1 + ny), (c2.0 + nx, c2.1 + ny));
         self.line((c1.0 - nx, c1.1 - ny), (c2.0 - nx, c2.1 - ny));
+    }
+
+    /// A turn about an axis along the unit screen direction `a` (y down): the axis through the
+    /// middle, and an ellipse around it, its long side across the axis, as an arrow most of the
+    /// way round.
+    fn spin(&mut self, a: (f32, f32)) {
+        let (c, half) = ((8.0, 8.0), 6.5);
+        self.line(
+            (c.0 - a.0 * half, c.1 - a.1 * half),
+            (c.0 + a.0 * half, c.1 + a.1 * half),
+        );
+        let across = (-a.1, a.0);
+        let (big, small) = (6.0, 2.5);
+        let at = |t: f32| {
+            let (ct, st) = (m::cos(f64::from(t)) as f32, m::sin(f64::from(t)) as f32);
+            (
+                c.0 + across.0 * big * ct + a.0 * small * st,
+                c.1 + across.1 * big * ct + a.1 * small * st,
+            )
+        };
+        let (t0, t1) = (0.3 * PI, 1.8 * PI);
+        let n = 20;
+        let pts: Vec<P> = (0..=n)
+            .map(|i| at(t0 + (t1 - t0) * i as f32 / n as f32))
+            .collect();
+        self.poly(&pts);
+        // The arrowhead at the end, along the ellipse's tangent there.
+        let end = at(t1);
+        let before = at(t1 - 0.05);
+        let (dx, dy) = (end.0 - before.0, end.1 - before.1);
+        let len = (dx * dx + dy * dy).sqrt().max(1e-6);
+        let (ux, uy) = (dx / len, dy / len);
+        let head = 2.5;
+        let side = |k: f32| {
+            (
+                end.0 - ux * head + -uy * head * k,
+                end.1 - uy * head + ux * head * k,
+            )
+        };
+        self.poly(&[side(0.7), end, side(-0.7)]);
+    }
+
+    /// A dashed line from `a` to `b`: five dashes with gaps between.
+    fn dashed(&mut self, a: P, b: P) {
+        let n = 5;
+        let lerp = |t: f32| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+        for i in 0..n {
+            let t0 = i as f32 / n as f32;
+            let t1 = t0 + 0.6 / n as f32;
+            self.line(lerp(t0), lerp(t1));
+        }
     }
 
     /// A filled circle of radius `r`.

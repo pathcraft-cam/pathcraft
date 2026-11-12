@@ -24,6 +24,7 @@
 #![allow(clippy::result_large_err)]
 
 pub mod actions;
+pub mod arrange;
 pub mod basics;
 mod bottom_panel;
 pub mod busy;
@@ -43,6 +44,7 @@ pub mod harness;
 pub mod icons;
 pub mod job_tree;
 mod labels;
+pub mod lay_flat;
 pub mod messages;
 pub mod panels;
 pub mod placement;
@@ -278,6 +280,8 @@ pub struct Shell {
     prefs: prefs::PrefsState,
     /// An operation's contours being chosen in the 3D view (M2d.1).
     geometry_mode: Option<geometry_mode::GeometryMode>,
+    /// A part being laid flat by a click on one of its faces (M2e.6).
+    lay_flat: Option<lay_flat::LayFlatMode>,
     /// The long command under way, and what applies its result (M2e.8, [`busy`]).
     long: Option<busy::Long>,
     /// The UI's clock at the start of this frame, s (egui's input time).
@@ -348,6 +352,7 @@ impl Shell {
             export_ui: export::ExportUi::default(),
             prefs: prefs::PrefsState::default(),
             geometry_mode: None,
+            lay_flat: None,
             long: None,
             now: 0.0,
             dropped: Vec::new(),
@@ -695,12 +700,17 @@ impl Shell {
                 self.central = ui.max_rect();
                 // An operation's contours being chosen (M2d.1): the view draws and picks them.
                 self.sync_geometry_mode();
+                // A part being laid flat (M2e.6): the view picks its faces.
+                self.sync_lay_flat();
                 let action = self.view.ui(ui);
                 // The canvas's buttons wait while a long command runs (M2e.8).
                 ui.add_enabled_ui(!self.busy(), |ui| {
                     if self.geometry_mode.is_some() {
                         // The mode's banner in place of what to do next.
                         self.geometry_banner_ui(ui);
+                    } else if self.lay_flat.is_some() {
+                        // Laying a part flat (M2e.6): its banner, with Cancel.
+                        self.lay_flat_banner_ui(ui);
                     } else {
                         // What to do next while the canvas has no toolpath to show (M2b.10).
                         self.empty_state_ui(ui);
@@ -727,6 +737,7 @@ impl Shell {
             self.follow_stock(ui.ctx());
         }
         self.view_clicks();
+        self.lay_flat_clicks();
         self.follow_playback();
         // The sizes the user dragged the panels to, and the bottom panel opened by a blocking
         // finding or a new error (M2b.9), before the toast that error would show.
@@ -799,6 +810,8 @@ pub fn apply_style(ctx: &egui::Context) {
 mod a11y_tests;
 #[cfg(test)]
 mod action_tests;
+#[cfg(test)]
+mod arrange_tests;
 #[cfg(test)]
 mod basics_tests;
 #[cfg(test)]
