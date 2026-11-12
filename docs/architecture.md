@@ -1145,12 +1145,12 @@ bytes, which are the corpus golden.
 
 **Layout** (D42). A **ribbon** in tabs (Job, Geometry, Toolpaths, Simulation, Export) with a strip
 visible on every tab (*Calculate all*); the **job tree** on the left; the **3D view** in the middle;
-the **inspector** on the right; the **bottom panel** (Verify, G-code, Commands, Messages); a one-line
-**status bar**. Panels collapse (`panels.rs`, D55): the bottom panel to its tab row, with no separate
-results bar, opening by itself only on a blocking finding of the active setup (Verify) or a new error
-(Messages); the side panels to a strip. Collapsed states and dragged sizes persist as `ui.json`
-(`pathcraft.ui/1`) in the settings store. Lengths are shown and typed in the display units of the
-preferences (mm or inches, `prefs.rs`, `pathcraft.prefs/1` beside `ui.json`).
+the **inspector** on the right; the **bottom panel** (Verify, G-code, Commands, Messages); a
+one-line **status bar**. Panels collapse (`panels.rs`, D55): the bottom panel to its tab row, with
+no separate results bar, opening by itself only on a blocking finding of the active setup (Verify)
+or a new error (Messages); the side panels to a strip. Collapsed states and dragged sizes persist as
+`ui.json` (`pathcraft.ui/1`) in the settings store. Lengths are shown and typed in the display units
+of the preferences (mm or inches, `prefs.rs`, `pathcraft.prefs/1` beside `ui.json`).
 
 **One role per area** (D62). Each area of the window has one role, and what its role leaves out is
 shown or done in the area whose role it is:
@@ -1206,9 +1206,9 @@ setup with its properties (Stock, Origin, Workholding, Clearance) in one group, 
 run order in a group of their own, and its Program after both, each row with its status in the
 Verify tab's words; the Program's status says whether export is locked, the reason in its tooltip.
 The top-level nodes are headings; a node selected while a fold hides it unfolds the rows above it
-(details in `job_tree.rs`). **One setup stays quiet**: while a job has one setup (or none yet) and no
-second is being added, the setup has no row of its own: its properties, operations and program are
-headings of the job, the setup's node gives way to its properties, and nothing but the Job tab's
+(details in `job_tree.rs`). **One setup stays quiet**: while a job has one setup (or none yet) and
+no second is being added, the setup has no row of its own: its properties, operations and program
+are headings of the job, the setup's node gives way to its properties, and nothing but the Job tab's
 *Add setup* says "setup"; a new job's first setup is its stock and origin, chosen as the job's
 properties and named `top`. With two or more, each setup is a heading with its groups under it. Only
 the display is quiet: the setup is in the job as the format has it (`Shell::quiet_setup`,
@@ -1264,8 +1264,8 @@ linked or changed, unsaved) are lines of their own (`form.rs`, `editors/tests.rs
 **The status bar** (`status_bar.rs`) holds the job-wide context and state and does nothing: the
 job's status (out of date, or the verdict of every program, the busy command while one runs), the
 active setup's export state with why it is locked, the display units, the bounding boxes of the part
-and the stock, the machine, its controller dialect and its axes. Its slots depend on its width alone,
-the job's status and the export state first (`status_bar::slots`).
+and the stock, the machine, its controller dialect and its axes. Its slots depend on its width
+alone, the job's status and the export state first (`status_bar::slots`).
 
 **Editors and validation** (`editors.rs`, `editors/`, `form.rs`). An editor is a form over a value
 of the job: it knows which field is a number, a choice or a list, not what values mean. Applying
