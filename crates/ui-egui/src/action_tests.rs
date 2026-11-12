@@ -183,7 +183,8 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         s.type_into(label, text);
     }
     s.click("Add the tool");
-    s.click("Delete tool");
+    s.click("Tool spare");
+    s.click("Remove tool spare");
     s.click("Add tool");
     s.click(crate::editors::CANCEL_NEW_TOOL);
     // The user's library (M2b.25) in its window (M2d.8): a demo tool copied into the job and
@@ -294,8 +295,9 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Add setup");
     crate::harness::fill_new_setup(s, "extra", [10, 10, 10]);
     s.click("Add the setup");
-    // Removed with Delete in its editor's footer (M2d.6), as Remove setup removes it.
-    s.click("Delete setup");
+    // Removed with the bin on its row (M2f.2).
+    s.click("Setup extra");
+    s.click("Remove setup extra");
 
     // A facing pass: added with a tool of the library (M2b.18: the tool copied with it in one
     // job.edit) and undone; added with the job's tool, moved, changed, changed to the library
@@ -348,12 +350,16 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         egui::Modifiers::NONE,
         egui::Key::H,
     );
-    // The bin on its row; undone, then Delete in its editor's footer (M2d.6).
+    // The bin on its row; undone, then the Delete key on its selected row.
     s.click("Remove operation op-1");
     s.click("Job");
     s.click("Undo");
     s.click("Operation op-1");
-    s.click("Delete operation");
+    s.key(
+        crate::job_tree::REMOVE_OP,
+        egui::Modifiers::NONE,
+        egui::Key::Delete,
+    );
 
     // Verification fails: the pocket verified against the 100 × 60 × 20 mm block, which it
     // cuts into. Both Calculate actions then ask sim.render_png for the findings' points.
@@ -446,9 +452,9 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         s.click("Undo");
     }
     s.click("Setup second");
-    s.click("Remove setup");
+    s.click("Remove setup second");
     s.click("Part block");
-    s.click("Delete part");
+    s.click("Remove part block");
 
     // Passing calculations, the view, export.
     s.click("Calculate all");

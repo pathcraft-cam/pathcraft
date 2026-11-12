@@ -239,8 +239,8 @@ const SCREENS: &[&str] = &[
     // Load from library and Save to library under them with the note naming what differs.
     "feeds-library",
     // Short editor buttons (M2d.6): the pocket's editor with a changed step down, its footer
-    // showing Apply, Cancel and, at its other end, the quiet Delete, the pointer on Delete
-    // with its tooltip naming the button, the key and the command.
+    // showing Apply and Cancel, the pointer on the bin of the pocket's row (M2f.2) with its
+    // tooltip naming the button, the key and the command.
     "editor-footer",
     // A quieter ribbon and inspector (M2d.3, the owner's UI review 3): the calculated pocket
     // job's Job tab with no note beside New job, the pointer on it with its tooltip naming the
@@ -382,9 +382,10 @@ fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
                 .hover();
             s.h.run();
         }
-        // The pointer on the footer's Delete, its tooltip shown.
+        // The pointer on the operation row's bin (M2f.2: the job tree deletes), its tooltip
+        // shown.
         "editor-footer" => {
-            s.h.get_by_label("Delete operation").hover();
+            s.h.get_by_label("Remove operation pocket").hover();
             s.h.run();
         }
         // The pointer on a ribbon button, its tooltip saying what the note beside it said

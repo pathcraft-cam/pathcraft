@@ -214,7 +214,6 @@ fn every_ribbon_button_says_what_it_does_and_which_commands_it_runs() {
         "Undo",
         "Redo",
         "Add setup",
-        "Remove setup",
         "Add tool",
         crate::tool_library::OPEN,
         "Import part…",

@@ -1218,8 +1218,8 @@ button is the next step or opens the tab that says what went wrong; and what poi
 pick, a message's *Locate*), which selects. A secondary route runs the home button's code under its
 name, and no action is only on a secondary route. Why: a state shown in several places in slightly
 different words, and actions reachable from areas that disagree on what they are for, make a window
-hard to learn and its areas hard to tell apart. The ribbon and the status bar follow these roles;
-the job tree's deletion, the Job node, the inspector and the context menus follow with the open
+hard to learn and its areas hard to tell apart. The ribbon, the status bar and the job tree's
+deletion follow these roles; the Job node, the inspector and the context menus follow with the open
 packages of M2f ([roadmap](roadmap.md)).
 
 **The layout's guard rails.** No state of the job and no text can take the 3D view's room: it keeps
@@ -1269,30 +1269,35 @@ and its Program after both, each row with its status in the Verify tab's words. 
 are headings; a node selected while a fold hides it unfolds the rows above it (details in
 `job_tree.rs`). **One setup stays quiet**: while a job has one setup (or none yet) and no second is
 being added, the setup has no row of its own: its properties, operations and program are headings of
-the job, the setup's node gives way to its properties, and nothing but the Job tab's Setups group
-(*Add setup*, *Remove setup*) says "setup"; a new job's first setup is its stock and origin, chosen
-as the job's properties and named `top`. With two or more, each setup is a heading with its groups
-under it. Only the display is quiet: the setup is in the job as the format has it
-(`Shell::quiet_setup`, `job_tree/quiet_tests.rs`). Rows are built as data (`Shell::tree_rows`) and
-drawn after, so the tree is tested without drawing it; each row's accessibility label names its node
-("Operation pocket"). A row only selects its node and runs no command, with two exceptions: the run
-order is edited in the tree, an operation's row dragged within its setup and the bin on it each
-running the one command the keys run (`op.move`, `op.remove`; one undo step, no question), and the
-ribbon has no buttons for it (`job_tree/order_tests.rs`); and an operation is switched on and off
-only there, by the eye on its row or the H key (`op.update` of `enabled`, one undo step, no
-calculation). A switched-off operation's toolpath is hidden in the view at once by a mask, and its
-setup is out of date, so an export recalculates first (D61) and never drops an operation from a
-verified program without the oracle verifying the result (`job_tree/switch_tests.rs`). Any node of a
-setup makes it the active setup, which the view, the bottom panel, export and new operations follow.
-What points somewhere (*Locate*, a message, a pick) selects a node. **Placeholders only navigate**
-(`job_tree::Todo`): what the job still needs (the machine, a part, a setup, an operation, the
-calculation) shows as a row where it will be, exactly one marked as the next step; its label starts
-with `job_tree::TODO` (in `LOCAL_PREFIXES`), it never blocks other work and runs no command, it
-shows where its step is done. A tool is no step: an operation's Tool choice offers the library's
-tools too (`editors/tool_choice.rs`), and applying copies the tool into the job in the same
-`job.edit` (one undo step), never over a job tool of the same id. A failed calculation shows on the
-operations whose lines hold its blocking findings; the setup's others read "not verified". Tests:
-`job_tree/tests.rs`, `job_tree/todo_tests.rs`.
+the job, the setup's node gives way to its properties, and nothing but the Job tab's *Add setup*
+says "setup"; a new job's first setup is its stock and origin, chosen as the job's properties and
+named `top`. With two or more, each setup is a heading with its groups under it. Only the display is
+quiet: the setup is in the job as the format has it (`Shell::quiet_setup`,
+`job_tree/quiet_tests.rs`). Rows are built as data (`Shell::tree_rows`) and drawn after, so the tree
+is tested without drawing it; each row's accessibility label names its node ("Operation pocket").
+**A row edits structure, never a value**: it selects its node and runs no command, with three
+exceptions, each one command, one undo step and no question, which no other area offers. *Deleting*:
+the bin on the hovered or selected row of a tool, a part, a setup (with two or more) or an
+operation, and the Delete key on the selected or focused one (`op.remove` for an operation, one
+`job.edit` for the rest; a setup goes with its operations; `job_tree::bin_of`,
+`editors/tests/footer.rs`). The machine, a program, a heading, a setup's properties and a
+placeholder have no bin: a job has one machine, a program is a result, and a quiet setup is the
+job's stock and origin. A removal the validator rejects changes nothing and its error is in the
+Messages tab. *The run order*: an operation's row dragged within its setup, or Alt+Up and Alt+Down
+(`op.move`, `job_tree/order_tests.rs`). *Switching an operation on and off*: the eye on its row or
+the H key (`op.update` of `enabled`, no calculation). A switched-off operation's toolpath is hidden
+in the view at once by a mask, and its setup is out of date, so an export recalculates first (D61)
+and never drops an operation from a verified program without the oracle verifying the result
+(`job_tree/switch_tests.rs`). Any node of a setup makes it the active setup, which the view, the
+bottom panel, export and new operations follow. What points somewhere (*Locate*, a message, a pick)
+selects a node. **Placeholders only navigate** (`job_tree::Todo`): what the job still needs (the
+machine, a part, a setup, an operation, the calculation) shows as a row where it will be, exactly
+one marked as the next step; its label starts with `job_tree::TODO` (in `LOCAL_PREFIXES`), it never
+blocks other work and runs no command, it shows where its step is done. A tool is no step: an
+operation's Tool choice offers the library's tools too (`editors/tool_choice.rs`), and applying
+copies the tool into the job in the same `job.edit` (one undo step), never over a job tool of the
+same id. A failed calculation shows on the operations whose lines hold its blocking findings; the
+setup's others read "not verified". Tests: `job_tree/tests.rs`, `job_tree/todo_tests.rs`.
 
 **Editors and validation** (`editors.rs`, `editors/`, `form.rs`). An editor is a form over a value
 of the job: it knows which field is a number, a choice or a list, not what values mean. Applying
@@ -1302,15 +1307,14 @@ it, and nothing is sent. What values mean is the job validator's alone: the edit
 `job.validate` through the `Dispatch` on the job as the edit would leave it, so there is no second
 set of rules in the UI. Each problem is marked beside its field (`Form::mark`, by pointer) and
 listed in the Messages tab, and nothing is sent while there is one; leaving a field runs the same
-check once per change, sending nothing. An existing item's editor deletes it with *Delete* in its
-footer, the command its other remove actions run (one undo step, no question). A required field is
-never hidden under "Advanced", and a collapsed section opens while a field in it is marked. Defaults
-are never made up: a new operation's feeds, step down and stepover come from its tool's preset for
-the stock's material, saying so, or stay empty and required; an empty field shows the default it
-stands for (tested against the strategies' constants and the job crate's). Enums show in words
-(`labels.rs`, each table tested against the job schema so no variant shows raw); the values written
-stay the format's. The tool axis is shown from the operation's own value, never assumed +Z (rule 7).
-Tests: `editors/tests.rs`, `editor_tests.rs`, `words_tests.rs`.
+check once per change, sending nothing. An existing item is deleted in the job tree, never in its
+editor. A required field is never hidden under "Advanced", and a collapsed section opens while a
+field in it is marked. Defaults are never made up: a new operation's feeds, step down and stepover
+come from its tool's preset for the stock's material, saying so, or stay empty and required; an
+empty field shows the default it stands for (tested against the strategies' constants and the job
+crate's). Enums show in words (`labels.rs`, each table tested against the job schema so no variant
+shows raw); the values written stay the format's. The tool axis is shown from the operation's own
+value, never assumed +Z (rule 7). Tests: `editors/tests.rs`, `editor_tests.rs`, `words_tests.rs`.
 
 **Display units** (§3). One module converts and formats every length the shell shows or
 reads (`units.rs`); no other code scales a length. A field's unit is the one its label names, and a

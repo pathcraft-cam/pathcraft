@@ -660,9 +660,16 @@ fn notices_come_and_go_with_their_condition() {
     s.click("Job");
     s.click("Undo");
     assert_eq!(notices(s.shell()).len(), 1);
-    // Without the setup there is no stock to judge by.
-    s.click("Remove setup");
-    assert!(notices(s.shell()).is_empty());
+    let notice = notices(s.shell()).remove(0);
+    // Without its setup there is no stock to judge by: the notice goes with it. A quiet setup
+    // has no row and so no bin (M2f.2), so the setup goes as one of two does.
+    s.click("Add setup");
+    crate::harness::fill_new_setup(&mut s, "second", [10, 10, 10]);
+    s.click("Add the setup");
+    s.click("Setup top");
+    s.click("Remove setup top");
+    assert_eq!(s.shell().job().unwrap()["setups"].as_array().map(Vec::len), Some(1));
+    assert!(!notices(s.shell()).contains(&notice));
 }
 
 /// The triad in the canvas's corner shows the frame's axes however the view is turned (V5),

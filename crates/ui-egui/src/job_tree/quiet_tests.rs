@@ -29,14 +29,9 @@ const OPS: &str = "Operations of top";
 const PROGRAM: &str = "Program of top";
 
 /// The labels a quiet job may show with "setup" in them: the Job tab's Setups group, where a
-/// second setup is added (and the one is removed), and the editor's collapsed section of its
-/// rare fields, whose visible text is "Advanced".
-const ALLOWED: &[&str] = &[
-    "Setups",
-    "Add setup",
-    "Remove setup",
-    "Advanced setup fields",
-];
+/// second setup is added, and the editor's collapsed section of its rare fields, whose visible
+/// text is "Advanced".
+const ALLOWED: &[&str] = &["Setups", "Add setup", "Advanced setup fields"];
 
 /// The corpus 07 pocket job built through the UI up to `stage`.
 fn job_at(stage: PocketStage) -> Harness<'static, Shell> {
@@ -155,11 +150,9 @@ fn setup_words(h: &Harness<'_, Shell>) -> Vec<String> {
             .into_iter()
             .flatten()
         {
-            // The Setups group's buttons say in their tooltips, which are their descriptions
-            // (M2d.3), what a setup is and what removing one does.
-            let setups_group = ["Add setup", "Remove setup"]
-                .iter()
-                .any(|b| crate::ribbon::what(b) == Some(t.as_str()));
+            // The Setups group's button says in its tooltip, which is its description (M2d.3),
+            // what a setup is.
+            let setups_group = crate::ribbon::what("Add setup") == Some(t.as_str());
             if says_setup(&t) && !ALLOWED.contains(&t.as_str()) && !setups_group {
                 out.push(t);
             }
@@ -313,7 +306,8 @@ fn a_second_setup_brings_the_setup_level() {
     click(&mut h, PROPS);
     h.get_by_label("Setup name");
     h.get_by_label("Apply setup");
-    h.get_by_label("Delete setup");
+    // Deleted by the bin on its row (M2f.2), not in its editor.
+    assert!(h.query_by_label("Delete setup").is_none());
     click(&mut h, OPS);
     h.get_by_label_contains("Operations of setup top");
 }
@@ -325,10 +319,9 @@ fn a_second_setup_brings_the_setup_level() {
 fn removing_the_second_setup_returns_quiet() {
     let mut h = job_at(PocketStage::Operation);
     add_second(&mut h);
-    // Removed with the Job tab's Remove setup (the active setup, flip).
+    // Removed with the bin on its row (M2f.2).
     click(&mut h, "Setup flip");
-    click(&mut h, "Job");
-    click(&mut h, "Remove setup");
+    click(&mut h, "Remove setup flip");
     assert!(h.state().quiet_setup());
     assert_eq!(headings(&h), [MACHINE, TOOLS, PARTS, PROPS, OPS, PROGRAM]);
     assert_eq!(setup_words(&h), Vec::<String>::new());

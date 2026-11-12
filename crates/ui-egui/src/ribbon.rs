@@ -34,7 +34,8 @@
 //! The groups ([`groups`]; each name is a label of its own):
 //!
 //! * Job: New (New job; the machine it is for in its tooltip), File (Open… with the file dialog, Save,
-//!   Save as…, Open recent), History (Undo, Redo), Setups (Add setup, Remove setup), Tools
+//!   Save as…, Open recent), History (Undo, Redo), Setups (Add setup; a setup is removed by the
+//!   bin on its row in the job tree, D62), Tools
 //!   (Add tool, Tool library…: the window of [`crate::tool_library`], M2d.8), Preferences (Preferences…, the dialog of [`crate::prefs`]);
 //! * Geometry: Import (Import part… with the file dialog; the formats it reads in its
 //!   tooltip). A part is moved, rotated, scaled and mirrored in its inspector, selected in the
@@ -127,7 +128,6 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         "Undo" => Icon::Undo,
         "Redo" => Icon::Redo,
         "Add setup" => Icon::AddSetup,
-        "Remove setup" => Icon::RemoveSetup,
         "Add tool" => Icon::Tool,
         crate::tool_library::OPEN => Icon::Library,
         crate::prefs::PREFERENCES => Icon::Preferences,
@@ -166,7 +166,6 @@ pub fn what(label: &str) -> Option<&'static str> {
              (the part turned over, another fixture) with its own stock, origin and operations. \
              A job of one setup shows these under the job, a job of two or more under each setup"
         }
-        "Remove setup" => "Removes the active setup and its operations",
         "Add tool" => "Opens the editor of a new tool of the job in the inspector",
         crate::tool_library::OPEN => {
             "Opens your tool library: its tools, Add to job, their T numbers, and the library's \
@@ -573,15 +572,6 @@ impl Shell {
                 self.ws.forms.remove("new-setup");
                 self.select(Selection::NewSetup);
             }
-            let setup = match self.setup_index() {
-                Some(_) => Ok(()),
-                None => Err("Select a setup in the job tree first"),
-            };
-            theme::ribbon_stack(ui, |ui| {
-                if ribbon_button(ui, "Remove setup", Size::Small, setup) {
-                    self.remove_setup();
-                }
-            });
         });
         theme::ribbon_group(ui, "Tools", |ui| {
             if ribbon_button(ui, "Add tool", Size::Large, has_job) {

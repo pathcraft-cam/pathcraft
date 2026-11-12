@@ -1,7 +1,7 @@
-//! M2d.6, short editor buttons (UI review 3): the footer shows *Apply*, *Cancel* and *Delete*
-//! (a new item's *Add* and *Cancel*) while their accessibility names stay specific ("Apply
-//! operation", "Delete setup"), so that editors drawn together and the tests keep them apart;
-//! an existing item's *Delete* runs what its other remove actions run, one undo step.
+//! M2d.6, short editor buttons (UI review 3): the footer shows *Apply* and *Cancel* (a new
+//! item's *Add* and *Cancel*) while their accessibility names stay specific ("Apply
+//! operation", "Cancel setup"), so that editors drawn together and the tests keep them apart.
+//! An item is deleted by the bin on its row in the job tree, never in its editor (D62, M2f.2).
 
 use super::*;
 use egui::Key;
@@ -45,87 +45,67 @@ fn ran(h: &Harness<'_, Shell>, from: usize) -> Vec<(String, Value)> {
 }
 
 /// Every editor's footer shows one word per button and names each button specifically: an
-/// existing item's *Apply*, *Cancel* and *Delete*, a new item's *Add* and *Cancel* and no
-/// *Delete*, the job's own editor *Apply* and *Cancel* and no *Delete*.
+/// existing item's *Apply* and *Cancel*, a new item's *Add* and *Cancel*, the job's own editor
+/// *Apply* and *Cancel*; none has *Delete* (D62, M2f.2: the job tree deletes).
 #[test]
 fn the_footer_shows_short_texts_under_specific_names() {
     let mut h = pocket_job();
-    type Case<'a> = (&'a [&'a str], &'a str, &'a str, Option<&'a str>);
+    type Case<'a> = (&'a [&'a str], &'a str, &'a str, bool);
     let cases: [Case<'_>; 7] = [
         (
             &["Operation pocket"],
             "Apply operation",
             "Cancel operation",
-            Some("Delete operation"),
+            false,
         ),
-        // The job's one setup is quiet (M2c.10): its properties, without Delete.
+        // The job's one setup is quiet (M2c.10): its properties.
         (
             &["Properties of top"],
             crate::editors::APPLY_PROPERTIES,
             "Cancel properties",
-            None,
+            false,
         ),
-        (
-            &["Part plate"],
-            "Apply part",
-            "Cancel part",
-            Some("Delete part"),
-        ),
-        (
-            &["Tool flat6"],
-            "Apply tool",
-            "Cancel tool",
-            Some("Delete tool"),
-        ),
+        (&["Part plate"], "Apply part", "Cancel part", false),
+        (&["Tool flat6"], "Apply tool", "Cancel tool", false),
         (
             &["Toolpaths", "Add pocket"],
             "Add the operation",
             "Cancel new operation",
-            None,
+            true,
         ),
         (
             &["Job", "Add setup"],
             "Add the setup",
             "Cancel new setup",
-            None,
+            true,
         ),
         (
             &["Job", "Add tool"],
             "Add the tool",
             crate::editors::CANCEL_NEW_TOOL,
-            None,
+            true,
         ),
     ];
-    for (open, apply, cancel, delete) in cases {
+    for (open, apply, cancel, new) in cases {
         for label in open {
             click(&mut h, label);
         }
         let first = |name: &str| short_text(name).to_owned();
         assert_eq!(shown_text(&h, apply), [first(apply)], "{apply}");
         assert_eq!(shown_text(&h, cancel), [first(cancel)], "{cancel}");
-        match delete {
-            Some(d) => {
-                assert_eq!(shown_text(&h, d), ["Delete"], "{d}");
-                // Apart from Apply: at the footer's other end, on its line.
-                let (a, d) = (h.get_by_label(apply).rect(), h.get_by_label(d).rect());
-                let c = h.get_by_label(cancel).rect();
-                assert!(d.left() > c.right() + 20.0, "{d:?} beside {c:?}");
-                assert!((d.center().y - a.center().y).abs() < 1.0, "{d:?} {a:?}");
-            }
-            None => assert!(
-                h.query_by_label_contains("Delete").is_none(),
-                "a new item's editor has no Delete ({apply})"
-            ),
-        }
+        assert!(
+            h.query_by_label_contains("Delete").is_none(),
+            "an editor has no Delete ({apply})"
+        );
         // A new item's editor closes with its Cancel.
-        if delete.is_none() {
+        if new {
             click(&mut h, cancel);
         }
     }
     assert_eq!(short_text("Apply operation"), "Apply");
     assert_eq!(short_text("Add the operation"), "Add");
     assert_eq!(short_text("Cancel new tool"), "Cancel");
-    // The job's own editor (nothing selected, M2c.9): the job is not deleted.
+    // The job's own editor (nothing selected, M2c.9).
     let mut s = Script::new(&mut h);
     crate::harness::click_tree_space(&mut s);
     assert_eq!(shown_text(&h, crate::editors::APPLY_JOB), ["Apply"]);
@@ -162,7 +142,7 @@ fn job_with_spares() -> Harness<'static, Shell> {
         type_into(&mut h, label, text);
     }
     click(&mut h, "Add the tool");
-    // A second setup, which its editor deletes (the job's one is quiet, M2c.10).
+    // A second setup, which has a row and a bin (the job's one is quiet, M2c.10).
     click(&mut h, "Add setup");
     crate::harness::fill_new_setup(&mut Script::new(&mut h), "flip", [80, 60, 15]);
     click(&mut h, "Add the setup");
@@ -173,91 +153,99 @@ fn job_with_spares() -> Harness<'static, Shell> {
     h
 }
 
-/// *Delete* in the footer of each kind's editor runs the command and params of the item's
-/// other remove action (the bin on an operation's row, the ribbon's *Remove setup*, the
-/// Delete key on a part's or a tool's node), one undo step: Undo brings the item back, its
-/// editor showing the job's values without the edits dropped with it. Deleting an operation
-/// whose contours are being chosen ends that mode.
+/// M2f.2 (D62): the bin on a tool's, a part's, a setup's and an operation's row removes it with
+/// one command, the one the Delete key runs on its selected row; one undo step: Undo brings the
+/// item back, its editor showing the job's values without the edits dropped with it. The
+/// machine, a program and a heading have no bin. Removing an operation whose contours are
+/// being chosen ends that mode.
 #[test]
-fn delete_removes_each_kind_with_its_command_and_undo_restores_it() {
+fn the_bin_removes_each_kind_with_its_command_and_undo_restores_it() {
     let mut h = job_with_spares();
-    // (the node, Delete's name, a field to change first, how the other remove action runs:
-    // its buttons, or the Delete key when none)
-    type Case<'a> = (&'a str, &'a str, &'a str, &'a [&'a str]);
+    // (the node, its bin, the command, a field to change first)
+    type Case<'a> = (&'a str, &'a str, &'a str, &'a str);
     let cases: [Case<'_>; 4] = [
         (
             "Operation pocket",
-            "Delete operation",
+            "Remove operation pocket",
+            "op.remove",
             "Step down (mm)",
-            &["Remove operation pocket"],
         ),
         (
             "Setup flip",
-            "Delete setup",
+            "Remove setup flip",
+            "job.edit",
             "Stock size (mm) x",
-            &["Job", "Remove setup"],
         ),
-        ("Part block", "Delete part", "Move (mm) x", &[]),
-        ("Tool spare", "Delete tool", "Cutter diameter (mm)", &[]),
+        ("Part block", "Remove part block", "job.edit", "Move (mm) x"),
+        (
+            "Tool spare",
+            "Remove tool spare",
+            "job.edit",
+            "Cutter diameter (mm)",
+        ),
     ];
     let undo = |h: &mut Harness<'_, Shell>| {
         click(h, "Job");
         click(h, "Undo");
     };
-    for (node, delete, field, other) in cases {
+    for (node, bin, command, field) in cases {
         let job = h.state().job().cloned();
         click(&mut h, node);
         type_into(&mut h, field, "7");
         assert_eq!(changed_fields(&h), [field], "{node}");
         let from = h.state().log().len();
-        click(&mut h, delete);
-        let by_delete = ran(&h, from);
-        assert_eq!(by_delete.len(), 1, "{delete}: {by_delete:?}");
-        assert_ne!(h.state().job().cloned(), job, "{delete} removed nothing");
+        click(&mut h, bin);
+        let by_bin = ran(&h, from);
+        assert_eq!(by_bin.len(), 1, "{bin}: {by_bin:?}");
+        assert_eq!(by_bin[0].0, command, "{bin}");
+        assert_ne!(h.state().job().cloned(), job, "{bin} removed nothing");
         assert!(
             h.state().log().iter().skip(from).all(|r| r.error.is_none()),
-            "{delete}"
+            "{bin}"
         );
-        assert!(
-            h.query_by_label_contains(&format!("Inspector: {node}"))
-                .is_none(),
-            "{delete} left its editor"
-        );
+        assert!(h.state().tree_row(node).is_none(), "{bin} left its row");
         undo(&mut h);
-        assert_eq!(h.state().job().cloned(), job, "Undo after {delete}");
+        assert_eq!(h.state().job().cloned(), job, "Undo after {bin}");
         // Back, its editor shows the job's values: the edit went with the item.
         click(&mut h, node);
         assert!(changed_fields(&h).is_empty(), "{node} after Undo");
         h.get_by_label(SAVED);
 
-        // The other remove action: the same command and params.
+        // The Delete key on its selected row: the same command and params.
         let from = h.state().log().len();
-        if other.is_empty() {
-            Script::new(&mut h).key("Delete", Modifiers::NONE, Key::Delete);
-        }
-        for label in other {
-            click(&mut h, label);
-        }
-        assert_eq!(ran(&h, from), by_delete, "{delete} against {other:?}");
+        Script::new(&mut h).key("Delete", Modifiers::NONE, Key::Delete);
+        assert_eq!(ran(&h, from), by_bin, "{bin} against Delete");
         undo(&mut h);
-        assert_eq!(h.state().job().cloned(), job, "Undo after {other:?}");
-    }
-    assert_eq!(
-        crate::actions::action("Delete operation").map(|a| a.commands),
-        Some(&["op.remove"][..])
-    );
-    for kind in ["setup", "part", "tool"] {
+        assert_eq!(h.state().job().cloned(), job, "Undo after Delete on {node}");
         assert_eq!(
-            crate::actions::action(&delete_label(kind)).map(|a| a.commands),
-            Some(&["job.edit"][..])
+            crate::actions::action(bin).map(|a| a.commands),
+            Some(&[command][..]),
+            "{bin}"
+        );
+    }
+    // No bin on the machine, a program, a heading or a setup's properties.
+    for node in [
+        crate::job_tree::MACHINE,
+        "Program of top",
+        crate::job_tree::TOOLS,
+        "Properties of top",
+    ] {
+        click(&mut h, node);
+        assert!(
+            h.query_by_label_contains("Remove ").is_none(),
+            "{node} has a bin"
+        );
+        assert!(
+            crate::job_tree::bin_of(h.state().selection()).is_none(),
+            "{node}"
         );
     }
 
-    // Choosing the pocket's contours (M2d.1) ends with its deletion.
+    // Choosing the pocket's contours (M2d.1) ends with its removal.
     click(&mut h, "Operation pocket");
     click(&mut h, crate::geometry_mode::SELECT_GEOMETRY);
     assert!(h.state().geometry_mode().is_some());
-    click(&mut h, "Delete operation");
+    click(&mut h, "Remove operation pocket");
     assert!(h.state().geometry_mode().is_none());
     assert!(
         h.state().job().unwrap()["setups"][0]["operations"]
@@ -265,16 +253,16 @@ fn delete_removes_each_kind_with_its_command_and_undo_restores_it() {
             .unwrap()
             .is_empty()
     );
-    // The Delete button names the bin's key and what it runs.
+    // A bin names its key and what it runs.
     undo(&mut h);
-    click(&mut h, "Operation pocket");
-    h.get_by_label("Delete operation").hover();
+    click(&mut h, "Part block");
+    h.get_by_label("Remove part block").hover();
     h.run();
-    h.get_by_label_contains("Undo brings it back\nShortcut: Delete\nRuns op.remove");
+    h.get_by_label_contains("Undo brings it back\nShortcut: Delete\nRuns job.edit");
 }
 
-/// Two editors drawn side by side keep their buttons apart: each shows "Apply", "Cancel" and
-/// "Delete", and each button's accessibility name is its own editor's.
+/// Two editors drawn side by side keep their buttons apart: each shows "Apply" and "Cancel",
+/// and each button's accessibility name is its own editor's.
 #[test]
 fn two_editors_side_by_side_keep_distinct_names() {
     let state = FooterState {
@@ -287,12 +275,10 @@ fn two_editors_side_by_side_keep_distinct_names() {
         FooterButtons {
             apply: "Apply operation",
             close: None,
-            delete: Some(delete_label("operation")),
         },
         FooterButtons {
             apply: "Apply setup",
             close: None,
-            delete: Some(delete_label("setup")),
         },
     ];
     let mut h = crate::harness::egui_kittest::Harness::builder()
@@ -312,10 +298,8 @@ fn two_editors_side_by_side_keep_distinct_names() {
     let names = [
         "Apply operation",
         "Cancel operation",
-        "Delete operation",
         "Apply setup",
         "Cancel setup",
-        "Delete setup",
     ];
     for name in names {
         // Found once: `get_by_label` fails on two widgets of one name.
@@ -323,7 +307,7 @@ fn two_editors_side_by_side_keep_distinct_names() {
         let shown = texts_in(h.output(), node.rect());
         assert_eq!(shown, [short_text(name)], "{name}");
     }
-    let left = h.get_by_label("Delete operation").rect();
+    let left = h.get_by_label("Cancel operation").rect();
     let right = h.get_by_label("Apply setup").rect();
     assert!(left.right() < right.left(), "{left:?} {right:?}");
 }

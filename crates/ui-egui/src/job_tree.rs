@@ -30,21 +30,32 @@
 //! program are headings of the job, one level up, their rows under them; the setup's node gives
 //! way to its properties, which show the same editor ([`Shell::settle_quiet`]), so nothing
 //! selected points at a row that is not there. The rest of the UI says "setup" only with two:
-//! the properties' editor asks no name and has no *Delete*, its buttons say "properties"
+//! the properties' editor asks no name and its row has no bin, its buttons say "properties"
 //! ([`crate::editors::APPLY_PROPERTIES`]); headings, hints, tooltips, the bottom panel, the
 //! status bar, the export's notes and file name and the job's overview name the program or
 //! the stock instead. A new job's first setup is the job's stock and origin: its placeholder
 //! reads "Choose the stock and origin", and the editor names the setup `top`. The Job tab's
-//! Setups group (*Add setup*, its tooltip saying what a setup is, and *Remove setup*) is where
-//! a second comes from; with two or more each setup is a heading with its groups under it, and
-//! removing one returns the quiet view. Only the display is quiet: the setup stays in the job,
+//! *Add setup* (its tooltip saying what a setup is) is where a second comes from; with two or
+//! more each setup is a heading with its groups under it and a bin, and removing one returns
+//! the quiet view. The quiet setup has no row and so no bin: the job's only setup is its stock
+//! and origin, which a new job starts over. Only the display is quiet: the setup stays in the job,
 //! tool axis and all. Tests: `job_tree/quiet_tests.rs`.
 //!
 //! Selecting a row selects its node ([`Selection`]): the inspector edits it with the editor
 //! of that node, and a setup's node (the setup, a group or an item of it, an operation, its
 //! program) makes that setup the active one. The tree is the setup selector; there is no
 //! other. A row only selects: it runs no command, and every edit stays an editor's command, but
-//! for the run order (below).
+//! for the structure edits below: deleting, the run order and switching on and off (D62).
+//!
+//! **Deleting** (M2f.2, D62: the job tree deletes, nothing else does): the hovered or selected
+//! row of a tool, a part, a setup (shown with two or more) or an operation has a bin at its
+//! right end ([`bin_of`]: "Remove part plate"), hidden while something is dragged, its place
+//! kept so the status never moves; *Delete* on the selected or focused row does the same
+//! ([`Shell::remove_node`]). Each is one command (`op.remove`, else one `job.edit`; a setup
+//! goes with its operations), one undo step, no question; the item's editor's edits go with
+//! it. A removal the engine refuses changes nothing and says why in the Messages tab. The
+//! machine, a program, a heading, a setup's properties and items, and a placeholder have no
+//! bin. Neither the ribbon nor an editor deletes.
 //! A click into the tree's empty space beside or below its rows ([`SPACE`]), or Escape on a row
 //! (which also leaves the tree, M2b.24), selects nothing (M2c.11): the inspector shows the
 //! job's overview, and the active setup stays. A new item's editor stays open until its Add or
@@ -88,10 +99,7 @@
 //! shows that the drop is not allowed: `op.move` can move an operation into another setup, but
 //! the tree moves it only within its own. Dragging is pointer-only: *Alt+Up* and *Alt+Down*
 //! move the selected operation one place earlier or later ([`MOVE_UP`], [`MOVE_DOWN`]), and the
-//! row's tooltip says so. The hovered or selected operation's row has a bin at its right end
-//! ([`REMOVE_OP`], "Remove operation pocket"), hidden while something is dragged: it runs
-//! `op.remove` at once, with no question, since Undo brings the operation back; *Delete* on
-//! the selected or focused row does the same (M2b.24). The ribbon has no buttons for these.
+//! row's tooltip says so. The ribbon has no buttons for these.
 //!
 //! **Switched on and off** (M2d.4, the owner's review 3): every operation's row has an eye left
 //! of the bin's place, always shown since it shows the state: open while the operation is on
@@ -171,6 +179,43 @@ pub const OPERATIONS_OF: &str = "Operations of ";
 
 /// The start of the label of an operation row's bin (M2c.7): "Remove operation pocket".
 pub const REMOVE_OP: &str = "Remove operation ";
+/// The starts of the labels of the bins on a tool's, a part's and a setup's row (M2f.2):
+/// "Remove tool flat6", "Remove part plate", "Remove setup second".
+pub const REMOVE_TOOL: &str = "Remove tool ";
+pub const REMOVE_PART: &str = "Remove part ";
+pub const REMOVE_SETUP: &str = "Remove setup ";
+
+/// The bin of `node`'s row (M2f.2, D62: the job tree deletes): the start of its label, the id
+/// it removes and what it does in plain words. `None` for a node without one: the machine (a
+/// job has one), a program (a result), a collection's heading, a setup's properties and
+/// items (a quiet setup's node among them: the job's only setup goes with the job), a new
+/// item and a placeholder.
+pub fn bin_of(node: &Selection) -> Option<(&'static str, &str, &'static str)> {
+    Some(match node {
+        Selection::Op(id) => (
+            REMOVE_OP,
+            id,
+            "Removes the operation, with no question: Undo brings it back",
+        ),
+        Selection::Tool(id) => (
+            REMOVE_TOOL,
+            id,
+            "Removes the tool from the job (your tool library keeps its own), with no \
+             question: Undo brings it back",
+        ),
+        Selection::Part(id) => (
+            REMOVE_PART,
+            id,
+            "Removes the part from the job, with no question: Undo brings it back",
+        ),
+        Selection::Setup(id) => (
+            REMOVE_SETUP,
+            id,
+            "Removes the setup with its operations, with no question: Undo brings them back",
+        ),
+        _ => return None,
+    })
+}
 /// The starts of the labels of an operation row's eye (M2d.4), by what a click does: "Switch
 /// off operation pocket" while it is on (the eye open), "Switch on operation pocket" while it
 /// is off (the eye struck).
@@ -182,7 +227,7 @@ pub const MOVE_UP: &str = "Move operation up";
 pub const MOVE_DOWN: &str = "Move operation down";
 /// An operation's row dragged to another place among its setup's operations (M2c.7).
 pub const DRAG_OP: &str = "Drag an operation";
-/// The side of an operation row's bin, in points.
+/// The side of a row's bin, in points.
 const BIN: f32 = ROW_HEIGHT - 4.0;
 
 /// Something the job still needs, shown as a placeholder row where it will be (M2b.18).
@@ -1242,15 +1287,15 @@ impl Shell {
                         response,
                     } = row_ui(ui, row, &look);
                     rects.push(response.rect);
+                    if removed {
+                        remove = Some(row.node.clone());
+                    }
                     if let Selection::Op(op) = &row.node {
                         op_menu(&response, op, &view_ops, focused.as_ref(), &mut focus);
                         if response.drag_stopped() {
                             dragged = Some((op.clone(), true));
                         } else if response.dragged() {
                             dragged = Some((op.clone(), false));
-                        }
-                        if removed {
-                            remove = Some(op.clone());
                         }
                         if switched {
                             switch = Some(op.clone());
@@ -1335,8 +1380,8 @@ impl Shell {
         if let Some(f) = focus {
             self.view.set_focus(f);
         }
-        if let Some(op) = remove {
-            self.remove_operation(&op);
+        if let Some(node) = remove {
+            self.remove_node(&node);
         } else if let Some(op) = switch {
             self.switch_operation(&op);
         } else if let Some((op, to)) = drop {
@@ -1671,8 +1716,9 @@ fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
         };
         fold_icon = Some((icon, color));
     }
-    // An operation's bin (M2c.7): while its row is hovered or selected, not during a drag.
-    let bin = op.filter(|_| !look.dragging && (selected || ui.rect_contains_pointer(rect)));
+    // A row's bin (M2c.7, M2f.2): while its row is hovered or selected, not during a drag.
+    let removable = bin_of(&row.node);
+    let bin = removable.filter(|_| !look.dragging && (selected || ui.rect_contains_pointer(rect)));
     let bin_rect = egui::Rect::from_center_size(
         egui::pos2(rect.right() - theme::space::XS - BIN / 2.0, rect.center().y),
         egui::Vec2::splat(BIN),
@@ -1704,17 +1750,13 @@ fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
         let runs = crate::actions::tooltip(&text).unwrap_or_default();
         r.on_hover_text(format!("{text}\n{what}\n{runs}"));
     }
-    if let Some(id) = bin {
+    if let Some((start, id, what)) = bin {
         let r = ui.interact(bin_rect, response.id.with("bin"), egui::Sense::CLICK);
-        let text = format!("{REMOVE_OP}{id}");
+        let text = format!("{start}{id}");
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &text));
         remove = r.clicked();
         bin_hovered = r.hovered();
-        let what = crate::actions::with_shortcut(
-            ui.ctx(),
-            "Removes the operation, with no question: Undo brings it back",
-            REMOVE_OP,
-        );
+        let what = crate::actions::with_shortcut(ui.ctx(), what, start);
         let runs = crate::actions::tooltip(&text).unwrap_or_default();
         r.on_hover_text(format!("{text}\n{what}\n{runs}"));
     }
@@ -1813,6 +1855,9 @@ fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
         let eye = if row.off { Icon::Hidden } else { Icon::Shown };
         eye.paint(painter, icon, color);
         right = eye_rect.left() - theme::space::XS;
+    } else if removable.is_some() {
+        // The bin's place, kept while it is hidden so that the status never moves.
+        right = bin_rect.left() - theme::space::XS;
     }
     if bin.is_some() {
         // The bin at the right end, the status before it.

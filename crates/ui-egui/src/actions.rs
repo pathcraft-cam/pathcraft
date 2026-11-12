@@ -82,7 +82,6 @@ pub const ACTIONS: &[Action] = &[
     act("Save as…", &["job.save"]),
     act("Undo", &["job.undo"]),
     act("Redo", &["job.redo"]),
-    act("Remove setup", &["job.edit"]),
     // Ribbon, Geometry tab: the file is read and hashed, then added to the job.
     act("Import part…", &["part.import", "job.edit"]),
     // Ribbon, Toolpaths tab. The run order is the job tree's (M2c.7): [`ROWS`], [`GESTURES`].
@@ -126,13 +125,6 @@ pub const ACTIONS: &[Action] = &[
     op_apply("Add the operation", &["job.validate", "op.add"]),
     op_apply("Apply operation", &["job.validate", "op.update"]),
     act("Apply part", &["job.validate", "job.edit"]),
-    // *Delete* in the footer of an existing item's editor (M2d.6; it shows "Delete", as
-    // *Apply* and *Cancel* show their first word): what the item's other remove actions run,
-    // one undo step, no question. An operation as the bin on its row, a setup as *Remove
-    // setup*; a part and a tool have no other button.
-    act("Delete operation", &["op.remove"]),
-    act("Delete setup", &["job.edit"]),
-    act("Delete part", &["job.edit"]),
     // The part's placement presets (M2b.16): each one `job.edit` of its transform. The picker
     // (M2c.8) draws the nine places in X and Y and the three levels in Z; *Centre on the stock
     // top* and *Part zero on the origin* are buttons beside it.
@@ -153,7 +145,6 @@ pub const ACTIONS: &[Action] = &[
     // A tool of the job.
     act("Add the tool", &["job.validate", "job.edit"]),
     act("Apply tool", &["job.validate", "job.edit"]),
-    act("Delete tool", &["job.edit"]),
     // The user's tool library (M2b.25), managed in its window (M2d.8): a library tool copied
     // into the job; a job tool not in the library saved to it, which the engine checks before
     // the shell stores it in its settings. A changed job tool (M2d.8): its values saved over
@@ -209,10 +200,14 @@ pub const ACTIONS: &[Action] = &[
 /// [`crate::files::recent_label`]): a recent job opens, a recent part is imported into the
 /// open job or a new one, an example job opens; and the bin on an operation's row
 /// in the job tree (M2c.7, *Remove operation pocket*), which removes it with no question (Undo
-/// brings it back), and the eye beside it (M2d.4, *Switch off operation pocket*, *Switch on
+/// brings it back), as the bins on a tool's, a part's and a setup's rows do (M2f.2, D62: the
+/// job tree deletes, with one `job.edit` each), and the eye beside it (M2d.4, *Switch off operation pocket*, *Switch on
 /// operation pocket*), which switches it off or on with one `op.update` of its `enabled`.
 pub const ROWS: &[Action] = &[
     act(crate::job_tree::REMOVE_OP, &["op.remove"]),
+    act(crate::job_tree::REMOVE_TOOL, &["job.edit"]),
+    act(crate::job_tree::REMOVE_PART, &["job.edit"]),
+    act(crate::job_tree::REMOVE_SETUP, &["job.edit"]),
     act(crate::job_tree::SWITCH_OFF_OP, &["op.update"]),
     act(crate::job_tree::SWITCH_ON_OP, &["op.update"]),
     act(crate::files::RECENT_JOB, &["job.open"]),
@@ -543,17 +538,15 @@ pub const SHORTCUTS: &[Shortcut] = &[
         When::NotTyping,
     ),
     // The node selected in the job tree (M2b.17): an operation, a part, a tool, a setup, as
-    // the Delete in its editor's footer (M2d.6) does.
+    // the bin on its row does (M2f.2).
     key(
         PLAIN,
         egui::Key::Delete,
         &[
             crate::job_tree::REMOVE_OP,
-            "Delete operation",
-            "Delete part",
-            "Delete tool",
-            "Delete setup",
-            "Remove setup",
+            crate::job_tree::REMOVE_TOOL,
+            crate::job_tree::REMOVE_PART,
+            crate::job_tree::REMOVE_SETUP,
         ],
         When::UnfocusedOrTree,
     ),
@@ -750,7 +743,10 @@ mod tests {
         assert_eq!(text("Save").as_deref(), Some("Ctrl+S"));
         assert_eq!(text("Save as…").as_deref(), Some("Ctrl+Shift+S"));
         assert_eq!(text("Top").as_deref(), Some("1"));
-        assert_eq!(text("Delete part").as_deref(), Some("Delete"));
+        assert_eq!(
+            text(crate::job_tree::REMOVE_PART).as_deref(),
+            Some("Delete")
+        );
         // The run order's keys (M2c.7); the bin names Delete.
         assert_eq!(text(crate::job_tree::MOVE_UP).as_deref(), Some("Alt+Up"));
         assert_eq!(

@@ -62,8 +62,7 @@ Agent time is not what limits progress; these items are (D39). In order:
    is on `17-hemisphere-r25`: the stock follows the tool, speeds 1× to 100× in machine time (the
    bar shows the speed reached where the stock cannot keep up), the bar's text still. To judge in
    M2c's and M2d's: an editor field has no hint line under it, so an error that appears or
-   disappears as the field is left moves the rows below it; the part and tool editors have no
-   *Remove part* / *Remove tool* button, their footer's *Delete* removes them.
+   disappears as the field is left moves the rows below it.
 6. D54 (#104): the four points the oracle session put to you on #102: whether the normal measure
    applies to every program (as implemented; 2D jobs are unchanged), whether a finding's excess
    stays along Z, the facet slope against the exact 3D distance, and the achievable surface's
