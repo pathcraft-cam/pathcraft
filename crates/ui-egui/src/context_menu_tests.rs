@@ -104,7 +104,6 @@ fn an_operations_menu_runs_the_trees_actions() {
             job_tree::MOVE_UP,
             job_tree::MOVE_DOWN,
             crate::view3d::SHOW_ONLY_OP,
-            crate::view3d::DIM_OTHER_OPS,
             crate::view3d::SHOW_ALL_OPS,
         ]
     );

@@ -1137,7 +1137,7 @@ impl Shell {
                 r.status = self.op_status_view(op_id);
                 r.off = op["enabled"] == false;
                 r.tooltip = Some(format!(
-                    "{}\nRight-click: show it alone or dim the others in the 3D view",
+                    "{}\nRight-click: its menu (remove, switch, move, or show it alone in the 3D view)",
                     labels::op_name(op_id, &kind)
                 ));
                 r.picked = self.picked_note_for_op(op_id);

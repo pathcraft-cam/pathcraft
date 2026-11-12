@@ -98,22 +98,17 @@ pub const SIMULATE_ABOUT: &str = "Plays the program the 3D view shows back, cutt
 /// The legend's choice of the operations shown (M2b.21), and its first entry.
 pub const OPERATIONS: &str = "Operations shown";
 pub const ALL_OPERATIONS: &str = "All operations";
-/// With one operation chosen: the others dimmed, or hidden.
-pub const DIM_OTHERS: &str = "Dim the others";
-pub const HIDE_OTHERS: &str = "Hide the others";
 /// The job tree's menu on an operation's row (M2b.21).
 pub const SHOW_ONLY_OP: &str = "Show only this operation";
-pub const DIM_OTHER_OPS: &str = "Dim the other operations";
 pub const SHOW_ALL_OPS: &str = "Show all operations";
 
-/// One operation's toolpath in focus (M2b.21): the others dimmed, or hidden with `only`. It is
-/// a mask in the uniforms ([`OpFocus`]); no buffer is rebuilt. The preview's segments carry
+/// One operation's toolpath shown alone (M2b.21), the others hidden. It is a mask in the
+/// uniforms ([`OpFocus`]); no buffer is rebuilt. The preview's segments carry
 /// their operation (its blocks), so it applies to the calculated toolpath; a playback and a
 /// failing program are drawn whole (the playback's timeline splits them by operation).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OperationFocus {
     pub op: String,
-    pub only: bool,
 }
 
 /// The label of a move class in the legend.
@@ -713,7 +708,7 @@ impl View3d {
             );
         }
         let focus = self.op_focus();
-        let only = match (&self.focus, focus.only && focus.slot != 0) {
+        let only = match (&self.focus, focus.slot != 0) {
             (Some(f), true) => Some(f.op.as_str()),
             _ => None,
         };
@@ -861,7 +856,6 @@ impl View3d {
             && let Some(i) = ops.iter().position(|o| o.op == f.op)
         {
             focus.slot = u32::try_from(i + 1).unwrap_or(0);
-            focus.only = f.only;
         }
         for (i, o) in ops.iter().enumerate().take(buffers::OFF_SLOTS) {
             if self.off.contains(&o.op) {
@@ -1113,8 +1107,7 @@ impl View3d {
         self.operations_ui(ui, l);
     }
 
-    /// The choice of the operations shown (M2b.21, review V3): all, or one with the others
-    /// dimmed or hidden. Only for a preview of more than one operation, and not while a
+    /// The choice of the operations shown (M2b.21, review V3): all, or one alone. Only for a preview of more than one operation, and not while a
     /// playback or a failing program is drawn (they are drawn whole).
     fn operations_ui(&mut self, ui: &mut Ui, l: &Loaded) {
         let ops = &l.buffers.ops;
@@ -1137,27 +1130,13 @@ impl View3d {
                     }
                 })
                 .response
-                .on_hover_text(
-                    "Show one operation's toolpath with the others dimmed or hidden, or all of \
-                     them",
-                );
+                .on_hover_text("Show one operation's toolpath alone, or all of them");
             r.widget_info(move || {
                 let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, OPERATIONS);
                 info.current_text_value = Some(shown.clone());
                 info
             });
-            let only = self.focus.as_ref().is_some_and(|f| f.only);
-            match chosen {
-                None => self.focus = None,
-                Some(op) => {
-                    let mut only = only;
-                    ui.radio_value(&mut only, false, DIM_OTHERS)
-                        .on_hover_text("The other operations' toolpaths drawn faint");
-                    ui.radio_value(&mut only, true, HIDE_OTHERS)
-                        .on_hover_text("Only this operation's toolpath is drawn");
-                    self.focus = Some(OperationFocus { op, only });
-                }
-            }
+            self.focus = chosen.map(|op| OperationFocus { op });
         });
     }
 

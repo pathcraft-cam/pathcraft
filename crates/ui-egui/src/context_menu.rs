@@ -8,8 +8,8 @@
 //!
 //! * an operation: the bin (*Remove operation pocket*), the eye (*Switch off operation pocket*,
 //!   *Switch on …*) and the run order (*Move operation up*, *Move operation down*) of the job
-//!   tree, and the 3D view's *Operations shown* (*Show only this operation*, *Dim the other
-//!   operations*, *Show all operations*);
+//!   tree, and the 3D view's *Operations shown* (*Show only this operation*, *Show all
+//!   operations*);
 //! * a tool, a part, a setup (with two or more): its bin;
 //! * the Tools heading: *Add tool* and *Tool library…*; the Parts heading: *Import part…*; a
 //!   setup's Operations: the Toolpaths tab's *Add …* buttons; the Job: *Add setup* (the ribbon's
@@ -98,12 +98,10 @@ impl Shell {
                 // The 3D view's Operations shown (M2b.21), for this operation.
                 let drawn = self.view.operations().iter().any(|o| o.op == *id);
                 let why = "Calculate first: the 3D view has no toolpath of this operation";
-                for label in [crate::view3d::SHOW_ONLY_OP, crate::view3d::DIM_OTHER_OPS] {
-                    out.push(Entry::when(
-                        label,
-                        if drawn { Ok(()) } else { Err(why.to_owned()) },
-                    ));
-                }
+                out.push(Entry::when(
+                    crate::view3d::SHOW_ONLY_OP,
+                    if drawn { Ok(()) } else { Err(why.to_owned()) },
+                ));
                 out.push(Entry::when(
                     crate::view3d::SHOW_ALL_OPS,
                     match self.view.focus() {
@@ -217,11 +215,8 @@ impl Shell {
                     self.step_operation(label == job_tree::MOVE_DOWN);
                     return;
                 }
-                crate::view3d::SHOW_ONLY_OP | crate::view3d::DIM_OTHER_OPS => {
-                    self.view.set_focus(Some(OperationFocus {
-                        op: id.clone(),
-                        only: label == crate::view3d::SHOW_ONLY_OP,
-                    }));
+                crate::view3d::SHOW_ONLY_OP => {
+                    self.view.set_focus(Some(OperationFocus { op: id.clone() }));
                     return;
                 }
                 crate::view3d::SHOW_ALL_OPS => {

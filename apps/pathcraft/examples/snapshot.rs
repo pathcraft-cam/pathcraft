@@ -150,9 +150,8 @@ const SCREENS: &[&str] = &[
     // The simulation bar (M2b.22): the pocket and a profile around the plate, played back to a
     // step of the profile, the timeline split by the two operations.
     "playback",
-    // Preview readability (M2b.21): the same two operations calculated, the profile in focus
-    // with the pocket dimmed, and the profile alone (chosen from its row in the job tree).
-    "operation-dimmed",
+    // Preview readability (M2b.21): the same two operations calculated, the profile alone
+    // (chosen from its row's menu in the job tree).
     "operation-alone",
     // Collapsible panels (M2b.9): the calculated job with the bottom panel collapsed to its
     // tabs, and with every panel collapsed.
@@ -733,7 +732,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             // The fields that cannot be read are listed in the Messages tab (M2b.3).
             s.click("Messages");
         }
-        "playback" | "operation-dimmed" | "operation-alone" => {
+        "playback" | "operation-alone" => {
             s.click("Add profile");
             for (label, text) in [
                 ("Operation name", "outline"),
@@ -754,10 +753,6 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             match name {
                 // Simulate is the 3D view's (D62, M2f.6).
                 "playback" => {}
-                "operation-dimmed" => {
-                    s.open_menu("Operation outline");
-                    s.click(pathcraft_ui_egui::view3d::DIM_OTHER_OPS);
-                }
                 _ => {
                     s.open_menu("Operation outline");
                     s.click(pathcraft_ui_egui::view3d::SHOW_ONLY_OP);

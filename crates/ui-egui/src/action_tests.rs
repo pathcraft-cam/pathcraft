@@ -462,8 +462,6 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.open_menu("Operation pocket");
     s.click(crate::view3d::SHOW_ONLY_OP);
     s.open_menu("Operation pocket");
-    s.click(crate::view3d::DIM_OTHER_OPS);
-    s.open_menu("Operation pocket");
     s.click(crate::view3d::SHOW_ALL_OPS);
     // The setup's program node (M2b.17): its G-code and findings in the bottom panel.
     s.click("Program of top");

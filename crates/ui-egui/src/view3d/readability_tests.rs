@@ -37,7 +37,8 @@ fn firsts(indices: &[u8]) -> Vec<u32> {
 }
 
 /// How the shader draws each toolpath segment, counted per operation slot (0: none):
-/// `[full, dimmed, hidden]`.
+/// `[full, dimmed, hidden]` (nothing is dimmed since D62's review: an operation is shown alone,
+/// the others hidden).
 fn shades(b: &SceneBuffers, segments: usize, visible: u32, focus: OpFocus) -> Vec<[usize; 3]> {
     let mut out = vec![[0; 3]; b.ops.len() + 1];
     for v in firsts(&b.line_indices).into_iter().take(segments) {
@@ -45,7 +46,6 @@ fn shades(b: &SceneBuffers, segments: usize, visible: u32, focus: OpFocus) -> Ve
         let (_, slot) = buffers::split_code(code);
         let k = match buffers::shade(code, visible, focus) {
             Shade::Full => 0,
-            Shade::Dimmed => 1,
             Shade::Hidden => 2,
         };
         out[slot as usize][k] += 1;
@@ -104,11 +104,11 @@ fn two_op_scene() -> Scene {
     }
 }
 
-/// M2b.21: each toolpath vertex carries its operation's slot, so one operation alone or the
-/// others dimmed is a mask: the segments of each operation are counted under every choice, and
-/// the stock's edges (no operation) are never touched by it.
+/// M2b.21: each toolpath vertex carries its operation's slot, so one operation alone is a mask:
+/// the segments of each operation are counted under every choice, and the stock's edges (no
+/// operation) are never touched by it.
 #[test]
-fn isolating_or_dimming_an_operation_is_a_mask_counted_per_operation() {
+fn isolating_an_operation_is_a_mask_counted_per_operation() {
     let b = buffers::build(&two_op_scene()).unwrap();
     assert_eq!(
         b.ops,
@@ -126,17 +126,15 @@ fn isolating_or_dimming_an_operation_is_a_mask_counted_per_operation() {
     let all = buffers::visible_mask(&[], true, true);
     let none = OpFocus::default();
     assert_eq!(shades(&b, 6, all, none), [[0; 3], [3, 0, 0], [3, 0, 0]]);
-    // Operation a in focus, the others dimmed: b's three segments drawn faint.
-    let dim_a = OpFocus {
+    // Operation a alone: b's three segments hidden.
+    let only_a = OpFocus {
         slot: 1,
-        only: false,
         ..OpFocus::default()
     };
-    assert_eq!(shades(&b, 6, all, dim_a), [[0; 3], [3, 0, 0], [0, 3, 0]]);
+    assert_eq!(shades(&b, 6, all, only_a), [[0; 3], [3, 0, 0], [0, 0, 3]]);
     // Operation b alone: a's segments hidden.
     let only_b = OpFocus {
         slot: 2,
-        only: true,
         ..OpFocus::default()
     };
     assert_eq!(shades(&b, 6, all, only_b), [[0; 3], [0, 0, 3], [3, 0, 0]]);
@@ -150,7 +148,7 @@ fn isolating_or_dimming_an_operation_is_a_mask_counted_per_operation() {
     for v in firsts(&b.line_indices).into_iter().skip(6) {
         let code = code_of(&b, v);
         assert_eq!(buffers::split_code(code), (buffers::CLASS_STOCK, 0));
-        for f in [none, dim_a, only_b] {
+        for f in [none, only_a, only_b] {
             assert_eq!(buffers::shade(code, all, f), Shade::Full);
         }
     }
@@ -271,10 +269,10 @@ pub(crate) fn drawn(h: &Harness<'_, Shell>) -> Vec<[usize; 3]> {
 }
 
 /// M2b.21 (V3): from the legend and from the job tree's operation rows, one operation's
-/// toolpath is shown with the others dimmed or alone, and all again; each a mask over the same
-/// buffers, with the segments of each operation counted, and no command run.
+/// toolpath is shown alone, and all again; each a mask over the same buffers, with the segments
+/// of each operation counted, and no command run.
 #[test]
-fn an_operation_is_shown_alone_or_dimmed_from_the_legend_and_the_tree() {
+fn an_operation_is_shown_alone_from_the_legend_and_the_tree() {
     let mut h = shell_with(two_ops_job());
     h.get_by_label("Calculate all").click();
     h.run();
@@ -293,7 +291,7 @@ fn an_operation_is_shown_alone_or_dimmed_from_the_legend_and_the_tree() {
     assert_eq!(drawn(&h), [[free, 0, 0], [n1, 0, 0], [n2, 0, 0]]);
     let commands = h.state().log().len();
 
-    // The legend: the second operation chosen, the others dimmed.
+    // The legend: the second operation chosen, the others hidden.
     h.get_by_label(OPERATIONS).click();
     h.run();
     h.get_by_label(&format!("op-2 · Facing ({n2} segments)"))
@@ -301,15 +299,8 @@ fn an_operation_is_shown_alone_or_dimmed_from_the_legend_and_the_tree() {
     h.run();
     assert_eq!(
         h.state().view().focus(),
-        Some(&OperationFocus {
-            op: "op-2".into(),
-            only: false
-        })
+        Some(&OperationFocus { op: "op-2".into() })
     );
-    assert_eq!(drawn(&h), [[free, 0, 0], [0, n1, 0], [n2, 0, 0]]);
-    // ... and the others hidden.
-    h.get_by_label(HIDE_OTHERS).click();
-    h.run();
     assert_eq!(drawn(&h), [[free, 0, 0], [0, 0, n1], [n2, 0, 0]]);
     // All again.
     h.get_by_label(OPERATIONS).click();
@@ -320,17 +311,12 @@ fn an_operation_is_shown_alone_or_dimmed_from_the_legend_and_the_tree() {
     assert_eq!(h.state().view().focus(), None);
     assert_eq!(drawn(&h), [[free, 0, 0], [n1, 0, 0], [n2, 0, 0]]);
 
-    // The job tree: an operation's row has a menu with the same choices.
+    // The job tree: an operation's row has a menu with the same choices (M2f.5).
     h.get_by_label("Operation op-1").click_secondary();
     h.run();
     h.get_by_label(SHOW_ONLY_OP).click();
     h.run();
     assert_eq!(drawn(&h), [[free, 0, 0], [n1, 0, 0], [0, 0, n2]]);
-    h.get_by_label("Operation op-1").click_secondary();
-    h.run();
-    h.get_by_label(DIM_OTHER_OPS).click();
-    h.run();
-    assert_eq!(drawn(&h), [[free, 0, 0], [n1, 0, 0], [0, n2, 0]]);
     h.get_by_label("Operation op-2").click_secondary();
     h.run();
     h.get_by_label(SHOW_ALL_OPS).click();
