@@ -1,6 +1,6 @@
 //! Imported parts kept between commands (M2e.11, architecture §9 "Reuse"). Every command that
 //! reads a job's parts (`job.run`, `view.scene`, `op.region`, `sim.*`, `part.transform`) reads
-//! and hashes each part file as before, but imports it (parse, tessellate, validate, place in
+//! and hashes each part file every time, but imports it (parse, tessellate, validate, place in
 //! the job frame) only when the session has no import of the same bytes read the same way.
 //!
 //! The key is the resolved path, the file's SHA-256 as just read, the format, the units it is

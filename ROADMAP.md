@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-11-09 (M2e close)
+> **Last reviewed:** 2026-11-12 (M2e close)
 
 **Stage: pre-alpha (Phase 1)** since 2026-10-27 (D37): every M0 exit criterion passes in CI.
 Next: **alpha** at the end of M1 ([stages](docs/roadmap.md#stages)).
@@ -87,8 +87,8 @@ Agent time is not what limits progress; these items are (D39). In order:
      wall's height (floors of 5.0 and 16.0 mm on 18-stepped-bosses and 19-thin-wall);
    - a read-only credential for `p3rd1x/pathcraft-corpus` as a repository secret, so CI runs
      `step-corpus` (it reads "not run" without one);
-   - oracle.md §5 lists the hemisphere, stepped bosses and thin wall as planned and the STEP
-     corpus fetch (M3.12) as not built (oracle path).
+   - oracle.md §5 lists the hemisphere, stepped bosses and thin wall as planned, leaves out
+     20-freeform, and calls the STEP corpus fetch (M3.12) not built (oracle path).
 9. M4: review its work packages (docs/roadmap.md); assign M4.1, the oracle's engagement metric,
    to the oracle-only session (D33), whose tolerance values are yours; and the logs of two
    machines' measured run times for the cycle-time criterion (M4.13).
