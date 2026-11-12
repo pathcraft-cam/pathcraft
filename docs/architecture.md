@@ -984,14 +984,18 @@ command error.
 **Cancellation** (M2e.9, `geom::cancel`). `Ctx::cancel` holds the running command's token, which
 a front end may set from another thread. The engine checks it between parts, operations and the
 pipeline's stages, the strategies inside their long loops (through their `Context`) and the STEP
-import while it tessellates; once it is set the command returns `cancelled`. Every check comes
-before the command changes the session or writes a file, so a cancelled command has changed
-nothing and written nothing. The exceptions are the parts and plan caches (see "Reuse"): a part
-imported and an operation planned to its end before the cancel stay cached, which changes no
-result, and the command that follows needs not import or plan them again; a plan the cancel
-interrupted is never kept. The oracle and the verification part check no token (D33): a cancel
-during the verification takes effect when it returns, and its result is discarded. Checking a
-token changes no result (§10). Only the desktop app's worker sets one (the CLI and MCP do not).
+import while it tessellates; once it is set the command returns `cancelled`. The oracle shares no
+code with the generators (D33) but takes the same token in its verification, stock snapshots and
+playback (oracle.md §2 step 3, "Cancellation"), so a cancel stops a verification too; a cancelled
+verification is never a report, so it is never a pass, writes nothing and is not kept. Every
+check comes before the command changes the session or writes a file, so a cancelled command has
+changed nothing and written nothing (a simulation `sim.stock` or `sim.advance` made for the call
+goes with the cancel). The exceptions are the caches of parts, plans and judged runs (see
+"Reuse"): a part imported, an operation planned and a run the oracle judged to its end before the
+cancel stay cached, which changes no result, and the command that follows needs not do them
+again; a plan or verification the cancel interrupted is never kept. Playback's player, which a
+cancel may stop between two steps, starts again from step 0. Checking a token changes no result
+(§10). Only the desktop app's worker sets one (the CLI and MCP do not).
 
 **Cycle time** (`engine::cycle_time`, M4.10). `job.run` and `gcode.verify` return `cycle_time`
 beside the report, never in it (the report is the oracle's): the program's estimated run time

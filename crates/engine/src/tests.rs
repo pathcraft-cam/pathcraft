@@ -1071,7 +1071,7 @@ fn nothing_is_written_when_verification_fails() {
     let start = pathcraft_geom::Pose::new(Vec3::new(0.0, 0.0, 5.0), pathcraft_geom::UnitVec3::Z);
     let (input, _) = pipeline::verify_input(&loaded, &m, 0, &c, &parts, start).unwrap();
     // The oracle's verdict on the bad text blocks: no `Verified`, nothing written.
-    let judged = crate::verified::judge(vec![(1, bad)], &input);
+    let judged = crate::verified::judge(vec![(1, bad)], &input, &Cancel::never()).unwrap();
     assert!(!judged.report().pass);
     assert!(judged.verified().is_none());
     let e = commands::run::write_if_verified(&mut ctx, &judged, Some("out.nc")).unwrap_err();
@@ -1079,7 +1079,7 @@ fn nothing_is_written_when_verification_fails() {
     assert!(!e.diagnostics.is_empty());
     assert!(host.0.borrow().get("out.nc").is_none());
     // The same path with the good text writes exactly the text the oracle judged.
-    let judged = crate::verified::judge(vec![(1, good.clone())], &input);
+    let judged = crate::verified::judge(vec![(1, good.clone())], &input, &Cancel::never()).unwrap();
     let verified = judged.verified().unwrap();
     assert_eq!(verified.files(), &[(1, good.clone())]);
     commands::run::write_if_verified(&mut ctx, &judged, Some("out.nc")).unwrap();

@@ -314,7 +314,7 @@ fn the_timeline_reads_arcs_and_files() {
     ));
     // The stock after the first file's arc is the oracle's on that prefix: lower along the
     // arc, untouched far from it.
-    let hm = sim::stocks_after(&s, &t.steps, &[3]).unwrap()[0]
+    let hm = sim::stocks_after(&s, &t.steps, &[3], &crate::Cancel::never()).unwrap()[0]
         .clone()
         .unwrap();
     let at = |x: f64, y: f64| {
@@ -396,7 +396,7 @@ fn one_pass_stocks_equal_the_cut_off_programs() {
         if name == "16-linuxcnc-plate" {
             ks = vec![0, n / 3, n - 1, n];
         }
-        let stocks = sim::stocks_after(&s, &t.steps, &ks).unwrap();
+        let stocks = sim::stocks_after(&s, &t.steps, &ks, &crate::Cancel::never()).unwrap();
         for (&k, got) in ks.iter().zip(&stocks) {
             let want = if k == n {
                 s.final_stock.as_deref().cloned()
@@ -490,7 +490,13 @@ fn batches_stay_within_the_caps() {
     // The oracle's own cap, past the engine's check: an error, never fewer stocks.
     let s = ctx.session.simulations.values().next().cloned().unwrap();
     let t = sim::timeline(&s, 0.01, 1_000_000).unwrap();
-    let e = sim::stocks_after(&s, &t.steps, &(0..30).collect::<Vec<_>>()).unwrap_err();
+    let e = sim::stocks_after(
+        &s,
+        &t.steps,
+        &(0..30).collect::<Vec<_>>(),
+        &crate::Cancel::never(),
+    )
+    .unwrap_err();
     assert_eq!(e.code, "invalid_params");
     assert!(e.message.contains("invalid_input"), "{}", e.message);
 }

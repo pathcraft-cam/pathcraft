@@ -14,8 +14,8 @@
 //! cancellation token ([`Cancel`]); [`Dispatch::cancel`] sets it from the UI thread, and the
 //! engine stops at its next checkpoint with `cancelled`, having changed nothing. A cancel after
 //! the command finished sets a token nothing reads any more, so it has no effect; the next
-//! command gets a token of its own. While the command runs the oracle, which checks no token,
-//! [`Dispatch::cancel_waits_for`] says so.
+//! command gets a token of its own. The oracle checks the same token, so a cancel during the
+//! verification stops it too.
 //!
 //! The thread ends when the [`Worker`] is dropped and its command, if any, is done;
 //! [`WorkerThread::finish`] joins it then, and gives up waiting for one that still runs (the
@@ -195,10 +195,6 @@ impl Dispatch for Worker {
             }
             None => false,
         }
-    }
-
-    fn cancel_waits_for(&self) -> Option<&'static str> {
-        self.running.as_ref()?.1.unchecked_now()
     }
 }
 

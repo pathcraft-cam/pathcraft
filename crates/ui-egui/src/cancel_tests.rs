@@ -9,6 +9,7 @@ use crate::bottom_tests::block_files;
 use crate::bottom_tests::block_job;
 use crate::bottom_tests::open;
 use crate::busy::CANCEL;
+use crate::busy::STOPPING;
 use crate::busy_tests::Gate;
 use crate::busy_tests::deferred;
 use crate::busy_tests::deferred_ui;
@@ -109,21 +110,29 @@ fn cancel_stops_a_calculation_and_changes_nothing() {
     assert!(h.state().verdict("top").is_some());
 }
 
-/// A cancel while the oracle verifies says it stops after the verification, which checks for
-/// none.
+/// Once a cancel is asked the overlay says only that the command is stopping: the oracle checks
+/// the token too, so nothing says a cancel waits for the verification. The disabled *Cancel*
+/// says why on hover ([`STOPPING`]), and `ui.state`'s `stopping` is the overlay's word.
 #[test]
-fn cancel_during_the_verification_says_it_stops_after_it() {
+fn the_overlay_says_the_command_stops_at_its_next_checkpoint() {
     let files = block_files();
     let (mut h, gate) = deferred_ui(&files);
     open(&mut h, block_job(100.0, false));
     press(&mut h, "Calculate all");
-    gate.0.borrow_mut().waits_for = Some("the verification");
+    assert_eq!(h.state().busy_stopping(), None);
     press(&mut h, CANCEL);
+    assert_eq!(h.state().busy_stopping().as_deref(), Some("Stopping…"));
     let (_, time) = h.state().busy_lines().unwrap();
+    assert!(time.starts_with("Stopping… "), "{time}");
     assert!(
-        time.starts_with("Stopping after the verification… "),
+        !time.contains("verification") && !time.contains("after"),
         "{time}"
     );
+    assert!(STOPPING.contains("next checkpoint") && STOPPING.contains("verification too"));
+    // The spinner keeps frames coming: step instead of waiting for the UI to settle.
+    h.get_by_label(CANCEL).hover();
+    h.run_steps(4);
+    h.get_by_label(STOPPING);
     finish(&mut h, &gate);
     assert!(h.state().program_files("top").is_empty());
     assert_eq!(cancel_notes(&h).len(), 1);

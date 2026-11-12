@@ -111,12 +111,6 @@ pub trait Dispatch {
     fn cancel(&mut self) -> bool {
         false
     }
-
-    /// While a cancel is asked: the stretch of the running command that checks for none and
-    /// that the cancel waits for ("the verification"), if it runs it now.
-    fn cancel_waits_for(&self) -> Option<&'static str> {
-        None
-    }
 }
 
 /// What [`Dispatch::start`] did.
