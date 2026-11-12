@@ -40,6 +40,9 @@ pub mod code {
     pub const GRID_COARSENED: &str = "grid_coarsened";
     /// Leftover inside a declared ignore region (reported, never hidden).
     pub const IGNORED_LEFTOVER: &str = "ignored_leftover";
+    /// The caller's cancellation token stopped the run (`geom::cancel::CANCELLED`): the error of
+    /// a cancelled snapshot or playback call. A cancelled verification returns no report.
+    pub const CANCELLED: &str = pathcraft_geom::cancel::CANCELLED;
 }
 
 /// How a finding affects the program (oracle.md §2, step 5).
