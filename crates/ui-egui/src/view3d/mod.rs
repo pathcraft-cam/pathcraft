@@ -352,6 +352,9 @@ pub struct View3d {
     notices: Vec<ViewNotice>,
     /// One operation's toolpath shown alone or with the others dimmed (M2b.21).
     focus: Option<OperationFocus>,
+    /// The canvas's response of the last frame, which the shell's context menu opens on
+    /// (M2f.5).
+    canvas: Option<egui::Response>,
     /// The operations switched off in the job tree (M2d.4), by id: their toolpath is hidden.
     off: Vec<String>,
     /// The operations' names as the job names them (`rough · pocket · flat6`), by id.
@@ -404,6 +407,7 @@ impl View3d {
             out_of_date: false,
             notices: Vec::new(),
             focus: None,
+            canvas: None,
             off: Vec::new(),
             op_labels: Vec::new(),
             fit_next: false,
@@ -615,6 +619,12 @@ impl View3d {
     /// What the pointer was over last frame.
     pub fn hovered(&self) -> Option<&Picked> {
         self.hover.as_ref()
+    }
+
+    /// The canvas's response of the last frame drawn, for the shell's context menu (M2f.5);
+    /// `None` before the canvas was drawn.
+    pub fn canvas_response(&self) -> Option<&egui::Response> {
+        self.canvas.as_ref()
     }
 
     /// The last click in the view, once (the shell shows it in the inspector).
@@ -1156,6 +1166,7 @@ impl View3d {
         self.rect = Some(rect);
         self.handle_input(ui, &response, rect);
         self.handle_picks(ui, &response, rect);
+        self.canvas = Some(response.clone());
         // The scene's place in the paint order, under everything drawn over it.
         let scene = ui.painter().add(egui::Shape::Noop);
         self.paint_origin(ui, rect);
@@ -1262,6 +1273,16 @@ impl View3d {
             let tol = self.pick_tolerance(rect.height());
             let picked = self.pick(Self::ndc_of(rect, at), tol);
             self.click(picked, toggle);
+        }
+        // A right click selects what it is on, as a click does, and the shell's menu of that
+        // node opens on it (M2f.5); not while contours are chosen, whose clicks are the mode's.
+        if response.secondary_clicked()
+            && self.choosing.is_none()
+            && let Some(at) = response.interact_pointer_pos()
+        {
+            let tol = self.pick_tolerance(rect.height());
+            let picked = self.pick(Self::ndc_of(rect, at), tol);
+            self.click(picked, false);
         }
     }
 

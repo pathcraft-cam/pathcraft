@@ -1218,9 +1218,9 @@ button is the next step or opens the tab that says what went wrong; and what poi
 pick, a message's *Locate*), which selects. A secondary route runs the home button's code under its
 name, and no action is only on a secondary route. Why: a state shown in several places in slightly
 different words, and actions reachable from areas that disagree on what they are for, make a window
-hard to learn and its areas hard to tell apart. The ribbon, the status bar and the job tree follow
-these roles, and so does the inspector; the context menus follow with the open packages of M2f
-([roadmap](roadmap.md)).
+hard to learn and its areas hard to tell apart. The context menus (`context_menu.rs`) hold only
+actions with a home button, under its name (`context_menu_tests.rs`); a check of every button's area
+follows with M2f.6 ([roadmap](roadmap.md)).
 
 **The layout's guard rails.** No state of the job and no text can take the 3D view's room: it keeps
 at least `theme::size::view_min` (two fifths of the window each way, at least 320 × 240 points),

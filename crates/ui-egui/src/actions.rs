@@ -651,6 +651,17 @@ pub fn action(label: &str) -> Option<&'static Action> {
         .or_else(|| ROWS.iter().find(|a| label.starts_with(a.label)))
 }
 
+/// Whether the button labelled `label` is an action of the table: one that runs commands (a
+/// button, a row, a drop, a gesture), plays back, opens an editor, or is host-local. Every
+/// button the UI shows is one, and a context menu's entries (M2f.5) are such buttons' names.
+pub fn classified(label: &str) -> bool {
+    action(label).is_some()
+        || PLAYBACK.contains(&label)
+        || OPENERS.iter().any(|(l, _)| *l == label)
+        || LOCAL.contains(&label)
+        || LOCAL_PREFIXES.iter().any(|p| label.starts_with(p))
+}
+
 /// The tooltip of a button: the commands it runs, or those of the editor it opens.
 pub fn tooltip(label: &str) -> Option<String> {
     let a = action(label).or_else(|| {

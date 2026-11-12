@@ -27,6 +27,7 @@ pub mod actions;
 pub mod basics;
 mod bottom_panel;
 pub mod busy;
+pub mod context_menu;
 pub mod control;
 mod corner_picker;
 mod editors;
@@ -696,6 +697,20 @@ impl Shell {
                 // An operation's contours being chosen (M2d.1): the view draws and picks them.
                 self.sync_geometry_mode();
                 let action = self.view.ui(ui);
+                // The selected node's menu on a right click in the view (M2f.5), which first
+                // selected what it was on; none while an operation's contours are chosen.
+                if self.geometry_mode.is_none()
+                    && self.ws.job.is_some()
+                    && let Some(canvas) = self.view.canvas_response().cloned()
+                {
+                    if canvas.secondary_clicked() {
+                        self.view_clicks();
+                    }
+                    canvas.context_menu(|ui| {
+                        let node = self.ws.selection.clone();
+                        self.node_menu(ui, &node);
+                    });
+                }
                 // The canvas's buttons wait while a long command runs (M2e.8).
                 ui.add_enabled_ui(!self.busy(), |ui| {
                     if self.geometry_mode.is_some() {
@@ -807,6 +822,8 @@ mod bottom_tests;
 mod busy_tests;
 #[cfg(test)]
 mod cancel_tests;
+#[cfg(test)]
+mod context_menu_tests;
 #[cfg(test)]
 mod editor_tests;
 #[cfg(test)]

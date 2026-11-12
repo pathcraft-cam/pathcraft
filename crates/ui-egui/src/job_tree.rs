@@ -58,6 +58,11 @@
 //! it. A removal the engine refuses changes nothing and says why in the Messages tab. The
 //! machine, a program, a heading, a setup's properties and items, and a placeholder have no
 //! bin. Neither the ribbon nor an editor deletes.
+//!
+//! **Menus** (M2f.5): a right click on a row opens its node's menu ([`crate::context_menu`]), a
+//! secondary route to the actions of the node's homes (its bin, eye and run order, the
+//! ribbon's creators on a heading, the calculation and export on a program), each under its
+//! home button's name.
 //! A click into the tree's empty space beside or below its rows ([`SPACE`]), or Escape on a row
 //! (which also leaves the tree, M2b.24), selects the Job (M2c.11, M2f.3): the inspector shows
 //! the job's own editor, and the active setup stays. A new item's editor stays open until its Add or
@@ -1258,16 +1263,8 @@ impl Shell {
         self.ws.tree_focus = focus_id;
         let mut select = None;
         let mut toggle = None;
-        // The operations the 3D view draws (the selected setup's calculated toolpath): their
-        // rows' menu shows one alone or dims the others (M2b.21).
-        let view_ops: Vec<String> = self
-            .view
-            .operations()
-            .iter()
-            .map(|o| o.op.clone())
-            .collect();
-        let focused = self.view.focus().cloned();
-        let mut focus = None;
+        // The rows' menus (M2f.5, [`crate::context_menu`]), opened after the rows are drawn.
+        let mut menus: Vec<(egui::Response, Selection)> = Vec::new();
         // The run order (M2c.7): the operation removed with its bin, or dropped in a new place.
         let mut remove = None;
         let mut switch = None;
@@ -1313,8 +1310,10 @@ impl Shell {
                     if removed {
                         remove = Some(row.node.clone());
                     }
+                    if has_menu(&row.node) {
+                        menus.push((response.clone(), row.node.clone()));
+                    }
                     if let Selection::Op(op) = &row.node {
-                        op_menu(&response, op, &view_ops, focused.as_ref(), &mut focus);
                         if response.drag_stopped() {
                             dragged = Some((op.clone(), true));
                         } else if response.dragged() {
@@ -1400,8 +1399,9 @@ impl Shell {
         } else if nothing {
             self.select_nothing();
         }
-        if let Some(f) = focus {
-            self.view.set_focus(f);
+        // A row's menu (M2f.5): the node's actions from their homes ([`Shell::node_menu`]).
+        for (response, node) in menus {
+            response.context_menu(|ui| self.node_menu(ui, &node));
         }
         if let Some(node) = remove {
             self.remove_node(&node);
@@ -1513,46 +1513,21 @@ fn drop_line(ui: &Ui, [from, to]: [egui::Pos2; 2]) {
     painter.circle_filled(from, 3.0, theme::color::ACCENT_STROKE);
 }
 
-/// The menu of an operation's row (a secondary click): the 3D view shows the operation alone,
-/// dims the others, or shows all (M2b.21). Only for an operation the view draws; what is
-/// chosen goes to `focus`.
-fn op_menu(
-    response: &egui::Response,
-    op: &str,
-    view_ops: &[String],
-    focused: Option<&crate::view3d::OperationFocus>,
-    focus: &mut Option<Option<crate::view3d::OperationFocus>>,
-) {
-    use crate::view3d::OperationFocus;
-    let drawn = view_ops.iter().any(|o| o == op);
-    response.context_menu(|ui| {
-        let why = "Calculate first: the 3D view has no toolpath of this operation";
-        for (label, only) in [
-            (crate::view3d::SHOW_ONLY_OP, true),
-            (crate::view3d::DIM_OTHER_OPS, false),
-        ] {
-            let r = ui
-                .add_enabled(drawn, egui::Button::new(label))
-                .on_disabled_hover_text(why);
-            if r.clicked() {
-                *focus = Some(Some(OperationFocus {
-                    op: op.to_owned(),
-                    only,
-                }));
-                ui.close();
-            }
-        }
-        if ui
-            .add_enabled(
-                focused.is_some(),
-                egui::Button::new(crate::view3d::SHOW_ALL_OPS),
-            )
-            .clicked()
-        {
-            *focus = Some(None);
-            ui.close();
-        }
-    });
+/// Whether `node`'s row has a menu (M2f.5, [`crate::context_menu`]): the nodes whose actions
+/// have homes elsewhere.
+fn has_menu(node: &Selection) -> bool {
+    matches!(
+        node,
+        Selection::None
+            | Selection::Op(_)
+            | Selection::Tool(_)
+            | Selection::Part(_)
+            | Selection::Setup(_)
+            | Selection::Tools
+            | Selection::Parts
+            | Selection::Group(_, crate::workspace::SetupGroup::Operations)
+            | Selection::Program(_)
+    )
 }
 
 /// The widget id of the row labelled `label`: the same in every frame, so that the keyboard
@@ -1673,8 +1648,8 @@ struct RowLook<'a> {
 }
 
 /// What a row did this frame: clicked, its chevron clicked, its bin clicked (M2c.7), its eye
-/// clicked (M2d.4), and the row's response (an operation's row has a menu, M2b.21, and is
-/// dragged, M2c.7).
+/// clicked (M2d.4), and the row's response (a row has its node's menu, M2f.5, and an
+/// operation's is dragged, M2c.7).
 struct RowEvents {
     clicked: bool,
     fold: bool,
