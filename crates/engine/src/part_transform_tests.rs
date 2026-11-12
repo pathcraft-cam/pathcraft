@@ -355,3 +355,63 @@ fn without_an_open_job_there_is_nothing_to_transform() {
     .unwrap_err();
     assert_eq!(e.code, code::NO_OPEN_JOB);
 }
+
+/// The rule the shell asks before it offers a step (M2e.6) is the command's: for each step,
+/// `drawing_refusal` refuses exactly what `part.transform` refuses on a drawing, in the same
+/// words; in a frame turned so that its Z is the job's Y, a turn about that Z tilts the drawing.
+#[test]
+fn the_drawing_rule_is_the_commands() {
+    use crate::commands::part::Step;
+    use crate::commands::part::drawing_refusal;
+    let mut ctx = session(|_| {});
+    let frame = crate::transform::MAT_IDENTITY;
+    for step in [
+        json!({ "turn": { "axis": "x", "degrees": 90 } }),
+        json!({ "turn": { "axis": "y", "degrees": 90 } }),
+        json!({ "turn": { "axis": "z", "degrees": 90 } }),
+        json!({ "turn": { "axis": "z", "degrees": 33 } }),
+        json!({ "mirror": { "axis": "x" } }),
+        json!({ "mirror": { "axis": "y" } }),
+        json!({ "mirror": { "axis": "z" } }),
+        json!({ "scale": { "factor": 2 } }),
+        json!({ "move": { "by": [1, 2, 3] } }),
+        json!({ "lay_flat": { "face": [1, 0, 0] } }),
+        json!({ "lay_flat": { "face": [0, 0, -1] } }),
+    ] {
+        let parsed: Step = serde_json::from_value(step.clone()).unwrap();
+        let before = transform(&mut ctx, 1);
+        let undo = undo_len(&mut ctx);
+        let why = drawing_refusal("plate", &before, &frame, &parsed);
+        let r = call(
+            &mut ctx,
+            json!({ "part": "plate", "steps": [step.clone()] }),
+        );
+        match (why, r) {
+            (None, Ok(_)) => {
+                if undo_len(&mut ctx) > undo {
+                    Registry::new()
+                        .invoke(&mut ctx, "job.undo", json!({}))
+                        .unwrap();
+                }
+            }
+            (Some(why), Err(e)) => {
+                assert_eq!(e.code, code::UNSUPPORTED, "{step}");
+                assert!(e.message.ends_with(&why), "{step}: {} / {why}", e.message);
+                assert!(e.message.starts_with("step 0 ("), "{}", e.message);
+            }
+            (why, r) => panic!("{step}: the rule says {why:?}, the command {r:?}"),
+        }
+        assert_eq!(transform(&mut ctx, 1), before, "{step}");
+    }
+    // A frame whose Z is the job's Y (rows: the frame's axes in the job frame).
+    let side = [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]];
+    let turn_z: Step =
+        serde_json::from_value(json!({ "turn": { "axis": "z", "degrees": 90 } })).unwrap();
+    let turn_y: Step =
+        serde_json::from_value(json!({ "turn": { "axis": "y", "degrees": 90 } })).unwrap();
+    assert!(drawing_refusal("plate", &IDENTITY, &side, &turn_z).is_some());
+    assert!(drawing_refusal("plate", &IDENTITY, &side, &turn_y).is_none());
+    // An invalid step is the command's to report.
+    let zero: Step = serde_json::from_value(json!({ "mirror": { "axis": [0, 0, 0] } })).unwrap();
+    assert!(drawing_refusal("plate", &IDENTITY, &frame, &zero).is_none());
+}

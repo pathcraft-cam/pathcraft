@@ -85,6 +85,14 @@ pub const ACTIONS: &[Action] = &[
     act("Remove setup", &["job.edit"]),
     // Ribbon, Geometry tab: the file is read and hashed, then added to the job.
     act("Import part…", &["part.import", "job.edit"]),
+    // The Arrange group (M2e.6): the selected part turned or mirrored in the selected setup's
+    // workpiece frame, one `part.transform` each, one undo step. *Lay flat* opens a mode
+    // ([`OPENERS`]) whose click on a face runs it ([`GESTURES`]).
+    act(crate::arrange::TURN_X, &["part.transform"]),
+    act(crate::arrange::TURN_Y, &["part.transform"]),
+    act(crate::arrange::TURN_Z, &["part.transform"]),
+    act(crate::arrange::MIRROR_X, &["part.transform"]),
+    act(crate::arrange::MIRROR_Y, &["part.transform"]),
     // Ribbon, Toolpaths tab. The run order is the job tree's (M2c.7): [`ROWS`], [`GESTURES`].
     calculate("Calculate setup"),
     // The strip beside the ribbon tabs.
@@ -239,6 +247,9 @@ pub const GESTURES: &[Action] = &[
     act(crate::job_tree::DRAG_OP, &["op.move"]),
     act(crate::job_tree::MOVE_UP, &["op.move"]),
     act(crate::job_tree::MOVE_DOWN, &["op.move"]),
+    // A click on a face of the part in *Lay flat*'s mode (M2e.6): one `part.transform` that
+    // turns the face down.
+    act(crate::lay_flat::CLICK_FACE, &["part.transform"]),
 ];
 
 /// The playback bar's controls (M2.6, M2b.22): they move the step shown or change what is
@@ -281,6 +292,9 @@ pub const OPENERS: &[(&str, &str)] = &[
     ("Add waterline", "Add the operation"),
     // The Job tab's Tools group (M2b.17): the new tool's editor in the inspector.
     ("Add tool", "Add the tool"),
+    // The Arrange group's *Lay flat* (M2e.6): the mode in the 3D view; a click on a face of
+    // the part applies it.
+    (crate::arrange::LAY_FLAT, crate::lay_flat::CLICK_FACE),
     // A changed job tool's *Update library tool* (M2d.8): the prompt, since the library is
     // outside the job's undo.
     (
@@ -388,6 +402,9 @@ pub const LOCAL: &[&str] = &[
     crate::geometry_mode::SELECT_GEOMETRY,
     crate::geometry_mode::DONE,
     crate::geometry_mode::CANCEL,
+    // *Lay flat*'s banner (M2e.6): Cancel (or Escape) ends the mode; a click on anything but a
+    // face of the part runs nothing.
+    crate::lay_flat::CANCEL,
     // The unsaved edits prompt's Cancel (M2b.14): the job stays as it is; the same label in
     // the "Program out of date" prompt (D61, M2b.23) exports nothing.
     crate::basics::CANCEL,

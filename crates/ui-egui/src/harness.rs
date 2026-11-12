@@ -720,6 +720,32 @@ pub fn contour_pos(shell: &Shell, part: &str, curve: usize) -> Option<egui::Pos2
     v.screen_pos([0, 1, 2].map(|k| (f64::from(a[k]) + f64::from(b[k])) / 2.0))
 }
 
+/// Where a face of solid `part` whose outward normal is `normal` (the scene's frame) is on the
+/// 3D view's canvas, as drawn last frame, while that part is laid flat (M2e.6): the middle of
+/// the first of its triangles that a pick there finds, not hidden behind another. `None` when
+/// none is.
+pub fn face_pos(shell: &mut Shell, part: &str, normal: [f64; 3]) -> Option<egui::Pos2> {
+    let mesh = shell.view().pick_scene()?.solid_mesh(part)?;
+    let middles: Vec<(usize, [f64; 3])> = (0..mesh.triangle_count())
+        .filter_map(|i| {
+            let t = mesh.triangle(i)?.map(|v| [v.x, v.y, v.z]);
+            Some((i, [0, 1, 2].map(|k| (t[0][k] + t[1][k] + t[2][k]) / 3.0)))
+        })
+        .collect();
+    for (i, middle) in middles {
+        let Some(pos) = shell.view().screen_pos(middle) else {
+            continue;
+        };
+        if let crate::view3d::face::FacePick::Face(f) = shell.view_mut().face_at(pos)
+            && f.triangle == i
+            && f.normal == normal
+        {
+            return Some(pos);
+        }
+    }
+    None
+}
+
 /// Chooses the contours `curves` (indices from 0) of drawing `part` for the operation whose
 /// editor is open, as a user does in the selection mode (M2d.1): *Select geometry*, a click in
 /// the 3D view on each contour that is to change, *Done*. The choice is then in the editor's

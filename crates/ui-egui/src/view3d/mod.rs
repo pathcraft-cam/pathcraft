@@ -16,9 +16,12 @@
 //! ([`OperationFocus`], a mask like the legend's), and rapids are drawn dashed. The selection
 //! [`filter`] (M2c.12), a button over the canvas's top right corner, chooses which kinds a click
 //! and the hover pick.
+//! While a part is laid flat (M2e.6), [`face`] picks and lights the face of it under the
+//! pointer in place of [`pick`].
 
 pub mod buffers;
 pub mod camera;
+pub mod face;
 pub mod failed;
 pub mod filter;
 #[cfg(feature = "wgpu")]
@@ -364,6 +367,8 @@ pub struct View3d {
     cut_region: Option<Arc<region::CutRegion>>,
     /// Which kinds a click and the hover pick (M2c.12).
     filter: SelectionFilter,
+    /// A part being laid flat (M2e.6, [`face`]): the pointer picks its faces.
+    laying: Option<face::Laying>,
 }
 
 impl Default for View3d {
@@ -410,6 +415,7 @@ impl View3d {
             choosing: None,
             cut_region: None,
             filter: SelectionFilter::default(),
+            laying: None,
         }
     }
 
@@ -1226,6 +1232,11 @@ impl View3d {
     /// pointer, the camera, the scene or what is drawn changed; a drag (orbit, pan) picks
     /// nothing.
     fn handle_picks(&mut self, ui: &Ui, response: &egui::Response, rect: egui::Rect) {
+        // Laying a part flat (M2e.6): the pointer picks its faces alone.
+        if self.laying.is_some() {
+            self.laying_picks(ui, response, rect);
+            return;
+        }
         let dragging = response.dragged() || ui.input(|i| i.pointer.any_down());
         let pos = response
             .hover_pos()
@@ -1270,6 +1281,10 @@ impl View3d {
     fn paint_picks(&self, ui: &Ui, rect: egui::Rect) {
         let Some(scene) = &self.pick else { return };
         let painter = ui.painter().with_clip_rect(rect);
+        if self.laying.is_some() {
+            self.paint_laying(ui, &painter, rect);
+            return;
+        }
         if let Some(c) = &self.choosing {
             self.paint_choosing(ui, &painter, rect, scene, c);
             return;

@@ -34,8 +34,9 @@
 //!   Save as…, Open recent), History (Undo, Redo), Setups (Add setup, Remove setup), Tools
 //!   (Add tool, Tool library…: the window of [`crate::tool_library`], M2d.8), Preferences (Preferences…, the dialog of [`crate::prefs`]);
 //! * Geometry: Import (Import part… with the file dialog; the formats it reads in its
-//!   tooltip). A part is moved, rotated, scaled and mirrored in its inspector, selected in the
-//!   job tree;
+//!   tooltip), Arrange (Lay flat, then Turn 90° about X, Y and Z, Mirror in X and Y: the part
+//!   selected in the job tree or the 3D view, each one `part.transform`, [`crate::arrange`]).
+//!   A part is placed on the stock, moved and scaled in its inspector;
 //! * Toolpaths: Add 2D, and Add 3D once the job format has 3D operations (one button per
 //!   operation kind), and Calculate (Calculate setup) while the job has more than one setup:
 //!   with one, the strip's Calculate all is the same action. The run order is the job tree's
@@ -105,7 +106,7 @@ pub fn entry_point(tab: RibbonTab) -> &'static str {
 pub fn groups(tab: RibbonTab, setups: usize) -> Vec<&'static str> {
     match tab {
         RibbonTab::Job => vec!["New", "File", "History", "Setups", "Tools", "Preferences"],
-        RibbonTab::Geometry => vec!["Import"],
+        RibbonTab::Geometry => vec!["Import", "Arrange"],
         RibbonTab::Toolpaths => {
             let mut g = vec!["Add 2D"];
             if OP_KINDS.iter().any(|(k, _)| KINDS_3D.contains(k)) {
@@ -136,6 +137,12 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         crate::tool_library::OPEN => Icon::Library,
         crate::prefs::PREFERENCES => Icon::Preferences,
         "Import part…" => Icon::Import,
+        crate::arrange::TURN_X => Icon::TurnX,
+        crate::arrange::TURN_Y => Icon::TurnY,
+        crate::arrange::TURN_Z => Icon::TurnZ,
+        crate::arrange::MIRROR_X => Icon::MirrorX,
+        crate::arrange::MIRROR_Y => Icon::MirrorY,
+        crate::arrange::LAY_FLAT => Icon::LayFlat,
         "Add facing" => Icon::Facing,
         "Add profile" => Icon::Profile,
         "Add pocket" => Icon::Pocket,
@@ -154,6 +161,9 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
 /// What a ribbon or strip button does, in plain words, for its tooltip (the start screen's
 /// buttons too).
 pub fn what(label: &str) -> Option<&'static str> {
+    if let Some(w) = crate::arrange::what(label) {
+        return Some(w);
+    }
     Some(match label {
         "New job" => {
             "Starts an empty job for the first machine of the library (or the preferences' \
@@ -686,6 +696,31 @@ impl Shell {
             let dialog = has_job.and(self.dialog_ready());
             if ribbon_button(ui, "Import part…", Size::Large, dialog) {
                 self.import_dialog();
+            }
+        });
+        // The selected part turned, mirrored or laid flat (M2e.6, `crate::arrange`).
+        theme::ribbon_group(ui, "Arrange", |ui| {
+            use crate::arrange::*;
+            let mut clicked = None;
+            let mut button = |ui: &mut Ui, shell: &Shell, label: &'static str, size: Size| {
+                let why = shell.arrange_why_not(label).err();
+                if ribbon_button(ui, label, size, why.as_deref().map_or(Ok(()), Err)) {
+                    clicked = Some(label);
+                }
+            };
+            button(ui, self, LAY_FLAT, Size::Large);
+            theme::ribbon_stack(ui, |ui| {
+                for label in [TURN_X, TURN_Y, TURN_Z] {
+                    button(ui, self, label, Size::Small);
+                }
+            });
+            theme::ribbon_stack(ui, |ui| {
+                for label in [MIRROR_X, MIRROR_Y] {
+                    button(ui, self, label, Size::Small);
+                }
+            });
+            if let Some(label) = clicked {
+                self.arrange(label);
             }
         });
     }

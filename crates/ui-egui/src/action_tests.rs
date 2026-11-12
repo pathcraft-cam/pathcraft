@@ -448,6 +448,31 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     }
     s.click("Setup second");
     s.click("Remove setup");
+    // The Arrange group (M2e.6) on the block: each turn and mirror one `part.transform`; Lay
+    // flat's mode, a click beside the block that runs nothing, Escape, Cancel, and a click on a
+    // face that turns it down. The block is deleted after.
+    s.click("Part block");
+    s.click("Geometry");
+    for label in crate::arrange::STEPS {
+        s.click(label);
+    }
+    s.click(crate::arrange::LAY_FLAT);
+    let empty = crate::harness::empty_view_pos(s.shell()).unwrap();
+    s.click_at("click beside the block", empty, egui::Modifiers::NONE);
+    s.key("Escape", egui::Modifiers::NONE, egui::Key::Escape);
+    s.click(crate::arrange::LAY_FLAT);
+    s.click(crate::lay_flat::CANCEL);
+    s.click(crate::arrange::LAY_FLAT);
+    let face = [
+        [0.0, 0.0, 1.0],
+        [0.0, 0.0, -1.0],
+        [1.0, 0.0, 0.0],
+        [0.0, -1.0, 0.0],
+    ]
+    .into_iter()
+    .find_map(|n| crate::harness::face_pos(s.h.state_mut(), "block", n))
+    .unwrap();
+    s.click_at(crate::lay_flat::CLICK_FACE, face, egui::Modifiers::NONE);
     s.click("Part block");
     s.click("Delete part");
 

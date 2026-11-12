@@ -398,6 +398,72 @@ fn centre(geom: &PartGeom, delta: &crate::transform::Affine) -> Result<[f64; 3],
     }
 }
 
+/// What a step does to a part's directions: its linear map in the job frame, for a step given
+/// in the frame whose rotation from the job frame is `frame` (`rᵀ m r`); the identity for a
+/// move. `Err` says what makes the step invalid (an angle or a move that is not finite, a zero
+/// axis or face direction, a scale factor out of range).
+fn step_linear(
+    step: &Step,
+    frame: &crate::transform::Mat3,
+) -> Result<crate::transform::Mat3, String> {
+    use crate::transform as tf;
+    let axis = |a: Axis| tf::unit(a.vector()).ok_or("the axis must be a non-zero direction");
+    let m = match step {
+        Step::Move { by } => {
+            if !by.iter().all(|x| x.is_finite()) {
+                return Err("the move is not finite".into());
+            }
+            return Ok(tf::MAT_IDENTITY);
+        }
+        Step::Turn {
+            axis: a, degrees, ..
+        } => {
+            if !degrees.is_finite() {
+                return Err("the angle is not finite".into());
+            }
+            tf::turn(axis(*a)?, *degrees)
+        }
+        Step::Mirror { axis: a, .. } => tf::mirror(axis(*a)?),
+        Step::Scale { factor, .. } => {
+            if !(SCALE_RANGE.0..=SCALE_RANGE.1).contains(factor) {
+                return Err(format!(
+                    "the scale factor {factor} is outside {} to {}",
+                    SCALE_RANGE.0, SCALE_RANGE.1
+                ));
+            }
+            tf::scale(*factor)
+        }
+        Step::LayFlat { face } => {
+            tf::lay_flat(tf::unit(*face).ok_or("the face direction must be non-zero")?)
+        }
+    };
+    Ok(tf::in_job_frame(frame, &m))
+}
+
+/// Why the 2D drawing `part`, placed by `transform`, cannot take `step` given in the frame
+/// whose rotation from the job frame is `frame` (the identity for the job frame): the reason
+/// `part.transform` gives in its `unsupported` error at that step; `None` when the drawing
+/// takes it, and for an invalid step (the command says what is wrong with it). A step's pivot
+/// only moves the part, which a drawing always takes, so this reads no geometry. The one rule
+/// for drawings (architecture §3): `part.transform` checks each step with it, and the shell
+/// asks it before it offers a step (M2e.6), so a button and the command agree.
+pub fn drawing_refusal(
+    part: &str,
+    transform: &crate::transform::Affine,
+    frame: &crate::transform::Mat3,
+    step: &Step,
+) -> Option<String> {
+    use crate::transform as tf;
+    let l = step_linear(step, frame).ok()?;
+    let t = tf::tidy(&tf::compose(&tf::about(&l, [0.0; 3]), transform));
+    (!tf::keeps_drawing_level(&t)).then(|| {
+        format!(
+            "part `{part}` is a 2D drawing, which can only turn about Z, mirror in its plane, \
+             scale uniformly and move"
+        )
+    })
+}
+
 impl Command for Transform {
     const ID: &'static str = "part.transform";
     type Params = TransformParams;
@@ -593,45 +659,15 @@ impl Command for Transform {
                     }
                 }
             };
-            let axis = |a: Axis| {
-                tf::unit(a.vector()).ok_or_else(|| bad("the axis must be a non-zero direction"))
-            };
-            let linear = |m: tf::Mat3| tf::in_job_frame(&frame.rotation, &m);
+            let l = step_linear(step, &frame.rotation).map_err(|e| bad(&e))?;
             let s = match step {
-                Step::Move { by } => {
-                    if !finite(by) {
-                        return Err(bad("the move is not finite"));
-                    }
-                    tf::translation(tf::vector_in_job_frame(&frame.rotation, *by))
-                }
-                Step::Turn {
-                    axis: a,
-                    degrees,
-                    about,
-                } => {
-                    if !degrees.is_finite() {
-                        return Err(bad("the angle is not finite"));
-                    }
-                    tf::about(&linear(tf::turn(axis(*a)?, *degrees)), pivot(*about)?)
-                }
-                Step::Mirror { axis: a, about } => {
-                    tf::about(&linear(tf::mirror(axis(*a)?)), pivot(*about)?)
-                }
-                Step::Scale { factor, about } => {
-                    if !(SCALE_RANGE.0..=SCALE_RANGE.1).contains(factor) {
-                        return Err(bad(&format!(
-                            "the scale factor {factor} is outside {} to {}",
-                            SCALE_RANGE.0, SCALE_RANGE.1
-                        )));
-                    }
-                    tf::about(&linear(tf::scale(*factor)), pivot(*about)?)
-                }
-                Step::LayFlat { face } => {
-                    let d = tf::unit(*face)
-                        .ok_or_else(|| bad("the face direction must be non-zero"))?;
-                    tf::about(&linear(tf::lay_flat(d)), pivot(Pivot::default())?)
-                }
+                Step::Move { by } => tf::translation(tf::vector_in_job_frame(&frame.rotation, *by)),
+                Step::Turn { about, .. }
+                | Step::Mirror { about, .. }
+                | Step::Scale { about, .. } => tf::about(&l, pivot(*about)?),
+                Step::LayFlat { .. } => tf::about(&l, pivot(Pivot::default())?),
             };
+            let before = t;
             delta = tf::compose(&s, &delta);
             t = tf::tidy(&tf::compose(&s, &t));
             if !t.iter().all(|r| finite(r)) {
@@ -639,14 +675,11 @@ impl Command for Transform {
                     "the part would be placed at a point that is not finite",
                 ));
             }
-            if drawing && !tf::keeps_drawing_level(&t) {
+            if drawing && let Some(why) = drawing_refusal(&part.id, &before, &frame.rotation, step)
+            {
                 return Err(CommandError::new(
                     code::UNSUPPORTED,
-                    format!(
-                        "step {i} ({}): part `{}` is a 2D drawing, which can only turn about Z, mirror in its plane, scale uniformly and move",
-                        step.describe(),
-                        part.id
-                    ),
+                    format!("step {i} ({}): {why}", step.describe()),
                 )
                 .at(param(&at)));
             }
