@@ -43,8 +43,6 @@ pub(crate) struct GateState {
     pub cancels: Vec<String>,
     /// A cancel came too late: the command still finishes with its result.
     pub too_late: bool,
-    /// The stretch without checkpoints the running command is in ("the verification").
-    pub waits_for: Option<&'static str>,
     /// Long commands the dispatcher runs at once (as the worker does within its grace).
     pub quick: Vec<&'static str>,
 }
@@ -120,10 +118,6 @@ impl Dispatch for Deferred {
         self.gate.0.borrow_mut().cancels.push(id.clone());
         self.cancelled = true;
         true
-    }
-
-    fn cancel_waits_for(&self) -> Option<&'static str> {
-        self.gate.0.borrow().waits_for
     }
 
     fn poll(&mut self) -> Option<Result<Value, CommandError>> {

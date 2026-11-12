@@ -242,8 +242,8 @@ const SCREENS: &[&str] = &[
     "editor-footer",
     // A quieter ribbon and inspector (M2d.3, the owner's UI review 3): the calculated pocket
     // job's Job tab with no note beside New job, the pointer on it with its tooltip naming the
-    // machine a new job is for; the Geometry tab with Import alone (no Show parts, no list of
-    // formats under it), the pointer on Import part… with the formats in its tooltip; and the
+    // machine a new job is for; the Geometry tab's Import group with its one button (no Show
+    // parts, no list of formats under it), the pointer on Import part… with the formats in its tooltip; and the
     // pocket's editor without a line of hint under its fields, the pointer on the Tool field's
     // label with what the field is for at the start of its tooltip.
     "ribbon-quiet",

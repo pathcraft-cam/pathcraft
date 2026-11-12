@@ -292,9 +292,17 @@ fn an_error_is_never_kept() {
 #[test]
 fn a_cancel_keeps_finished_plans_and_the_retry_is_the_same() {
     let mut whole_ctx = plate(&[]);
-    whole_ctx.cancel = crate::Cancel::new();
+    // Whether each checkpoint is the oracle's: the plans are made before the first of those.
+    let seen: std::sync::Arc<std::sync::Mutex<Vec<bool>>> = std::sync::Arc::default();
+    let s = std::sync::Arc::clone(&seen);
+    whole_ctx.cancel = crate::Cancel::with_probe(std::sync::Arc::new(move |at| {
+        if let Ok(mut v) = s.lock() {
+            v.push(at.file().replace('\\', "/").contains("oracle/src/"));
+        }
+    }));
     let whole = run(&mut whole_ctx).unwrap();
-    let n = whole_ctx.cancel.checks();
+    let seen = seen.lock().unwrap().clone();
+    let n = seen.iter().position(|&o| o).unwrap_or(seen.len()) as u64;
     tests_hook::take();
     let mut partial = 0;
     let step = usize::try_from(n / 12).unwrap().max(1);
@@ -644,7 +652,9 @@ fn edit_timings() {
             let judged = crate::verified::judge(
                 posted.files.into_iter().map(|f| (f.tool, f.text)).collect(),
                 &input,
-            );
+                &crate::Cancel::never(),
+            )
+            .unwrap();
             let oracle = t.elapsed().as_secs_f64();
             drop(judged);
             let ops = if added.is_some() {

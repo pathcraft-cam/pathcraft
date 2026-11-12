@@ -16,13 +16,18 @@
 //! ([`OperationFocus`], a mask like the legend's), and rapids are drawn dashed. The selection
 //! [`filter`] (M2c.12), a button over the canvas's top right corner, chooses which kinds a click
 //! and the hover pick.
+//! While a part is laid flat (M2e.6), [`face`] picks and lights the face of it under the
+//! pointer in place of [`pick`]; while one is moved and turned (M2e.7), [`handles`] draws the
+//! handles and the ghost and reads their drags.
 
 pub mod buffers;
 pub mod camera;
+pub mod face;
 pub mod failed;
 pub mod filter;
 #[cfg(feature = "wgpu")]
 pub mod gpu;
+pub mod handles;
 pub mod pick;
 pub mod playback;
 pub mod region;
@@ -370,6 +375,10 @@ pub struct View3d {
     cut_region: Option<Arc<region::CutRegion>>,
     /// Which kinds a click and the hover pick (M2c.12).
     filter: SelectionFilter,
+    /// A part being laid flat (M2e.6, [`face`]): the pointer picks its faces.
+    laying: Option<face::Laying>,
+    /// A part being moved and turned (M2e.7, [`handles`]): the pointer drags its handles.
+    moving: Option<handles::Moving>,
 }
 
 impl Default for View3d {
@@ -417,6 +426,8 @@ impl View3d {
             choosing: None,
             cut_region: None,
             filter: SelectionFilter::default(),
+            laying: None,
+            moving: None,
         }
     }
 
@@ -1151,7 +1162,9 @@ impl View3d {
             self.aspect = aspect;
         }
         self.rect = Some(rect);
-        self.handle_input(ui, &response, rect);
+        // A handle held (M2e.7) takes the drag: the camera stays.
+        let held = self.moving_input(ui, &response, rect);
+        self.handle_input(ui, &response, rect, held);
         self.handle_picks(ui, &response, rect);
         self.canvas = Some(response.clone());
         // The scene's place in the paint order, under everything drawn over it.
@@ -1224,6 +1237,17 @@ impl View3d {
     /// pointer, the camera, the scene or what is drawn changed; a drag (orbit, pan) picks
     /// nothing.
     fn handle_picks(&mut self, ui: &Ui, response: &egui::Response, rect: egui::Rect) {
+        // Laying a part flat (M2e.6): the pointer picks its faces alone.
+        if self.laying.is_some() {
+            self.laying_picks(ui, response, rect);
+            return;
+        }
+        // Moving and turning a part (M2e.7): the pointer finds its handles; a click picks
+        // nothing.
+        if self.moving.is_some() {
+            self.moving_picks(ui, response);
+            return;
+        }
         let dragging = response.dragged() || ui.input(|i| i.pointer.any_down());
         let pos = response
             .hover_pos()
@@ -1278,6 +1302,14 @@ impl View3d {
     fn paint_picks(&self, ui: &Ui, rect: egui::Rect) {
         let Some(scene) = &self.pick else { return };
         let painter = ui.painter().with_clip_rect(rect);
+        if self.laying.is_some() {
+            self.paint_laying(ui, &painter, rect);
+            return;
+        }
+        if self.moving.is_some() {
+            self.paint_moving(ui, &painter, rect);
+            return;
+        }
         if let Some(c) = &self.choosing {
             self.paint_choosing(ui, &painter, rect, scene, c);
             return;
@@ -1520,11 +1552,15 @@ impl View3d {
             .circle_stroke(at, 9.0, stroke);
     }
 
-    fn handle_input(&mut self, ui: &Ui, response: &egui::Response, rect: egui::Rect) {
+    /// Orbit, pan and zoom; `held`: a handle of *Move / turn* has the drag (M2e.7), so the
+    /// camera does not orbit or pan with it.
+    fn handle_input(&mut self, ui: &Ui, response: &egui::Response, rect: egui::Rect, held: bool) {
         let d = response.drag_delta();
         let (dx, dy) = (f64::from(d.x), f64::from(d.y));
         let shift = ui.input(|i| i.modifiers.shift);
-        if response.dragged_by(egui::PointerButton::Primary) && !shift {
+        if held {
+            // The handle's drag: no orbit, no pan.
+        } else if response.dragged_by(egui::PointerButton::Primary) && !shift {
             self.camera.orbit(dx, dy);
         } else if response.dragged_by(egui::PointerButton::Secondary)
             || response.dragged_by(egui::PointerButton::Middle)

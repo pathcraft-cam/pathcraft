@@ -23,6 +23,7 @@
 //!   estimate (G95, rotary motion, G28), a move takes its length over the programmed feed and a
 //!   rapid its length over the machine's `rapid_estimate` ([`Timing::Feed`] says why).
 
+use crate::Cancel;
 use crate::CommandError;
 use crate::Diagnostic;
 use crate::Location;
@@ -549,11 +550,13 @@ pub fn snapshot_at(steps: &[Step], k: usize) -> SnapshotAt {
 /// `stock_snapshots` at [`snapshot_at`], which is bit for bit its final stock of the program cut
 /// off there (`verify_sequence_with_stock` on `prefix_files`). `None` where the oracle could not
 /// model the stock. The caller keeps the count within `MAX_SNAPSHOT_CELLS`; past it the oracle's
-/// error comes back as `invalid_params` at `/at_many`.
+/// error comes back as `invalid_params` at `/at_many`. Once `cancel` is set the oracle stops at
+/// its next checkpoint and this returns `cancelled`, never a stock.
 pub fn stocks_after(
     sim: &Simulation,
     steps: &[Step],
     at: &[usize],
+    cancel: &Cancel,
 ) -> Result<Vec<Option<Heightmap>>, CommandError> {
     let mut points: Vec<SnapshotAt> = at
         .iter()
@@ -565,15 +568,19 @@ pub fn stocks_after(
     let snapshots = if points.is_empty() {
         Vec::new()
     } else {
-        pathcraft_oracle::stock_snapshots(&sim.files, &sim.input, &points).map_err(|e| {
-            CommandError::new(
-                code::INVALID_PARAMS,
-                format!("the oracle's stock snapshots: {} ({})", e.message, e.code),
-            )
-            .at(Location::Param {
-                pointer: "/at_many".into(),
-            })
-        })?
+        pathcraft_oracle::stock_snapshots_cancellable(&sim.files, &sim.input, &points, cancel)
+            .map_err(|e| {
+                if e.code == code::CANCELLED {
+                    return crate::cancelled();
+                }
+                CommandError::new(
+                    code::INVALID_PARAMS,
+                    format!("the oracle's stock snapshots: {} ({})", e.message, e.code),
+                )
+                .at(Location::Param {
+                    pointer: "/at_many".into(),
+                })
+            })?
     };
     // Each snapshot moves to its last use and is cloned for earlier repeats (a stock is
     // 8 bytes per oracle cell).

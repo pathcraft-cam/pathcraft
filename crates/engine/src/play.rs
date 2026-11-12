@@ -25,7 +25,12 @@
 //!   where the player happened to be: a player elsewhere first moves to `from` (from a
 //!   keyframe) and forgets the changes on the way. So a front end can replay the last of many
 //!   calls alone and get the same result (architecture §9.1, the Commands tab).
+//! * A cancel (the command's token, which the oracle's player checks between the lines it
+//!   runs) returns `cancelled`. The player may then have stopped between two steps, so it goes
+//!   back to a fresh one at step 0; the keyframes, each taken at its step, stay. The next call
+//!   returns what it would have returned without the cancelled one (the point above).
 
+use crate::Cancel;
 use crate::CommandError;
 use crate::code;
 use crate::sim::Simulation;
@@ -90,6 +95,9 @@ impl std::fmt::Debug for Play {
 }
 
 fn oracle_error(e: pathcraft_oracle::heightmap::Unsupported) -> CommandError {
+    if e.code == code::CANCELLED {
+        return crate::cancelled();
+    }
     CommandError::new(
         code::INVALID_PARAMS,
         format!("the oracle's playback: {} ({})", e.message, e.code),
@@ -173,12 +181,28 @@ impl Play {
     /// The stock after `to` steps, from the stock after `from` (module docs): forward from
     /// `from`, at most `max_steps` steps, with the cells that changed on the way; without
     /// `from`, or with `from` after `to`, the stock at `to` itself, from the nearest keyframe
-    /// at or before it, and [`Change::Full`]. Returns the steps reached and the change.
+    /// at or before it, and [`Change::Full`]. Returns the steps reached and the change;
+    /// `cancelled` once `cancel` is set (module docs).
     pub fn serve(
         &mut self,
         from: Option<usize>,
         to: usize,
         max_steps: usize,
+        cancel: &Cancel,
+    ) -> Result<(usize, Change), CommandError> {
+        let r = self.serve_checked(from, to, max_steps, cancel);
+        if r.as_ref().is_err_and(|e| e.code == code::CANCELLED) {
+            self.restart();
+        }
+        r
+    }
+
+    fn serve_checked(
+        &mut self,
+        from: Option<usize>,
+        to: usize,
+        max_steps: usize,
+        cancel: &Cancel,
     ) -> Result<(usize, Change), CommandError> {
         let to = to.min(self.steps());
         match from {
@@ -187,14 +211,14 @@ impl Play {
                     // Changes left from before `from` are not this call's.
                     self.player.take_changed();
                 } else {
-                    self.seek(f)?;
+                    self.seek_checked(f, cancel)?;
                 }
                 let reached = to.min(f.saturating_add(max_steps));
-                let changed = self.advance(reached)?;
+                let changed = self.advance(reached, cancel)?;
                 Ok((reached, Change::Cells(changed)))
             }
             _ => {
-                self.seek(to)?;
+                self.seek_checked(to, cancel)?;
                 Ok((to, Change::Full))
             }
         }
@@ -202,8 +226,22 @@ impl Play {
 
     /// Moves to step `k`, forward from the player or from the nearest keyframe at or before
     /// `k`, whichever is later (a fresh player when there is neither); the changes on the way
-    /// are forgotten.
-    pub fn seek(&mut self, k: usize) -> Result<(), CommandError> {
+    /// are forgotten. `cancelled` once `cancel` is set (module docs).
+    pub fn seek(&mut self, k: usize, cancel: &Cancel) -> Result<(), CommandError> {
+        let r = self.seek_checked(k, cancel);
+        if r.as_ref().is_err_and(|e| e.code == code::CANCELLED) {
+            self.restart();
+        }
+        r
+    }
+
+    /// A fresh player at step 0, after a cancel left this one between two steps.
+    fn restart(&mut self) {
+        self.player = StockPlayer::shared(Arc::clone(&self.files), Arc::clone(&self.input));
+        self.at = 0;
+    }
+
+    fn seek_checked(&mut self, k: usize, cancel: &Cancel) -> Result<(), CommandError> {
         let k = k.min(self.steps());
         let i = self.keyframes.partition_point(|kf| kf.0 <= k);
         let key = i.checked_sub(1).and_then(|i| self.keyframes.get(i));
@@ -215,19 +253,16 @@ impl Play {
                 self.at = *kk;
             }
             (None, Some(_)) => {}
-            (None, None) => {
-                self.player = StockPlayer::shared(Arc::clone(&self.files), Arc::clone(&self.input));
-                self.at = 0;
-            }
+            (None, None) => self.restart(),
         }
-        self.advance(k)?;
+        self.advance(k, cancel)?;
         self.player.take_changed();
         Ok(())
     }
 
     /// Runs forward to step `k` (not before [`Play::at`]), taking keyframes at the multiples
     /// of the interval it passes; returns the cells changed since the last read.
-    fn advance(&mut self, k: usize) -> Result<Option<CellRect>, CommandError> {
+    fn advance(&mut self, k: usize, cancel: &Cancel) -> Result<Option<CellRect>, CommandError> {
         let k = k.min(self.steps());
         while self.at < k {
             let next = (self.at / self.interval)
@@ -238,7 +273,9 @@ impl Play {
                 let p = *self.points.get(target).ok_or_else(|| {
                     CommandError::new(code::INVALID_PARAMS, format!("no step {target}"))
                 })?;
-                self.player.advance_to(p).map_err(oracle_error)?;
+                self.player
+                    .advance_to_cancellable(p, cancel)
+                    .map_err(oracle_error)?;
             }
             self.at = target;
             if target == next {

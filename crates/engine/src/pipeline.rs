@@ -63,10 +63,6 @@ pub(crate) struct Generated {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// What the oracle's stretch is called while it runs ([`crate::Cancel::unchecked`]): a cancel
-/// takes effect after it.
-pub const VERIFICATION: &str = "the verification";
-
 pub(crate) fn strategy_error(loaded: &Loaded, e: StrategyError) -> CommandError {
     if e.code == code::CANCELLED {
         return crate::cancelled();
@@ -1077,15 +1073,13 @@ pub(crate) fn check_setup(
         g.start,
     )?;
     ctx.checkpoint()?;
-    // The oracle and the verification part are no generator code and check no token (D33): a
-    // cancel while they run takes effect when they return, and their result is discarded.
-    let judged = {
-        let _oracle = ctx.cancel.unchecked(VERIFICATION);
-        crate::verified::judge(
-            posted.into_iter().map(|f| (f.tool, f.text)).collect(),
-            &input,
-        )
-    };
+    // The oracle checks the token itself (docs/oracle.md §2 step 3): a cancel during the
+    // verification returns `cancelled` and no report, so nothing of it is kept.
+    let judged = crate::verified::judge(
+        posted.into_iter().map(|f| (f.tool, f.text)).collect(),
+        &input,
+        &ctx.cancel,
+    )?;
     ctx.checkpoint()?;
     g.diagnostics.push(note);
     Ok(Checked {
@@ -1152,10 +1146,10 @@ pub(crate) fn check_files(
             tool: tools.get(i).copied(),
         });
     }
-    let (report, stock) = {
-        let _oracle = ctx.cancel.unchecked(VERIFICATION);
-        pathcraft_oracle::verify_sequence_with_stock(&files, &input)
-    };
+    // A cancelled verification is no report (docs/oracle.md §2 step 3, "Cancellation").
+    let (report, stock) =
+        pathcraft_oracle::verify_sequence_cancellable(&files, &input, &ctx.cancel)
+            .map_err(|_| crate::cancelled())?;
     ctx.checkpoint()?;
     diagnostics.extend(report_diagnostics(&report, gcode));
     Ok(CheckedFiles {

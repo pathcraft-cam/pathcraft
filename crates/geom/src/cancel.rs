@@ -11,9 +11,9 @@
 //! stops, so an uncancelled run computes exactly what it computes without checks (architecture
 //! §10). The default token ([`Cancel::never`]) is never set and costs one branch per check.
 //!
-//! A stretch of work that cannot check the token (the oracle, which shares no code with the
-//! generators, D33) is marked with [`Cancel::unchecked`], so a front end can say truthfully that a
-//! cancel takes effect only after it ([`Cancel::unchecked_now`]).
+//! The oracle shares no code with the generators (D33) but takes the same token through its own
+//! cancellable calls (docs/oracle.md §2 step 3, "Cancellation"), so a command checks it in its
+//! verification too.
 //!
 //! Two constructors serve tests and measurements and never a front end's user: [`Cancel::after`]
 //! sets itself at a given checkpoint, deterministically, and [`Cancel::with_probe`] calls a
@@ -23,7 +23,6 @@
 use std::fmt;
 use std::panic::Location;
 use std::sync::Arc;
-use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
@@ -46,18 +45,6 @@ struct Inner {
     /// The checkpoint at which the token sets itself ([`Cancel::after`]); `u64::MAX`: none.
     at: u64,
     probe: Option<Probe>,
-    /// The stretch without checkpoints under way ([`Cancel::unchecked`]).
-    unchecked: Mutex<Option<&'static str>>,
-}
-
-/// While it lives, the token's command runs a stretch that checks no token
-/// ([`Cancel::unchecked`]).
-pub struct Unchecked<'a>(&'a Cancel);
-
-impl Drop for Unchecked<'_> {
-    fn drop(&mut self) {
-        self.0.mark(None);
-    }
 }
 
 /// What a checkpoint returns once its token is set.
@@ -101,29 +88,7 @@ impl Cancel {
             checks: AtomicU64::new(0),
             at,
             probe,
-            unchecked: Mutex::new(None),
         })))
-    }
-
-    fn mark(&self, what: Option<&'static str>) {
-        if let Some(i) = &self.0 {
-            // A poisoned lock still holds a valid marker.
-            *i.unchecked.lock().unwrap_or_else(|e| e.into_inner()) = what;
-        }
-    }
-
-    /// Marks the stretch of work until the guard drops as one that checks no token: `what` says
-    /// what it is ("verification"). A cancel set meanwhile takes effect at the first checkpoint
-    /// after it.
-    pub fn unchecked(&self, what: &'static str) -> Unchecked<'_> {
-        self.mark(Some(what));
-        Unchecked(self)
-    }
-
-    /// The stretch without checkpoints under way, if any ([`Cancel::unchecked`]).
-    pub fn unchecked_now(&self) -> Option<&'static str> {
-        let i = self.0.as_ref()?;
-        *i.unchecked.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Asks the command that holds this token (or a clone of it) to stop at its next
@@ -241,21 +206,6 @@ mod tests {
         let lines = seen.lock().unwrap().clone();
         assert_eq!(lines.len(), 2);
         assert!(lines[0] < lines[1]);
-    }
-
-    #[test]
-    fn an_unchecked_stretch_is_marked_while_it_runs() {
-        let c = Cancel::new();
-        let d = c.clone();
-        assert_eq!(d.unchecked_now(), None);
-        {
-            let _g = c.unchecked("verification");
-            assert_eq!(d.unchecked_now(), Some("verification"));
-        }
-        assert_eq!(d.unchecked_now(), None);
-        let n = Cancel::never();
-        let _g = n.unchecked("verification");
-        assert_eq!(n.unchecked_now(), None);
     }
 
     #[test]

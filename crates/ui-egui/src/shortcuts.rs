@@ -51,6 +51,10 @@ impl Shell {
         }
         // While an operation's contours are chosen (M2d.1), its keys come first.
         self.geometry_mode_keys(ctx);
+        // While a part is laid flat (M2e.6), Escape ends it.
+        self.lay_flat_keys(ctx);
+        // While a part is moved and turned (M2e.7), Escape ends it.
+        self.move_turn_keys(ctx);
         let typing = ctx.text_edit_focused();
         let focused = ctx.memory(|m| m.focused());
         let mut fired: Option<Shortcut> = None;

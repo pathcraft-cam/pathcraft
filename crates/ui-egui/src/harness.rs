@@ -575,6 +575,41 @@ impl<'h, 'a> Script<'h, 'a> {
         self.record(label, start);
     }
 
+    /// Drags on the 3D view's canvas with the primary button along `path` (points: pressed at
+    /// the first, moved through the others, let go at the last), `modifiers` held, a step
+    /// labelled `label`: a drag of a handle of *Move / turn* (M2e.7). A path of one point is a
+    /// click.
+    pub fn drag_canvas(&mut self, label: &str, path: &[egui::Pos2], modifiers: Modifiers) {
+        let start = self.log_len();
+        let (Some(&first), Some(&last)) = (path.first(), path.last()) else {
+            return;
+        };
+        self.h.hover_at(first);
+        self.h.run();
+        self.h.event(egui::Event::ModifiersChanged(modifiers));
+        self.h.event(egui::Event::PointerButton {
+            pos: first,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers,
+        });
+        self.h.run();
+        for p in path.iter().skip(1) {
+            self.h.hover_at(*p);
+            self.h.run();
+        }
+        self.h.event(egui::Event::PointerButton {
+            pos: last,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers,
+        });
+        self.h.run();
+        self.h.event(egui::Event::ModifiersChanged(Modifiers::NONE));
+        self.h.run();
+        self.record(label, start);
+    }
+
     /// Presses the primary button on the widget labelled `from` and moves the pointer to `to`
     /// in a few moves, keeping the button down: a drag in progress (for a snapshot). It is no
     /// step; [`Script::drag`] drops it.
@@ -718,6 +753,32 @@ pub fn contour_pos(shell: &Shell, part: &str, curve: usize) -> Option<egui::Pos2
     let first = d.chords_of(curve)?.start;
     let [a, b] = *d.lines.get(first)?;
     v.screen_pos([0, 1, 2].map(|k| (f64::from(a[k]) + f64::from(b[k])) / 2.0))
+}
+
+/// Where a face of solid `part` whose outward normal is `normal` (the scene's frame) is on the
+/// 3D view's canvas, as drawn last frame, while that part is laid flat (M2e.6): the middle of
+/// the first of its triangles that a pick there finds, not hidden behind another. `None` when
+/// none is.
+pub fn face_pos(shell: &mut Shell, part: &str, normal: [f64; 3]) -> Option<egui::Pos2> {
+    let mesh = shell.view().pick_scene()?.solid_mesh(part)?;
+    let middles: Vec<(usize, [f64; 3])> = (0..mesh.triangle_count())
+        .filter_map(|i| {
+            let t = mesh.triangle(i)?.map(|v| [v.x, v.y, v.z]);
+            Some((i, [0, 1, 2].map(|k| (t[0][k] + t[1][k] + t[2][k]) / 3.0)))
+        })
+        .collect();
+    for (i, middle) in middles {
+        let Some(pos) = shell.view().screen_pos(middle) else {
+            continue;
+        };
+        if let crate::view3d::face::FacePick::Face(f) = shell.view_mut().face_at(pos)
+            && f.triangle == i
+            && f.normal == normal
+        {
+            return Some(pos);
+        }
+    }
+    None
 }
 
 /// Chooses the contours `curves` (indices from 0) of drawing `part` for the operation whose

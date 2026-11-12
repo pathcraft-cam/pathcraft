@@ -476,7 +476,6 @@ fn cancel_stops_a_long_calculation_on_the_engine_thread() {
     // Well into the Z-level roughing, which takes about 28 s in a release build.
     std::thread::sleep(std::time::Duration::from_millis(1500));
     assert!(w.poll().is_none());
-    assert_eq!(w.cancel_waits_for(), None);
     let t = std::time::Instant::now();
     assert!(w.cancel());
     let result = loop {
