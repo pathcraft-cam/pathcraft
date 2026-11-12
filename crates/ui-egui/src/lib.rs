@@ -828,6 +828,7 @@ mod a11y_tests;
 mod action_tests;
 #[cfg(test)]
 mod area_tests;
+#[cfg(test)]
 mod arrange_tests;
 #[cfg(test)]
 mod basics_tests;
