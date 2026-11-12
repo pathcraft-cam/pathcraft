@@ -25,6 +25,7 @@ mod load;
 pub use load::PartGeom;
 pub mod parts_cache;
 mod pipeline;
+pub mod plan_cache;
 pub mod play;
 pub mod preview;
 pub mod reuse;
@@ -233,12 +234,19 @@ pub struct Session {
     pub runs: reuse::Runs,
     /// Imported parts, reused while their file and placement are the same (M2e.11).
     pub part_cache: parts_cache::Parts,
+    /// Strategy plans, reused by an operation whose strategy inputs are the same (M2e.13).
+    pub plan_cache: plan_cache::Plans,
 }
 
 impl Session {
     /// How many part imports this session ran; the others came from its cache (M2e.11).
     pub fn part_imports(&self) -> u64 {
         self.part_cache.imports()
+    }
+
+    /// How many operations this session planned; the others took a kept plan (M2e.13).
+    pub fn plans_made(&self) -> u64 {
+        self.plan_cache.planned()
     }
 }
 
