@@ -46,3 +46,9 @@ opt-level = 3
 # corpus slices meshes into curves of thousands of points, whose winding tests call atan2.
 [profile.dev.package.libm]
 opt-level = 3
+
+# Every dependency that is not a workspace member and not named above (egui and its renderer
+# among them): the UI tests drive the whole shell through egui frame by frame, which takes
+# about three times as long with egui unoptimised.
+[profile.dev.package."*"]
+opt-level = 2
