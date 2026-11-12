@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-11-09 (M2e close)
+> **Last reviewed:** 2026-11-12 (M2e close)
 
 Status: the design as built on `main`; where something is planned, the text names the milestone
 that adds it. Text marked **(proposed, open: Dn)** is a recommendation waiting for an owner
@@ -59,22 +59,22 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 
 | Layer | Crate | Contents | May depend on |
 |---|---|---|---|
-| L0 | `pathcraft-geom` | Vectors (f64, mm), `Pose` (point + tool-axis vector), rigid transforms, polylines with arcs, polygons with holes, offsetting (PathCraft's own, see below), boolean difference of regions with arcs (`geom::difference`), planar arrangement, triangulation, robust predicates, `geom::m` for deterministic trig | external only |
+| L0 | `pathcraft-geom` | Vectors (f64, mm), `Pose` (point + tool-axis vector), rigid transforms, polylines with arcs, polygons with holes, offsetting (PathCraft's own, see below), boolean difference of regions with arcs (`geom::difference`), planar arrangement, triangulation, robust predicates, `geom::m` for deterministic trig, the cancellation token of a command (`geom::cancel`) | external only |
 | L0 | `pathcraft-mesh` | Indexed triangle mesh, STL read/write (binary and ASCII, from bytes), the BVH over its triangles and the drop-cutter (§3, "Spatial index and drop-cutter") | geom, tool (the cutter profile) |
 | L0 | `pathcraft-tool` | Cutter shapes, holder stack, tool data types; *data plus profile function* (§3, "Tool") | geom |
 | L0 | `pathcraft-kin` | Kinematic chains: linear and rotary joints, axis directions, pivots, limits. Forward and inverse kinematics, rotary unwrapping (§5.1) | geom |
 | L1 | `pathcraft-job` | Pure serde job model: parts, stock, setups, WCS, machine definition, tool library, operations (§3, §5) | L0 |
 | L1 | `pathcraft-ir` | Machine-neutral toolpath IR (§4) | L0 |
 | L1 | `pathcraft-import` | DXF, SVG, 3MF and STEP (§3) to geom/mesh; tessellation. Takes `&[u8]`, never touches the file system | L0 |
-| L2 | `pathcraft-strategy` | One module per operation kind (`facing`, `profile`, `pocket`, `drill`, `dropcutter`, `waterline`, `zlevel`) behind a common `Strategy` trait, plus the shared selection, track, slope and unreachable-material code, the area an operation cuts (`area`), a setup's in-process material (`material`), engagement geometry (`engagement`), feed modulation (`feed`) and 3D rest machining (`rest3d`) | L0, L1 |
+| L2 | `pathcraft-strategy` | One module per operation kind (`facing`, `profile`, `pocket`, `drill`, `dropcutter`, `waterline`, `zlevel`) behind a common `Strategy` trait, plus the shared selection, track, slope and unreachable-material code, the area an operation cuts (`area`), a setup's in-process material (`material`), engagement geometry (`engagement`), feed modulation (`feed`), 3D rest machining (`rest3d`) and the order-preserving parallel map (`par`, §10) | L0, L1 |
 | L3 | `pathcraft-linking` | Entries (plunge, ramp, helix), leads, retract policy, ordering, keep-down links, feeds within the machine's limits (`crates/linking/src/`) | L0–L2 |
 | L4 | `pathcraft-post` | Post processors: IR to joint values (inverse kinematics) to text, driven by dialect data (§6) | L0–L3 |
 | L4 | `pathcraft-gcode` | G-code lexer, parser and modal interpreter producing canonical motions (§7) | **geom only** |
 | L4½ | `pathcraft-oracle` (in `oracle/`) | Simulator, verifier, analytic checks (§8) | **geom, mesh, tool, kin, gcode only** |
 | L4½ | `pathcraft-reference` (`crates/reference`) | The part a 2D job is verified against without `verify_part` (§3, D36): the job's removals with its own selection reading, as a closed mesh | **geom, mesh, job, tool only** |
-| L5 | `pathcraft-engine` | Command registry, session and undo, pipeline (strategy, linking, post, oracle), diagnostics | everything below |
+| L5 | `pathcraft-engine` | Command registry, session and undo, pipeline (strategy, linking, post, oracle), the session's caches of parts, plans and judged runs (§9, "Reuse"), diagnostics | everything below |
 | L6 | `pathcraft-ui-egui` (`crates/ui-egui`), `pathcraft-mcp` (`crates/mcp`) | Front-end libraries: the egui shell and the MCP server. No CAM logic; they parse input and call commands. The UI crate is swappable | engine and job; geom and mesh for display (UI) |
-| L7 | `pathcraft` (`apps/pathcraft`), `pathcraft-cli` (`apps/pathcraft-cli`) | Binaries: the desktop app, and the CLI (friendly subcommands for common commands, `call` for any registry id, `mcp` for the stdio MCP server). They provide the `Host` (§9) and the last-resort panic guard (§13) | L6, engine, job (the machine library); eframe, winit and rfd (the desktop app) |
+| L7 | `pathcraft` (`apps/pathcraft`), `pathcraft-cli` (`apps/pathcraft-cli`) | Binaries: the desktop app, and the CLI (friendly subcommands for common commands, `call` for any registry id, `mcp` for the stdio MCP server). They provide the `Host` (§9) and the last-resort panic guard (§13); the desktop app runs the engine on a thread of its own (§9.1) | L6, engine, job (the machine library); eframe, winit and rfd (the desktop app) |
 | — | `xtask` | `ci` (runs every gate below), `layers`, `wasm-check`, `golden`, `verify-corpus`, `step-corpus`, `floors`, `assets`, `docs`; `roadmap` prints each milestone's progress | anything (dev only) |
 
 Notes on the layers:
@@ -958,7 +958,8 @@ The commands of a build, each with its docs, params schema and output schema, ar
   with a JSON pointer, or line and column for syntax errors) or, for an inline job, into the
   params (`/job/…`). A code keeps one meaning wherever it is raised.
 * **I/O through the host.** `Ctx` holds a `Session` (the job open for editing with its history,
-  imported parts, the last generated programs and the oracle's judged programs) and a `Host`
+  imported parts, the last generated programs, the oracle's judged programs and the caches of
+  "Reuse" below), the running command's cancellation token ("Cancellation" below) and a `Host`
   trait for I/O (`read(path) -> bytes`, `write(path, bytes)`, atomic), provided by the front
   end. This keeps the engine free of `std::fs` (§11). MCP gets undo for free.
 * **Job sources.** A command that reads a job takes `path`, an inline `job`, or
@@ -1027,8 +1028,8 @@ and, for an operation that reads the in-process material, the keys of the enable
 before it; the machine, feeds and the rest of linking are not, since no strategy reads them. So
 an edit plans again only the operations it reaches, while linking, the post and the oracle run
 on the whole program (golden rule 1); a plan is the one a fresh planning gives (§10), an error
-or an interrupted plan is never kept, and the cache is bounded in count and bytes. The caches go
-with the session (`session_reset`).
+or an interrupted plan is never kept, and the cache is bounded in count and bytes. The caches
+belong to the session: the reset after an `internal_panic` (`session_reset`, §13) clears them.
 
 **Looking is not verifying.** `sim.render_png`, `view.scene`, `op.region`, `sim.stock` and
 `sim.advance` only show (programs, failing ones included, or an operation's area) and write no G-code:
@@ -1140,9 +1141,9 @@ does is in the `//!` docs of `crates/ui-egui/src/<module>.rs` and the tests name
 
 **A thin shell.** `apps/pathcraft` opens an eframe window on wgpu and hands each frame to
 `pathcraft_ui_egui::Shell`. The shell reaches the engine only through a `Dispatch` (`invoke(id,
-params)`) the front end supplies; the app's is the registry inside `pathcraft_mcp::invoke_guarded`
-(§13), followed by `reset_after_panic` as in the MCP server, so an escaped panic is an
-`internal_panic` error and never writes G-code. A window-system panic at start-up (a missing system
+params)`) the front end supplies; the app's runs the registry inside `pathcraft_mcp::invoke_guarded`
+(§13) on the engine's thread (below), followed by `reset_after_panic` as in the MCP server, so an
+escaped panic is an `internal_panic` error and never writes G-code. A window-system panic at start-up (a missing system
 library) ends the app with an error message. The shell keeps no job model: after every command that
 may change the job it reads it again (`job.get`) with the 3D view's scene (`view.scene`, `session:
 true`) and shows only that. It has no file system, thread or socket of its own: the front end
@@ -1163,7 +1164,7 @@ cancel after the result is in leaves the result as it is.
 **Every action is a registry command.** `actions.rs` is the table: `ACTIONS`, `ROWS`, `DROPS` and
 `GESTURES` (a drag or a key without a button) give each action's label and the registry ids it runs
 (with `on_failure` after `verification_failed`). Everything else is classified too: `OPENERS` (open
-an editor), `PLAYBACK`, `READS` (`job.get`, `view.scene`), `ON_LEAVE` (`job.validate`), `REFERENCES`
+an editor, a prompt or a mode, with the action that applies it), `PLAYBACK`, `READS` (`job.get`, `view.scene`), `ON_LEAVE` (`job.validate`), `REFERENCES`
 (`job.references` when an item's name changes), `FOLLOW` (`sim.advance` for a playback's stock),
 `CUT_REGION` (`op.region` while an operation's geometry is chosen), `START`, and the host-local
 actions in `LOCAL` and `LOCAL_PREFIXES`. A local action changes only what is shown or held in a form
@@ -1341,7 +1342,8 @@ are decoded (bad base64, wrong lengths, non-finite numbers, indices out of range
 are errors, never a panic or a partial scene). Only drawing needs a GPU (feature `wgpu`), and wgpu's
 errors are caught through error scopes and shown. Nothing assumes a +Z tool axis: picking casts
 along the view direction, the origin and triad follow the frame's axes, the tool is drawn about its
-own axis (rule 7). Picking runs no command. What a click and the hover pick is narrowed by the
+own axis (rule 7). Picking runs no command; a click runs one only in *Lay flat* (below). What a
+click and the hover pick is narrowed by the
 view's selection filter (the kinds of `view3d::filter::PickKind`: parts, contours, toolpath
 segments), view state that runs no command; while an operation's geometry is chosen it keeps to the
 kinds the operation can use and the filter from before comes back when the choosing ends
@@ -1350,7 +1352,13 @@ a selection mode in which a click on a contour of its part adds or removes it, a
 puts the choice into the editor's form, which the editor's *Apply* sends as one edit, one undo step;
 the mode itself changes nothing. While it is on, the area the operation would cut with the contours
 chosen is shaded under them, read with `op.region` once per change of the choice, never every frame
-(`geometry_mode.rs`). **Playback shows what the oracle checked:** the stock comes from `sim.stock`,
+(`geometry_mode.rs`). **A part is arranged only by `part.transform`** (`arrange.rs`): the
+*Arrange* buttons, *Lay flat* (a click on a face turns it down, `lay_flat.rs`, `view3d/face.rs`)
+and *Move / turn* (handles dragged in the view under a ghost of the result, sent on *Done*,
+`move_turn.rs`, `view3d/handles.rs`) each send steps in the frame the view shows, never a matrix,
+as one `part.transform`, one undo step. The exact quarter turns and mirrors are the engine's, and
+so is a drawing's rule: a button or handle the engine would refuse (`drawing_refusal`) is disabled
+or not drawn. **Playback shows what the oracle checked:** the stock comes from `sim.stock`,
 the oracle's stock model, never from the toolpath preview, and the path is the program as the oracle
 read it. Playback runs in machine time from `sim.stock`'s segment times, at 1× to 100× (the bar
 shows elapsed and total machine time). The stock follows the step shown through `sim.advance` within a per-frame budget measured
@@ -1445,7 +1453,7 @@ it: the oracle verifies every program on the platform that produced it.
 | Dependencies | A dependency that influences output (offset kernels, geometry, import) is audited for `std` transcendental calls before it is adopted, and the audit is recorded in `ATTRIBUTION.md`. One that uses them is fixed upstream, forked, or kept out of output-affecting code. The cross-platform golden comparison catches any slip. truck (STEP import, §3) uses them while it converts the file and is used as it is (accepted for v1, D51); none of its float results reaches a STEP part's mesh, which PathCraft computes itself. Goldens use parts generated in code. |
 | FMA / fast-math | Rust never fuses implicitly. `mul_add` is banned outside `geom::m`. |
 | Float formatting | `core::fmt` (exact, platform independent) via `post::fmt_fixed`. |
-| Time, randomness, environment | No timestamps, user names, hostnames or paths in output. Optional header metadata comes only from the job. Any RNG is seeded from the job. `Instant::now` and `SystemTime::now` are disallowed methods, except in the desktop app's `WorkClock` (`apps/pathcraft`), which bounds how much playback work a frame does and never reaches a command's result or a file (§9.1). |
+| Time, randomness, environment | No timestamps, user names, hostnames or paths in output. Optional header metadata comes only from the job. Any RNG is seeded from the job. `Instant::now` and `SystemTime::now` are disallowed methods, except in the desktop app's `WorkClock` (`apps/pathcraft`), which bounds how much playback work a frame does and never reaches a command's result or a file (§9.1), and in the measurements of dev tools and examples (`xtask`, the benches). The engine's thread in the app (§9.1) changes only when a result is taken, never what it is. |
 | Inverse kinematics | Solution choice follows the fixed policy in §5.1 (hints, least travel, fixed tie-breaks). No iterative solver whose result depends on start values or thread count. |
 | IDs | Op ids and region ids are deterministic (sequential, or derived from the input). No UUIDv4. |
 | Inputs | Part files are hashed. Import is deterministic (stable triangle order). |
