@@ -330,6 +330,35 @@ Exit criteria:
 - [ ] `part.transform` round-trips: a step and its inverse return the job's transform exactly for turns by multiples of 90°, mirrors and moves on the grid; every UI transform action runs only `part.transform` (`every_ui_action_maps_to_a_registry_id`).
 - [ ] The owner's walkthrough of the review's points on `17-hemisphere-r25`, signed off in the pull request that closes M2e.
 
+## M2f — One role per UI area (≈ 30 h)
+
+Blocked by: —
+
+Goal: the owner's rules for the window's areas (D62, decided 2026-11-12): each area has one role,
+each fact one home, and each action one home with the same secondary routes for every action.
+The **ribbon** holds tools and never shows the job's state (the state only enables tools and picks
+the one accent button); every new element starts there. The **job tree** shows the job's elements
+with their state and edits only structure: select, fold, delete, reorder, switch on and off. The
+**inspector** shows and changes the selected element only, its entry in the user's tool library
+included. The **status bar** holds the job-wide context and state. Secondary routes are an
+action's key, a context menu on what it acts on (a tree row, the 3D view), the 3D view's empty
+state (which keeps saying why the canvas shows what it shows) and what points somewhere, which
+selects; each runs the home button's code under its name. Each package writes its part of the rules
+into architecture §9.1 as it lands. Every action stays a registry command.
+
+| ID | Work package | h | Done |
+|---|---|---|---|
+| M2f.1 | A ribbon without the job's state: the strip keeps *Calculate all* only, the job's status (and the command running) moves to the status bar; the Simulation tab's Verification group goes (its *Open the Verify tab* only navigates; the Program node keeps it); the Export tab's state lines, its last export and its inline *Calculate setup* go (the export toast and the Messages tab report an export, the disabled button's tooltip and the status bar why it is locked); architecture §9.1 gains the area table and the ribbon's and status bar's rules | 5 | |
+| M2f.2 | Delete in the job tree: a bin and the Delete key on every tool, part, setup and operation row (none on the Job, the Machine and a Program), one command, one undo step, no question; the ribbon's *Remove setup* and the editors' footer *Delete* go | 5 | |
+| M2f.3 | The Job node: the job's name as the tree's first row; a click into empty space and Escape select it; its inspector is the job's own editor (its name); the overview of machine, parts, setups, programs and the next step goes from the inspector (the tree's rows and placeholders show them) | 4 | |
+| M2f.4 | An inspector of the selected element: a collection's heading (Tools, Parts, Operations) shows its name and count, no list and no *Open tool library…* (what the texts said goes into tooltips); the Program's inspector shows its state, files and why export is locked, without *Calculate program* and *Export program…* (the ribbon's tools), keeping its links to the G-code and Verify tabs | 4 | |
+| M2f.5 | Context menus: a right click on a job tree row, on a part or a toolpath in the 3D view, offers the actions of that thing's homes (its delete, switch, run-order moves; on a collection's heading or a part, the ribbon's buttons that create in it), each under its home button's name and running its code; disabled entries with the reason, as their buttons | 8 | |
+| M2f.6 | The areas checked: `actions.rs` names each action's home area and its secondary routes; `action_tests.rs` fails when a button stands outside its home or a secondary route offers an action without a home button, and when the ribbon draws a status line | 4 | |
+
+Exit criteria:
+- [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id`, M2f.6's area check and the byte-identical pocket script pass.
+- [ ] The owner's walkthrough of the areas, signed off in the pull request that closes M2f.
+
 ## M3 — 3D finishing and roughing (≈ 184 h)
 
 Blocked by: —
