@@ -22,6 +22,7 @@ pub mod engagement;
 pub mod facing;
 pub mod feed;
 pub mod material;
+pub mod par;
 pub mod planar;
 pub mod pocket;
 pub mod profile;

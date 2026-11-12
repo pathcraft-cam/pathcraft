@@ -153,6 +153,18 @@ struct Missed {
     rise: f64,
 }
 
+/// A loop, or an open piece of one (false), as tool-centre points.
+type Piece = (Vec<Vec2>, bool);
+
+/// One level's loops before they are ordered: each kept loop's point count (for the budget) and
+/// its pieces, then the error that stopped the level, if any; and the material the net misses.
+#[derive(Default)]
+struct LevelLoops {
+    rings: Vec<(usize, Vec<Piece>)>,
+    failed: Option<StrategyError>,
+    worst: Option<Missed>,
+}
+
 /// Plans waterline finishing of `part` (a closed mesh in the workpiece frame, like
 /// `Context::planar`) inside the stock of `ctx`.
 ///
@@ -356,7 +368,7 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
             ),
         });
     }
-    let mut net = Net::new(&base, origin, spacing, nx, ny).map_err(drop_err)?;
+    let net = Net::new(&base, origin, spacing, nx, ny).map_err(drop_err)?;
     let probe = Probe {
         cut: Cutters {
             base,
@@ -395,46 +407,48 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
         CutDirection::Climb => (Side::Left, true),
         CutDirection::Conventional => (Side::Right, false),
     };
-    let mut chains: Vec<Chain> = Vec::new();
-    let mut missed: Vec<Missed> = Vec::new();
-    let mut at: Option<Vec2> = None;
-    let mut budget = MAX_POINTS;
-    for (li, &(z, limit)) in levels.iter().enumerate() {
+    // Each level's loops, made safe, and the material the net misses there, on several cores
+    // (`crate::par`): they read only the net, filled above. What accumulates across levels (the
+    // point budget, the order of the loops, the chains) is taken in level order below.
+    let level_work = |&(z, limit): &(f64, f64)| -> Result<Option<LevelLoops>, StrategyError> {
         if z >= stock_top {
-            continue;
+            return Ok(None);
         }
         ctx.checkpoint()?;
         let found = net.contours(&probe.cut, limit).map_err(place_err(z))?;
-        // Closed loops, and open pieces of loops where they leave the slope region.
-        let mut loops: Vec<(Vec<Vec2>, bool)> = Vec::with_capacity(found.len());
+        let mut out = LevelLoops::default();
         for ring in found {
-            ctx.checkpoint()?;
-            let mut ring = probe.refine(&ring, limit).map_err(place_err(z))?;
+            if let Err(e) = ctx.checkpoint() {
+                out.failed = Some(e);
+                return Ok(Some(out));
+            }
+            let mut ring = match probe.refine(&ring, limit) {
+                Ok(r) => r,
+                Err(e) => {
+                    out.failed = Some(place_err(z)(e));
+                    return Ok(Some(out));
+                }
+            };
             // Loops whose tool never overlaps the stock cut air.
             if !ring.iter().any(|&p| rect_dist(p, smin, smax) < radius) {
                 continue;
             }
-            budget = budget.checked_sub(ring.len() + 1).ok_or_else(|| {
-                StrategyError::new(
-                    code::TOO_LARGE,
-                    geo_at.clone(),
-                    format!("the loops have more than {MAX_POINTS} points"),
-                )
-            })?;
+            let points = ring.len();
             if reverse {
                 ring.reverse();
             }
-            match &region {
-                None => loops.push((ring, true)),
+            // Closed loops, and open pieces of loops where they leave the slope region.
+            let kept = match &region {
+                None => vec![(ring, true)],
                 Some(region) => {
                     let inside: Vec<bool> = ring.iter().map(|&p| region.contains(p)).collect();
-                    loops.extend(pieces(&ring, &inside));
+                    pieces(&ring, &inside)
                 }
-            }
+            };
+            out.rings.push((points, kept));
         }
         // Material the net is too coarse to see: a part corner above the limit (its own cutter
         // location is above it) in a cell whose corners are all free.
-        let mut worst: Option<Missed> = None;
         for v in part.vertices() {
             if v.z <= limit {
                 continue;
@@ -446,15 +460,61 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
                 continue;
             }
             let rise = v.z - limit;
-            if worst.is_none_or(|m| rise > m.rise) {
-                worst = Some(Missed {
+            if out.worst.is_none_or(|m| rise > m.rise) {
+                out.worst = Some(Missed {
                     at: v.xy(),
                     z,
                     rise,
                 });
             }
         }
-        missed.extend(worst);
+        Ok(Some(out))
+    };
+    let done = crate::par::map_until(&levels, level_work, |r| match r {
+        Ok(Some(l)) => l.failed.is_some(),
+        Ok(None) => false,
+        Err(_) => true,
+    });
+
+    // A cancel ends the plan where it was met; nothing after it checks the token again.
+    if let Some(e) = done.iter().flatten().find_map(|r| match r {
+        Err(e)
+        | Ok(Some(LevelLoops {
+            failed: Some(e), ..
+        })) if e.code == code::CANCELLED => Some(e.clone()),
+        _ => None,
+    }) {
+        return Err(e);
+    }
+
+    let mut chains: Vec<Chain> = Vec::new();
+    let mut missed: Vec<Missed> = Vec::new();
+    let mut at: Option<Vec2> = None;
+    let mut budget = MAX_POINTS;
+    for (li, (level, done)) in levels.iter().zip(done).enumerate() {
+        let (z, limit) = *level;
+        let found = match done {
+            Some(r) => r?,
+            None => level_work(level)?,
+        };
+        let Some(found) = found else {
+            continue;
+        };
+        let mut loops: Vec<(Vec<Vec2>, bool)> = Vec::new();
+        for (points, kept) in found.rings {
+            budget = budget.checked_sub(points + 1).ok_or_else(|| {
+                StrategyError::new(
+                    code::TOO_LARGE,
+                    geo_at.clone(),
+                    format!("the loops have more than {MAX_POINTS} points"),
+                )
+            })?;
+            loops.extend(kept);
+        }
+        if let Some(e) = found.failed {
+            return Err(e);
+        }
+        missed.extend(found.worst);
 
         // Nearest first from where the previous loop ended, each entered at its vertex nearest
         // to there.

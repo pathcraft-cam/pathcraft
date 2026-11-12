@@ -982,3 +982,119 @@ fn rest_finishing_errors() {
     );
     let _ = rough;
 }
+
+// ---- Several cores (M2e.12) ----
+
+#[test]
+fn the_raster_is_the_same_on_any_number_of_threads() {
+    // Walls, a needle and a dome; a stock wider than the part (stretches off the part), a
+    // bottom above the floor (floored locations), zigzag joins, a slope limit, one-way passes,
+    // and rest finishing.
+    let part = rough_floor();
+    let stock = Aabb3 {
+        min: v3(-24.0, -24.0, -1.0),
+        max: v3(24.0, 24.0, 13.0),
+    };
+    for (cutter, angle, pattern) in [
+        (BALL, 0.0, FacingPattern::Zigzag),
+        (FLAT, 30.0, FacingPattern::Zigzag),
+        (BULL, 90.0, FacingPattern::OneWay),
+    ] {
+        let mut c = ctx(stock, cutter);
+        c.heights.bottom = Some(0.5);
+        let mut r = raster(1.5);
+        r.angle = angle;
+        r.pattern = pattern;
+        let p = crate::par::testing::same_on_any_threads(|| plan(&r, &c, &part)).unwrap();
+        let codes: Vec<&str> = p.diagnostics.iter().map(|d| d.code).collect();
+        assert!(
+            codes.contains(&OFF_PART) && codes.contains(&HELD_AT_BOTTOM),
+            "{codes:?}"
+        );
+        r.slope = Some(Slope {
+            min_deg: Some(20.0),
+            max_deg: None,
+        });
+        crate::par::testing::same_on_any_threads(|| plan(&r, &c, &part)).unwrap();
+    }
+    let (part, _, _, c) = valley_rest();
+    let rest = Raster {
+        rest: true,
+        ..raster(0.5)
+    };
+    crate::par::testing::same_on_any_threads(|| plan(&rest, &c, &part)).unwrap();
+}
+
+/// The passes traced each by a surface of its own and taken into the shared one in order are
+/// the passes traced in order by one surface, whatever the budget: the same runs, queries,
+/// floored count and first error.
+#[test]
+fn passes_traced_alone_and_taken_in_order_are_the_passes_traced_in_order() {
+    let part = rough_floor();
+    let bvh = Bvh::new(&part).unwrap();
+    let passes: Vec<(Vec2, Vec2)> = (0..12)
+        .map(|k| {
+            let y = -15.0 + 2.5 * k as f64;
+            (v2(-16.0, y), v2(16.0, y))
+        })
+        .collect();
+    let spacing = 0.2;
+    let in_order = |budget: usize| {
+        let mut s = Surface::new(&bvh, BALL, 0.0, 0.0, 0.5, budget).unwrap();
+        let mut out = Vec::new();
+        for &(p, q) in &passes {
+            let r = s.trace(p, q, spacing);
+            let stop = r.is_err();
+            out.push(r);
+            if stop {
+                break;
+            }
+        }
+        (out, s.used(), s.floored)
+    };
+    let alone = |budget: usize| {
+        let mut s = Surface::new(&bvh, BALL, 0.0, 0.0, 0.5, budget).unwrap();
+        let forks: Vec<_> = passes
+            .iter()
+            .map(|&(p, q)| s.fork().trace_alone(p, q, spacing))
+            .collect();
+        let mut out = Vec::new();
+        for (&(p, q), f) in passes.iter().zip(forks) {
+            let r = match f {
+                Some(f) if s.absorb(p, q, spacing, &f) => Ok(f.traced),
+                _ => s.trace(p, q, spacing),
+            };
+            let stop = r.is_err();
+            out.push(r);
+            if stop {
+                break;
+            }
+        }
+        (out, s.used(), s.floored)
+    };
+    let (whole, total, floored) = in_order(MAX_DROPS);
+    assert!(whole.iter().all(Result::is_ok) && total > 1000, "{total}");
+    assert!(floored.is_some_and(|(_, n)| n > 100), "{floored:?}");
+    for budget in [MAX_DROPS, total + 1, total, total - 1, total / 2, 200, 1] {
+        let (a, b) = (in_order(budget), alone(budget));
+        assert_eq!(a, b, "budget {budget}");
+        if budget < total {
+            assert!(
+                matches!(a.0.last(), Some(Err(SurfaceError::Budget { .. }))),
+                "budget {budget}"
+            );
+        }
+    }
+}
+
+#[test]
+fn on_one_thread_a_cancel_stops_the_raster_at_its_checkpoint() {
+    let part = rough_floor();
+    let stock = Aabb3 {
+        min: v3(-16.0, -16.0, -1.0),
+        max: v3(16.0, 16.0, 13.0),
+    };
+    let r = raster(2.0);
+    let n = crate::par::testing::cancels_where_counted(&ctx(stock, BALL), |c| plan(&r, c, &part));
+    assert!(n > 10, "{n}");
+}
