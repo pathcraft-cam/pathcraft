@@ -2,7 +2,13 @@
 //! [`Verified`], and only [`judge`] makes the [`Judged`] that hands one out: it runs the oracle
 //! on the exact text it keeps, so no output path can carry text the oracle has not judged, or
 //! text that another report judged.
+//!
+//! The oracle checks the command's cancellation token as it goes (docs/oracle.md §2 step 3,
+//! "Cancellation"): a cancelled [`judge`] returns `cancelled` and makes no [`Judged`], so a
+//! verification the cancel cut short is never a report, never a pass, and nothing keeps it.
 
+use crate::Cancel;
+use crate::CommandError;
 use pathcraft_oracle::ProgramFile;
 use pathcraft_oracle::Report;
 use pathcraft_oracle::VerifyInput;
@@ -29,8 +35,13 @@ pub(crate) struct Verified<'a> {
     files: &'a [(u32, String)],
 }
 
-/// Runs the oracle on `files` (T number and posted text, in order) as one sequence.
-pub(crate) fn judge(files: Vec<(u32, String)>, input: &VerifyInput) -> Judged {
+/// Runs the oracle on `files` (T number and posted text, in order) as one sequence; `cancelled`
+/// once `cancel` is set, at the oracle's next checkpoint.
+pub(crate) fn judge(
+    files: Vec<(u32, String)>,
+    input: &VerifyInput,
+    cancel: &Cancel,
+) -> Result<Judged, CommandError> {
     let names: Vec<String> = files.iter().map(|(tool, _)| format!("T{tool}")).collect();
     let program_files: Vec<ProgramFile> = files
         .iter()
@@ -41,16 +52,18 @@ pub(crate) fn judge(files: Vec<(u32, String)>, input: &VerifyInput) -> Judged {
             tool: Some(*tool),
         })
         .collect();
-    let (report, stock) = pathcraft_oracle::verify_sequence_with_stock(&program_files, input);
+    let (report, stock) =
+        pathcraft_oracle::verify_sequence_cancellable(&program_files, input, cancel)
+            .map_err(|_| crate::cancelled())?;
     #[cfg(test)]
     probe::judged();
-    Judged {
+    Ok(Judged {
         names,
         files,
         report,
         stock: stock.map(Arc::new),
         program_files: program_files.into(),
-    }
+    })
 }
 
 impl Judged {
@@ -95,8 +108,9 @@ impl Verified<'_> {
     }
 }
 
-/// Test-only count of the oracle runs on this thread ([`judge`]): the engine's tests check that
-/// a reused run (`crate::reuse`) judges nothing again.
+/// Test-only count of the oracle runs on this thread that ended in a report ([`judge`]; a
+/// cancelled one is not counted): the engine's tests check that a reused run (`crate::reuse`)
+/// judges nothing again.
 #[cfg(test)]
 pub(crate) mod probe {
     use std::cell::Cell;

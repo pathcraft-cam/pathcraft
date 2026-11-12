@@ -644,12 +644,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Screen-reader support (eframe's `accesskit`, which pulls zbus and an async runtime on Linux) is
   off; decide before beta. Pixel snapshot tests are not in CI (an M2b exit criterion);
   `crates/ui-egui/examples/view3d_bench.rs` checks the 3D view by hand on a wgpu adapter.
-- Cancel waits for the oracle: the verification checks no cancellation token (D33), so a cancel
-  during it takes effect when it returns (up to about 17 s on `17-hemisphere-r25`); an
-  oracle-side hook (a token checked between its simulation's steps) is the oracle session's.
-  Some single steps of the generators check none either: a Z-level level's material subtraction
-  and opening (up to about 0.3 s on the corpus), a waterline level's contours, truck's parse of
-  a STEP file.
+- Some single steps check no cancellation token: a Z-level level's material subtraction and
+  opening (up to about 0.3 s on the corpus), a waterline level's contours, truck's parse of a
+  STEP file, and in the oracle the rasterising of the part (about 0.1 s on `17-hemisphere-r25`).
 - The engine imports a job's parts again for every command that reads them (no cache), so
   `part.transform` and `op.region` of a job with a large STEP part hold the window, and every
   `view.scene` and calculation of it waits for the import. A cancelled `view.scene` leaves the
