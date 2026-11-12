@@ -1182,11 +1182,11 @@ a window hard to learn and its areas hard to tell apart. Tests: `ribbon_tests.rs
 the area its kind of action belongs to.
 
 **The ribbon** (`ribbon.rs`, `ribbon_tests.rs`) holds tools: buttons that act on the job (create an
-element, undo, calculate, export) or open a file, a window or a dialog. It shows no state of the job:
-no status line, verdict, export state or last result beside a button, in a group or in the strip.
-The job's state decides only whether a tool is enabled, with the reason in its tooltip, and which one
-button is in the accent: the next step of the job's state (`Shell::ribbon_primary`), never a
-disabled one. No text field, drop-down or checkbox: what a tool needs typed or chosen is in the
+element, undo, calculate, export) or open a file, a window or a dialog. It shows no state of the
+job: no status line, verdict, export state or last result beside a button, in a group or in the
+strip. The job's state decides only whether a tool is enabled, with the reason in its tooltip, and
+which one button is in the accent: the next step of the job's state (`Shell::ribbon_primary`), never
+a disabled one. No text field, drop-down or checkbox: what a tool needs typed or chosen is in the
 inspector (a new job is for the Preferences' default machine, else the library's first, changed on
 the Machine node; a part is read in the units its file states, STL in mm, changed in its inspector),
 and a file is picked in the file dialog or dropped, never typed. No note stands under or beside a
@@ -1196,8 +1196,8 @@ element's editor in the inspector; nothing else creates one. What acts on one ex
 (deleting it, switching it on and off, moving it in the run order) is the job tree's, and no ribbon
 button does it. A button that only selects a node or only opens a tab of the bottom panel is no tool
 and is not in the ribbon. One action has one name wherever it appears. Every tooltip says in plain
-words what the action does, then why it is disabled, its keys, and last, dimmed, the commands it runs
-(D60).
+words what the action does, then why it is disabled, its keys, and last, dimmed, the commands it
+runs (D60).
 
 **The job tree** (`job_tree.rs`, D56) is where the job's state is: the navigation model and the
 setup selector, in the order work is done in the shop: the Job; Machine; Tools, each marked linked
