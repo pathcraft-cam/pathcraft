@@ -42,15 +42,14 @@
 //! tree is greyed under an overlay that says what runs, for how long, and has *Cancel*
 //! ([`Shell::busy_overlay`], [`CANCEL`]; the strip says the same, [`Shell::busy_lines`]).
 //! *Cancel* asks the dispatcher ([`Dispatch::cancel`](crate::Dispatch::cancel)) to stop the
-//! command, and the overlay says it is stopping: at once at the engine's next checkpoint, or
-//! after the oracle's verification, which checks for none
-//! ([`Dispatch::cancel_waits_for`](crate::Dispatch::cancel_waits_for)). The command then ends
-//! with `cancelled`, having changed nothing, and the shell applies that as a cancellation
-//! ([`Shell::cancelled`]): nothing of the task is applied, nothing that would follow it runs,
-//! and the Messages tab says what stayed as it was. A cancel that comes after the command was
-//! done changes nothing of its result, which applies as usual; only what would follow it does
-//! not start. Of a calculation of several setups, those calculated before stay calculated.
-//! A dispatcher that cannot cancel (the defaults) shows *Cancel* disabled.
+//! command, and the overlay says it is stopping ([`STOPPING`]): the engine stops at its next
+//! checkpoint, in the generators and in the oracle's verification, stock snapshots and playback
+//! alike. The command then ends with `cancelled`, having changed nothing, and the shell applies
+//! that as a cancellation ([`Shell::cancelled`]): nothing of the task is applied, nothing that
+//! would follow it runs, and the Messages tab says what stayed as it was. A cancel that comes
+//! after the command was done changes nothing of its result, which applies as usual; only what
+//! would follow it does not start. Of a calculation of several setups, those calculated before
+//! stay calculated. A dispatcher that cannot cancel (the defaults) shows *Cancel* disabled.
 
 use crate::Shell;
 use crate::Started;
@@ -75,6 +74,10 @@ pub const LONG: [&str; 5] = [
 
 /// The accessibility name of the overlay's *Cancel* (its text: "Cancel").
 pub const CANCEL: &str = "Cancel the running command";
+
+/// The overlay's *Cancel* hint once a cancel was asked (it is disabled then).
+pub const STOPPING: &str =
+    "Stopping: the command ends at its next checkpoint, during the verification too";
 
 /// The width of the overlay over the job tree at most (points); it never depends on its text,
 /// so the text does not move while its seconds count (M2e.4's rule for the playback bar).
@@ -182,16 +185,10 @@ impl Shell {
             .map(|l| (l.doing.as_str(), (self.now - l.since).max(0.0)))
     }
 
-    /// While a cancel is asked: "Stopping…", or "Stopping after the verification…" while the
-    /// command runs what checks for no cancel ([`Dispatch::cancel_waits_for`](crate::Dispatch::cancel_waits_for)).
+    /// "Stopping…" while a cancel is asked: the command stops at its next checkpoint, whatever
+    /// stage it is in.
     pub fn busy_stopping(&self) -> Option<String> {
-        if !self.long.as_ref()?.cancel {
-            return None;
-        }
-        Some(match self.dispatch.cancel_waits_for() {
-            Some(what) => format!("Stopping after {what}…"),
-            None => "Stopping…".to_owned(),
-        })
+        self.long.as_ref()?.cancel.then(|| "Stopping…".to_owned())
     }
 
     /// The overlay's two lines while a long command runs, the one source of the busy wording:
@@ -497,8 +494,7 @@ impl Shell {
                 ui.add(egui::Label::new(detail.as_str()).truncate());
                 ui.add_space(theme::space::S);
                 let why = if asked {
-                    "Stopping: the command ends at its next checkpoint, or after the \
-                     verification when that runs"
+                    STOPPING
                 } else {
                     "This front end cannot cancel a command"
                 };

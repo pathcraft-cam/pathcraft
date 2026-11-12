@@ -236,7 +236,7 @@ fn the_keyframes_stay_within_their_cap() {
     let n = play.steps();
     assert!(n > 40, "{n}");
     for k in 1..=n {
-        play.serve(Some(k - 1), k, 1).unwrap();
+        play.serve(Some(k - 1), k, 1, &Cancel::never()).unwrap();
         let ks = play.keyframe_steps();
         assert!(ks.len() <= 3, "{ks:?}");
         assert!(ks.iter().all(|k| k % play.interval == 0), "{ks:?}");
@@ -249,8 +249,9 @@ fn the_keyframes_stay_within_their_cap() {
     // Back to a step just after a keyframe and before it: the oracle's stock.
     let kf = play.keyframe_steps()[1];
     for k in [kf + 1, kf - 1, 0, n] {
-        play.serve(Some(n), k, usize::MAX).unwrap();
-        let want = crate::sim::stocks_after(&sim, &t.steps, &[k]).unwrap();
+        play.serve(Some(n), k, usize::MAX, &Cancel::never())
+            .unwrap();
+        let want = crate::sim::stocks_after(&sim, &t.steps, &[k], &crate::Cancel::never()).unwrap();
         let (got, want) = (play.stock().unwrap(), want[0].as_ref().unwrap());
         assert_eq!(bits(got.heights()), bits(want.heights()), "step {k}");
     }

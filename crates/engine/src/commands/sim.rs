@@ -279,13 +279,14 @@ fn timing(t: &sim::Timeline, diagnostics: &mut Vec<Diagnostic>) -> SimTiming {
 }
 
 /// The session's simulation of the job source's setup (its key), made when there is none: the
-/// pipeline of `job.run` (nothing written), said in a note.
+/// pipeline of `job.run` (nothing written), said in a note. The flag says whether it was made
+/// here, so a cancel after it takes it out again ([`forget_if_cancelled`]).
 fn simulation(
     ctx: &mut Ctx,
     source: JobSource,
     setup: Option<&str>,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Result<(String, String), CommandError> {
+) -> Result<((String, String), bool), CommandError> {
     let loaded = load_job(ctx, &source)?;
     let index = pipeline::setup_index(&loaded, setup)?;
     let setup_id = loaded
@@ -295,7 +296,8 @@ fn simulation(
         .map(|s| s.id.clone())
         .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no setup"))?;
     let key = (loaded.label(), setup_id.clone());
-    if !ctx.session.simulations.contains_key(&key) {
+    let made = !ctx.session.simulations.contains_key(&key);
+    if made {
         // A judged run of the same inputs (`sim.render_png` made one) is reused (M2e.11).
         let c = crate::reuse::checked(ctx, &loaded, Some(&setup_id))?;
         diagnostics.extend(c.generated.diagnostics.iter().cloned());
@@ -312,7 +314,23 @@ fn simulation(
             None,
         ));
     }
-    Ok(key)
+    Ok((key, made))
+}
+
+/// `e`, after taking the simulation `key` out of the session when this command `made` it and
+/// `e` is `cancelled`: a cancelled command changes nothing in the session (architecture §9,
+/// "Cancellation"). The judged run it came from stays in `engine::reuse`, since the oracle
+/// finished it before the cancel.
+fn forget_if_cancelled(
+    ctx: &mut Ctx,
+    key: &(String, String),
+    made: bool,
+    e: CommandError,
+) -> CommandError {
+    if made && e.code == code::CANCELLED {
+        ctx.session.simulations.remove(key);
+    }
+    e
 }
 
 /// The note that playback runs by length over feed (no cycle-time estimate).
@@ -420,7 +438,7 @@ impl Command for Stock {
             ));
         }
         let mut diagnostics = Vec::new();
-        let key = simulation(
+        let (key, made) = simulation(
             ctx,
             JobSource {
                 path: p.path,
@@ -491,11 +509,13 @@ impl Command for Stock {
                 ),
             ));
         }
+        let cancel = ctx.cancel.clone();
+        let stocks = match sim::stocks_after(sim, &timeline.steps, &asked, &cancel) {
+            Ok(s) => s,
+            Err(e) => return Err(forget_if_cancelled(ctx, &key, made, e)),
+        };
         let mut grids = Vec::with_capacity(asked.len());
-        for (k, hm) in asked
-            .iter()
-            .zip(sim::stocks_after(sim, &timeline.steps, &asked)?)
-        {
+        for (k, hm) in asked.iter().zip(stocks) {
             let hm = hm.ok_or_else(no_model)?;
             let g = sim::reduce(&hm, &sim.input.stock, stride)?;
             let heights: Vec<u8> = g.heights.iter().flat_map(|h| h.to_le_bytes()).collect();
@@ -773,7 +793,7 @@ impl Command for Advance {
             ));
         }
         let mut diagnostics = Vec::new();
-        let key = simulation(
+        let (key, made) = simulation(
             ctx,
             JobSource {
                 path: p.path,
@@ -783,6 +803,7 @@ impl Command for Advance {
             p.setup.as_deref(),
             &mut diagnostics,
         )?;
+        let cancel = ctx.cancel.clone();
         let sim = ctx
             .session
             .simulations
@@ -827,7 +848,11 @@ impl Command for Advance {
                 format!("from {f} is past the last step ({steps})"),
             ));
         }
-        let (at, change) = play.serve(p.from, p.to, p.max_steps.unwrap_or(usize::MAX))?;
+        let served = play.serve(p.from, p.to, p.max_steps.unwrap_or(usize::MAX), &cancel);
+        let (at, change) = match served {
+            Ok(s) => s,
+            Err(e) => return Err(forget_if_cancelled(ctx, &key, made, e)),
+        };
         let point = play.point(at);
         let hm = play.stock().ok_or_else(|| no_model(&diagnostics))?;
         let (full, rect) = match change {
