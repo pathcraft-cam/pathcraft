@@ -237,14 +237,14 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         s.click("Save to library");
         assert_eq!(s.shell().tool_link("flat6"), Some(Link::Linked));
     }
-    // Library files (M2d.7), in the window opened from the Tools node: the library exported;
+    // Library files (M2d.7), in the window opened from the Job tab: the library exported;
     // imported with a tool removed (merged at once); with a tool's T number cleared or
     // changed, imported again: the prompt's answers, each with a new tool where it needs one
     // to store anything, and its Cancel. Then the window from the new tool editor.
     {
         use crate::tool_library::*;
-        s.click(crate::job_tree::TOOLS);
-        s.click(OPEN_FROM_TOOLS);
+        s.click("Job");
+        s.click(OPEN);
         dialog.pick("/w/tools.json");
         s.click(EXPORT);
         s.click("Library tool ball6.35");
@@ -406,10 +406,9 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     edit_feed(s, "990");
     s.click(crate::empty_state::CALCULATE);
     s.click(crate::empty_state::FINDINGS);
-    // Out of date again: *Calculate* beside the program node's export state (M2b.23).
+    // Out of date again: the strip's Calculate all.
     edit_feed(s, "980");
-    s.click("Program of top");
-    s.click(crate::editors::CALCULATE_PROGRAM);
+    s.click("Calculate all");
     // Out of date again: Export asks first (D61); *Recalculate* fails verification and exports
     // nothing.
     edit_feed(s, "970");
@@ -501,19 +500,14 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     dialog.pick("/w/out2");
     s.click("Export G-code…");
     s.click(crate::export::DISMISS);
-    // The program node's export, through the dialog (M2b.23).
-    s.click("Program of top");
-    dialog.pick("/w/out3.nc");
-    s.click(crate::editors::EXPORT_PROGRAM);
     // D61: an edit leaves the program out of date and Export asks first: *Cancel* exports
     // nothing; *Recalculate* calculates the setup, then exports the new program through the
     // dialog.
     edit_feed(s, "1100");
     s.click("Export G-code…");
     s.click(crate::export::CANCEL);
-    s.click("Program of top");
     dialog.pick("/w/out4.nc");
-    s.click(crate::editors::EXPORT_PROGRAM);
+    s.click("Export G-code…");
     s.click(crate::export::RECALCULATE);
 
     // Save as, Save, Open: the native dialogs pick the paths (M2b.5).
@@ -812,7 +806,6 @@ fn every_ui_action_maps_to_a_registry_id() {
     for f in [
         "/w/out.nc",
         "/w/out2.nc",
-        "/w/out3.nc",
         "/w/out4.nc",
         "/w/job.json",
         "/w/job2.pcjob.json",

@@ -91,11 +91,6 @@ pub const ACTIONS: &[Action] = &[
     // Ribbon, Export tab. A program out of date asks first (D61, M2b.23): the click runs
     // nothing, the prompt's *Recalculate* runs the calculation and the export.
     act("Export G-code…", &["job.run"]),
-    // *Calculate* beside the export state where a calculation clears it (M2b.23), in the
-    // program node.
-    calculate(crate::editors::CALCULATE_PROGRAM),
-    // The program node's export (M2b.23): the save dialog, then as *Export G-code…*.
-    act(crate::editors::EXPORT_PROGRAM, &["job.run"]),
     // The "Program out of date – recalculate?" prompt (D61): `job.run` calculates the setup,
     // then `job.run` with the output file exports what the oracle passed; a calculation that
     // fails verification exports nothing and reads its findings as Calculate does.
@@ -347,11 +342,9 @@ pub const LOCAL: &[&str] = &[
     // job's own editor (M2c.11, M2f.3); so does a click on the 3D view's canvas that picks
     // nothing, which is no button.
     crate::job_tree::SPACE,
-    // The tool library window (M2d.8): opened from the Job tab, the Tools node and the new tool
-    // editor, closed with its button (or Escape, or a click beside it); its rows show a
+    // The tool library window (M2d.8): opened from the Job tab and the new tool editor, closed with its button (or Escape, or a click beside it); its rows show a
     // library tool ([`LOCAL_PREFIXES`]). The update prompt's *Cancel update* saves nothing.
     crate::tool_library::OPEN,
-    crate::tool_library::OPEN_FROM_TOOLS,
     crate::tool_library::FROM_LIBRARY,
     crate::tool_library::CLOSE,
     crate::tool_library::CANCEL_UPDATE,

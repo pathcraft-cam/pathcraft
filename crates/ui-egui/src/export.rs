@@ -14,15 +14,16 @@
 //!
 //! * *Recalculate* calculates the setup (`job.run`, as *Calculate setup*) and then exports what
 //!   the oracle passed: `job.run` with the output file, or the save dialog first when the
-//!   export came from *Export G-code…* or the program node. A recalculation that does not pass
+//!   export came from *Export G-code…*. A recalculation that does not pass
 //!   exports nothing and says why (the Messages tab and the Program node).
 //! * *Cancel* (or Escape, or a click beside the prompt) exports nothing and runs nothing.
 //!
 //! Nothing is ever exported from a stale calculation: the export itself is `job.run` on the job
 //! as it is, written only when the oracle passes it (the engine writes the run it judged for a
 //! calculation of the same inputs, M2e.11, and runs the pipeline again for any other), and the
-//! shell checks that what was written is the program it shows. Every way to export (the Export tab's two buttons, the program
-//! node's *Export program…*) asks the same; there is no keyboard shortcut for export. A failed
+//! shell checks that what was written is the program it shows. Every way to export (the Export
+//! tab's *Export G-code…* and the export the shell runs on a picked path) asks the same; there
+//! is no keyboard shortcut for export. A failed
 //! verification still locks export (D57): blocking findings are not cleared by calculating the
 //! same job again.
 
@@ -105,7 +106,7 @@ impl ExportToast {
 pub enum Via {
     /// The Export tab's path, picked before ([`Shell::export`]).
     Path(String),
-    /// The save dialog picks it (*Export G-code…*, the program node's *Export program…*).
+    /// The save dialog picks it (*Export G-code…*).
     Dialog,
 }
 

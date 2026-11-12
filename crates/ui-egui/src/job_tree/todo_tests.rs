@@ -334,10 +334,11 @@ fn a_placeholder_only_navigates() {
     click(&mut h, "To do: calculate top");
     assert_eq!(h.state().ribbon_tab(), RibbonTab::Toolpaths);
     h.get_by_label("Inspector: Program");
-    h.get_by_label(crate::editors::CALCULATE_PROGRAM);
+    // The program's inspector calculates nothing (D62, M2f.4): the ribbon does.
+    assert!(h.query_by_label("Calculate program").is_none());
     assert!(ran_since(&h, n).is_empty(), "{:?}", ran_since(&h, n));
     // Calculated, the program is selected in its place.
-    click(&mut h, crate::editors::CALCULATE_PROGRAM);
+    click(&mut h, "Calculate all");
     assert_eq!(h.state().selection(), &Selection::Program("top".into()));
 }
 

@@ -1219,8 +1219,8 @@ pick, a message's *Locate*), which selects. A secondary route runs the home butt
 name, and no action is only on a secondary route. Why: a state shown in several places in slightly
 different words, and actions reachable from areas that disagree on what they are for, make a window
 hard to learn and its areas hard to tell apart. The ribbon, the status bar and the job tree follow
-these roles; the inspector of the collections and the program, and the context menus, follow with
-the open packages of M2f ([roadmap](roadmap.md)).
+these roles, and so does the inspector; the context menus follow with the open packages of M2f
+([roadmap](roadmap.md)).
 
 **The layout's guard rails.** No state of the job and no text can take the 3D view's room: it keeps
 at least `theme::size::view_min` (two fifths of the window each way, at least 320 × 240 points),
@@ -1245,14 +1245,10 @@ under or beside a button: what it would say is in the button's tooltip and acces
 description. A new part, setup or operation starts from a ribbon button, which opens its editor in
 the inspector or the file dialog; a new tool from *Add tool* or from the tool library (its window's
 *Add to job*, an operation's Tool choice). A button that only selects a node of the job tree or only
-opens a tab of the bottom panel is no tool and is not in the ribbon. The inspector follows the same
-rule: what a field, a heading or a group is for is in
-its tooltip and description (a field's hint first in its label's tooltip), and only errors, warnings
-and states (out of date, switched off, linked or changed, unsaved) are lines of their own
-(`form.rs`, `ribbon_tests.rs`). One action has one name wherever it appears. At most one button is
-in the accent, the next step of the job's state (`Shell::ribbon_primary`), and never a disabled one.
-Every tooltip says in plain words what the action does, then why it is disabled, its keys, and last,
-dimmed, the commands it runs (D60).
+opens a tab of the bottom panel is no tool and is not in the ribbon. One action has one name
+wherever it appears. At most one button is in the accent, the next step of the job's state
+(`Shell::ribbon_primary`), and never a disabled one. Every tooltip says in plain words what the
+action does, then why it is disabled, its keys, and last, dimmed, the commands it runs (D60).
 
 **The status bar** (`status_bar.rs`) holds the job-wide context and state and does nothing: the
 job's status (the command running while one runs, else how many operations are out of date, failed
@@ -1302,6 +1298,23 @@ tools too (`editors/tool_choice.rs`), and applying copies the tool into the job 
 `job.edit` (one undo step), never over a job tool of the same id. A failed calculation shows on the
 operations whose lines hold its blocking findings; the setup's others read "not verified". Tests:
 `job_tree/tests.rs`, `job_tree/todo_tests.rs`.
+
+**The inspector** (`editors.rs`, `editors/`) shows the selected element and changes it, and nothing
+else: no state of the job as a whole, of another element, or a list of what the job tree lists. Its
+actions are those that change the selected element: its form with *Apply* and *Cancel*, its modes
+(*Select geometry*), what fills its fields (a part's placement presets, the library's feeds for an
+operation, *Reset from library* for a tool), and the selected element's own entry in the user's tool
+library, which is the same tool or preset kept outside the job (*Update library tool*, *Save feeds
+to library*, after a prompt and outside the job's undo; the library as a whole is managed in its own
+window). It runs no tool of the ribbon (no Calculate, no Export), deletes nothing (the tree does)
+and creates nothing but the new element whose editor it is. It may point to where the selected
+element is shown at length (a program's G-code and Verify tabs), running no command. A collection's
+heading (Tools, Parts, a setup's Operations) shows its name and count, since its rows are the list;
+a Program's inspector shows its state, its files and, while export is locked, why: a program is a
+result of its setup, so its inspector changes nothing (`editors/nodes.rs`, `export_tests.rs`). What
+a field, a heading or a group is for is in its tooltip and description (a field's hint first in its
+label's tooltip), and only errors, warnings and states (out of date, switched off, linked or
+changed, unsaved) are lines of their own (`form.rs`, `ribbon_tests.rs`).
 
 **Editors and validation** (`editors.rs`, `editors/`, `form.rs`). An editor is a form over a value
 of the job: it knows which field is a number, a choice or a list, not what values mean. Applying

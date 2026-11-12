@@ -647,28 +647,6 @@ impl Shell {
     }
 }
 
-/// A small *Calculate* button beside an export reason a calculation clears (M2b.23), labelled
-/// `label`, for the program `named` ([`Shell::setup_words`]: "setup top", or "the program"
-/// while the setup is quiet, M2c.10); its tooltip says what it runs. True when it was clicked.
-pub(crate) fn calculate_button(ui: &mut Ui, label: &str, named: &str) -> bool {
-    use crate::icons::Icon;
-    use crate::theme::ActionButton;
-    let mut tip = match named.strip_prefix("setup ") {
-        Some(_) => format!(
-            "Calculates {named} as Calculate setup does: generates, posts and verifies its \
-             program"
-        ),
-        None => format!("Calculates {named}: generates, posts and verifies it"),
-    };
-    if let Some(runs) = crate::actions::tooltip(label) {
-        tip.push('\n');
-        tip.push_str(&runs);
-    }
-    ui.add(ActionButton::new(label).icon(Icon::Calculate).small())
-        .on_hover_text(tip)
-        .clicked()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

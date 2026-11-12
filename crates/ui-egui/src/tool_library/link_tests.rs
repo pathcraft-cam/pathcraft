@@ -332,8 +332,8 @@ fn the_window_opens_from_three_places_and_closes() {
     f.click(CLOSE);
     assert!(!f.h.state().library_window_open());
 
-    f.click(crate::job_tree::TOOLS);
-    f.click(OPEN_FROM_TOOLS);
+    f.click("Job");
+    f.click(OPEN);
     assert!(f.h.state().library_window_open());
     f.h.key_press(egui::Key::Escape);
     f.h.run();

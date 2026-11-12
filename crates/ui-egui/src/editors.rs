@@ -1679,4 +1679,4 @@ pub use library_feeds::LOAD as LOAD_FEEDS;
 pub use library_feeds::SAVE as SAVE_FEEDS;
 use library_ui::demo_presets_note;
 pub(crate) use nodes::{ADD_PROPERTIES, APPLY_PROPERTIES, CANCEL_NEW_PROPERTIES};
-pub(crate) use nodes::{APPLY_JOB, CALCULATE_PROGRAM, EXPORT_PROGRAM, SHOW_GCODE, SHOW_REPORT};
+pub(crate) use nodes::{APPLY_JOB, SHOW_GCODE, SHOW_REPORT};

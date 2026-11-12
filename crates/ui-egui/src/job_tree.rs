@@ -118,7 +118,7 @@
 //! **Library tools beside the job's** (M2d.8, the owner's review 3): the user's tool library
 //! is no node of the tree, since a library gets long; it is browsed where a tool is chosen (an
 //! operation's Tool choice, M2b.18) and managed in its own window ([`crate::tool_library`]:
-//! the Job tab's *Tool library…*, the Tools node's *Open tool library…*, the new tool editor's
+//! the Job tab's *Tool library…* and the new tool editor's
 //! *From your tool library…*). A job keeps its own copy of every tool (D58), so a tool's row
 //! shows how that copy stands to the library, as a status with an icon drawn in code
 //! ([`crate::tool_library::Link`]): **linked** (a chain: the library has a tool with its id and
