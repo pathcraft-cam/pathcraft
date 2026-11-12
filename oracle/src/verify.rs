@@ -39,12 +39,17 @@ use pathcraft_gcode::FeedMode;
 use pathcraft_gcode::Joints;
 use pathcraft_gcode::Mode;
 use pathcraft_gcode::SpindleDir;
+use pathcraft_geom::Cancel;
+use pathcraft_geom::Cancelled;
 use pathcraft_geom::Pose;
 use pathcraft_geom::Vec3;
 use pathcraft_geom::m;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::sync::Arc;
+
+/// Cells or items between two cancellation checkpoints in the comparison's long loops.
+const CHECK_EVERY: usize = 4096;
 
 /// Largest part mesh the oracle accepts (triangles).
 pub const MAX_TRIANGLES: usize = 50_000_000;
@@ -84,23 +89,53 @@ pub fn verify_sequence_with_stock(
     files: &[ProgramFile],
     input: &VerifyInput,
 ) -> (Report, Option<Heightmap>) {
+    match verify_sequence_cancellable(files, input, &Cancel::never()) {
+        Ok(r) => r,
+        // A token that is never set never stops the run; should it, the result is a failing
+        // report, never a pass.
+        Err(Cancelled) => {
+            let mut col = Collector::default();
+            col.push(Finding::new(
+                code::CANCELLED,
+                Severity::Block,
+                "the verification stopped before its end",
+            ));
+            (finish(col, Vec::new(), empty_metrics(0.0)), None)
+        }
+    }
+}
+
+/// [`verify_sequence_with_stock`] that checks `cancel` as it goes: between the moves of the
+/// simulation and within long ones, and within the comparison with the part. Once the token is
+/// set it returns `Err(Cancelled)` at its next checkpoint, and never a report, so a part-way
+/// verification can never read as a pass. An uncancelled run returns exactly what
+/// [`verify_sequence_with_stock`] returns: a checkpoint only reads the token.
+pub fn verify_sequence_cancellable(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    cancel: &Cancel,
+) -> Result<(Report, Option<Heightmap>), Cancelled> {
+    cancel.check()?;
     let mut col = Collector::default();
     let tol = match Tolerances::owner() {
         Ok(t) => t,
         Err(e) => {
             col.push(Finding::new(code::INVALID_INPUT, Severity::Block, e));
-            return (finish(col, Vec::new(), empty_metrics(0.0)), None);
+            return Ok((finish(col, Vec::new(), empty_metrics(0.0)), None));
         }
     };
-    let mut run = Run::new(InputRef::Borrowed(input), &tol, &mut col, true);
+    let mut run = Run::new(InputRef::Borrowed(input), &tol, &mut col, true, cancel);
+    run.go()?;
     let mut file_reports = Vec::new();
     for (fi, file) in files.iter().enumerate() {
         let (removed, moves) = run.file(fi, file, &mut col);
+        run.go()?;
         file_reports.push((file.name.clone(), removed, moves));
     }
     run.envelope_spans(&mut col);
-    let metrics = run.compare(&mut col);
-    (finish(col, file_reports, metrics), run.hm)
+    let metrics = run.compare(&mut col)?;
+    run.go()?;
+    Ok((finish(col, file_reports, metrics), run.hm))
 }
 
 /// A point of a sequence: after the first `line` lines of file `file` (0: before its first
@@ -169,6 +204,19 @@ pub fn stock_snapshots(
     input: &VerifyInput,
     at: &[SnapshotAt],
 ) -> Result<Vec<Option<Heightmap>>, Unsupported> {
+    stock_snapshots_cancellable(files, input, at, &Cancel::never())
+}
+
+/// [`stock_snapshots`] that checks `cancel` between the moves it runs and within long ones. Once
+/// the token is set it returns the error [`code::CANCELLED`] at its next checkpoint, never a
+/// stock; uncancelled, it returns exactly what [`stock_snapshots`] returns.
+pub fn stock_snapshots_cancellable(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    at: &[SnapshotAt],
+    cancel: &Cancel,
+) -> Result<Vec<Option<Heightmap>>, Unsupported> {
+    cancel.check().map_err(cancelled)?;
     let bad = |m: String| Unsupported {
         code: code::INVALID_INPUT,
         message: m,
@@ -185,7 +233,7 @@ pub fn stock_snapshots(
         return Ok(out); // as verify_sequence_with_stock: no stock model
     };
     let mut col = Collector::default();
-    let mut run = Run::new(InputRef::Borrowed(input), &tol, &mut col, false);
+    let mut run = Run::new(InputRef::Borrowed(input), &tol, &mut col, false, cancel);
     let Some(cells) = run.hm.as_ref().map(|h| h.grid.cells() as u64) else {
         return Ok(out);
     };
@@ -244,6 +292,7 @@ pub fn stock_snapshots(
                 break;
             }
             run.event(&mut st, ev, &mut col);
+            run.go().map_err(cancelled)?;
         }
         for &(_, i) in direct.get(d..).unwrap_or(&[]) {
             if let Some(o) = out.get_mut(i) {
@@ -259,12 +308,20 @@ pub fn stock_snapshots(
             file: a.file,
             line: usize::MAX,
         };
-        let stock = stock_snapshots(&prefix_files(files, a), input, &[end])?;
+        let stock = stock_snapshots_cancellable(&prefix_files(files, a), input, &[end], cancel)?;
         if let Some(o) = out.get_mut(i) {
             *o = stock.into_iter().next().flatten();
         }
     }
     Ok(out)
+}
+
+/// The error a cancelled snapshot or playback call returns.
+pub(crate) fn cancelled(_: Cancelled) -> Unsupported {
+    Unsupported {
+        code: code::CANCELLED,
+        message: "cancelled".to_owned(),
+    }
 }
 
 fn finish(col: Collector, per_file: Vec<(String, f64, u64)>, metrics: Metrics) -> Report {
@@ -366,6 +423,10 @@ pub(crate) struct Run<'a> {
     checks: bool,
     /// The smallest rectangle holding every cell the feed moves lowered since it was last taken.
     pub(crate) changed: Option<CellRect>,
+    /// The caller's cancellation token, checked at the run's checkpoints ([`Run::stop`]).
+    cancel: Cancel,
+    /// A checkpoint found the token set: the run does no more work, and its results are void.
+    stopped: bool,
 }
 
 impl<'a> Run<'a> {
@@ -377,6 +438,7 @@ impl<'a> Run<'a> {
         tol: &Tolerances,
         col: &mut Collector,
         checks: bool,
+        cancel: &Cancel,
     ) -> Run<'a> {
         let bad = |col: &mut Collector, m: String| {
             col.push(Finding::new(code::INVALID_INPUT, Severity::Block, m));
@@ -629,7 +691,24 @@ impl<'a> Run<'a> {
             had_arcs: false,
             checks,
             changed: None,
+            cancel: cancel.clone(),
+            stopped: false,
         }
+    }
+
+    /// A checkpoint: whether the run has been cancelled (it then stays stopped).
+    #[track_caller]
+    fn stop(&mut self) -> bool {
+        if !self.stopped && self.cancel.check().is_err() {
+            self.stopped = true;
+        }
+        self.stopped
+    }
+
+    /// `Err(Cancelled)` once a checkpoint has found the token set; checks it once more.
+    #[track_caller]
+    pub(crate) fn go(&mut self) -> Result<(), Cancelled> {
+        if self.stop() { Err(Cancelled) } else { Ok(()) }
     }
 
     /// The machine the oracle reads with: the job's start position and WCS origin.
@@ -709,6 +788,9 @@ impl<'a> Run<'a> {
         }
         let mut st = self.begin_file(fi, file, col);
         for ev in &program.events {
+            if self.stop() {
+                break;
+            }
             self.event(&mut st, ev, col);
         }
         (st.removed, st.moves)
@@ -1192,6 +1274,11 @@ impl<'a> Run<'a> {
                 }
             };
             for s in seg {
+                // A long move (an arc of many chords, a long line split by the kinematics)
+                // checks between its pieces.
+                if self.stop() {
+                    return;
+                }
                 let stop = match feed {
                     None => self.rapid(&tool, &s, &mut found),
                     Some(_) => self.feed(st, &tool, &s, tag, grow, descent, &mut found),
@@ -1448,13 +1535,15 @@ impl<'a> Run<'a> {
     }
 
     /// Step 4: final stock against part + allowance and the achievable surface; the metrics.
-    fn compare(&self, col: &mut Collector) -> Metrics {
+    /// `Err(Cancelled)` at a checkpoint that finds the token set.
+    fn compare(&self, col: &mut Collector) -> Result<Metrics, Cancelled> {
+        let cancel = &self.cancel;
         let mut met = empty_metrics(self.input.resolution.cell);
         met.tol_gouge_mm = self.tol.gouge_mm;
         met.tol_leftover_mm = self.tol.leftover_mm;
         met.tessellation_tol_mm = self.input.tessellation_tol.filter(|t| t.is_finite());
         met.part_closed = self.part_closed;
-        let Some(hm) = &self.hm else { return met };
+        let Some(hm) = &self.hm else { return Ok(met) };
         let g = hm.grid;
         met.cell_mm = g.cell;
         met.cell_coarsened = hm.coarsened;
@@ -1462,7 +1551,9 @@ impl<'a> Run<'a> {
         if self.had_arcs {
             met.sweep_error_mm = self.tol.arc_chord_cell_fraction * g.cell;
         }
+        cancel.check()?;
         let (part_h, part_cos) = part_surface(&self.input.part, &g);
+        cancel.check()?;
         let e = &self.input.expect;
         let bottom = hm.bottom();
         let slack = e.scallop_max + self.tol.leftover_mm;
@@ -1521,6 +1612,7 @@ impl<'a> Run<'a> {
         // to the part's surface.
         let mut scallop = 0.0f64;
         for j in 0..g.ny {
+            cancel.check()?;
             for i in 0..g.nx {
                 let k = j * g.nx + i;
                 let h0 = hm.initial(&self.input.stock, i, j);
@@ -1599,7 +1691,15 @@ impl<'a> Run<'a> {
                 .iter()
                 .filter(|s| matches!(s, CutterShape::Flat { .. }))
             {
-                let a = achievable::closing_flat(&target, g.nx, g.ny, g.cell, s.radius(), win);
+                let a = achievable::closing_flat_cancellable(
+                    &target,
+                    g.nx,
+                    g.ny,
+                    g.cell,
+                    s.radius(),
+                    win,
+                    cancel,
+                )?;
                 for (b, v) in best.iter_mut().zip(a) {
                     *b = b.min(v);
                 }
@@ -1612,8 +1712,9 @@ impl<'a> Run<'a> {
                 .iter()
                 .filter(|s| !matches!(s, CutterShape::Flat { .. }))
             {
-                let a =
-                    achievable::closing_profile(&target, g.nx, g.ny, g.cell, s, &cells, &mut work);
+                let a = achievable::closing_profile_cancellable(
+                    &target, g.nx, g.ny, g.cell, s, &cells, &mut work, cancel,
+                )?;
                 for (n, (&(i, j), v)) in cells.iter().zip(a).enumerate() {
                     let w = (j - win.j0) * win.width() + (i - win.i0);
                     match (v, best.get_mut(w)) {
@@ -1641,7 +1742,11 @@ impl<'a> Run<'a> {
         // Leftover mask: 0 none, 1 unexpected, 2 inside an ignore region; plus excess.
         let mut mask = vec![0u8; g.cells()];
         let mut excess = vec![0f32; g.cells()];
-        for &(k, gouged) in &high {
+        cancel.check()?;
+        for (n, &(k, gouged)) in high.iter().enumerate() {
+            if n % CHECK_EVERY == CHECK_EVERY - 1 {
+                cancel.check()?;
+            }
             let (i, j) = (k % g.nx, k / g.nx);
             let Some((h32, _)) = hm.cell(i, j) else {
                 continue;
@@ -1717,6 +1822,9 @@ impl<'a> Run<'a> {
         // Leftover regions: 4-connected components of the mask (iterative flood fill).
         let mut seen = vec![false; g.cells()];
         for start in 0..g.cells() {
+            if start % CHECK_EVERY == CHECK_EVERY - 1 {
+                cancel.check()?;
+            }
             let kind = mask.get(start).copied().unwrap_or(0);
             if kind == 0 || seen.get(start).copied().unwrap_or(true) {
                 continue;
@@ -1787,7 +1895,7 @@ impl<'a> Run<'a> {
                 .detail(format!("area_mm2={region_area}")),
             );
         }
-        met
+        Ok(met)
     }
 }
 

@@ -67,6 +67,8 @@ pub use verify::SnapshotAt;
 pub use verify::first_lines;
 pub use verify::prefix_files;
 pub use verify::stock_snapshots;
+pub use verify::stock_snapshots_cancellable;
 pub use verify::verify;
 pub use verify::verify_sequence;
+pub use verify::verify_sequence_cancellable;
 pub use verify::verify_sequence_with_stock;
