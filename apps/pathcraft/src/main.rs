@@ -94,6 +94,22 @@ impl Dispatch for GuardedEngine {
     }
 }
 
+/// The engine's thread runs every command through the guard, with the command's cancellation
+/// token in the context while it runs (M2e.9).
+impl worker::Engine for GuardedEngine {
+    fn run(
+        &mut self,
+        id: &str,
+        params: Value,
+        cancel: pathcraft_engine::Cancel,
+    ) -> Result<Value, CommandError> {
+        self.ctx.cancel = cancel;
+        let answer = self.invoke(id, params);
+        self.ctx.cancel = pathcraft_engine::Cancel::never();
+        answer
+    }
+}
+
 /// The command line.
 #[derive(Debug, Default, PartialEq)]
 struct Args {

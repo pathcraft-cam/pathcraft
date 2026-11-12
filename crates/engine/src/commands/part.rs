@@ -146,21 +146,24 @@ impl Command for Import {
                 // STL states no units: mm unless given.
                 let u = p.units_in_file.unwrap_or_default();
                 let (mesh, d) = import_stl(&p.path, &bytes, u)?;
-                (PartGeom::Solid(mesh), d, u)
+                (PartGeom::Solid(mesh.into()), d, u)
             }
             PartFormat::Step => {
-                let (mesh, d, u) = import_step(&p.path, &bytes, units)?;
-                (PartGeom::Solid(mesh), d, u)
+                let (mesh, d, u) = import_step(&p.path, &bytes, units, &ctx.cancel)?;
+                (PartGeom::Solid(mesh.into()), d, u)
             }
             PartFormat::ThreeMf => {
                 let (mesh, d, u) = import_3mf(&p.path, &bytes, units)?;
-                (PartGeom::Solid(mesh), d, u)
+                (PartGeom::Solid(mesh.into()), d, u)
             }
             _ => {
                 let (curves, d, u) = import_drawing(&p.path, &bytes, format, units)?;
                 (PartGeom::Drawing { curves, z: 0.0 }, d, u)
             }
         };
+        // The last checkpoint: the session gains the part only when the command was not
+        // cancelled.
+        ctx.checkpoint()?;
         let b = part.bbox();
         let s = b.size();
         let (triangles, vertices, curves) = match &part {

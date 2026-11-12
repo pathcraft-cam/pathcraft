@@ -595,8 +595,10 @@ full tool-axis policy and return `unsupported_axis_mode` for the rest (golden ru
 **In-process material (strategy input).** A strategy's `Context` carries the setup's material
 before its operation (`strategy::material::InProcess`): the stock box and the cutting chains of
 the enabled operations before it in the same setup, in order, each with its tool. The engine's
-pipeline fills it; nothing is computed until a strategy asks for a view: the section at a height
-(planar regions) or a heightfield on a capped grid. The model is conservative: every
+pipeline fills it for the operations that read it (`strategy::reads_material`: rest machining
+and a pocket's feed modulation) and leaves it out for the others, so no other plan can depend on
+what came before it (§9 "Reuse"); nothing is computed until a strategy asks for a view: the
+section at a height (planar regions) or a heightfield on a capped grid. The model is conservative: every
 approximation removes less than the tool did, and only the strategies' chains count (entries,
 leads and links cut more), so it never holds less material than the stock has; each view states
 its tolerance above the true material (`crates/strategy/src/material/`). It is generator code and
@@ -979,6 +981,18 @@ line, so a front end can name the operation of a finding. `gcode.verify` builds 
 inputs for files given by path; a failed verification is a result (`pass: false`), not a
 command error.
 
+**Cancellation** (M2e.9, `geom::cancel`). `Ctx::cancel` holds the running command's token, which
+a front end may set from another thread. The engine checks it between parts, operations and the
+pipeline's stages, the strategies inside their long loops (through their `Context`) and the STEP
+import while it tessellates; once it is set the command returns `cancelled`. Every check comes
+before the command changes the session or writes a file, so a cancelled command has changed
+nothing and written nothing. The exceptions are the parts and plan caches (see "Reuse"): a part
+imported and an operation planned to its end before the cancel stay cached, which changes no
+result, and the command that follows needs not import or plan them again; a plan the cancel
+interrupted is never kept. The oracle and the verification part check no token (D33): a cancel
+during the verification takes effect when it returns, and its result is discarded. Checking a
+token changes no result (§10). Only the desktop app's worker sets one (the CLI and MCP do not).
+
 **Cycle time** (`engine::cycle_time`, M4.10). `job.run` and `gcode.verify` return `cycle_time`
 beside the report, never in it (the report is the oracle's): the program's estimated run time
 on the job's machine from the canonical motions the oracle's reader gives, per-axis
@@ -988,6 +1002,29 @@ are the module's docs. It judges nothing; when a program cannot be estimated (ro
 G28), the field is absent and a warning says why. `sim.stock` times each segment of the path by
 the same model, so playback runs in machine time; without an estimate it uses each move's length
 over its feed, rapids at the machine's `rapid_estimate` (the info `playback_by_feed`).
+
+**Reuse** (`engine::reuse`, `engine::parts_cache`, M2e.11). The session keeps the last judged
+run (program, posted files, the oracle's `Judged` with its report and final stock) per job source
+and setup, keyed by everything the run depends on: the job as parsed, its source, the setup, the
+machine it resolves to, and the part files, which are read and hashed again on every lookup and
+must still have the `sha256` the job states. `job.run` (Calculate and Export alike),
+`sim.render_png` of a setup's own program and `sim.stock`/`sim.advance` without a simulation take
+that run when the key is the same, instead of running the pipeline again. The invariant: **a
+reused result is the judged one for an identical key**, byte for byte what a fresh run returns
+and writes (the pipeline is deterministic, §10); reuse never makes a `Judged`, files are written
+only from its `Verified`, a run that ended in an error is never kept, and any change to what the
+key covers runs the pipeline. Imported parts are kept the same way, by resolved path, file
+content hash, format, units and transform, bounded in count and bytes; a file that does not
+import is never kept. When the run itself is new, each operation's strategy plan is kept too
+(`engine::plan_cache`, M2e.13), keyed by everything its strategy reads: the operation's kind,
+every field of the context the pipeline resolves for it (a new `Context` field does not compile
+until the key covers it), its part as the job states it (file hash, format, units, transform)
+and, for an operation that reads the in-process material, the keys of the enabled operations
+before it; the machine, feeds and the rest of linking are not, since no strategy reads them. So
+an edit plans again only the operations it reaches, while linking, the post and the oracle run
+on the whole program (golden rule 1); a plan is the one a fresh planning gives (§10), an error
+or an interrupted plan is never kept, and the cache is bounded in count and bytes. The caches go
+with the session (`session_reset`).
 
 **Looking is not verifying.** `sim.render_png`, `view.scene`, `op.region`, `sim.stock` and
 `sim.advance` only show (programs, failing ones included, or an operation's area) and write no G-code:
@@ -1110,11 +1147,14 @@ a desktop app's working directory is wherever its launcher started it) and the t
 `Settings` and `FileManager` (`files.rs`), and optionally a `WorkClock` (`lib.rs`) that bounds
 playback's work per frame; without one, the buttons that need it are disabled with the reason, and
 without a `WorkClock` one `sim.advance` call reaches the step. A long command (`busy::LONG`:
-`job.run`, `sim.render_png`, `sim.stock`) goes through `Dispatch::start` and `poll`; the app's
-dispatcher is a worker thread that owns the engine and runs every command in order (M2e.8), and
-the defaults run it at once, with the same result. While one runs the shell invokes nothing: frames
-keep drawing, every action that would run a command is disabled with the reason, and the control
-channel's commands wait (`busy.rs`).
+`job.run`, `sim.render_png`, `sim.stock`, `part.import`, `view.scene`) goes through
+`Dispatch::start` and `poll`; the app's dispatcher is a worker thread that owns the engine and runs
+every command in order (M2e.8), and the defaults run it at once, with the same result. While one
+runs the shell invokes nothing: frames keep drawing, every action that would run a command is
+disabled with the reason, the job tree is greyed under an overlay with *Cancel*, and the control
+channel's commands wait (`busy.rs`). *Cancel* sets the command's token (`Dispatch::cancel`, §9
+"Cancellation"); the shell applies the `cancelled` that follows as a change of nothing, and a
+cancel after the result is in leaves the result as it is.
 
 **Every action is a registry command.** `actions.rs` is the table: `ACTIONS`, `ROWS`, `DROPS` and
 `GESTURES` (a drag or a key without a button) give each action's label and the registry ids it runs
@@ -1144,128 +1184,73 @@ job through the UI; `pathcraft-cli run` on the corpus job and on the saved file 
 bytes, which are the corpus golden.
 
 **Layout** (D42). A **ribbon** in tabs (Job, Geometry, Toolpaths, Simulation, Export) with a strip
-visible on every tab (*Calculate all*); the **job tree** on the left; the **3D view** in the middle;
-the **inspector** on the right; the **bottom panel** (Verify, G-code, Commands, Messages); a
-one-line **status bar**. Panels collapse (`panels.rs`, D55): the bottom panel to its tab row, with
-no separate results bar, opening by itself only on a blocking finding of the active setup (Verify)
-or a new error (Messages); the side panels to a strip. Collapsed states and dragged sizes persist as
-`ui.json` (`pathcraft.ui/1`) in the settings store. Lengths are shown and typed in the display units
-of the preferences (mm or inches, `prefs.rs`, `pathcraft.prefs/1` beside `ui.json`).
+visible on every tab (*Calculate all*, the job status); the **job tree** on the left; the **3D
+view** in the middle; the **inspector** on the right; the **bottom panel** (Verify, G-code,
+Commands, Messages); a one-line **status bar**. Panels collapse (`panels.rs`, D55): the bottom panel
+to its tab row, with no separate results bar, opening by itself only on a blocking finding of the
+active setup (Verify) or a new error (Messages); the side panels to a strip. Collapsed states and
+dragged sizes persist as `ui.json` (`pathcraft.ui/1`) in the settings store. Lengths are shown and
+typed in the display units of the preferences (mm or inches, `prefs.rs`, `pathcraft.prefs/1`
+beside `ui.json`).
 
-**One role per area** (D62). Each area of the window has one role, and what its role leaves out is
-shown or done in the area whose role it is:
+**The layout's guard rails.** No state of the job and no text can take the 3D view's room: it keeps
+at least `theme::size::view_min` (two fifths of the window each way, at least 320 × 240 points),
+`PanelSizes` bounds every panel size, dragged or restored, and the rows above the canvas scroll
+beyond `theme::size::canvas_min`. The ribbon and the status bar have fixed heights in every state:
+the ribbon's groups stay in one row (icon-only buttons in a narrow window, `theme::ribbon_compact`,
+the name in tooltip and accessibility label), and the status bar's slots depend on its width alone
+(`status_bar::slots`, the export state first). Text longer than its room is cut with an ellipsis,
+whole in its tooltip, never wrapped a letter per line. The least window is 800 × 600; `layout_tests`
+check these sizes after every scripted step (`Script::checked`) at 800 × 600, 1280 × 800 and 1920 ×
+1080.
 
-| Area | Shows | Does |
-|------|-------|------|
-| Ribbon | tools, never the job's state | creates, calculates, exports, opens files, windows and dialogs |
-| Job tree | the job's elements, each with its state | structure only: selects, folds, deletes, reorders, switches on and off |
-| Inspector | the selected element, nothing of the job as a whole | changes the selected element |
-| Status bar | the job-wide context and state | nothing |
-| 3D view | the job's geometry, the active setup's program, and in its empty state why the canvas shows what it shows | selects by picking, plays a program back |
-| Bottom panel | the active setup's reports (Verify, G-code) and the app's log (Commands, Messages) | goes where a line points |
+**The ribbon** (`ribbon.rs`, `ribbon_tests.rs`) holds buttons only: no text field, drop-down or
+checkbox. What an action needs typed or chosen is in the inspector (a new job is for the
+Preferences' default machine, else the library's first, changed on the Machine node; a part is read
+in the units its file states, STL in mm, changed in its inspector), and a file is picked in the file
+dialog or dropped, never typed. No note stands under or beside a button: what it would say is in the
+button's tooltip and accessibility description, and a group shows besides its buttons only states
+the user must see (verification, export). No button only selects a node of the job tree, which does
+that itself. The inspector follows the same rule: what a field, a heading or a group is for is in
+its tooltip and description (a field's hint first in its label's tooltip), and only errors, warnings
+and states (out of date, switched off, linked or changed, unsaved) are lines of their own
+(`form.rs`, `ribbon_tests.rs`). One action has one name wherever it appears. At most one button is
+in the accent, the next step of the job's state (`Shell::ribbon_primary`), and never a disabled one.
+Every tooltip says in plain words what the action does, then why it is disabled, its keys, and last,
+dimmed, the commands it runs (D60).
 
-Each fact has one home. An element's state is on its row in the job tree and, while it is selected,
-in the inspector; the job-wide state is in the status bar; nothing is shown twice beyond that but
-the 3D view's empty state, which says why the canvas shows what it shows (no part, no stock, no
-operation, nothing calculated, out of date, failed verification, a failed calculation), since that
-is where the user looks for the toolpath. Each action has one **home**, the area its kind belongs to
-by the table, with its button there, and may be reached by the **secondary routes**, which are the
-same for every action: its key; the context menu (a right click) of what it acts on or creates in,
-on a tree row or in the 3D view, which offers the actions of that thing's homes; the 3D view's empty
-state (`empty_state.rs`, a card on an empty canvas, a strip along its foot over a scene), whose one
-button is the next step or opens the tab that says what went wrong; and what points somewhere (a
-pick, a message's *Locate*), which selects. A secondary route runs the home button's code under its
-name, and no action is only on a secondary route. Why (D62): a state shown in several places in
-slightly different words, and actions reachable from areas that disagree on what they are for, make
-a window hard to learn and its areas hard to tell apart. Tests: `ribbon_tests.rs`,
-`job_tree/tests.rs`, `editors/tests.rs` and `action_tests.rs`, which checks that every button is in
-the area its kind of action belongs to.
-
-**The ribbon** (`ribbon.rs`, `ribbon_tests.rs`) holds tools: buttons that act on the job (create an
-element, undo, calculate, export) or open a file, a window or a dialog. It shows no state of the
-job: no status line, verdict, export state or last result beside a button, in a group or in the
-strip. The job's state decides only whether a tool is enabled, with the reason in its tooltip, and
-which one button is in the accent: the next step of the job's state (`Shell::ribbon_primary`), never
-a disabled one. No text field, drop-down or checkbox: what a tool needs typed or chosen is in the
-inspector (a new job is for the Preferences' default machine, else the library's first, changed on
-the Machine node; a part is read in the units its file states, STL in mm, changed in its inspector),
-and a file is picked in the file dialog or dropped, never typed. No note stands under or beside a
-button: what it would say is in the button's tooltip and accessibility description. Every new
-element (a part, a tool, a setup, an operation) starts from a ribbon button, which opens the new
-element's editor in the inspector; nothing else creates one. What acts on one existing element
-(deleting it, switching it on and off, moving it in the run order) is the job tree's, and no ribbon
-button does it. A button that only selects a node or only opens a tab of the bottom panel is no tool
-and is not in the ribbon. One action has one name wherever it appears. Every tooltip says in plain
-words what the action does, then why it is disabled, its keys, and last, dimmed, the commands it
-runs (D60).
-
-**The job tree** (`job_tree.rs`, D56) is where the job's state is: the navigation model and the
-setup selector, in the order work is done in the shop: the Job; Machine; Tools, each marked linked
-to the user's tool library, changed, or not in it (the library itself is no node); Parts; then each
-setup with its properties (Stock, Origin, Workholding, Clearance) in one group, its operations in
-run order in a group of their own, and its Program after both, each row with its status in the
-Verify tab's words; the Program's status says whether export is locked, the reason in its tooltip.
-The top-level nodes are headings; a node selected while a fold hides it unfolds the rows above it
-(details in `job_tree.rs`). **One setup stays quiet**: while a job has one setup (or none yet) and
-no second is being added, the setup has no row of its own: its properties, operations and program
-are headings of the job, the setup's node gives way to its properties, and nothing but the Job tab's
-*Add setup* says "setup"; a new job's first setup is its stock and origin, chosen as the job's
-properties and named `top`. With two or more, each setup is a heading with its groups under it. Only
-the display is quiet: the setup is in the job as the format has it (`Shell::quiet_setup`,
-`job_tree/quiet_tests.rs`). Rows are built as data (`Shell::tree_rows`) and drawn after, so the tree
-is tested without drawing it; each row's accessibility label names its node ("Operation pocket").
-**A row edits structure, never a value.** It selects its node and runs no command, with three
-exceptions, each one command, one undo step and no question, and no other area offers them:
-
-* *deleting*: the bin on the hovered or selected row of a tool, a part, a setup or an operation, and
-  the Delete key on the selected or focused one (`op.remove` for an operation, `job.edit` for the
-  rest; a setup goes with its operations). The Job, the Machine and a Program have no bin: a job has
-  one machine, and a program is a result. A removal the validator rejects changes nothing and its
-  error is in the Messages tab;
-* *the run order*: an operation's row dragged within its setup, or Alt+Up and Alt+Down (`op.move`,
-  `job_tree/order_tests.rs`);
-* *switching an operation on and off*: the eye on its row or the H key (`op.update` of `enabled`, no
-  calculation). A switched-off operation's toolpath is hidden in the view at once by a mask, and its
-  setup is out of date, so an export recalculates first (D61) and never drops an operation from a
-  verified program without the oracle verifying the result (`job_tree/switch_tests.rs`).
-
-A click into the tree's or the 3D view's empty space, or Escape on a row, selects the Job. Any node
-of a setup makes it the active setup, which the view, the bottom panel, export and new operations
-follow. What points somewhere (*Locate*, a message, a pick) selects a node. The headings of the
-collections (Tools, Parts, a setup's Properties and Operations) fold and unfold; selecting one shows
-its name and count in the inspector and nothing else, since its rows are the list (a quiet setup's
-Properties heading is the setup's node and shows its editor). **Placeholders only navigate**
+**The job tree** (`job_tree.rs`, D56) is the navigation model and the setup selector, in the order
+work is done in the shop: Machine; Tools, each marked linked to the user's tool library, changed, or
+not in it (the library itself is no node); Parts; then each setup with its properties (Stock,
+Origin, Workholding, Clearance) in one group, its operations in run order in a group of their own,
+and its Program after both, each row with its status in the Verify tab's words. The top-level nodes
+are headings; a node selected while a fold hides it unfolds the rows above it (details in
+`job_tree.rs`). **One setup stays quiet**: while a job has one setup (or none yet) and no second is
+being added, the setup has no row of its own: its properties, operations and program are headings of
+the job, the setup's node gives way to its properties, and nothing but the Job tab's Setups group
+(*Add setup*, *Remove setup*) says "setup"; a new job's first setup is its stock and origin, chosen
+as the job's properties and named `top`. With two or more, each setup is a heading with its groups
+under it. Only the display is quiet: the setup is in the job as the format has it
+(`Shell::quiet_setup`, `job_tree/quiet_tests.rs`). Rows are built as data (`Shell::tree_rows`) and
+drawn after, so the tree is tested without drawing it; each row's accessibility label names its node
+("Operation pocket"). A row only selects its node and runs no command, with two exceptions: the run
+order is edited in the tree, an operation's row dragged within its setup and the bin on it each
+running the one command the keys run (`op.move`, `op.remove`; one undo step, no question), and the
+ribbon has no buttons for it (`job_tree/order_tests.rs`); and an operation is switched on and off
+only there, by the eye on its row or the H key (`op.update` of `enabled`, one undo step, no
+calculation). A switched-off operation's toolpath is hidden in the view at once by a mask, and its
+setup is out of date, so an export recalculates first (D61) and never drops an operation from a
+verified program without the oracle verifying the result (`job_tree/switch_tests.rs`). Any node of a
+setup makes it the active setup, which the view, the bottom panel, export and new operations follow.
+What points somewhere (*Locate*, a message, a pick) selects a node. **Placeholders only navigate**
 (`job_tree::Todo`): what the job still needs (the machine, a part, a setup, an operation, the
 calculation) shows as a row where it will be, exactly one marked as the next step; its label starts
 with `job_tree::TODO` (in `LOCAL_PREFIXES`), it never blocks other work and runs no command, it
-selects where its step is done. A tool is no step: an operation's Tool choice offers the library's
+shows where its step is done. A tool is no step: an operation's Tool choice offers the library's
 tools too (`editors/tool_choice.rs`), and applying copies the tool into the job in the same
 `job.edit` (one undo step), never over a job tool of the same id. A failed calculation shows on the
 operations whose lines hold its blocking findings; the setup's others read "not verified". Tests:
 `job_tree/tests.rs`, `job_tree/todo_tests.rs`.
-
-**The inspector** (`editors.rs`, `editors/`) shows the selected element and changes it, and nothing
-else: no state of the job as a whole, of another element, or of a collection the tree lists. Its
-actions are those that change the selected element: its form with *Apply* and *Cancel*, its modes
-(*Select geometry*), and what fills its fields (a part's placement presets, the library's feeds for
-an operation, *Reset from library* for a tool), and the selected element's own entry in the user's
-tool library, which is the same tool or preset kept outside the job (*Update library tool*, *Save
-feeds to library*, after a prompt and outside the job's undo; the library as a whole is managed in
-its own window). It runs no tool of the ribbon (no Calculate, no Export), deletes nothing (the tree
-does) and creates nothing but the new element whose editor it is. It may
-point to where the selected element is shown at length (a program's G-code and Verify tabs), running
-no command. The Job's inspector is the job's own editor (its name, `editors/nodes.rs`); its machine,
-parts, setups and programs are on their own rows. A Program's inspector shows its state, its files
-and, while export is locked, why: a program is a result of its setup, so its inspector changes
-nothing. What a field, a heading or a group is for is in its tooltip and description (a field's
-hint first in its label's tooltip), and only errors, warnings and states (out of date, switched off,
-linked or changed, unsaved) are lines of their own (`form.rs`, `editors/tests.rs`).
-
-**The status bar** (`status_bar.rs`) holds the job-wide context and state and does nothing: the
-job's status (out of date, or the verdict of every program, the busy command while one runs), the
-active setup's export state with why it is locked, the display units, the bounding boxes of the part
-and the stock, the machine, its controller dialect and its axes. Its slots depend on its width
-alone, the job's status and the export state first (`status_bar::slots`).
 
 **Editors and validation** (`editors.rs`, `editors/`, `form.rs`). An editor is a form over a value
 of the job: it knows which field is a number, a choice or a list, not what values mean. Applying
@@ -1275,8 +1260,8 @@ it, and nothing is sent. What values mean is the job validator's alone: the edit
 `job.validate` through the `Dispatch` on the job as the edit would leave it, so there is no second
 set of rules in the UI. Each problem is marked beside its field (`Form::mark`, by pointer) and
 listed in the Messages tab, and nothing is sent while there is one; leaving a field runs the same
-check once per change, sending nothing. An existing item is deleted in the job tree, never in its
-editor. A required field is
+check once per change, sending nothing. An existing item's editor deletes it with *Delete* in its
+footer, the command its other remove actions run (one undo step, no question). A required field is
 never hidden under "Advanced", and a collapsed section opens while a field in it is marked. Defaults
 are never made up: a new operation's feeds, step down and stepover come from its tool's preset for
 the stock's material, saying so, or stay empty and required; an empty field shows the default it
@@ -1302,16 +1287,16 @@ anything its result depends on differs from the job as its setup was calculated:
 parts, the setup without its operations, its tool, itself, or an operation before it. Comparing jobs
 rather than collecting edits makes an undo back to the calculated state current again. `job.run`
 hands out no report of a program the oracle failed, so after `verification_failed` the shell runs
-`sim.render_png` for the findings and `sim.stock` for the failing path. Whether automatic
-recalculation is fast enough is open (roadmap, "Open").
+`sim.render_png` for the findings and `sim.stock` for the failing path; both take the run `job.run`
+judged (Reuse, §9). Whether automatic recalculation is fast enough is open (roadmap, "Open").
 
 **Verification and export.** The UI judges nothing; it shows what the engine returned.
 
 * **No export without a passing verification.** *Export G-code* runs `job.run` with `session: true`,
-  the setup and `output`, the engine's only G-code write path: it generates, posts and verifies
-  again and writes only files the oracle passed. The UI writes no G-code itself. Export is locked,
-  with the reason in the status bar, on the Program's row and in its inspector, and in the
-  tooltip of the disabled *Export G-code…* (`Shell::export_block`),
+  the setup and `output`, the engine's only G-code write path: it writes only files the oracle
+  passed, those of the run the session judged for identical inputs (the Calculate before it) or of
+  a fresh generate, post and verify. The UI writes no G-code itself. Export is locked,
+  with the reason in the status bar, the Export tab and the program node (`Shell::export_block`),
   while the setup has no enabled operation, is not calculated, or its calculation failed or has a
   `block` finding. The written files' sha256 is compared with the program the G-code tab shows, and
   a difference is an error.
@@ -1322,8 +1307,8 @@ recalculation is fast enough is open (roadmap, "Open").
   only without warnings, "passed with N warnings" in the warning colour (a leftover,
   `unexpected_leftover`, among them), "failed with N blocking findings", or "not verified". Export
   needs no acknowledgement for a warning (a leftover is uncut material the operator can see, not a
-  gouge or a collision); blocking findings lock it. The status bar, the job tree and the Program's
-  inspector use the same words.
+  gouge or a collision); blocking findings lock it. Strip, status bar, Export tab and job tree use
+  the same words.
 * **Warnings cannot disappear silently.** Findings stay in the Verify tab while the job is the one
   calculated; they can be acknowledged (dimmed), not hidden. Grouping them is presentation only:
   none is hidden, and the groups' counts add up to the report's (`findings_tests.rs`).
@@ -1451,7 +1436,7 @@ it: the oracle verifies every program on the platform that produced it.
 | Source of nondeterminism | Rule |
 |---|---|
 | Hash-map iteration | No `HashMap`/`HashSet` iteration in anything that influences output. Use `BTreeMap`/`IndexMap`. Enforced by the `disallowed-types` list of the workspace `clippy.toml`, with an allow-attribute and comment where only lookup is used. |
-| Parallelism | `rayon` only as `par_iter().map(pure).collect()` (order-preserving). No parallel float reductions. `xtask golden` runs each case with `RAYON_NUM_THREADS=1` and `=8` and compares bytes. |
+| Parallelism | `rayon` only as `par_iter().map(pure).collect()` (order-preserving, `strategy::par`). No parallel float reductions; budgets, counts and orders that accumulate across items are evaluated sequentially over the ordered results. `xtask golden` runs each case with `RAYON_NUM_THREADS=1` and `=8` and compares bytes. |
 | Transcendentals | `sin/cos/atan2/sqrt…`: `sqrt` is IEEE-exact. Everything else goes through the `libm` crate (pure Rust), wrapped in `geom::m`, never `f64::sin`. Platform libm results differ in the last ulp. `disallowed-methods` enforces this. |
 | Dependencies | A dependency that influences output (offset kernels, geometry, import) is audited for `std` transcendental calls before it is adopted, and the audit is recorded in `ATTRIBUTION.md`. One that uses them is fixed upstream, forked, or kept out of output-affecting code. The cross-platform golden comparison catches any slip. truck (STEP import, §3) uses them while it converts the file and is used as it is (accepted for v1, D51); none of its float results reaches a STEP part's mesh, which PathCraft computes itself. Goldens use parts generated in code. |
 | FMA / fast-math | Rust never fuses implicitly. `mul_add` is banned outside `geom::m`. |
@@ -1476,8 +1461,12 @@ Linux x86_64 run is on.
 * Rules for those crates: no `std::fs`, `std::net`, `std::process`, `std::thread::spawn`, or
   `std::time::Instant` (no wall-clock time at all: `Host` offers only `read` and `write`; a
   report that needs the time would get it through a `Host` method). No C/C++ build
-  dependencies (no `cc`, no `bindgen`), and no `getrandom`. No PathCraft crate uses `rayon`
-  yet; when one does, it sits behind a default-on `parallel` feature, which is off for wasm.
+  dependencies (no `cc`, no `bindgen`), and no `getrandom`. `rayon` sits behind the default-on
+  `parallel` feature of `pathcraft-strategy` (forwarded by `pathcraft-engine`), and is a
+  dependency of native targets only, so a wasm32 build runs the same loops in order, feature on
+  or off, and starts no thread. `strategy::par` is PathCraft's only use of it: independent
+  items (raster passes, waterline levels, Z-level faces) mapped in order, everything that
+  accumulates across them taken in order afterwards (§10).
 * I/O is bytes in and bytes out (`&[u8]` importers, `Host` trait in engine).
 * **Native-only features.** A portable crate may have a feature that only native builds turn on,
   listed as `native_features` in its `[package.metadata.pathcraft]`: `step` in
@@ -1547,6 +1536,8 @@ location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 5-axis 
   the guard is a safety net only; the lints and input rules are the real defence.
   `tests::every_command_survives_empty_and_garbage_params` runs every registry command with
   empty and garbage params and asserts an error, not a panic.
+* A command stopped by its cancellation token returns `cancelled` (§9, "Cancellation"): no
+  diagnostic is lost, because the command has changed and written nothing.
 * Errors are typed per crate (hand-written error types with a code and `Display`). The engine
   maps them to `CommandError { code, message, location }`.
 * Strategies return `Result<Plan, StrategyError>` (`Plan`: the `Toolpath` and its diagnostics).

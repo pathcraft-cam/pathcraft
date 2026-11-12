@@ -150,6 +150,13 @@ impl Segment {
 
     /// Centre, radius and sweep; `None` for a line.
     pub fn arc(&self) -> Option<ArcGeom> {
+        let (center, radius) = self.circle()?;
+        Some(self.arc_on(center, radius))
+    }
+
+    /// Centre and radius of the arc's circle, without the sweep (an arctangent); `None` for a
+    /// line. [`Segment::arc`] takes them from here, so both give the same values.
+    fn circle(&self) -> Option<(Vec2, f64)> {
         let bu = self.bulge;
         if bu == 0.0 {
             return None;
@@ -157,11 +164,19 @@ impl Segment {
         let c = self.b - self.a;
         let d = c.length();
         let mid = (self.a + self.b) * 0.5;
-        Some(ArcGeom {
-            center: mid + c.perp() * ((1.0 - bu * bu) / (4.0 * bu)),
-            radius: d * (1.0 + bu * bu) / (4.0 * bu.abs()),
-            sweep: 4.0 * m::atan(bu),
-        })
+        Some((
+            mid + c.perp() * ((1.0 - bu * bu) / (4.0 * bu)),
+            d * (1.0 + bu * bu) / (4.0 * bu.abs()),
+        ))
+    }
+
+    /// The arc on the circle [`Segment::circle`] gave.
+    fn arc_on(&self, center: Vec2, radius: f64) -> ArcGeom {
+        ArcGeom {
+            center,
+            radius,
+            sweep: 4.0 * m::atan(self.bulge),
+        }
     }
 
     pub fn length(&self) -> f64 {
@@ -219,10 +234,42 @@ impl Segment {
     /// True when the ray from `p` towards +x crosses the segment an odd number of times, with
     /// the half-open endpoint rule (an endpoint counts when it lies strictly above `p`).
     fn crosses_ray(&self, p: Vec2) -> bool {
-        let Some(g) = self.arc() else {
-            return crosses(self.a, self.b, p, |y| {
+        let mut odd = false;
+        self.row_crossings(p.y, |x| odd ^= x > p.x);
+        odd
+    }
+
+    /// Calls `f` with the x of every crossing of the horizontal line at height `y` that the
+    /// half-open rule counts: the ray from (x₀, y) towards +x crosses the segment an odd number
+    /// of times exactly when an odd number of these are greater than x₀.
+    ///
+    /// An arc is cut at its circle's top and bottom points into pieces monotone in y, so every
+    /// piece ends at two of these four points: the arc's ends and the circle's top and bottom.
+    /// When all four lie above the line, or all on or below it, no piece straddles it, and the
+    /// arc is passed over before its sweep and start angle (arctangents) are computed. The four
+    /// heights are the ones the cut uses, computed the same way, so this changes no result.
+    fn row_crossings(&self, y: f64, f: impl FnMut(f64)) {
+        let Some((center, radius)) = self.circle() else {
+            self.arc_or_line_crossings(None, y, f);
+            return;
+        };
+        let heights = [self.a.y, self.b.y, center.y + radius, center.y - radius];
+        if heights.iter().all(|&h| h > y) || heights.iter().all(|&h| h <= y) {
+            return;
+        }
+        self.arc_or_line_crossings(Some(self.arc_on(center, radius)), y, f);
+    }
+
+    /// [`Segment::row_crossings`] without the height check; `g` is the segment's arc, `None`
+    /// for a line.
+    fn arc_or_line_crossings(&self, g: Option<ArcGeom>, y: f64, mut f: impl FnMut(f64)) {
+        let Some(g) = g else {
+            if let Some(x) = crossing(self.a, self.b, y, |y| {
                 self.a.x + (y - self.a.y) / (self.b.y - self.a.y) * (self.b.x - self.a.x)
-            });
+            }) {
+                f(x);
+            }
+            return;
         };
         // Break points: the arc's top and bottom points, in traversal order.
         let r0 = self.a - g.center;
@@ -242,12 +289,11 @@ impl Segment {
             })
             .collect();
         breaks.sort_by(|x, y| x.0.total_cmp(&y.0));
-        let mut odd = false;
         let mut u = self.a;
         for w in breaks.iter().map(|b| b.1).chain([self.b]) {
             // Counter-clockwise, y rises on the right half of the circle and falls on the left.
             let right = (w.y > u.y) == (g.sweep > 0.0);
-            odd ^= crosses(u, w, p, |y| {
+            if let Some(x) = crossing(u, w, y, |y| {
                 let dy = y - g.center.y;
                 let dx = (g.radius * g.radius - dy * dy).max(0.0).sqrt();
                 if right {
@@ -255,10 +301,11 @@ impl Segment {
                 } else {
                     g.center.x - dx
                 }
-            });
+            }) {
+                f(x);
+            }
             u = w;
         }
-        odd
     }
 
     /// The points [`Polyline::linearize_avoiding`] puts in for this segment: from (excluding) `a`
@@ -343,10 +390,11 @@ impl Segment {
     }
 }
 
-/// The half-open crossing rule for a piece from `u` to `w` that is monotone in y; `x_at` gives
-/// the piece's x at a height strictly between the endpoints'.
-fn crosses(u: Vec2, w: Vec2, p: Vec2, x_at: impl Fn(f64) -> f64) -> bool {
-    (u.y > p.y) != (w.y > p.y) && x_at(p.y) > p.x
+/// The half-open crossing rule for a piece from `u` to `w` that is monotone in y: where the
+/// horizontal line at height `y` crosses it, if it does. `x_at` gives the piece's x at a height
+/// strictly between the endpoints'.
+fn crossing(u: Vec2, w: Vec2, y: f64, x_at: impl Fn(f64) -> f64) -> Option<f64> {
+    ((u.y > y) != (w.y > y)).then(|| x_at(y))
 }
 
 /// An open or closed sequence of line and arc segments.
@@ -482,6 +530,24 @@ impl Polyline {
             inside ^= s.crosses_ray(p);
         }
         inside
+    }
+
+    /// Appends to `out` the x of every crossing of the horizontal line at height `y` that
+    /// [`Polyline::contains`] counts, unsorted: the point (x, y) is contained exactly when an
+    /// odd number of them are greater than x. Deciding a row of points from these visits the
+    /// boundary once per row instead of once per point. NaN crossings, which never count, are
+    /// left out; an open polyline has none.
+    pub fn row_crossings(&self, y: f64, out: &mut Vec<f64>) {
+        if !self.closed {
+            return;
+        }
+        for s in self.segments() {
+            s.row_crossings(y, |x| {
+                if !x.is_nan() {
+                    out.push(x);
+                }
+            });
+        }
     }
 
     /// The vertices as points, with each arc replaced by chords within `tol` of it. A closed
@@ -937,6 +1003,120 @@ mod tests {
         // An open polyline's last bulge is meaningless and dropped.
         let p = Polyline::new(vec![ok, Vertex::arc(v(1.0, 0.0), 0.7)], false).unwrap();
         assert_eq!(p.vertices()[1].bulge, 0.0);
+    }
+
+    /// `crosses_ray` without the height check: the arc's pieces are always computed.
+    fn crosses_unfiltered(s: &Segment, p: Vec2) -> bool {
+        let mut odd = false;
+        s.arc_or_line_crossings(s.arc(), p.y, |x| odd ^= x > p.x);
+        odd
+    }
+
+    /// The height check passes over arcs above or below a row and changes no answer: rows just
+    /// beyond, on and just inside the arc's extremes and end points, through arcs of every kind.
+    #[test]
+    fn arcs_off_a_row_are_missed_without_changing_a_result() {
+        // A half circle over (−1, 0)–(1, 0): its top touches y = 1.
+        let top = Segment {
+            a: v(1.0, 0.0),
+            b: v(-1.0, 0.0),
+            bulge: 1.0,
+        };
+        assert!(!top.crosses_ray(v(0.0, 1.0)) && !top.crosses_ray(v(0.0, 1.5)));
+        assert!(!top.crosses_ray(v(0.0, -0.5)));
+        // The half-open rule counts the row through the lower end points.
+        assert!(top.crosses_ray(v(0.0, 0.0)) && !top.crosses_ray(v(1.0, 0.0)));
+        assert!(top.crosses_ray(v(0.0, 0.5)) && !top.crosses_ray(v(0.9, 0.5)));
+        assert!(!top.crosses_ray(v(-0.9, 0.5)) && top.crosses_ray(v(-0.86, 0.5)));
+        let mut seed = 0x0de1_7a5e_ed00_u64;
+        let mut rnd = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let (mut missed, mut crossed) = (0, 0);
+        for k in 0..4000 {
+            let a = v(4.0 * rnd() - 2.0, 4.0 * rnd() - 2.0);
+            let b = if k % 4 == 0 {
+                v(-a.x, a.y) // a horizontal chord
+            } else {
+                v(4.0 * rnd() - 2.0, 4.0 * rnd() - 2.0)
+            };
+            let bulge = match k % 3 {
+                0 => [1.0, -1.0, 0.5, -0.5, 3.0, -0.01][k % 6],
+                _ => 4.0 * rnd() - 2.0,
+            };
+            let s = Segment { a, b, bulge };
+            let Some((c, r)) = s.circle() else {
+                continue;
+            };
+            for h in [a.y, b.y, c.y + r, c.y - r, c.y, 4.0 * rnd() - 2.0] {
+                for y in [h.next_down(), h, h.next_up(), h + 0.25, h - 0.25] {
+                    let mut xs = Vec::new();
+                    s.row_crossings(y, |x| xs.push(x));
+                    if xs.is_empty() {
+                        missed += 1;
+                    }
+                    for x in xs
+                        .iter()
+                        .copied()
+                        .chain([c.x, c.x - r, c.x + r, 4.0 * rnd() - 2.0])
+                    {
+                        for x in [x.next_down(), x, x.next_up()] {
+                            let p = v(x, y);
+                            assert_eq!(s.crosses_ray(p), crosses_unfiltered(&s, p), "{s:?} {p}");
+                            crossed += usize::from(s.crosses_ray(p));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(missed > 10_000 && crossed > 10_000, "{missed} {crossed}");
+    }
+
+    /// A row's crossings decide containment as the point test does, sample by sample.
+    #[test]
+    fn row_crossings_decide_as_contains() {
+        let mut seed = 0x0c0f_fee5_u64;
+        let mut rnd = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let mut checked = 0;
+        for _ in 0..300 {
+            // Vertices on a quarter lattice, so rows run through vertices and along edges.
+            let n = 3 + (rnd() * 6.0) as usize;
+            let verts: Vec<Vertex> = (0..n)
+                .map(|_| {
+                    let q = |t: f64| (t * 16.0).floor() * 0.25;
+                    let bulge = if rnd() < 0.5 { 0.0 } else { 2.0 * rnd() - 1.0 };
+                    Vertex::arc(v(q(rnd()), q(rnd())), bulge)
+                })
+                .collect();
+            let Ok(pl) = Polyline::new(verts, true) else {
+                continue;
+            };
+            for row in 0..20 {
+                let y = row as f64 * 0.25 - 0.5 + if row % 2 == 0 { 0.0 } else { 0.1 };
+                let mut xs = Vec::new();
+                pl.row_crossings(y, &mut xs);
+                let mut open = Vec::new();
+                Polyline::new(pl.vertices().to_vec(), false)
+                    .unwrap()
+                    .row_crossings(y, &mut open);
+                assert!(open.is_empty());
+                for x in (0..40).map(|i| i as f64 * 0.125 - 0.5).chain(xs.clone()) {
+                    let p = v(x, y);
+                    let odd = xs.iter().filter(|&&c| c > x).count() % 2 == 1;
+                    assert_eq!(pl.contains(p), odd, "{p} in {pl:?}");
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 100_000, "{checked}");
     }
 
     fn dist_to_segment(p: Vec2, a: Vec2, b: Vec2) -> f64 {

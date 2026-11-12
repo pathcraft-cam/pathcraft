@@ -690,23 +690,6 @@ impl Shell {
         });
     }
 
-    /// `part.import` reads the file and reports its hash and format; `job.edit` adds it to the
-    /// job. False when either failed (the error is in the Messages tab). Within the action under
-    /// way: its callers begin it (an import or a drop, [`Shell::open_file`]).
-    pub(crate) fn import_part_at(&mut self, path: &str) -> bool {
-        match self.read_part(path) {
-            Some(v) => self.add_part(path, &v),
-            None => false,
-        }
-    }
-
-    /// `part.import`: reads the part file in the units it states (STL in mm) and reports its
-    /// hash, format and units; `None` when it failed (the error is in the Messages tab). It
-    /// needs no job.
-    pub(crate) fn read_part(&mut self, path: &str) -> Option<Value> {
-        self.act("part.import", json!({ "path": path }))
-    }
-
     /// `job.edit`: adds the part `part.import` read (its result `v`) to the open job, in the
     /// units it was read in (its part inspector changes them).
     pub(crate) fn add_part(&mut self, path: &str, v: &Value) -> bool {

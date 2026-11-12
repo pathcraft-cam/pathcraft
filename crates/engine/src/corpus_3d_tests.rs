@@ -28,7 +28,7 @@ const CENTRE: [f64; 3] = [0.0, 0.0, 10.0];
 const BALL_R: f64 = 3.0;
 
 /// The job of a corpus part, its part's path made relative to the repository root.
-fn job_value(name: &str) -> Value {
+pub(crate) fn job_value(name: &str) -> Value {
     let path = format!("corpus/{name}/job.json");
     let text = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -93,7 +93,7 @@ fn cuts(program: &pathcraft_ir::Program, op: &str) -> Vec<(Vec3, Vec3, Shape)> {
 /// shallower than 45° and waterline at step-down 0.8 mm where it is steeper, down to the block
 /// top. The waterline's step-down keeps its passes at most 1.0 mm apart along the sphere where
 /// it starts (0.8 / sin 45° · 25 / 28 mm), so it declares no larger scallop than the raster.
-fn d53_job() -> Value {
+pub(crate) fn d53_job() -> Value {
     let mut job = job_value("17-hemisphere-r25");
     let top = job["setups"][0]["stock"]["shape"]["box"]["max"][2]
         .as_f64()
@@ -373,4 +373,31 @@ fn the_d53_job_on_the_hemisphere_r25_leaves_the_analytic_scallop_and_covers_99_p
     );
     assert!((lo..=hi).contains(&h_meas), "{h_meas} outside [{lo}, {hi}]");
     assert!(coverage >= 99.0, "coverage {coverage} %");
+}
+
+/// M2e.12: the strategies' work on several cores changes nothing. `job.run` of two 3D corpus
+/// jobs (Z-level) returns the same result, the program's text included, on one thread and on
+/// eight, and `toolpath.generate` of a coarse D53 job (raster and waterline) the same toolpaths.
+#[test]
+fn the_runs_are_the_same_on_one_and_eight_threads() {
+    use crate::Registry;
+    let on = |threads: usize, id: &'static str, params: Value| {
+        pathcraft_strategy::par::with_threads(threads, move || {
+            let r = Registry::new().invoke(&mut ctx(), id, params).unwrap();
+            serde_json::to_string(&r).unwrap()
+        })
+        .unwrap()
+    };
+    for case in ["19-thin-wall", "20-freeform"] {
+        let params = json!({ "path": format!("corpus/{case}/job.json") });
+        let one = on(1, "job.run", params.clone());
+        assert!(one.contains("G1"), "{case}");
+        assert_eq!(one, on(8, "job.run", params), "{case}");
+    }
+    let mut job = d53_job();
+    job["setups"][0]["operations"][0]["kind"]["dropcutter"]["stepover"] = json!(3.0);
+    job["setups"][0]["operations"][1]["heights"]["step_down"] = json!(3.0);
+    let params = json!({ "job": job });
+    let one = on(1, "toolpath.generate", params.clone());
+    assert_eq!(one, on(8, "toolpath.generate", params));
 }

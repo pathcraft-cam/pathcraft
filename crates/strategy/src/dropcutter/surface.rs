@@ -116,6 +116,16 @@ pub struct Traced {
     pub gaps: Vec<(Vec2, Vec2)>,
 }
 
+/// One pass traced by a surface of its own ([`Surface::trace_alone`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fork {
+    pub traced: Traced,
+    /// Drop-cutter queries it made.
+    pub used: usize,
+    /// Its points raised to the floor: the first and how many.
+    pub floored: Option<(Vec2, usize)>,
+}
+
 impl<'a> Surface<'a> {
     /// `allowance_xy` grows the cutter, `allowance_z` is then the tip's height above the grown
     /// cutter's lowest point (see the module note of `dropcutter`).
@@ -186,6 +196,51 @@ impl<'a> Surface<'a> {
         let wide = widen(self.grown, h.max(MIN_WIDEN));
         let c = DropCutter::new(self.bvh, &wide, UnitVec3::Z)?.drop_at(Vec3::new(p.x, p.y, 0.0))?;
         Ok(self.height(p, c.map(|c| c.tip.z), false))
+    }
+
+    /// A surface like this one with the whole budget it started with and nothing floored yet:
+    /// for tracing one pass apart from the others ([`Surface::trace_alone`]).
+    pub fn fork(&self) -> Surface<'a> {
+        Surface {
+            bvh: self.bvh,
+            grown: self.grown,
+            drop: self.drop,
+            lift: self.lift,
+            floor: self.floor,
+            budget: self.limit,
+            limit: self.limit,
+            floored: None,
+            mask: self.mask,
+        }
+    }
+
+    /// The pass from `p` to `q` traced by this surface alone, with what it used: `None` when
+    /// tracing failed (the caller traces it again in order, which gives the sequential error).
+    pub fn trace_alone(mut self, p: Vec2, q: Vec2, spacing: f64) -> Option<Fork> {
+        let traced = self.trace(p, q, spacing).ok()?;
+        Some(Fork {
+            traced,
+            used: self.used(),
+            floored: self.floored,
+        })
+    }
+
+    /// Takes a pass traced alone ([`Surface::trace_alone`]) into this surface's account when
+    /// tracing it here would have given the same: the budget left covers its queries (and its
+    /// sample count, which `trace` checks first). Then its queries are spent and its floored
+    /// points counted after those already counted, and the answer is true; otherwise nothing
+    /// changes, and the caller traces the pass here instead.
+    pub fn absorb(&mut self, p: Vec2, q: Vec2, spacing: f64, f: &Fork) -> bool {
+        let n = ((q - p).length() / spacing).ceil().max(1.0);
+        if !(n.is_finite() && n < self.budget as f64) || f.used > self.budget {
+            return false;
+        }
+        self.budget -= f.used;
+        self.floored = match (self.floored, f.floored) {
+            (Some((at, a)), Some((_, b))) => Some((at, a.saturating_add(b))),
+            (a, b) => a.or(b),
+        };
+        true
     }
 
     /// The pass from `p` to `q`, sampled at most `spacing` apart.

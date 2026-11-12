@@ -19,8 +19,9 @@
 //! * *Cancel* (or Escape, or a click beside the prompt) exports nothing and runs nothing.
 //!
 //! Nothing is ever exported from a stale calculation: the export itself is `job.run` on the job
-//! as it is, written only when the oracle passes it, and the shell checks that what was written
-//! is the program it shows. Every way to export (the Export tab's two buttons, the program
+//! as it is, written only when the oracle passes it (the engine writes the run it judged for a
+//! calculation of the same inputs, M2e.11, and runs the pipeline again for any other), and the
+//! shell checks that what was written is the program it shows. Every way to export (the Export tab's two buttons, the program
 //! node's *Export program…*) asks the same; there is no keyboard shortcut for export. A failed
 //! verification still locks export (D57): blocking findings are not cleared by calculating the
 //! same job again.

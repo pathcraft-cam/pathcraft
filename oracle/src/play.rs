@@ -26,7 +26,10 @@ use crate::verify::FileState;
 use crate::verify::InputRef;
 use crate::verify::Run;
 use crate::verify::SnapshotAt;
+use crate::verify::cancelled;
 use pathcraft_gcode as gcode;
+use pathcraft_geom::Cancel;
+use pathcraft_geom::Cancelled;
 use std::sync::Arc;
 
 /// The oracle's stock simulation of a sequence, advanced forward on demand (simulation
@@ -42,6 +45,8 @@ use std::sync::Arc;
 /// - Memory: one stock model, plus the reading of the file it is in (its events). The one
 ///   exception is a file whose reading fails after lines that cut: while in it, the player also
 ///   keeps the stock from before it, because the points from the failure on show that stock.
+/// - [`StockPlayer::advance_to_cancellable`] stops early when its token is set: it then sits at
+///   a point between the two, its stock still bit for bit `stock_snapshots`' there.
 /// - It only moves forward. To go back, keep a clone (a keyframe) and advance from it; clones
 ///   share the program text, the input and the current file's reading.
 #[derive(Clone)]
@@ -83,8 +88,12 @@ struct FileReading {
     needs_start: bool,
 }
 
+/// Lines read between two cancellation checkpoints while entering a file.
+const LINES_PER_CHECK: usize = 4096;
+
 impl FileReading {
-    fn new(run: &Run<'_>, text: &[u8]) -> FileReading {
+    /// `None`: `cancel` was set while it read.
+    fn new(run: &Run<'_>, text: &[u8], cancel: &Cancel) -> Option<FileReading> {
         let mut fr = FileReading {
             events: Vec::new(),
             counts: Vec::new(),
@@ -98,7 +107,7 @@ impl FileReading {
             Ok(r) => r,
             Err(_) => {
                 fr.failed = Some(0);
-                return fr;
+                return Some(fr);
             }
         };
         let mut ok = r.check_end().is_ok();
@@ -108,6 +117,9 @@ impl FileReading {
         loop {
             match r.next_line() {
                 Ok(Some(n)) => {
+                    if n % LINES_PER_CHECK == 0 && cancel.check().is_err() {
+                        return None;
+                    }
                     let k = r.events().len();
                     if k != count {
                         count = k;
@@ -133,7 +145,7 @@ impl FileReading {
             }
         }
         fr.events = r.events().to_vec();
-        fr
+        Some(fr)
     }
 
     /// Whether the file's first `line` lines read without an error.
@@ -171,6 +183,7 @@ impl StockPlayer {
                 &tol,
                 &mut Collector::default(),
                 false,
+                &Cancel::never(),
             );
             run.stock().is_some().then_some(run)
         });
@@ -206,6 +219,22 @@ impl StockPlayer {
     /// line: the whole file). Errors: `at` names no file, or lies before
     /// [`StockPlayer::position`]; the player is then unchanged.
     pub fn advance_to(&mut self, at: SnapshotAt) -> Result<(), Unsupported> {
+        self.advance_to_cancellable(at, &Cancel::never())
+    }
+
+    /// [`StockPlayer::advance_to`] that checks `cancel` between the lines it runs (and every
+    /// few thousand lines while it reads a file it enters). Once the token is set it returns the
+    /// error [`code::CANCELLED`] and stays at the last point it reached, at or after where it
+    /// started and before `at`: [`StockPlayer::position`] says where, its stock is bit for bit
+    /// `stock_snapshots`' at that point, and [`StockPlayer::take_changed`] covers the cells
+    /// changed on the way. It stops only at a point whose stock it holds, so a set token may
+    /// still let it run on to the next such point. Uncancelled, it is
+    /// [`StockPlayer::advance_to`].
+    pub fn advance_to_cancellable(
+        &mut self,
+        at: SnapshotAt,
+        cancel: &Cancel,
+    ) -> Result<(), Unsupported> {
         let bad = |m: String| Unsupported {
             code: code::INVALID_INPUT,
             message: m,
@@ -223,25 +252,31 @@ impl StockPlayer {
                 at.file, at.line, self.pos.file, self.pos.line
             )));
         }
+        cancel.check().map_err(cancelled)?;
         if self.run.is_none() {
             self.pos = at;
             return Ok(());
         }
         while self.pos.file < at.file {
-            self.seek(usize::MAX)?;
+            self.seek(usize::MAX, cancel)?;
+            // The stock before the next file is the stock after this one.
             self.pos = SnapshotAt {
                 file: self.pos.file.saturating_add(1),
                 line: 0,
             };
             self.cur = None;
+            if self.pos < at {
+                cancel.check().map_err(cancelled)?;
+            }
         }
-        self.seek(at.line)?;
+        self.seek(at.line, cancel)?;
         self.pos = at;
         Ok(())
     }
 
-    /// Moves to line `line` of the current file (not before the current line).
-    fn seek(&mut self, line: usize) -> Result<(), Unsupported> {
+    /// Moves to line `line` of the current file (not before the current line). Cancelled, it
+    /// leaves the player at a point it reached on the way (`self.pos` set to it).
+    fn seek(&mut self, line: usize, cancel: &Cancel) -> Result<(), Unsupported> {
         let Some(run) = self.run.as_mut() else {
             return Ok(());
         };
@@ -252,9 +287,12 @@ impl StockPlayer {
                 let Some(file) = self.files.get(self.pos.file) else {
                     return Ok(());
                 };
+                // Read first: a cancel while reading leaves the run untouched.
+                let reading = FileReading::new(run, &file.text, cancel)
+                    .ok_or_else(|| cancelled(Cancelled))?;
                 let st = run.begin_file(self.pos.file, file, &mut col);
                 Current {
-                    reading: Arc::new(FileReading::new(run, &file.text)),
+                    reading: Arc::new(reading),
                     st,
                     applied: 0,
                     start: None,
@@ -263,16 +301,33 @@ impl StockPlayer {
             }
         };
         let reading = Arc::clone(&cur.reading);
+        let from = self.pos.line;
+        let mut stopped = None;
         if reading.reads(line) {
             let k = reading.count(line);
             if k > cur.applied {
                 if cur.applied == 0 && reading.needs_start && cur.start.is_none() {
                     cur.start = Some(Box::new((run.clone(), cur.st.clone())));
                 }
-                for ev in reading.events.get(cur.applied..k).unwrap_or(&[]) {
+                let first = cur.applied;
+                for (j, ev) in reading.events.iter().enumerate().take(k).skip(first) {
+                    // A point to stop at: the line before this event's, past the start, where
+                    // the stock is the events so far (they are all of its lines' events, and its
+                    // lines read).
+                    if j > first {
+                        let before = ev.line.saturating_sub(1);
+                        if before >= from
+                            && reading.count(before) == j
+                            && reading.reads(before)
+                            && cancel.check().is_err()
+                        {
+                            stopped = Some(before);
+                            break;
+                        }
+                    }
                     run.event(&mut cur.st, ev, &mut col);
+                    cur.applied = j + 1;
                 }
-                cur.applied = k;
                 let c = run.changed.take();
                 cur.touched = union_rect(cur.touched, c);
                 self.changed = union_rect(self.changed, c);
@@ -294,6 +349,10 @@ impl StockPlayer {
             self.changed = union_rect(self.changed, cur.touched.take());
         }
         self.cur = Some(cur);
+        if let Some(line) = stopped {
+            self.pos.line = line;
+            return Err(cancelled(Cancelled));
+        }
         Ok(())
     }
 }

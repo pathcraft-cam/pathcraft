@@ -11,6 +11,8 @@ use crate::code;
 use crate::load::Loaded;
 use crate::load::PartGeom;
 use crate::load::load_part;
+use crate::load::sibling;
+use crate::plan_cache;
 use pathcraft_geom::Aabb3;
 use pathcraft_geom::Pose;
 use pathcraft_geom::UnitVec3;
@@ -61,7 +63,14 @@ pub(crate) struct Generated {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// What the oracle's stretch is called while it runs ([`crate::Cancel::unchecked`]): a cancel
+/// takes effect after it.
+pub const VERIFICATION: &str = "the verification";
+
 pub(crate) fn strategy_error(loaded: &Loaded, e: StrategyError) -> CommandError {
+    if e.code == code::CANCELLED {
+        return crate::cancelled();
+    }
     CommandError::new(e.code, e.message).at(loaded.locate(&e.pointer))
 }
 
@@ -94,6 +103,7 @@ pub(crate) fn load_parts(
 ) -> Result<BTreeMap<String, PartGeom>, CommandError> {
     let mut parts = BTreeMap::new();
     for (i, part) in loaded.job.parts.iter().enumerate() {
+        ctx.checkpoint()?;
         let (mesh, d) = load_part(ctx, loaded, i, part, true)?;
         diagnostics.extend(d);
         parts.insert(part.id.clone(), mesh);
@@ -159,7 +169,7 @@ pub(crate) fn generate(
 
     let feed_limits = job.resolve_machine(&ctx.machines).map(feed_limits);
     // The 3D parts in the workpiece frame, moved once for every operation that machines them.
-    let mut solids: BTreeMap<String, std::sync::Arc<Mesh>> = BTreeMap::new();
+    let mut solids: BTreeMap<String, Arc<Mesh>> = BTreeMap::new();
 
     let start = start_pose(&first);
     let mut at = start;
@@ -167,8 +177,16 @@ pub(crate) fn generate(
     let mut summaries = Vec::new();
     let mut current_tool: Option<String> = None;
     // What the enabled operations before the current one cut, in order: the in-process
-    // material each strategy gets (architecture §3). Shared, never copied.
+    // material each strategy that reads it gets (architecture §3), shared by them; kept only
+    // when an operation of the setup reads it (a cut copies its plan's chains, which the plan
+    // cache holds too).
     let mut cuts: Vec<Arc<Cut>> = Vec::new();
+    let any_reads = setup
+        .operations
+        .iter()
+        .any(|o| o.enabled && pathcraft_strategy::reads_material(&o.kind));
+    // The plan keys of the enabled operations so far (`plan_cache`): the material's.
+    let mut keys: Vec<plan_cache::Key> = Vec::new();
     for (j, op) in setup.operations.iter().enumerate() {
         if !op.enabled {
             diagnostics.push(Diagnostic::new(
@@ -181,40 +199,72 @@ pub(crate) fn generate(
             ));
             continue;
         }
+        ctx.checkpoint()?;
         let fail = |e: StrategyError| strategy_error(loaded, e);
         let mut c = Context::from_job(job, setup_index, j, &bbox).map_err(fail)?;
-        if let Some((id, p)) = op_part(job, op).and_then(|id| parts.get(id).map(|p| (id, p))) {
-            c.planar = planar_in_workpiece(p, c.wcs_origin).map_err(|e| {
-                CommandError::new(
-                    code::INVALID_JOB,
-                    format!("the drawing in the workpiece frame: {e}"),
-                )
-                .at(loaded.locate(&format!("{}/geometry/part", c.op_pointer)))
-            })?;
-            if let PartGeom::Solid(m) = p
-                && op.kind.needs_solid()
-            {
-                let solid = match solids.get(id) {
-                    Some(s) => std::sync::Arc::clone(s),
-                    None => {
-                        let s = std::sync::Arc::new(solid_in_workpiece(m, c.wcs_origin).map_err(
-                            |e| e.at(loaded.locate(&format!("{}/geometry/part", c.op_pointer))),
-                        )?);
-                        solids.insert(id.to_owned(), std::sync::Arc::clone(&s));
-                        s
+        c.cancel = ctx.cancel.clone();
+        let reads = pathcraft_strategy::reads_material(&op.kind);
+        let part = op_part(job, op).and_then(|id| parts.get(id).map(|p| (id, p)));
+        let source = part
+            .and_then(|(id, _)| job.parts.iter().find(|p| p.id == id))
+            .map(|p| (sibling(loaded.path.as_deref(), &p.source.path), p));
+        let key = plan_cache::key(
+            &op.kind,
+            &c,
+            source
+                .as_ref()
+                .map(|(path, part)| plan_cache::PartSource { path, part })
+                .as_ref(),
+            reads.then_some(keys.as_slice()),
+        );
+        let plan = match ctx.session.plan_cache.get(&key) {
+            Some(plan) => plan,
+            None => {
+                if let Some((id, p)) = part {
+                    c.planar = planar_in_workpiece(p, c.wcs_origin).map_err(|e| {
+                        CommandError::new(
+                            code::INVALID_JOB,
+                            format!("the drawing in the workpiece frame: {e}"),
+                        )
+                        .at(loaded.locate(&format!("{}/geometry/part", c.op_pointer)))
+                    })?;
+                    if let PartGeom::Solid(m) = p
+                        && op.kind.needs_solid()
+                    {
+                        let solid = match solids.get(id) {
+                            Some(s) => Arc::clone(s),
+                            None => {
+                                let s =
+                                    Arc::new(solid_in_workpiece(m, c.wcs_origin).map_err(|e| {
+                                        e.at(loaded
+                                            .locate(&format!("{}/geometry/part", c.op_pointer)))
+                                    })?);
+                                solids.insert(id.to_owned(), Arc::clone(&s));
+                                s
+                            }
+                        };
+                        c.solid = Some(solid);
                     }
-                };
-                c.solid = Some(solid);
+                }
+                // Only an operation that reads the material gets it, so a plan of any other
+                // is the same whatever came before it (its key leaves the material out).
+                if reads {
+                    c.material = Some(Arc::new(InProcess::new(
+                        c.op_pointer.clone(),
+                        c.stock,
+                        cuts.clone(),
+                    )));
+                }
+                #[cfg(test)]
+                tests_hook::record(&op.id, &c);
+                let plan = Arc::new(pathcraft_strategy::plan(&op.kind, &c).map_err(fail)?);
+                // A plan is kept only when it ran to its end before any cancel.
+                ctx.checkpoint()?;
+                ctx.session.plan_cache.insert(key, &plan);
+                plan
             }
-        }
-        c.material = Some(Arc::new(InProcess::new(
-            c.op_pointer.clone(),
-            c.stock,
-            cuts.clone(),
-        )));
-        #[cfg(test)]
-        tests_hook::record(&op.id, &c);
-        let plan = pathcraft_strategy::plan(&op.kind, &c).map_err(fail)?;
+        };
+        keys.push(key);
         for d in &plan.diagnostics {
             let severity = match d.severity {
                 pathcraft_strategy::Severity::Warning => Severity::Warning,
@@ -237,6 +287,7 @@ pub(crate) fn generate(
             tool_radius: c.tool.effective_diameter() / 2.0,
         };
         let mut linked = pathcraft_linking::link(&plan.toolpath, &params, at).map_err(fail)?;
+        ctx.checkpoint()?;
         if let Some(limits) = &feed_limits {
             let lowered = pathcraft_linking::limit_feeds(&mut linked.items, at.p, limits);
             if let Some(d) = feed_limited_note(loaded, &c.op_pointer, &op.id, &lowered) {
@@ -266,11 +317,13 @@ pub(crate) fn generate(
         ));
         items.extend(linked.items);
         at = linked.end;
-        cuts.push(Arc::new(Cut {
-            op_pointer: c.op_pointer.clone(),
-            tool: c.tool.clone(),
-            toolpath: plan.toolpath,
-        }));
+        if any_reads {
+            cuts.push(Arc::new(Cut {
+                op_pointer: c.op_pointer.clone(),
+                tool: c.tool.clone(),
+                toolpath: plan.toolpath.clone(),
+            }));
+        }
         blocks.push(Block {
             source: OpRef {
                 op_id: op.id.clone(),
@@ -1014,6 +1067,7 @@ pub(crate) fn check_setup(
         },
         dialect,
     ) = post_mapped(loaded, machine, &g)?;
+    ctx.checkpoint()?;
     let (input, note) = verify_input(
         loaded,
         machine,
@@ -1022,10 +1076,17 @@ pub(crate) fn check_setup(
         &g.parts,
         g.start,
     )?;
-    let judged = crate::verified::judge(
-        posted.into_iter().map(|f| (f.tool, f.text)).collect(),
-        &input,
-    );
+    ctx.checkpoint()?;
+    // The oracle and the verification part are no generator code and check no token (D33): a
+    // cancel while they run takes effect when they return, and their result is discarded.
+    let judged = {
+        let _oracle = ctx.cancel.unchecked(VERIFICATION);
+        crate::verified::judge(
+            posted.into_iter().map(|f| (f.tool, f.text)).collect(),
+            &input,
+        )
+    };
+    ctx.checkpoint()?;
     g.diagnostics.push(note);
     Ok(Checked {
         generated: g,
@@ -1081,6 +1142,7 @@ pub(crate) fn check_files(
     let machine = machine(ctx, loaded)?;
     let start = Pose::new(Vec3::new(0.0, 0.0, context.safe_z), UnitVec3::Z);
     let (input, note) = verify_input(loaded, machine, setup, &context, &parts, start)?;
+    ctx.checkpoint()?;
     diagnostics.push(note);
     let mut files = Vec::new();
     for (i, path) in gcode.iter().enumerate() {
@@ -1090,7 +1152,11 @@ pub(crate) fn check_files(
             tool: tools.get(i).copied(),
         });
     }
-    let (report, stock) = pathcraft_oracle::verify_sequence_with_stock(&files, &input);
+    let (report, stock) = {
+        let _oracle = ctx.cancel.unchecked(VERIFICATION);
+        pathcraft_oracle::verify_sequence_with_stock(&files, &input)
+    };
+    ctx.checkpoint()?;
     diagnostics.extend(report_diagnostics(&report, gcode));
     Ok(CheckedFiles {
         input,

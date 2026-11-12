@@ -18,7 +18,6 @@ use crate::load::JobSource;
 use crate::load::load_job;
 use crate::pipeline;
 use crate::sim;
-use crate::sim::Simulation;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
@@ -297,22 +296,13 @@ fn simulation(
         .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no setup"))?;
     let key = (loaded.label(), setup_id.clone());
     if !ctx.session.simulations.contains_key(&key) {
-        let c = pipeline::check_setup(ctx, &loaded, Some(&setup_id))?;
-        diagnostics.extend(c.generated.diagnostics);
-        let (files, pass, final_stock) = c.judged.playback_parts();
+        // A judged run of the same inputs (`sim.render_png` made one) is reused (M2e.11).
+        let c = crate::reuse::checked(ctx, &loaded, Some(&setup_id))?;
+        diagnostics.extend(c.generated.diagnostics.iter().cloned());
         let limits = crate::cycle_time::Limits::of_machine(pipeline::machine(ctx, &loaded)?);
-        ctx.session.simulations.insert(
-            key.clone(),
-            Simulation {
-                setup: setup_id.clone(),
-                files: files.into(),
-                input: std::sync::Arc::new(c.input),
-                pass,
-                final_stock,
-                limits,
-                play: None,
-            },
-        );
+        ctx.session
+            .simulations
+            .insert(key.clone(), c.simulation(limits));
         diagnostics.push(Diagnostic::new(
             Severity::Info,
             "simulated",
@@ -339,8 +329,9 @@ impl Command for Stock {
             body: "Uses the programs the last `job.run` of this session posted and the oracle \
                    judged for the job source (`path`, `session` or inline) and setup, passed or \
                    not; when there are none, it runs the pipeline of `job.run` first (generate, \
-                   post, verify; nothing is written) and keeps the result. A step is a line with \
-                   at least one move, over the files in order; `at: k` is the stock after the \
+                   post, verify; nothing is written), or takes the run the session judged for the \
+                   same inputs, and keeps the result. A step is a line with at least one move, \
+                   over the files in order; `at: k` is the stock after the \
                    first k steps: the oracle's own final stock of the program cut off after that \
                    line, so playback shows what the oracle checked, never the preview. `at_many` \
                    asks for more stocks (in `stocks`) in the same pass: the oracle sweeps the \

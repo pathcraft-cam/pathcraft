@@ -30,6 +30,12 @@
 //! oracle.md §2 step 4 defines it; a flat structuring element as the union of its row
 //! segments.
 
+use pathcraft_geom::Cancel;
+use pathcraft_geom::Cancelled;
+
+/// Cells asked of [`closing_profile`] between two cancellation checkpoints.
+const CELLS_PER_CHECK: usize = 256;
+
 /// A rectangle of cells, half-open: columns `i0..i1`, rows `j0..j1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Window {
@@ -127,14 +133,21 @@ impl Op {
 ///
 /// Per source row, the window `op` of half-width `w` grows one width at a time
 /// (`H_w[i] = op(H_{w−1}[i], row[i−w], row[i+w])`), and each row offset `dj` whose span has that
-/// width folds it into output row `j − dj`.
-pub fn disc_filter(src: &[f64], sw: Window, out: Window, d: &[(i64, i64)], op: Op) -> Vec<f64> {
+/// width folds it into output row `j − dj`. It checks `cancel` once per source row.
+pub fn disc_filter(
+    src: &[f64],
+    sw: Window,
+    out: Window,
+    d: &[(i64, i64)],
+    op: Op,
+    cancel: &Cancel,
+) -> Result<Vec<f64>, Cancelled> {
     let (ow, oh) = (out.width(), out.height());
     let mut res = vec![op.identity(); ow.saturating_mul(oh)];
     let n = sw.width();
     // Output columns as positions in the source rows (out lies within sw).
     if ow == 0 || oh == 0 || n == 0 || out.i0 < sw.i0 || out.i1 > sw.i1 {
-        return res;
+        return Ok(res);
     }
     let (lo, hi) = (out.i0 - sw.i0, out.i1 - sw.i0);
     let max_w = d
@@ -156,6 +169,7 @@ pub fn disc_filter(src: &[f64], sw: Window, out: Window, d: &[(i64, i64)], op: O
     };
     let mut h = vec![0.0; ow];
     for sj in 0..sw.height() {
+        cancel.check()?;
         let a0 = sj.saturating_mul(n);
         let Some(row) = src.get(a0..a0.saturating_add(n)) else {
             continue;
@@ -194,7 +208,7 @@ pub fn disc_filter(src: &[f64], sw: Window, out: Window, d: &[(i64, i64)], op: O
             }
         }
     }
-    res
+    Ok(res)
 }
 
 /// The flat-cutter closing of `target` (row-major over an `nx × ny` grid) on window `win`:
@@ -207,18 +221,35 @@ pub fn closing_flat(
     radius: f64,
     win: Window,
 ) -> Vec<f64> {
+    // A token never set never stops it.
+    closing_flat_cancellable(target, nx, ny, cell, radius, win, &Cancel::never())
+        .unwrap_or_default()
+}
+
+/// [`closing_flat`] that checks `cancel` once per row it filters: `Err(Cancelled)` once it is
+/// set, else exactly [`closing_flat`]'s result.
+pub fn closing_flat_cancellable(
+    target: &dyn Fn(usize, usize) -> f64,
+    nx: usize,
+    ny: usize,
+    cell: f64,
+    radius: f64,
+    win: Window,
+    cancel: &Cancel,
+) -> Result<Vec<f64>, Cancelled> {
     let d = disc(radius, cell);
     let dd = disc(radius + half_diagonal(cell), cell);
     let drop_win = win.grown(reach(&d), nx, ny);
     let src_win = drop_win.grown(reach(&dd), nx, ny);
     let mut src = Vec::with_capacity(src_win.cells());
     for j in src_win.j0..src_win.j1 {
+        cancel.check()?;
         for i in src_win.i0..src_win.i1 {
             src.push(target(i, j));
         }
     }
-    let drop = disc_filter(&src, src_win, drop_win, &dd, Op::Max);
-    disc_filter(&drop, drop_win, win, &d, Op::Min)
+    let drop = disc_filter(&src, src_win, drop_win, &dd, Op::Max, cancel)?;
+    disc_filter(&drop, drop_win, win, &d, Op::Min, cancel)
 }
 
 /// Half the cell diagonal (see the module note).
@@ -308,6 +339,25 @@ pub fn closing_profile(
     cells: &[(usize, usize)],
     work: &mut u64,
 ) -> Vec<Option<f64>> {
+    // A token never set never stops it.
+    closing_profile_cancellable(target, nx, ny, cell, shape, cells, work, &Cancel::never())
+        .unwrap_or_default()
+}
+
+/// [`closing_profile`] that checks `cancel` once per row it filters and every few hundred
+/// cells it is asked for: `Err(Cancelled)` once it is set, else exactly [`closing_profile`]'s
+/// result.
+#[allow(clippy::too_many_arguments)]
+pub fn closing_profile_cancellable(
+    target: &dyn Fn(usize, usize) -> f64,
+    nx: usize,
+    ny: usize,
+    cell: f64,
+    shape: &crate::profile::CutterShape,
+    cells: &[(usize, usize)],
+    work: &mut u64,
+    cancel: &Cancel,
+) -> Result<Vec<Option<f64>>, Cancelled> {
     let r = shape.radius();
     let h = half_diagonal(cell);
     let prof = |rho: f64| crate::profile::height(shape, rho.clamp(0.0, r)).unwrap_or(0.0);
@@ -321,7 +371,7 @@ pub fn closing_profile(
         cells.iter().map(|c| c.1).min(),
         cells.iter().map(|c| c.1).max(),
     ) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let win = Window {
         i0,
@@ -335,25 +385,30 @@ pub fn closing_profile(
     let src_win = drop_win.grown(reach(&d_rh), nx, ny);
     let mut src = Vec::with_capacity(src_win.cells());
     for j in src_win.j0..src_win.j1 {
+        cancel.check()?;
         for i in src_win.i0..src_win.i1 {
             src.push(target(i, j));
         }
     }
     // Bounds: the flat dilation of the target over D_{R+h} at every drop cell, and the flat
     // erosion of the target over D_R at every asked cell (drop[p] ≥ target[p]).
-    let dil = disc_filter(&src, src_win, drop_win, &d_rh, Op::Max);
+    let dil = disc_filter(&src, src_win, drop_win, &d_rh, Op::Max, cancel)?;
     let tgt_drop: Vec<f64> = (drop_win.j0..drop_win.j1)
         .flat_map(|j| (drop_win.i0..drop_win.i1).map(move |i| (i, j)))
         .map(|(i, j)| target(i, j))
         .collect();
-    let ero = disc_filter(&tgt_drop, drop_win, win, &d_r, Op::Min);
+    cancel.check()?;
+    let ero = disc_filter(&tgt_drop, drop_win, win, &d_r, Op::Min, cancel)?;
     let mut drop_memo: Vec<f64> = vec![f64::NAN; drop_win.cells()];
     let at = |w: &Window, i: i64, j: i64| -> Option<usize> {
         (i >= w.i0 as i64 && i < w.i1 as i64 && j >= w.j0 as i64 && j < w.j1 as i64)
             .then(|| (j as usize - w.j0) * w.width() + (i as usize - w.i0))
     };
     let mut out = Vec::with_capacity(cells.len());
-    for &(ci, cj) in cells {
+    for (n, &(ci, cj)) in cells.iter().enumerate() {
+        if n % CELLS_PER_CHECK == 0 {
+            cancel.check()?;
+        }
         if *work == 0 {
             out.push(None);
             continue;
@@ -408,7 +463,7 @@ pub fn closing_profile(
         }
         out.push(ok.then_some(best));
     }
-    out
+    Ok(out)
 }
 
 /// The reference for [`closing_profile`]: the same terms by plain loops (tests only; slow).

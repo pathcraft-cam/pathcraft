@@ -22,6 +22,7 @@ pub mod engagement;
 pub mod facing;
 pub mod feed;
 pub mod material;
+pub mod par;
 pub mod planar;
 pub mod pocket;
 pub mod profile;
@@ -34,6 +35,8 @@ pub mod zlevel;
 
 pub use context::Context;
 pub use context::SetupFrame;
+pub use context::cancelled;
+pub use context::checkpoint;
 pub use context::setup_frame;
 use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec3;
@@ -260,6 +263,19 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
         OpKind::Dropcutter(d) => dropcutter::plan(&dropcutter::Raster::of(d), ctx, solid(ctx)?),
         OpKind::Waterline(w) => waterline::plan(&waterline::Waterline::of(w), ctx, solid(ctx)?),
         OpKind::Zlevel(z) => zlevel::plan(&zlevel::ZLevel::of(z), ctx, solid(ctx)?),
+    }
+}
+
+/// Whether planning `kind` reads the in-process material (`Context::material`): rest machining
+/// (`pocket`, `dropcutter`, `zlevel` with `rest`) and a pocket's feed modulation. Every other
+/// plan is the same with or without it; the engine gives the material only to these, so a
+/// cached plan of the others needs no key of the earlier operations (architecture §9 "Reuse").
+pub fn reads_material(kind: &OpKind) -> bool {
+    match kind {
+        OpKind::Facing(_) | OpKind::Profile(_) | OpKind::Drill(_) | OpKind::Waterline(_) => false,
+        OpKind::Pocket(p) => p.rest || p.feed_modulation,
+        OpKind::Dropcutter(d) => d.rest,
+        OpKind::Zlevel(z) => z.rest,
     }
 }
 

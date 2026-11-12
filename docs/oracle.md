@@ -193,6 +193,15 @@ pub trait HeightField: StockModel {
      reads it once; each call then costs the moves it runs. Memory is one stock model and the
      current file's events, plus, only inside a file whose reading fails after lines that cut,
      the stock from before that file.
+   * **Cancellation** (issue #213): `verify_sequence_cancellable`, `stock_snapshots_cancellable`
+     and `StockPlayer::advance_to_cancellable` take the command's `geom::Cancel` token. They
+     check it between moves, between the pieces of a long move, and every few thousand cells or
+     items in the comparison with the part. Once the token is set, a verification returns
+     `Cancelled` and never a report, so a part-way verification cannot read as a pass. A
+     snapshot call returns the error `cancelled` and never a stock. A player stops only at a
+     line whose stock it holds, between where it was and where it was going; `position()` says
+     where it stopped, and the stock there is the snapshots' stock. A checkpoint only reads the
+     token, so an uncancelled call returns exactly what the plain form returns.
    * **Rapids** (G0) are checked conservatively, because some controllers move axes
      independently ("dog-leg") rather than in a straight line. The tool is swept over the
      axis-aligned box spanned by start and end, at the *lower* of the two Z values, without

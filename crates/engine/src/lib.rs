@@ -23,14 +23,18 @@ pub mod edit;
 pub mod explain;
 mod load;
 pub use load::PartGeom;
+pub mod parts_cache;
 mod pipeline;
+pub mod plan_cache;
 pub mod play;
 pub mod preview;
+pub mod reuse;
 pub mod sha256;
 pub mod sim;
 pub mod transform;
 mod verified;
 
+pub use pathcraft_geom::Cancel;
 use pathcraft_job::Machine;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -185,6 +189,14 @@ impl CommandError {
     }
 }
 
+/// The error of a command stopped by its cancellation token ([`Ctx::cancel`]).
+pub fn cancelled() -> CommandError {
+    CommandError::new(
+        code::CANCELLED,
+        "the command was cancelled; it changed nothing and wrote nothing",
+    )
+}
+
 impl fmt::Display for CommandError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}: {}", self.code, self.message)
@@ -218,6 +230,24 @@ pub struct Session {
     /// The programs the last `job.run` posted and the oracle judged, by job source (as
     /// `programs`) and setup id, for simulation playback (`sim.stock`).
     pub simulations: BTreeMap<(String, String), sim::Simulation>,
+    /// The last judged run per job source and setup, reused on identical inputs (M2e.11).
+    pub runs: reuse::Runs,
+    /// Imported parts, reused while their file and placement are the same (M2e.11).
+    pub part_cache: parts_cache::Parts,
+    /// Strategy plans, reused by an operation whose strategy inputs are the same (M2e.13).
+    pub plan_cache: plan_cache::Plans,
+}
+
+impl Session {
+    /// How many part imports this session ran; the others came from its cache (M2e.11).
+    pub fn part_imports(&self) -> u64 {
+        self.part_cache.imports()
+    }
+
+    /// How many operations this session planned; the others took a kept plan (M2e.13).
+    pub fn plans_made(&self) -> u64 {
+        self.plan_cache.planned()
+    }
 }
 
 pub struct Ctx {
@@ -225,6 +255,11 @@ pub struct Ctx {
     pub host: Box<dyn Host>,
     /// The machine library by id (loaded by the front end).
     pub machines: BTreeMap<String, Machine>,
+    /// The running command's cancellation token (M2e.9, `geom::cancel`): a front end that can
+    /// cancel sets a fresh one before each command and may set it from another thread while the
+    /// command runs. Never set by default. A command stopped by it returns `cancelled` and has
+    /// changed nothing and written nothing ([`Ctx::checkpoint`]).
+    pub cancel: Cancel,
 }
 
 impl Ctx {
@@ -233,7 +268,16 @@ impl Ctx {
             session: Session::default(),
             host,
             machines,
+            cancel: Cancel::never(),
         }
+    }
+
+    /// A checkpoint of the running command: `cancelled` once its token is set. Commands check
+    /// only before they change the session or write a file, so a cancelled command leaves both
+    /// as they were.
+    #[track_caller]
+    pub fn checkpoint(&self) -> Result<(), CommandError> {
+        self.cancel.check().map_err(|_| cancelled())
     }
 
     /// Reads a file through the host; errors carry the path.
@@ -431,3 +475,8 @@ mod feed_tests;
 
 #[cfg(test)]
 mod rest_tests;
+
+#[cfg(test)]
+mod cancel_tests;
+#[cfg(test)]
+mod reuse_tests;

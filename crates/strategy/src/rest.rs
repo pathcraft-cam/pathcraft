@@ -7,13 +7,22 @@
 //! smaller set is the material left behind (or left over) in corners and necks. Its pieces lie
 //! where the two boundaries part; each is found from boundary samples and measured by sampling
 //! a grid around it.
+//!
+//! The grid is decided row by row: each boundary's crossings of a row's line are computed once
+//! and sorted, and a sample lies inside a boundary when an odd number of them lie right of it.
+//! That is the crossing-number test of [`Region::contains`] (Haines, "Point in Polygon
+//! Strategies", Graphics Gems IV, 1994) on the same crossings, so every sample is decided as that
+//! test decides it.
 
 use crate::Diagnostic;
 use crate::Severity;
 use crate::code;
 use pathcraft_geom::Aabb2;
+use pathcraft_geom::Cancel;
+use pathcraft_geom::Cancelled;
 use pathcraft_geom::GeomError;
 use pathcraft_geom::OffsetLimits;
+use pathcraft_geom::Polyline;
 use pathcraft_geom::Region;
 use pathcraft_geom::Vec2;
 
@@ -26,6 +35,8 @@ const CELL: f64 = 0.05;
 const MAX_GRID: usize = 512;
 /// At most this many pieces are reported one by one; the rest are counted.
 const MAX_REPORTED: usize = 20;
+/// Boundary points searched between two checks of the cancellation token.
+const CHECK_POINTS: usize = 16;
 
 /// The opening of `target` by a disc of radius `r`: what a tool of radius r inside it reaches.
 pub fn opening(target: &[Region], r: f64) -> Result<Vec<Region>, GeomError> {
@@ -48,10 +59,6 @@ pub fn closing(target: &[Region], r: f64) -> Result<Vec<Region>, GeomError> {
         }
     }
     Ok(out)
-}
-
-fn contains(set: &[Region], p: Vec2) -> bool {
-    set.iter().any(|r| r.contains(p))
 }
 
 /// Boundary points of `set`: vertices and segment midpoints of a fine linearisation.
@@ -96,14 +103,25 @@ fn near_any(rings: &[Vec<Vec2>], p: Vec2) -> bool {
 }
 
 /// The pieces of `larger` minus `smaller` (with `smaller` ⊆ `larger`): for each, a point inside
-/// it and its area. `reach` widens the measuring box around a piece's boundary samples.
-pub fn pieces(larger: &[Region], smaller: &[Region], reach: f64) -> Vec<(Vec2, f64)> {
+/// it and its area. `reach` widens the measuring box around a piece's boundary samples. The
+/// search takes seconds on a large level of Z-level roughing, so it checks `cancel` as it goes
+/// (M2e.9).
+pub fn pieces(
+    larger: &[Region],
+    smaller: &[Region],
+    reach: f64,
+    cancel: &Cancel,
+) -> Result<Vec<(Vec2, f64)>, Cancelled> {
     let large_b = boundary_points(larger);
     let small_b = boundary_points(smaller);
     // Runs of consecutive boundary points of `larger` that are off `smaller`'s boundary.
     let mut clusters: Vec<Vec<Vec2>> = Vec::new();
     for ring in &large_b {
-        let off: Vec<bool> = ring.iter().map(|p| !near_any(&small_b, *p)).collect();
+        let mut off: Vec<bool> = Vec::with_capacity(ring.len());
+        for chunk in ring.chunks(CHECK_POINTS) {
+            cancel.check()?;
+            off.extend(chunk.iter().map(|p| !near_any(&small_b, *p)));
+        }
         if !off.iter().any(|&o| o) {
             continue;
         }
@@ -138,23 +156,114 @@ pub fn pieces(larger: &[Region], smaller: &[Region], reach: f64) -> Vec<(Vec2, f
             ((size.x / CELL).ceil() as usize).clamp(16, MAX_GRID),
             ((size.y / CELL).ceil() as usize).clamp(16, MAX_GRID),
         );
-        let cell = Vec2::new(size.x / nx as f64, size.y / ny as f64);
+        let grid = Grid {
+            min: bb.min,
+            cell: Vec2::new(size.x / nx as f64, size.y / ny as f64),
+            nx,
+            ny,
+        };
+        let mask = grid.mask(larger, smaller, cancel)?;
+        // Summed column by column: the centre's last bits depend on the order.
         let mut hits = 0usize;
         let mut sum = Vec2::ZERO;
         for i in 0..nx {
             for j in 0..ny {
-                let p = bb.min + Vec2::new(cell.x * (i as f64 + 0.5), cell.y * (j as f64 + 0.5));
-                if contains(larger, p) && !contains(smaller, p) {
+                if mask.get(j * nx + i) == Some(&true) {
                     hits += 1;
-                    sum = sum + p;
+                    sum = sum + grid.sample(i, j);
                 }
             }
         }
         if hits > 0 {
-            out.push((sum * (1.0 / hits as f64), hits as f64 * cell.x * cell.y));
+            let area = hits as f64 * grid.cell.x * grid.cell.y;
+            out.push((sum * (1.0 / hits as f64), area));
         }
     }
-    out
+    Ok(out)
+}
+
+/// The sample grid around one piece: `nx` × `ny` cells of size `cell` from `min`, sampled at
+/// their centres.
+struct Grid {
+    min: Vec2,
+    cell: Vec2,
+    nx: usize,
+    ny: usize,
+}
+
+impl Grid {
+    /// The centre of cell (i, j). Its y depends on `j` alone, so a row shares one line.
+    fn sample(&self, i: usize, j: usize) -> Vec2 {
+        self.min
+            + Vec2::new(
+                self.cell.x * (i as f64 + 0.5),
+                self.cell.y * (j as f64 + 0.5),
+            )
+    }
+
+    /// Whether each sample lies in `larger` and not in `smaller`, row by row (index j·nx + i),
+    /// checking `cancel` before each row.
+    fn mask(
+        &self,
+        larger: &[Region],
+        smaller: &[Region],
+        cancel: &Cancel,
+    ) -> Result<Vec<bool>, Cancelled> {
+        let mut mask = Vec::with_capacity(self.nx.saturating_mul(self.ny));
+        for j in 0..self.ny {
+            cancel.check()?;
+            let y = self.sample(0, j).y;
+            let large = RowCrossings::new(larger, y);
+            let small = RowCrossings::new(smaller, y);
+            mask.extend((0..self.nx).map(|i| {
+                let x = self.sample(i, j).x;
+                large.contains(x) && !small.contains(x)
+            }));
+        }
+        Ok(mask)
+    }
+}
+
+/// A set of regions along the line at one height: for each region whose outer boundary crosses
+/// the line, that boundary's crossings and those of each hole that crosses it, each sorted. A
+/// boundary without crossings contains no point of the line.
+struct RowCrossings(Vec<(Vec<f64>, Vec<Vec<f64>>)>);
+
+impl RowCrossings {
+    fn new(set: &[Region], y: f64) -> Self {
+        let sorted = |b: &Polyline| {
+            let mut xs = Vec::new();
+            b.row_crossings(y, &mut xs);
+            xs.sort_by(f64::total_cmp);
+            xs
+        };
+        RowCrossings(
+            set.iter()
+                .filter_map(|r| {
+                    let outer = sorted(r.outer());
+                    (!outer.is_empty()).then(|| {
+                        let holes = r.holes().iter().map(sorted);
+                        (outer, holes.filter(|h| !h.is_empty()).collect())
+                    })
+                })
+                .collect(),
+        )
+    }
+
+    /// Whether the set contains the point at `x` on the line, as [`Region::contains`] decides.
+    fn contains(&self, x: f64) -> bool {
+        self.0.iter().any(|(outer, holes)| {
+            odd_right_of(outer, x) && !holes.iter().any(|h| odd_right_of(h, x))
+        })
+    }
+}
+
+/// Whether an odd number of the sorted crossings `xs` are greater than `x`. `xs` holds no NaN,
+/// so the crossings not greater than `x` form a prefix (all of them when `x` is NaN, as the
+/// point test counts none then).
+fn odd_right_of(xs: &[f64], x: f64) -> bool {
+    let not_right = xs.partition_point(|c| c.partial_cmp(&x) != Some(std::cmp::Ordering::Greater));
+    xs.len().saturating_sub(not_right) % 2 == 1
 }
 
 /// Warnings for the pieces larger than [`MIN_AREA`]: what the tool leaves in corners and necks.
@@ -204,6 +313,245 @@ mod tests {
         .unwrap()
     }
 
+    /// The per-sample test the rows stand for: every sample against every boundary segment.
+    fn mask_per_sample(grid: &Grid, larger: &[Region], smaller: &[Region]) -> Vec<bool> {
+        let contains = |set: &[Region], p: Vec2| set.iter().any(|r| r.contains(p));
+        let mut out = Vec::new();
+        for j in 0..grid.ny {
+            for i in 0..grid.nx {
+                let p = grid.sample(i, j);
+                out.push(contains(larger, p) && !contains(smaller, p));
+            }
+        }
+        out
+    }
+
+    /// SplitMix64 (Steele, Lea, Flood, "Fast splittable pseudorandom number generators",
+    /// OOPSLA 2014): a fixed seed gives the same cases on every run.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        }
+
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n as u64) as usize
+        }
+
+        fn unit(&mut self) -> f64 {
+            (self.next() >> 11) as f64 / (1u64 << 53) as f64
+        }
+
+        /// A coordinate on the half-millimetre lattice in [0, 8].
+        fn lattice(&mut self) -> f64 {
+            self.below(17) as f64 * 0.5
+        }
+    }
+
+    fn closed(vs: Vec<Vertex>) -> Option<Polyline> {
+        Polyline::new(vs, true).ok()
+    }
+
+    /// A circle through two lattice points: its top and bottom lie on the lattice too.
+    fn circle(c: Vec2, r: f64) -> Option<Polyline> {
+        closed(vec![
+            Vertex::arc(c - v(r, 0.0), 1.0),
+            Vertex::arc(c + v(r, 0.0), 1.0),
+        ])
+    }
+
+    /// A boundary of lattice vertices (many on sample rows and columns, some edges horizontal),
+    /// a circle, or a star of off-lattice vertices; its segments are lines and arcs of assorted
+    /// bulges, half circles among them (tangent to a lattice row at their extremes).
+    fn random_boundary(rng: &mut Rng) -> Option<Polyline> {
+        const BULGES: [f64; 8] = [
+            1.0,
+            -1.0,
+            0.5,
+            -0.5,
+            0.25,
+            -0.25,
+            0.414_213_562_373_095_1,
+            -2.0,
+        ];
+        let bulge = |rng: &mut Rng| match rng.below(3) {
+            0 => BULGES[rng.below(BULGES.len())],
+            1 => rng.unit() * 1.6 - 0.8,
+            _ => 0.0,
+        };
+        match rng.below(5) {
+            0 => {
+                let c = v(rng.lattice(), rng.lattice());
+                circle(c, 0.5 * (1 + rng.below(6)) as f64)
+            }
+            1 => {
+                let c = v(rng.lattice(), rng.lattice());
+                let n = 3 + rng.below(8);
+                let vs = (0..n)
+                    .map(|k| {
+                        let t = 2.0 * m::PI * k as f64 / n as f64;
+                        let r = 0.5 + 3.0 * rng.unit();
+                        Vertex::arc(c + v(m::cos(t), m::sin(t)) * r, bulge(rng))
+                    })
+                    .collect();
+                closed(vs)
+            }
+            _ => {
+                let n = 3 + rng.below(7);
+                let vs = (0..n)
+                    .map(|_| Vertex::arc(v(rng.lattice(), rng.lattice()), bulge(rng)))
+                    .collect();
+                closed(vs)
+            }
+        }
+    }
+
+    fn random_set(rng: &mut Rng) -> Vec<Region> {
+        let mut set = Vec::new();
+        for _ in 0..1 + rng.below(3) {
+            let Some(outer) = random_boundary(rng) else {
+                continue;
+            };
+            let holes = (0..rng.below(3))
+                .filter_map(|_| random_boundary(rng))
+                .collect();
+            if let Ok(r) = Region::new(outer, holes) {
+                set.push(r);
+            }
+        }
+        set
+    }
+
+    /// Samples on the half-millimetre lattice (exactly on vertices, horizontal edges and the
+    /// extremes of half circles), or on a grid of arbitrary origin and pitch.
+    fn random_grid(rng: &mut Rng) -> Grid {
+        if rng.below(2) == 0 {
+            Grid {
+                min: v(-1.25, -1.25),
+                cell: v(0.5, 0.5),
+                nx: 21,
+                ny: 21,
+            }
+        } else {
+            Grid {
+                min: v(-1.0 + rng.unit(), -1.0 + rng.unit()),
+                cell: v(0.05 + 0.4 * rng.unit(), 0.05 + 0.4 * rng.unit()),
+                nx: 16 + rng.below(40),
+                ny: 16 + rng.below(40),
+            }
+        }
+    }
+
+    /// How many samples lie exactly on a crossing of a boundary of `set`: the tie cases.
+    fn on_crossing(grid: &Grid, set: &[Region]) -> usize {
+        let mut n = 0;
+        for j in 0..grid.ny {
+            let y = grid.sample(0, j).y;
+            let mut xs = Vec::new();
+            for r in set {
+                for b in std::iter::once(r.outer()).chain(r.holes()) {
+                    b.row_crossings(y, &mut xs);
+                }
+            }
+            n += (0..grid.nx)
+                .filter(|&i| xs.contains(&grid.sample(i, j).x))
+                .count();
+        }
+        n
+    }
+
+    #[test]
+    fn rows_decide_every_sample_as_the_point_test() {
+        let mut rng = Rng(0x5eed_2e10);
+        let (mut samples, mut inside, mut ties) = (0usize, 0usize, 0usize);
+        for case in 0..600 {
+            let larger = random_set(&mut rng);
+            let smaller = random_set(&mut rng);
+            let grid = random_grid(&mut rng);
+            let rows = grid.mask(&larger, &smaller, &Cancel::never()).unwrap();
+            assert_eq!(
+                rows,
+                mask_per_sample(&grid, &larger, &smaller),
+                "case {case}: {larger:?} minus {smaller:?}"
+            );
+            // The sets alone, too, so the holes and outer boundaries are each compared.
+            assert_eq!(
+                grid.mask(&larger, &[], &Cancel::never()).unwrap(),
+                mask_per_sample(&grid, &larger, &[])
+            );
+            samples += rows.len();
+            inside += rows.iter().filter(|&&b| b).count();
+            ties += on_crossing(&grid, &larger) + on_crossing(&grid, &smaller);
+        }
+        // The cases are not trivial: many samples inside, many exactly on a crossing.
+        assert!(inside > samples / 20, "{inside} of {samples}");
+        assert!(ties > 1000, "{ties} samples on a crossing");
+    }
+
+    #[test]
+    fn rows_agree_on_offset_results() {
+        // Opening and closing outputs: arcs of arbitrary centre and radius, as `pieces` meets them.
+        let mut rng = Rng(0x000f_f5e7);
+        let (mut compared, mut inside) = (0, 0);
+        for case in 0..40 {
+            // A simple star-shaped part, with a round hole half the time.
+            let c = v(rng.lattice(), rng.lattice());
+            let n = 3 + rng.below(8);
+            let vs = (0..n)
+                .map(|k| {
+                    let t = 2.0 * m::PI * (k as f64 + 0.3 * rng.unit()) / n as f64;
+                    let r = 1.5 + 2.5 * rng.unit();
+                    Vertex::arc(c + v(m::cos(t), m::sin(t)) * r, 0.6 * rng.unit() - 0.3)
+                })
+                .collect();
+            let holes = if rng.below(2) == 0 {
+                circle(c, 0.5).into_iter().collect()
+            } else {
+                vec![]
+            };
+            let target: Vec<Region> = closed(vs)
+                .and_then(|outer| Region::new(outer, holes).ok())
+                .into_iter()
+                .collect();
+            let r = 0.25 + 1.0 * rng.unit();
+            let (Ok(open), Ok(close)) = (opening(&target, r), closing(&target, r)) else {
+                continue;
+            };
+            for (larger, smaller) in [(&target, &open), (&close, &target)] {
+                let grid = Grid {
+                    min: c - v(6.0, 6.0) + v(rng.unit(), rng.unit()) * 0.1,
+                    cell: v(0.05, 0.05) + v(rng.unit(), rng.unit()) * 0.01,
+                    nx: 240,
+                    ny: 240,
+                };
+                let rows = grid.mask(larger, smaller, &Cancel::never()).unwrap();
+                assert_eq!(rows, mask_per_sample(&grid, larger, smaller), "case {case}");
+                compared += 1;
+                inside += rows.iter().filter(|&&b| b).count();
+            }
+        }
+        assert!(
+            compared > 40 && inside > 1000,
+            "{compared} sets, {inside} samples inside"
+        );
+    }
+
+    #[test]
+    fn odd_right_of_counts_crossings_greater_than_x() {
+        let xs = [-1.0, 0.0, 0.0, 2.5];
+        assert!(!odd_right_of(&xs, -2.0)); // 4 right of it
+        assert!(odd_right_of(&xs, -1.0)); // 3: a crossing at x itself does not count
+        assert!(odd_right_of(&xs, 0.0) && odd_right_of(&xs, -0.0));
+        assert!(odd_right_of(&xs, 1.0) && !odd_right_of(&xs, 2.5));
+        assert!(!odd_right_of(&xs, f64::NAN)); // the point test counts none for NaN
+        assert!(!odd_right_of(&[], 0.0));
+    }
+
     #[test]
     fn square_corners_are_found_and_measured() {
         let sq = [region(&[
@@ -214,7 +562,7 @@ mod tests {
         ])];
         let r = 3.0;
         let open = opening(&sq, r).unwrap();
-        let p = pieces(&sq, &open, r);
+        let p = pieces(&sq, &open, r, &Cancel::never()).unwrap();
         assert_eq!(p.len(), 4, "{p:?}");
         // Each corner leaves r²(1 − π/4); the 0.05 mm sampling grid measures it within 5 %.
         let corner = r * r * (1.0 - m::PI / 4.0);
@@ -230,7 +578,7 @@ mod tests {
         assert_eq!(d.len(), 4);
         assert!(d[0].message.contains("left uncut near"));
         // A small tool's corners are below the reporting threshold: r = 0.5 leaves 0.054 mm².
-        let p = pieces(&sq, &opening(&sq, 0.5).unwrap(), 0.5);
+        let p = pieces(&sq, &opening(&sq, 0.5).unwrap(), 0.5, &Cancel::never()).unwrap();
         assert!(report(&p, "/x", "left uncut").is_empty());
     }
 
@@ -247,7 +595,7 @@ mod tests {
         ])];
         let r = 3.0;
         let close = closing(&l, r).unwrap();
-        let p = pieces(&close, &l, r);
+        let p = pieces(&close, &l, r, &Cancel::never()).unwrap();
         assert_eq!(p.len(), 1, "{p:?}");
         assert!((p[0].0 - v(10.0, 10.0)).length() < r);
         let corner = r * r * (1.0 - m::PI / 4.0);
@@ -263,6 +611,10 @@ mod tests {
             (10.0, 10.0),
             (0.0, 10.0),
         ])];
-        assert!(pieces(&closing(&sq, r).unwrap(), &sq, r).is_empty());
+        assert!(
+            pieces(&closing(&sq, r).unwrap(), &sq, r, &Cancel::never())
+                .unwrap()
+                .is_empty()
+        );
     }
 }

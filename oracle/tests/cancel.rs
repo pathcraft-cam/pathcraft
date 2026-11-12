@@ -1,0 +1,452 @@
+//! Cancelling the oracle (issue #213): `verify_sequence_cancellable`, `stock_snapshots_cancellable`
+//! and `StockPlayer::advance_to_cancellable` take a `geom::Cancel` token.
+//!
+//! - Uncancelled, each returns exactly what its plain form returns (report JSON, stock bits).
+//! - Cancelled at a checkpoint, a verification returns `Err(Cancelled)` and never a
+//!   report, and a snapshot call returns the error `cancelled` and never a stock.
+//! - A player cancelled at any of its checkpoints stops at a point between where it was and where it
+//!   was asked to go, with `stock_snapshots`' stock there and `take_changed` covering the cells
+//!   that changed. Advanced on from there, it reaches the stock it would have reached anyway.
+//!
+//! Checked at sampled checkpoints (every player checkpoint) of hand-written programs (facing, arcs, a split job, a file that
+//! fails to read after cutting, an unclosed `%`) and at checkpoints spread over every corpus
+//! program in `tests/golden`.
+
+mod common;
+mod corpus;
+use common::*;
+use corpus::*;
+use pathcraft_geom::Cancel;
+use pathcraft_geom::Cancelled;
+use pathcraft_oracle::ProgramFile;
+use pathcraft_oracle::SnapshotAt;
+use pathcraft_oracle::StockPlayer;
+use pathcraft_oracle::VerifyInput;
+use pathcraft_oracle::code;
+use pathcraft_oracle::heightmap::Grid;
+use pathcraft_oracle::heightmap::Heightmap;
+use pathcraft_oracle::stock_snapshots;
+use pathcraft_oracle::stock_snapshots_cancellable;
+use pathcraft_oracle::verify_sequence_cancellable;
+use pathcraft_oracle::verify_sequence_with_stock;
+
+/// Every cell's height bits and blame tag.
+fn bytes(h: Option<&Heightmap>) -> Option<(Grid, Vec<(u32, u32)>)> {
+    let h = h?;
+    let g = h.grid;
+    let mut out = Vec::with_capacity(g.cells());
+    for j in 0..g.ny {
+        for i in 0..g.nx {
+            let (z, tag) = h.cell(i, j).unwrap();
+            out.push((z.to_bits(), tag));
+        }
+    }
+    Some((g, out))
+}
+
+fn file(name: &str, lines: &[String], tool: Option<u32>) -> ProgramFile {
+    ProgramFile {
+        name: name.into(),
+        text: text(lines),
+        tool,
+    }
+}
+
+/// A plate on 0.25 mm cells: where a run stops does not depend on the cell size, and a run per
+/// checkpoint stays fast.
+fn plate() -> VerifyInput {
+    let mut inp = input(
+        box_mesh(v(0.0, 0.0, -10.0), v(40.0, 40.0, -5.0)),
+        v(0.0, 0.0, -10.0),
+        v(40.0, 40.0, 0.0),
+    );
+    inp.resolution.cell = 0.25;
+    inp
+}
+
+fn arcs() -> Vec<String> {
+    program(&[
+        "G0 X20 Y20".to_owned(),
+        "G0 Z1".to_owned(),
+        "G1 Z0 F300".to_owned(),
+        "G1 X27 F800".to_owned(),
+        "G2 X27 Y20 Z-1 I-7 J0 F800".to_owned(),
+        "G2 X27 Y20 Z-2 I-7 J0".to_owned(),
+        "G2 X27 Y20 I-7 J0".to_owned(),
+        "G3 X13 Y20 I-7 J0".to_owned(),
+        "G1 X20 Y20".to_owned(),
+        "G0 Z5".to_owned(),
+    ])
+}
+
+/// Hand-written sequences: (what, files).
+fn sequences() -> Vec<(&'static str, Vec<ProgramFile>)> {
+    let face = program(&facing(-3.0, 43.0, -3.0, 43.0, -0.5, 5.0));
+    // A file that cuts, then fails to read: from the failing line on, the stock from before it.
+    let mut broken = program(&facing(-3.0, 43.0, -3.0, 20.0, -1.0, 5.0));
+    let end = broken.len() - 2;
+    broken.insert(end, "G1 X10 Q7".to_owned());
+    // An unclosed `%` after cutting.
+    let mut open = vec!["%".to_owned()];
+    open.extend(program(&facing(-3.0, 43.0, 20.0, 43.0, -1.0, 5.0)));
+    vec![
+        ("facing", vec![file("face", &face, None)]),
+        ("arcs", vec![file("arcs", &arcs(), None)]),
+        (
+            "split job, a file that fails to read, an unclosed %",
+            vec![
+                file("face", &face, None),
+                file("broken", &broken, None),
+                file("arcs", &arcs(), None),
+                file("open", &open, None),
+            ],
+        ),
+    ]
+}
+
+fn json(r: &pathcraft_oracle::Report) -> String {
+    serde_json::to_string(r).unwrap()
+}
+
+/// The checkpoints an uncancelled verification passes, after checking that it returns exactly
+/// what `verify_sequence_with_stock` returns.
+fn verify_checkpoints(what: &str, files: &[ProgramFile], inp: &VerifyInput) -> u64 {
+    let (want, want_stock) = verify_sequence_with_stock(files, inp);
+    let token = Cancel::new();
+    let (got, stock) = verify_sequence_cancellable(files, inp, &token).unwrap();
+    assert_eq!(json(&got), json(&want), "{what}: the report");
+    assert!(
+        bytes(stock.as_ref()) == bytes(want_stock.as_ref()),
+        "{what}: the stock"
+    );
+    let n = token.checks();
+    assert!(n > 0, "{what}: no checkpoint");
+    // A token set at its last checkpoint stops the run too; one past it does not.
+    assert_eq!(
+        verify_sequence_cancellable(files, inp, &Cancel::after(n - 1)).err(),
+        Some(Cancelled),
+        "{what}: at the last checkpoint"
+    );
+    let (late, _) = verify_sequence_cancellable(files, inp, &Cancel::after(n)).unwrap();
+    assert_eq!(json(&late), json(&want), "{what}: past the last checkpoint");
+    n
+}
+
+#[test]
+fn verification_cancelled_at_its_checkpoints_returns_no_report() {
+    let inp = plate();
+    for (what, files) in sequences() {
+        let n = verify_checkpoints(what, &files, &inp);
+        for k in sample(n, BY_HAND) {
+            assert_eq!(
+                verify_sequence_cancellable(&files, &inp, &Cancel::after(k)).err(),
+                Some(Cancelled),
+                "{what}: checkpoint {k} of {n}"
+            );
+        }
+        // Set before the call (from another thread, say): it does not start.
+        let t = Cancel::new();
+        t.set();
+        assert_eq!(
+            verify_sequence_cancellable(&files, &inp, &t).err(),
+            Some(Cancelled)
+        );
+        assert_eq!(t.checks(), 1, "{what}: one checkpoint, then nothing");
+    }
+}
+
+#[test]
+fn verification_checks_between_the_moves_and_in_the_comparison() {
+    // A long program passes many checkpoints: more than one per move, and some in the
+    // comparison with the part, after the last move.
+    let inp = plate();
+    let face = program(&facing(-3.0, 43.0, -3.0, 43.0, -0.5, 1.0));
+    let moves = face.iter().filter(|l| l.starts_with("G1")).count() as u64;
+    let files = vec![file("face", &face, None)];
+    let n = verify_checkpoints("fine facing", &files, &inp);
+    assert!(n > moves, "{n} checkpoints for {moves} feed moves");
+    // The comparison runs after the simulation: a token set at a checkpoint of the comparison
+    // still stops the run, and so does one set in the simulation.
+    let sim = Cancel::new();
+    let _ = pathcraft_oracle::stock_snapshots_cancellable(
+        &files,
+        &inp,
+        &[SnapshotAt {
+            file: 0,
+            line: usize::MAX,
+        }],
+        &sim,
+    )
+    .unwrap();
+    assert!(
+        n > sim.checks(),
+        "the comparison has checkpoints of its own"
+    );
+}
+
+/// Checks the snapshot call against `stock_snapshots`, uncancelled and cancelled at the
+/// checkpoints `sample(.., m)`.
+fn snapshots_cancel(
+    what: &str,
+    files: &[ProgramFile],
+    inp: &VerifyInput,
+    at: &[SnapshotAt],
+    m: u64,
+) {
+    let want: Vec<_> = stock_snapshots(files, inp, at)
+        .unwrap()
+        .iter()
+        .map(|h| bytes(h.as_ref()))
+        .collect();
+    let token = Cancel::new();
+    let got: Vec<_> = stock_snapshots_cancellable(files, inp, at, &token)
+        .unwrap()
+        .iter()
+        .map(|h| bytes(h.as_ref()))
+        .collect();
+    assert!(got == want, "{what}: uncancelled snapshots");
+    let n = token.checks();
+    assert!(n > 0);
+    for k in sample(n, m) {
+        let e = stock_snapshots_cancellable(files, inp, at, &Cancel::after(k)).unwrap_err();
+        assert_eq!(e.code, code::CANCELLED, "{what}: checkpoint {k} of {n}");
+    }
+    assert!(stock_snapshots_cancellable(files, inp, at, &Cancel::after(n)).is_ok());
+}
+
+/// Checkpoint numbers to cancel at, of `n`: the first `m`, then about `m` spread over the rest
+/// (the last one included).
+fn sample(n: u64, m: u64) -> Vec<u64> {
+    let mut ks: Vec<u64> = (0..n.min(m)).collect();
+    if n > m {
+        ks.extend((0..=m).map(|i| m + (n - m - 1) * i / m));
+    }
+    ks.dedup();
+    ks
+}
+
+/// Checkpoints sampled in the hand-written programs: `sample(n, BY_HAND)`.
+const BY_HAND: u64 = 100;
+/// Checkpoints sampled per corpus program and call (each is a run of the whole program).
+const CORPUS: u64 = 4;
+
+#[test]
+fn snapshots_cancelled_at_their_checkpoints_return_no_stock() {
+    let inp = plate();
+    for (what, files) in sequences() {
+        let mut at: Vec<SnapshotAt> = Vec::new();
+        for (fi, f) in files.iter().enumerate() {
+            let n = lines_of(f);
+            at.extend([0, n / 3, n / 2, n + 1].map(|line| SnapshotAt { file: fi, line }));
+        }
+        snapshots_cancel(what, &files, &inp, &at, BY_HAND);
+    }
+}
+
+/// A player advanced from `from` to `to` with a token set at each of its checkpoints (`m`:
+/// `None`) or at `sample(.., m)`: stopped or not, it sits where `stock_snapshots` has its stock,
+/// `take_changed` covers what changed, and advanced on it gets `to`'s stock. Returns the number
+/// of checkpoints of the uncancelled advance.
+fn player_cancel(
+    what: &str,
+    files: &[ProgramFile],
+    inp: &VerifyInput,
+    from: SnapshotAt,
+    to: SnapshotAt,
+    m: Option<u64>,
+) -> u64 {
+    let mut base = StockPlayer::new(files, inp);
+    base.advance_to(from).unwrap();
+    base.take_changed();
+    let want_to = bytes(stock_snapshots(files, inp, &[to]).unwrap()[0].as_ref());
+    let token = Cancel::new();
+    let mut p = base.clone();
+    p.advance_to_cancellable(to, &token).unwrap();
+    assert_eq!(p.position(), to);
+    assert!(bytes(p.stock()) == want_to, "{what}: uncancelled");
+    let n = token.checks();
+    let ks = m.map_or_else(|| (0..n).collect(), |m| sample(n, m));
+    let mut stops = 0;
+    for k in ks {
+        let mut p = base.clone();
+        let before = p.stock().cloned();
+        match p.advance_to_cancellable(to, &Cancel::after(k)) {
+            Ok(()) => {
+                // Its token set where no point lies before `to` to stop at.
+                assert_eq!(p.position(), to, "{what}: checkpoint {k}");
+            }
+            Err(e) => {
+                assert_eq!(e.code, code::CANCELLED, "{what}: checkpoint {k}");
+                let at = p.position();
+                assert!(
+                    from <= at && at < to,
+                    "{what}: checkpoint {k} stopped at {at:?}"
+                );
+                stops += 1;
+            }
+        }
+        let at = p.position();
+        let want = stock_snapshots(files, inp, &[at]).unwrap();
+        assert!(
+            bytes(p.stock()) == bytes(want[0].as_ref()),
+            "{what}: checkpoint {k}: the stock at {at:?} is not stock_snapshots'"
+        );
+        let changed = p.take_changed();
+        if let (Some(b), Some(now)) = (&before, p.stock()) {
+            for j in 0..now.grid.ny {
+                for i in 0..now.grid.nx {
+                    let (za, ta) = b.cell(i, j).unwrap();
+                    let (zb, tb) = now.cell(i, j).unwrap();
+                    if za.to_bits() != zb.to_bits() || ta != tb {
+                        assert!(
+                            changed.is_some_and(|c| c.contains(i, j)),
+                            "{what}: checkpoint {k}: cell {i} {j} changed outside {changed:?}"
+                        );
+                    }
+                }
+            }
+        }
+        // On from where it stopped, uncancelled: the same stock as without the stop.
+        p.advance_to(to).unwrap();
+        assert!(
+            bytes(p.stock()) == want_to,
+            "{what}: checkpoint {k}, resumed"
+        );
+    }
+    assert!(stops > 0, "{what}: no checkpoint stopped the player");
+    n
+}
+
+#[test]
+fn a_cancelled_player_stops_where_its_stock_is_right() {
+    let inp = plate();
+    for (what, files) in sequences() {
+        let last = files.len() - 1;
+        let end = SnapshotAt {
+            file: last,
+            line: lines_of(&files[last]) + 1,
+        };
+        let start = SnapshotAt { file: 0, line: 0 };
+        player_cancel(what, &files, &inp, start, end, None);
+        // From part-way through the first file: it never stops before where it was.
+        let mid = SnapshotAt {
+            file: 0,
+            line: lines_of(&files[0]) / 2,
+        };
+        player_cancel(what, &files, &inp, mid, end, None);
+        // Within the file that fails to read, from past its failure to its end (the stock
+        // from before it, then nothing to run).
+        if files.len() > 1 {
+            let f = SnapshotAt {
+                file: 1,
+                line: lines_of(&files[1]) - 1,
+            };
+            let mut p = StockPlayer::new(&files, &inp);
+            p.advance_to(f).unwrap();
+            let t = Cancel::after(0);
+            assert_eq!(
+                p.advance_to_cancellable(end, &t).unwrap_err().code,
+                code::CANCELLED
+            );
+            assert_eq!(p.position(), f, "set before the call: it does not move");
+        }
+    }
+}
+
+#[test]
+fn a_set_token_leaves_the_player_unchanged_and_errors_come_first() {
+    let inp = plate();
+    let files = vec![file("arcs", &arcs(), None)];
+    let mut p = StockPlayer::new(&files, &inp);
+    p.advance_to(SnapshotAt { file: 0, line: 5 }).unwrap();
+    let kept = bytes(p.stock());
+    let t = Cancel::new();
+    t.set();
+    let e = p
+        .advance_to_cancellable(SnapshotAt { file: 0, line: 9 }, &t)
+        .unwrap_err();
+    assert_eq!(e.code, code::CANCELLED);
+    assert_eq!(p.position(), SnapshotAt { file: 0, line: 5 });
+    assert!(bytes(p.stock()) == kept);
+    // A bad point is reported as such, cancelled or not.
+    let e = p
+        .advance_to_cancellable(SnapshotAt { file: 0, line: 1 }, &t)
+        .unwrap_err();
+    assert_eq!(e.code, code::INVALID_INPUT);
+    let e = p
+        .advance_to_cancellable(SnapshotAt { file: 3, line: 1 }, &t)
+        .unwrap_err();
+    assert_eq!(e.code, code::INVALID_INPUT);
+}
+
+#[test]
+fn cancelling_the_oracle_on_every_corpus_program() {
+    let mut done = 0;
+    for (name, files, mut inp) in corpus_jobs() {
+        // 0.25 mm cells: where a run stops does not depend on the cell size.
+        inp.resolution.cell = 0.25;
+        let n = verify_checkpoints(&name, &files, &inp);
+        for k in sample(n, CORPUS) {
+            assert_eq!(
+                verify_sequence_cancellable(&files, &inp, &Cancel::after(k)).err(),
+                Some(Cancelled),
+                "{name}: checkpoint {k} of {n}"
+            );
+        }
+        let at = spread(&files, 4);
+        snapshots_cancel(&name, &files, &inp, &at, CORPUS);
+        let last = files.len() - 1;
+        let end = SnapshotAt {
+            file: last,
+            line: lines_of(&files[last]) + 1,
+        };
+        let a = SnapshotAt {
+            file: 0,
+            line: lines_of(&files[0]) / 3,
+        };
+        player_cancel(&name, &files, &inp, a, end, Some(CORPUS));
+        done += 1;
+    }
+    assert!(done >= 20, "{done} corpus jobs");
+}
+
+/// The longest stretch between two checkpoints of a verification of each corpus program, at the
+/// owner's resolution (run with `--ignored --nocapture`, in release): how long a cancel can wait.
+/// The part is a box standing in for the corpus part, so the comparison's share is a guide.
+#[test]
+#[ignore]
+// A measurement printed for people, never an output path (architecture §10).
+#[allow(clippy::disallowed_methods)]
+fn cancel_latency_on_the_corpus() {
+    use std::sync::Arc;
+    use std::sync::Mutex;
+    use std::time::Duration;
+    use std::time::Instant;
+    for (name, files, inp) in corpus_jobs() {
+        // (last checkpoint time, longest gap, where it ended)
+        let state: Arc<Mutex<(Instant, Duration, String)>> =
+            Arc::new(Mutex::new((Instant::now(), Duration::ZERO, String::new())));
+        let s = Arc::clone(&state);
+        let token = Cancel::with_probe(Arc::new(move |at| {
+            let mut s = s.lock().unwrap();
+            let now = Instant::now();
+            let gap = now - s.0;
+            if gap > s.1 {
+                s.1 = gap;
+                s.2 = format!("{}:{}", at.file(), at.line());
+            }
+            s.0 = now;
+        }));
+        state.lock().unwrap().0 = Instant::now();
+        let t = Instant::now();
+        verify_sequence_cancellable(&files, &inp, &token).unwrap();
+        let s = state.lock().unwrap();
+        println!(
+            "{name}: {:?} in all, {} checkpoints, longest gap {:?} before {}",
+            t.elapsed(),
+            token.checks(),
+            s.1,
+            s.2
+        );
+    }
+}

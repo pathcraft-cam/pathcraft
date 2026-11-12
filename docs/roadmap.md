@@ -291,7 +291,7 @@ Exit criteria:
 - [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id` and the byte-identical pocket script pass.
 - [ ] The owner's walkthrough of the review's points, signed off in the pull request that closes M2d.
 
-## M2e — Simulation playback review and part transforms (≈ 68 h)
+## M2e — Simulation playback review and part transforms (≈ 107 h)
 
 Blocked by: —
 
@@ -319,6 +319,11 @@ belongs to the job, so it moves the part in every setup.
 | M2e.6 | An *Arrange* group on the Geometry tab, buttons only: turn the selected part 90° about X, Y or Z, mirror it in X or Y, and *Lay flat*, a mode in which a click on a face of the part turns that face down (Escape cancels); each a `part.transform`, disabled with the reason when no part is selected or the part is a drawing that cannot take it (after M2e.5) | 8 | |
 | M2e.7 | Move and turn in the 3D view: a mode with handles along and about the workpiece frame's axes, a ghost of the part while dragging, snapping to the stock's sides and centre, a grid and 15°; *Done* applies one `part.transform`, *Cancel* and Escape change nothing (after M2e.5) | 14 | |
 | M2e.8 | Long commands off the UI thread (the owner, 2026-11-11): Calculate, Export and the `sim.stock` that opens a playback run on the app's engine thread, in order with every other command; frames keep drawing, the strip shows what runs and for how long, actions that run a command are disabled with the reason, the control channel's commands wait; results byte-identical to the synchronous path | 6 | |
+| M2e.9 | Cancel and imports off the UI thread (the owner, 2026-11-11): a cancellation token checked between and inside the generator's long steps and the STEP tessellation, `cancelled` changing nothing and writing nothing; the job tree greyed under an overlay with what runs, its time and *Cancel*, honest about the verification it waits for; `part.import` and the `view.scene` after it on the engine thread from every place the UI imports; `ui.cancel` on the control channel | 12 | |
+| M2e.10 | `rest::pieces` by row crossings (the owner, 2026-11-11): each sample row's boundary crossings computed once and sorted, a sample inside when an odd number lie right of it, the same decisions as the point test per sample; an arc above or below a row passed over before its angles are computed; results byte-identical | 4 | |
+| M2e.11 | No whole run twice (the owner, 2026-11-11): the engine session keeps the last judged run per job source and setup, keyed by everything it depends on (the job, its source, the setup, the machine, the part files' content), and `job.run` (Export after Calculate), `sim.render_png` and `sim.stock` reuse it on identical inputs instead of running strategy, post and oracle again; imported parts are kept by file content, format, units and placement, so a command no longer imports them again; results byte-identical to a fresh run, any edit a miss | 6 | |
+| M2e.12 | Generators on several cores (the owner, 2026-11-11): rayon behind a default-on `parallel` feature of the strategies (native targets only; wasm32 runs the same loops in order), used only as an order-preserving map: drop-cutter raster passes, the waterline's net and levels, Z-level faces and rest sections after the sequential material chain; budgets, counts and the order of paths taken in order afterwards; results byte-identical on 1, 2 and 8 threads and to the sequential path | 10 | |
+| M2e.13 | Plan only what an edit reaches (the owner, 2026-11-12): the engine session keeps each operation's strategy plan, keyed by everything its strategy reads (the operation's kind, every field of its resolved context: tool, stock, WCS, heights, `safe_z`, selection; its part's file hash, format, units and placement; for an operation that reads the in-process material, the keys of the operations before it), so after an edit only the operations it reaches plan again while linking, post and oracle run on the whole program; bounded, errors and interrupted plans never kept; results byte-identical to a fresh session | 7 | |
 
 Exit criteria:
 - [ ] Each package's behaviour has its tests; M2e.1's player matches `stock_snapshots` bit for bit at many points of every corpus job.
@@ -639,19 +644,30 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Screen-reader support (eframe's `accesskit`, which pulls zbus and an async runtime on Linux) is
   off; decide before beta. Pixel snapshot tests are not in CI (an M2b exit criterion);
   `crates/ui-egui/examples/view3d_bench.rs` checks the 3D view by hand on a wgpu adapter.
-- Only `job.run`, `sim.render_png` and `sim.stock` run off the UI thread (M2e.8). `part.import`
-  of a large STEP part and the `view.scene` that follows hold the window while they run; their
-  callers expect the result at once. A long command cannot be cancelled: the engine has no
-  cancellation, and a result thrown away would leave the session holding what it made.
-- While a long command runs, the job tree and the inspector are disabled as a whole, so a node
-  cannot be selected to look at it meanwhile (selecting one may run `job.validate`).
+- Cancel waits for the oracle: the verification checks no cancellation token (D33), so a cancel
+  during it takes effect when it returns (up to about 17 s on `17-hemisphere-r25`); an
+  oracle-side hook (a token checked between its simulation's steps) is the oracle session's.
+  Some single steps of the generators check none either: a Z-level level's material subtraction
+  and opening (up to about 0.3 s on the corpus), a waterline level's contours, truck's parse of
+  a STEP file.
+- The engine imports a job's parts again for every command that reads them (no cache), so
+  `part.transform` and `op.region` of a job with a large STEP part hold the window, and every
+  `view.scene` and calculation of it waits for the import. A cancelled `view.scene` leaves the
+  3D view empty until the job or the setup changes.
+- The CLI and MCP cannot cancel a command (no request or signal sets the token).
+- While a long command runs, the job tree is greyed under its overlay and the inspector is
+  disabled, so a node cannot be selected to look at it meanwhile (selecting one may run
+  `job.validate`).
 - Playback on `17-hemisphere-r25`: a seek back takes up to about 0.4 s (the keyframes end 2048
   steps apart), and 100× plays at about 67× (the clock waits for the stock).
 - Simulation bar: at 800 × 600 it covers most of the canvas; a bar that folds to its timeline is
   open.
-- After `verification_failed`, Calculate runs the pipeline again (`sim.render_png`) for the
-  findings' points; a report in the error would save that run. A finding in a failing program
-  that has only a line selects no operation.
+- A finding in a failing program that has only a line selects no operation.
+- Parallel work (M2e.12) covers drop-cutter passes, waterline levels and Z-level faces. Still
+  sequential: the operations of a setup (only those that read no in-process material are
+  independent), a drop-cutter rest pass's split against the material, a rest pocket's sections,
+  the Z-level material chain itself, and the oracle (its heightmap sweep and exact check are
+  the oracle session's). `job.run` runs one setup, so setups gain nothing yet.
 - Verifying a foreign G-code file from the UI (`gcode.verify` works from the CLI and MCP).
 - Editors: an editor for fixtures.
 - Contour numbers: the UI counts contours from 1, the job and the engine's messages from 0.
