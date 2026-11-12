@@ -329,7 +329,10 @@ fn ci(no_deny: bool, quick: bool) -> Result<(), String> {
     if !quick {
         steps.push((
             "test",
-            Box::new(|| cargo_step(&["test", "--workspace", "--locked"])),
+            Box::new(|| {
+                let args = full_test_args();
+                cargo_step(&args.iter().map(String::as_str).collect::<Vec<_>>())
+            }),
         ));
     }
     steps.extend::<Vec<Step>>(vec![
@@ -395,6 +398,20 @@ const GOLDEN_TESTS: &[&str] = &[
     "corpus_tests::corpus_parts_are_generated_by_code",
     "corpus_tests::goldens_match",
 ];
+
+/// The `cargo test` arguments of the `test` gate: the whole workspace but the golden tests,
+/// which the `golden` gate of the same run runs with 1 and with 8 threads.
+fn full_test_args() -> Vec<String> {
+    let mut args: Vec<String> = ["test", "--workspace", "--locked", "--"]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    for t in GOLDEN_TESTS {
+        args.push("--skip".to_owned());
+        args.push((*t).to_owned());
+    }
+    args
+}
 
 fn golden(root: &Path, bless: bool) -> Result<(), String> {
     let test = |threads: &str, bless: bool| {
@@ -693,4 +710,24 @@ fn floors(root: &Path, check_only: bool, raise: bool) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The `test` gate leaves out exactly the golden tests, which the `golden` gate runs.
+    #[test]
+    fn the_full_test_skips_exactly_the_golden_tests() {
+        let args = full_test_args();
+        assert_eq!(args[..4], ["test", "--workspace", "--locked", "--"]);
+        let skipped: Vec<&str> = args[4..]
+            .chunks(2)
+            .map(|c| {
+                assert_eq!(c[0], "--skip");
+                c[1].as_str()
+            })
+            .collect();
+        assert_eq!(skipped, GOLDEN_TESTS);
+    }
 }
