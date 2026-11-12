@@ -343,9 +343,9 @@ pub const LOCAL: &[&str] = &[
     crate::messages::SHOW_FINDINGS,
     crate::messages::COPY_DETAILS,
     crate::messages::DETAILS,
-    // A click into the job tree's empty space selects nothing, and the inspector shows the
-    // job's overview (M2c.11); so does a click on the 3D view's canvas that picks nothing,
-    // which is no button.
+    // A click into the job tree's empty space selects the Job, and the inspector shows the
+    // job's own editor (M2c.11, M2f.3); so does a click on the 3D view's canvas that picks
+    // nothing, which is no button.
     crate::job_tree::SPACE,
     // The tool library window (M2d.8): opened from the Job tab, the Tools node and the new tool
     // editor, closed with its button (or Escape, or a click beside it); its rows show a
@@ -418,14 +418,12 @@ pub const LOCAL: &[&str] = &[
 
 /// Buttons that run no command, by the start of their label: a list item's removal in a form
 /// (`Remove preset 2`), which *Apply tool* sends, the job tree's placeholder rows (M2b.18,
-/// `To do: import a part`) and the job overview's next step (M2c.11, `Next: import a part`),
-/// which selects that placeholder: they select where their step is done (an editor in the
+/// `To do: import a part`), which select where their step is done (an editor in the
 /// inspector, a ribbon tab) and run nothing; and a row of the tool library window (M2d.8,
 /// `Library tool flat6.35`), which shows that tool beside the list.
 pub const LOCAL_PREFIXES: &[&str] = &[
     "Remove preset ",
     crate::job_tree::TODO,
-    crate::editors::NEXT,
     crate::tool_library::TOOL_ROW,
 ];
 

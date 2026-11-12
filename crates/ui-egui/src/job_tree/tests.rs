@@ -66,6 +66,7 @@ fn the_tree_shows_the_job_in_shop_order() {
     assert_eq!(
         labels(&h),
         [
+            JOB,
             MACHINE,
             TOOLS,
             "Tool flat6",
@@ -85,6 +86,8 @@ fn the_tree_shows_the_job_in_shop_order() {
     assert_eq!(
         texts,
         [
+            // The Job (M2f.3): its name, else its file's.
+            "Job, 07-pocket-rect",
             "Machine, generic-grbl-300x300",
             "Tools, 1 tool",
             // The corpus job's flat6 is none of the demo library's (M2d.8).
@@ -101,7 +104,7 @@ fn the_tree_shows_the_job_in_shop_order() {
     // The depths: the headings at the top level (the quiet setup's groups and program among
     // them), their nodes under them.
     let depths: Vec<u8> = h.state().tree_rows().iter().map(|r| r.depth).collect();
-    assert_eq!(depths, [0, 0, 1, 0, 1, 0, 0, 1, 0, 1]);
+    assert_eq!(depths, [0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1]);
     // Unfolded, the setup's properties with their values.
     click(&mut h, &format!("{UNFOLD}Properties of top"));
     let texts: Vec<String> = h

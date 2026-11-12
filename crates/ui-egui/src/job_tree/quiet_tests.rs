@@ -168,7 +168,10 @@ fn setup_words(h: &Harness<'_, Shell>) -> Vec<String> {
 fn one_setup_shows_no_setup_level() {
     let mut h = job_at(PocketStage::Operation);
     assert!(h.state().quiet_setup());
-    assert_eq!(headings(&h), [MACHINE, TOOLS, PARTS, PROPS, OPS, PROGRAM]);
+    assert_eq!(
+        headings(&h),
+        [JOB, MACHINE, TOOLS, PARTS, PROPS, OPS, PROGRAM]
+    );
     assert!(!labels(&h).iter().any(|l| l.starts_with("Setup ")));
     for (label, depth) in [(PROPS, 0), (OPS, 0), ("Operation pocket", 1), (PROGRAM, 0)] {
         assert_eq!(row(&h, label).depth, depth, "{label}");
@@ -217,10 +220,9 @@ fn one_setup_says_setup_nowhere_but_add_setup() {
     assert!(h.query_by_label("Setup name").is_none());
     h.get_by_label(crate::editors::APPLY_PROPERTIES);
     assert!(h.query_by_label("Delete setup").is_none());
-    // The overview (nothing selected): the stock and the program, not the setups.
+    // The Job (M2f.3): its own editor, which names no setup.
     click(&mut h, SPACE);
-    h.get_by_label_contains("Stock: Aluminium");
-    h.get_by_label("Program: not calculated");
+    h.get_by_label(crate::editors::APPLY_JOB);
     assert_eq!(setup_words(&h), Vec::<String>::new());
     // Calculated and exported: the Verify tab, the G-code tab, the status bar and the toast.
     click(&mut h, "Calculate all");
@@ -263,7 +265,10 @@ fn a_new_job_chooses_its_stock_and_origin_as_its_setup() {
         &Selection::Group("top".into(), SetupGroup::Properties)
     );
     assert!(h.state().quiet_setup());
-    assert_eq!(headings(&h), [MACHINE, TOOLS, PARTS, PROPS, OPS, PROGRAM]);
+    assert_eq!(
+        headings(&h),
+        [JOB, MACHINE, TOOLS, PARTS, PROPS, OPS, PROGRAM]
+    );
     assert_eq!(setup_words(&h), Vec::<String>::new());
     // One job.edit, its undo step in the job's words.
     assert_eq!(h.state().job().unwrap()["setups"][0]["id"], "top");
@@ -285,20 +290,23 @@ fn a_second_setup_brings_the_setup_level() {
     assert!(!h.state().quiet_setup());
     assert_eq!(
         headings(&h),
-        [MACHINE, TOOLS, PARTS, "Setup top", NEW_SETUP]
+        [JOB, MACHINE, TOOLS, PARTS, "Setup top", NEW_SETUP]
     );
     // The second asks its name.
     h.get_by_label("Setup name");
     h.get_by_label("Add the setup");
     click(&mut h, "Cancel new setup");
     assert!(h.state().quiet_setup());
-    assert_eq!(headings(&h), [MACHINE, TOOLS, PARTS, PROPS, OPS, PROGRAM]);
+    assert_eq!(
+        headings(&h),
+        [JOB, MACHINE, TOOLS, PARTS, PROPS, OPS, PROGRAM]
+    );
 
     add_second(&mut h);
     assert!(!h.state().quiet_setup());
     assert_eq!(
         headings(&h),
-        [MACHINE, TOOLS, PARTS, "Setup top", "Setup flip"]
+        [JOB, MACHINE, TOOLS, PARTS, "Setup top", "Setup flip"]
     );
     for (label, depth) in [(PROPS, 1), (OPS, 1), ("Operation pocket", 2), (PROGRAM, 1)] {
         assert_eq!(row(&h, label).depth, depth, "{label}");
@@ -323,7 +331,10 @@ fn removing_the_second_setup_returns_quiet() {
     click(&mut h, "Setup flip");
     click(&mut h, "Remove setup flip");
     assert!(h.state().quiet_setup());
-    assert_eq!(headings(&h), [MACHINE, TOOLS, PARTS, PROPS, OPS, PROGRAM]);
+    assert_eq!(
+        headings(&h),
+        [JOB, MACHINE, TOOLS, PARTS, PROPS, OPS, PROGRAM]
+    );
     assert_eq!(setup_words(&h), Vec::<String>::new());
     let shown = |h: &Harness<'_, Shell>| match h.state().selection() {
         Selection::None => true,

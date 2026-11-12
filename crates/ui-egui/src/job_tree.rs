@@ -1,6 +1,8 @@
 //! The job tree (M2b.17, UX-10, D56; architecture §9.1): the left panel, one tree in the order
 //! work is done in the shop.
 //!
+//! * **Job** (M2f.3, D62): the job itself, its name as the row's value; selected while no
+//!   other node is ([`JOB`], [`Selection::None`]), its inspector the job's own editor.
 //! * **Machine**: the job's machine.
 //! * **Tools**: the job's tools, each with its link to the user's tool library (M2d.8).
 //! * **Parts**: the job's parts.
@@ -8,8 +10,8 @@
 //!   **origin**, **workholding** and **clearance**), its **operations** in run order, and its
 //!   **program** (the calculated program, the G-code tab and the export state).
 //!
-//! **Headings and groups** (M2c.6, the owner's review 2): the top-level nodes (Machine, Tools,
-//! Parts, each setup, and a new setup while its editor is open) are headings ([`Row::heading`]):
+//! **Headings and groups** (M2c.6, the owner's review 2): the top-level nodes (the Job, Machine,
+//! Tools, Parts, each setup, and a new setup while its editor is open) are headings ([`Row::heading`]):
 //! drawn in the title size and the heading colour, with a gap and a thin line above each but
 //! the first, still rows that select their node under the same labels. Under a setup, its
 //! properties are one group, "Properties", which starts **folded** (they are chosen in the
@@ -32,7 +34,7 @@
 //! selected points at a row that is not there. The rest of the UI says "setup" only with two:
 //! the properties' editor asks no name and its row has no bin, its buttons say "properties"
 //! ([`crate::editors::APPLY_PROPERTIES`]); headings, hints, tooltips, the bottom panel, the
-//! status bar, the export's notes and file name and the job's overview name the program or
+//! status bar and the export's notes and file name name the program or
 //! the stock instead. A new job's first setup is the job's stock and origin: its placeholder
 //! reads "Choose the stock and origin", and the editor names the setup `top`. The Job tab's
 //! *Add setup* (its tooltip saying what a setup is) is where a second comes from; with two or
@@ -57,8 +59,8 @@
 //! machine, a program, a heading, a setup's properties and items, and a placeholder have no
 //! bin. Neither the ribbon nor an editor deletes.
 //! A click into the tree's empty space beside or below its rows ([`SPACE`]), or Escape on a row
-//! (which also leaves the tree, M2b.24), selects nothing (M2c.11): the inspector shows the
-//! job's overview, and the active setup stays. A new item's editor stays open until its Add or
+//! (which also leaves the tree, M2b.24), selects the Job (M2c.11, M2f.3): the inspector shows
+//! the job's own editor, and the active setup stays. A new item's editor stays open until its Add or
 //! Cancel.
 //!
 //! The rows are built as data first ([`Shell::tree_rows`]) and drawn after, one line each, so
@@ -154,6 +156,9 @@ pub const INDENT: f32 = 14.0;
 /// The room above each heading but the first (M2c.6), in points.
 pub const HEADING_GAP: f32 = 9.0;
 
+/// The label of the job's row, the tree's first (M2f.3, D62): it stands for the job itself,
+/// selected while no other node is ([`Selection::None`]).
+pub const JOB: &str = "The job";
 /// The label of the machine's row.
 pub const MACHINE: &str = "Machine of the job";
 /// The labels of the rows that stand for a group of nodes.
@@ -169,7 +174,7 @@ pub const UNFOLD: &str = "Unfold ";
 /// The start of a placeholder row's label (M2b.18): "To do: import a part".
 pub const TODO: &str = "To do: ";
 /// The label of the tree's empty space beside and below its rows (M2c.11): a click there
-/// selects nothing, and the inspector shows the job's overview.
+/// selects the job ([`JOB`], M2f.3), whose inspector is the job's own editor.
 pub const SPACE: &str = "Empty space of the job tree";
 /// The start of the label of a setup's properties group (M2c.6): "Properties of top". The
 /// group starts folded.
@@ -337,6 +342,7 @@ impl TodoItem {
 /// The start of each row's label, by the node it stands for. A row's label is the start and
 /// the node's id ("Setup top"), or the start alone for a group.
 pub const ROW_LABELS: &[&str] = &[
+    JOB,
     MACHINE,
     TODO,
     TOOLS,
@@ -374,10 +380,10 @@ pub fn is_tree_label(label: &str) -> bool {
         || ROW_LABELS.iter().any(|p| label.starts_with(p))
 }
 
-/// The label of the row of `node` ("Setup top"); `None` for no node.
+/// The label of the row of `node` ("Setup top"; the Job's for [`Selection::None`], M2f.3).
 pub fn label(node: &Selection) -> Option<String> {
     Some(match node {
-        Selection::None => return None,
+        Selection::None => JOB.to_owned(),
         Selection::Machine => MACHINE.to_owned(),
         Selection::Tools => TOOLS.to_owned(),
         Selection::Tool(id) => format!("Tool {id}"),
@@ -936,6 +942,23 @@ impl Shell {
             !f
         };
 
+        // The job itself (M2f.3, D62): what is selected while no other node is. Its value is
+        // its name, else its file's.
+        let name = job["meta"]["name"].as_str().unwrap_or_default();
+        let name = if name.is_empty() {
+            j.path
+                .as_deref()
+                .map(crate::files::file_name)
+                .unwrap_or_default()
+        } else {
+            name
+        };
+        rows.push(
+            Row::new(0, Selection::None, Icon::NewJob, "Job")
+                .value(name)
+                .heading(),
+        );
+
         // The machine.
         let machine = j.machine_id().unwrap_or("none").to_owned();
         let inline = job["machine"].get("inline").is_some();
@@ -1437,9 +1460,10 @@ impl Shell {
         self.tree_rows().into_iter().find(|r| r.label == label)
     }
 
-    /// The label of the selected node's row (for `ui.state` and tests); `None` with nothing
-    /// selected.
+    /// The label of the selected node's row (for `ui.state` and tests): the Job's while no
+    /// other node is (M2f.3); `None` without a job open.
     pub fn selected_node(&self) -> Option<String> {
+        self.ws.job.as_ref()?;
         label(&self.ws.selection)
     }
 
@@ -1560,7 +1584,7 @@ pub enum TreeMove {
     /// Show the row's node in the inspector and move the focus to the inspector's first
     /// field or button.
     Inspect,
-    /// Select nothing, the inspector showing the job's overview (M2c.11), and leave the tree.
+    /// Select the Job (M2c.11, M2f.3), the inspector showing its editor, and leave the tree.
     Deselect,
     Stay,
 }

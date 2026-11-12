@@ -102,7 +102,10 @@ fn the_top_level_nodes_are_headings() {
         .filter(|r| r.heading)
         .map(|r| r.label)
         .collect();
-    assert_eq!(headings, [MACHINE, TOOLS, PARTS, "Setup top", "Setup flip"]);
+    assert_eq!(
+        headings,
+        [JOB, MACHINE, TOOLS, PARTS, "Setup top", "Setup flip"]
+    );
     for r in h.state().tree_rows() {
         assert_eq!(r.heading, r.depth == 0 && !r.is_todo(), "{}", r.label);
     }

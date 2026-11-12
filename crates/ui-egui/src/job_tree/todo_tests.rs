@@ -135,6 +135,7 @@ fn placeholders_come_and_go_as_the_job_fills() {
     assert_eq!(
         labels(&h),
         [
+            JOB,
             MACHINE,
             TOOLS,
             PARTS,
@@ -143,7 +144,7 @@ fn placeholders_come_and_go_as_the_job_fills() {
         ]
     );
     let depths: Vec<u8> = h.state().tree_rows().iter().map(|r| r.depth).collect();
-    assert_eq!(depths, [0, 0, 0, 1, 0]);
+    assert_eq!(depths, [0, 0, 0, 0, 1, 0]);
     assert_eq!(
         row(&h, "To do: import a part").text(),
         "Next: import a part, STL, 3MF, STEP, DXF or SVG"
@@ -218,7 +219,7 @@ fn a_machine_not_in_the_library_is_asked_for_first() {
     h.run();
     assert_eq!(todos(&h)[0], "To do: choose the machine");
     let rows = labels(&h);
-    assert_eq!(rows[..2], [MACHINE, "To do: choose the machine"]);
+    assert_eq!(rows[..3], [JOB, MACHINE, "To do: choose the machine"]);
     assert_eq!(
         row(&h, MACHINE).status.map(|s| s.text),
         Some("not in the library".to_owned())

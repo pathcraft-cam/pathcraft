@@ -710,19 +710,19 @@ impl Shell {
     /// The inspector: the properties of the selection.
     pub(crate) fn inspector_ui(&mut self, ui: &mut Ui) {
         // The heading and its collapse button are the panel's (`Shell::side_header`, M2b.9).
-        // The job's overview (nothing selected, M2c.11) scrolls on its own: it opens at its top,
-        // not where the last editor was scrolled to.
-        let overview = self.ws.selection == Selection::None;
+        // The Job's inspector (M2f.3) scrolls on its own: it opens at its top, not where the
+        // last editor was scrolled to.
+        let job = self.ws.selection == Selection::None;
         egui::ScrollArea::vertical()
-            .id_salt(("inspector_scroll", overview))
+            .id_salt(("inspector_scroll", job))
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 // The 3D view's picks (M2b.6) first, above the node they point to.
                 self.picks_ui(ui);
                 // Any node of the job tree (M2b.17), with the editor that edits it.
                 match self.ws.selection.clone() {
-                    // The job's name and overview (M2c.9, M2c.11).
-                    Selection::None => self.overview_ui(ui),
+                    // The Job: the job's own editor (M2c.9, M2f.3).
+                    Selection::None => self.job_inspector(ui),
                     Selection::Machine => self.machine_editor(ui),
                     Selection::Tools => self.tools_overview(ui),
                     Selection::Tool(id) => self.tool_editor(ui, &id),
@@ -1680,4 +1680,3 @@ pub use library_feeds::SAVE as SAVE_FEEDS;
 use library_ui::demo_presets_note;
 pub(crate) use nodes::{ADD_PROPERTIES, APPLY_PROPERTIES, CANCEL_NEW_PROPERTIES};
 pub(crate) use nodes::{APPLY_JOB, CALCULATE_PROGRAM, EXPORT_PROGRAM, SHOW_GCODE, SHOW_REPORT};
-pub(crate) use overview::NEXT;

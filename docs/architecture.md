@@ -1218,9 +1218,9 @@ button is the next step or opens the tab that says what went wrong; and what poi
 pick, a message's *Locate*), which selects. A secondary route runs the home button's code under its
 name, and no action is only on a secondary route. Why: a state shown in several places in slightly
 different words, and actions reachable from areas that disagree on what they are for, make a window
-hard to learn and its areas hard to tell apart. The ribbon, the status bar and the job tree's
-deletion follow these roles; the Job node, the inspector and the context menus follow with the open
-packages of M2f ([roadmap](roadmap.md)).
+hard to learn and its areas hard to tell apart. The ribbon, the status bar and the job tree follow
+these roles; the inspector of the collections and the program, and the context menus, follow with
+the open packages of M2f ([roadmap](roadmap.md)).
 
 **The layout's guard rails.** No state of the job and no text can take the 3D view's room: it keeps
 at least `theme::size::view_min` (two fifths of the window each way, at least 320 × 240 points),
@@ -1262,17 +1262,17 @@ and its axes. It has no button: what clears a state is the ribbon's (*Calculate 
 setup*) or the job tree's.
 
 **The job tree** (`job_tree.rs`, D56) is the navigation model and the setup selector, in the order
-work is done in the shop: Machine; Tools, each marked linked to the user's tool library, changed, or
-not in it (the library itself is no node); Parts; then each setup with its properties (Stock,
-Origin, Workholding, Clearance) in one group, its operations in run order in a group of their own,
-and its Program after both, each row with its status in the Verify tab's words. The top-level nodes
-are headings; a node selected while a fold hides it unfolds the rows above it (details in
-`job_tree.rs`). **One setup stays quiet**: while a job has one setup (or none yet) and no second is
-being added, the setup has no row of its own: its properties, operations and program are headings of
-the job, the setup's node gives way to its properties, and nothing but the Job tab's *Add setup*
-says "setup"; a new job's first setup is its stock and origin, chosen as the job's properties and
-named `top`. With two or more, each setup is a heading with its groups under it. Only the display is
-quiet: the setup is in the job as the format has it (`Shell::quiet_setup`,
+work is done in the shop: the Job; Machine; Tools, each marked linked to the user's tool library,
+changed, or not in it (the library itself is no node); Parts; then each setup with its properties
+(Stock, Origin, Workholding, Clearance) in one group, its operations in run order in a group of
+their own, and its Program after both, each row with its status in the Verify tab's words. The
+top-level nodes are headings; a node selected while a fold hides it unfolds the rows above it
+(details in `job_tree.rs`). **One setup stays quiet**: while a job has one setup (or none yet) and
+no second is being added, the setup has no row of its own: its properties, operations and program
+are headings of the job, the setup's node gives way to its properties, and nothing but the Job tab's
+*Add setup* says "setup"; a new job's first setup is its stock and origin, chosen as the job's
+properties and named `top`. With two or more, each setup is a heading with its groups under it. Only
+the display is quiet: the setup is in the job as the format has it (`Shell::quiet_setup`,
 `job_tree/quiet_tests.rs`). Rows are built as data (`Shell::tree_rows`) and drawn after, so the tree
 is tested without drawing it; each row's accessibility label names its node ("Operation pocket").
 **A row edits structure, never a value**: it selects its node and runs no command, with three
@@ -1288,16 +1288,20 @@ Messages tab. *The run order*: an operation's row dragged within its setup, or A
 the H key (`op.update` of `enabled`, no calculation). A switched-off operation's toolpath is hidden
 in the view at once by a mask, and its setup is out of date, so an export recalculates first (D61)
 and never drops an operation from a verified program without the oracle verifying the result
-(`job_tree/switch_tests.rs`). Any node of a setup makes it the active setup, which the view, the
-bottom panel, export and new operations follow. What points somewhere (*Locate*, a message, a pick)
-selects a node. **Placeholders only navigate** (`job_tree::Todo`): what the job still needs (the
-machine, a part, a setup, an operation, the calculation) shows as a row where it will be, exactly
-one marked as the next step; its label starts with `job_tree::TODO` (in `LOCAL_PREFIXES`), it never
-blocks other work and runs no command, it shows where its step is done. A tool is no step: an
-operation's Tool choice offers the library's tools too (`editors/tool_choice.rs`), and applying
-copies the tool into the job in the same `job.edit` (one undo step), never over a job tool of the
-same id. A failed calculation shows on the operations whose lines hold its blocking findings; the
-setup's others read "not verified". Tests: `job_tree/tests.rs`, `job_tree/todo_tests.rs`.
+(`job_tree/switch_tests.rs`). **The Job** is the tree's first row, its name as the row's value, and
+is selected while no other node is: a click on it, into the tree's or the 3D view's empty space, or
+Escape in the tree selects it, and its inspector is the job's own editor (its name); the machine,
+parts, setups and programs are on their own rows (`editors/overview.rs`). Any node of a setup makes
+it the active setup, which the view, the bottom panel, export and new operations follow. What points
+somewhere (*Locate*, a message, a pick) selects a node. **Placeholders only navigate**
+(`job_tree::Todo`): what the job still needs (the machine, a part, a setup, an operation, the
+calculation) shows as a row where it will be, exactly one marked as the next step; its label starts
+with `job_tree::TODO` (in `LOCAL_PREFIXES`), it never blocks other work and runs no command, it
+shows where its step is done. A tool is no step: an operation's Tool choice offers the library's
+tools too (`editors/tool_choice.rs`), and applying copies the tool into the job in the same
+`job.edit` (one undo step), never over a job tool of the same id. A failed calculation shows on the
+operations whose lines hold its blocking findings; the setup's others read "not verified". Tests:
+`job_tree/tests.rs`, `job_tree/todo_tests.rs`.
 
 **Editors and validation** (`editors.rs`, `editors/`, `form.rs`). An editor is a form over a value
 of the job: it knows which field is a number, a choice or a list, not what values mean. Applying

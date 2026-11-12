@@ -15,7 +15,6 @@ use crate::harness::TALL;
 use crate::harness::egui_kittest::kittest::by;
 use crate::harness::harness_sized;
 use crate::harness::shell_with;
-use crate::job_tree::MACHINE;
 use crate::job_tree::TreeKey;
 use crate::job_tree::TreeMove;
 use crate::job_tree::tree_move;
@@ -138,10 +137,10 @@ fn the_keyboard_walks_the_tree() {
     assert_eq!(focused_label(&h), "Operation pocket");
     key(&mut h, Key::ArrowLeft);
     assert_eq!(focused_label(&h), OPS);
-    // Home and End: the first and the last row.
+    // Home and End: the first and the last row; the first is the Job (M2f.3).
     key(&mut h, Key::Home);
-    assert_eq!(focused_label(&h), MACHINE);
-    assert_eq!(h.state().selection(), &Selection::Machine);
+    assert_eq!(focused_label(&h), crate::job_tree::JOB);
+    assert_eq!(h.state().selection(), &Selection::None);
     key(&mut h, Key::End);
     // The last row: the placeholder for the calculation under the program (M2b.18), a row
     // of the tree like any node.

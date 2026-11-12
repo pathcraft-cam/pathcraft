@@ -7,7 +7,7 @@
 //! segment selects its operation and makes its G-code line the G-code tab's current line, and
 //! the job tree selects their nodes and marks what was picked under them (M2b.17). A plain
 //! click that picks nothing (empty canvas; a drag orbits or pans and picks nothing) selects
-//! nothing, and the inspector shows the job's overview (M2c.11). Picks run no command and
+//! the Job, and the inspector shows the job's own editor (M2c.11, M2f.3). Picks run no command and
 //! change no operation: an operation's contours are chosen in the selection mode its editor's
 //! *Select geometry* starts (M2d.1, `crate::geometry_mode`), during which a click goes to the
 //! mode alone.
