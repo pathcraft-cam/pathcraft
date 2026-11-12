@@ -575,6 +575,41 @@ impl<'h, 'a> Script<'h, 'a> {
         self.record(label, start);
     }
 
+    /// Drags on the 3D view's canvas with the primary button along `path` (points: pressed at
+    /// the first, moved through the others, let go at the last), `modifiers` held, a step
+    /// labelled `label`: a drag of a handle of *Move / turn* (M2e.7). A path of one point is a
+    /// click.
+    pub fn drag_canvas(&mut self, label: &str, path: &[egui::Pos2], modifiers: Modifiers) {
+        let start = self.log_len();
+        let (Some(&first), Some(&last)) = (path.first(), path.last()) else {
+            return;
+        };
+        self.h.hover_at(first);
+        self.h.run();
+        self.h.event(egui::Event::ModifiersChanged(modifiers));
+        self.h.event(egui::Event::PointerButton {
+            pos: first,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers,
+        });
+        self.h.run();
+        for p in path.iter().skip(1) {
+            self.h.hover_at(*p);
+            self.h.run();
+        }
+        self.h.event(egui::Event::PointerButton {
+            pos: last,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers,
+        });
+        self.h.run();
+        self.h.event(egui::Event::ModifiersChanged(Modifiers::NONE));
+        self.h.run();
+        self.record(label, start);
+    }
+
     /// Presses the primary button on the widget labelled `from` and moves the pointer to `to`
     /// in a few moves, keeping the button down: a drag in progress (for a snapshot). It is no
     /// step; [`Script::drag`] drops it.

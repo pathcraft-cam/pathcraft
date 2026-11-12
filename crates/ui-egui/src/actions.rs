@@ -93,6 +93,9 @@ pub const ACTIONS: &[Action] = &[
     act(crate::arrange::TURN_Z, &["part.transform"]),
     act(crate::arrange::MIRROR_X, &["part.transform"]),
     act(crate::arrange::MIRROR_Y, &["part.transform"]),
+    // *Move / turn*'s banner (M2e.7): the drags of the handles so far as one `part.transform`
+    // (the turns, then the move), one undo step. The drags themselves run nothing.
+    act(crate::move_turn::DONE, &["part.transform"]),
     // Ribbon, Toolpaths tab. The run order is the job tree's (M2c.7): [`ROWS`], [`GESTURES`].
     calculate("Calculate setup"),
     // The strip beside the ribbon tabs.
@@ -295,6 +298,9 @@ pub const OPENERS: &[(&str, &str)] = &[
     // The Arrange group's *Lay flat* (M2e.6): the mode in the 3D view; a click on a face of
     // the part applies it.
     (crate::arrange::LAY_FLAT, crate::lay_flat::CLICK_FACE),
+    // The Arrange group's *Move / turn* (M2e.7): the handles in the 3D view; *Done* applies
+    // what they were dragged to.
+    (crate::move_turn::MOVE_TURN, crate::move_turn::DONE),
     // A changed job tool's *Update library tool* (M2d.8): the prompt, since the library is
     // outside the job's undo.
     (
@@ -405,6 +411,8 @@ pub const LOCAL: &[&str] = &[
     // *Lay flat*'s banner (M2e.6): Cancel (or Escape) ends the mode; a click on anything but a
     // face of the part runs nothing.
     crate::lay_flat::CANCEL,
+    // *Move / turn*'s banner (M2e.7): Cancel (or Escape) ends the mode and sends nothing.
+    crate::move_turn::CANCEL,
     // The unsaved edits prompt's Cancel (M2b.14): the job stays as it is; the same label in
     // the "Program out of date" prompt (D61, M2b.23) exports nothing.
     crate::basics::CANCEL,

@@ -34,8 +34,9 @@
 //!   Save as…, Open recent), History (Undo, Redo), Setups (Add setup, Remove setup), Tools
 //!   (Add tool, Tool library…: the window of [`crate::tool_library`], M2d.8), Preferences (Preferences…, the dialog of [`crate::prefs`]);
 //! * Geometry: Import (Import part… with the file dialog; the formats it reads in its
-//!   tooltip), Arrange (Lay flat, then Turn 90° about X, Y and Z, Mirror in X and Y: the part
-//!   selected in the job tree or the 3D view, each one `part.transform`, [`crate::arrange`]).
+//!   tooltip), Arrange (Lay flat, Move / turn, then Turn 90° about X, Y and Z, Mirror in X and
+//!   Y: the part selected in the job tree or the 3D view, each one `part.transform`,
+//!   [`crate::arrange`]).
 //!   A part is placed on the stock, moved and scaled in its inspector;
 //! * Toolpaths: Add 2D, and Add 3D once the job format has 3D operations (one button per
 //!   operation kind), and Calculate (Calculate setup) while the job has more than one setup:
@@ -143,6 +144,7 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         crate::arrange::MIRROR_X => Icon::MirrorX,
         crate::arrange::MIRROR_Y => Icon::MirrorY,
         crate::arrange::LAY_FLAT => Icon::LayFlat,
+        crate::move_turn::MOVE_TURN => Icon::MoveTurn,
         "Add facing" => Icon::Facing,
         "Add profile" => Icon::Profile,
         "Add pocket" => Icon::Pocket,
@@ -702,21 +704,29 @@ impl Shell {
         theme::ribbon_group(ui, "Arrange", |ui| {
             use crate::arrange::*;
             let mut clicked = None;
-            let mut button = |ui: &mut Ui, shell: &Shell, label: &'static str, size: Size| {
-                let why = shell.arrange_why_not(label).err();
+            // Each button with why it cannot run, if it cannot.
+            let mut button = |ui: &mut Ui, label: &'static str, why: Option<String>, size| {
                 if ribbon_button(ui, label, size, why.as_deref().map_or(Ok(()), Err)) {
                     clicked = Some(label);
                 }
             };
-            button(ui, self, LAY_FLAT, Size::Large);
+            button(
+                ui,
+                LAY_FLAT,
+                self.arrange_why_not(LAY_FLAT).err(),
+                Size::Large,
+            );
+            // The handles in the 3D view (M2e.7).
+            let why = self.move_turn_why_not().err();
+            button(ui, crate::move_turn::MOVE_TURN, why, Size::Large);
             theme::ribbon_stack(ui, |ui| {
                 for label in [TURN_X, TURN_Y, TURN_Z] {
-                    button(ui, self, label, Size::Small);
+                    button(ui, label, self.arrange_why_not(label).err(), Size::Small);
                 }
             });
             theme::ribbon_stack(ui, |ui| {
                 for label in [MIRROR_X, MIRROR_Y] {
-                    button(ui, self, label, Size::Small);
+                    button(ui, label, self.arrange_why_not(label).err(), Size::Small);
                 }
             });
             if let Some(label) = clicked {

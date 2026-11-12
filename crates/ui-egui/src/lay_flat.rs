@@ -20,8 +20,9 @@
 //! workpiece frame (the job frame for a job without a setup), and the step names that frame; a
 //! click is refused while the view shows another.
 //!
-//! The mode's state is its own (this module); a sibling mode of the 3D view (M2e.7's move and
-//! turn handles) keeps to its own module the same way.
+//! The mode's state is its own (this module); its sibling mode of the 3D view, *Move / turn*
+//! (M2e.7, `crate::move_turn`), keeps to its own module the same way, and the two are never on
+//! together.
 
 use crate::Shell;
 use crate::arrange::LAY_FLAT;

@@ -1,6 +1,7 @@
 //! The Geometry tab's *Arrange* group (M2e.6): the selected part turned a quarter turn about
-//! X, Y or Z, mirrored in X or Y, and *Lay flat*, the mode in which a click on a face of the part
-//! turns that face down (`crate::lay_flat`). Buttons only; each change is one `part.transform`
+//! X, Y or Z, mirrored in X or Y, *Lay flat*, the mode in which a click on a face of the part
+//! turns that face down (`crate::lay_flat`), and *Move / turn*, the mode in which handles in the
+//! 3D view move and turn it (`crate::move_turn`, M2e.7). Each change is one `part.transform`
 //! (`crate::actions`), one undo step. The transform belongs to the job, so the part moves in
 //! every setup.
 //!
@@ -20,7 +21,8 @@
 //! rule, `pathcraft_engine::commands::part::drawing_refusal`, asked with the step the button
 //! would send, so the button and the command agree: a drawing turns about Z and mirrors in its
 //! plane, never tilts. *Lay flat* needs faces to click, which a drawing has none of, and the
-//! part drawn in the 3D view.
+//! part drawn in the 3D view. While *Move / turn* is on, the other buttons wait for its *Done*
+//! or *Cancel*: its steps were worked out from where the part is.
 
 use crate::Shell;
 use crate::workspace::Selection;
@@ -81,6 +83,12 @@ pub fn what(label: &str) -> Option<&'static str> {
              turns so that face points down (−Z of the workpiece frame the 3D view shows) and \
              lies flat. Escape cancels"
         }
+        crate::move_turn::MOVE_TURN => {
+            "Starts a mode in the 3D view: drag the arrows on the selected part to move it \
+             along the workpiece frame's X, Y and Z, the rings to turn it about them, snapping \
+             to the grid, the stock's sides and centre and 15°; Done applies it as one change. \
+             Escape cancels"
+        }
         _ => return None,
     })
 }
@@ -103,6 +111,28 @@ fn capital(s: &str) -> String {
     match c.next() {
         Some(f) => f.to_uppercase().chain(c).collect(),
         None => String::new(),
+    }
+}
+
+impl Target {
+    /// Why the drawing cannot take the `part.transform` step `step`, in the engine's words
+    /// (`pathcraft_engine::commands::part::drawing_refusal`); `None` for a solid and for a step
+    /// a drawing takes.
+    pub(crate) fn refusal(&self, step: &Value) -> Option<String> {
+        if !self.drawing {
+            return None;
+        }
+        let parsed: Step = match serde_json::from_value(step.clone()) {
+            Ok(s) => s,
+            Err(e) => return Some(e.to_string()),
+        };
+        pathcraft_engine::commands::part::drawing_refusal(
+            &self.part,
+            &self.transform,
+            &self.rotation,
+            &parsed,
+        )
+        .map(|why| capital(&why))
     }
 }
 
@@ -151,6 +181,13 @@ impl Shell {
     /// Why the Arrange button `label` cannot run now; `Ok` with the part when it can.
     pub(crate) fn arrange_why_not(&self, label: &str) -> Result<Target, String> {
         let t = self.arrange_target()?;
+        if self.move_turn_mode().is_some() {
+            return Err(
+                "Moving now: Done or Cancel in the 3D view first (the move was worked out from \
+                 where the part is)"
+                    .to_owned(),
+            );
+        }
         if label == LAY_FLAT {
             if t.drawing {
                 return Err(format!(
@@ -174,17 +211,8 @@ impl Shell {
             return Ok(t);
         }
         let step = step(label).ok_or("No such button")?;
-        if t.drawing {
-            let parsed: Step = serde_json::from_value(step).map_err(|e| e.to_string())?;
-            let refused = pathcraft_engine::commands::part::drawing_refusal(
-                &t.part,
-                &t.transform,
-                &t.rotation,
-                &parsed,
-            );
-            if let Some(why) = refused {
-                return Err(capital(&why));
-            }
+        if let Some(why) = t.refusal(&step) {
+            return Err(why);
         }
         Ok(t)
     }
@@ -193,6 +221,10 @@ impl Shell {
     pub(crate) fn arrange(&mut self, label: &str) {
         if label == LAY_FLAT {
             self.start_lay_flat();
+            return;
+        }
+        if label == crate::move_turn::MOVE_TURN {
+            self.start_move_turn();
             return;
         }
         let (Ok(t), Some(step)) = (self.arrange_why_not(label), step(label)) else {
@@ -204,8 +236,14 @@ impl Shell {
     /// One `part.transform` of `t`'s part by `step`, in `t`'s frame: one undo step. Its error
     /// goes to the Messages tab.
     pub(crate) fn transform_part(&mut self, t: &Target, step: Value) {
+        self.transform_part_steps(t, vec![step]);
+    }
+
+    /// One `part.transform` of `t`'s part by `steps`, in order, in `t`'s frame: one undo step.
+    /// Its error goes to the Messages tab.
+    pub(crate) fn transform_part_steps(&mut self, t: &Target, steps: Vec<Value>) {
         self.begin(crate::messages::Scope::Edit(format!("part:{}", t.part)));
-        let mut params = json!({ "part": t.part, "steps": [step] });
+        let mut params = json!({ "part": t.part, "steps": steps });
         if let Some(s) = &t.setup {
             params["setup"] = json!(s);
         }
