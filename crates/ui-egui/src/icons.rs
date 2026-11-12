@@ -118,10 +118,12 @@ pub enum Icon {
     MirrorX,
     MirrorY,
     LayFlat,
+    // Move / turn (M2e.7): arrows four ways from a point, and an arc with a head around them.
+    MoveTurn,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 73] = [
+    pub const ALL: [Icon; 74] = [
         Icon::NewJob,
         Icon::Open,
         Icon::Save,
@@ -195,6 +197,7 @@ impl Icon {
         Icon::MirrorX,
         Icon::MirrorY,
         Icon::LayFlat,
+        Icon::MoveTurn,
     ];
 
     /// The shapes of the icon in `rect` (a square is best; a wider or taller one centres the
@@ -654,6 +657,34 @@ impl Icon {
                 g.line((3.47, 6.35), (9.53, 9.85));
                 g.arrow_down(7.0, 9.3, 13.5);
                 g.line((1.0, 14.5), (15.0, 14.5));
+            }
+            Icon::MoveTurn => {
+                // Four arrows from a point (the moves), and a turn about it.
+                let (x, y, half, head) = (6.5, 9.5, 5.0, 1.8);
+                g.line((x - half, y), (x + half, y));
+                g.line((x, y - half), (x, y + half));
+                for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                    let tip = (x + dx * half, y + dy * half);
+                    let back = (tip.0 - dx * head, tip.1 - dy * head);
+                    g.poly(&[
+                        (back.0 - dy * head, back.1 - dx * head),
+                        tip,
+                        (back.0 + dy * head, back.1 + dx * head),
+                    ]);
+                }
+                let (r, a0, a1) = (7.5, -0.45 * PI, 0.1 * PI);
+                g.arc(x, y, r, a0, a1);
+                let end = g.on_circle(x, y, r, a1);
+                let (s1, c1) = (m::sin(f64::from(a1)) as f32, m::cos(f64::from(a1)) as f32);
+                // Along the arc's tangent at its end, and across it.
+                let (ux, uy) = (-s1, c1);
+                let side = |k: f32| {
+                    (
+                        end.0 - ux * 2.2 - uy * 1.6 * k,
+                        end.1 - uy * 2.2 + ux * 1.6 * k,
+                    )
+                };
+                g.poly(&[side(1.0), end, side(-1.0)]);
             }
             Icon::Preferences => {
                 // Three sliders, each knob at another place on its track.

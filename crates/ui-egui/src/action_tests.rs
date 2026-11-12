@@ -450,7 +450,7 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Remove setup");
     // The Arrange group (M2e.6) on the block: each turn and mirror one `part.transform`; Lay
     // flat's mode, a click beside the block that runs nothing, Escape, Cancel, and a click on a
-    // face that turns it down. The block is deleted after.
+    // face that turns it down; Move / turn's (M2e.7). The block is deleted after.
     s.click("Part block");
     s.click("Geometry");
     for label in crate::arrange::STEPS {
@@ -473,6 +473,22 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     .find_map(|n| crate::harness::face_pos(s.h.state_mut(), "block", n))
     .unwrap();
     s.click_at(crate::lay_flat::CLICK_FACE, face, egui::Modifiers::NONE);
+    // Move / turn (M2e.7): the mode; a drag of the X arrow, which runs nothing; Done, one
+    // `part.transform`; Escape and Cancel, which run nothing.
+    s.click(crate::move_turn::MOVE_TURN);
+    let [from, tip] = s.shell().view().handles().unwrap().arrows[0].unwrap();
+    let at = from.lerp(tip, 0.5);
+    let dir = (tip - from).normalized();
+    s.drag_canvas(
+        crate::move_turn::DRAG_MOVE,
+        &[at, at + dir * 75.0, at + dir * 150.0],
+        egui::Modifiers::NONE,
+    );
+    s.click(crate::move_turn::DONE);
+    s.click(crate::move_turn::MOVE_TURN);
+    s.key("Escape", egui::Modifiers::NONE, egui::Key::Escape);
+    s.click(crate::move_turn::MOVE_TURN);
+    s.click(crate::move_turn::CANCEL);
     s.click("Part block");
     s.click("Delete part");
 

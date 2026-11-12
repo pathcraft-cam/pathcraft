@@ -46,6 +46,7 @@ pub mod job_tree;
 mod labels;
 pub mod lay_flat;
 pub mod messages;
+pub mod move_turn;
 pub mod panels;
 pub mod placement;
 pub mod prefs;
@@ -282,6 +283,8 @@ pub struct Shell {
     geometry_mode: Option<geometry_mode::GeometryMode>,
     /// A part being laid flat by a click on one of its faces (M2e.6).
     lay_flat: Option<lay_flat::LayFlatMode>,
+    /// A part being moved and turned with the 3D view's handles (M2e.7).
+    move_turn: Option<move_turn::MoveTurnMode>,
     /// The long command under way, and what applies its result (M2e.8, [`busy`]).
     long: Option<busy::Long>,
     /// The UI's clock at the start of this frame, s (egui's input time).
@@ -353,6 +356,7 @@ impl Shell {
             prefs: prefs::PrefsState::default(),
             geometry_mode: None,
             lay_flat: None,
+            move_turn: None,
             long: None,
             now: 0.0,
             dropped: Vec::new(),
@@ -702,6 +706,8 @@ impl Shell {
                 self.sync_geometry_mode();
                 // A part being laid flat (M2e.6): the view picks its faces.
                 self.sync_lay_flat();
+                // A part being moved and turned (M2e.7): the view draws its handles.
+                self.sync_move_turn();
                 let action = self.view.ui(ui);
                 // The canvas's buttons wait while a long command runs (M2e.8).
                 ui.add_enabled_ui(!self.busy(), |ui| {
@@ -711,6 +717,9 @@ impl Shell {
                     } else if self.lay_flat.is_some() {
                         // Laying a part flat (M2e.6): its banner, with Cancel.
                         self.lay_flat_banner_ui(ui);
+                    } else if self.move_turn.is_some() {
+                        // Moving and turning a part (M2e.7): its banner, Done and Cancel.
+                        self.move_turn_banner_ui(ui);
                     } else {
                         // What to do next while the canvas has no toolpath to show (M2b.10).
                         self.empty_state_ui(ui);
@@ -738,6 +747,7 @@ impl Shell {
         }
         self.view_clicks();
         self.lay_flat_clicks();
+        self.move_turn_drags();
         self.follow_playback();
         // The sizes the user dragged the panels to, and the bottom panel opened by a blocking
         // finding or a new error (M2b.9), before the toast that error would show.
@@ -832,6 +842,8 @@ mod failed_view_tests;
 mod file_tests;
 #[cfg(test)]
 mod geometry_mode_tests;
+#[cfg(test)]
+mod move_turn_tests;
 
 #[cfg(test)]
 mod cut_region_tests;
