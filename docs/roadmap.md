@@ -291,7 +291,7 @@ Exit criteria:
 - [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id` and the byte-identical pocket script pass.
 - [ ] The owner's walkthrough of the review's points, signed off in the pull request that closes M2d.
 
-## M2e — Simulation playback review and part transforms (≈ 100 h)
+## M2e — Simulation playback review and part transforms (≈ 107 h)
 
 Blocked by: —
 
@@ -323,6 +323,7 @@ belongs to the job, so it moves the part in every setup.
 | M2e.10 | `rest::pieces` by row crossings (the owner, 2026-11-11): each sample row's boundary crossings computed once and sorted, a sample inside when an odd number lie right of it, the same decisions as the point test per sample; an arc above or below a row passed over before its angles are computed; results byte-identical | 4 | |
 | M2e.11 | No whole run twice (the owner, 2026-11-11): the engine session keeps the last judged run per job source and setup, keyed by everything it depends on (the job, its source, the setup, the machine, the part files' content), and `job.run` (Export after Calculate), `sim.render_png` and `sim.stock` reuse it on identical inputs instead of running strategy, post and oracle again; imported parts are kept by file content, format, units and placement, so a command no longer imports them again; results byte-identical to a fresh run, any edit a miss | 6 | |
 | M2e.12 | Generators on several cores (the owner, 2026-11-11): rayon behind a default-on `parallel` feature of the strategies (native targets only; wasm32 runs the same loops in order), used only as an order-preserving map: drop-cutter raster passes, the waterline's net and levels, Z-level faces and rest sections after the sequential material chain; budgets, counts and the order of paths taken in order afterwards; results byte-identical on 1, 2 and 8 threads and to the sequential path | 10 | |
+| M2e.13 | Plan only what an edit reaches (the owner, 2026-11-12): the engine session keeps each operation's strategy plan, keyed by everything its strategy reads (the operation's kind, every field of its resolved context: tool, stock, WCS, heights, `safe_z`, selection; its part's file hash, format, units and placement; for an operation that reads the in-process material, the keys of the operations before it), so after an edit only the operations it reaches plan again while linking, post and oracle run on the whole program; bounded, errors and interrupted plans never kept; results byte-identical to a fresh session | 7 | |
 
 Exit criteria:
 - [ ] Each package's behaviour has its tests; M2e.1's player matches `stock_snapshots` bit for bit at many points of every corpus job.
@@ -667,10 +668,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
   independent), a drop-cutter rest pass's split against the material, a rest pocket's sections,
   the Z-level material chain itself, and the oracle (its heightmap sweep and exact check are
   the oracle session's). `job.run` runs one setup, so setups gain nothing yet.
-- Reuse (M2e.11) is per whole run: after any edit every operation of the setup is planned again,
-  also those the edit does not reach; a per-operation cache (the operation, its tool, the setup's
-  stock and WCS, the part's hash and, for operations that read the in-process material, the
-  earlier operations) would plan only what changed.
 - Verifying a foreign G-code file from the UI (`gcode.verify` works from the CLI and MCP).
 - Editors: an editor for fixtures.
 - Contour numbers: the UI counts contours from 1, the job and the engine's messages from 0.

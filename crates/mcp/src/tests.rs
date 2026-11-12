@@ -490,3 +490,31 @@ fn png_results_are_image_content() {
         json!({ "type": "image", "data": "iVBORw0KGgo=", "mimeType": "image/png" })
     );
 }
+
+/// The reset after a panic clears the session's caches too (judged runs, imported parts and
+/// strategy plans), so nothing a half-run command left is reused (architecture §9 "Reuse").
+#[test]
+fn the_reset_after_a_panic_clears_the_caches() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let m = pathcraft_job::Machine::from_json(include_str!(
+        "../../../machines/generic-grbl-300x300.json"
+    ))
+    .unwrap();
+    let mut ctx = Ctx::new(
+        Box::new(RootedHost::new(&[root]).unwrap()),
+        BTreeMap::from([(m.id.clone(), m)]),
+    );
+    Registry::new()
+        .invoke(
+            &mut ctx,
+            "job.run",
+            json!({ "path": "corpus/05-two-tools/job.json" }),
+        )
+        .unwrap();
+    assert_eq!(ctx.session.plan_cache.len(), 2);
+    assert!(!ctx.session.runs.is_empty() && !ctx.session.part_cache.is_empty());
+    let mut e = CommandError::new(INTERNAL_PANIC, "boom");
+    reset_after_panic(&mut ctx, &mut e);
+    assert!(ctx.session.plan_cache.is_empty());
+    assert!(ctx.session.runs.is_empty() && ctx.session.part_cache.is_empty());
+}

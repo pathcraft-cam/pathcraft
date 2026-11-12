@@ -595,8 +595,10 @@ full tool-axis policy and return `unsupported_axis_mode` for the rest (golden ru
 **In-process material (strategy input).** A strategy's `Context` carries the setup's material
 before its operation (`strategy::material::InProcess`): the stock box and the cutting chains of
 the enabled operations before it in the same setup, in order, each with its tool. The engine's
-pipeline fills it; nothing is computed until a strategy asks for a view: the section at a height
-(planar regions) or a heightfield on a capped grid. The model is conservative: every
+pipeline fills it for the operations that read it (`strategy::reads_material`: rest machining
+and a pocket's feed modulation) and leaves it out for the others, so no other plan can depend on
+what came before it (§9 "Reuse"); nothing is computed until a strategy asks for a view: the
+section at a height (planar regions) or a heightfield on a capped grid. The model is conservative: every
 approximation removes less than the tool did, and only the strategies' chains count (entries,
 leads and links cut more), so it never holds less material than the stock has; each view states
 its tolerance above the true material (`crates/strategy/src/material/`). It is generator code and
@@ -984,9 +986,10 @@ a front end may set from another thread. The engine checks it between parts, ope
 pipeline's stages, the strategies inside their long loops (through their `Context`) and the STEP
 import while it tessellates; once it is set the command returns `cancelled`. Every check comes
 before the command changes the session or writes a file, so a cancelled command has changed
-nothing and written nothing. The one exception is the parts cache (see "Reuse"): a part imported
-before the cancel stays cached, which changes no result, and the command that follows needs
-not import it again. The oracle and the verification part check no token (D33): a cancel
+nothing and written nothing. The exceptions are the parts and plan caches (see "Reuse"): a part
+imported and an operation planned to its end before the cancel stay cached, which changes no
+result, and the command that follows needs not import or plan them again; a plan the cancel
+interrupted is never kept. The oracle and the verification part check no token (D33): a cancel
 during the verification takes effect when it returns, and its result is discarded. Checking a
 token changes no result (§10). Only the desktop app's worker sets one (the CLI and MCP do not).
 
@@ -1012,7 +1015,16 @@ and writes (the pipeline is deterministic, §10); reuse never makes a `Judged`, 
 only from its `Verified`, a run that ended in an error is never kept, and any change to what the
 key covers runs the pipeline. Imported parts are kept the same way, by resolved path, file
 content hash, format, units and transform, bounded in count and bytes; a file that does not
-import is never kept. The caches go with the session (`session_reset`).
+import is never kept. When the run itself is new, each operation's strategy plan is kept too
+(`engine::plan_cache`, M2e.13), keyed by everything its strategy reads: the operation's kind,
+every field of the context the pipeline resolves for it (a new `Context` field does not compile
+until the key covers it), its part as the job states it (file hash, format, units, transform)
+and, for an operation that reads the in-process material, the keys of the enabled operations
+before it; the machine, feeds and the rest of linking are not, since no strategy reads them. So
+an edit plans again only the operations it reaches, while linking, the post and the oracle run
+on the whole program (golden rule 1); a plan is the one a fresh planning gives (§10), an error
+or an interrupted plan is never kept, and the cache is bounded in count and bytes. The caches go
+with the session (`session_reset`).
 
 **Looking is not verifying.** `sim.render_png`, `view.scene`, `op.region`, `sim.stock` and
 `sim.advance` only show (programs, failing ones included, or an operation's area) and write no G-code:

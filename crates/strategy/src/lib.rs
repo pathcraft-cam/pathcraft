@@ -266,6 +266,19 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
     }
 }
 
+/// Whether planning `kind` reads the in-process material (`Context::material`): rest machining
+/// (`pocket`, `dropcutter`, `zlevel` with `rest`) and a pocket's feed modulation. Every other
+/// plan is the same with or without it; the engine gives the material only to these, so a
+/// cached plan of the others needs no key of the earlier operations (architecture §9 "Reuse").
+pub fn reads_material(kind: &OpKind) -> bool {
+    match kind {
+        OpKind::Facing(_) | OpKind::Profile(_) | OpKind::Drill(_) | OpKind::Waterline(_) => false,
+        OpKind::Pocket(p) => p.rest || p.feed_modulation,
+        OpKind::Dropcutter(d) => d.rest,
+        OpKind::Zlevel(z) => z.rest,
+    }
+}
+
 /// The operation's 3D part, or an error at its `geometry/part` for a 3D operation without one
 /// (a drawing, or no part).
 fn solid(ctx: &Context) -> Result<&pathcraft_mesh::Mesh, StrategyError> {
