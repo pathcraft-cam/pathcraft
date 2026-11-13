@@ -1,14 +1,15 @@
 //! Long commands off the UI thread (M2e.8, the owner's request of 2026-11-11).
 //!
 //! `job.run` (Calculate, Export), the `sim.render_png` and `sim.stock` Calculate runs after a
-//! verification failure, and the `sim.stock` that opens a playback ([`LONG`]) take from a few
-//! milliseconds to most of a minute (`job.run` on `17-hemisphere-r25`: about 44 s in a release
-//! build). The shell starts them with [`Dispatch::start`](crate::Dispatch::start): the desktop
-//! app's worker thread runs them while frames keep drawing, and the shell takes the result with
+//! verification failure, the `sim.stock` that opens a playback, and the imports below
+//! ([`LONG`]) take from a few milliseconds to tens of seconds (`job.run` on
+//! `17-hemisphere-r25`: about 20 s in a release build). The shell starts them with
+//! [`Dispatch::start`](crate::Dispatch::start): the desktop app's worker thread runs them while
+//! frames keep drawing, and the shell takes the result with
 //! [`Dispatch::poll`](crate::Dispatch::poll) at the start of a frame. A dispatcher without a
 //! worker (the tests, the trait's defaults) runs them at once, and the result is applied within
-//! the same call, as before. Either way one function applies it ([`Shell::resume`]), so the
-//! program, the report, the messages and the Commands tab are the same.
+//! the same call. Either way one function applies it ([`Shell::resume`]), so the program, the
+//! report, the messages and the Commands tab are the same.
 //!
 //! An action that runs commands one after another is a [`Task`], and each result says what
 //! runs next ([`Next`]): Calculate runs `job.run` for each setup and, after
@@ -34,9 +35,10 @@
 //! **Import** (M2e.9): `part.import` reads a part off the UI thread too, from every place the
 //! UI imports (the ribbon, the 3D view's empty state, the start screen, the recent files,
 //! dropped files); the `job.new` and `job.edit` that follow it are quick and run when it is
-//! done, and the 3D view's `view.scene`, which imports the job's parts again, is a long command
-//! of its own ([`Task::Scene`]). Several dropped parts are one [`Task::Import`], one part after
-//! another.
+//! done, and the 3D view's `view.scene`, which imports every part the engine does not keep
+//! already (`pathcraft_engine::parts_cache`: a new file, or a part placed anew), is a long
+//! command of its own ([`Task::Scene`]). Several dropped parts are one [`Task::Import`], one part
+//! after another.
 //!
 //! **Cancel** (M2e.9, the owner's request of 2026-11-11). While a long command runs, the job
 //! tree is greyed under an overlay that says what runs, for how long, and has *Cancel*
