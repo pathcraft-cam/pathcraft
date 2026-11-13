@@ -82,7 +82,6 @@ pub const ACTIONS: &[Action] = &[
     act("Save as…", &["job.save"]),
     act("Undo", &["job.undo"]),
     act("Redo", &["job.redo"]),
-    act("Remove setup", &["job.edit"]),
     // Ribbon, Geometry tab: the file is read and hashed, then added to the job.
     act("Import part…", &["part.import", "job.edit"]),
     // The Arrange group (M2e.6): the selected part turned or mirrored in the selected setup's
@@ -103,12 +102,6 @@ pub const ACTIONS: &[Action] = &[
     // Ribbon, Export tab. A program out of date asks first (D61, M2b.23): the click runs
     // nothing, the prompt's *Recalculate* runs the calculation and the export.
     act("Export G-code…", &["job.run"]),
-    // *Calculate* beside the export state where a calculation clears it (M2b.23): in the
-    // status bar and in the program node (the Export tab has *Calculate setup*).
-    calculate(crate::status_bar::CALCULATE),
-    calculate(crate::editors::CALCULATE_PROGRAM),
-    // The program node's export (M2b.23): the save dialog, then as *Export G-code…*.
-    act(crate::editors::EXPORT_PROGRAM, &["job.run"]),
     // The "Program out of date – recalculate?" prompt (D61): `job.run` calculates the setup,
     // then `job.run` with the output file exports what the oracle passed; a calculation that
     // fails verification exports nothing and reads its findings as Calculate does.
@@ -138,13 +131,6 @@ pub const ACTIONS: &[Action] = &[
     op_apply("Add the operation", &["job.validate", "op.add"]),
     op_apply("Apply operation", &["job.validate", "op.update"]),
     act("Apply part", &["job.validate", "job.edit"]),
-    // *Delete* in the footer of an existing item's editor (M2d.6; it shows "Delete", as
-    // *Apply* and *Cancel* show their first word): what the item's other remove actions run,
-    // one undo step, no question. An operation as the bin on its row, a setup as *Remove
-    // setup*; a part and a tool have no other button.
-    act("Delete operation", &["op.remove"]),
-    act("Delete setup", &["job.edit"]),
-    act("Delete part", &["job.edit"]),
     // The part's placement presets (M2b.16): each one `job.edit` of its transform. The picker
     // (M2c.8) draws the nine places in X and Y and the three levels in Z; *Centre on the stock
     // top* and *Part zero on the origin* are buttons beside it.
@@ -165,7 +151,6 @@ pub const ACTIONS: &[Action] = &[
     // A tool of the job.
     act("Add the tool", &["job.validate", "job.edit"]),
     act("Apply tool", &["job.validate", "job.edit"]),
-    act("Delete tool", &["job.edit"]),
     // The user's tool library (M2b.25), managed in its window (M2d.8): a library tool copied
     // into the job; a job tool not in the library saved to it, which the engine checks before
     // the shell stores it in its settings. A changed job tool (M2d.8): its values saved over
@@ -190,9 +175,8 @@ pub const ACTIONS: &[Action] = &[
     act(crate::tool_library::KEEP_BOTH, &["tools.check"]),
     act(crate::tool_library::EXPORT, &["tools.save"]),
     act(crate::tool_library::APPLY_NUMBER, &["tools.check"]),
-    // 3D view, and its playback bar (M2.6). Simulate is also the ribbon's Simulation tab's
-    // button, under the same name (M2b.19).
-    act(crate::ribbon::SIMULATE, &["sim.stock"]),
+    // 3D view, and its playback bar (M2.6). Simulate is the 3D view's alone (D62, M2f.6).
+    act(crate::view3d::SIMULATE, &["sim.stock"]),
     // Locate on an oracle finding, in the Verify tab or as a message's *Show in 3D view*:
     // playback paused at the finding's step (M2b.13), started as Simulate starts it for a
     // passing program (a failing one plays from what Calculate read), with the stock there.
@@ -221,10 +205,14 @@ pub const ACTIONS: &[Action] = &[
 /// [`crate::files::recent_label`]): a recent job opens, a recent part is imported into the
 /// open job or a new one, an example job opens; and the bin on an operation's row
 /// in the job tree (M2c.7, *Remove operation pocket*), which removes it with no question (Undo
-/// brings it back), and the eye beside it (M2d.4, *Switch off operation pocket*, *Switch on
+/// brings it back), as the bins on a tool's, a part's and a setup's rows do (M2f.2, D62: the
+/// job tree deletes, with one `job.edit` each), and the eye beside it (M2d.4, *Switch off operation pocket*, *Switch on
 /// operation pocket*), which switches it off or on with one `op.update` of its `enabled`.
 pub const ROWS: &[Action] = &[
     act(crate::job_tree::REMOVE_OP, &["op.remove"]),
+    act(crate::job_tree::REMOVE_TOOL, &["job.edit"]),
+    act(crate::job_tree::REMOVE_PART, &["job.edit"]),
+    act(crate::job_tree::REMOVE_SETUP, &["job.edit"]),
     act(crate::job_tree::SWITCH_OFF_OP, &["op.update"]),
     act(crate::job_tree::SWITCH_ON_OP, &["op.update"]),
     act(crate::files::RECENT_JOB, &["job.open"]),
@@ -342,11 +330,10 @@ pub const LOCAL: &[&str] = &[
     // The 3D view's selection filter (M2c.12): the button opens its popover, whose checkboxes
     // (no buttons) choose which kinds a click and the hover pick; view state, no command.
     crate::view3d::FILTER,
-    // The job tree's menu on an operation's row (M2b.21): the 3D view shows that operation
-    // alone, dims the others, or shows all; a mask in the view, no command. (The legend's
-    // choice of the same is a combo box and radio buttons, no button.)
+    // The 3D view's Operations shown in a menu (M2b.21, M2f.5): that operation alone, or all;
+    // a mask in the view, no command. (The legend's choice of the same is a combo box, no
+    // button.)
     crate::view3d::SHOW_ONLY_OP,
-    crate::view3d::DIM_OTHER_OPS,
     crate::view3d::SHOW_ALL_OPS,
     // The overlay's Cancel over the job tree while a long command runs (M2e.9): it asks the
     // dispatcher to stop the command, whose `cancelled` then changes nothing; no command runs.
@@ -369,15 +356,13 @@ pub const LOCAL: &[&str] = &[
     crate::messages::SHOW_FINDINGS,
     crate::messages::COPY_DETAILS,
     crate::messages::DETAILS,
-    // A click into the job tree's empty space selects nothing, and the inspector shows the
-    // job's overview (M2c.11); so does a click on the 3D view's canvas that picks nothing,
-    // which is no button.
+    // A click into the job tree's empty space selects the Job, and the inspector shows the
+    // job's own editor (M2c.11, M2f.3); so does a click on the 3D view's canvas that picks
+    // nothing, which is no button.
     crate::job_tree::SPACE,
-    // The tool library window (M2d.8): opened from the Job tab, the Tools node and the new tool
-    // editor, closed with its button (or Escape, or a click beside it); its rows show a
+    // The tool library window (M2d.8): opened from the Job tab and the new tool editor, closed with its button (or Escape, or a click beside it); its rows show a
     // library tool ([`LOCAL_PREFIXES`]). The update prompt's *Cancel update* saves nothing.
     crate::tool_library::OPEN,
-    crate::tool_library::OPEN_FROM_TOOLS,
     crate::tool_library::FROM_LIBRARY,
     crate::tool_library::CLOSE,
     crate::tool_library::CANCEL_UPDATE,
@@ -386,7 +371,7 @@ pub const LOCAL: &[&str] = &[
     crate::editors::LOAD_FEEDS,
     crate::editors::CANCEL_SAVE_FEEDS,
     // The Program node's buttons that show the bottom panel's G-code and Verify tabs
-    // (M2b.17); the Simulation tab's shows the Verify tab under the same name (M2b.19).
+    // (M2b.17).
     crate::editors::SHOW_GCODE,
     crate::editors::SHOW_REPORT,
     // An editor's collapsed section of the fields most jobs leave at their defaults (M2b.1),
@@ -449,14 +434,12 @@ pub const LOCAL: &[&str] = &[
 
 /// Buttons that run no command, by the start of their label: a list item's removal in a form
 /// (`Remove preset 2`), which *Apply tool* sends, the job tree's placeholder rows (M2b.18,
-/// `To do: import a part`) and the job overview's next step (M2c.11, `Next: import a part`),
-/// which selects that placeholder: they select where their step is done (an editor in the
+/// `To do: import a part`), which select where their step is done (an editor in the
 /// inspector, a ribbon tab) and run nothing; and a row of the tool library window (M2d.8,
 /// `Library tool flat6.35`), which shows that tool beside the list.
 pub const LOCAL_PREFIXES: &[&str] = &[
     "Remove preset ",
     crate::job_tree::TODO,
-    crate::editors::NEXT,
     crate::tool_library::TOOL_ROW,
 ];
 
@@ -569,17 +552,15 @@ pub const SHORTCUTS: &[Shortcut] = &[
         When::NotTyping,
     ),
     // The node selected in the job tree (M2b.17): an operation, a part, a tool, a setup, as
-    // the Delete in its editor's footer (M2d.6) does.
+    // the bin on its row does (M2f.2).
     key(
         PLAIN,
         egui::Key::Delete,
         &[
             crate::job_tree::REMOVE_OP,
-            "Delete operation",
-            "Delete part",
-            "Delete tool",
-            "Delete setup",
-            "Remove setup",
+            crate::job_tree::REMOVE_TOOL,
+            crate::job_tree::REMOVE_PART,
+            crate::job_tree::REMOVE_SETUP,
         ],
         When::UnfocusedOrTree,
     ),
@@ -618,7 +599,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     key(
         PLAIN,
         egui::Key::Space,
-        &["Play", "Pause", crate::ribbon::SIMULATE],
+        &["Play", "Pause", crate::view3d::SIMULATE],
         When::Unfocused,
     ),
     // One step back or on in an open playback (M2b.22).
@@ -691,6 +672,50 @@ pub fn action(label: &str) -> Option<&'static Action> {
         .chain(GESTURES)
         .find(|a| a.label == label)
         .or_else(|| ROWS.iter().find(|a| label.starts_with(a.label)))
+}
+
+/// The areas of the window an action's button may have as its home (D62, architecture §9.1,
+/// "One role per area"): the ribbon holds the tools, the job tree the structure edits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Area {
+    Ribbon,
+    Tree,
+}
+
+/// The home of the action labelled `label`, for the actions D62 places (M2f.6): the job tree's
+/// structure edits (a row's bin and eye, the run order) and the ribbon's tools (its buttons and
+/// the strip's). `None` for the rest: an editor's own buttons, the 3D view's and the bottom
+/// panel's controls, windows and prompts. A button of a placed action stands in its home only;
+/// its secondary routes (keys, context menus) are no buttons of an area.
+pub fn home(label: &str) -> Option<Area> {
+    let tree = [
+        crate::job_tree::REMOVE_OP,
+        crate::job_tree::REMOVE_TOOL,
+        crate::job_tree::REMOVE_PART,
+        crate::job_tree::REMOVE_SETUP,
+        crate::job_tree::SWITCH_OFF_OP,
+        crate::job_tree::SWITCH_ON_OP,
+    ];
+    if tree.iter().any(|p| label.starts_with(p))
+        || [crate::job_tree::MOVE_UP, crate::job_tree::MOVE_DOWN].contains(&label)
+    {
+        return Some(Area::Tree);
+    }
+    if crate::ribbon::action_icon(label).is_some() || label == "Open recent" {
+        return Some(Area::Ribbon);
+    }
+    None
+}
+
+/// Whether the button labelled `label` is an action of the table: one that runs commands (a
+/// button, a row, a drop, a gesture), plays back, opens an editor, or is host-local. Every
+/// button the UI shows is one, and a context menu's entries (M2f.5) are such buttons' names.
+pub fn classified(label: &str) -> bool {
+    action(label).is_some()
+        || PLAYBACK.contains(&label)
+        || OPENERS.iter().any(|(l, _)| *l == label)
+        || LOCAL.contains(&label)
+        || LOCAL_PREFIXES.iter().any(|p| label.starts_with(p))
 }
 
 /// The tooltip of a button: the commands it runs, or those of the editor it opens.
@@ -776,7 +801,10 @@ mod tests {
         assert_eq!(text("Save").as_deref(), Some("Ctrl+S"));
         assert_eq!(text("Save as…").as_deref(), Some("Ctrl+Shift+S"));
         assert_eq!(text("Top").as_deref(), Some("1"));
-        assert_eq!(text("Delete part").as_deref(), Some("Delete"));
+        assert_eq!(
+            text(crate::job_tree::REMOVE_PART).as_deref(),
+            Some("Delete")
+        );
         // The run order's keys (M2c.7); the bin names Delete.
         assert_eq!(text(crate::job_tree::MOVE_UP).as_deref(), Some("Alt+Up"));
         assert_eq!(

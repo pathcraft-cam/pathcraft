@@ -35,7 +35,6 @@ pub enum Icon {
     Machine,
     Setup,
     AddSetup,
-    RemoveSetup,
     Tool,
     Part,
     Import,
@@ -123,7 +122,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 74] = [
+    pub const ALL: [Icon; 73] = [
         Icon::NewJob,
         Icon::Open,
         Icon::Save,
@@ -133,7 +132,6 @@ impl Icon {
         Icon::Machine,
         Icon::Setup,
         Icon::AddSetup,
-        Icon::RemoveSetup,
         Icon::Tool,
         Icon::Part,
         Icon::Import,
@@ -267,10 +265,6 @@ impl Icon {
             Icon::AddSetup => {
                 g.block(-2.0);
                 g.badge_plus();
-            }
-            Icon::RemoveSetup => {
-                g.block(-2.0);
-                g.badge_minus();
             }
             Icon::Tool => {
                 // An end mill: shank, then the fluted body with its helix.
@@ -949,10 +943,6 @@ impl Grid {
     /// A small plus beside a shape shifted left.
     fn badge_plus(&mut self) {
         self.plus(13.0, 12.5, 2.5);
-    }
-
-    fn badge_minus(&mut self) {
-        self.line((10.5, 12.5), (15.5, 12.5));
     }
 
     /// A cube with one face filled: the side the standard view looks at.

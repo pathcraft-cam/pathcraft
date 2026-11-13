@@ -253,22 +253,22 @@ fn delete_view_and_playback_keys_run_their_buttons() {
         assert_eq!(f.shell().job().cloned(), job, "{button}");
         by_button
     };
-    // A part: Delete in its editor's footer (M2d.6).
-    let part = removes(&mut f, &["Part plate"], "Delete part");
+    // A part: the bin on its row (M2f.2).
+    let part = removes(&mut f, &["Part plate"], "Remove part plate");
     assert_eq!(part[0].1["summary"], "remove part plate");
     // The pocket: the bin on its row (M2c.7).
     let op = removes(&mut f, &["Operation pocket"], "Remove operation pocket");
     assert_eq!(op, [("op.remove".into(), json!({ "id": "pocket" }))]);
-    // A tool of the job: Delete in its editor's footer (M2d.6).
-    let tool = removes(&mut f, &["Tool flat6"], "Delete tool");
+    // A tool of the job: the bin on its row (M2f.2).
+    let tool = removes(&mut f, &["Tool flat6"], "Remove tool flat6");
     assert_eq!(tool[0].1["summary"], "remove tool flat6");
-    // The setup's node, shown with a second setup (one is quiet, M2c.10): the ribbon's Remove
-    // setup.
+    // The setup's node, shown with a second setup (one is quiet, M2c.10): the bin on its row
+    // (M2f.2).
     f.click("Job");
     f.click("Add setup");
     crate::harness::fill_new_setup(&mut Script::new(&mut f.h), "flip", [10, 10, 10]);
     f.click("Add the setup");
-    let setup = removes(&mut f, &["Setup top", "Job"], "Remove setup");
+    let setup = removes(&mut f, &["Setup top"], "Remove setup top");
     assert_eq!(setup[0].1["summary"], "remove setup top");
     // A node Delete removes nothing of: the setup's stock, the machine.
     for node in ["Stock of top", crate::job_tree::MACHINE] {
@@ -624,7 +624,6 @@ fn tooltips_name_the_shortcuts() {
         ("New job", "Ctrl+N"),
         ("Open…", "Ctrl+O"),
         ("Save as…", "Ctrl+Shift+S"),
-        ("Remove setup", "Delete"),
     ] {
         f.h.get_by_label(label).hover();
         f.h.run();

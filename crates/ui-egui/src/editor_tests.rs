@@ -569,7 +569,8 @@ fn the_job_tree_picks_the_active_setup() {
     assert_eq!(h.state().selected_setup(), Some("second"));
     click(&mut h, "Stock of top");
     assert_eq!(h.state().selected_setup(), Some("top"));
-    click(&mut h, "Remove setup");
+    click(&mut h, "Setup top");
+    click(&mut h, "Remove setup top");
     assert_eq!(h.state().setups, ["second"]);
     assert_eq!(h.state().selected_setup(), Some("second"));
 }

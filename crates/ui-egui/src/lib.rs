@@ -28,6 +28,7 @@ pub mod arrange;
 pub mod basics;
 mod bottom_panel;
 pub mod busy;
+pub mod context_menu;
 pub mod control;
 mod corner_picker;
 mod editors;
@@ -142,16 +143,14 @@ pub enum RibbonTab {
     Job,
     Geometry,
     Toolpaths,
-    Simulation,
     Export,
 }
 
 impl RibbonTab {
-    pub const ALL: [RibbonTab; 5] = [
+    pub const ALL: [RibbonTab; 4] = [
         RibbonTab::Job,
         RibbonTab::Geometry,
         RibbonTab::Toolpaths,
-        RibbonTab::Simulation,
         RibbonTab::Export,
     ];
 
@@ -160,7 +159,6 @@ impl RibbonTab {
             RibbonTab::Job => "Job",
             RibbonTab::Geometry => "Geometry",
             RibbonTab::Toolpaths => "Toolpaths",
-            RibbonTab::Simulation => "Simulation",
             RibbonTab::Export => "Export",
         }
     }
@@ -253,7 +251,7 @@ pub struct Shell {
     followed: Option<(usize, usize)>,
     /// Something the panels drawn earlier in the frame show changed: draw another frame.
     repaint: bool,
-    /// The bottom panel's G-code and Commands tabs and the Export tab (M2.5).
+    /// The bottom panel's G-code and Commands tabs and the export's path and last result (M2.5).
     panel: bottom_panel::Panel,
     /// File dialogs, the settings store, the recent files and the examples (M2b.5).
     files: files::Files,
@@ -703,6 +701,20 @@ impl Shell {
                 // A part being moved and turned (M2e.7): the view draws its handles.
                 self.sync_move_turn();
                 let action = self.view.ui(ui);
+                // The selected node's menu on a right click in the view (M2f.5), which first
+                // selected what it was on; none while an operation's contours are chosen.
+                if self.geometry_mode.is_none()
+                    && self.ws.job.is_some()
+                    && let Some(canvas) = self.view.canvas_response().cloned()
+                {
+                    if canvas.secondary_clicked() {
+                        self.view_clicks();
+                    }
+                    canvas.context_menu(|ui| {
+                        let node = self.ws.selection.clone();
+                        self.node_menu(ui, &node);
+                    });
+                }
                 // The canvas's buttons wait while a long command runs (M2e.8).
                 ui.add_enabled_ui(!self.busy(), |ui| {
                     if self.geometry_mode.is_some() {
@@ -815,6 +827,8 @@ mod a11y_tests;
 #[cfg(test)]
 mod action_tests;
 #[cfg(test)]
+mod area_tests;
+#[cfg(test)]
 mod arrange_tests;
 #[cfg(test)]
 mod basics_tests;
@@ -824,6 +838,8 @@ mod bottom_tests;
 mod busy_tests;
 #[cfg(test)]
 mod cancel_tests;
+#[cfg(test)]
+mod context_menu_tests;
 #[cfg(test)]
 mod editor_tests;
 #[cfg(test)]

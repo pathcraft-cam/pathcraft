@@ -32,8 +32,7 @@
 //! Library tools beside the job's (M2d.8, the owner's UI review 3): the library is no node of
 //! the job tree, since a library gets long. It is browsed where a tool is chosen (an
 //! operation's Tool choice, M2b.18) and managed in the **tool library window**, opened from the
-//! Job tab's *Tool library…* ([`OPEN`]), the Tools node's *Open tool library…* and the new tool
-//! editor's *From your tool library…*: modal like the Preferences dialog, its tools listed
+//! Job tab's *Tool library…* ([`OPEN`]) and the new tool editor's *From your tool library…*: modal like the Preferences dialog, its tools listed
 //! with the one shown beside them (*Add to job*, *Remove from library*, the T number) under
 //! *Import library…* and *Export library…*. A job keeps copies of its tools (D58), so "linked"
 //! is a status, not a live link ([`Link`], [`link_status`]): a job tool is **linked** while
@@ -96,10 +95,9 @@ pub const MAX_NAMED: usize = 8;
 pub const NUMBER_FIELD: &str = "Library tool number (T)";
 pub const APPLY_NUMBER: &str = "Apply T number";
 
-/// The buttons that open the tool library window (M2d.8): the Job tab's, the Tools node's in
-/// the inspector, and the new tool editor's.
+/// The buttons that open the tool library window (M2d.8): the Job tab's and the new tool
+/// editor's.
 pub const OPEN: &str = "Tool library…";
-pub const OPEN_FROM_TOOLS: &str = "Open tool library…";
 pub const FROM_LIBRARY: &str = "From your tool library…";
 /// The window's button that closes it (Escape and a click beside it do too).
 pub const CLOSE: &str = "Close tool library";

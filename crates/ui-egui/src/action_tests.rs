@@ -183,7 +183,8 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         s.type_into(label, text);
     }
     s.click("Add the tool");
-    s.click("Delete tool");
+    s.click("Tool spare");
+    s.click("Remove tool spare");
     s.click("Add tool");
     s.click(crate::editors::CANCEL_NEW_TOOL);
     // The user's library (M2b.25) in its window (M2d.8): a demo tool copied into the job and
@@ -236,14 +237,14 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         s.click("Save to library");
         assert_eq!(s.shell().tool_link("flat6"), Some(Link::Linked));
     }
-    // Library files (M2d.7), in the window opened from the Tools node: the library exported;
+    // Library files (M2d.7), in the window opened from the Job tab: the library exported;
     // imported with a tool removed (merged at once); with a tool's T number cleared or
     // changed, imported again: the prompt's answers, each with a new tool where it needs one
     // to store anything, and its Cancel. Then the window from the new tool editor.
     {
         use crate::tool_library::*;
-        s.click(crate::job_tree::TOOLS);
-        s.click(OPEN_FROM_TOOLS);
+        s.click("Job");
+        s.click(OPEN);
         dialog.pick("/w/tools.json");
         s.click(EXPORT);
         s.click("Library tool ball6.35");
@@ -294,8 +295,9 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Add setup");
     crate::harness::fill_new_setup(s, "extra", [10, 10, 10]);
     s.click("Add the setup");
-    // Removed with Delete in its editor's footer (M2d.6), as Remove setup removes it.
-    s.click("Delete setup");
+    // Removed with the bin on its row (M2f.2).
+    s.click("Setup extra");
+    s.click("Remove setup extra");
 
     // A facing pass: added with a tool of the library (M2b.18: the tool copied with it in one
     // job.edit) and undone; added with the job's tool, moved, changed, changed to the library
@@ -348,12 +350,16 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         egui::Modifiers::NONE,
         egui::Key::H,
     );
-    // The bin on its row; undone, then Delete in its editor's footer (M2d.6).
+    // The bin on its row; undone, then the Delete key on its selected row.
     s.click("Remove operation op-1");
     s.click("Job");
     s.click("Undo");
     s.click("Operation op-1");
-    s.click("Delete operation");
+    s.key(
+        crate::job_tree::REMOVE_OP,
+        egui::Modifiers::NONE,
+        egui::Key::Delete,
+    );
 
     // Verification fails: the pocket verified against the 100 × 60 × 20 mm block, which it
     // cuts into. Both Calculate actions then ask sim.render_png for the findings' points.
@@ -391,20 +397,18 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Setup top");
     s.choose("Verify against part", "block");
     s.click("Apply setup");
-    // Nothing calculated yet: *Calculate* beside the status bar's lock reason (M2b.23)
-    // calculates the setup as the ribbon's Calculate setup does. The Job tab is shown, so the
-    // Toolpaths tab's group of the same name is not on screen.
-    s.click("Job");
-    s.click(crate::status_bar::CALCULATE);
+    // Nothing calculated yet: the Toolpaths tab's Calculate setup (the status bar has no
+    // button, D62).
+    s.click("Toolpaths");
+    s.click("Calculate setup");
     // An edit leaves the failing program out of date: the 3D view's empty state calculates
     // the setup again (M2b.10), then points to the findings.
     edit_feed(s, "990");
     s.click(crate::empty_state::CALCULATE);
     s.click(crate::empty_state::FINDINGS);
-    // Out of date again: *Calculate* beside the program node's export state (M2b.23).
+    // Out of date again: the strip's Calculate all.
     edit_feed(s, "980");
-    s.click("Program of top");
-    s.click(crate::editors::CALCULATE_PROGRAM);
+    s.click("Calculate all");
     // Out of date again: Export asks first (D61); *Recalculate* fails verification and exports
     // nothing.
     edit_feed(s, "970");
@@ -447,7 +451,7 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         s.click("Undo");
     }
     s.click("Setup second");
-    s.click("Remove setup");
+    s.click("Remove setup second");
     // The Arrange group (M2e.6) on the block: each turn and mirror one `part.transform`; Lay
     // flat's mode, a click beside the block that runs nothing, Escape, Cancel, and a click on a
     // face that turns it down; Move / turn's (M2e.7). The block is deleted after.
@@ -490,7 +494,7 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click(crate::move_turn::MOVE_TURN);
     s.click(crate::move_turn::CANCEL);
     s.click("Part block");
-    s.click("Delete part");
+    s.click("Remove part block");
 
     // Passing calculations, the view, export.
     s.click("Calculate all");
@@ -499,17 +503,14 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.open_menu("Operation pocket");
     s.click(crate::view3d::SHOW_ONLY_OP);
     s.open_menu("Operation pocket");
-    s.click(crate::view3d::DIM_OTHER_OPS);
-    s.open_menu("Operation pocket");
     s.click(crate::view3d::SHOW_ALL_OPS);
     // The setup's program node (M2b.17): its G-code and findings in the bottom panel.
     s.click("Program of top");
     s.click(crate::editors::SHOW_GCODE);
     s.click(crate::editors::SHOW_REPORT);
 
-    // The ribbon's Simulate (M2b.2) is the 3D view's, under its name (M2b.19).
-    s.click("Simulation");
-    s.click(crate::ribbon::SIMULATE);
+    // Simulate, the 3D view's (D62, M2f.6).
+    s.click(crate::view3d::SIMULATE);
     s.click("Close playback");
     s.click("Job");
 
@@ -537,19 +538,14 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     dialog.pick("/w/out2");
     s.click("Export G-code…");
     s.click(crate::export::DISMISS);
-    // The program node's export, through the dialog (M2b.23).
-    s.click("Program of top");
-    dialog.pick("/w/out3.nc");
-    s.click(crate::editors::EXPORT_PROGRAM);
     // D61: an edit leaves the program out of date and Export asks first: *Cancel* exports
     // nothing; *Recalculate* calculates the setup, then exports the new program through the
     // dialog.
     edit_feed(s, "1100");
     s.click("Export G-code…");
     s.click(crate::export::CANCEL);
-    s.click("Program of top");
     dialog.pick("/w/out4.nc");
-    s.click(crate::editors::EXPORT_PROGRAM);
+    s.click("Export G-code…");
     s.click(crate::export::RECALCULATE);
 
     // Save as, Save, Open: the native dialogs pick the paths (M2b.5).
@@ -848,7 +844,6 @@ fn every_ui_action_maps_to_a_registry_id() {
     for f in [
         "/w/out.nc",
         "/w/out2.nc",
-        "/w/out3.nc",
         "/w/out4.nc",
         "/w/job.json",
         "/w/job2.pcjob.json",

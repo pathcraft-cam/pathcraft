@@ -91,7 +91,6 @@ const SCREENS: &[&str] = &[
     // The ribbon's tabs over the calculated job (M2b.2).
     "job-tab",
     "geometry-tab",
-    "simulation-tab",
     "export-tab",
     "picked-contour",
     "picked-segment",
@@ -141,7 +140,7 @@ const SCREENS: &[&str] = &[
     "keyboard-tree",
     "keyboard-ribbon",
     // Export feedback (M2b.23; `exported` shows the toast): the uncalculated job with
-    // Calculate beside the lock reason in the status bar, the Export tab and the program node,
+    // the lock reason in the status bar and Calculate beside it in the program node,
     // and the "Program out of date – recalculate?" prompt (D61).
     "export-locked",
     "recalculate",
@@ -151,9 +150,8 @@ const SCREENS: &[&str] = &[
     // The simulation bar (M2b.22): the pocket and a profile around the plate, played back to a
     // step of the profile, the timeline split by the two operations.
     "playback",
-    // Preview readability (M2b.21): the same two operations calculated, the profile in focus
-    // with the pocket dimmed, and the profile alone (chosen from its row in the job tree).
-    "operation-dimmed",
+    // Preview readability (M2b.21): the same two operations calculated, the profile alone
+    // (chosen from its row's menu in the job tree).
     "operation-alone",
     // Collapsible panels (M2b.9): the calculated job with the bottom panel collapsed to its
     // tabs, and with every panel collapsed.
@@ -239,8 +237,8 @@ const SCREENS: &[&str] = &[
     // Load from library and Save to library under them with the note naming what differs.
     "feeds-library",
     // Short editor buttons (M2d.6): the pocket's editor with a changed step down, its footer
-    // showing Apply, Cancel and, at its other end, the quiet Delete, the pointer on Delete
-    // with its tooltip naming the button, the key and the command.
+    // showing Apply and Cancel, the pointer on the bin of the pocket's row (M2f.2) with its
+    // tooltip naming the button, the key and the command.
     "editor-footer",
     // A quieter ribbon and inspector (M2d.3, the owner's UI review 3): the calculated pocket
     // job's Job tab with no note beside New job, the pointer on it with its tooltip naming the
@@ -382,9 +380,10 @@ fn pick(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
                 .hover();
             s.h.run();
         }
-        // The pointer on the footer's Delete, its tooltip shown.
+        // The pointer on the operation row's bin (M2f.2: the job tree deletes), its tooltip
+        // shown.
         "editor-footer" => {
-            s.h.get_by_label("Delete operation").hover();
+            s.h.get_by_label("Remove operation pocket").hover();
             s.h.run();
         }
         // The pointer on a ribbon button, its tooltip saying what the note beside it said
@@ -673,7 +672,6 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
         "job-tab"
         | "geometry-tab"
         | "toolpaths-tab"
-        | "simulation-tab"
         | "export-tab"
         | "ribbon-quiet"
         | "ribbon-quiet-geometry" => {
@@ -682,7 +680,6 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
                 "job-tab" | "ribbon-quiet" => "Job",
                 "geometry-tab" | "ribbon-quiet-geometry" => "Geometry",
                 "toolpaths-tab" => "Toolpaths",
-                "simulation-tab" => "Simulation",
                 _ => "Export",
             };
             s.click(tab);
@@ -735,7 +732,7 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             // The fields that cannot be read are listed in the Messages tab (M2b.3).
             s.click("Messages");
         }
-        "playback" | "operation-dimmed" | "operation-alone" => {
+        "playback" | "operation-alone" => {
             s.click("Add profile");
             for (label, text) in [
                 ("Operation name", "outline"),
@@ -754,11 +751,8 @@ fn script(s: &mut Script<'_, '_>, name: &str) -> Result<(), String> {
             }
             s.click("Calculate all");
             match name {
-                "playback" => s.click("Simulation"),
-                "operation-dimmed" => {
-                    s.open_menu("Operation outline");
-                    s.click(pathcraft_ui_egui::view3d::DIM_OTHER_OPS);
-                }
+                // Simulate is the 3D view's (D62, M2f.6).
+                "playback" => {}
                 _ => {
                     s.open_menu("Operation outline");
                     s.click(pathcraft_ui_egui::view3d::SHOW_ONLY_OP);

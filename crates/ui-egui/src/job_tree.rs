@@ -1,6 +1,8 @@
 //! The job tree (M2b.17, UX-10, D56; architecture §9.1): the left panel, one tree in the order
 //! work is done in the shop.
 //!
+//! * **Job** (M2f.3, D62): the job itself, its name as the row's value; selected while no
+//!   other node is ([`JOB`], [`Selection::None`]), its inspector the job's own editor.
 //! * **Machine**: the job's machine.
 //! * **Tools**: the job's tools, each with its link to the user's tool library (M2d.8).
 //! * **Parts**: the job's parts.
@@ -8,8 +10,8 @@
 //!   **origin**, **workholding** and **clearance**), its **operations** in run order, and its
 //!   **program** (the calculated program, the G-code tab and the export state).
 //!
-//! **Headings and groups** (M2c.6, the owner's review 2): the top-level nodes (Machine, Tools,
-//! Parts, each setup, and a new setup while its editor is open) are headings ([`Row::heading`]):
+//! **Headings and groups** (M2c.6, the owner's review 2): the top-level nodes (the Job, Machine,
+//! Tools, Parts, each setup, and a new setup while its editor is open) are headings ([`Row::heading`]):
 //! drawn in the title size and the heading colour, with a gap and a thin line above each but
 //! the first, still rows that select their node under the same labels. Under a setup, its
 //! properties are one group, "Properties", which starts **folded** (they are chosen in the
@@ -30,24 +32,40 @@
 //! program are headings of the job, one level up, their rows under them; the setup's node gives
 //! way to its properties, which show the same editor ([`Shell::settle_quiet`]), so nothing
 //! selected points at a row that is not there. The rest of the UI says "setup" only with two:
-//! the properties' editor asks no name and has no *Delete*, its buttons say "properties"
+//! the properties' editor asks no name and its row has no bin, its buttons say "properties"
 //! ([`crate::editors::APPLY_PROPERTIES`]); headings, hints, tooltips, the bottom panel, the
-//! status bar, the export's notes and file name and the job's overview name the program or
+//! status bar and the export's notes and file name name the program or
 //! the stock instead. A new job's first setup is the job's stock and origin: its placeholder
 //! reads "Choose the stock and origin", and the editor names the setup `top`. The Job tab's
-//! Setups group (*Add setup*, its tooltip saying what a setup is, and *Remove setup*) is where
-//! a second comes from; with two or more each setup is a heading with its groups under it, and
-//! removing one returns the quiet view. Only the display is quiet: the setup stays in the job,
+//! *Add setup* (its tooltip saying what a setup is) is where a second comes from; with two or
+//! more each setup is a heading with its groups under it and a bin, and removing one returns
+//! the quiet view. The quiet setup has no row and so no bin: the job's only setup is its stock
+//! and origin, which a new job starts over. Only the display is quiet: the setup stays in the job,
 //! tool axis and all. Tests: `job_tree/quiet_tests.rs`.
 //!
 //! Selecting a row selects its node ([`Selection`]): the inspector edits it with the editor
 //! of that node, and a setup's node (the setup, a group or an item of it, an operation, its
 //! program) makes that setup the active one. The tree is the setup selector; there is no
 //! other. A row only selects: it runs no command, and every edit stays an editor's command, but
-//! for the run order (below).
+//! for the structure edits below: deleting, the run order and switching on and off (D62).
+//!
+//! **Deleting** (M2f.2, D62: the job tree deletes, nothing else does): the hovered or selected
+//! row of a tool, a part, a setup (shown with two or more) or an operation has a bin at its
+//! right end ([`bin_of`]: "Remove part plate"), hidden while something is dragged, its place
+//! kept so the status never moves; *Delete* on the selected or focused row does the same
+//! ([`Shell::remove_node`]). Each is one command (`op.remove`, else one `job.edit`; a setup
+//! goes with its operations), one undo step, no question; the item's editor's edits go with
+//! it. A removal the engine refuses changes nothing and says why in the Messages tab. The
+//! machine, a program, a heading, a setup's properties and items, and a placeholder have no
+//! bin. Neither the ribbon nor an editor deletes.
+//!
+//! **Menus** (M2f.5): a right click on a row opens its node's menu ([`crate::context_menu`]), a
+//! secondary route to the actions of the node's homes (its bin, eye and run order, the
+//! ribbon's creators on a heading, the calculation and export on a program), each under its
+//! home button's name.
 //! A click into the tree's empty space beside or below its rows ([`SPACE`]), or Escape on a row
-//! (which also leaves the tree, M2b.24), selects nothing (M2c.11): the inspector shows the
-//! job's overview, and the active setup stays. A new item's editor stays open until its Add or
+//! (which also leaves the tree, M2b.24), selects the Job (M2c.11, M2f.3): the inspector shows
+//! the job's own editor, and the active setup stays. A new item's editor stays open until its Add or
 //! Cancel.
 //!
 //! The rows are built as data first ([`Shell::tree_rows`]) and drawn after, one line each, so
@@ -88,10 +106,7 @@
 //! shows that the drop is not allowed: `op.move` can move an operation into another setup, but
 //! the tree moves it only within its own. Dragging is pointer-only: *Alt+Up* and *Alt+Down*
 //! move the selected operation one place earlier or later ([`MOVE_UP`], [`MOVE_DOWN`]), and the
-//! row's tooltip says so. The hovered or selected operation's row has a bin at its right end
-//! ([`REMOVE_OP`], "Remove operation pocket"), hidden while something is dragged: it runs
-//! `op.remove` at once, with no question, since Undo brings the operation back; *Delete* on
-//! the selected or focused row does the same (M2b.24). The ribbon has no buttons for these.
+//! row's tooltip says so. The ribbon has no buttons for these.
 //!
 //! **Switched on and off** (M2d.4, the owner's review 3): every operation's row has an eye left
 //! of the bin's place, always shown since it shows the state: open while the operation is on
@@ -108,7 +123,7 @@
 //! **Library tools beside the job's** (M2d.8, the owner's review 3): the user's tool library
 //! is no node of the tree, since a library gets long; it is browsed where a tool is chosen (an
 //! operation's Tool choice, M2b.18) and managed in its own window ([`crate::tool_library`]:
-//! the Job tab's *Tool library…*, the Tools node's *Open tool library…*, the new tool editor's
+//! the Job tab's *Tool library…* and the new tool editor's
 //! *From your tool library…*). A job keeps its own copy of every tool (D58), so a tool's row
 //! shows how that copy stands to the library, as a status with an icon drawn in code
 //! ([`crate::tool_library::Link`]): **linked** (a chain: the library has a tool with its id and
@@ -146,6 +161,9 @@ pub const INDENT: f32 = 14.0;
 /// The room above each heading but the first (M2c.6), in points.
 pub const HEADING_GAP: f32 = 9.0;
 
+/// The label of the job's row, the tree's first (M2f.3, D62): it stands for the job itself,
+/// selected while no other node is ([`Selection::None`]).
+pub const JOB: &str = "The job";
 /// The label of the machine's row.
 pub const MACHINE: &str = "Machine of the job";
 /// The labels of the rows that stand for a group of nodes.
@@ -161,7 +179,7 @@ pub const UNFOLD: &str = "Unfold ";
 /// The start of a placeholder row's label (M2b.18): "To do: import a part".
 pub const TODO: &str = "To do: ";
 /// The label of the tree's empty space beside and below its rows (M2c.11): a click there
-/// selects nothing, and the inspector shows the job's overview.
+/// selects the job ([`JOB`], M2f.3), whose inspector is the job's own editor.
 pub const SPACE: &str = "Empty space of the job tree";
 /// The start of the label of a setup's properties group (M2c.6): "Properties of top". The
 /// group starts folded.
@@ -171,6 +189,43 @@ pub const OPERATIONS_OF: &str = "Operations of ";
 
 /// The start of the label of an operation row's bin (M2c.7): "Remove operation pocket".
 pub const REMOVE_OP: &str = "Remove operation ";
+/// The starts of the labels of the bins on a tool's, a part's and a setup's row (M2f.2):
+/// "Remove tool flat6", "Remove part plate", "Remove setup second".
+pub const REMOVE_TOOL: &str = "Remove tool ";
+pub const REMOVE_PART: &str = "Remove part ";
+pub const REMOVE_SETUP: &str = "Remove setup ";
+
+/// The bin of `node`'s row (M2f.2, D62: the job tree deletes): the start of its label, the id
+/// it removes and what it does in plain words. `None` for a node without one: the machine (a
+/// job has one), a program (a result), a collection's heading, a setup's properties and
+/// items (a quiet setup's node among them: the job's only setup goes with the job), a new
+/// item and a placeholder.
+pub fn bin_of(node: &Selection) -> Option<(&'static str, &str, &'static str)> {
+    Some(match node {
+        Selection::Op(id) => (
+            REMOVE_OP,
+            id,
+            "Removes the operation, with no question: Undo brings it back",
+        ),
+        Selection::Tool(id) => (
+            REMOVE_TOOL,
+            id,
+            "Removes the tool from the job (your tool library keeps its own), with no \
+             question: Undo brings it back",
+        ),
+        Selection::Part(id) => (
+            REMOVE_PART,
+            id,
+            "Removes the part from the job, with no question: Undo brings it back",
+        ),
+        Selection::Setup(id) => (
+            REMOVE_SETUP,
+            id,
+            "Removes the setup with its operations, with no question: Undo brings them back",
+        ),
+        _ => return None,
+    })
+}
 /// The starts of the labels of an operation row's eye (M2d.4), by what a click does: "Switch
 /// off operation pocket" while it is on (the eye open), "Switch on operation pocket" while it
 /// is off (the eye struck).
@@ -182,7 +237,7 @@ pub const MOVE_UP: &str = "Move operation up";
 pub const MOVE_DOWN: &str = "Move operation down";
 /// An operation's row dragged to another place among its setup's operations (M2c.7).
 pub const DRAG_OP: &str = "Drag an operation";
-/// The side of an operation row's bin, in points.
+/// The side of a row's bin, in points.
 const BIN: f32 = ROW_HEIGHT - 4.0;
 
 /// Something the job still needs, shown as a placeholder row where it will be (M2b.18).
@@ -292,6 +347,7 @@ impl TodoItem {
 /// The start of each row's label, by the node it stands for. A row's label is the start and
 /// the node's id ("Setup top"), or the start alone for a group.
 pub const ROW_LABELS: &[&str] = &[
+    JOB,
     MACHINE,
     TODO,
     TOOLS,
@@ -329,10 +385,10 @@ pub fn is_tree_label(label: &str) -> bool {
         || ROW_LABELS.iter().any(|p| label.starts_with(p))
 }
 
-/// The label of the row of `node` ("Setup top"); `None` for no node.
+/// The label of the row of `node` ("Setup top"; the Job's for [`Selection::None`], M2f.3).
 pub fn label(node: &Selection) -> Option<String> {
     Some(match node {
-        Selection::None => return None,
+        Selection::None => JOB.to_owned(),
         Selection::Machine => MACHINE.to_owned(),
         Selection::Tools => TOOLS.to_owned(),
         Selection::Tool(id) => format!("Tool {id}"),
@@ -891,6 +947,23 @@ impl Shell {
             !f
         };
 
+        // The job itself (M2f.3, D62): what is selected while no other node is. Its value is
+        // its name, else its file's.
+        let name = job["meta"]["name"].as_str().unwrap_or_default();
+        let name = if name.is_empty() {
+            j.path
+                .as_deref()
+                .map(crate::files::file_name)
+                .unwrap_or_default()
+        } else {
+            name
+        };
+        rows.push(
+            Row::new(0, Selection::None, Icon::NewJob, "Job")
+                .value(name)
+                .heading(),
+        );
+
         // The machine.
         let machine = j.machine_id().unwrap_or("none").to_owned();
         let inline = job["machine"].get("inline").is_some();
@@ -1064,7 +1137,7 @@ impl Shell {
                 r.status = self.op_status_view(op_id);
                 r.off = op["enabled"] == false;
                 r.tooltip = Some(format!(
-                    "{}\nRight-click: show it alone or dim the others in the 3D view",
+                    "{}\nRight-click: its menu (remove, switch, move, or show it alone in the 3D view)",
                     labels::op_name(op_id, &kind)
                 ));
                 r.picked = self.picked_note_for_op(op_id);
@@ -1190,16 +1263,8 @@ impl Shell {
         self.ws.tree_focus = focus_id;
         let mut select = None;
         let mut toggle = None;
-        // The operations the 3D view draws (the selected setup's calculated toolpath): their
-        // rows' menu shows one alone or dims the others (M2b.21).
-        let view_ops: Vec<String> = self
-            .view
-            .operations()
-            .iter()
-            .map(|o| o.op.clone())
-            .collect();
-        let focused = self.view.focus().cloned();
-        let mut focus = None;
+        // The rows' menus (M2f.5, [`crate::context_menu`]), opened after the rows are drawn.
+        let mut menus: Vec<(egui::Response, Selection)> = Vec::new();
         // The run order (M2c.7): the operation removed with its bin, or dropped in a new place.
         let mut remove = None;
         let mut switch = None;
@@ -1242,15 +1307,17 @@ impl Shell {
                         response,
                     } = row_ui(ui, row, &look);
                     rects.push(response.rect);
+                    if removed {
+                        remove = Some(row.node.clone());
+                    }
+                    if has_menu(&row.node) {
+                        menus.push((response.clone(), row.node.clone()));
+                    }
                     if let Selection::Op(op) = &row.node {
-                        op_menu(&response, op, &view_ops, focused.as_ref(), &mut focus);
                         if response.drag_stopped() {
                             dragged = Some((op.clone(), true));
                         } else if response.dragged() {
                             dragged = Some((op.clone(), false));
-                        }
-                        if removed {
-                            remove = Some(op.clone());
                         }
                         if switched {
                             switch = Some(op.clone());
@@ -1332,11 +1399,12 @@ impl Shell {
         } else if nothing {
             self.select_nothing();
         }
-        if let Some(f) = focus {
-            self.view.set_focus(f);
+        // A row's menu (M2f.5): the node's actions from their homes ([`Shell::node_menu`]).
+        for (response, node) in menus {
+            response.context_menu(|ui| self.node_menu(ui, &node));
         }
-        if let Some(op) = remove {
-            self.remove_operation(&op);
+        if let Some(node) = remove {
+            self.remove_node(&node);
         } else if let Some(op) = switch {
             self.switch_operation(&op);
         } else if let Some((op, to)) = drop {
@@ -1392,9 +1460,10 @@ impl Shell {
         self.tree_rows().into_iter().find(|r| r.label == label)
     }
 
-    /// The label of the selected node's row (for `ui.state` and tests); `None` with nothing
-    /// selected.
+    /// The label of the selected node's row (for `ui.state` and tests): the Job's while no
+    /// other node is (M2f.3); `None` without a job open.
     pub fn selected_node(&self) -> Option<String> {
+        self.ws.job.as_ref()?;
         label(&self.ws.selection)
     }
 
@@ -1444,46 +1513,21 @@ fn drop_line(ui: &Ui, [from, to]: [egui::Pos2; 2]) {
     painter.circle_filled(from, 3.0, theme::color::ACCENT_STROKE);
 }
 
-/// The menu of an operation's row (a secondary click): the 3D view shows the operation alone,
-/// dims the others, or shows all (M2b.21). Only for an operation the view draws; what is
-/// chosen goes to `focus`.
-fn op_menu(
-    response: &egui::Response,
-    op: &str,
-    view_ops: &[String],
-    focused: Option<&crate::view3d::OperationFocus>,
-    focus: &mut Option<Option<crate::view3d::OperationFocus>>,
-) {
-    use crate::view3d::OperationFocus;
-    let drawn = view_ops.iter().any(|o| o == op);
-    response.context_menu(|ui| {
-        let why = "Calculate first: the 3D view has no toolpath of this operation";
-        for (label, only) in [
-            (crate::view3d::SHOW_ONLY_OP, true),
-            (crate::view3d::DIM_OTHER_OPS, false),
-        ] {
-            let r = ui
-                .add_enabled(drawn, egui::Button::new(label))
-                .on_disabled_hover_text(why);
-            if r.clicked() {
-                *focus = Some(Some(OperationFocus {
-                    op: op.to_owned(),
-                    only,
-                }));
-                ui.close();
-            }
-        }
-        if ui
-            .add_enabled(
-                focused.is_some(),
-                egui::Button::new(crate::view3d::SHOW_ALL_OPS),
-            )
-            .clicked()
-        {
-            *focus = Some(None);
-            ui.close();
-        }
-    });
+/// Whether `node`'s row has a menu (M2f.5, [`crate::context_menu`]): the nodes whose actions
+/// have homes elsewhere.
+fn has_menu(node: &Selection) -> bool {
+    matches!(
+        node,
+        Selection::None
+            | Selection::Op(_)
+            | Selection::Tool(_)
+            | Selection::Part(_)
+            | Selection::Setup(_)
+            | Selection::Tools
+            | Selection::Parts
+            | Selection::Group(_, crate::workspace::SetupGroup::Operations)
+            | Selection::Program(_)
+    )
 }
 
 /// The widget id of the row labelled `label`: the same in every frame, so that the keyboard
@@ -1515,7 +1559,7 @@ pub enum TreeMove {
     /// Show the row's node in the inspector and move the focus to the inspector's first
     /// field or button.
     Inspect,
-    /// Select nothing, the inspector showing the job's overview (M2c.11), and leave the tree.
+    /// Select the Job (M2c.11, M2f.3), the inspector showing its editor, and leave the tree.
     Deselect,
     Stay,
 }
@@ -1604,8 +1648,8 @@ struct RowLook<'a> {
 }
 
 /// What a row did this frame: clicked, its chevron clicked, its bin clicked (M2c.7), its eye
-/// clicked (M2d.4), and the row's response (an operation's row has a menu, M2b.21, and is
-/// dragged, M2c.7).
+/// clicked (M2d.4), and the row's response (a row has its node's menu, M2f.5, and an
+/// operation's is dragged, M2c.7).
 struct RowEvents {
     clicked: bool,
     fold: bool,
@@ -1671,8 +1715,9 @@ fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
         };
         fold_icon = Some((icon, color));
     }
-    // An operation's bin (M2c.7): while its row is hovered or selected, not during a drag.
-    let bin = op.filter(|_| !look.dragging && (selected || ui.rect_contains_pointer(rect)));
+    // A row's bin (M2c.7, M2f.2): while its row is hovered or selected, not during a drag.
+    let removable = bin_of(&row.node);
+    let bin = removable.filter(|_| !look.dragging && (selected || ui.rect_contains_pointer(rect)));
     let bin_rect = egui::Rect::from_center_size(
         egui::pos2(rect.right() - theme::space::XS - BIN / 2.0, rect.center().y),
         egui::Vec2::splat(BIN),
@@ -1704,17 +1749,13 @@ fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
         let runs = crate::actions::tooltip(&text).unwrap_or_default();
         r.on_hover_text(format!("{text}\n{what}\n{runs}"));
     }
-    if let Some(id) = bin {
+    if let Some((start, id, what)) = bin {
         let r = ui.interact(bin_rect, response.id.with("bin"), egui::Sense::CLICK);
-        let text = format!("{REMOVE_OP}{id}");
+        let text = format!("{start}{id}");
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &text));
         remove = r.clicked();
         bin_hovered = r.hovered();
-        let what = crate::actions::with_shortcut(
-            ui.ctx(),
-            "Removes the operation, with no question: Undo brings it back",
-            REMOVE_OP,
-        );
+        let what = crate::actions::with_shortcut(ui.ctx(), what, start);
         let runs = crate::actions::tooltip(&text).unwrap_or_default();
         r.on_hover_text(format!("{text}\n{what}\n{runs}"));
     }
@@ -1813,6 +1854,9 @@ fn row_ui(ui: &mut Ui, row: &Row, look: &RowLook<'_>) -> RowEvents {
         let eye = if row.off { Icon::Hidden } else { Icon::Shown };
         eye.paint(painter, icon, color);
         right = eye_rect.left() - theme::space::XS;
+    } else if removable.is_some() {
+        // The bin's place, kept while it is hidden so that the status never moves.
+        right = bin_rect.left() - theme::space::XS;
     }
     if bin.is_some() {
         // The bin at the right end, the status before it.

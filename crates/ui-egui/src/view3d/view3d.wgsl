@@ -11,13 +11,14 @@ struct Uniforms {
     flags: vec4<u32>,
     // The simulated stock (playback): x its top, y its bottom (relative z), z 1 = drawn.
     stock: vec4<f32>,
-    // x: the operation slot in focus (0: none); y: 0 all shown, 1 the others dimmed, 2 the
-    // others hidden; z: bit n set = line class n is drawn dashed.
+    // x: the operation slot in focus (0: none); y: 0 all shown, 2 the others hidden; z: bit n
+    // set = line class n is drawn dashed.
     focus: vec4<u32>,
     // x, y: the target's size in pixels; z: the dash period in pixels (0: none); w: the part
     // of a period drawn.
     dash: vec4<f32>,
-    // The view's background (rgb) and, in w, how much of its colour a dimmed line keeps.
+    // The view's background (rgb) and, in w, how much of its colour a dimmed line keeps (not
+    // read: the failing program is dimmed in its palette, view3d/failed.rs).
     background: vec4<f32>,
     // The operation slots switched off (M2d.4): bit n % 32 of word n / 32 for slot n + 1, four
     // words to a vector (buffers.rs, `OpFocus::off`).
@@ -62,14 +63,10 @@ fn fs_line(i: LineOut) -> @location(0) vec4<f32> {
             discard;
         }
     }
-    // One operation in focus (buffers.rs, `shade`): the others dimmed or hidden; lines of no
-    // operation (drawings, stock, the playback) stay as they are.
-    var dimmed = false;
+    // One operation in focus (buffers.rs, `shade`): the others hidden; lines of no operation
+    // (drawings, stock, the playback) stay as they are.
     if u.focus.x != 0u && slot != 0u && slot != u.focus.x {
-        if u.focus.y == 2u {
-            discard;
-        }
-        dimmed = true;
+        discard;
     }
     if ((u.focus.z >> c) & 1u) == 1u && u.dash.z > 0.0 {
         let ndc = i.start.xy / i.start.w;
@@ -78,11 +75,7 @@ fn fs_line(i: LineOut) -> @location(0) vec4<f32> {
             discard;
         }
     }
-    var col = u.palette[c];
-    if dimmed {
-        col = vec4<f32>(mix(u.background.rgb, col.rgb, u.background.w), col.a);
-    }
-    return col;
+    return u.palette[c];
 }
 
 struct MeshOut {

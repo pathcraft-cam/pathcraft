@@ -14,7 +14,6 @@ use crate::form::Field;
 use crate::form::Kind;
 use crate::icons::Icon;
 use crate::job_tree::ProgramState;
-use crate::labels;
 use crate::messages::Scope;
 use crate::theme;
 use crate::theme::ActionButton;
@@ -27,12 +26,6 @@ use serde_json::json;
 pub const SHOW_GCODE: &str = "Open the G-code tab";
 /// The Program node's button that shows its findings in the bottom panel; it runs nothing.
 pub const SHOW_REPORT: &str = "Open the Verify tab";
-/// The Program node's *Calculate* beside its export state when a calculation clears it
-/// (M2b.23): what *Calculate setup* runs.
-pub const CALCULATE_PROGRAM: &str = "Calculate program";
-/// The Program node's export: the save dialog, then the Export tab's export, asking first
-/// while the program is out of date (D61, M2b.23).
-pub const EXPORT_PROGRAM: &str = "Export program…";
 
 /// The apply button of the job's own editor (nothing selected, M2c.9).
 pub const APPLY_JOB: &str = "Apply job";
@@ -361,14 +354,20 @@ impl Shell {
     }
 
     /// A setup's operations as a group (its Operations row in the job tree, M2c.6, and the
-    /// placeholder for one): where one is added, and the operations in run order with their
-    /// status.
+    /// placeholder for one): its name and how many, nothing else (D62, M2f.4: its rows are the
+    /// list); where one is added is in the heading's tooltip.
     pub(super) fn operations_overview(&mut self, ui: &mut Ui, setup: &str) {
         let heading = if self.quiet_setup() {
             "Operations".to_owned()
         } else {
             format!("Operations of setup {setup}")
         };
+        let count = self
+            .ws
+            .job
+            .as_ref()
+            .and_then(|j| Some(j.ops(j.setup_index(setup)?).len()))
+            .unwrap_or(0);
         selection_header(
             ui,
             Icon::Operation,
@@ -376,37 +375,19 @@ impl Shell {
             Some(
                 "Facing, Profile, Pocket and Drill for drawings and flat work, Z-level \
                  roughing, Raster finishing and Waterline for 3D parts: each Add button of \
-                 the Toolpaths tab opens the new operation's editor here.",
+                 the Toolpaths tab opens the new operation's editor here. The rows under this \
+                 heading in the job tree are the operations in run order, with their states.",
             ),
         );
-        let Some(j) = &self.ws.job else { return };
-        let Some(i) = j.setup_index(setup) else {
-            return;
-        };
-        let ops: Vec<(String, String)> = j
-            .ops(i)
-            .iter()
-            .map(|o| {
-                let id = o["id"].as_str().unwrap_or_default().to_owned();
-                let kind = super::op_kind(o);
-                (id, kind)
-            })
-            .collect();
-        if ops.is_empty() {
-            theme::label(ui, "No operations yet");
-        }
-        for (id, kind) in ops {
-            let status = self
-                .op_status_view(&id)
-                .map(|st| format!(" · {}", st.text))
-                .unwrap_or_default();
-            theme::label(ui, format!("{}{status}", labels::op_name(&id, &kind)));
-        }
+        theme::label(ui, count_text(count, "operation", "operations"));
     }
 
-    /// The job's tools as a group: what they are, and where a tool is added.
+    /// The job's tools as a group: its name and how many (D62, M2f.4); what the job's tools
+    /// are, how they stand to the user's tool library and where one is added is in the
+    /// heading's tooltip.
     pub(super) fn tools_overview(&mut self, ui: &mut Ui) {
         let Some(j) = &self.ws.job else { return };
+        let count = j.ids("tools").len();
         selection_header(
             ui,
             Icon::Tool,
@@ -414,42 +395,20 @@ impl Shell {
             Some(
                 "The job keeps its own copy of every tool it uses, so it stays complete on its \
                  own. An operation's Tool choice offers the tools of your tool library too, and \
-                 copies the one chosen into the job; the tool library's window manages your \
-                 library and copies one beforehand (Add to job), Add tool (Job tab) makes a new \
-                 one. A tool's row says whether it is linked to your library's, changed, or not \
-                 in the library.",
+                 copies the one chosen into the job; the tool library's window (Job tab) \
+                 manages your library and copies one beforehand (Add to job), Add tool (Job \
+                 tab) makes a new one. A tool's row says whether it is linked to your \
+                 library's, changed, or not in the library.",
             ),
         );
-        let tools = j.job["tools"].as_array().cloned().unwrap_or_default();
-        if ui
-            .add(ActionButton::new(crate::tool_library::OPEN_FROM_TOOLS).icon(Icon::Library))
-            .on_hover_text(
-                "Opens your tool library: its tools, Add to job, their T numbers, and the \
-                 library's import and export (runs nothing itself)",
-            )
-            .clicked()
-        {
-            self.open_library_window();
-        }
-        if tools.is_empty() {
-            theme::label(ui, "No tools yet");
-        }
-        for t in &tools {
-            theme::label(
-                ui,
-                format!(
-                    "T{} {} · {}",
-                    crate::form::number_text(&t["tool"]["number"]),
-                    t["id"].as_str().unwrap_or_default(),
-                    t["tool"]["name"].as_str().unwrap_or_default()
-                ),
-            );
-        }
+        theme::label(ui, count_text(count, "tool", "tools"));
     }
 
-    /// The job's parts as a group: what they are, and where one is imported and moved.
+    /// The job's parts as a group: its name and how many (D62, M2f.4); where one is imported
+    /// and moved is in the heading's tooltip.
     pub(super) fn parts_overview(&mut self, ui: &mut Ui) {
         let Some(j) = &self.ws.job else { return };
+        let count = j.ids("parts").len();
         selection_header(
             ui,
             Icon::Part,
@@ -459,27 +418,13 @@ impl Shell {
                  mirror it.",
             ),
         );
-        let parts = j.job["parts"].as_array().cloned().unwrap_or_default();
-        if parts.is_empty() {
-            theme::label(ui, "No parts yet");
-        }
-        for p in &parts {
-            let path = p["source"]["path"].as_str().unwrap_or_default();
-            theme::label(
-                ui,
-                format!(
-                    "{} · {} · {}",
-                    p["id"].as_str().unwrap_or_default(),
-                    labels::PART_FORMAT.text(p["source"]["format"].as_str().unwrap_or_default()),
-                    labels::file_name(path)
-                ),
-            )
-            .on_hover_text(path);
-        }
+        theme::label(ui, count_text(count, "part", "parts"));
     }
 
-    /// A setup's program: the state of its calculation, its files, and whether it can be
-    /// exported, with the bottom panel's G-code and Verify tabs a click away.
+    /// A setup's program (D62, M2f.4): the state of its calculation, its files, and whether
+    /// it can be exported and why not, with links to the bottom panel's G-code and Verify tabs
+    /// where it is shown at length. A program is a result of its setup, so its inspector
+    /// changes nothing: calculating and exporting are the ribbon's tools.
     pub(super) fn program_inspector(&mut self, ui: &mut Ui, id: &str) {
         let quiet = self.quiet_setup();
         let heading = if quiet {
@@ -495,12 +440,12 @@ impl Shell {
             ProgramState::NoOperations => "Add an operation to the setup (Toolpaths tab) first.",
             // With one setup, Calculate all is the only Calculate of the ribbon (M2b.19).
             ProgramState::NotCalculated if quiet => {
-                "Calculate (Calculate program here, or Calculate all) to generate, post and \
-                 verify the program."
+                "Calculate all (beside the ribbon's tabs) generates, posts and verifies the \
+                 program."
             }
             ProgramState::NotCalculated => {
-                "Calculate the setup (Calculate setup, Toolpaths tab, or Calculate all) to \
-                 generate, post and verify its program."
+                "Calculate setup (Toolpaths tab) or Calculate all generates, posts and verifies \
+                 its program."
             }
             ProgramState::OutOfDate => {
                 "The job changed since the program was calculated: calculate it again, or \
@@ -533,79 +478,28 @@ impl Shell {
             }
         });
         let block = self.export_block();
-        let mut calculate = false;
-        let mut export = false;
-        let export_ready = match &block {
-            Some(crate::status_bar::ExportBlock::Locked { why, .. }) => {
-                Err(format!("Export locked: {why}"))
-            }
-            _ => self.dialog_ready().map_err(str::to_owned),
-        };
-        theme::group_with(ui, Some(Icon::Export), "Export state", |ui| {
-            match &block {
-                Some(b) => {
-                    let text = match b {
-                        crate::status_bar::ExportBlock::Locked { why, .. } => {
-                            format!("Export is locked: {why}")
-                        }
-                        crate::status_bar::ExportBlock::OutOfDate(_) => b.text(),
-                    };
-                    theme::status(ui, theme::Severity::Warning, text);
-                    // *Calculate* beside a reason a calculation clears (M2b.23).
-                    if b.calculate() {
-                        calculate = crate::status_bar::calculate_button(
-                            ui,
-                            CALCULATE_PROGRAM,
-                            &self.setup_words(id),
-                        );
+        theme::group_with(ui, Some(Icon::Export), "Export state", |ui| match &block {
+            Some(b) => {
+                let text = match b {
+                    crate::status_bar::ExportBlock::Locked { why, .. } => {
+                        format!("Export is locked: {why}")
                     }
-                }
-                None => {
-                    theme::status(
-                        ui,
-                        theme::Severity::Ok,
-                        if quiet {
-                            "Ready: verified".to_owned()
-                        } else {
-                            format!("Ready: setup {id} verified")
-                        },
-                    );
-                }
-            };
-            let r = ui.add_enabled(
-                export_ready.is_ok(),
-                ActionButton::new(EXPORT_PROGRAM).icon(Icon::Export),
-            );
-            let r = match &export_ready {
-                Ok(()) if matches!(block, Some(crate::status_bar::ExportBlock::OutOfDate(_))) => r
-                    .on_hover_text(
-                        "Asks to recalculate the out-of-date program first, then writes it to a \
-                         file chosen in the file dialog if the verifier passes it",
-                    ),
-                Ok(()) => r.on_hover_text(
-                    "Writes the program to a file chosen in the file dialog (runs job.run, \
-                     which verifies it again)",
-                ),
-                Err(why) => r.on_disabled_hover_text(why),
-            };
-            export = r.clicked();
-            match &self.panel.last_export {
-                Some(Ok(s)) => {
-                    theme::status(ui, theme::Severity::Ok, s);
-                }
-                Some(Err(e)) => {
-                    theme::status(ui, theme::Severity::Error, e);
-                }
-                None => {}
+                    crate::status_bar::ExportBlock::OutOfDate(_) => b.text(),
+                };
+                theme::status(ui, theme::Severity::Warning, text);
+            }
+            None => {
+                theme::status(
+                    ui,
+                    theme::Severity::Ok,
+                    if quiet {
+                        "Ready: verified".to_owned()
+                    } else {
+                        format!("Ready: setup {id} verified")
+                    },
+                );
             }
         });
-        if calculate {
-            self.calculate(vec![id.to_owned()]);
-            self.repaint = true;
-        }
-        if export {
-            self.export_dialog();
-        }
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add(ActionButton::new(SHOW_GCODE).icon(Icon::Program))
@@ -622,5 +516,15 @@ impl Shell {
                 self.show_tab(BottomTab::Verify);
             }
         });
+    }
+}
+
+/// "1 operation", "3 operations", "No operations yet": a collection's count in its heading's
+/// inspector (M2f.4).
+fn count_text(n: usize, one: &str, many: &str) -> String {
+    match n {
+        0 => format!("No {many} yet"),
+        1 => format!("1 {one}"),
+        n => format!("{n} {many}"),
     }
 }

@@ -82,11 +82,8 @@ impl Uniforms {
         for v in [top, bottom, if stock.is_some() { 1.0 } else { 0.0 }, 0.0] {
             out.extend_from_slice(&v.to_le_bytes());
         }
-        let mode = match (self.focus.slot, self.focus.only) {
-            (0, _) => 0u32,
-            (_, false) => 1,
-            (_, true) => 2,
-        };
+        // 0: all shown; 2: the others hidden (the shader's 1, the others dimmed, is unused).
+        let mode = if self.focus.slot == 0 { 0u32 } else { 2 };
         for v in [self.focus.slot, mode, self.dashed, 0] {
             out.extend_from_slice(&v.to_le_bytes());
         }
@@ -989,7 +986,6 @@ mod tests {
             show_mesh: true,
             focus: super::OpFocus {
                 slot: 2,
-                only: true,
                 ..Default::default()
             },
             dashed: 1,

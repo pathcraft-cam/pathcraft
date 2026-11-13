@@ -50,16 +50,14 @@ pub const OFF_SLOTS: usize = 1024;
 /// The 32-bit words of that mask ([`OpFocus::off`]).
 pub const OFF_WORDS: usize = OFF_SLOTS / 32;
 
-/// How the toolpath's operations are shown (M2b.21): all of them, or one in focus with the
-/// others dimmed or hidden; and those switched off in the job tree hidden (M2d.4) until the
+/// How the toolpath's operations are shown (M2b.21): all of them, or one alone with the others
+/// hidden (dimming them went with D62's review, the owner 2026-11-12); and those switched off in the job tree hidden (M2d.4) until the
 /// setup is calculated again without them. A mask in the uniforms; the buffers stay as they
 /// are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct OpFocus {
     /// The slot in focus (an index into [`SceneBuffers::ops`] plus one); 0 shows all.
     pub slot: u32,
-    /// The others hidden (true) or dimmed (false).
-    pub only: bool,
     /// The slots switched off: bit `n % 32` of word `n / 32` for slot `n + 1`.
     pub off: [u32; OFF_WORDS],
 }
@@ -94,14 +92,13 @@ impl OpFocus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shade {
     Full,
-    Dimmed,
     Hidden,
 }
 
 /// The line shader's rule (`fs_line` in `view3d.wgsl`), for a segment whose first vertex has
 /// `code`: hidden when its class is not in `visible`, or its operation is switched off (M2d.4);
-/// with an operation in focus, a segment of another operation is hidden or dimmed. Lines of no
-/// operation (drawings, stock, the playback path) are never dimmed or hidden by the focus.
+/// with an operation in focus, a segment of another operation is hidden. Lines of no operation
+/// (drawings, stock, the playback path) are never hidden by the focus.
 pub fn shade(code: u32, visible: u32, focus: OpFocus) -> Shade {
     let (class, slot) = split_code(code);
     if visible >> class & 1 == 0 || focus.is_off(slot) {
@@ -109,10 +106,8 @@ pub fn shade(code: u32, visible: u32, focus: OpFocus) -> Shade {
     }
     if focus.slot == 0 || slot == 0 || slot == focus.slot {
         Shade::Full
-    } else if focus.only {
-        Shade::Hidden
     } else {
-        Shade::Dimmed
+        Shade::Hidden
     }
 }
 

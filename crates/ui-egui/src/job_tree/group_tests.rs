@@ -102,7 +102,10 @@ fn the_top_level_nodes_are_headings() {
         .filter(|r| r.heading)
         .map(|r| r.label)
         .collect();
-    assert_eq!(headings, [MACHINE, TOOLS, PARTS, "Setup top", "Setup flip"]);
+    assert_eq!(
+        headings,
+        [JOB, MACHINE, TOOLS, PARTS, "Setup top", "Setup flip"]
+    );
     for r in h.state().tree_rows() {
         assert_eq!(r.heading, r.depth == 0 && !r.is_todo(), "{}", r.label);
     }
@@ -225,7 +228,9 @@ fn a_group_row_selects_and_shows_its_inspector() {
         &Selection::Group("top".into(), SetupGroup::Operations)
     );
     h.get_by_label("Inspector: Operations of setup top");
-    h.get_by_label("pocket · Pocket · out of date");
+    // Its name and count, not a list of its rows (D62, M2f.4).
+    h.get_by_label("1 operation");
+    assert!(h.query_by_label("pocket · Pocket · out of date").is_none());
     assert_eq!(h.state().selected_setup(), Some("top"));
     let ran: Vec<&str> = h.state().log()[n..]
         .iter()

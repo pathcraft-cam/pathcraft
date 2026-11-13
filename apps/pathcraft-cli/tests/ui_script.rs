@@ -87,7 +87,8 @@ fn the_scripted_ui_builds_the_pocket_job_byte_identical_to_the_cli() {
     s.click("Calculate all");
     s.click("Export");
     s.pick_file("Export G-code…", path(&ui_nc));
-    s.h.get_by_label_contains(&format!("Wrote the program: {} (T1, ", path(&ui_nc)));
+    // What it wrote is the export's toast (the Export tab shows no state, D62).
+    s.h.get_by_label_contains("ui.nc: T1, ");
     s.click("Job");
     s.pick_file("Save as…", path(&ui_job));
     let errors: Vec<_> = h

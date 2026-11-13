@@ -283,7 +283,7 @@ impl Shell {
         }
     }
 
-    /// *Delete part* (the editor's footer, M2d.6, and the Delete key): `job.edit` removing it.
+    /// A part's removal (the bin on its row and Delete, M2f.2): `job.edit` removing it.
     pub(crate) fn remove_part(&mut self, id: &str) {
         let Some(i) = self.ws.job.as_ref().and_then(|j| j.position("parts", id)) else {
             return;
@@ -298,16 +298,8 @@ impl Shell {
         );
     }
 
-    /// *Remove setup* (the ribbon's button and Delete): `job.edit` removing the active setup
-    /// and its operations ([`Shell::remove_setup_named`]).
-    pub(crate) fn remove_setup(&mut self) {
-        if let Some(id) = self.setup.clone() {
-            self.remove_setup_named(&id);
-        }
-    }
-
-    /// Setup `id` and its operations removed with one `job.edit`: *Remove setup* for the
-    /// active one, and *Delete setup* in its editor's footer (M2d.6).
+    /// Setup `id` and its operations removed with one `job.edit`: the bin on its row and
+    /// Delete (M2f.2).
     pub(crate) fn remove_setup_named(&mut self, id: &str) {
         let Some(i) = self.ws.job.as_ref().and_then(|j| j.setup_index(id)) else {
             return;
@@ -322,33 +314,39 @@ impl Shell {
         );
     }
 
-    /// Delete: removes the node selected in the job tree (M2b.17): an operation, a part, a
-    /// tool of the job, or a setup (the setup's own node; one of its stock, origin,
-    /// workholding or clearance nodes, one of its groups, or its program, removes nothing).
-    /// Anything else (the machine, a group, the editor of a new item, a
-    /// placeholder row of the tree) removes nothing.
+    /// Delete: removes the node selected in the job tree, as the bin on its row does
+    /// ([`Shell::remove_node`]).
     pub(crate) fn delete_selected(&mut self) {
-        match self.ws.selection.clone() {
-            Selection::Op(id) => self.remove_operation(&id),
-            Selection::Part(id) => self.remove_part(&id),
-            Selection::Tool(id) => self.remove_tool(&id),
-            Selection::Setup(id) => {
-                // The selected setup is the active one, which Remove setup removes.
-                if self.setup.as_deref() == Some(id.as_str()) {
-                    self.remove_setup();
-                }
-            }
-            Selection::None
-            | Selection::Machine
-            | Selection::Tools
-            | Selection::NewTool
-            | Selection::Parts
-            | Selection::SetupItem(..)
-            | Selection::Group(..)
-            | Selection::NewSetup
-            | Selection::NewOp(_)
-            | Selection::Program(_)
-            | Selection::Todo(_) => {}
+        let node = self.ws.selection.clone();
+        self.remove_node(&node);
+    }
+
+    /// Removes `node` (M2f.2, D62: deleting is the job tree's): an operation (`op.remove`), a
+    /// part, a tool of the job or a setup with its operations (one `job.edit` each); one undo
+    /// step, no question. A node without a bin on its row ([`crate::job_tree::bin_of`]: the
+    /// machine, a program, a heading, a setup's properties, a new item, a placeholder) removes
+    /// nothing.
+    pub(crate) fn remove_node(&mut self, node: &Selection) {
+        let (key, id) = match node {
+            Selection::Op(id) => (format!("op:{id}"), id),
+            Selection::Part(id) => (format!("part:{id}"), id),
+            Selection::Tool(id) => (format!("tool:{id}"), id),
+            Selection::Setup(id) => (format!("setup:{id}"), id),
+            _ => return,
+        };
+        let before = self.ws.job.as_ref().map(|j| j.job.clone());
+        match node {
+            Selection::Op(_) => self.remove_operation(id),
+            Selection::Part(_) => self.remove_part(id),
+            Selection::Tool(_) => self.remove_tool(id),
+            _ => self.remove_setup_named(id),
+        }
+        // Removed: its editor's edits go with it and choosing its contours ends (M2d.1), so an
+        // undo brings the item back as it is in the job. A removal the engine refused keeps
+        // them (its error is in the Messages tab).
+        if self.ws.job.as_ref().map(|j| &j.job) != before.as_ref() {
+            self.cancel_geometry_mode_of(&key);
+            self.ws.forms.remove(&key);
         }
     }
 

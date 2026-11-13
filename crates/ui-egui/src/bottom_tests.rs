@@ -169,22 +169,22 @@ fn export_is_disabled_while_verification_fails() {
             .is_disabled()
     };
     assert!(export(&mut h), "locked before the first calculation");
-    // In the status bar and in the Export tab.
+    // In the status bar; the Export tab shows no state (D62), its button's tooltip says why.
     assert_eq!(
         h.get_all_by_label("Export locked: the program is not calculated yet")
             .count(),
-        2
+        1
     );
 
     click(&mut h, "Calculate all");
     let lock = h.state().export_lock().unwrap();
     assert!(lock.starts_with("the program failed with "), "{lock}");
     assert!(export(&mut h));
-    // The reason is in the status bar and in the Export tab.
+    // The reason is in the status bar.
     assert_eq!(
         h.get_all_by_label(&format!("Export locked: {lock}"))
             .count(),
-        2
+        1
     );
 
     // Export refuses (the button is disabled; the action itself checks again) and nothing
@@ -375,13 +375,15 @@ fn units_bounding_box_machine_and_dialect_are_shown() {
         h.get_by_label(item);
     }
     // The items (as `ui.state` lists them): units first, then the boxes, the machine, its
-    // dialect and axes, the export state. On the bar (M2b.8) the export state comes first,
-    // then the machine, its dialect and axes, the units, the stock and the part, on one line.
+    // dialect and axes, the export state, the job's status (M2f.1). On the bar (M2b.8) the
+    // job's status and the export state come first, then the machine, its dialect and axes,
+    // the units, the stock and the part, on one line.
     let items = h.state().status_items();
-    assert_eq!(items.len(), 7);
+    assert_eq!(items.len(), 8);
     assert_eq!(items[0], "Units: mm");
     assert!(items[6].starts_with("Export"), "{items:?}");
-    let shown: Vec<egui::Rect> = [6, 3, 4, 5, 0, 2, 1]
+    assert!(items[7].starts_with("Job status: "), "{items:?}");
+    let shown: Vec<egui::Rect> = [7, 6, 3, 4, 5, 0, 2, 1]
         .iter()
         .map(|&i| h.get_by_label(&items[i]).rect())
         .collect();
@@ -443,7 +445,9 @@ fn export_writes_exactly_the_verified_program() {
         "{:?}",
         h.state().panel.last_export
     );
-    h.get_by_label_contains("Wrote the program: /out/block.nc");
+    // What it wrote: the export's toast (the Export tab shows no state, D62).
+    assert!(h.state().export_toast().is_some());
+    h.get_by_label_contains("block.nc: T1, ");
     let written = files.get("/out/block.nc").unwrap();
 
     // The program the G-code tab shows, and job.run's text on a fresh session.

@@ -92,25 +92,28 @@ pub const ORIGIN_COLORS: [egui::Color32; 3] = [
 /// ribbon does in a narrow window, M2b.8).
 pub const VIEW_LABELS_MIN: f32 = 560.0;
 
+/// The view's playback button (M2b.22): its one home, since playing a program back is the 3D
+/// view's (D62; the ribbon's Simulation tab went with M2f.6).
+pub const SIMULATE: &str = "Simulate";
+/// What *Simulate* does, its tooltip's first line.
+pub const SIMULATE_ABOUT: &str = "Plays the program the 3D view shows back, cutting the stock \
+    as the verifier does; the bar at the foot of the 3D view holds the program by operation, \
+    play, step, speed and the simulated stock";
+
 /// The legend's choice of the operations shown (M2b.21), and its first entry.
 pub const OPERATIONS: &str = "Operations shown";
 pub const ALL_OPERATIONS: &str = "All operations";
-/// With one operation chosen: the others dimmed, or hidden.
-pub const DIM_OTHERS: &str = "Dim the others";
-pub const HIDE_OTHERS: &str = "Hide the others";
 /// The job tree's menu on an operation's row (M2b.21).
 pub const SHOW_ONLY_OP: &str = "Show only this operation";
-pub const DIM_OTHER_OPS: &str = "Dim the other operations";
 pub const SHOW_ALL_OPS: &str = "Show all operations";
 
-/// One operation's toolpath in focus (M2b.21): the others dimmed, or hidden with `only`. It is
-/// a mask in the uniforms ([`OpFocus`]); no buffer is rebuilt. The preview's segments carry
+/// One operation's toolpath shown alone (M2b.21), the others hidden. It is a mask in the
+/// uniforms ([`OpFocus`]); no buffer is rebuilt. The preview's segments carry
 /// their operation (its blocks), so it applies to the calculated toolpath; a playback and a
 /// failing program are drawn whole (the playback's timeline splits them by operation).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OperationFocus {
     pub op: String,
-    pub only: bool,
 }
 
 /// The label of a move class in the legend.
@@ -357,6 +360,9 @@ pub struct View3d {
     notices: Vec<ViewNotice>,
     /// One operation's toolpath shown alone or with the others dimmed (M2b.21).
     focus: Option<OperationFocus>,
+    /// The canvas's response of the last frame, which the shell's context menu opens on
+    /// (M2f.5).
+    canvas: Option<egui::Response>,
     /// The operations switched off in the job tree (M2d.4), by id: their toolpath is hidden.
     off: Vec<String>,
     /// The operations' names as the job names them (`rough · pocket · flat6`), by id.
@@ -413,6 +419,7 @@ impl View3d {
             out_of_date: false,
             notices: Vec::new(),
             focus: None,
+            canvas: None,
             off: Vec::new(),
             op_labels: Vec::new(),
             fit_next: false,
@@ -628,6 +635,12 @@ impl View3d {
         self.hover.as_ref()
     }
 
+    /// The canvas's response of the last frame drawn, for the shell's context menu (M2f.5);
+    /// `None` before the canvas was drawn.
+    pub fn canvas_response(&self) -> Option<&egui::Response> {
+        self.canvas.as_ref()
+    }
+
     /// The last click in the view, once (the shell shows it in the inspector).
     pub fn take_click(&mut self) -> Option<ViewClick> {
         self.clicked.take()
@@ -706,7 +719,7 @@ impl View3d {
             );
         }
         let focus = self.op_focus();
-        let only = match (&self.focus, focus.only && focus.slot != 0) {
+        let only = match (&self.focus, focus.slot != 0) {
             (Some(f), true) => Some(f.op.as_str()),
             _ => None,
         };
@@ -854,7 +867,6 @@ impl View3d {
             && let Some(i) = ops.iter().position(|o| o.op == f.op)
         {
             focus.slot = u32::try_from(i + 1).unwrap_or(0);
-            focus.only = f.only;
         }
         for (i, o) in ops.iter().enumerate().take(buffers::OFF_SLOTS) {
             if self.off.contains(&o.op) {
@@ -1015,11 +1027,11 @@ impl View3d {
             // While a long command runs, Simulate waits for it (M2e.8).
             let busy = crate::busy::reason(ui.ctx());
             let enabled = has_path && busy.is_none();
-            let r = ui.add_enabled(enabled, ActionButton::new("Simulate").icon(Icon::Simulate));
+            let r = ui.add_enabled(enabled, ActionButton::new(SIMULATE).icon(Icon::Simulate));
+            r.ctx
+                .accesskit_node_builder(r.id, |node| node.set_description(SIMULATE_ABOUT));
             let r = match busy {
-                _ if enabled => r.on_hover_text(
-                    "Runs sim.stock: play the program back on the oracle's stock model",
-                ),
+                _ if enabled => r.on_hover_text(format!("{SIMULATE_ABOUT}\nRuns sim.stock")),
                 Some(why) => r.on_disabled_hover_text(why),
                 None => r.on_disabled_hover_text("Calculate the program first"),
             };
@@ -1106,8 +1118,7 @@ impl View3d {
         self.operations_ui(ui, l);
     }
 
-    /// The choice of the operations shown (M2b.21, review V3): all, or one with the others
-    /// dimmed or hidden. Only for a preview of more than one operation, and not while a
+    /// The choice of the operations shown (M2b.21, review V3): all, or one alone. Only for a preview of more than one operation, and not while a
     /// playback or a failing program is drawn (they are drawn whole).
     fn operations_ui(&mut self, ui: &mut Ui, l: &Loaded) {
         let ops = &l.buffers.ops;
@@ -1130,27 +1141,13 @@ impl View3d {
                     }
                 })
                 .response
-                .on_hover_text(
-                    "Show one operation's toolpath with the others dimmed or hidden, or all of \
-                     them",
-                );
+                .on_hover_text("Show one operation's toolpath alone, or all of them");
             r.widget_info(move || {
                 let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, OPERATIONS);
                 info.current_text_value = Some(shown.clone());
                 info
             });
-            let only = self.focus.as_ref().is_some_and(|f| f.only);
-            match chosen {
-                None => self.focus = None,
-                Some(op) => {
-                    let mut only = only;
-                    ui.radio_value(&mut only, false, DIM_OTHERS)
-                        .on_hover_text("The other operations' toolpaths drawn faint");
-                    ui.radio_value(&mut only, true, HIDE_OTHERS)
-                        .on_hover_text("Only this operation's toolpath is drawn");
-                    self.focus = Some(OperationFocus { op, only });
-                }
-            }
+            self.focus = chosen.map(|op| OperationFocus { op });
         });
     }
 
@@ -1169,6 +1166,7 @@ impl View3d {
         let held = self.moving_input(ui, &response, rect);
         self.handle_input(ui, &response, rect, held);
         self.handle_picks(ui, &response, rect);
+        self.canvas = Some(response.clone());
         // The scene's place in the paint order, under everything drawn over it.
         let scene = ui.painter().add(egui::Shape::Noop);
         self.paint_origin(ui, rect);
@@ -1286,6 +1284,16 @@ impl View3d {
             let tol = self.pick_tolerance(rect.height());
             let picked = self.pick(Self::ndc_of(rect, at), tol);
             self.click(picked, toggle);
+        }
+        // A right click selects what it is on, as a click does, and the shell's menu of that
+        // node opens on it (M2f.5); not while contours are chosen, whose clicks are the mode's.
+        if response.secondary_clicked()
+            && self.choosing.is_none()
+            && let Some(at) = response.interact_pointer_pos()
+        {
+            let tol = self.pick_tolerance(rect.height());
+            let picked = self.pick(Self::ndc_of(rect, at), tol);
+            self.click(picked, false);
         }
     }
 

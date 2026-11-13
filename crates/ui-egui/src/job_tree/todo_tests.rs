@@ -135,6 +135,7 @@ fn placeholders_come_and_go_as_the_job_fills() {
     assert_eq!(
         labels(&h),
         [
+            JOB,
             MACHINE,
             TOOLS,
             PARTS,
@@ -143,7 +144,7 @@ fn placeholders_come_and_go_as_the_job_fills() {
         ]
     );
     let depths: Vec<u8> = h.state().tree_rows().iter().map(|r| r.depth).collect();
-    assert_eq!(depths, [0, 0, 0, 1, 0]);
+    assert_eq!(depths, [0, 0, 0, 0, 1, 0]);
     assert_eq!(
         row(&h, "To do: import a part").text(),
         "Next: import a part, STL, 3MF, STEP, DXF or SVG"
@@ -218,7 +219,7 @@ fn a_machine_not_in_the_library_is_asked_for_first() {
     h.run();
     assert_eq!(todos(&h)[0], "To do: choose the machine");
     let rows = labels(&h);
-    assert_eq!(rows[..2], [MACHINE, "To do: choose the machine"]);
+    assert_eq!(rows[..3], [JOB, MACHINE, "To do: choose the machine"]);
     assert_eq!(
         row(&h, MACHINE).status.map(|s| s.text),
         Some("not in the library".to_owned())
@@ -333,10 +334,11 @@ fn a_placeholder_only_navigates() {
     click(&mut h, "To do: calculate top");
     assert_eq!(h.state().ribbon_tab(), RibbonTab::Toolpaths);
     h.get_by_label("Inspector: Program");
-    h.get_by_label(crate::editors::CALCULATE_PROGRAM);
+    // The program's inspector calculates nothing (D62, M2f.4): the ribbon does.
+    assert!(h.query_by_label("Calculate program").is_none());
     assert!(ran_since(&h, n).is_empty(), "{:?}", ran_since(&h, n));
     // Calculated, the program is selected in its place.
-    click(&mut h, crate::editors::CALCULATE_PROGRAM);
+    click(&mut h, "Calculate all");
     assert_eq!(h.state().selection(), &Selection::Program("top".into()));
 }
 

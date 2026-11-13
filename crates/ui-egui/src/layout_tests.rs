@@ -125,7 +125,7 @@ fn pocket_walkthrough(s: &mut Script<'_, '_>) {
         panic!("{e}");
     }
     s.click("Calculate all");
-    for tab in ["Job", "Geometry", "Toolpaths", "Simulation", "Export"] {
+    for tab in ["Job", "Geometry", "Toolpaths", "Export"] {
         s.click(tab);
     }
     s.pick_file("Export G-code…", OUTPUT);
@@ -134,8 +134,7 @@ fn pocket_walkthrough(s: &mut Script<'_, '_>) {
         "{:?}",
         s.shell().panel.last_export
     );
-    s.click("Simulation");
-    s.click_frames(crate::ribbon::SIMULATE, 5);
+    s.click_frames(crate::view3d::SIMULATE, 5);
     for tab in ["Messages", "Commands", "G-code", "Verify"] {
         s.click(tab);
     }
@@ -166,11 +165,10 @@ fn collapsing(s: &mut Script<'_, '_>) {
     s.click("Calculate all");
     s.click(COLLAPSE_TREE);
     s.click(COLLAPSE_INSPECTOR);
-    for tab in ["Job", "Geometry", "Toolpaths", "Simulation", "Export"] {
+    for tab in ["Job", "Geometry", "Toolpaths", "Export"] {
         s.click(tab);
     }
-    s.click("Simulation");
-    s.click_frames(crate::ribbon::SIMULATE, 5);
+    s.click_frames(crate::view3d::SIMULATE, 5);
     s.click("Messages");
     s.click(COLLAPSE_BOTTOM);
     s.click(EXPAND_INSPECTOR);

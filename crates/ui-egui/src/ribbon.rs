@@ -1,5 +1,5 @@
-//! The ribbon (architecture §9.1, D42): tabs, the strip beside them that stays visible on every
-//! tab (Calculate all, job status) and each tab's actions in labelled groups.
+//! The ribbon (architecture §9.1, D42, D62): tabs, the strip beside them that stays visible on
+//! every tab (Calculate all) and each tab's tools in labelled groups.
 //! What the actions report goes to the Messages tab ([`crate::messages`]).
 //!
 //! Each tab is a row of groups ([`theme::ribbon_group`]): a group's main action is a large
@@ -13,25 +13,28 @@
 //! The ribbon holds buttons only (M2c.9): no text field, drop-down or checkbox on any tab, and
 //! no note under or beside a button (M2d.3, the owner's UI review 3: they crowded it). What a
 //! note said is in the button's tooltip: *New job*'s machine, *Import part…*'s formats and
-//! units, what *Simulate*'s bar holds, that every program is verified when it is calculated.
-//! A group's column beside its large button holds small buttons and states the user must see
-//! (the setup's verification, the export state and what the last export wrote), nothing else.
-//! No ribbon button only selects a node of the job tree (M2d.3: the tree does that): each runs
-//! commands or opens an editor, a window or a tab of the bottom panel.
+//! units.
+//! The ribbon holds tools and shows no state of the job (D62, M2f.1): no status line, verdict,
+//! export state or last result in a group or in the strip. The job's state only enables a tool
+//! (the reason in its tooltip) and picks the one button in the accent. The job's status is the
+//! status bar's, the export state the status bar's and the Program row's
+//! ([`crate::status_bar`]). No ribbon button only selects a node of the job tree (M2d.3: the
+//! tree does that) or only opens a tab of the bottom panel (the Program node links to its
+//! G-code and Verify tabs): each runs commands or opens an editor, a window or a dialog.
 //! What a button would need typed or chosen is in the inspector: a new job is for the first
 //! machine of the library, changed on the job tree's Machine node, and is named in the job's
 //! inspector (nothing selected); a part is read in the units its file states (STL in mm) and
 //! its units are changed in the part's inspector; a file is chosen in the file dialog (Open…,
 //! Save as…, Import part…, Export G-code…), dropped onto the window or opened from the recent
 //! files, never typed (the UI tests answer a fake dialog, `harness::FakeDialog`). One action
-//! has one name (the 3D view's Simulate, the program node's "Open the Verify tab"), and one
-//! button is in the accent at a time, the next step of the job's state
+//! has one name, and one button is in the accent at a time, the next step of the job's state
 //! ([`Shell::ribbon_primary`], M2b.19).
 //!
 //! The groups ([`groups`]; each name is a label of its own):
 //!
 //! * Job: New (New job; the machine it is for in its tooltip), File (Open… with the file dialog, Save,
-//!   Save as…, Open recent), History (Undo, Redo), Setups (Add setup, Remove setup), Tools
+//!   Save as…, Open recent), History (Undo, Redo), Setups (Add setup; a setup is removed by the
+//!   bin on its row in the job tree, D62), Tools
 //!   (Add tool, Tool library…: the window of [`crate::tool_library`], M2d.8), Preferences (Preferences…, the dialog of [`crate::prefs`]);
 //! * Geometry: Import (Import part… with the file dialog; the formats it reads in its
 //!   tooltip), Arrange (Lay flat, Move / turn, then Turn 90° about X, Y and Z, Mirror in X and
@@ -43,9 +46,8 @@
 //!   with one, the strip's Calculate all is the same action. The run order is the job tree's
 //!   (M2c.7: an operation's row dragged, its bin, *Alt+Up*, *Alt+Down* and *Delete*), so the
 //!   ribbon has no buttons for it;
-//! * Simulation: Playback (Simulate), Verification (Open the Verify tab, and the setup's state);
-//! * Export: Output (Export G-code… with the file dialog, the export state and what the last
-//!   export wrote). Verifying a program from elsewhere is a CLI command
+//! * Export: Output (Export G-code… with the file dialog). Verifying a program from elsewhere is
+//!   a CLI command
 //!   (`pathcraft-cli verify`); the ribbon offers it once the app has it.
 
 use crate::RibbonTab;
@@ -59,13 +61,6 @@ use crate::workspace::Selection;
 use egui::Ui;
 use serde_json::Value;
 use serde_json::json;
-
-/// The room the strip's Calculate all (with its text or alone) and frame take beside the job
-/// status, in points.
-const STRIP_CONTROLS: f32 = 160.0;
-
-/// The least room for the job status, cut to it with the whole text in its tooltip.
-const STRIP_STATUS_MIN: f32 = 120.0;
 
 /// The operation kinds the Toolpaths tab adds, as the job format names them.
 pub const OP_KINDS: [(&str, &str); 7] = [
@@ -85,9 +80,6 @@ pub const KINDS_3D: [&str; 3] = ["zlevel", "dropcutter", "waterline"];
 /// (M2d.3; a line beside the button before).
 pub const NEW_JOB_FOR: &str = "For ";
 
-/// The Simulation tab's playback: the 3D view's Simulate, under the same name (M2b.19).
-pub const SIMULATE: &str = "Simulate";
-
 /// The entry point of a tab: its leftmost large button, the action a user starts it with (the
 /// UI tests check that it is).
 #[cfg(test)]
@@ -96,7 +88,6 @@ pub fn entry_point(tab: RibbonTab) -> &'static str {
         RibbonTab::Job => "New job",
         RibbonTab::Geometry => "Import part…",
         RibbonTab::Toolpaths => "Add facing",
-        RibbonTab::Simulation => SIMULATE,
         RibbonTab::Export => "Export G-code…",
     }
 }
@@ -118,7 +109,6 @@ pub fn groups(tab: RibbonTab, setups: usize) -> Vec<&'static str> {
             }
             g
         }
-        RibbonTab::Simulation => vec!["Playback", "Verification"],
         RibbonTab::Export => vec!["Output"],
     }
 }
@@ -133,7 +123,6 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         "Undo" => Icon::Undo,
         "Redo" => Icon::Redo,
         "Add setup" => Icon::AddSetup,
-        "Remove setup" => Icon::RemoveSetup,
         "Add tool" => Icon::Tool,
         crate::tool_library::OPEN => Icon::Library,
         crate::prefs::PREFERENCES => Icon::Preferences,
@@ -153,8 +142,6 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         "Add raster finishing" => Icon::Raster,
         "Add waterline" => Icon::Waterline,
         "Calculate setup" | "Calculate all" => Icon::Calculate,
-        SIMULATE => Icon::Simulate,
-        crate::editors::SHOW_REPORT => Icon::Report,
         "Export G-code…" => Icon::Export,
         _ => return None,
     })
@@ -183,7 +170,6 @@ pub fn what(label: &str) -> Option<&'static str> {
              (the part turned over, another fixture) with its own stock, origin and operations. \
              A job of one setup shows these under the job, a job of two or more under each setup"
         }
-        "Remove setup" => "Removes the active setup and its operations",
         "Add tool" => "Opens the editor of a new tool of the job in the inspector",
         crate::tool_library::OPEN => {
             "Opens your tool library: its tools, Add to job, their T numbers, and the library's \
@@ -222,15 +208,6 @@ pub fn what(label: &str) -> Option<&'static str> {
         "Calculate all" => {
             "Makes the job's toolpaths and G-code, every program of it, and checks them in the \
              verifier"
-        }
-        SIMULATE => {
-            "Plays the program the 3D view shows back, cutting the stock as the verifier does; \
-             the bar at the foot of the 3D view holds the program by operation, play, step, \
-             speed and the simulated stock"
-        }
-        crate::editors::SHOW_REPORT => {
-            "Shows the findings of the program the 3D view shows in the bottom panel's Verify \
-             tab; every program is verified when it is calculated"
         }
         "Export G-code…" => {
             "Writes the G-code of the program the 3D view shows to a file chosen in the file \
@@ -460,7 +437,6 @@ impl Shell {
                         RibbonTab::Job => self.job_tab(ui),
                         RibbonTab::Geometry => self.geometry_tab(ui),
                         RibbonTab::Toolpaths => self.toolpaths_tab(ui),
-                        RibbonTab::Simulation => self.simulation_tab(ui),
                         RibbonTab::Export => self.export_tab(ui),
                     });
                 });
@@ -503,66 +479,28 @@ impl Shell {
     }
 
     /// The strip beside the tabs (§9.1), visible on every tab, at the right end of the tab
-    /// row in a frame of its own: Calculate all and the job status, on one line; a status too
-    /// long for the room left is cut, the whole of it in its tooltip. The active setup is
-    /// chosen in the job tree (M2b.17, D56), which marks it.
+    /// row in a frame of its own: *Calculate all*. The job's status is the status bar's (D62,
+    /// M2f.1); the active setup is chosen in the job tree (M2b.17, D56), which marks it.
     fn strip_ui(&mut self, ui: &mut Ui) {
-        let (stale, all) = self.out_of_date();
-        let (icon, color) = match (&self.ws.job, stale) {
-            (None, _) => (Icon::Info, theme::color::HINT),
-            // Up to date: the verdicts' colour, never a clean pass while warnings stand.
-            (Some(_), 0) if all > 0 => {
-                let s = self.job_verdict();
-                (s.icon(), s.color())
-            }
-            (Some(_), 0) => (Icon::Info, theme::color::LABEL),
-            (Some(_), _) if self.failed_ops() > 0 => (Icon::Error, theme::color::ERROR),
-            (Some(_), _) => (Icon::OutOfDate, theme::color::WARNING),
-        };
-        // While a long command runs, the status says what runs and for how long (M2e.8).
-        let busy = self.busy_status();
-        let (icon, color) = match busy {
-            Some(_) => (Icon::Calculate, theme::color::LABEL),
-            None => (icon, color),
-        };
-        let status = busy.clone().unwrap_or_else(|| self.job_status());
+        let (_, all) = self.out_of_date();
         let why = self.busy_reason();
-        // What the tabs left, less Calculate all and the frame (as wide as they were last
-        // frame).
-        let id = ui.scope_id().with("strip_controls");
-        let controls: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(STRIP_CONTROLS);
-        let room = (ui.available_width() - controls).max(STRIP_STATUS_MIN);
-        let mut status_left = 0.0;
-        let frame = egui::Frame::new()
+        egui::Frame::new()
             .fill(theme::color::PANEL)
             .stroke(egui::Stroke::new(1.0, theme::color::GROUP_STROKE))
             .corner_radius(egui::CornerRadius::same(theme::GROUP_RADIUS))
             .inner_margin(egui::Margin::symmetric(theme::space::M as i8, 2))
             .show(ui, |ui| {
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    let enabled = match (&self.ws.job, &why) {
-                        (_, Some(why)) => Err(why.as_str()),
-                        (None, _) => Err("Open a job first"),
-                        (Some(_), _) if all == 0 => Err("The job has no enabled operations"),
-                        (Some(_), _) => Ok(()),
-                    };
-                    if ribbon_button(ui, "Calculate all", Size::Strip, enabled) {
-                        let setups = self.setups.clone();
-                        self.calculate(setups);
-                    }
-                    theme::divider(ui);
-                    if busy.is_some() {
-                        ui.add(egui::Spinner::new().size(theme::size::ICON));
-                    }
-                    status_left = theme::status_fit(ui, icon, color, status, room).rect.left();
-                });
+                let enabled = match (&self.ws.job, &why) {
+                    (_, Some(why)) => Err(why.as_str()),
+                    (None, _) => Err("Open a job first"),
+                    (Some(_), _) if all == 0 => Err("The job has no enabled operations"),
+                    (Some(_), _) => Ok(()),
+                };
+                if ribbon_button(ui, "Calculate all", Size::Strip, enabled) {
+                    let setups = self.setups.clone();
+                    self.calculate(setups);
+                }
             });
-        // Everything before the status, and the frame's right margin and edge after it.
-        let controls_now = status_left - frame.response.rect.left() + theme::space::M + 1.0;
-        if (controls_now - controls).abs() > 0.5 {
-            ui.data_mut(|d| d.insert_temp(id, controls_now));
-            ui.ctx().request_repaint();
-        }
     }
 
     fn job_tab(&mut self, ui: &mut Ui) {
@@ -632,15 +570,6 @@ impl Shell {
                 self.ws.forms.remove("new-setup");
                 self.select(Selection::NewSetup);
             }
-            let setup = match self.setup_index() {
-                Some(_) => Ok(()),
-                None => Err("Select a setup in the job tree first"),
-            };
-            theme::ribbon_stack(ui, |ui| {
-                if ribbon_button(ui, "Remove setup", Size::Small, setup) {
-                    self.remove_setup();
-                }
-            });
         });
         theme::ribbon_group(ui, "Tools", |ui| {
             if ribbon_button(ui, "Add tool", Size::Large, has_job) {
@@ -831,41 +760,5 @@ impl Shell {
                 }
             });
         }
-    }
-
-    /// The Simulation tab: playback of the selected setup's program (the 3D view's Simulate,
-    /// under its name) and where its verification report is (the program node's "Open the
-    /// Verify tab", M2b.19).
-    fn simulation_tab(&mut self, ui: &mut Ui) {
-        theme::ribbon_group(ui, "Playback", |ui| {
-            let ready = if self.view.has_path() {
-                Ok(())
-            } else {
-                Err("Calculate the program first")
-            };
-            if ribbon_button(ui, SIMULATE, Size::Large, ready) {
-                self.start_playback();
-            }
-        });
-        theme::ribbon_group(ui, "Verification", |ui| {
-            if ribbon_button(ui, crate::editors::SHOW_REPORT, Size::Large, Ok(())) {
-                self.show_tab(crate::BottomTab::Verify);
-            }
-            theme::ribbon_stack(ui, |ui| {
-                use theme::Severity;
-                match self.export_block() {
-                    None => {
-                        let text = match self.setup.as_deref() {
-                            Some(s) if !self.quiet_setup() => format!("Setup {s} verified"),
-                            _ => "Program verified".to_owned(),
-                        };
-                        theme::status_line(ui, Severity::Ok, text);
-                    }
-                    Some(b) => {
-                        theme::status_line(ui, Severity::Info, b.why());
-                    }
-                }
-            });
-        });
     }
 }

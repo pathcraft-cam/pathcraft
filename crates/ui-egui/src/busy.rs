@@ -21,7 +21,7 @@
 //! - the regions with actions are disabled, with the running command as the reason in their
 //!   tooltips ([`Shell::busy_region`], [`reason`]): the ribbon's groups and the strip's
 //!   *Calculate all*, the job tree, the inspector, the Verify and Messages tabs, the canvas's
-//!   buttons and *Simulate*. The strip shows what runs and for how long ([`Shell::busy_status`]).
+//!   buttons and *Simulate*. The status bar shows what runs and for how long ([`Shell::busy_status`]).
 //! - Frames keep drawing; the camera, the tabs, the panels, the G-code and the Commands stay
 //!   live. Playback's clock waits, and the 3D view reloads once the command is done.
 //! - A shortcut that would run a command says why it did not (`command_running`); files
@@ -42,7 +42,7 @@
 //!
 //! **Cancel** (M2e.9, the owner's request of 2026-11-11). While a long command runs, the job
 //! tree is greyed under an overlay that says what runs, for how long, and has *Cancel*
-//! ([`Shell::busy_overlay`], [`CANCEL`]; the strip says the same, [`Shell::busy_lines`]).
+//! ([`Shell::busy_overlay`], [`CANCEL`]; the status bar says the same, [`Shell::busy_lines`]).
 //! *Cancel* asks the dispatcher ([`Dispatch::cancel`](crate::Dispatch::cancel)) to stop the
 //! command, and the overlay says it is stopping ([`STOPPING`]): the engine stops at its next
 //! checkpoint, in the generators and in the oracle's verification, stock snapshots and playback
@@ -98,7 +98,7 @@ const MAX_STEPS: usize = 1 << 16;
 pub(crate) struct Long {
     pub id: String,
     pub params: Value,
-    /// What it does, as the strip says it: "Calculating setup top".
+    /// What it does, as the status bar says it: "Calculating setup top".
     pub doing: String,
     /// When it started, by the UI's clock (s).
     pub since: f64,
@@ -206,7 +206,7 @@ impl Shell {
         Some((format!("{doing}…"), detail))
     }
 
-    /// The strip's text while a long command runs: the overlay's lines on one,
+    /// The status bar's job status while a long command runs: the overlay's lines on one,
     /// "Calculating toolpaths… 12 s".
     pub fn busy_status(&self) -> Option<String> {
         self.busy_lines()

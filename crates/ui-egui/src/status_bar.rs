@@ -1,9 +1,12 @@
 //! The status bar and the export action (architecture §9.1, M2.5, M2b.23).
 //!
-//! The status bar always shows the display units (mm or in, the preference of M2c.5, which the
-//! boxes are in), the bounding boxes of the part and the
-//! stock, the machine, its controller dialect and its axes, and whether export is locked and
-//! why (the third and first verification-visibility rules).
+//! The status bar holds the job-wide context and state, and does nothing (D62, M2f.1): it
+//! always shows the job's status (the command running while one runs, else how many operations
+//! are out of date, failed or not verified), whether export is locked and why (the third and
+//! first verification-visibility rules), the display units (mm or in, the preference of M2c.5,
+//! which the boxes are in), the bounding boxes of the part and the stock, the machine, its
+//! controller dialect and its axes. It has no button: what clears a state is the ribbon's (the
+//! strip's *Calculate all*, *Calculate setup*) or the job tree's.
 //!
 //! **Export** writes the selected setup's program with `job.run` and an `output` path, the
 //! engine's one write path for G-code: it generates, posts and verifies again and writes only
@@ -15,8 +18,7 @@
 //!
 //! A program out of date (an operation or the setup changed since it was calculated) does not
 //! lock export: Export asks first, "Program out of date – recalculate?" (D61, M2b.23,
-//! [`crate::export`]). Wherever a reason that a calculation clears is shown (not calculated, out
-//! of date), a *Calculate* button beside it calculates the setup as *Calculate setup* does.
+//! [`crate::export`]).
 
 use crate::Shell;
 use crate::busy::Next;
@@ -37,23 +39,23 @@ use serde_json::json;
 /// The index of the export state in [`Shell::status_items`].
 const EXPORT: usize = 6;
 
-/// The status bar's slots, left to right: an item of [`Shell::status_items`] and its share of
-/// the bar's width. The export state comes first, the one item that must always be readable;
-/// then the machine, its dialect and axes, the units, the stock and the part.
-const SLOTS: [(usize, f32); 7] = [
-    (EXPORT, 0.28),
-    (3, 0.19),
-    (4, 0.10),
-    (5, 0.08),
-    (0, 0.07),
-    (2, 0.14),
-    (1, 0.14),
-];
+/// The index of the job's status in [`Shell::status_items`] (M2f.1: the strip's before).
+const JOB: usize = 7;
 
-/// The status bar's *Calculate*, beside the export state when a calculation would clear its
-/// reason (M2b.23). The Export tab has the ribbon's *Calculate setup* there, the program node
-/// [`crate::editors::CALCULATE_PROGRAM`]; all three run what *Calculate setup* runs.
-pub const CALCULATE: &str = "Calculate";
+/// The status bar's slots, left to right: an item of [`Shell::status_items`] and its share of
+/// the bar's width. The job's status and the export state come first, the items that must
+/// always be readable; then the machine, its dialect and axes, the units, the stock and the
+/// part.
+const SLOTS: [(usize, f32); 8] = [
+    (JOB, 0.17),
+    (EXPORT, 0.23),
+    (3, 0.17),
+    (4, 0.08),
+    (5, 0.07),
+    (0, 0.07),
+    (2, 0.105),
+    (1, 0.105),
+];
 
 /// Why the selected setup's program is not simply exported (M2b.23).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,7 +84,7 @@ impl ExportBlock {
         }
     }
 
-    /// The export state as the status bar, the Export tab and the program node say it.
+    /// The export state as the status bar and the program node say it.
     pub fn text(&self) -> String {
         match self {
             ExportBlock::Locked { why, .. } => format!("Export locked: {why}"),
@@ -91,24 +93,29 @@ impl ExportBlock {
     }
 }
 
-/// The least width of the export state's slot, in points (or half of a narrower bar).
-const EXPORT_MIN: f32 = 340.0;
+/// The least widths of the job's status and of the export state, in points, each at most the
+/// share of a narrower bar in [`LEAD_CAP`].
+const LEAD_MIN: [f32; 2] = [200.0, 300.0];
+
+/// The most of a narrow bar the job's status and the export state each take for their least
+/// width.
+const LEAD_CAP: [f32; 2] = [0.22, 0.30];
 
 /// The width of each of [`SLOTS`] in a bar `width` points wide with `gap` between slots: its
-/// share of what the gaps leave, the export state at least [`EXPORT_MIN`] and the others
-/// sharing the rest in their proportions. Fixed by the bar's width alone, never by the texts,
-/// so nothing moves when a text changes.
-pub fn slots(width: f32, gap: f32) -> [f32; 7] {
+/// share of what the gaps leave, the job's status and the export state at least their
+/// [`LEAD_MIN`] and the others sharing the rest in their proportions. Fixed by the bar's width
+/// alone, never by the texts, so nothing moves when a text changes.
+pub fn slots(width: f32, gap: f32) -> [f32; 8] {
     let gaps = gap * (SLOTS.len() - 1) as f32;
     let free = (width - gaps).max(0.0);
-    let export = (free * SLOTS[0].1).max(EXPORT_MIN.min(free * 0.5));
-    let rest: f32 = SLOTS.iter().skip(1).map(|s| s.1).sum();
-    let mut out = [0.0; 7];
+    let lead = [0, 1].map(|k| (free * SLOTS[k].1).max(LEAD_MIN[k].min(free * LEAD_CAP[k])));
+    let left = (free - lead[0] - lead[1]).max(0.0);
+    let rest: f32 = SLOTS.iter().skip(2).map(|s| s.1).sum();
+    let mut out = [0.0; 8];
     for (k, (o, s)) in out.iter_mut().zip(SLOTS).enumerate() {
-        *o = if k == 0 {
-            export
-        } else {
-            ((free - export) * s.1 / rest).floor()
+        *o = match lead.get(k) {
+            Some(w) => *w,
+            None => (left * s.1 / rest).floor(),
         };
     }
     out
@@ -388,26 +395,44 @@ impl Shell {
             or_none(&m.as_ref().map(|m| m.axes.join(" ")).unwrap_or_default())
         ));
         out.push(self.export_text());
+        // While a long command runs, what runs and for how long (M2e.8).
+        out.push(self.busy_status().unwrap_or_else(|| self.job_status()));
         out
     }
 
-    /// The status bar: one line of fixed slots ([`slots`]), the export state first. A text
-    /// longer than its slot is cut with an ellipsis, the whole of it in its tooltip and its
-    /// accessibility label; nothing wraps the bar taller (M2b.8, review C28).
+    /// The icon and colour of the job's status: the verdicts' while everything is up to date
+    /// (never a clean pass while warnings stand, D57), an error while an operation failed, the
+    /// warning colour while one is out of date; the command running while one runs.
+    fn job_look(&self) -> (crate::icons::Icon, egui::Color32) {
+        use crate::icons::Icon;
+        use crate::theme::color;
+        if self.busy_status().is_some() {
+            return (Icon::Calculate, color::LABEL);
+        }
+        let (stale, all) = self.out_of_date();
+        match (&self.ws.job, stale) {
+            (None, _) => (Icon::Info, color::HINT),
+            (Some(_), 0) if all > 0 => {
+                let s = self.job_verdict();
+                (s.icon(), s.color())
+            }
+            (Some(_), 0) => (Icon::Info, color::LABEL),
+            (Some(_), _) if self.failed_ops() > 0 => (Icon::Error, color::ERROR),
+            (Some(_), _) => (Icon::OutOfDate, color::WARNING),
+        }
+    }
+
+    /// The status bar: one line of fixed slots ([`slots`]), the job's status and the export
+    /// state first. A text longer than its slot is cut with an ellipsis, the whole of it in its
+    /// tooltip and its accessibility label; nothing wraps the bar taller (M2b.8, review C28).
     pub(crate) fn status_ui(&mut self, ui: &mut Ui) {
         use crate::theme;
         let items = self.status_items();
         let export_severity = self.export_severity();
+        let (job_icon, job_color) = self.job_look();
         let gap = theme::space::L;
         let widths = slots(ui.available_width(), gap);
         let compact = theme::narrow(ui.ctx());
-        // *Calculate* beside a reason a calculation clears (M2b.23), at the slot's right end.
-        let calculate = self
-            .export_block()
-            .filter(ExportBlock::calculate)
-            .and(self.setup.clone());
-        let named = calculate.as_deref().map(|s| self.setup_words(s));
-        let mut clicked = false;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             for (k, (&(item, _), width)) in SLOTS.iter().zip(widths).enumerate() {
@@ -419,34 +444,9 @@ impl Shell {
                         ui.set_width(width);
                         if item == EXPORT {
                             let severity = export_severity;
-                            match &named {
-                                Some(named) => {
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            clicked = calculate_button(ui, CALCULATE, named);
-                                            ui.add_space(theme::space::XS);
-                                            let rest = ui.available_width();
-                                            theme::status_fit(
-                                                ui,
-                                                severity.icon(),
-                                                severity.color(),
-                                                text,
-                                                rest,
-                                            );
-                                        },
-                                    );
-                                }
-                                None => {
-                                    theme::status_fit(
-                                        ui,
-                                        severity.icon(),
-                                        severity.color(),
-                                        text,
-                                        width,
-                                    );
-                                }
-                            }
+                            theme::status_fit(ui, severity.icon(), severity.color(), text, width);
+                        } else if item == JOB {
+                            theme::status_fit(ui, job_icon, job_color, text, width);
                         } else {
                             // Below 1100 px the values alone ("grbl-1.1" for "Dialect:
                             // grbl-1.1"); the whole item is the tooltip and the label.
@@ -481,81 +481,25 @@ impl Shell {
                 }
             }
         });
-        if clicked && let Some(setup) = calculate {
-            self.calculate(vec![setup]);
-            self.repaint = true;
-        }
     }
 
-    /// The ribbon's Export tab: Export G-code… (the save dialog picks the file; locked with
-    /// its reason, and a program out of date asks first, D61), the export state with *Calculate setup*
-    /// beside a reason a calculation clears (M2b.23), and what the last export wrote.
+    /// The ribbon's Export tab: *Export G-code…*, the save dialog picking the file. It shows
+    /// no state (D62, M2f.1): while export is locked the button is disabled with the reason in
+    /// its tooltip, the status bar and the Program's row say the export state, and the export
+    /// toast and the Messages tab what an export wrote. A program out of date asks first (D61).
     pub(crate) fn export_tab(&mut self, ui: &mut Ui) {
         use crate::ribbon::Size;
-        use crate::theme::Severity;
         crate::theme::ribbon_group(ui, "Output", |ui| {
-            let block = self.export_block();
-            let lock = self.export_lock();
             // The native save dialog picks the output file (M2b.5); a path is never typed
             // (M2c.9).
-            let picked = match &lock {
+            let picked = match self.export_lock() {
                 Some(why) => Err(format!("Export locked: {why}")),
                 None => self.dialog_ready().map_err(str::to_owned),
             };
-            let picked_ = picked.as_ref().map(|_| ()).map_err(String::as_str);
-            if crate::ribbon::ribbon_button(ui, "Export G-code…", Size::Large, picked_) {
+            let picked = picked.as_ref().map(|_| ()).map_err(String::as_str);
+            if crate::ribbon::ribbon_button(ui, "Export G-code…", Size::Large, picked) {
                 self.export_dialog();
             }
-            crate::theme::ribbon_stack(ui, |ui| {
-                match &block {
-                    Some(b) if b.calculate() => {
-                        // *Calculate setup* beside the reason it clears (M2b.23): the Toolpaths
-                        // tab's button, never on screen with it.
-                        let clicked = ui
-                            .horizontal(|ui| {
-                                let w = crate::theme::ribbon_text_width(ui.ctx());
-                                let text = egui::RichText::new(b.text())
-                                    .size(crate::theme::size::SMALL + 1.0);
-                                let warn = Severity::Warning;
-                                crate::theme::status_fit(ui, warn.icon(), warn.color(), text, w);
-                                crate::ribbon::ribbon_button_tone(
-                                    ui,
-                                    "Calculate setup",
-                                    Size::Small,
-                                    crate::theme::Tone::Normal,
-                                    Ok(()),
-                                )
-                            })
-                            .inner;
-                        if clicked && let Some(id) = self.setup.clone() {
-                            self.calculate(vec![id]);
-                        }
-                    }
-                    Some(b) => {
-                        crate::theme::status_line(ui, Severity::Warning, b.text());
-                    }
-                    None => {
-                        let setup = self.setup.as_deref().unwrap_or_default();
-                        let words = self.verdict(setup).map(|v| v.words()).unwrap_or_default();
-                        // A job of one setup names none (M2c.10).
-                        let text = if self.quiet_setup() {
-                            format!("Ready: program {words}")
-                        } else {
-                            format!("Ready: setup {setup} {words}")
-                        };
-                        crate::theme::status_line(ui, self.export_severity(), text);
-                    }
-                }
-                match &self.panel.last_export {
-                    Some(Ok(s)) => {
-                        crate::theme::status_line(ui, Severity::Ok, s);
-                    }
-                    Some(Err(e)) => {
-                        crate::theme::status_line(ui, Severity::Error, e);
-                    }
-                    None => {}
-                }
-            });
         });
         // Verifying a program from elsewhere is a CLI command (`pathcraft-cli verify`); the tab
         // offers it once the app has it (M2b.19).
@@ -592,7 +536,7 @@ impl Shell {
         self.write_export(&setup, &path);
     }
 
-    /// False, with the reason in the Messages tab and the Export tab, while export is locked;
+    /// False, with the reason in the Messages tab and the Program node, while export is locked;
     /// a program out of date is allowed (Export asks first, D61).
     pub(crate) fn export_allowed(&mut self) -> bool {
         let Some(why) = self.export_lock() else {
@@ -703,28 +647,6 @@ impl Shell {
     }
 }
 
-/// A small *Calculate* button beside an export reason a calculation clears (M2b.23), labelled
-/// `label`, for the program `named` ([`Shell::setup_words`]: "setup top", or "the program"
-/// while the setup is quiet, M2c.10); its tooltip says what it runs. True when it was clicked.
-pub(crate) fn calculate_button(ui: &mut Ui, label: &str, named: &str) -> bool {
-    use crate::icons::Icon;
-    use crate::theme::ActionButton;
-    let mut tip = match named.strip_prefix("setup ") {
-        Some(_) => format!(
-            "Calculates {named} as Calculate setup does: generates, posts and verifies its \
-             program"
-        ),
-        None => format!("Calculates {named}: generates, posts and verifies it"),
-    };
-    if let Some(runs) = crate::actions::tooltip(label) {
-        tip.push('\n');
-        tip.push_str(&runs);
-    }
-    ui.add(ActionButton::new(label).icon(Icon::Calculate).small())
-        .on_hover_text(tip)
-        .clicked()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -743,28 +665,41 @@ mod tests {
         assert_eq!(box_text(&b), "100 × 60 × 21 mm (X 0…100, Y 0…60, Z -21…0)");
     }
 
-    /// M2b.8: the slots fill the bar and no more, the export state's is the widest and at least
-    /// its least width (or half of a narrower bar), and every slot has room.
+    /// M2b.8: the slots fill the bar and no more; the job's status and the export state are the
+    /// widest, each at least its least width (or its share of a narrower bar), and every slot
+    /// has room (M2f.1: the job's status joins the bar).
     #[test]
     fn the_status_bar_slots_fill_one_line() {
         let gap = 12.0;
         for width in [784.0f32, 1083.0, 1264.0, 1904.0, 3824.0] {
             let w = slots(width, gap);
-            let total: f32 = w.iter().sum::<f32>() + gap * 6.0;
+            let free = width - gap * 7.0;
+            let total: f32 = w.iter().sum::<f32>() + gap * 7.0;
             assert!(
                 total <= width + 0.01 && total > width - 8.0,
                 "{width}: {w:?}"
             );
+            for k in 0..2 {
+                assert!(
+                    w[k] >= LEAD_MIN[k].min(free * LEAD_CAP[k]) - 0.01,
+                    "{width}: {w:?}"
+                );
+            }
+            assert!(w[1] > w[0], "{w:?}");
             assert!(
-                w[0] >= EXPORT_MIN.min((width - gap * 6.0) / 2.0) - 0.01,
-                "{w:?}"
+                w.iter().skip(2).all(|x| *x < w[0] && *x >= 30.0),
+                "{width}: {w:?}"
             );
-            assert!(w.iter().skip(1).all(|x| *x < w[0] && *x >= 30.0), "{w:?}");
         }
         // Fixed by the width alone: the same widths every time.
         assert_eq!(slots(1264.0, gap), slots(1264.0, gap));
         assert_eq!(SLOTS.iter().filter(|s| s.0 == EXPORT).count(), 1);
-        assert_eq!(SLOTS[0].0, EXPORT, "the export state first");
+        assert_eq!(SLOTS.iter().filter(|s| s.0 == JOB).count(), 1);
+        assert_eq!(
+            [SLOTS[0].0, SLOTS[1].0],
+            [JOB, EXPORT],
+            "the job's status and the export state first"
+        );
     }
 
     #[test]

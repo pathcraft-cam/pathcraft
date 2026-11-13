@@ -606,8 +606,8 @@ impl Shell {
     }
 
     /// A click into empty space (the job tree beside its rows, the 3D view where it picks
-    /// nothing) or Escape in the tree (M2c.11): nothing is selected, and the inspector shows the
-    /// job's overview. The active setup stays (the 3D view keeps showing it), and so does a new
+    /// nothing) or Escape in the tree (M2c.11): the Job is selected (no other node, M2f.3), and
+    /// the inspector shows the job's own editor. The active setup stays (the 3D view keeps showing it), and so does a new
     /// item's editor, which only its Add or Cancel closes (owner review 2, point 5). It runs
     /// nothing.
     pub(crate) fn select_nothing(&mut self) {
@@ -986,7 +986,7 @@ impl Shell {
             .count()
     }
 
-    /// The job status of the strip (§9.1): operations that failed and operations out of date
+    /// The job status of the status bar (§9.1, M2f.1): operations that failed and operations out of date
     /// are counted apart.
     pub fn job_status(&self) -> String {
         let Some(j) = &self.ws.job else {

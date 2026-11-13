@@ -10,8 +10,6 @@
 //! M2d.3: no notes under or beside its buttons (what they said is in the tooltips), and no
 //! button that only selects a node of the job tree.
 
-use crate::BottomTab;
-
 use crate::RibbonTab;
 use crate::Shell;
 use crate::actions;
@@ -216,7 +214,6 @@ fn every_ribbon_button_says_what_it_does_and_which_commands_it_runs() {
         "Undo",
         "Redo",
         "Add setup",
-        "Remove setup",
         "Add tool",
         crate::tool_library::OPEN,
         "Import part…",
@@ -224,12 +221,13 @@ fn every_ribbon_button_says_what_it_does_and_which_commands_it_runs() {
         "Add profile",
         "Add pocket",
         "Add drill",
-        crate::ribbon::SIMULATE,
-        crate::editors::SHOW_REPORT,
         "Export G-code…",
     ] {
         assert!(seen.contains(label), "{label}: {seen:?}");
     }
+    // Only opening a tab of the bottom panel is no tool (D62, M2f.1): the Program node links
+    // to its Verify tab, the ribbon does not.
+    assert!(!seen.contains(crate::editors::SHOW_REPORT), "{seen:?}");
 }
 
 /// The tooltip names the action, says what it does in plain words first and the command it
@@ -280,7 +278,7 @@ fn the_tooltip_names_the_action_its_command_and_why_it_is_disabled() {
 }
 
 /// The ribbon's button labelled `label`: in the ribbon's region, where the same name may also
-/// be on a panel (one action, one name: Simulate, "Open the Verify tab").
+/// be on a panel (one action, one name: Simulate).
 fn in_ribbon<'a>(
     h: &'a Harness<'_, Shell>,
     label: &'a str,
@@ -291,11 +289,11 @@ fn in_ribbon<'a>(
         .unwrap_or_else(|| panic!("no {label} in the ribbon"))
 }
 
-/// The buttons that run no command show a panel's tab or open the tool library's window (none
-/// only selects a node of the job tree, M2d.3); Simulate is the 3D view's, under its name, and
-/// "Open the Verify tab" the program node's (M2b.19).
+/// The buttons that run no command open a window (the tool library's, the preferences'): none
+/// only selects a node of the job tree (M2d.3) or only opens a tab of the bottom panel (D62,
+/// M2f.1); Simulate is the 3D view's, under its name.
 #[test]
-fn the_ribbon_shows_the_report_opens_the_library_and_plays_back() {
+fn the_ribbon_opens_the_library_and_plays_back() {
     let mut h = calculated();
     let before = h.state().log().len();
     let selected = h.state().selection().clone();
@@ -311,17 +309,17 @@ fn the_ribbon_shows_the_report_opens_the_library_and_plays_back() {
     h.run();
     assert!(!h.state().library_window_open());
 
-    open_tab(&mut h, RibbonTab::Simulation);
-    h.get_by_role_and_label(Role::Button, "G-code").click();
-    h.run();
-    in_ribbon(&h, crate::editors::SHOW_REPORT).click();
-    h.run();
-    assert_eq!(h.state().bottom_tab(), BottomTab::Verify);
     assert_eq!(h.state().log().len(), before, "a button ran a command");
-    h.get_by_label("Program verified");
-
+    // Simulate is the 3D view's alone (D62, M2f.6): no ribbon tab plays back.
+    assert!(
+        h.query_all_by_label(crate::view3d::SIMULATE).all(|n| !h
+            .state()
+            .regions()
+            .ribbon
+            .contains_rect(n.rect()))
+    );
     assert!(h.state().view().playback().is_none());
-    in_ribbon(&h, crate::ribbon::SIMULATE).click();
+    h.get_by_label(crate::view3d::SIMULATE).click();
     h.run();
     let ran: Vec<&str> = h.state().log()[before..]
         .iter()
@@ -421,57 +419,43 @@ fn the_ribbon_keeps_its_height_and_shows_icons_alone_below_1100_px() {
     h.get_by_label("Nothing to undo");
 }
 
-/// The texts in the ribbon stay on one line, cut with the whole text in the tooltip: the
-/// export's result (review L4: it made the ribbon two rows tall) and the strip's job status.
+/// The job's status is the status bar's (D62, M2f.1), one line cut with the whole text in its
+/// tooltip, never in the ribbon; the ribbon keeps its place whatever the export wrote.
 #[test]
-fn long_texts_in_the_ribbon_are_cut_not_wrapped() {
+fn the_job_status_is_in_the_status_bar_not_the_ribbon() {
     let mut h = calculated();
-    let ribbon = h.state().regions().ribbon;
+    let regions = h.state().regions();
     let status = h.state().job_status();
     let node = h.get_by_label(&status);
-    assert!(ribbon.contains_rect(node.rect()), "{:?}", node.rect());
+    assert!(
+        regions.status_bar.contains_rect(node.rect()),
+        "{:?} {:?}",
+        node.rect(),
+        regions.status_bar
+    );
+    assert!(!regions.ribbon.intersects(node.rect()), "{:?}", node.rect());
     open_tab(&mut h, RibbonTab::Export);
     let wrote = "Wrote the program: /a/very/long/path/to/the/workshop/share/for/the/small/router/\
                  in/the/back/room/07-pocket-rect.nc (T1, 169 lines)";
     h.state_mut().panel.last_export = Some(Ok(wrote.to_owned()));
     h.run();
-    let line = h.get_by_label(wrote).rect();
     assert!(
-        line.width() <= theme::size::RIBBON_TEXT + 0.5,
-        "{line:?} is wider than {}",
-        theme::size::RIBBON_TEXT
+        h.query_all_by_label(wrote)
+            .all(|n| !regions.ribbon.intersects(n.rect())),
+        "the export's result is not the ribbon's"
     );
-    assert!(ribbon.contains_rect(line), "{line:?} {ribbon:?}");
     assert_eq!(
         h.state().regions().ribbon,
-        ribbon,
+        regions.ribbon,
         "the ribbon kept its place"
-    );
-    // With the state and the result under the output field, the group still fits: its name is
-    // in the ribbon.
-    let name = h
-        .query_all_by_label("Output")
-        .filter(|n| n.accesskit_node().role() == Role::Label)
-        .map(|n| n.rect())
-        .next()
-        .unwrap_or_else(|| panic!("no group Output"));
-    assert!(ribbon.contains_rect(name), "{name:?} {ribbon:?}");
-    // The whole text on hovering it.
-    h.get_by_label(wrote).hover();
-    h.run();
-    assert_eq!(
-        h.query_all_by_label(wrote).count(),
-        2,
-        "the line and its tooltip"
     );
 }
 
-/// Before a calculation there is nothing to play back, and Simulate says so.
+/// Before a calculation there is nothing to play back, and the 3D view's Simulate says so.
 #[test]
 fn simulate_waits_for_a_calculation() {
     let mut h = harness(shell());
-    open_tab(&mut h, RibbonTab::Simulation);
-    let node = in_ribbon(&h, crate::ribbon::SIMULATE);
+    let node = h.get_by_label(crate::view3d::SIMULATE);
     assert!(node.accesskit_node().is_disabled());
     node.hover();
     h.run();
@@ -795,8 +779,7 @@ const OLD_NOTES: [&str; 11] = [
     "1 part",
 ];
 
-/// The texts in the ribbon's band that are no button: group names, and the states of the
-/// Simulation and Export tabs.
+/// The texts in the ribbon's band that are no button: group names, and nothing else.
 fn band_texts(h: &Harness<'_, Shell>) -> Vec<String> {
     let band = band(h);
     h.query_all_by_role(Role::Label)
@@ -808,10 +791,10 @@ fn band_texts(h: &Harness<'_, Shell>) -> Vec<String> {
         .collect()
 }
 
-/// M2d.3 (the owner's UI review 3, point 1): the ribbon holds no notes. Without a job and with a
-/// calculated one, on every tab, the texts in its band are its groups' names and, on the
-/// Simulation and Export tabs, the states the user must see (the program's verification, the
-/// export state); what a note said is in its button's tooltip and description.
+/// M2d.3 (the owner's UI review 3, point 1): the ribbon holds no notes, and no state of the job
+/// (D62, M2f.1). Without a job and with a calculated one, on every tab, the texts in its band
+/// are its groups' names; what a note said is in its button's tooltip and description, the
+/// job's state in the status bar and the job tree.
 #[test]
 fn the_ribbon_holds_no_notes() {
     for (job, mut h) in [("no job", harness(shell())), ("calculated", calculated())] {
@@ -825,20 +808,7 @@ fn the_ribbon_holds_no_notes() {
             for t in &states {
                 assert!(!OLD_NOTES.contains(&t.as_str()), "{job} {tab:?}: {t}");
             }
-            match (job, tab) {
-                ("calculated", RibbonTab::Simulation) => {
-                    // A job of one setup names none (M2c.10).
-                    assert_eq!(states, ["Program verified"], "{job} {tab:?}");
-                }
-                ("calculated", RibbonTab::Export) => {
-                    assert_eq!(states.len(), 1, "{job} {tab:?}: {states:?}");
-                    assert!(states[0].starts_with("Ready: program"), "{states:?}");
-                }
-                (_, RibbonTab::Simulation | RibbonTab::Export) => {
-                    assert!(states.len() <= 1, "{job} {tab:?}: {states:?}");
-                }
-                _ => assert!(states.is_empty(), "{job} {tab:?}: {states:?}"),
-            }
+            assert!(states.is_empty(), "{job} {tab:?}: {states:?}");
         }
     }
     // What the notes said, in the buttons' descriptions (and tooltips, [`hover_ui`]).
@@ -861,16 +831,10 @@ fn the_ribbon_holds_no_notes() {
     ] {
         assert!(import.contains(words), "{import}");
     }
-    open_tab(&mut h2, RibbonTab::Simulation);
-    let simulate = in_band(&h2, crate::ribbon::SIMULATE);
+    let simulate = crate::harness::description(&h2, crate::view3d::SIMULATE);
     assert!(
         simulate.contains("the bar at the foot of the 3D view"),
         "{simulate}"
-    );
-    let report = in_band(&h2, crate::editors::SHOW_REPORT);
-    assert!(
-        report.contains("verified when it is calculated"),
-        "{report}"
     );
     assert!(
         about("New job").contains("Machine node"),
@@ -898,7 +862,7 @@ fn no_ribbon_button_only_selects_a_node_of_the_job_tree() {
             }
         }
     }
-    assert!(local.len() >= 3, "{local:?}");
+    assert!(local.len() >= 2, "{local:?}");
     for (tab, label) in local {
         let mut h = calculated();
         open_tab(&mut h, tab);
