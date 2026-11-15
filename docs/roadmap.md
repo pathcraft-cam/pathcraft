@@ -504,7 +504,7 @@ Exit criteria:
 
 ## M6 — Indexed 4th axis, 3+1 (≈ 198 h, ±100 %)
 
-Blocked by: —
+Blocked by: D63, D64, D65, D66, D67, D68
 
 Goal: rotary workholding (chuck, tailstock as workpiece-frame fixtures), removable rotary units
 (D44: `removable` and `body` on the machine's rotary axis, `rotary_mounted` on the setup, the
@@ -551,7 +551,7 @@ Exit criteria:
 
 ## M7 — Wrapped and simultaneous 4th axis (≈ 204 h, ±100 %)
 
-Blocked by: —
+Blocked by: D66, D67, D69
 
 Goal: wrapped 2.5D (geometry unrolled onto a cylinder: engraving, slots, pockets), rotary
 roughing and finishing around the A axis, `Simultaneous` blocks, joint-space subdivision,
@@ -571,7 +571,7 @@ setups, tri-dexel stock and rotary post.
 | M7.4 | Shared change (`kin`): the bound on a joint-linear move's deviation from the tip's line for one rotary joint and the split count it gives, joint rates of a move, unwrapping over many turns under hints; tests against densely sampled paths | 8 | |
 | M7.5 | Shared change (`job`): validation of `wrapped` (the joint, a cylinder stock or the optional `radius`) and of `simultaneous` with its policies (`radial`), the operation kinds `rotary_rough` and `rotary_finish` with their fields; schemas regenerated (additive, D27); generation still `unsupported_axis_mode` | 6 | |
 | M7.6 | Oracle: moves whose tool axis turns: their swept volume on the tri-dexel stock and the checks along them, rotary feed limits, `G93` moves, the tip speed of every move and the reconstructed pose path in the result (D33; after M6.7; before M7.10–M7.16) | 16 | |
-| M7.7 | Reference (oracle path, D36): the part a wrapped 2D job is verified against without `verify_part`: the cylinder minus the wrapped removals, walls parallel to the tool axis, its own reading of the wrap (D33; before M7.12) | 12 | |
+| M7.7 | Reference (oracle path, D36): the part a wrapped 2D job is verified against without `verify_part`: the cylinder minus the wrapped removals, walls parallel to the tool axis, its own reading of the wrap (D33; before M7.13) | 12 | |
 | M7.8 | Oracle: M5's laser checks on rotary moves (beam on in a rapid, power range, beam on at the end) (D33; after M5's laser checks and M7.6; before M7.18) | 4 | |
 | M7.9 | Drop-cutter along any axis (`mesh`): the index queried about a line, drops along a given unit vector, compared with the +Z results after turning the mesh and with a dense sampling reference | 12 | |
 | M7.10 | Post: `Simultaneous` blocks: joint-space subdivision by M7.4's bound with the rounding budget inside `linearize_tol`, unwrapped rotary words, an arc about a part-side joint's axis as one line, no rotary word in a G2/G3 block, the rotary range and the envelope along a move; a feed move with rotary motion is an error until M7.11 (after M7.3, M7.4) | 12 | |

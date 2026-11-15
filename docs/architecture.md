@@ -1611,7 +1611,7 @@ values `x`: at A = +90° about +X the tool axis is workpiece +Y.
 * **Round trip.** `kin::fk` of the joint values the post writes and `oracle::fk` of the values
   the reader returns agree within 1e-6 mm; the two share only `kin`'s data types (§2). The
   written values differ from the IR pose by rounding only (below).
-* **Where the axis is (proposed, open: Q1).** A setup with rotary workholding has its WCS
+* **Where the axis is (proposed, open: D63).** A setup with rotary workholding has its WCS
   origin on the joint's axis: the operator zeroes the two axes across it on the centreline, as
   is usual on a 4th axis, and an origin off the axis is `invalid_value`. The chain's pivot in
   WCS terms is then the origin, a rotary program needs no `wcs_hint`, and it does not depend on
@@ -1636,7 +1636,7 @@ the oracle's input: a plane, or a cylinder (a point, the axis, `safe_r`) about t
 * The stock and every workpiece-frame fixture lie within `safe_r` of the axis (an error
   otherwise), so the part turns freely under a tool on the surface. Rotary workholding requires
   a cylinder, table workholding a plane.
-* **Defaults and rapids (proposed, open: Q2).** `safe_r` defaults to the largest distance from
+* **Defaults and rapids (proposed, open: D64).** `safe_r` defaults to the largest distance from
   the axis of the stock, the workpiece-frame fixtures and the tops of the machine-frame
   keep-outs, plus 5 mm; `clearance_r` defaults to `safe_r` (both fields become optional:
   additive). The strict rapid policy (§3) gains one case: a G0 moves only along the tool axis,
@@ -1655,7 +1655,7 @@ the oracle's input: a plane, or a cylinder (a point, the axis, `safe_r`) about t
   `Indexed` block per run of operations at one position, a `Reorient` (with the angle as its
   hint) between positions, on the clearance surface. `ir::validate` checks that the axis
   changes only there and that arcs lie normal to it.
-* **Drawings (proposed, open: Q3).** A 2D operation at an index reads its drawing in the
+* **Drawings (proposed, open: D65).** A 2D operation at an index reads its drawing in the
   operation frame: the drawing's plane is the plane normal to the tool axis, through the
   rotary axis, so one drawing serves every face of a prism. A rotary setup is verified against
   its `verify_part` or its 3D operations' part; without either it is `unsupported` (the derived
@@ -1672,7 +1672,7 @@ dialect is `unsupported`.
 * **Exact index angles.** An index angle must be a multiple of the dialect's angular
   resolution (0.001°), otherwise the post returns an error naming the nearest angles: a rounded
   index would turn every cut of the operation, and rounding moves nothing silently (rule 2).
-* **Wrap and rollover (proposed, open: Q4).** The posts write for `wrap: Continuous` only: the
+* **Wrap and rollover (proposed, open: D66).** The posts write for `wrap: Continuous` only: the
   word is the unwrapped angle, and the controller moves the joint linearly to it (A720 is two
   turns). `Shortest` and `Signed` controllers are `unsupported` until one is verified. Each
   file commands every rotary joint its setup uses in its first rapid on the clearance surface
@@ -1681,7 +1681,7 @@ dialect is `unsupported`.
   `ρ · 0.0005° · π/180` at distance ρ from the axis. The post checks, per move, that this, the
   linear rounding and the subdivision bound together stay within `linearize_tol`, and returns
   an error otherwise.
-* **Feed (proposed, open: Q5).** M6 writes no rotary feed: rotary joints move in rapids only.
+* **Feed (proposed, open: D67).** M6 writes no rotary feed: rotary joints move in rapids only.
   M7 writes a feed move with rotary motion in inverse time: `G93` before a run of such moves,
   `F = f / L` on every line (f: the IR's tip feed, L: the move's tip path length in the
   workpiece frame, so F is 1/min), `G94` again before any other feed move. F gets
@@ -1709,11 +1709,11 @@ generator it judges (D33):
   of every move (inverse time included) and the reconstructed pose path in its result, which
   engine tests compare with the IR (the oracle never reads the IR).
 
-**Which model judges (proposed, open: Q6).** A setup with table workholding is judged on the
+**Which model judges (proposed, open: D68).** A setup with table workholding is judged on the
 heightmap as in v1, a rotary setup on the tri-dexel stock; cell sizes, caps, the holder
 finding's severity and every tolerance are the owner's.
 
-**Wrapped 2.5D (M7) (proposed, open: Q7).** `tool_axis: { "wrapped": { "joint": "A" } }`
+**Wrapped 2.5D (M7) (proposed, open: D69).** `tool_axis: { "wrapped": { "joint": "A" } }`
 lays the drawing on the cylinder of the wrap radius `r_w` about the joint's axis (the stock
 radius; an optional `radius` would be additive): the drawing's first coordinate runs along the
 axis, the second is arc length at `r_w`, heights are radial distances from that cylinder.
