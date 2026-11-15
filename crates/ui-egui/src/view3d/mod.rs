@@ -12,7 +12,7 @@
 //! highlights it and clicking selects it ([`ViewSelection`], pure view state the shell shows).
 //! [`failed`] (M2b.13) draws a program the oracle failed dimmed, with its findings marked, and
 //! a toolpath an edit made stale dimmed. M2b.21 makes the preview readable: the view buttons
-//! carry their names, one operation can be shown alone or with the others dimmed
+//! carry their names, one operation can be shown alone, the others hidden
 //! ([`OperationFocus`], a mask like the legend's), and rapids are drawn dashed. The selection
 //! [`filter`] (M2c.12), a button over the canvas's top right corner, chooses which kinds a click
 //! and the hover pick.
@@ -93,7 +93,7 @@ pub const ORIGIN_COLORS: [egui::Color32; 3] = [
 pub const VIEW_LABELS_MIN: f32 = 560.0;
 
 /// The view's playback button (M2b.22): its one home, since playing a program back is the 3D
-/// view's (D62; the ribbon's Simulation tab went with M2f.6).
+/// view's (D62, M2f.6: the ribbon has no Simulation tab).
 pub const SIMULATE: &str = "Simulate";
 /// What *Simulate* does, its tooltip's first line.
 pub const SIMULATE_ABOUT: &str = "Plays the program the 3D view shows back, cutting the stock \

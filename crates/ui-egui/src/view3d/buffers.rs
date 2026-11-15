@@ -2,8 +2,8 @@
 //! the renderer, so it is tested without a GPU. Colours come from a palette indexed by a class
 //! number in each line vertex; hiding a class changes only the palette mask, never the buffers.
 //! A toolpath vertex also carries the slot of the operation that made its segment (the
-//! preview's blocks, M2b.21), so showing one operation alone or dimming the others is a mask
-//! in the uniforms too ([`OpFocus`], [`shade`]).
+//! preview's blocks, M2b.21), so showing one operation alone, the others hidden, is a mask in
+//! the uniforms too ([`OpFocus`], [`shade`]).
 //!
 //! Zoomed out, a long toolpath has many segments per pixel. Coarser index lists (levels of
 //! detail) then stand in for the full one: Douglas–Peucker simplification within runs of one
@@ -31,7 +31,7 @@ pub const LINE_VERTEX_BYTES: usize = 16;
 /// Bits of a line vertex's code that hold its class number.
 pub const CLASS_BITS: u32 = 4;
 /// Most operations a scene tells apart (far more than a setup has); the segments of any
-/// further ones get no slot and are never dimmed or hidden by [`OpFocus`].
+/// further ones get no slot and are never hidden by [`OpFocus`].
 pub const MAX_OP_SLOTS: usize = 1 << 16;
 
 /// A line vertex's code: class number `class` and operation slot `slot` (0: no operation).
@@ -51,9 +51,9 @@ pub const OFF_SLOTS: usize = 1024;
 pub const OFF_WORDS: usize = OFF_SLOTS / 32;
 
 /// How the toolpath's operations are shown (M2b.21): all of them, or one alone with the others
-/// hidden (dimming them went with D62's review, the owner 2026-11-12); and those switched off in the job tree hidden (M2d.4) until the
-/// setup is calculated again without them. A mask in the uniforms; the buffers stay as they
-/// are.
+/// hidden, never dimmed (D62's review, the owner 2026-11-12); and those switched off in the job
+/// tree hidden (M2d.4) until the setup is calculated again without them. A mask in the
+/// uniforms; the buffers stay as they are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct OpFocus {
     /// The slot in focus (an index into [`SceneBuffers::ops`] plus one); 0 shows all.

@@ -530,8 +530,8 @@ impl Shell {
     /// Whether the job shows its setup quietly (M2c.10, owner review 2, point 2): it has one
     /// setup, or none yet, and no second is being added. A quiet job looks like a job without
     /// the setup concept: the setup's properties, operations and program are top-level nodes
-    /// of the job tree, and no button, heading or tooltip but the Job tab's *Add setup* and
-    /// *Remove setup* says "setup". The setup stays in the job, tool axis and all; only its
+    /// of the job tree, and no button, heading or tooltip but the Job tab's *Add setup* says
+    /// "setup". The setup stays in the job, tool axis and all; only its
     /// display is quiet.
     pub fn quiet_setup(&self) -> bool {
         let adding = usize::from(self.ws.selection == Selection::NewSetup);
@@ -970,7 +970,7 @@ impl Shell {
     }
 
     /// Enabled operations of a failed calculation that are not the failure, nothing changed
-    /// since (M2b.18: the strip names them not verified, neither failed nor out of date).
+    /// since (M2b.18: the status bar names them not verified, neither failed nor out of date).
     pub fn not_verified_ops(&self) -> usize {
         self.count_ops(|s| matches!(s, OpStatus::NotVerified(_)))
     }

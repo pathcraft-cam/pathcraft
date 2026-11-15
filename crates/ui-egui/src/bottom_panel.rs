@@ -47,7 +47,9 @@ pub(crate) struct Panel {
     lines: Option<(String, Vec<(usize, usize)>)>,
     /// The last text put on the clipboard, shown in the Commands tab.
     pub copied: Option<String>,
-    /// The Export tab: where the program goes, and what the last export did.
+    /// Where the program goes (the path *Export G-code…*'s dialog picked), and what the last
+    /// export did, which the export toast and the Messages tab say (D62: the Export tab shows no
+    /// state).
     pub export_path: String,
     pub last_export: Option<Result<String, String>>,
 }

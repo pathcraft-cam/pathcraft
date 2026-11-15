@@ -152,8 +152,8 @@ pub mod size {
     /// Below this window width the ribbon's buttons show their icons alone, their names in
     /// their tooltips (M2b.8).
     pub const RIBBON_COMPACT: f32 = 1100.0;
-    /// The widest a line of text in a ribbon group gets (a state, the last export) before it
-    /// is cut, the whole text in its tooltip; less below [`RIBBON_COMPACT`].
+    /// The widest a line of text in a ribbon group gets ([`super::status_line`]) before it is
+    /// cut, the whole text in its tooltip; less below [`RIBBON_COMPACT`].
     pub const RIBBON_TEXT: f32 = 300.0;
     pub const RIBBON_TEXT_COMPACT: f32 = 180.0;
     /// The status bar's height, its frame included: one line, never more (M2b.8).

@@ -1,6 +1,5 @@
 //! The user's library (M2b.25) in the shell: its window (M2d.8), opened from the Job tab's
-//! *Tool library…*, the Tools node's *Open tool library…* and the new tool editor's *From
-//! your tool library…*, and, in a job tool's inspector, how that tool stands to the library.
+//! *Tool library…* and the new tool editor's *From your tool library…*, and, in a job tool's inspector, how that tool stands to the library.
 //!
 //! The window is modal, as the Preferences dialog (M2c.4): the library as a whole (where it
 //! came from, whether it can be kept, its demo tools) with *Import library…* and *Export
