@@ -66,7 +66,16 @@ pub fn lex(text: &[u8], profile: &Profile, limits: &Limits) -> Result<Lexed, Dia
     for item in Lines::new(text, limits.max_lines) {
         let (line, bytes) = item?;
         if pct.on_line(line, bytes, profile.strict, &mut sink)? {
-            blocks.push(lex_line(bytes, line, profile, limits, &mut sink)?);
+            let block = lex_line(bytes, line, profile, limits, &mut sink)?;
+            if blocks.try_reserve(1).is_err() {
+                return Err(Diagnostic::new(
+                    code::E_LIMIT,
+                    line,
+                    1,
+                    format!("out of memory after {} blocks", blocks.len()),
+                ));
+            }
+            blocks.push(block);
         }
     }
     pct.finish()?;
