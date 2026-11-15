@@ -38,7 +38,7 @@ has every package done.
 | M2c | UI review 2: names, stock by size, job tree structure and dragging, preferences, inch display, selection filter | packages done; closes with the owner's walkthrough sign-off | — |
 | M2d | UI review 3: geometry selection mode, quieter ribbon and inspector, operations switched on in the tree, tool library files | packages done; closes with the owner's walkthrough sign-off | — |
 | M2e | Simulation playback review: the stock advanced from where it is, machine-time speeds, a stable bar; part transforms: move, turn, mirror, scale and lay flat as commands, ribbon buttons and a 3D view mode; long commands off the UI thread with Cancel, and faster Calculate | packages done; closes with the owner's walkthrough sign-off | — |
-| M2f | One role per UI area (D62): a ribbon of tools without the job's state, deletion and a Job node in the job tree, an inspector of the selected element, context menus | under way | — |
+| M2f | One role per UI area (D62): a ribbon of tools without the job's state, deletion and a Job node in the job tree, an inspector of the selected element, context menus | packages done; closes with the owner's walkthrough sign-off | — |
 | M3 | 3D finishing and roughing, STEP and 3MF import | packages done; the exit criteria wait for the full CI (D46), the oracle's work cap (#189) and a corpus credential for CI | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | under way | — |
 | M5 | v1.0 release: v1 controllers, machine library, V-carving, nesting, laser engraving, unsigned installers | not started | — |
@@ -58,12 +58,14 @@ Agent time is not what limits progress; these items are (D39). In order:
 4. The M2 frame-rate criterion on the reference GPU (`view3d_bench` on the development machine;
    docs/roadmap.md, "Open"), and reinstating the full CI (D46), without which no exit criterion
    of M1 or M2 is ticked.
-5. The walkthrough sign-offs that close M2b, M2c, M2d and M2e; all their packages are in. M2e's
+5. The walkthrough sign-offs that close M2b, M2c, M2d, M2e and M2f; all their packages are in. M2e's
    is on `17-hemisphere-r25`: the stock follows the tool, speeds 1× to 100× in machine time (the
    bar shows the speed reached where the stock cannot keep up), the bar's text still; Calculate
    and imports off the UI thread under the job tree's overlay, *Cancel* stopping them, and an
    edit planning only the operations it reaches; the *Arrange* group, *Lay flat* and *Move /
-   turn* on a part. To judge in
+   turn* on a part. M2f's is of the areas (D62): the ribbon holds tools and no job state, the
+   job tree deletes and has the Job node, the inspector shows the selected element, the status
+   bar the job's state, and right clicks offer the context menus. To judge in
    M2c's and M2d's: an editor field has no hint line under it, so an error that appears or
    disappears as the field is left moves the rows below it.
 6. D54 (#104): the four points the oracle session put to you on #102: whether the normal measure
