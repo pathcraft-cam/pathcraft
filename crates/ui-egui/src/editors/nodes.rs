@@ -1,5 +1,6 @@
 //! The inspector of the job tree's nodes besides operations, parts and tools (M2b.17): the
-//! machine, a setup (and a new one), the groups of tools and parts, and a setup's program.
+//! machine, a setup (and a new one), the groups of tools, parts and a setup's operations, and
+//! a setup's program.
 //! Each edits with the commands its editor ran before the tree: the machine with one
 //! `job.edit` of `/machine`, a setup with `job.validate` and `job.edit`.
 
@@ -27,7 +28,7 @@ pub const SHOW_GCODE: &str = "Open the G-code tab";
 /// The Program node's button that shows its findings in the bottom panel; it runs nothing.
 pub const SHOW_REPORT: &str = "Open the Verify tab";
 
-/// The apply button of the job's own editor (nothing selected, M2c.9).
+/// The apply button of the job's own editor, the Job node's inspector (M2c.9, M2f.3).
 pub const APPLY_JOB: &str = "Apply job";
 
 /// The buttons of a quiet setup's editors (M2c.10: the job's only setup, shown as the job's

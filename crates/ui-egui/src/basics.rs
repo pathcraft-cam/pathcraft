@@ -152,9 +152,9 @@ impl Shell {
     }
 
     /// *New job* (the ribbon's button, the start screen's *Start a new job* and Ctrl+N):
-    /// `job.new` for the first machine of the library, without a name, after the prompt when
-    /// the open job has unsaved edits. The job tree's Machine node changes the machine and the
-    /// job's inspector (nothing selected) names it (M2c.9).
+    /// `job.new` for the Preferences' default machine, else the library's first, without a
+    /// name, after the prompt when the open job has unsaved edits. The job tree's Machine node
+    /// changes the machine and the Job's inspector names it (M2c.9, M2f.3).
     pub(crate) fn new_job(&mut self) {
         if self.ws.new_machine.is_empty() || self.ask_first(Replace::NewJob) {
             return;

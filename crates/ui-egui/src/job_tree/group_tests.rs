@@ -202,7 +202,7 @@ fn a_setups_properties_and_operations_are_groups() {
 }
 
 /// A group row selects like a node and runs nothing: the properties show the setup's
-/// editor, the operations what they are and where one is added; either makes its setup the
+/// editor, the operations their name and count (M2f.4); either makes its setup the
 /// active one, and Delete removes nothing.
 #[test]
 fn a_group_row_selects_and_shows_its_inspector() {

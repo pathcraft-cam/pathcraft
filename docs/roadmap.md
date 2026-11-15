@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-11-12 (M2e close)
+> **Last reviewed:** 2026-11-15 (M2f close)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md); `cargo xtask roadmap`
 prints each milestone's progress.
@@ -348,12 +348,12 @@ into architecture §9.1 as it lands. Every action stays a registry command.
 
 | ID | Work package | h | Done |
 |---|---|---|---|
-| M2f.1 | A ribbon without the job's state: the strip keeps *Calculate all* only, the job's status (and the command running) moves to the status bar; the Simulation tab's Verification group goes (its *Open the Verify tab* only navigates; the Program node keeps it); the Export tab's state lines, its last export and its inline *Calculate setup* go (the export toast and the Messages tab report an export, the disabled button's tooltip and the status bar why it is locked); the status bar's *Calculate* goes (the status bar does nothing); architecture §9.1 gains the area table and the ribbon's and status bar's rules | 5 | |
-| M2f.2 | Delete in the job tree: a bin and the Delete key on every tool, part, setup and operation row (none on the Job, the Machine and a Program), one command, one undo step, no question; the ribbon's *Remove setup* and the editors' footer *Delete* go | 5 | |
-| M2f.3 | The Job node: the job's name as the tree's first row; a click into empty space and Escape select it; its inspector is the job's own editor (its name); the overview of machine, parts, setups, programs and the next step goes from the inspector (the tree's rows and placeholders show them) | 4 | |
-| M2f.4 | An inspector of the selected element: a collection's heading (Tools, Parts, Operations) shows its name and count, no list and no *Open tool library…* (what the texts said goes into tooltips); the Program's inspector shows its state, files and why export is locked, without *Calculate program* and *Export program…* (the ribbon's tools), keeping its links to the G-code and Verify tabs | 4 | |
-| M2f.5 | Context menus: a right click on a job tree row, on a part or a toolpath in the 3D view, offers the actions of that thing's homes (its delete, switch, run-order moves; on a collection's heading or a part, the ribbon's buttons that create in it), each under its home button's name and running its code; disabled entries with the reason, as their buttons | 8 | |
-| M2f.6 | The areas checked: `actions.rs` names each action's home area and its secondary routes; `action_tests.rs` fails when a button stands outside its home or a secondary route offers an action without a home button, and when the ribbon draws a status line; *Simulate* keeps its one home in the 3D view and the ribbon's Simulation tab goes (the owner, 2026-11-12) | 4 | |
+| M2f.1 | A ribbon without the job's state: the strip keeps *Calculate all* only, the job's status (and the command running) moves to the status bar; the Simulation tab's Verification group goes (its *Open the Verify tab* only navigates; the Program node keeps it); the Export tab's state lines, its last export and its inline *Calculate setup* go (the export toast and the Messages tab report an export, the disabled button's tooltip and the status bar why it is locked); the status bar's *Calculate* goes (the status bar does nothing); architecture §9.1 gains the area table and the ribbon's and status bar's rules | 5 | ✓ #224 (0.4 h) |
+| M2f.2 | Delete in the job tree: a bin and the Delete key on every tool, part, setup and operation row (none on the Job, the Machine and a Program), one command, one undo step, no question; the ribbon's *Remove setup* and the editors' footer *Delete* go | 5 | ✓ #224 (0.8 h) |
+| M2f.3 | The Job node: the job's name as the tree's first row; a click into empty space and Escape select it; its inspector is the job's own editor (its name); the overview of machine, parts, setups, programs and the next step goes from the inspector (the tree's rows and placeholders show them) | 4 | ✓ #224 (0.1 h) |
+| M2f.4 | An inspector of the selected element: a collection's heading (Tools, Parts, Operations) shows its name and count, no list and no *Open tool library…* (what the texts said goes into tooltips); the Program's inspector shows its state, files and why export is locked, without *Calculate program* and *Export program…* (the ribbon's tools), keeping its links to the G-code and Verify tabs | 4 | ✓ #224 (0.2 h) |
+| M2f.5 | Context menus: a right click on a job tree row, on a part or a toolpath in the 3D view, offers the actions of that thing's homes (its delete, switch, run-order moves; on a collection's heading or a part, the ribbon's buttons that create in it), each under its home button's name and running its code; disabled entries with the reason, as their buttons | 8 | ✓ #224 (0.9 h) |
+| M2f.6 | The areas checked: `actions.rs` names each action's home area and its secondary routes; `action_tests.rs` fails when a button stands outside its home or a secondary route offers an action without a home button, and when the ribbon draws a status line; *Simulate* keeps its one home in the 3D view and the ribbon's Simulation tab goes (the owner, 2026-11-12) | 4 | ✓ #224 (2.0 h) |
 
 Exit criteria:
 - [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id`, M2f.6's area check and the byte-identical pocket script pass.

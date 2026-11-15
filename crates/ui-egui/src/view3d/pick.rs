@@ -221,8 +221,8 @@ pub struct PickFilter<'a> {
     /// The kinds picked (M2c.12): a kind left out is not picked, whatever is drawn.
     pub kinds: PickKinds,
     pub hidden: &'a [MoveClass],
-    /// Only this operation's preview segments are drawn (M2b.21: the others hidden); dimmed
-    /// ones are drawn and picked.
+    /// Only this operation's preview segments are drawn (M2b.21: the others hidden), and only
+    /// they are picked.
     pub only_op: Option<&'a str>,
     /// The operations switched off (M2d.4): their preview segments are hidden, and not picked.
     pub off_ops: &'a [String],

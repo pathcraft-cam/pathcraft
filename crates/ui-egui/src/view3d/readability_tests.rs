@@ -1,5 +1,5 @@
 //! Tests of the preview's readability (M2b.21, UX-14, review findings V1, V3 and K3): the view
-//! buttons with their names, one operation shown alone or with the others dimmed as a mask
+//! buttons with their names, one operation shown alone, the others hidden, as a mask
 //! (the segments counted per operation), rapids dashed and hidden by the legend, the fit after
 //! a setup's first calculation, and the view reloading without *Reload view*.
 

@@ -1,6 +1,6 @@
 # Control channel protocol
 
-> **Last reviewed:** 2026-11-12 (M2e close)
+> **Last reviewed:** 2026-11-15 (M2f close)
 
 The desktop app's control channel lets an agent drive and look at the running app: run a
 registry command as if the user had clicked it, read what the UI shows, and take a screenshot.
@@ -85,8 +85,10 @@ When a request could not be read far enough to find its `id`, the response's `id
   `pathcraft-cli call <id> '<params>'`. The registry decides what the params mean; file paths
   are absolute (the desktop `Host`).
 * **`ui.state`** returns what the window shows: `ribbon_tab`, `left_tab` (always `"Job tree"`),
-  `bottom_tab`, `selected_node`, `panels` (each panel's collapsed state and the size the user
-  gave it), `setups`, `selected_setup`, `notices`, `status_bar`,
+  `bottom_tab`, `selected_node` (the accessibility label of the selected job tree row, `"The job"`
+  for the Job node, which is selected while no other node is; `null` with no job open), `panels`
+  (each panel's collapsed state and the size the user gave it), `setups`, `selected_setup`,
+  `notices`, `status_bar` (the status bar's items as text, the job's status last),
   `messages` (the Messages tab: counts, current and earlier messages, the toast),
   `command_count`, `log` (every command the UI ran, oldest first, with its `cli` line and its
   `count`: a run of playback's `sim.advance` calls is one entry with the last call),
