@@ -820,8 +820,7 @@ impl Shell {
                 Todo::Calculate(id),
                 "calculate",
                 why.to_owned(),
-                "Calculate program in the inspector, or Calculate all beside the tabs, \
-                 generates, posts and verifies the program.",
+                "Calculate all beside the tabs generates, posts and verifies the program.",
             ));
         }
         out
