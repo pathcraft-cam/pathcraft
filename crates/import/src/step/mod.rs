@@ -8,9 +8,9 @@
 //! surfaces); ISO 10303-41 (`si_unit`, `conversion_based_unit`, `length_measure_with_unit`,
 //! `global_unit_assigned_context`); the bound of a B-spline or NURBS curve or surface by its
 //! control points is the convex-hull property (L. Piegl and W. Tiller, "The NURBS Book",
-//! 2nd ed., 1997, §2.3 and §4.2, positive weights). truck (`truck-stepio`, pinned in
-//! `Cargo.toml`) parses the file and builds the solid's B-rep; PathCraft checks that B-rep
-//! against its own reading of the file (`brep`), evaluates the curves and surfaces itself
+//! 2nd ed., 1997, §2.3 and §4.2, positive weights). `ruststep` parses each entity instance into
+//! its syntax tree (records and parameters), and nothing else of it is used; PathCraft reads
+//! the solid's topology from that tree (`model`, `brep`), evaluates the curves and surfaces
 //! (`geometry`, `bspline`) and tessellates the faces (`mesher`, `face`, `refine`; D52).
 //!
 //! The tessellation: every edge is sampled once, within half of [`TOLERANCE_MM`], and both faces
@@ -23,17 +23,19 @@
 //! then get them.
 //!
 //! A wrong mesh is as dangerous as a wrong unit, because the oracle verifies faithfully against
-//! it, and truck has been seen to drop faces and edges while still returning success. So every
-//! import is validated, and any failure is an error that suggests exporting STL or 3MF:
-//! * truck converted every face, edge and vertex of the solid, with the same loops as the file
-//!   (a dropped edge renumbers truck's later edges, so the check is edge for edge);
+//! it. So nothing of the solid is skipped, every import is validated, and any failure is an
+//! error that suggests exporting STL or 3MF:
+//! * every face, bound, loop, edge and vertex of the solid's shell is read, with its curve or
+//!   surface; one that PathCraft does not read (an `OFFSET_SURFACE`, an `OFFSET_CURVE_3D`) is
+//!   an error naming the entity, and the edges of every loop connect head to tail;
 //! * every face of the solid (`ADVANCED_FACE`) is meshed, with at least one triangle;
 //! * the mesh of every shell is closed: after merging bit-equal vertices, every edge is used by
 //!   exactly two triangles, once in each direction, and the enclosed volume is positive;
 //! * the bounding boxes agree: the mesh holds every B-rep vertex, and lies within the bound of
 //!   the solid's edges and of its curved surfaces (below), both within [`TOLERANCE_MM`];
-//! * a panic inside truck or its parser is caught with `catch_unwind` (the one place PathCraft
-//!   catches a dependency's panic; it cannot be caught on wasm, hence native only).
+//! * a panic inside the parser is caught with `catch_unwind` (the one place PathCraft catches
+//!   a dependency's panic; it cannot be caught on wasm, hence native only). `ruststep` 0.4.0
+//!   panics on an integer or an exponent beyond `i64` (`tessellate::guarded`).
 //!
 //! The upper bound of the mesh is the union of every edge curve's bound (a line: its vertices; a
 //! circle or ellipse: the conic's box; a B-spline: its control points) and of every curved
@@ -50,12 +52,12 @@
 //! for supplemental geometry or PMI) are not part of the part and are named in a warning.
 //!
 //! Hostile input: the byte size, the number of entity instances and the nesting depth of
-//! parentheses are capped by a linear scan before truck's recursive parser runs; the references
-//! reachable from the solid are checked for cycles and depth before truck follows them; the
+//! parentheses are capped by a linear scan before the recursive parser runs; the references
+//! reachable from the solid are checked for cycles and depth before they are followed; the
 //! number of faces, control points, samples and triangles is capped; and PathCraft's
 //! tessellation counts its steps against [`Limits::max_work`] (a deterministic bound on its time;
-//! architecture §11 forbids wall-clock time below L6). truck's parse and conversion stay bounded
-//! by the file caps.
+//! architecture §11 forbids wall-clock time below L6). The parse stays bounded by the file
+//! caps.
 //!
 //! Determinism: every point of the mesh is PathCraft's own arithmetic (transcendentals through
 //! `geom::m`), so the mesh is the same on every platform; solids in entity order, faces in shell
@@ -89,14 +91,13 @@ use pathcraft_geom::Cancel;
 use pathcraft_geom::Vec3;
 use pathcraft_mesh::Mesh;
 use pathcraft_mesh::stl::Units;
+use ruststep::ast::EntityInstance;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
-use truck_stepio::r#in::ruststep::ast::DataSection;
-use truck_stepio::r#in::ruststep::ast::EntityInstance;
 
 /// The tessellation tolerance (mm): the largest distance between the mesh and the B-rep's edges
-/// and faces that truck's tessellation allows. Equal to the oracle's gouge limit, so the mesh's
+/// and faces that the tessellation allows. Equal to the oracle's gouge limit, so the mesh's
 /// own error stays within what the verification judges anyway; the oracle report states it.
 pub const TOLERANCE_MM: f64 = 0.01;
 
@@ -107,9 +108,9 @@ pub struct Limits {
     pub max_bytes: usize,
     /// Entity instances (statements) in the file.
     pub max_entities: usize,
-    /// Nesting depth of parentheses (truck's parser recurses per level).
+    /// Nesting depth of parentheses (the parser recurses per level).
     pub max_nesting: usize,
-    /// Length of the longest chain of references from a solid (truck recurses along them).
+    /// Length of the longest chain of references from a solid (the readers follow them).
     pub max_reference_depth: usize,
     /// Faces over all solids.
     pub max_faces: usize,
@@ -159,15 +160,13 @@ pub enum StepError {
     UnitsAmbiguous,
     /// The file's unit family disagrees with the part's `units_in_file`.
     UnitsMismatch { file: Units, part: Units },
-    /// truck (or its parser) panicked; the message is the panic's.
+    /// The parser panicked; the message is the panic's.
     Panicked { message: String },
-    /// truck could not convert a solid.
-    Conversion { id: u64, message: String },
-    /// Faces of the solid that are missing from the mesh (truck dropped them).
+    /// Faces of the solid that are missing from the mesh.
     FacesMissing {
         declared: usize,
         meshed: usize,
-        /// The first face known to be missing, when truck kept the others in order.
+        /// The first face known to be missing.
         first: Option<u64>,
     },
     /// The mesh of a shell is open, non-manifold or inconsistently oriented at this edge (mm).
@@ -230,13 +229,7 @@ impl fmt::Display for StepError {
                 file.name()
             ),
             StepError::Panicked { message } => {
-                write!(f, "the STEP reader (truck) failed: {message}")
-            }
-            StepError::Conversion { id, message } => {
-                write!(
-                    f,
-                    "#{id}: the STEP reader (truck) cannot convert the solid: {message}"
-                )
+                write!(f, "the STEP parser failed: {message}")
             }
             StepError::FacesMissing {
                 declared,
@@ -333,7 +326,7 @@ pub fn read(
 }
 
 /// [`read`], checking `cancel` between its stages and while it tessellates (M2e.9): a set token
-/// stops it with [`StepError::Cancelled`]. truck's parse and conversion run to their end.
+/// stops it with [`StepError::Cancelled`]. The parse runs to its end.
 pub fn read_cancellable(
     bytes: &[u8],
     units_in_file: Units,
@@ -350,11 +343,11 @@ pub fn read_cancellable(
     let text = scan::decode(bytes);
     let statements = scan::statements(&text, &limits)?;
     stop(cancel)?;
-    let (data, unread) = tessellate::guarded(|| parse_data(scan::data_section(&statements)?))??;
+    let (entities, unread) = tessellate::guarded(|| parse_data(scan::data_section(&statements)?))??;
     drop(statements);
     stop(cancel)?;
 
-    let index = model::Index::new(&data.entities, &unread)?;
+    let index = model::Index::new(&entities, &unread)?;
     let part = model::Part::read(&index, &limits)?;
     let unit = part.unit;
     if unit.family != units_in_file {
@@ -365,15 +358,8 @@ pub fn read_cancellable(
     }
 
     let tolerance_file = TOLERANCE_MM / unit.scale;
-    let (solids, work) = tessellate::solids(
-        &index,
-        &data,
-        &part,
-        tolerance_file,
-        unit.scale,
-        &limits,
-        cancel,
-    )?;
+    let (solids, work) =
+        tessellate::solids(&index, &part, tolerance_file, unit.scale, &limits, cancel)?;
     stop(cancel)?;
     let mesh = validate::build(&part, &solids, unit.scale, &limits, cancel)?;
     stop(cancel)?;
@@ -431,7 +417,7 @@ pub(crate) struct Unread {
 /// Parses the DATA section one instance at a time (see `scan`).
 fn parse_data(
     stmts: &[scan::Statement],
-) -> Result<(DataSection, BTreeMap<u64, Unread>), StepError> {
+) -> Result<(Vec<EntityInstance>, BTreeMap<u64, Unread>), StepError> {
     let mut entities = Vec::with_capacity(stmts.len());
     let mut unread = BTreeMap::new();
     for s in stmts {
@@ -458,13 +444,7 @@ fn parse_data(
             }
         }
     }
-    Ok((
-        DataSection {
-            meta: Vec::new(),
-            entities,
-        },
-        unread,
-    ))
+    Ok((entities, unread))
 }
 
 /// The first 300 characters of a message (parser errors can quote much of the file).

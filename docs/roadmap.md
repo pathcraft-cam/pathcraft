@@ -363,10 +363,10 @@ Exit criteria:
 
 Blocked by: —
 
-Goal: 3D parts: STEP (pinned `truck-stepio` with the validation wrapper and PathCraft's own
-tessellation, architecture §3, D52) and 3MF import, ball and bull-nose cutters, drop-cutter
-raster finishing, waterline, Z-level roughing with allowance, hemisphere and freeform corpus
-parts. The oracle (owner approval) gains the golden-section sweep and exact part check for ball
+Goal: 3D parts: STEP (the `ruststep` parser, PathCraft's own reading and tessellation, and the
+validation of the mesh, architecture §3, D52) and 3MF import, ball and bull-nose cutters,
+drop-cutter raster finishing, waterline, Z-level roughing with allowance, hemisphere and
+freeform corpus parts. The oracle (owner approval) gains the golden-section sweep and exact part check for ball
 and bull-nose cutters, and measures finishing leftover normal to the surface (D54).
 
 | ID | Work package | h | Done |
@@ -392,7 +392,7 @@ Exit criteria:
 - [ ] Z-level roughing leaves allowance 0.3 ± 0.05 mm on all corpus 3D parts; 0 gouges.
 - [ ] Waterline on hemisphere: loop radii match analytic values ±0.005 mm at 10 Z levels.
 - [ ] STEP import succeeds on ≥ 90 % (30 of 33) of the corpus STEP files: the NIST CTC, FTC and STC files, AP203 and AP242, exported by several CAD programs (D50); every failure is an error, never a wrong part.
-- [ ] A STEP file that makes truck drop an edge or a face produces an import error, not a part (regression test).
+- [ ] A STEP file with a face or an edge that PathCraft does not read produces an import error, not a part (regression test).
 
 ## M4 — Adaptive clearing and rest machining (≈ 150 h)
 
@@ -585,9 +585,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
 **Dependencies and releases**
 
 - `miniz_oxide` 0.9 waits until `png` and `flate2` use it (one version in the graph).
-- truck (D51): its `std` transcendentals (only in reading the file; no float result reaches the
-  mesh) and the unmaintained `cgmath` and `proc-macro-error` are evaluated again before v1.0: a
-  maintained fork, an upstream fix, or replacing what PathCraft uses.
+- `ruststep` (D51), the STEP parser: its derive macros need the unmaintained `proc-macro-error`
+  at build time, its last release is from 2024, and it panics on an integer or an exponent
+  beyond `i64` (caught at the import boundary). Evaluated again before v1.0: an upstream
+  release, or PathCraft's own ISO 10303-21 reader (the import uses only the syntax tree), which
+  would also end the panic boundary and let the `step` feature build for wasm.
 - Binary releases ship the licence texts of egui's bundled fonts (D45; ATTRIBUTION.md).
 - `cargo fuzz` targets for the gcode parser and the importers, ahead of M5's 24 h run.
 - Verify the citations marked "Not verified" in `local/research/` before an algorithm relies on
@@ -596,9 +598,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 **Import and G-code reading**
 
-- STEP: truck cannot convert circles whose axis is not a unit vector and that have no reference
-  direction (`nist_ftc_08_asme1_rc.stp` loses 34 edges). Owner decision: the import stays an
-  error, and the bug goes to truck upstream.
 - STEP meshes are dense where the triangle bound is loose (the cross term on cones, the sampled
   bounds of B-spline surfaces; `nist_ctc_02`: 1.3 M triangles, 4 s). A bound for developable
   surfaces by their rulings would cut the count at the same tolerance.
@@ -672,7 +671,7 @@ Items that belong to no work package yet. Remove an item when a package takes it
   off; decide before beta. Pixel snapshot tests are not in CI (an M2b exit criterion);
   `crates/ui-egui/examples/view3d_bench.rs` checks the 3D view by hand on a wgpu adapter.
 - Some single steps check no cancellation token: a Z-level level's material subtraction and
-  opening (up to about 0.3 s on the corpus), a waterline level's contours, truck's parse of a
+  opening (up to about 0.3 s on the corpus), a waterline level's contours, the parse of a
   STEP file, and in the oracle the rasterising of the part (about 0.1 s on `17-hemisphere-r25`).
 - The engine keeps an imported part per placement (`engine::parts_cache`), so a part turned or
   moved (the *Arrange* group, *Move / turn*) is imported again: a large STEP part is tessellated

@@ -1,4 +1,4 @@
-//! A linear scan of the exchange structure before truck's recursive parser sees it: the file is
+//! A linear scan of the exchange structure before the recursive parser sees it: the file is
 //! split into statements outside strings and comments, the number of statements and the nesting
 //! depth of parentheses are capped, and the DATA section is found (ISO 10303-21:2016, §5.6 on
 //! comments, §6.4 on strings, §8 and §9 on the header and data sections).

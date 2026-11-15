@@ -1,4 +1,4 @@
-//! PathCraft's own reading of the parsed exchange structure, independent of truck: the solids
+//! PathCraft's reading of the parsed exchange structure: the solids
 //! and their faces, the length unit, the reference checks, and the bounds the mesh is checked
 //! against (see the module documentation of `step`).
 
@@ -8,12 +8,12 @@ use super::Unread;
 use pathcraft_geom::Aabb3;
 use pathcraft_geom::Vec3;
 use pathcraft_mesh::stl::Units;
+use ruststep::ast::EntityInstance;
+use ruststep::ast::Name;
+use ruststep::ast::Parameter;
+use ruststep::ast::Record;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
-use truck_stepio::r#in::ruststep::ast::EntityInstance;
-use truck_stepio::r#in::ruststep::ast::Name;
-use truck_stepio::r#in::ruststep::ast::Parameter;
-use truck_stepio::r#in::ruststep::ast::Record;
 
 /// Deepest chain of curve references followed when bounding a curve (a surface curve of a
 /// trimmed curve of …).
@@ -299,8 +299,8 @@ fn refs_of(inst: Inst<'_>) -> Vec<u64> {
     out
 }
 
-/// The instance holds only finite numbers, and a `DIRECTION` is not zero (truck normalises
-/// directions and walks curves numerically; a NaN or an infinity can keep it from stopping).
+/// The instance holds only finite numbers, and a `DIRECTION` is not zero (directions are
+/// normalised, and a NaN or an infinity must never reach the curve and surface evaluation).
 fn check_numbers(id: u64, inst: Inst<'_>) -> Result<(), StepError> {
     fn finite(p: &Parameter) -> bool {
         match p {
@@ -333,7 +333,7 @@ fn check_numbers(id: u64, inst: Inst<'_>) -> Result<(), StepError> {
 }
 
 /// Every instance reachable from `roots` exists and holds finite numbers, no reference chain is
-/// longer than `max_depth`, and there is no cycle (truck follows these references recursively).
+/// longer than `max_depth`, and there is no cycle (the readers follow these references).
 fn check_references(index: &Index<'_>, roots: &[u64], max_depth: usize) -> Result<(), StepError> {
     const ON_PATH: u8 = 1;
     const DONE: u8 = 2;
