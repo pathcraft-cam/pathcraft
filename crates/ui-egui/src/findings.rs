@@ -150,7 +150,7 @@ pub fn cycle_time_details(t: &Value, ops: &[(String, String)]) -> String {
 }
 
 /// The verdict on one calculation, in words and a colour (D57). The same words stand for the
-/// same state in the Verify tab, the strip and the status bar.
+/// same state in the Verify tab, the job tree, the Program's inspector and the status bar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
     /// The oracle passed the program and nothing warns.

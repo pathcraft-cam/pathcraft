@@ -1,6 +1,6 @@
-//! UI tests of M2b.23 (UX-16, D61): the toast after an export with *Show folder*, *Calculate*
-//! beside every export reason a calculation clears, and the "Program out of date –
-//! recalculate?" prompt.
+//! UI tests of M2b.23 (UX-16, D61): the toast after an export with *Show folder*, the export
+//! reason said where its state lives (the status bar and the program node, D62), and the
+//! "Program out of date – recalculate?" prompt.
 
 use crate::Shell;
 use crate::bottom_tests::Files;
@@ -285,8 +285,8 @@ fn exporting_a_program_out_of_date_asks_to_recalculate() {
     assert!(h.state().export_toast().is_some());
 }
 
-/// D61: a recalculation that fails verification exports nothing and says why, in the Messages
-/// tab and the Export tab; the failed program locks export (D57).
+/// D61: a recalculation that fails verification exports nothing and says why in the Messages
+/// tab; the failed program locks export (D57).
 #[test]
 fn a_failing_recalculation_exports_nothing_and_says_why() {
     let files = block_files();

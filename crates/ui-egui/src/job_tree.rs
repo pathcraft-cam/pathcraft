@@ -22,7 +22,7 @@
 //! **Program** follows the two groups, outside them, at the setup's level: it is the result of
 //! the whole setup (the properties shape it as much as the operations), and it stays in view
 //! with the operations folded. A group row selects like any node ([`Selection::Group`]): the
-//! properties show the setup's editor, the operations what they are and where one is added.
+//! properties show the setup's editor, the operations their name and count (M2f.4).
 //! A node selected while a fold hides it (Locate, a pick in the 3D view, a ribbon button, a
 //! new item) unfolds the rows above it ([`Shell::tree_ancestors`]).
 //!
@@ -537,8 +537,8 @@ pub enum ProgramState {
     NotCalculated,
     /// Calculated, and the job changed since.
     OutOfDate,
-    /// Calculated, and judged: the verdict in the same words as the Verify tab, the strip and
-    /// the status bar (M2b.12, D57: never a clean pass while warnings stand).
+    /// Calculated, and judged: the verdict in the same words as the Verify tab and the status
+    /// bar (M2b.12, D57: never a clean pass while warnings stand).
     Judged(crate::findings::Verdict),
 }
 

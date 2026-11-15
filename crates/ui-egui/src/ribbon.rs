@@ -21,9 +21,9 @@
 //! ([`crate::status_bar`]). No ribbon button only selects a node of the job tree (M2d.3: the
 //! tree does that) or only opens a tab of the bottom panel (the Program node links to its
 //! G-code and Verify tabs): each runs commands or opens an editor, a window or a dialog.
-//! What a button would need typed or chosen is in the inspector: a new job is for the first
-//! machine of the library, changed on the job tree's Machine node, and is named in the job's
-//! inspector (nothing selected); a part is read in the units its file states (STL in mm) and
+//! What a button would need typed or chosen is in the inspector: a new job is for the
+//! Preferences' default machine, else the library's first, changed on the job tree's Machine
+//! node, and is named in the Job's inspector (M2f.3); a part is read in the units its file states (STL in mm) and
 //! its units are changed in the part's inspector; a file is chosen in the file dialog (Open…,
 //! Save as…, Import part…, Export G-code…), dropped onto the window or opened from the recent
 //! files, never typed (the UI tests answer a fake dialog, `harness::FakeDialog`). One action

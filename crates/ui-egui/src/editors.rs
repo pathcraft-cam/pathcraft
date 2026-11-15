@@ -359,9 +359,8 @@ impl Shell {
     /// editor).
     ///
     /// The footer (M2b.20) holds *Apply* (or *Add*) and *Cancel* under a line that says whether
-    /// the form has unsaved changes, and in an existing item's editor *Delete* (M2d.6), which
-    /// runs what the item's other remove actions run (one undo step, no question) and drops
-    /// the form's edits with it; it stays at the bottom of the panel's view while the form
+    /// the form has unsaved changes; an existing item is deleted by the bin on its row in the job
+    /// tree (D62, M2f.2), never here. It stays at the bottom of the panel's view while the form
     /// runs on below it ([`footer_ui`]). There is no *Revert* (M2c.2): an existing item's
     /// *Cancel* loads the form again from `source`, runs no command and keeps the editor open;
     /// a new item's closes it. Leaving a field (a text field losing its focus, a choice or a
@@ -1242,8 +1241,8 @@ impl Shell {
     }
 
     /// A tool of the job (a node of the job tree, M2b.17): how it stands to the user's library
-    /// and what can be done about it (M2b.25, M2d.8), its editor (`job.edit`), whose footer's
-    /// *Delete* removes it (M2d.6).
+    /// and what can be done about it (M2b.25, M2d.8), and its editor (`job.edit`); the bin on
+    /// its row removes it (M2f.2).
     fn tool_editor(&mut self, ui: &mut Ui, id: &str) {
         let Some(j) = &self.ws.job else { return };
         let tools = j.job["tools"].as_array().cloned().unwrap_or_default();
@@ -1474,12 +1473,12 @@ pub(crate) fn cancel_label(apply: &str) -> String {
     }
 }
 
-/// The status line of a changed editor's footer.
 /// What a switched-off operation's status means (M2d.4), in the tooltip of its editor's status
 /// line (M2d.3) and as its accessibility description.
 pub(crate) const OP_DISABLED: &str = "Not calculated and not in the program; its stock is left \
      to the next operation uncut. The eye on its row in the job tree switches it on.";
 
+/// The status line of a changed editor's footer.
 pub(crate) const UNSAVED: &str = "Unsaved changes";
 /// The status line of an unchanged editor's footer.
 pub(crate) const SAVED: &str = "No unsaved changes";

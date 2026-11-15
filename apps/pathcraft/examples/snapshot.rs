@@ -140,7 +140,7 @@ const SCREENS: &[&str] = &[
     "keyboard-tree",
     "keyboard-ribbon",
     // Export feedback (M2b.23; `exported` shows the toast): the uncalculated job with
-    // the lock reason in the status bar and Calculate beside it in the program node,
+    // the lock reason in the status bar and in the program node (D62: no Calculate beside it),
     // and the "Program out of date – recalculate?" prompt (D61).
     "export-locked",
     "recalculate",
@@ -175,7 +175,7 @@ const SCREENS: &[&str] = &[
     "placement-picker",
     // The job tree's structure (M2c.6): the top-level nodes as headings; the calculated pocket
     // job's setup with its properties folded (showing the stock) and its operations' group
-    // selected, which the inspector lists; the properties unfolded, the stock selected; and a
+    // selected, its name and count in the inspector (M2f.4); the properties unfolded, the stock selected; and a
     // setup without operations whose folded Operations group carries the next step.
     "tree-structure",
     "tree-properties",
@@ -194,9 +194,8 @@ const SCREENS: &[&str] = &[
     // in it (no corners shown), and a new setup's stock as the part plus a margin.
     "stock-size",
     "stock-margins",
-    // Nothing selected (M2c.11): the calculated pocket job after a click into the job tree's
-    // empty space, the inspector showing the job's overview (its name, machine, part, the
-    // setup's program passed, nothing missing).
+    // The Job (M2c.11, M2f.3): the calculated pocket job after a click into the job tree's
+    // empty space, the Job selected and the inspector showing the job's own editor (its name).
     "job-overview",
     // One setup stays quiet (M2c.10): the calculated pocket job of one setup, its properties
     // unfolded and the pocket selected, the setup's properties, operations and program
@@ -271,7 +270,7 @@ const SCREENS: &[&str] = &[
 /// its line in the G-code tab, the pointer over it. The setup screens scroll the origin's
 /// corner picker into view. `tree-bin` hovers the facing's bin in the job tree, `tree-drag`
 /// holds the facing's row dragged above it (M2c.7). `changed-fields` hovers the changed step
-/// down, for its tooltip (M2d.5); `editor-footer` the pocket's *Delete* (M2d.6);
+/// down, for its tooltip (M2d.5); `editor-footer` the bin on the pocket's row (M2f.2);
 /// `feeds-library` scrolls the feeds' library buttons into view (M2d.9); the quiet ribbon's
 /// screens hover a ribbon button, `inspector-quiet` the Tool field's label (M2d.3). The selection filter's
 /// screens open its popover over the canvas (M2c.12).

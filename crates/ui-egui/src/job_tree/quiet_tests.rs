@@ -1,6 +1,6 @@
 //! One setup stays quiet (M2c.10, the owner's review 2, point 2): a job of one setup looks like
 //! a job without the setup concept. Its properties, operations and program are headings of the
-//! job, nothing but the Job tab's *Add setup* and *Remove setup* says "setup", and a new job's
+//! job, nothing but the Job tab's *Add setup* says "setup", and a new job's
 //! first setup is chosen as the job's stock and origin. A second setup brings the setup level
 //! back (M2c.6), and removing it returns the quiet view; the run order is dragged and moved by
 //! the keys in both.

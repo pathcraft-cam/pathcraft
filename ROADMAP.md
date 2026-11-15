@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-11-12 (M2e close)
+> **Last reviewed:** 2026-11-15 (M2f close)
 
 **Stage: pre-alpha (Phase 1)** since 2026-10-27 (D37): every M0 exit criterion passes in CI.
 Next: **alpha** at the end of M1 ([stages](docs/roadmap.md#stages)).

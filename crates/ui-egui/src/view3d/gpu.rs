@@ -43,7 +43,7 @@ pub struct Uniforms {
     /// Bit `n`: line class `n` is drawn.
     pub visible: u32,
     pub show_mesh: bool,
-    /// The operation in focus and whether the others are hidden or dimmed (M2b.21).
+    /// The operation in focus, the others hidden (M2b.21), and those switched off (M2d.4).
     pub focus: OpFocus,
     /// Bit `n`: line class `n` is drawn dashed (rapids, M2b.21).
     pub dashed: u32,

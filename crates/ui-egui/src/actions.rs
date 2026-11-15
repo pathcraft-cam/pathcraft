@@ -112,8 +112,8 @@ pub const ACTIONS: &[Action] = &[
     act("Import a part…", &["part.import", "job.new", "job.edit"]),
     // The inspector, editing the node selected in the job tree (M2b.17). An editor checks the
     // job its edit would leave with the job validator before it sends the edit (M2b.4); a
-    // problem stops it there. The machine's node: its choice. The job's own (nothing
-    // selected, M2c.9): its name.
+    // problem stops it there. The machine's node: its choice. The job's own (the Job
+    // node, M2c.9, M2f.3): its name.
     act("Machine", &["job.edit"]),
     act(crate::editors::APPLY_JOB, &["job.validate", "job.edit"]),
     act("Add the setup", &["job.validate", "job.edit"]),
