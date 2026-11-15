@@ -94,7 +94,20 @@ Agent time is not what limits progress; these items are (D39). In order:
 9. M4: review its work packages (docs/roadmap.md); assign M4.1, the oracle's engagement metric,
    to the oracle-only session (D33), whose tolerance values are yours; and the logs of two
    machines' measured run times for the cycle-time criterion (M4.13).
-10. Open pull requests waiting for review or merge.
+10. M5: review its work packages (docs/roadmap.md), then:
+    - assign the oracle-only session (D33) for M5.2 (V-bit, chamfer mill and engraver sweep),
+      M5.11 (laser) and M5.22 (reader profiles of the conditional controllers); their tolerance
+      values are yours, and whether the `drill` cutter kind's sweep joins M5.2;
+    - which of grblHAL, Mach3/4 and FluidNC are in v1.0 (M5.23–M5.25), and how GRBL 1.1 is
+      signed off without hardware (docs/roadmap.md, "Open");
+    - sparrow, the nesting library (M5.16): the crates.io crate of that name is another
+      program, so it would be a git dependency at a pinned revision, which needs your entry in
+      `deny.toml`;
+    - whether the machine library (M5.27) may name real products or holds generic machines only
+      (rule 8), and which machines you want in it;
+    - the licence review of the objc2 crates and `dispatch` before a macOS package (M5.29), and
+      where the docs site is hosted while the repository is private (M5.33).
+11. Open pull requests waiting for review or merge.
 
 The other docs: [architecture](docs/architecture.md), the [oracle](docs/oracle.md) (owner-owned),
 the [G-code subset](docs/gcode.md) and the rules in [AGENTS.md](AGENTS.md).
