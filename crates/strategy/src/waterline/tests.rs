@@ -822,3 +822,21 @@ fn on_one_thread_a_cancel_stops_the_waterline_at_its_checkpoint() {
     });
     assert!(n > 10, "{n}");
 }
+
+/// A level's contours check the token before each row of the net's cells and before each
+/// crossing they locate: both checkpoints are reached, a cancel at a spread of them stops the
+/// plan there, and the retry plans what an uncancelled run plans (M2e.9).
+#[test]
+fn a_cancel_inside_a_levels_contours_stops_the_waterline() {
+    let part = hemisphere(10.0, 48, 12);
+    let c = ctx(stock(14.0, 12.0), Cutter::Ball { d: 6.0 }, step(2.0));
+    let inside = crate::par::testing::cancels_inside(&c, &["waterline/net.rs"], |c| {
+        super::plan(&Waterline::default(), c, &part)
+    });
+    let mut lines = inside.clone();
+    lines.sort();
+    lines.dedup();
+    // The row checkpoint and the crossing checkpoint.
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(inside.len() > 100, "{}", inside.len());
+}

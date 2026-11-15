@@ -29,7 +29,9 @@ use super::cut_paths;
 use super::swept_radius;
 use crate::StrategyError;
 use crate::code;
+use crate::zlevel::material::SubtractError;
 use crate::zlevel::material::subtract;
+use pathcraft_geom::Cancel;
 use pathcraft_geom::GeomError;
 use pathcraft_geom::Polyline;
 use pathcraft_geom::Region;
@@ -138,12 +140,16 @@ pub(super) fn regions_at(
     }
     let rect =
         rect_region(smin, smax).map_err(|e| ip.err(code::INVALID_VALUE, "", e.to_string()))?;
-    subtract(&[rect], &polys, &[], MAX_ARRANGE_SEGMENTS).map_err(|e| {
-        let c = match e {
-            GeomError::TooComplex { .. } | GeomError::TooManyPoints { .. } => code::TOO_LARGE,
-            _ => code::INVALID_VALUE,
-        };
-        ip.err(c, "", format!("the in-process material at z = {z}: {e}"))
+    // Nothing cancels a section of the in-process material (it takes no token).
+    subtract(&[rect], &polys, &[], MAX_ARRANGE_SEGMENTS, &Cancel::never()).map_err(|e| match e {
+        SubtractError::Geom(e) => {
+            let c = match e {
+                GeomError::TooComplex { .. } | GeomError::TooManyPoints { .. } => code::TOO_LARGE,
+                _ => code::INVALID_VALUE,
+            };
+            ip.err(c, "", format!("the in-process material at z = {z}: {e}"))
+        }
+        SubtractError::Cancelled => crate::cancelled(&ip.op_pointer),
     })
 }
 
