@@ -546,3 +546,18 @@ fn a_placeholder_opens_a_collapsed_inspector() {
     assert!(!h.state().is_collapsed(Pane::Inspector));
     h.get_by_label("Inspector: Operations");
 }
+
+/// The calculate step points to the one button that calculates (M2f.1: *Calculate all* beside
+/// the tabs), never to a button that is gone.
+#[test]
+fn the_calculate_step_names_a_button_that_exists() {
+    let h = job_at(PocketStage::Operation);
+    let items = h.state().todos();
+    let calc = items
+        .iter()
+        .find(|i| i.todo.label() == "To do: calculate top")
+        .unwrap();
+    assert!(calc.place.starts_with("Calculate all"), "{}", calc.place);
+    assert!(!calc.place.contains("Calculate program"), "{}", calc.place);
+    assert!(crate::actions::home("Calculate all").is_some());
+}

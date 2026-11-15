@@ -152,10 +152,6 @@ pub mod size {
     /// Below this window width the ribbon's buttons show their icons alone, their names in
     /// their tooltips (M2b.8).
     pub const RIBBON_COMPACT: f32 = 1100.0;
-    /// The widest a line of text in a ribbon group gets (a state, the last export) before it
-    /// is cut, the whole text in its tooltip; less below [`RIBBON_COMPACT`].
-    pub const RIBBON_TEXT: f32 = 300.0;
-    pub const RIBBON_TEXT_COMPACT: f32 = 180.0;
     /// The status bar's height, its frame included: one line, never more (M2b.8).
     pub const STATUS_BAR: f32 = 32.0;
 
@@ -195,15 +191,6 @@ pub fn ribbon_compact(ctx: &egui::Context) -> bool {
 /// Sets what [`ribbon_compact`] says for the rest of the frame.
 pub fn set_ribbon_compact(ctx: &egui::Context, compact: bool) {
     ctx.data_mut(|d| d.insert_temp(compact_id(), compact));
-}
-
-/// The widest a line of text in the ribbon gets ([`size::RIBBON_TEXT`]).
-pub fn ribbon_text_width(ctx: &egui::Context) -> f32 {
-    if ribbon_compact(ctx) {
-        size::RIBBON_TEXT_COMPACT
-    } else {
-        size::RIBBON_TEXT
-    }
 }
 
 /// How glyph coverage becomes opacity: a gamma below egui's dark-mode default (about 0.5),
@@ -506,14 +493,6 @@ pub fn status(ui: &mut Ui, severity: Severity, text: impl Into<String>) -> Respo
     icon_text(ui, severity.icon(), severity.color(), text)
 }
 
-/// [`status`] on one line in a ribbon group, cut at [`ribbon_text_width`] with the whole text
-/// in its tooltip.
-pub fn status_line(ui: &mut Ui, severity: Severity, text: impl Into<String>) -> Response {
-    let width = ribbon_text_width(ui.ctx());
-    let text = RichText::new(text).size(size::SMALL + 1.0);
-    status_fit(ui, severity.icon(), severity.color(), text, width)
-}
-
 /// Text with an icon before it on one line at most `width` wide: cut with an ellipsis when it
 /// is longer, the whole text in its tooltip (and its accessibility label). The response
 /// covers both.
@@ -721,7 +700,7 @@ pub fn ribbon_group<R>(
 }
 
 /// A column of a ribbon group: small buttons (or fields) stacked, up to three in its height.
-/// Its text is not wrapped, so the group keeps its width ([`status_line`]). It holds no
+/// Its text is not wrapped, so the group keeps its width. It holds no
 /// notes (M2d.3): what a button is for is in its tooltip.
 pub fn ribbon_stack<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
     ui.vertical(|ui| {
