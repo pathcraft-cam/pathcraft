@@ -5,6 +5,14 @@
 //! the mandatory preamble, starts with a retract along Z, writes one motion word per line, and
 //! ends with the postamble (spindle off, coolant off, `G0 Z<safe_z>` in the WCS, `M30`; D26).
 //! Anything it cannot express is an error with the operation and IR index, never an omission.
+//!
+//! **Rapids (gcode.md §1).** A file knows nothing about where the machine stands in XY when it
+//! starts: the operator loaded a tool and set Z zero. So after the retract along Z, the first
+//! motion of every file is a `G0` with both X and Y at that height: the first move itself when
+//! it is such a rapid, else a rapid to the XY the program believes the tool is at, written
+//! before the move. No descent and no cut comes before it. Every `G0` is then checked as it is
+//! written (`rapid_to`): one that would change XY and Z on one line, or change XY below the
+//! clearance height, is an `invalid_ir` error and writes nothing.
 #![forbid(unsafe_code)]
 #![deny(
     clippy::unwrap_used,
@@ -201,6 +209,19 @@ impl Writer<'_> {
         fw
     }
 
+    /// Whether this file has written X and Y: until then the machine's XY is unknown.
+    fn knows_xy(&self) -> bool {
+        self.last.contains_key(&'X') && self.last.contains_key(&'Y')
+    }
+
+    /// Whether `v` (mm) formats as the word last written for `letter`.
+    fn same_as_written(&self, letter: char, v: f64) -> Result<bool, PostError> {
+        let (k, dec, _) = self.scale();
+        let s = fmt_fixed(v * k, dec)
+            .ok_or_else(|| err(code::INVALID_IR, format!("{letter} is not finite")))?;
+        Ok(self.last.get(&letter) == Some(&s))
+    }
+
     /// Axis words that differ from the last ones written; `force` writes them anyway.
     fn axes(&mut self, values: &[(char, f64)], force: bool) -> Result<String, PostError> {
         let (k, dec, _) = self.scale();
@@ -322,6 +343,7 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
         k,
         dec,
         feed_dec,
+        safe_z: input.safe_z,
     };
 
     let mut files = Vec::new();
@@ -375,6 +397,7 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
                     nw.comment("Load this tool, then set Z zero for it before running")?;
                     nw.preamble(input.wcs)?;
                     // The first move goes to the clearance surface along Z (architecture §5).
+                    // X and Y stay unknown: the file's first motion writes both (`write_move`).
                     let z = nw.axes(&[('Z', at.p.z)], true)?;
                     nw.line(format!("G0{z}"))?;
                     w = Some((*number, nw));
@@ -502,6 +525,8 @@ struct MoveCtx<'a> {
     k: f64,
     dec: usize,
     feed_dec: usize,
+    /// The clearance height (workpiece frame, mm): no rapid changes XY below it.
+    safe_z: f64,
 }
 
 impl MoveCtx<'_> {
@@ -607,12 +632,30 @@ fn write_move(
             )
         })?;
     let next = c.ik(mv.to, joints, &hints)?;
-    match mv.shape {
-        Shape::Line => {
-            let delta = mv.to.p - at.p;
-            let plunge = delta.x == 0.0 && delta.y == 0.0 && delta.z < 0.0;
-            line_to(c, out, mv.kind, c.xyz(&next), plunge)?;
+    let rapid_line = mv.kind == MoveKind::Rapid && matches!(mv.shape, Shape::Line);
+    if !out.knows_xy() {
+        // The first motion of a file: where the machine stands in XY is unknown, so both words
+        // are written at the height the file retracted to, before anything descends or cuts.
+        // The move itself does that when it is a rapid at that height; any other move gets a
+        // rapid to the XY the program believes the tool is at first.
+        let own = rapid_line && out.same_as_written('Z', c.xyz(&next)[2])?;
+        if !own {
+            let here = c.ik(*at, joints, &[])?;
+            rapid_to(c, out, c.xyz(&here), at.p.z, true)?;
         }
+    }
+    match mv.shape {
+        Shape::Line => match mv.kind {
+            MoveKind::Rapid => {
+                let force = !out.knows_xy();
+                rapid_to(c, out, c.xyz(&next), at.p.z.min(mv.to.p.z), force)?;
+            }
+            MoveKind::Feed { f, .. } => {
+                let delta = mv.to.p - at.p;
+                let plunge = delta.x == 0.0 && delta.y == 0.0 && delta.z < 0.0;
+                feed_to(c, out, f, c.xyz(&next), plunge)?;
+            }
+        },
         Shape::Arc {
             center,
             normal,
@@ -633,7 +676,7 @@ fn write_move(
                 ccw,
                 turns,
             };
-            arc_to(c, out, joints, *at, &next, &arc, f, mv.kind)?;
+            arc_to(c, out, joints, *at, &next, &arc, f)?;
         }
     }
     *joints = next;
@@ -641,32 +684,71 @@ fn write_move(
     Ok(())
 }
 
-/// A G0 or G1 to joint values `xyz`; nothing when it rounds to no change.
-fn line_to(
+/// A G0 to joint values `xyz`; nothing when it rounds to no change. `low_z` is the lower end of
+/// the move in the workpiece frame (mm); `force_xy` writes X and Y even when they are the last
+/// ones written (a file's first motion).
+///
+/// The rapid policy (gcode.md §1) is checked on the words as written: a line with an X or Y word
+/// has no Z word, and is at or above the clearance height. A rapid that breaks it is an error and
+/// writes nothing, whatever produced it.
+fn rapid_to(
     c: &MoveCtx<'_>,
     out: &mut Writer<'_>,
-    kind: MoveKind,
+    xyz: [f64; 3],
+    low_z: f64,
+    force_xy: bool,
+) -> Result<(), PostError> {
+    let [x, y, z] = xyz;
+    let moves_xy = force_xy || !out.same_as_written('X', x)? || !out.same_as_written('Y', y)?;
+    let moves_z = !out.same_as_written('Z', z)?;
+    if moves_xy && moves_z {
+        return Err(err(
+            code::INVALID_IR,
+            "a rapid would move in XY and along Z on one line; a rapid moves only along Z, or \
+             only in XY at the clearance height",
+        ));
+    }
+    if moves_xy {
+        let grid = |v: f64| rounded(v * c.k, c.dec);
+        match (grid(low_z), grid(c.safe_z)) {
+            (Some(low), Some(safe)) if low >= safe => {}
+            _ => {
+                return Err(err(
+                    code::INVALID_IR,
+                    format!(
+                        "a rapid would move in XY at Z {low_z}, below the clearance height {}",
+                        c.safe_z
+                    ),
+                ));
+            }
+        }
+    }
+    let mut words = out.axes(&[('X', x), ('Y', y)], force_xy)?;
+    words.push_str(&out.axes(&[('Z', z)], false)?);
+    // A move that rounds to no change writes nothing; the tool does not move.
+    if words.is_empty() {
+        return Ok(());
+    }
+    out.line(format!("G0{words}"))
+}
+
+/// A G1 to joint values `xyz` at feed `f`; nothing when it rounds to no change.
+fn feed_to(
+    c: &MoveCtx<'_>,
+    out: &mut Writer<'_>,
+    f: f64,
     xyz: [f64; 3],
     plunge: bool,
 ) -> Result<(), PostError> {
+    let s = c.feed(f, plunge)?;
     let words = out.axes(&[('X', xyz[0]), ('Y', xyz[1]), ('Z', xyz[2])], false)?;
-    let line = match kind {
-        MoveKind::Rapid => (!words.is_empty()).then(|| format!("G0{words}")),
-        MoveKind::Feed { f, .. } => {
-            let s = c.feed(f, plunge)?;
-            // Nothing written, so neither is F: the next feed move must still write it.
-            if words.is_empty() {
-                None
-            } else {
-                Some(format!("G1{words}{}", out.feed_word(s)))
-            }
-        }
-    };
-    // A move that rounds to no change writes nothing; the tool does not move.
-    match line {
-        Some(l) => out.line(l),
-        None => Ok(()),
+    // A move that rounds to no change writes nothing; the tool does not move. Nothing written,
+    // so neither is F: the next feed move must still write it.
+    if words.is_empty() {
+        return Ok(());
     }
+    let fw = out.feed_word(s);
+    out.line(format!("G1{words}{fw}"))
 }
 
 /// An IR arc in the workpiece frame: from `from` to `to` about `center`, turning about `normal`
@@ -716,7 +798,6 @@ impl WpArc {
 /// Writes an arc as G2/G3 pieces in the G17 plane (module `arc`), or as chords where the
 /// dialect has no verified arcs, the arc is not in the controller's XY plane, its radius is
 /// outside what the safe subset writes as an arc, or the controller's position is not known.
-#[allow(clippy::too_many_arguments)]
 fn arc_to(
     c: &MoveCtx<'_>,
     out: &mut Writer<'_>,
@@ -725,7 +806,6 @@ fn arc_to(
     next: &Joints,
     a: &WpArc,
     f: f64,
-    kind: MoveKind,
 ) -> Result<(), PostError> {
     if let Some((plane, start)) = plane_arc(c, out, joints, at, next, a)? {
         let (k, dec) = (c.k, c.dec);
@@ -774,7 +854,7 @@ fn arc_to(
                     c.check_travel(fx, to[0])?;
                     c.check_travel(fy, to[1])?;
                     c.check_travel(fz, to[2])?;
-                    line_to(c, out, kind, to, false)?;
+                    feed_to(c, out, f, to, false)?;
                 }
             }
         }
@@ -796,7 +876,7 @@ fn arc_to(
     for i in 1..=n {
         let p = a.point(i as f64 / n as f64);
         let j = c.ik(Pose::new(p, at.axis), &prev, &[])?;
-        line_to(c, out, kind, c.xyz(&j), false)?;
+        feed_to(c, out, f, c.xyz(&j), false)?;
         prev = j;
     }
     Ok(())

@@ -711,8 +711,9 @@ with a 4th axis along X adds one axis and names it on the part side:
   * `m6` / `m6_then_probe` only when the machine definition says the controller handles M6
     (grblHAL with tool change, FluidNC with a changer, LinuxCNC, Mach, …). `pause_m0` is opt-in.
   * Each file's header comment names its tool and says to re-zero Z, and its first move after the
-    preamble goes to the clearance surface. A wrong physical zero is the one risk the oracle cannot
-    see.
+    preamble goes to the clearance surface. Its next motion is a rapid in X and Y there, because
+    the machine can stand anywhere in XY when a file starts ([gcode.md](gcode.md) §1, "Rapids").
+    A wrong physical zero is the one risk the oracle cannot see.
   * The oracle verifies a split job as one sequence on one stock model ([oracle.md](oracle.md) §1).
   See the tool-change rule in [gcode.md](gcode.md) §1.
 * `wcs_hint` is optional. When present, the oracle checks the machine envelope in absolute

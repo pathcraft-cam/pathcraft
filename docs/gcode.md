@@ -77,7 +77,11 @@ behind it.
   per-machine opt-in after the WCS retract.
 - **Rapids.** Every `G0` moves only along Z or only in XY at safe Z, never both (architecture §3,
   "Rapid policy"), so a controller that moves axes independently during G0
-  ([oracle.md](oracle.md) §2) cannot dog-leg into stock or fixtures.
+  ([oracle.md](oracle.md) §2) cannot dog-leg into stock or fixtures. A file assumes nothing
+  about where the machine stands in XY when it starts: after its retract along Z, its first
+  motion is a `G0` with both X and Y at that height, before any descent or cut. The post checks
+  every `G0` as it writes it, and one that breaks this rule is an error, never a line
+  (`crates/post/src/lib.rs`).
 - **Motion words.** Repeat the motion word on every motion line. The modal form is legal per
   NIST [V], but this protects Marlin [V] and makes hand-editing safer [J].
 
