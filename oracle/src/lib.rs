@@ -13,9 +13,10 @@
 //! stock part-way through a sequence: [`stock_snapshots`] at a set of points in one pass, and
 //! [`StockPlayer`] advanced forward on demand.
 //!
-//! Scope (roadmap M0.7, M1.15): flat cutters, 3-axis line, arc and helix moves, fixtures, and
-//! leftover judged against the achievable surface. Other cutter shapes and rotary motion are
-//! explicit `block` findings (`unsupported`, `unsupported_axis_mode`), never a silent pass.
+//! Scope (roadmap M0.7, M1.15, M3.3): flat, ball and bull-nose cutters, 3-axis line, arc and
+//! helix moves, fixtures, and leftover judged against the achievable surface. Other cutter
+//! kinds and rotary motion are explicit `block` findings (`invalid_input`,
+//! `unsupported_axis_mode`), never a silent pass.
 #![forbid(unsafe_code)]
 #![deny(
     clippy::unwrap_used,
