@@ -787,6 +787,7 @@ impl<'a> Run<'a> {
             );
         }
         let mut st = self.begin_file(fi, file, col);
+        st.axis_set = program.axis_set;
         for ev in &program.events {
             if self.stop() {
                 break;
@@ -815,6 +816,8 @@ impl<'a> Run<'a> {
             removed: 0.0,
             moves: 0,
             tool_warned: false,
+            index: 0,
+            axis_set: [None; 3],
         };
         match file.tool {
             Some(t) => match self.tools.get(&t) {
@@ -927,6 +930,71 @@ impl<'a> Run<'a> {
             | EventKind::End(_)
             | EventKind::Message(_) => {}
         }
+        st.index = st.index.saturating_add(1);
+    }
+
+    /// The start of a file is unknown (oracle.md §2 step 2, "Start position"): the operator
+    /// has just loaded a tool, and the text cannot say where the machine stands. Until the
+    /// program has set an axis itself, the reader's value for it is `VerifyInput::start`, an
+    /// assumption. A move that begins while X, Y or Z is still unset is verified only when it
+    /// cannot depend on the assumption: a straight move along Z alone that ends on or above the
+    /// clearance plane at a programmed height, or a straight move in XY alone on or above the
+    /// clearance plane at a programmed height. Anything else is the `block` finding
+    /// `start_unknown`: its path on the machine is not the path the oracle would simulate.
+    fn start_known(
+        &self,
+        st: &FileState,
+        ev: &gcode::Event,
+        from: &Joints,
+        to: &Joints,
+        straight: bool,
+        col: &mut Collector,
+    ) {
+        let set = |i: usize, upto: usize| {
+            st.axis_set
+                .get(i)
+                .copied()
+                .flatten()
+                .is_some_and(|k| k < upto)
+        };
+        let before = [0, 1, 2].map(|i| set(i, st.index));
+        if before.iter().all(|&k| k) {
+            return;
+        }
+        let after = [0, 1, 2].map(|i| set(i, st.index.saturating_add(1)));
+        let (f, t) = (from.xyz, to.xyz);
+        // An axis moves when its reading changes, or when the move sets it for the first time
+        // (from an unknown place to the programmed one).
+        let moves = [
+            f.x != t.x || (after[0] && !before[0]),
+            f.y != t.y || (after[1] && !before[1]),
+            f.z != t.z || (after[2] && !before[2]),
+        ];
+        let (xy_moves, z_moves) = (moves[0] || moves[1], moves[2]);
+        let on_clearance = |z: f64| self.clearance_z.is_some_and(|cz| z >= cz);
+        let along_z = !xy_moves && after[2] && on_clearance(t.z);
+        let in_xy = xy_moves && !z_moves && before[2] && on_clearance(t.z);
+        if straight && (along_z || in_xy) {
+            return;
+        }
+        let unset: Vec<&str> = [(0, "X"), (1, "Y"), (2, "Z")]
+            .iter()
+            .filter(|(i, _)| !before.get(*i).copied().unwrap_or(false))
+            .map(|(_, n)| *n)
+            .collect();
+        col.push(
+            Finding::new(
+                code::START_UNKNOWN,
+                Severity::Block,
+                format!(
+                    "the move starts where the program has not set {}: the machine may stand anywhere when a file starts. Before every axis is set, only a move along Z to the clearance plane or above, or a move in XY there, can be verified",
+                    unset.join(", ")
+                ),
+            )
+            .at_line(st.fi, ev.line, ev.column)
+            .point(t.x, t.y, t.z)
+            .detail(format!("unset {}", unset.join(""))),
+        );
     }
 
     fn preamble(&self, st: &mut FileState, ev: &gcode::Event, col: &mut Collector) {
@@ -1089,6 +1157,9 @@ impl<'a> Run<'a> {
         let at = |f: Finding| f.at_line(fi, line, column);
         self.preamble(st, ev, col);
         self.envelope(st, ev, to, col);
+        if self.checks {
+            self.start_known(st, ev, from, to, arc.is_none(), col);
+        }
         if let Some(arc) = arc {
             // The arc's bounding box: its extreme points as well as its end (oracle.md §2 step 2).
             for p in arc.extremes() {
@@ -1946,4 +2017,8 @@ pub(crate) struct FileState {
     removed: f64,
     moves: u64,
     tool_warned: bool,
+    /// The index of the event being run in the file's events.
+    index: usize,
+    /// The reader's `Program::axis_set` (all `None` for a run without checks).
+    axis_set: [Option<usize>; 3],
 }
