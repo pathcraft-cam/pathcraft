@@ -60,11 +60,36 @@ impl ExactPart {
     }
 
     /// The deepest reach of the cutter into the part along `seg`, if it exceeds `tol`.
+    ///
+    /// It gives what [`ExactPart::gouge_reference`] gives and leaves out only triangles the
+    /// cutter cannot enter by more than `tol` anywhere along the move ([`out_of_reach`]), whose
+    /// depth the reference computes and then discards.
     pub fn gouge(
         &self,
         cutter: &CutterShape,
         seg: &PoseSegment,
         tol: f64,
+    ) -> Result<Option<ExactGouge>, Unsupported> {
+        self.gouge_with(cutter, seg, tol, true)
+    }
+
+    /// [`ExactPart::gouge`] with the depth of every triangle in the swept cutter's box
+    /// computed: the reference the tests hold `gouge` to.
+    pub fn gouge_reference(
+        &self,
+        cutter: &CutterShape,
+        seg: &PoseSegment,
+        tol: f64,
+    ) -> Result<Option<ExactGouge>, Unsupported> {
+        self.gouge_with(cutter, seg, tol, false)
+    }
+
+    fn gouge_with(
+        &self,
+        cutter: &CutterShape,
+        seg: &PoseSegment,
+        tol: f64,
+        prune: bool,
     ) -> Result<Option<ExactGouge>, Unsupported> {
         require_z(seg)?;
         let (a, b) = (seg.from.p, seg.to.p);
@@ -88,6 +113,9 @@ impl ExactPart {
         );
         if min.x <= max.x && min.y <= max.y && min.z <= max.z {
             self.bvh.for_each_overlapping(min, max, |tri| {
+                if prune && out_of_reach(tri, a, b, cutter, tol) {
+                    return;
+                }
                 let (t, d) = match cutter {
                     CutterShape::Flat { .. } => {
                         max_along(a, b, &|c: Vec3| depth_static(tri, c, r, l))
@@ -160,6 +188,104 @@ impl ExactPart {
         });
         Ok(best)
     }
+}
+
+/// The slack of [`out_of_reach`] (mm): far above the rounding of its distances (below 1e-9 mm
+/// at the coordinates the reader accepts for a part), far below `tol.gouge`.
+const REACH_MARGIN: f64 = 1e-6;
+
+/// Whether no point of the triangle can lie more than `tol` inside the cutter at any position
+/// of the move `a → b`: its depth is then at most `tol`, which [`ExactPart::gouge`] discards.
+///
+/// With `D` the distance in XY between the triangle and the move (0 where they overlap):
+/// * Every point of a cutter lies within `R` of its axis, and a point at XY distance `ρ` is at
+///   most `R − ρ` deep in it. For a flat end mill the depth is computed by clipping and a
+///   polygon distance alone, so `D ≥ R − tol` (plus the slack) bounds the computed depth by
+///   `tol`. For a ball or bull-nose cutter the depth test is the GJK of [`within`], which
+///   answers "meets" when its steps run out; the triangle is left out only when `D ≥ R` (plus
+///   the slack), where it is at least `tol` farther from the core than any depth above `tol`
+///   asks, a separation the search establishes long before its steps run out.
+/// * A point at XY distance `ρ ≤ R` from the axis is outside the cutter when it lies below
+///   `tip + profile(ρ)`, and the profile does not decrease with `ρ`. A triangle whose top is
+///   below `lowest tip + profile(D)` (less the slack) is outside the cutter all along the move.
+pub fn out_of_reach(tri: &[Vec3; 3], a: Vec3, b: Vec3, cutter: &CutterShape, tol: f64) -> bool {
+    let d = xy_distance(tri, a, b);
+    if !d.is_finite() {
+        return false;
+    }
+    let r = cutter.radius();
+    let flat = matches!(cutter, CutterShape::Flat { .. });
+    let side = if flat { r - tol } else { r };
+    if d >= side + REACH_MARGIN {
+        return true;
+    }
+    let top = tri[0].z.max(tri[1].z).max(tri[2].z);
+    let rho = (d - REACH_MARGIN).clamp(0.0, r);
+    crate::profile::height(cutter, rho).is_some_and(|h| top <= a.z.min(b.z) + h - REACH_MARGIN)
+}
+
+/// The distance in XY between the triangle and the segment `a b`, 0 where their projections
+/// overlap. The projections are convex, so they overlap when an edge of the triangle crosses
+/// the segment or an end of the segment lies in the triangle; otherwise the distance is the
+/// smallest between the segment and an edge.
+fn xy_distance(tri: &[Vec3; 3], a: Vec3, b: Vec3) -> f64 {
+    let p = |v: Vec3| (v.x, v.y);
+    let (a, b) = (p(a), p(b));
+    let t = [p(tri[0]), p(tri[1]), p(tri[2])];
+    if in_triangle(a, &t) || in_triangle(b, &t) {
+        return 0.0;
+    }
+    let mut best = f64::INFINITY;
+    for (u, v) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+        best = best.min(segment_distance(a, b, u, v));
+    }
+    best
+}
+
+type P2 = (f64, f64);
+
+fn cross2(o: P2, p: P2, q: P2) -> f64 {
+    (p.0 - o.0) * (q.1 - o.1) - (p.1 - o.1) * (q.0 - o.0)
+}
+
+/// Whether `p` lies in the closed triangle (false for a triangle without area).
+fn in_triangle(p: P2, t: &[P2; 3]) -> bool {
+    let c = [
+        cross2(t[0], t[1], p),
+        cross2(t[1], t[2], p),
+        cross2(t[2], t[0], p),
+    ];
+    let pos = c.iter().any(|&x| x > 0.0);
+    let neg = c.iter().any(|&x| x < 0.0);
+    cross2(t[0], t[1], t[2]) != 0.0 && !(pos && neg)
+}
+
+fn point_segment(p: P2, a: P2, b: P2) -> f64 {
+    let (ex, ey) = (b.0 - a.0, b.1 - a.1);
+    let ee = ex * ex + ey * ey;
+    let s = if ee > 0.0 {
+        (((p.0 - a.0) * ex + (p.1 - a.1) * ey) / ee).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let (dx, dy) = (a.0 + s * ex - p.0, a.1 + s * ey - p.1);
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// The distance between the segments `a b` and `u v`: 0 where they cross, else the smallest
+/// from an end of one to the other.
+fn segment_distance(a: P2, b: P2, u: P2, v: P2) -> f64 {
+    let (d1, d2) = (cross2(a, b, u), cross2(a, b, v));
+    let (d3, d4) = (cross2(u, v, a), cross2(u, v, b));
+    if ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0))
+        && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
+    {
+        return 0.0;
+    }
+    point_segment(a, u, v)
+        .min(point_segment(b, u, v))
+        .min(point_segment(u, a, b))
+        .min(point_segment(v, a, b))
 }
 
 fn invalid(message: String) -> Unsupported {

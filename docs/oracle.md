@@ -398,8 +398,22 @@ stays bit-identical:
   order.
 * Different checks and different corpus cases are independent anyway.
 
-A faster path, such as exact per-cell segment minima, can be added later as a second
-implementation that must agree with the simple one.
+A faster path must agree with the simple one, which stays as the reference its tests compare
+it with (`oracle/tests/reference_equal.rs`). Two are in use, and both skip only work whose
+result is known beforehand:
+* The sweep (`Heightmap::cut`, reference `cut_reference`: every cell of the move's box) leaves
+  out cells farther from the move's line than the tool reaches, the shank test where the stock
+  stands no higher than the shank's lowest point, and the cutter where the stock already stands
+  no higher than the tip's lowest point. Stock heights, blame and every observation of the move
+  are bit for bit the reference's.
+* The exact part check (`ExactPart::gouge`, reference `gouge_reference`: the depth of every
+  triangle in the swept cutter's box) leaves out a triangle the cutter cannot enter by more
+  than `tol.gouge` anywhere along the move: one whose distance in XY from the move is at least
+  `R − tol.gouge` (flat end mill) or `R` (ball, bull-nose), or whose top lies below the lowest
+  tip height plus the profile at that distance. The reference computes a depth of at most
+  `tol.gouge` for such a triangle and discards it. For a ball or bull-nose cutter this rests
+  on the depth search (GJK, §2 step 3b) separating two bodies at least `tol.gouge` apart
+  before its steps run out, which the tests check on triangles around the cutter.
 
 **Cost of the achievable surface.** By brute force the closing (§2, step 4) costs about cells ×
 footprint per tool and pass: 100 × 100 mm at 0.05 mm with a 6 mm ball is 4 M × 11 k ≈ 10¹¹

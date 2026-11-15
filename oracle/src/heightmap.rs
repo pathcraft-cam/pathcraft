@@ -226,6 +226,47 @@ fn box_dist(x: f64, y: f64, x0: f64, x1: f64, y0: f64, y1: f64) -> f64 {
     (dx * dx + dy * dy).sqrt()
 }
 
+/// The strip of points within `reach` of the line through a move, as a column range per row:
+/// a superset of the cells the tool can be over, so restricting a sweep to it skips only cells
+/// the sweep would have passed over without effect.
+struct Strip {
+    /// `x = x0 + (y − y0)·slope ± half` bounds the strip in a row; `None` for a move along X
+    /// or without XY travel (the move's box is the strip then).
+    line: Option<(f64, f64, f64, f64)>,
+}
+
+impl Strip {
+    fn new(a: Vec3, b: Vec3, reach: f64, cell: f64) -> Strip {
+        let (ex, ey) = (b.x - a.x, b.y - a.y);
+        let len = (ex * ex + ey * ey).sqrt();
+        if ey == 0.0 || !len.is_finite() {
+            return Strip { line: None };
+        }
+        let slope = ex / ey;
+        // Half the strip's width along X, with two cells of slack for rounding.
+        let half = reach * len / ey.abs() + 2.0 * cell;
+        if !(slope.is_finite() && half.is_finite()) {
+            return Strip { line: None };
+        }
+        Strip {
+            line: Some((a.x, a.y, slope, half)),
+        }
+    }
+
+    /// The columns of `i_lo..i_hi` whose centres in the row at `y` may lie in the strip.
+    fn columns(&self, g: &Grid, y: f64, i_lo: usize, i_hi: usize) -> (usize, usize) {
+        let Some((x0, y0, slope, half)) = self.line else {
+            return (i_lo, i_hi);
+        };
+        let x = x0 + (y - y0) * slope;
+        if !x.is_finite() {
+            return (i_lo, i_hi);
+        }
+        let (lo, hi) = g.i_range(x - half, x + half);
+        (lo.max(i_lo), hi.min(i_hi).max(lo.max(i_lo)))
+    }
+}
+
 /// A rectangle of grid cells: columns `i0..i1` and rows `j0..j1` (ends excluded).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellRect {
@@ -475,7 +516,111 @@ impl Heightmap {
     /// cells it lowers. Checks of the shank and of the start height see the stock before the
     /// move (oracle.md §2 step 3, "Order"). `grow` (mm) widens and lowers the shank for its
     /// check, so that a chord stands for every point of its arc within that distance.
+    ///
+    /// It gives exactly what [`Heightmap::cut_reference`] gives and skips only work whose
+    /// result is known beforehand: cells farther from the move's line than the tool reaches
+    /// (neither cutter nor shank is over them), the shank test where the stock stands no higher
+    /// than the shank's lowest point, and the cutter where the stock already stands no higher
+    /// than the tip's lowest point (the sweep could not lower it).
     pub fn cut(
+        &mut self,
+        cutter: &CutterShape,
+        seg: &PoseSegment,
+        tag: u32,
+        grow: f64,
+    ) -> Result<FeedContact, Unsupported> {
+        require_z(seg)?;
+        let (a, b) = (seg.from.p, seg.to.p);
+        let (r, fl, rs) = (
+            cutter.radius(),
+            cutter.flute_length(),
+            cutter.shank_radius(),
+        );
+        let grow = if grow.is_finite() { grow.max(0.0) } else { 0.0 };
+        let rs_check = rs + grow;
+        let down = Vec3::new(0.0, 0.0, grow);
+        let (sa, sb) = (a - down, b - down);
+        let reach = r.max(rs_check);
+        let g = self.grid;
+        let (i_lo, i_hi) = g.i_range(a.x.min(b.x) - reach, a.x.max(b.x) + reach);
+        let (j_lo, j_hi) = g.j_range(a.y.min(b.y) - reach, a.y.max(b.y) + reach);
+        let area = g.cell * g.cell;
+        let mut out = FeedContact::default();
+        let mut deepest = 0.0f64;
+        let mut shank_excess = 0.0f64;
+        // No point of the shank is below `shank_low`, and no point of the cutter below
+        // `tip_low32`. Each stands a guard below the lowest end of the move, far more than the
+        // rounding of a height interpolated along it, so a skipped test could not have fired.
+        let guard = |z: f64| 1e-9 * (1.0 + z.abs());
+        let shank_low = sa.z.min(sb.z) + fl - guard(sa.z.min(sb.z) + fl);
+        let tip_low32 = (a.z.min(b.z) - guard(a.z.min(b.z))) as f32;
+        let strip = Strip::new(a, b, reach, g.cell);
+        for j in j_lo..j_hi {
+            let y = g.cy(j);
+            let (i_lo, i_hi) = strip.columns(&g, y, i_lo, i_hi);
+            for i in i_lo..i_hi {
+                let x = g.cx(i);
+                let k = j * g.nx + i;
+                let Some(&old32) = self.h.get(k) else {
+                    continue;
+                };
+                let old = old32 as f64;
+                if old <= self.bottom {
+                    continue; // no material in this column
+                }
+                // Shank: a flat cutter of the shank radius at tip + flute length.
+                if old > shank_low
+                    && let Some(zs) = flat_min_z(x, y, sa, sb, rs_check)
+                    && old > zs + fl
+                    && old - (zs + fl) > shank_excess
+                {
+                    shank_excess = old - (zs + fl);
+                    out.shank = Some([x, y, shank_excess]);
+                }
+                // The cutter's lowest point is at or above the tip's, and rounding to f32 keeps
+                // the order: stock at or below it cannot be lowered.
+                if old32 <= tip_low32 {
+                    continue;
+                }
+                let Some(z) = cutter_min_z(cutter, x, y, a, b) else {
+                    continue;
+                };
+                let new32 = z as f32;
+                if new32 >= old32 {
+                    continue;
+                }
+                let new = new32 as f64;
+                let removed = old - new.max(self.bottom);
+                out.contact.cells += 1;
+                out.contact.removed_volume += removed * area;
+                if removed > deepest {
+                    deepest = removed;
+                    out.deepest = Some([x, y, new]);
+                }
+                if new32 < a.z as f32 && out.below_start.is_none() {
+                    out.below_start = Some([x, y, new]);
+                }
+                if let Some(c) = self.h.get_mut(k) {
+                    *c = new32;
+                }
+                if let Some(c) = self.blame.get_mut(k) {
+                    *c = tag;
+                }
+                out.changed = union_rect(out.changed, Some(CellRect::cell(i, j)));
+            }
+        }
+        out.contact.max_depth = deepest;
+        Ok(out)
+    }
+
+    /// [`Heightmap::cut`] as the plain loop over every cell of the move's box (oracle.md §3,
+    /// "slow and simple"): the reference the tests hold `cut` to, bit for bit.
+    ///
+    /// Sweeps the cutter along a feed move and records what it removed; `tag` blames the
+    /// cells it lowers. Checks of the shank and of the start height see the stock before the
+    /// move (oracle.md §2 step 3, "Order"). `grow` (mm) widens and lowers the shank for its
+    /// check, so that a chord stands for every point of its arc within that distance.
+    pub fn cut_reference(
         &mut self,
         cutter: &CutterShape,
         seg: &PoseSegment,
