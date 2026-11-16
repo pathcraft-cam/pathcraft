@@ -705,13 +705,18 @@ with a 4th axis along X adds one axis and names it on the part side:
   move returns `unsupported_axis_mode`.
 * `tool_change.procedure`: `split_files` (default) | `m6` | `m6_then_probe` | `pause_m0`.
   * **`split_files`** is the default on every controller: one file per tool, each with the full
-    preamble, so no modal state leaks from one tool to the next. Stock GRBL 1.1 rejects M6, and
+    preamble, so no modal state leaks from one tool to the next. A tool that comes back later in
+    the setup gets another file. The files are named by T number (`out.T1.nc`, `out.T2.nc`);
+    when a tool has more than one file, every name starts with the file's place in the order to
+    run them (`out.1.T1.nc`, `out.2.T2.nc`, `out.3.T1.nc`), and no two files of a program share
+    a path (`engine::verified::file_labels`). Stock GRBL 1.1 rejects M6, and
     it cannot jog while held by M0, so a mid-program pause is no clean place to touch off Z.
   * `m6` / `m6_then_probe` only when the machine definition says the controller handles M6
     (grblHAL with tool change, FluidNC with a changer, LinuxCNC, Mach, …). `pause_m0` is opt-in.
   * Each file's header comment names its tool and says to re-zero Z, and its first move after the
-    preamble goes to the clearance surface. A wrong physical zero is the one risk the oracle cannot
-    see.
+    preamble goes to the clearance surface. Its next motion is a rapid in X and Y there, because
+    the machine can stand anywhere in XY when a file starts ([gcode.md](gcode.md) §1, "Rapids").
+    A wrong physical zero is the one risk the oracle cannot see.
   * The oracle verifies a split job as one sequence on one stock model ([oracle.md](oracle.md) §1).
   See the tool-change rule in [gcode.md](gcode.md) §1.
 * `wcs_hint` is optional. When present, the oracle checks the machine envelope in absolute
@@ -1524,8 +1529,8 @@ it: the oracle verifies every program on the platform that produced it.
 | IDs | Op ids and region ids are deterministic (sequential, or derived from the input). No UUIDv4. |
 | Inputs | Part files are hashed. Import is deterministic (stable triangle order). |
 
-Golden tests (`tests/golden/<case>/`) store `expected.nc` (one `expected.T<n>.nc` per tool of a
-split job) and `expected.verify.json` for the job `corpus/<case>/job.json`.
+Golden tests (`tests/golden/<case>/`) store `expected.nc` (one `expected.T<n>.nc` per file of a
+split job, named as `job.run` names them, §5) and `expected.verify.json` for the job `corpus/<case>/job.json`.
 `cargo xtask golden --bless` rewrites them, and the diff is reviewed in the PR. CI runs goldens on
 every Tier 1 platform plus `wasm32-wasip1` (via wasmtime); while CI is reduced (D46), only the
 Linux x86_64 run is on.

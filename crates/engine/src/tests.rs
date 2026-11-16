@@ -1728,3 +1728,185 @@ fn job_run_and_sim_render_png_name_the_lines_of_each_operation() {
         .unwrap();
     assert!(v["value"].get("ops").is_none());
 }
+
+/// The drill-grid corpus job with its WCS origin on the first hole, so the first cut is at
+/// X0 Y0, where the program believes the tool starts.
+fn drill_job_with_the_first_hole_at_the_origin() -> Value {
+    let mut job: Value =
+        serde_json::from_slice(include_bytes!("../../../corpus/09-drill-grid/job.json")).unwrap();
+    job["setups"][0]["wcs"]["origin"] = json!({ "explicit": [10, 10, 15] });
+    job
+}
+
+fn run_drill_job(job: &Value) -> Result<Value, CommandError> {
+    let files = [
+        ("d/job.json", serde_json::to_vec(job).unwrap()),
+        (
+            "d/part.dxf",
+            include_bytes!("../../../corpus/09-drill-grid/part.dxf").to_vec(),
+        ),
+    ];
+    let mut ctx = ctx_with(&files);
+    Registry::new().invoke(&mut ctx, "job.run", json!({ "path": "d/job.json" }))
+}
+
+/// The motion lines of a posted file: every G0 has X/Y words or a Z word, never both, and the
+/// first motion after the retract along Z is a G0 with both X and Y.
+fn assert_file_starts_safely(text: &str) {
+    let motion: Vec<&str> = text
+        .lines()
+        .filter(|l| {
+            ["G0 ", "G1 ", "G2 ", "G3 "]
+                .iter()
+                .any(|g| l.starts_with(g))
+        })
+        .collect();
+    for l in &motion {
+        if let Some(rest) = l.strip_prefix("G0 ") {
+            assert!(
+                !(rest.contains('Z') && (rest.contains('X') || rest.contains('Y'))),
+                "`{l}` moves in XY and Z at once"
+            );
+        }
+    }
+    assert!(motion[0].starts_with("G0 Z"), "{}", motion[0]);
+    assert!(
+        motion[1].starts_with("G0 X") && motion[1].contains(" Y") && !motion[1].contains('Z'),
+        "the first motion is `{}`",
+        motion[1]
+    );
+}
+
+/// Regression (safety, reproducer A): a file knows nothing about the machine's XY when it
+/// starts. With the first hole at the WCS origin the program wrote `G0 X0 Y0 Z2` as its first
+/// move, a rapid in XY and Z from wherever the machine stood, and the oracle (which starts every
+/// file above the origin) passed it. The file goes to the hole at the clearance height first.
+#[test]
+fn a_first_cut_at_the_origin_is_reached_in_xy_at_the_clearance_height() {
+    let v = run_drill_job(&drill_job_with_the_first_hole_at_the_origin()).unwrap();
+    let text = v["value"]["files"][0]["text"].as_str().unwrap();
+    assert!(
+        text.contains("G0 Z5\nM3 S18000\nG4 P3\nG0 X0 Y0\nG0 Z2\nG1 Z-3 F300\n"),
+        "{text}"
+    );
+    assert_file_starts_safely(text);
+}
+
+/// Regression (safety, reproducer B): a second tool whose first hole is where the first tool
+/// stopped. Linking writes no XY rapid there, the second file wrote `G0 X.. Y.. Z2`, and the
+/// valid job was rejected (`rapid_clearance`). Each file reaches its XY at the clearance height.
+#[test]
+fn a_second_tool_starting_where_the_first_stopped_is_placed_in_xy_first() {
+    let mut job = drill_job_with_the_first_hole_at_the_origin();
+    let mut t2 = job["tools"][0].clone();
+    t2["id"] = json!("drill6_5b");
+    t2["tool"]["number"] = json!(2);
+    job["tools"].as_array_mut().unwrap().push(t2);
+    let mut op2 = job["setups"][0]["operations"][0].clone();
+    op2["id"] = json!("drill2");
+    op2["tool"] = json!("drill6_5b");
+    job["setups"][0]["operations"]
+        .as_array_mut()
+        .unwrap()
+        .push(op2);
+    let v = run_drill_job(&job).unwrap_or_else(|e| panic!("{e}: {:?}", e.diagnostics));
+    let files = v["value"]["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    for f in files {
+        assert_file_starts_safely(f["text"].as_str().unwrap());
+    }
+    assert_eq!(v["value"]["report"]["pass"], json!(true));
+}
+
+/// Regression (safety): a setup that comes back to an earlier tool. The post writes a file per
+/// tool change, three here (T1, T2, T1), and `job.run` named them by T number alone: the third
+/// write replaced the first, so the disk held two of the three files the oracle passed, and the
+/// roughing was gone. Every file has its own path, in the order to run them, and holds exactly
+/// the text the oracle judged.
+#[test]
+fn a_job_that_comes_back_to_a_tool_writes_every_file_to_its_own_path() {
+    let mut job: Value =
+        serde_json::from_slice(include_bytes!("../../../corpus/05-two-tools/job.json")).unwrap();
+    let ops = job["setups"][0]["operations"].as_array_mut().unwrap();
+    let mut again = ops[1].clone();
+    again["id"] = json!("finish-again");
+    again["tool"] = ops[0]["tool"].clone();
+    ops.push(again);
+    let host = MemHost::default();
+    host.0
+        .borrow_mut()
+        .insert("c/job.json".to_owned(), serde_json::to_vec(&job).unwrap());
+    host.0.borrow_mut().insert(
+        "c/part.stl".to_owned(),
+        include_bytes!("../../../corpus/05-two-tools/part.stl").to_vec(),
+    );
+    let disk = Rc::clone(&host.0);
+    let m = Machine::from_json(MACHINE).unwrap();
+    let mut ctx = Ctx::new(Box::new(host), BTreeMap::from([(m.id.clone(), m)]));
+    let r = Registry::new();
+    // The verified sequence, as text.
+    let texts: Vec<String> = r
+        .invoke(&mut ctx, "job.run", json!({ "path": "c/job.json" }))
+        .unwrap()["value"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["text"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(texts.len(), 3);
+    assert_ne!(texts[0], texts[2]);
+    let v = r
+        .invoke(
+            &mut ctx,
+            "job.run",
+            json!({ "path": "c/job.json", "output": "c/out.nc" }),
+        )
+        .unwrap();
+    let files = v["value"]["files"].as_array().unwrap();
+    let tools: Vec<u64> = files.iter().map(|f| f["tool"].as_u64().unwrap()).collect();
+    assert_eq!(tools, [1, 2, 1]);
+    let paths: Vec<&str> = files.iter().map(|f| f["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, ["c/out.1.T1.nc", "c/out.2.T2.nc", "c/out.3.T1.nc"]);
+    let disk = disk.borrow();
+    let written: Vec<&String> = disk.keys().filter(|k| k.starts_with("c/out")).collect();
+    assert_eq!(
+        written, paths,
+        "exactly the files of the result are on disk"
+    );
+    for ((path, text), f) in paths.iter().zip(&texts).zip(files) {
+        let bytes = &disk[*path];
+        assert_eq!(bytes.as_slice(), text.as_bytes(), "{path}");
+        assert_eq!(f["sha256"], json!(sha256::hex(bytes)), "{path}");
+        assert_eq!(f["lines"], json!(text.lines().count()), "{path}");
+    }
+}
+
+/// A job whose tools each have one file keeps the names by T number alone.
+#[test]
+fn the_files_of_a_two_tool_job_keep_their_names() {
+    let files = [
+        (
+            "c/job.json",
+            include_bytes!("../../../corpus/05-two-tools/job.json").to_vec(),
+        ),
+        (
+            "c/part.stl",
+            include_bytes!("../../../corpus/05-two-tools/part.stl").to_vec(),
+        ),
+    ];
+    let mut ctx = ctx_with(&files);
+    let v = Registry::new()
+        .invoke(
+            &mut ctx,
+            "job.run",
+            json!({ "path": "c/job.json", "output": "c/out.nc" }),
+        )
+        .unwrap();
+    let paths: Vec<&str> = v["value"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, ["c/out.T1.nc", "c/out.T2.nc"]);
+}
