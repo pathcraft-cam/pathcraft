@@ -37,8 +37,8 @@ crates that influence output; dev-only crates are not audited.
 | `crc32fast` | 1.5.2 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | via png, flate2 (PNG chunk checksums) | audited: no float code; `build.rs` only runs `rustc --version` to enable stable SIMD intrinsics, no C. Held at 1.5.2: 1.5.3 was less than two weeks old |
 | `cfg-if` | 1.0.5 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | via crc32fast | macro only |
 | `fdeflate` | 0.3.7 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | via png (DEFLATE) | audited: no float code |
-| `flate2` | 1.1.9 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | via png (DEFLATE, pure-Rust `miniz_oxide` backend; no zlib, no C) | audited: no std transcendental calls in code. Held at 1.1.9: 1.1.10 moves to miniz_oxide 0.9 and would duplicate it |
-| `miniz_oxide` | 0.8.9 | MIT OR Zlib OR Apache-2.0 | `LICENSE`, `LICENSE-MIT.md`, `LICENSE-ZLIB.md`, `LICENSE-APACHE.md` | yes | import (3MF: inflating the ZIP container's Deflate entries; default features off, `with-alloc` on), via png, flate2 (DEFLATE) | audited: no float code at all (re-read for M3.4), `#![forbid(unsafe_code)]`; the 3MF reader bounds its output with `decompress_to_vec_with_limit` |
+| `flate2` | 1.1.9 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | via png (DEFLATE, pure-Rust `miniz_oxide` backend; no zlib, no C); xtask (`cargo xtask dist`'s zip, a dev tool, not shipped) | audited: no std transcendental calls in code. Held at 1.1.9: 1.1.10 moves to miniz_oxide 0.9 and would duplicate it |
+| `miniz_oxide` | 0.8.9 | MIT OR Zlib OR Apache-2.0 | `LICENSE`, `LICENSE-MIT.md`, `LICENSE-ZLIB.md`, `LICENSE-APACHE.md` | yes | import (3MF: inflating the ZIP container's Deflate entries; default features off, `with-alloc` on), mcp (the built-in machine library and examples, compressed by its `build.rs` and inflated when read, M5.28; the same features), via png, flate2 (DEFLATE) | audited: no float code at all (re-read for M3.4), `#![forbid(unsafe_code)]`; the 3MF reader bounds its output with `decompress_to_vec_with_limit` |
 | `adler2` | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | `LICENSE-0BSD`, `LICENSE-MIT`, `LICENSE-APACHE` | yes | via miniz_oxide (checksum) | audited: no float code |
 | `roxmltree` | 0.21.2 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | import (SVG and 3MF: XML parsing; default features off, `std` and `positions` on) | audited: no float code, no hash maps, `#![forbid(unsafe_code)]`; DTDs refused (`allow_dtd: false`), node count capped. Its parser recurses per element level (about 300 levels overflow a 2 MiB debug stack), so `import::svg` and `import::threemf` reject deeper nesting with a linear pre-scan before parsing. Held at 0.21.1: 0.21.2 was less than two weeks old |
 | `simd-adler32` | 0.3.10 | MIT | `LICENSE.md` | yes | via fdeflate, miniz_oxide (checksum) | audited: no float code |
@@ -132,7 +132,7 @@ Notes:
   under its licence (`egui-icons.txt`). The owner allowed OFL-1.1 and the Ubuntu Font Licence for
   this crate only (`deny.toml` exceptions). These licences cover the font files, not the program
   that embeds them or anything it outputs; a binary release must ship the four licence texts
-  (docs/roadmap.md, "Open"). Fonts from `PATHCRAFT_FONTS_DIR` come before them (rule 8).
+  (`cargo xtask dist` packs them, with `egui-icons.txt`, under `licences/egui-fonts/`). Fonts from `PATHCRAFT_FONTS_DIR` come before them (rule 8).
 * **eframe's built-in window icon** (egui's logo, `eframe/data/icon.png`, MIT OR Apache-2.0
   with eframe) is compiled in but never shown: the app sets its own icon, drawn in code
   (`apps/pathcraft/src/icon.rs`).

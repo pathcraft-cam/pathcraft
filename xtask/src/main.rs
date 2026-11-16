@@ -11,6 +11,7 @@
 
 mod assets;
 mod corpus;
+mod dist;
 mod docs;
 mod layers;
 mod roadmap;
@@ -46,6 +47,10 @@ commands:
                    threads (architecture §10); --bless rewrites them (and the generated
                    corpus parts) for review; --wasi runs the comparison built for
                    wasm32-wasip1 under wasmtime
+  dist             the portable zip of this platform: both executables built in release mode
+                   with LICENSE-MIT, LICENSE-APACHE, NOTICE, ATTRIBUTION.md and the licences of
+                   egui's fonts, the packed CLI checked from an empty directory, written to
+                   <target>/dist/pathcraft-<version>-<host>.zip
   verify-corpus    run every corpus job through pathcraft-cli: no error, every metric meets
                    its floor, no floor lowered (oracle.md §5); writes target/corpus/report.json
   floors [--check | --raise]
@@ -77,6 +82,7 @@ fn main() -> ExitCode {
                 golden(&root, has(&args, "--bless"))
             }
         }),
+        Some("dist") => workspace_root().and_then(|root| dist::run(&root, &metadata(&root)?)),
         Some("verify-corpus") => workspace_root().and_then(|root| verify_corpus(&root)),
         Some("step-corpus") => workspace_root().and_then(|root| match step_corpus_gate(&root)? {
             step_corpus::Gate::Passed => Ok(()),

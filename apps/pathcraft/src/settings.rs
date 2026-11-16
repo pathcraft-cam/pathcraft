@@ -5,7 +5,8 @@
 //!
 //! The directory is `$PATHCRAFT_CONFIG_DIR` when set, else the platform's: `$XDG_CONFIG_HOME`
 //! or `~/.config` on Linux and the BSDs, `~/Library/Application Support` on macOS, `%APPDATA%`
-//! on Windows, each with `pathcraft` under it. It is made on the first write.
+//! on Windows, each with `pathcraft` under it ([`config_dir_from`]). It is made on the first
+//! write. The user's own machines are in its `machines/` (`pathcraft_mcp::library`).
 
 use crate::host::DesktopHost;
 use pathcraft_engine::Host;
@@ -14,42 +15,9 @@ use pathcraft_ui_egui::files::Settings;
 use std::path::Path;
 use std::path::PathBuf;
 
-/// The most examples listed.
-pub const MAX_EXAMPLES: usize = 64;
-
-/// An absolute directory from an environment variable; a relative one would depend on where
-/// the app was started, so it is not used.
-fn absolute_var(get: &dyn Fn(&str) -> Option<String>, name: &str) -> Option<PathBuf> {
-    get(name)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-}
-
-/// The configuration directory from the environment (`get` reads a variable).
-pub fn config_dir_from(get: &dyn Fn(&str) -> Option<String>) -> Result<PathBuf, String> {
-    if let Some(v) = get("PATHCRAFT_CONFIG_DIR").filter(|v| !v.is_empty()) {
-        let p = PathBuf::from(&v);
-        return if p.is_absolute() {
-            Ok(p)
-        } else {
-            Err(format!("PATHCRAFT_CONFIG_DIR {v} is not an absolute path"))
-        };
-    }
-    let base = if cfg!(windows) {
-        absolute_var(get, "APPDATA")
-    } else if cfg!(target_os = "macos") {
-        absolute_var(get, "HOME").map(|h| h.join("Library").join("Application Support"))
-    } else {
-        absolute_var(get, "XDG_CONFIG_HOME")
-            .or_else(|| absolute_var(get, "HOME").map(|h| h.join(".config")))
-    };
-    base.map(|b| b.join("pathcraft")).ok_or_else(|| {
-        "no configuration directory (no HOME, XDG_CONFIG_HOME or APPDATA); set \
-         PATHCRAFT_CONFIG_DIR"
-            .to_owned()
-    })
-}
+/// The configuration directory from the environment (`get` reads a variable); the CLI's user
+/// machines are looked up in the same one (`pathcraft_mcp::library`).
+pub use pathcraft_mcp::library::config_dir_from;
 
 /// The settings files in a directory, through the desktop host.
 pub struct ConfigStore {
@@ -93,65 +61,28 @@ impl Settings for ConfigStore {
             .map_err(|e| format!("{path}: {e}"))
     }
 
+    /// A built-in example is there whenever its file is in the binary.
     fn exists(&self, path: &str) -> bool {
-        Path::new(path).is_file()
+        match path.strip_prefix(pathcraft_mcp::library::BUILTIN) {
+            Some(rest) => pathcraft_mcp::library::builtin_file(rest).is_some(),
+            None => Path::new(path).is_file(),
+        }
     }
 }
 
-/// The examples: every directory of `$PATHCRAFT_EXAMPLES`, else of `./corpus` (the
-/// repository's corpus, whose parts are generated in code, D50), that holds a `job.json`, in
-/// name order, at most [`MAX_EXAMPLES`]. With none, why.
+/// The start screen's examples (`pathcraft_mcp::library::examples`): the jobs of
+/// `$PATHCRAFT_EXAMPLES` when it is set, else the built-in ones. With none, why.
 pub fn examples(given: Option<String>) -> (Vec<Example>, Option<String>) {
-    let (dir, from) = match given.filter(|g| !g.is_empty()) {
-        Some(g) => (PathBuf::from(g), "PATHCRAFT_EXAMPLES"),
-        None => (PathBuf::from("corpus"), "the corpus directory"),
-    };
-    let none = |why: String| {
-        (
-            Vec::new(),
-            Some(format!(
-                "No examples: {why}. Set PATHCRAFT_EXAMPLES to the corpus directory of a \
-                 PathCraft checkout."
-            )),
-        )
-    };
-    let dir = match std::fs::canonicalize(&dir) {
-        Ok(d) => d,
-        Err(e) => return none(format!("{from} {}: {e}", dir.display())),
-    };
-    let mut jobs: Vec<(String, PathBuf)> = match std::fs::read_dir(&dir) {
-        Ok(rd) => rd
-            .filter_map(|e| e.ok())
-            .filter_map(|e| {
-                let job = e.path().join("job.json");
-                let name = e.file_name().into_string().ok()?;
-                job.is_file().then_some((name, job))
-            })
-            .collect(),
-        Err(e) => return none(format!("{}: {e}", dir.display())),
-    };
-    jobs.sort();
-    jobs.truncate(MAX_EXAMPLES);
-    let list: Vec<Example> = jobs
+    let (list, note) = pathcraft_mcp::library::examples(given);
+    let list = list
         .into_iter()
-        .filter_map(|(name, job)| {
-            let path = job.to_str()?.to_owned();
-            let notes = pathcraft_mcp::host::read_capped(&job)
-                .ok()
-                .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-                .and_then(|v| v["meta"]["notes"].as_str().map(str::to_owned))
-                .unwrap_or_default();
-            Some(Example {
-                name,
-                job: path,
-                notes,
-            })
+        .map(|e| Example {
+            name: e.name,
+            job: e.job,
+            notes: e.notes,
         })
         .collect();
-    if list.is_empty() {
-        return none(format!("{} holds no job.json", dir.display()));
-    }
-    (list, None)
+    (list, note)
 }
 
 #[cfg(test)]

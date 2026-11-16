@@ -546,3 +546,59 @@ fn the_overlay_cancels_on_the_engine_thread() {
     drop(h);
     thread.finish(std::time::Duration::from_secs(5)).unwrap();
 }
+
+/// Start anywhere (M5.28): with no `--machines`, no `PATHCRAFT_*` variable and an empty
+/// configuration directory, the app has the built-in machine library and examples, and the
+/// start screen's pocket example opens from the binary and runs to a verified program; *Save*
+/// of a built-in example is refused (the file is the binary's), never written.
+#[test]
+fn the_built_in_examples_open_from_any_directory() {
+    let config = std::env::temp_dir().join(format!("pathcraft-anywhere-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&config);
+    std::fs::create_dir_all(&config).unwrap();
+    let cfg = config.to_str().unwrap().to_owned();
+    let env = move |k: &str| (k == "PATHCRAFT_CONFIG_DIR").then(|| cfg.clone());
+    let (machines, sources, notices) = library(None, &env);
+    assert!(notices.is_empty(), "{notices:?}");
+    assert!(machines.contains_key("generic-grbl-300x300"));
+    let (examples, note) = settings::examples(None);
+    assert_eq!(note, None);
+    let pocket = examples
+        .iter()
+        .find(|e| e.name == "07-pocket-rect")
+        .unwrap()
+        .clone();
+    assert_eq!(pocket.job, "builtin:examples/07-pocket-rect/job.json");
+    let store = settings::ConfigStore::new(config.clone());
+    assert!(pathcraft_ui_egui::files::Settings::exists(
+        &store,
+        &pocket.job
+    ));
+    assert!(!pathcraft_ui_egui::files::Settings::exists(
+        &store,
+        "builtin:examples/07-pocket-rect/nope.json"
+    ));
+
+    let mut engine = GuardedEngine {
+        registry: Registry::new(),
+        ctx: engine_ctx(machines, sources),
+    };
+    let opened = engine
+        .invoke("job.open", json!({ "path": pocket.job }))
+        .unwrap();
+    assert_eq!(
+        opened["value"]["job"]["meta"]["name"],
+        json!("07-pocket-rect")
+    );
+    let out = config.join("pocket.nc");
+    let run = engine
+        .invoke(
+            "job.run",
+            json!({ "path": pocket.job, "output": out.to_str().unwrap() }),
+        )
+        .unwrap();
+    assert_eq!(run["value"]["report"]["pass"], json!(true), "{run}");
+    let err = engine.invoke("job.save", json!({})).unwrap_err();
+    assert!(err.message.contains("read-only"), "{err:?}");
+    std::fs::remove_dir_all(&config).unwrap();
+}
