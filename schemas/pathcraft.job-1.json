@@ -11,6 +11,13 @@
         "null"
       ]
     },
+    "lasers": {
+      "description": "The job's laser heads. An operation's `tool` names a tool or a laser, so the two lists\nshare their ids. Default: none.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/LaserEntry"
+      }
+    },
     "machine": {
       "$ref": "#/$defs/MachineSel"
     },
@@ -848,6 +855,59 @@
         "tool_side"
       ]
     },
+    "Laser": {
+      "description": "A laser head (module docs). Lengths are mm; power is a fraction of the machine's full power.",
+      "type": "object",
+      "properties": {
+        "focus_distance": {
+          "description": "Distance from the head's lowest point to the focus, along the beam (mm).",
+          "type": "number",
+          "format": "double"
+        },
+        "name": {
+          "type": "string"
+        },
+        "power_max": {
+          "description": "Highest power of a burning move, as a fraction of full power (0 to 1). Default: 1.",
+          "type": "number",
+          "format": "double"
+        },
+        "power_min": {
+          "description": "Lowest power of a burning move, as a fraction of full power (0 to 1). Default: 0.",
+          "type": "number",
+          "format": "double"
+        },
+        "spot_d": {
+          "description": "Diameter of the beam's spot at its focus (mm): the width of the track it burns.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "spot_d",
+        "focus_distance"
+      ]
+    },
+    "LaserEntry": {
+      "description": "A laser head of the job: the laser's data under the id operations name it by.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Unique among the job's tools and lasers.",
+          "type": "string"
+        },
+        "laser": {
+          "$ref": "#/$defs/Laser"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "laser"
+      ]
+    },
     "Lead": {
       "oneOf": [
         {
@@ -964,6 +1024,17 @@
         },
         "kinematics": {
           "$ref": "#/$defs/Kinematics"
+        },
+        "laser": {
+          "description": "The machine's laser, when it has one. Default: none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MachineLaser"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "name": {
           "type": "string"
@@ -1082,6 +1153,31 @@
         "max_cut",
         "max_plunge",
         "rapid_estimate"
+      ]
+    },
+    "MachineLaser": {
+      "description": "A machine's laser: how its controller is told the beam's power, and the power it may be\ntold. Power is a fraction of full power from 0 to 1 (`pathcraft_tool::Laser`, module docs);\na move's power has to lie in this range and in the laser head's.",
+      "type": "object",
+      "properties": {
+        "power_max": {
+          "description": "Highest power of a burning move, as a fraction of full power (0 to 1). Default: 1.",
+          "type": "number",
+          "format": "double"
+        },
+        "power_min": {
+          "description": "Lowest power of a burning move, as a fraction of full power (0 to 1). Default: 0.",
+          "type": "number",
+          "format": "double"
+        },
+        "s_full": {
+          "description": "The S value that commands full power, as the controller is set up (GRBL's `$30`). A post\nwrites a power as that fraction of it.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "s_full"
       ]
     },
     "MachineSel": {
@@ -1336,7 +1432,7 @@
           "default": ""
         },
         "tool": {
-          "description": "A `tools[].id`.",
+          "description": "A `tools[].id`, or a `lasers[].id` for a laser operation.",
           "type": "string"
         },
         "tool_axis": {

@@ -1,4 +1,4 @@
-//! Cutter and holder data and the cutter profile function.
+//! Cutter and holder data and the cutter profile function; a laser head's data (`laser`).
 //!
 //! Lengths are mm along the tool axis from the tip, angles are degrees (data-file convention,
 //! architecture §3). `Cutter::profile` is the one description of a cutter's shape that strategies
@@ -20,6 +20,12 @@
     clippy::unimplemented
 )]
 
+mod laser;
+
+pub use laser::Laser;
+pub use laser::LaserError;
+pub use laser::check_power_range;
+pub use laser::power_in_range;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;

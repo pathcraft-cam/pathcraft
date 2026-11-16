@@ -152,6 +152,13 @@ impl Job {
         if let Err(m) = check_id(to) {
             return Err(DataError::at(code::INVALID_VALUE, at, m));
         }
+        if kind == ItemKind::Tool && self.laser(to).is_some() {
+            return Err(DataError::at(
+                code::DUPLICATE_ID,
+                at,
+                format!("the job has a laser `{to}` already; tools and lasers share their ids"),
+            ));
+        }
         if self.id_pointer(kind, to).is_some() {
             return Err(DataError::at(
                 code::DUPLICATE_ID,

@@ -701,6 +701,7 @@ fn chain(
         lead_room,
         line_room,
         feed_scale: Vec::new(),
+        power: Vec::new(),
     })
 }
 

@@ -2,7 +2,7 @@
 //!
 //! A small format of its own beside the job: the tools a user keeps from job to job, each the
 //! job's tool entry (`id`, the physical tool, feed presets per material) with a demo mark and
-//! free-text notes. A tool added to a job is copied into the job's tool list
+//! free-text notes; a laser head likewise (`lasers`, in the tools' id space). A tool added to a job is copied into the job's tool list
 //! ([`LibraryTool::entry`]), so a job stays complete on its own; a job's tool is saved back with
 //! [`LibraryTool::from_entry`]. The front end keeps the file (the desktop app in the user's
 //! configuration directory) and imports and exports copies of it; this crate only reads,
@@ -17,15 +17,18 @@
 
 use crate::DataError;
 use crate::FeedPreset;
+use crate::LaserEntry;
 use crate::ToolEntry;
 use crate::error::check_schema;
 use crate::error::code;
 use crate::error::ptr;
 use crate::job::is_false;
 use crate::validate::id_problem;
+use crate::validate::laser_problem;
 use crate::validate::tool_problems;
 use pathcraft_tool::Cutter;
 use pathcraft_tool::HolderSection;
+use pathcraft_tool::Laser;
 use pathcraft_tool::Tool;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -55,6 +58,46 @@ pub struct ToolLibrary {
     pub schema: String,
     /// The tools, in the order the user keeps them; ids are unique.
     pub tools: Vec<LibraryTool>,
+    /// The laser heads, in the order the user keeps them; ids are unique among tools and
+    /// lasers. Default: none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lasers: Vec<LibraryLaser>,
+}
+
+/// One laser of the library: a job's laser entry (`id`, `laser`) with a demo mark and notes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LibraryLaser {
+    /// Unique in the library; the laser keeps it in a job when no job tool or laser has it yet.
+    pub id: String,
+    pub laser: Laser,
+    /// Demo data: a laser PathCraft ships for trying it out, not a product's data. Default:
+    /// false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub demo: bool,
+    /// Free text: where the data come from, what the laser is for. Default: empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notes: String,
+}
+
+impl LibraryLaser {
+    /// The laser as a job's laser entry. The library's notes and demo mark stay in the library.
+    pub fn entry(&self) -> LaserEntry {
+        LaserEntry {
+            id: self.id.clone(),
+            laser: self.laser.clone(),
+        }
+    }
+
+    /// A job's laser entry as a library laser of the user's: not demo data, no notes.
+    pub fn from_entry(entry: LaserEntry) -> LibraryLaser {
+        LibraryLaser {
+            id: entry.id,
+            laser: entry.laser,
+            demo: false,
+            notes: String::new(),
+        }
+    }
 }
 
 /// One tool of the library: a job's tool entry (`id`, `tool`, `presets`) with a demo mark and
@@ -232,6 +275,7 @@ impl Default for ToolLibrary {
             json_schema: None,
             schema: TOOLS_SCHEMA.to_owned(),
             tools: Vec::new(),
+            lasers: Vec::new(),
         }
     }
 }
@@ -280,6 +324,17 @@ impl ToolLibrary {
             ));
             return errs;
         }
+        if self.lasers.len() > MAX_LIBRARY_TOOLS {
+            errs.push(DataError::at(
+                code::TOO_LARGE,
+                "/lasers",
+                format!(
+                    "{} lasers; a library holds at most {MAX_LIBRARY_TOOLS}",
+                    self.lasers.len()
+                ),
+            ));
+            return errs;
+        }
         let mut ids = BTreeSet::new();
         for (i, t) in self.tools.iter().enumerate() {
             let at = ptr("/tools", i);
@@ -300,6 +355,11 @@ impl ToolLibrary {
             let tool = t.tool.in_job(t.tool.number.unwrap_or(1));
             errs.extend(tool_problems(&at, &tool, &t.presets));
         }
+        for (i, l) in self.lasers.iter().enumerate() {
+            let at = ptr("/lasers", i);
+            errs.extend(id_problem(ptr(&at, "id"), &l.id, &mut ids, "tool"));
+            errs.extend(laser_problem(&at, &l.laser));
+        }
         errs
     }
 
@@ -312,5 +372,9 @@ impl ToolLibrary {
 
     pub fn tool(&self, id: &str) -> Option<&LibraryTool> {
         self.tools.iter().find(|t| t.id == id)
+    }
+
+    pub fn laser(&self, id: &str) -> Option<&LibraryLaser> {
+        self.lasers.iter().find(|l| l.id == id)
     }
 }
