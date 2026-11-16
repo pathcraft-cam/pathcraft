@@ -19,7 +19,13 @@
 //! A node is *blocked* at a level when the base cutter's location there lies above the level's
 //! limit; the border nodes count as blocked, so every loop closes inside the net. Loops run
 //! with the blocked side on their left.
+//!
+//! Tracing a level's contours is a long step on a fine net, so `Net::contours` checks the
+//! command's cancellation token before each row of cells and before each crossing it locates (a
+//! search of some dozens of drops; M2e.9); a check only reads the token, so an uncancelled trace
+//! is the same with or without it.
 
+use pathcraft_geom::Cancel;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::Vec3;
 use pathcraft_mesh::Contact;
@@ -321,11 +327,19 @@ impl Net {
 
     /// The closed contours of the level at `limit`, each with the blocked side on its left, as
     /// points free for the vertex cutter beside the boundary, in the order of their first edge.
-    pub fn contours(&self, cut: &Cutters, limit: f64) -> Result<Vec<Vec<Vec2>>, PlaceError> {
+    /// `cancel` is checked before each row of cells and before each crossing is located.
+    pub fn contours(
+        &self,
+        cut: &Cutters,
+        limit: f64,
+        cancel: &Cancel,
+    ) -> Result<Vec<Vec<Vec2>>, PlaceError> {
+        let stop = |_| PlaceError::Cancelled;
         // Contour segments, from the edge where the blocked side is left behind (going
         // counter-clockwise round the cell) to the edge where it is met again.
         let mut next: BTreeMap<usize, usize> = BTreeMap::new();
         for j in 0..self.ny {
+            cancel.check().map_err(stop)?;
             for i in 0..self.nx {
                 let bl = Net::corners(i, j).map(|(a, b)| self.value(a, b) > limit);
                 if bl.iter().all(|&b| b) || bl.iter().all(|&b| !b) {
@@ -379,6 +393,7 @@ impl Net {
                 let p = match points.get(&e) {
                     Some(&p) => p,
                     None => {
+                        cancel.check().map_err(stop)?;
                         let p = self.crossing(cut, e, limit)?;
                         points.insert(e, p);
                         p
