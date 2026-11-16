@@ -462,10 +462,12 @@ impl Shell {
         // The state stays in view; what it means and what to do, in its tooltip (M2d.3).
         theme::icon_text(ui, st.icon, st.color, format!("Status: {}", st.text)).on_hover_text(what);
         ui.add_space(theme::space::XS);
-        let files: Vec<(u64, usize)> = self
-            .program_files(id)
-            .iter()
-            .map(|(tool, text)| (*tool, text.lines().count()))
+        // Each file by the name `job.run` gives it (`T1`, or `1.T1` when a tool comes back).
+        let files: Vec<(String, usize)> = self
+            .program_file_names(id)
+            .into_iter()
+            .zip(self.program_files(id))
+            .map(|(name, (_, text))| (name, text.lines().count()))
             .collect();
         theme::group_with(ui, Some(Icon::Program), "G-code", |ui| {
             if files.is_empty() {
@@ -474,8 +476,8 @@ impl Shell {
                     "No program: nothing calculated, or the calculation failed.",
                 );
             }
-            for (tool, lines) in &files {
-                theme::label(ui, format!("T{tool}: {lines} lines"));
+            for (name, lines) in &files {
+                theme::label(ui, format!("{name}: {lines} lines"));
             }
         });
         let block = self.export_block();

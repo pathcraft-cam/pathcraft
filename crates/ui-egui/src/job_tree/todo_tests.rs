@@ -450,6 +450,7 @@ fn a_failure_naming_no_operation_stays_on_all() {
         op: op.map(str::to_owned),
         point: None,
         gcode: None,
+        file: None,
         place: None,
     };
     let fail = |h: &mut Harness<'_, Shell>, f: Finding| {

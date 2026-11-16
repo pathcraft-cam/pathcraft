@@ -5055,6 +5055,10 @@
               "minimum": 0,
               "type": "integer"
             },
+            "name": {
+              "description": "The file's name, the one rule for naming a program's files: `T1`, `T2`, … when every\ntool has one file; `1.T1`, `2.T2`, `3.T1` when a tool comes back. The oracle's report\n(`report.files[].name`) and the written path (`out.<name>.nc`, when there are several\nfiles) use it too.",
+              "type": "string"
+            },
             "path": {
               "description": "Where it was written, when `output` was given.",
               "type": [
@@ -5079,6 +5083,7 @@
             }
           },
           "required": [
+            "name",
             "tool",
             "sha256",
             "lines"
@@ -15907,11 +15912,16 @@
               "format": "uint",
               "minimum": 0,
               "type": "integer"
+            },
+            "name": {
+              "description": "That file's name, as `job.run`'s result names it (`files[].name`).",
+              "type": "string"
             }
           },
           "required": [
             "first",
-            "file"
+            "file",
+            "name"
           ],
           "type": "object"
         },

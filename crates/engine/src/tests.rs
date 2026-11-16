@@ -1560,7 +1560,7 @@ fn view_scene_names_each_segments_gcode_line_and_each_curves_chords() {
     let t = &s["toolpath"];
     let n = t["segments"].as_u64().unwrap() as usize;
     let g = &t["gcode"];
-    assert_eq!(g["files"], json!([{ "first": 0, "file": 0 }]));
+    assert_eq!(g["files"], json!([{ "first": 0, "file": 0, "name": "T1" }]));
     let lines = u32s(&g["lines_u32"]);
     assert_eq!(lines.len(), n);
     // Every segment's line is a motion line of the posted file, in program order.
@@ -1867,6 +1867,16 @@ fn a_job_that_comes_back_to_a_tool_writes_every_file_to_its_own_path() {
     assert_eq!(tools, [1, 2, 1]);
     let paths: Vec<&str> = files.iter().map(|f| f["path"].as_str().unwrap()).collect();
     assert_eq!(paths, ["c/out.1.T1.nc", "c/out.2.T2.nc", "c/out.3.T1.nc"]);
+    // Each file carries the name its path and the report use, for the front ends to show.
+    let names: Vec<&str> = files.iter().map(|f| f["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["1.T1", "2.T2", "3.T1"]);
+    let reported: Vec<&str> = v["value"]["report"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(reported, names);
     let disk = disk.borrow();
     let written: Vec<&String> = disk.keys().filter(|k| k.starts_with("c/out")).collect();
     assert_eq!(
@@ -1902,11 +1912,9 @@ fn the_files_of_a_two_tool_job_keep_their_names() {
             json!({ "path": "c/job.json", "output": "c/out.nc" }),
         )
         .unwrap();
-    let paths: Vec<&str> = v["value"]["files"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|f| f["path"].as_str().unwrap())
-        .collect();
+    let files = v["value"]["files"].as_array().unwrap();
+    let paths: Vec<&str> = files.iter().map(|f| f["path"].as_str().unwrap()).collect();
     assert_eq!(paths, ["c/out.T1.nc", "c/out.T2.nc"]);
+    let names: Vec<&str> = files.iter().map(|f| f["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["T1", "T2"]);
 }

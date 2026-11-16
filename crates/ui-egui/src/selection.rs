@@ -150,9 +150,13 @@ impl Shell {
         if s.op.as_deref() != Some(id) {
             return None;
         }
-        Some(match s.line {
-            Some((_, line)) => format!("Picked segment {} · G-code line {line}", s.index),
-            None => format!("Picked segment {}", s.index),
+        // Its file by the name `job.run` gives it, where the scene says.
+        Some(match (s.line, &s.file) {
+            (Some((_, line)), Some(file)) => {
+                format!("Picked segment {} · G-code {file} line {line}", s.index)
+            }
+            (Some((_, line)), None) => format!("Picked segment {} · G-code line {line}", s.index),
+            (None, _) => format!("Picked segment {}", s.index),
         })
     }
 }
