@@ -1720,6 +1720,9 @@ fn posted_programs_read_back_as_their_ir() {
                                 e.name
                             );
                         }
+                        MoveKind::Beam { .. } => {
+                            panic!("{}: {at}: a beam move in a spindle job", e.name)
+                        }
                     }
                     matched += 1;
                     break;

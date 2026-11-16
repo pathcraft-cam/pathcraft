@@ -518,6 +518,27 @@ Each operation decides which cutters it takes and refuses the others with `unsup
 flat floor at the tip and a vertical wall at the radius, which a rounded tip would not cut. The
 3D operations take flat, ball and bull-nose end mills. The oracle simulates all three (§8).
 
+**Lasers.** A laser head is a kind of tool of its own, `pathcraft_tool::Laser`
+(`crates/tool/src/laser.rs`), not a cutter kind: it has no flutes, shank, T number or ramp
+limit, and a cutter has no beam. A job and the tool library list lasers in `lasers`, beside
+`tools` and in the same id space, so an operation's `tool` names either:
+`{"id": "diode", "laser": {"name": "5 W diode", "spot_d": 0.2, "focus_distance": 20}}`.
+
+* **Tool point.** A laser's tool point is the beam's focus, and its tool axis points from the
+  focus back along the beam. A path at focus on a surface has its poses on that surface,
+  whatever the axis; work out of focus moves the tool point along the axis. `focus_distance` is
+  how far the head's lowest point stays from the tool point.
+* **Power** is a fraction of the machine's full power from 0 (the beam off) to 1, in the tool,
+  the machine, the strategy output and the IR. It is what a controller commands (a PWM duty
+  cycle), so it needs no calibration, and only the post scales it, to the S value of the
+  machine's `laser.s_full` (§5). The laser's `power_min` and `power_max` and the machine's
+  bound the power of a burning move; 0 is always in range, and nothing is clamped.
+* **One head per operation.** Every operation kind works with the spindle or with the laser
+  (`OpKind::head`). A spindle operation given a laser, and a laser operation given a cutter,
+  are `unsupported` at the operation's `tool`, from `Job::validate` and from the strategies'
+  `Context::from_job` (`crates/job/src/head.rs`). Every operation kind there is works with the
+  spindle.
+
 `measured_d` is PathCraft's answer to controller wear compensation. To hold a dimension as the
 tool wears, the operator measures the cutter, enters the value and re-posts. Strategies, post
 and oracle all use the same effective diameter, so the verified path is the cut path (a
@@ -566,7 +587,9 @@ Chain    { points: [Vec3],            # tool-tip positions; entered at points[0]
            waste: Option<Side>,       # side of the travel where a lead may go
            lead_room: [f64; 2],       # largest lead-arc radius at the first and last move
            line_room: [f64; 2],       # longest straight lead before the first, after the last move
-           feed_scale: [f64] }        # factor on the cut feed per move; empty: 1.0 for every move
+           feed_scale: [f64],         # factor on the cut feed per move; empty: 1.0 for every move
+           power: [f64] }             # a laser's beam power per move, 0 to 1 of full power;
+                                      # empty: a cutter's chain
 ```
 
 A move's feed is the operation's cut feed times its `feed_scale`; entries, leads and links keep
@@ -577,6 +600,10 @@ first capped move. Feed modulation (`strategy::feed`, after Bae et al. 2003) set
 that each move's largest chip, from its highest engagement on the material it cuts, is the chip
 of a straight cut at the operation's stepover, within 0.2 to 3 times the cut feed; a bound that
 binds is the diagnostic `feed_scale_bound`. It changes no path, only feeds.
+
+A laser's chain gives a `power` for each of its moves (0: the beam off, as on a raster line's
+overscan), and its points are the beam's focus (§3 "Tool"). Linking never drops a power: it
+returns `unsupported` for a chain that has one until it links laser work (M5.13).
 
 The strategy measures, linking decides: a strategy reports the room it knows about
 (`entry_room`, `lead_room`, `line_room`, `waste`), and linking chooses the entry, leads and order
@@ -625,6 +652,7 @@ Item =
   | Spindle    { rpm: f64, dir: Cw | Ccw | Off }
   | Coolant    { flood: bool, mist: bool }
   | Dwell      { seconds: f64 }
+  | Laser      { tool: ToolId, mode: Dynamic | Constant | Off }   # arms or disarms a laser
   | Move(Move)
   | Reorient { axis: UnitVec3, hint: [JointHint] }   # indexed rotation; starts and ends on the clearance surface
   | Cycle(DrillCycle)          # high level; post emits G81/G83 or expands to G0/G1
@@ -632,7 +660,8 @@ Item =
   | Comment(String)            # ASCII-sanitised by the post
 
 Move {
-  kind:  Rapid | Feed { f: f64, class: Cut | Plunge | Ramp | LeadIn | LeadOut | Link },
+  kind:  Rapid | Feed { f: f64, class: Cut | Plunge | Ramp | LeadIn | LeadOut | Link }
+       | Beam { f: f64, power: f64 },              # a laser's feed move; power 0 to 1 of full power
   shape: Line | Arc { center: Vec3, normal: UnitVec3, ccw: bool, turns: u32 },   # helix = arc with Δ along normal;
                                                      # start = end in the plane: a full turn (as in G-code)
   to:    Pose { p: Vec3, axis: UnitVec3 },
@@ -647,6 +676,13 @@ DrillCycle { holes: [Vec3], r_plane: f64, depth: f64, peck: Option<f64>, dwell: 
 * **Feed `f`** is the tool-tip speed relative to the workpiece, in mm/min, for every move. Posts
   convert it to what the controller needs: plain `F` for moves without rotary motion, inverse
   time (`G93`) or the dialect's rotary feed mode otherwise.
+* **Laser work.** `Laser` puts the laser `tool` (an id of the job's `lasers`) in the cutter's
+  place until the next `ToolChange`, and arms or disarms it: `Dynamic` scales the power with the
+  actual speed along the path, so the beam is off at rest (GRBL's M4 in laser mode); `Constant`
+  holds it whatever the speed (M3). A laser's feed moves are `Beam` moves with their `power`
+  (§3 "Tool": a fraction of full power, 0 the beam off), and its rapids never burn. Its poses
+  are the beam's focus. A post that does not write laser work returns `unsupported` for a
+  program that holds any; every dialect there is does (the laser dialect is M5.12).
 * **Interpolation.** A `Line` moves the tip on a straight line in the workpiece frame while the
   tool axis turns along the great circle from the start axis to `to.axis`. Controllers interpolate
   *joints* linearly, which is a different path once a rotary joint moves. The post subdivides such
@@ -655,7 +691,11 @@ DrillCycle { holes: [Vec3], r_plane: f64, depth: f64, peck: Option<f64>, dwell: 
 
 Invariants (checked by `ir::validate`, which runs in debug and in the pipeline):
 
-1. The first `Move` is preceded by a `ToolChange` and a `Spindle` (unless the tool is a drag tool).
+1. The first `Move` is preceded by a `ToolChange` and a `Spindle` (unless the tool is a drag
+   tool), or by a `Laser`. A laser and a spindle never mix: no `Laser` while the spindle runs,
+   no `Spindle`, `Feed` move or `Cycle` with a laser in the cutter's place, no `ToolChange`
+   under an armed laser. A `Beam` move needs an armed laser, and the program ends with the
+   laser disarmed.
 2. `axis_mode` constrains the axis: `Fixed` ⇒ the axis is constant in the block. `Indexed` ⇒ it
    changes only through `Reorient`. `Simultaneous` ⇒ it may change on any move.
    **v1 accepts only `Fixed` with `axis == +Z` and empty hints.** Anything else returns
@@ -665,7 +705,7 @@ Invariants (checked by `ir::validate`, which runs in debug and in the pipeline):
    `normal` is ±`axis` (the arc lies in the plane normal to the tool axis). The post emits G17
    when inverse kinematics maps that plane to the machine XY plane; otherwise it linearises the
    arc, or rejects it.
-4. All numbers are finite. Feeds are > 0.
+4. All numbers are finite. Feeds are > 0. A `Beam` move's power is within 0 to 1.
 5. `class` is informational (preview colours, feed overrides, statistics). It never changes
    the motion.
 
@@ -719,6 +759,11 @@ with a 4th axis along X adds one axis and names it on the part side:
     A wrong physical zero is the one risk the oracle cannot see.
   * The oracle verifies a split job as one sequence on one stock model ([oracle.md](oracle.md) §1).
   See the tool-change rule in [gcode.md](gcode.md) §1.
+* `laser` is optional: a machine that has a laser says how its controller is told the beam's
+  power. `s_full` is the S value that commands full power, as the controller is set up (GRBL's
+  `$30`); a post writes a move's power (§3 "Tool") as that fraction of it. `power_min` and
+  `power_max` (defaults 0 and 1) bound the power of a burning move on this machine:
+  `"laser": { "s_full": 1000 }`.
 * `wcs_hint` is optional. When present, the oracle checks the machine envelope in absolute
   machine coordinates. When absent, it checks only the *span* of the program against the axis
   travel and says so in the report.

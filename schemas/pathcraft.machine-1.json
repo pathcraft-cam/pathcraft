@@ -29,6 +29,17 @@
     "kinematics": {
       "$ref": "#/$defs/Kinematics"
     },
+    "laser": {
+      "description": "The machine's laser, when it has one. Default: none.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MachineLaser"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "name": {
       "type": "string"
     },
@@ -308,6 +319,31 @@
         "max_cut",
         "max_plunge",
         "rapid_estimate"
+      ]
+    },
+    "MachineLaser": {
+      "description": "A machine's laser: how its controller is told the beam's power, and the power it may be\ntold. Power is a fraction of full power from 0 to 1 (`pathcraft_tool::Laser`, module docs);\na move's power has to lie in this range and in the laser head's.",
+      "type": "object",
+      "properties": {
+        "power_max": {
+          "description": "Highest power of a burning move, as a fraction of full power (0 to 1). Default: 1.",
+          "type": "number",
+          "format": "double"
+        },
+        "power_min": {
+          "description": "Lowest power of a burning move, as a fraction of full power (0 to 1). Default: 0.",
+          "type": "number",
+          "format": "double"
+        },
+        "s_full": {
+          "description": "The S value that commands full power, as the controller is set up (GRBL's `$30`). A post\nwrites a power as that fraction of it.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "s_full"
       ]
     },
     "RotaryRange": {

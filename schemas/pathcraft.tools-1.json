@@ -11,6 +11,13 @@
         "null"
       ]
     },
+    "lasers": {
+      "description": "The laser heads, in the order the user keeps them; ids are unique among tools and\nlasers. Default: none.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/LibraryLaser"
+      }
+    },
     "schema": {
       "description": "Always `pathcraft.tools/1`.",
       "type": "string"
@@ -169,6 +176,67 @@
         "z1",
         "d0",
         "d1"
+      ]
+    },
+    "Laser": {
+      "description": "A laser head (module docs). Lengths are mm; power is a fraction of the machine's full power.",
+      "type": "object",
+      "properties": {
+        "focus_distance": {
+          "description": "Distance from the head's lowest point to the focus, along the beam (mm).",
+          "type": "number",
+          "format": "double"
+        },
+        "name": {
+          "type": "string"
+        },
+        "power_max": {
+          "description": "Highest power of a burning move, as a fraction of full power (0 to 1). Default: 1.",
+          "type": "number",
+          "format": "double"
+        },
+        "power_min": {
+          "description": "Lowest power of a burning move, as a fraction of full power (0 to 1). Default: 0.",
+          "type": "number",
+          "format": "double"
+        },
+        "spot_d": {
+          "description": "Diameter of the beam's spot at its focus (mm): the width of the track it burns.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "spot_d",
+        "focus_distance"
+      ]
+    },
+    "LibraryLaser": {
+      "description": "One laser of the library: a job's laser entry (`id`, `laser`) with a demo mark and notes.",
+      "type": "object",
+      "properties": {
+        "demo": {
+          "description": "Demo data: a laser PathCraft ships for trying it out, not a product's data. Default:\nfalse.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "Unique in the library; the laser keeps it in a job when no job tool or laser has it yet.",
+          "type": "string"
+        },
+        "laser": {
+          "$ref": "#/$defs/Laser"
+        },
+        "notes": {
+          "description": "Free text: where the data come from, what the laser is for. Default: empty.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "laser"
       ]
     },
     "LibraryTool": {

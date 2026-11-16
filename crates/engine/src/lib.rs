@@ -479,4 +479,6 @@ mod rest_tests;
 #[cfg(test)]
 mod cancel_tests;
 #[cfg(test)]
+mod laser_tests;
+#[cfg(test)]
 mod reuse_tests;

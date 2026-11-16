@@ -272,6 +272,52 @@ impl Writer<'_> {
     }
 }
 
+/// The error of laser work in a program: no dialect writes it yet, and a beam's power is never
+/// dropped to post its moves as a spindle's (AGENTS.md rule 2).
+fn no_laser(d: &Dialect) -> PostError {
+    err(
+        code::UNSUPPORTED,
+        format!(
+            "dialect {} has no laser output: the program arms a laser or gives a move a beam \
+             power, which only a laser dialect can write (roadmap M5.12)",
+            d.id
+        ),
+    )
+}
+
+/// Refuses a program with laser work (an `Item::Laser`, a `MoveKind::Beam`), at its first such
+/// item, before anything is written.
+fn refuse_laser(program: &Program, d: &Dialect) -> Result<(), PostError> {
+    for (b, block) in program.blocks.iter().enumerate() {
+        for (i, item) in block.items.iter().enumerate() {
+            let laser = match item {
+                Item::Laser { .. } => true,
+                Item::Move(mv) => match mv.kind {
+                    MoveKind::Beam { .. } => true,
+                    MoveKind::Rapid | MoveKind::Feed { .. } => false,
+                },
+                Item::ToolChange { .. }
+                | Item::Spindle { .. }
+                | Item::Coolant { .. }
+                | Item::Dwell { .. }
+                | Item::Reorient { .. }
+                | Item::Cycle(_)
+                | Item::Pause { .. }
+                | Item::Comment(_) => false,
+            };
+            if laser {
+                return Err(PostError {
+                    op_id: Some(block.source.op_id.clone()),
+                    block: Some(b),
+                    item: Some(i),
+                    ..no_laser(d)
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Posts `input.program`. Returns one file per tool change for split-file tool changes.
 pub fn post(input: &PostInput<'_>) -> Result<Vec<PostedFile>, PostError> {
     post_mapped(input).map(|p| p.files)
@@ -292,6 +338,7 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
             message: e.map_or_else(String::new, |e| e.message),
         }
     })?;
+    refuse_laser(input.program, d)?;
     match (m.tool_change.procedure, d.tool_change) {
         (ToolChangeProcedure::SplitFiles, _) => {}
         (ToolChangeProcedure::M6 | ToolChangeProcedure::M6ThenProbe, _) if !d.supports.m6 => {
@@ -495,6 +542,7 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
                         code::UNSUPPORTED_AXIS_MODE,
                         "reorientation needs rotary output (M6)",
                     )),
+                    Item::Laser { .. } => Err(no_laser(d)),
                     Item::Move(mv) => write_move(&mc, out, &mut joints, &mut at, mv),
                 }
             })();
@@ -671,6 +719,7 @@ fn write_move(
                 rapid_to(c, out, c.xyz(&next), at.p.z.min(mv.to.p.z), force)?;
             }
             MoveKind::Feed { f, .. } => feed_to(c, out, f, c.xyz(&next))?,
+            MoveKind::Beam { .. } => return Err(no_laser(out.d)),
         },
         Shape::Arc {
             center,
@@ -678,11 +727,15 @@ fn write_move(
             ccw,
             turns,
         } => {
-            let MoveKind::Feed { f, .. } = mv.kind else {
-                return Err(err(
-                    code::UNSUPPORTED,
-                    "a rapid move cannot be an arc (G0 moves on straight lines)",
-                ));
+            let f = match mv.kind {
+                MoveKind::Feed { f, .. } => f,
+                MoveKind::Beam { .. } => return Err(no_laser(out.d)),
+                MoveKind::Rapid => {
+                    return Err(err(
+                        code::UNSUPPORTED,
+                        "a rapid move cannot be an arc (G0 moves on straight lines)",
+                    ));
+                }
             };
             let arc = WpArc {
                 from: at.p,

@@ -689,6 +689,7 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
                 lead_room: [0.0, 0.0],
                 line_room: [0.0, 0.0],
                 feed_scale: Vec::new(),
+                power: Vec::new(),
             });
             segments(track, &mut segs);
         }
