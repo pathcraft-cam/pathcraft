@@ -176,9 +176,11 @@ pub struct Limits {
 /// The most memory the events of one file may take under [`Limits::default`] (bytes).
 pub const MAX_DEFAULT_EVENT_BYTES: usize = 1 << 30;
 
-/// The default caps on lines and events. **Proposed to the owner (D70), not decided:** 4 million
-/// events are just under 0.9 GB at 224 bytes each, about 300 times the largest corpus program
-/// (13 202 lines, `17-hemisphere-r25`).
+/// The default caps on lines and events, decided by the owner (D70): 4 million events are just
+/// under 0.9 GB at 224 bytes each, about 300 times the largest corpus program (13 202 lines,
+/// `17-hemisphere-r25`). The reader keeps every event in memory, so a higher cap needs a
+/// streaming reader or a smaller event first; 20 million let a 100 MB file of short moves take
+/// 4.5 GB and end the process (issue #231).
 pub const DEFAULT_MAX_EVENTS: usize = 4_000_000;
 
 impl Default for Limits {
