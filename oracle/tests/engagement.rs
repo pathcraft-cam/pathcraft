@@ -85,8 +85,8 @@ fn step(r: f64) -> f64 {
 fn straight_cut_band(a: f64) -> (f64, f64) {
     let e = edge_offset(CELL);
     (
-        deg(((R - a) / R).acos()) - step(R),
-        deg(((R - a - e) / (R + e)).acos()) + step(R),
+        deg(pathcraft_geom::m::acos((R - a) / R)) - step(R),
+        deg(pathcraft_geom::m::acos((R - a - e) / (R + e))) + step(R),
     )
 }
 
@@ -166,7 +166,7 @@ fn a_pass_of_known_radial_depth_reads_its_closed_form() {
         // The stock's edge lies on the grid, so the reading is the larger cutter's angle to
         // within a ring step.
         let e = edge_offset(CELL);
-        let exact = deg(((R - a) / (R + e)).acos());
+        let exact = deg(pathcraft_geom::m::acos((R - a) / (R + e)));
         assert!((got - exact).abs() <= step(R), "a = {a}: {got} vs {exact}");
     }
 }

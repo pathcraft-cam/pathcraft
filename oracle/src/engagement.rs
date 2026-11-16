@@ -476,29 +476,30 @@ impl Meter {
         cancel: &Cancel,
     ) -> Result<Option<PieceMax>, PieceError> {
         let key = shape.radius().to_bits();
-        if !self.rings.contains_key(&key) {
-            match Ring::new(shape.radius(), hm.grid.cell) {
-                Ok(r) => {
-                    self.rings.insert(key, r);
+        let ring = match self.rings.entry(key) {
+            std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::btree_map::Entry::Vacant(e) => {
+                match Ring::new(shape.radius(), hm.grid.cell) {
+                    Ok(r) => e.insert(r),
+                    Err(u) => {
+                        if self.unsupported_reported {
+                            return Ok(None);
+                        }
+                        self.unsupported_reported = true;
+                        return Err(PieceError::Unsupported(u));
+                    }
                 }
-                Err(u) => return self.once(u),
             }
-        }
-        let Some(ring) = self.rings.get(&key) else {
-            return Ok(None);
         };
+        let reported = &mut self.unsupported_reported;
         match measure(hm, shape, ring, a, b, noise, cancel) {
-            Err(PieceError::Unsupported(u)) => self.once(u),
+            Err(PieceError::Unsupported(_)) if *reported => Ok(None),
+            Err(PieceError::Unsupported(u)) => {
+                *reported = true;
+                Err(PieceError::Unsupported(u))
+            }
             r => r,
         }
-    }
-
-    fn once(&mut self, u: Unsupported) -> Result<Option<PieceMax>, PieceError> {
-        if self.unsupported_reported {
-            return Ok(None);
-        }
-        self.unsupported_reported = true;
-        Err(PieceError::Unsupported(u))
     }
 
     /// Records a measured piece of the current move that removed material.
