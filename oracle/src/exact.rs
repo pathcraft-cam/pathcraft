@@ -208,6 +208,8 @@ const REACH_MARGIN: f64 = 1e-6;
 /// * A point at XY distance `ρ ≤ R` from the axis is outside the cutter when it lies below
 ///   `tip + profile(ρ)`, and the profile does not decrease with `ρ`. A triangle whose top is
 ///   below `lowest tip + profile(D)` (less the slack) is outside the cutter all along the move.
+/// * A ball or bull-nose cutter that passes these is asked once more, exactly
+///   ([`clear_of_sweep`]).
 pub fn out_of_reach(tri: &[Vec3; 3], a: Vec3, b: Vec3, cutter: &CutterShape, tol: f64) -> bool {
     let d = xy_distance(tri, a, b);
     if !d.is_finite() {
@@ -221,7 +223,36 @@ pub fn out_of_reach(tri: &[Vec3; 3], a: Vec3, b: Vec3, cutter: &CutterShape, tol
     }
     let top = tri[0].z.max(tri[1].z).max(tri[2].z);
     let rho = (d - REACH_MARGIN).clamp(0.0, r);
-    crate::profile::height(cutter, rho).is_some_and(|h| top <= a.z.min(b.z) + h - REACH_MARGIN)
+    if crate::profile::height(cutter, rho).is_some_and(|h| top <= a.z.min(b.z) + h - REACH_MARGIN) {
+        return true;
+    }
+    !flat && clear_of_sweep(tri, a, b, cutter, tol)
+}
+
+/// For a ball or bull-nose cutter: whether the triangle stays farther than `ρ − tol` from the
+/// cutter's core at every position of the move. A point is `ρ − dist(point, core)` deep in the
+/// cutter at most (the flute top can only lessen it), so no point is then deeper than `tol`.
+/// The cores along the move sweep a convex body, the hull of the cores at its two ends (a
+/// convex body moved along a line), whose support in a direction is the farther of the two
+/// ends' supports: one distance query ([`within_body`]) answers for the whole move, where the
+/// depth search asks one per position and depth tried. "Not within" is only answered on a
+/// lower bound of the distance, so a triangle is left out only when it is truly clear.
+fn clear_of_sweep(tri: &[Vec3; 3], a: Vec3, b: Vec3, cutter: &CutterShape, tol: f64) -> bool {
+    let (r, l, rho) = (cutter.radius(), cutter.flute_length(), cutter.corner());
+    let core = |c: Vec3| Core {
+        x: c.x,
+        y: c.y,
+        a: (r - rho).max(0.0),
+        z0: c.z + rho,
+        z1: (c.z + l).max(c.z + rho),
+    };
+    let (ca, cb) = (core(a), core(b));
+    let swept = |d: Vec3| {
+        let (pa, pb) = (ca.support(d), cb.support(d));
+        if pb.dot(d) > pa.dot(d) { pb } else { pa }
+    };
+    let reach = rho - tol + REACH_MARGIN;
+    reach >= 0.0 && !within_body(tri, &swept, reach)
 }
 
 /// The distance in XY between the triangle and the segment `a b`, 0 where their projections
@@ -522,10 +553,15 @@ const GJK_STEPS: usize = 64;
 /// than `delta` (a lower bound: false). Undecided after its steps, it answers true: a deeper
 /// gouge, on the safe side.
 fn within(p: &[Vec3], core: &Core, delta: f64) -> bool {
+    within_body(p, &|d: Vec3| core.support(d), delta)
+}
+
+/// [`within`] for any convex body given by its support function.
+fn within_body(p: &[Vec3], body: &dyn Fn(Vec3) -> Vec3, delta: f64) -> bool {
     if delta < 0.0 {
         return false;
     }
-    let support = |d: Vec3| poly_support(p, d) - core.support(-d);
+    let support = |d: Vec3| poly_support(p, d) - body(-d);
     let mut v = support(Vec3::new(1.0, 0.0, 0.0));
     let mut simplex: Vec<Vec3> = vec![v];
     let eps = 1e-12;

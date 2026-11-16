@@ -411,7 +411,9 @@ result is known beforehand:
   triangle in the swept cutter's box) leaves out a triangle the cutter cannot enter by more
   than `tol.gouge` anywhere along the move: one whose distance in XY from the move is at least
   `R − tol.gouge` (flat end mill) or `R` (ball, bull-nose), or whose top lies below the lowest
-  tip height plus the profile at that distance. The reference computes a depth of at most
+  tip height plus the profile at that distance, or, for a ball or bull-nose cutter, which stays
+  farther than `ρ − tol.gouge` from the body the cutter's core sweeps along the move (the hull
+  of the core at its two ends; one distance query for the whole move). The reference computes a depth of at most
   `tol.gouge` for such a triangle and discards it. For a ball or bull-nose cutter this rests
   on the depth search (GJK, §2 step 3b) separating two bodies at least `tol.gouge` apart
   before its steps run out, which the tests check on triangles around the cutter.
