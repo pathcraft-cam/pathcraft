@@ -179,7 +179,15 @@ impl Part {
             }
         }
         if solid_ids.is_empty() {
-            return Err(StepError::NoSolid);
+            return Err(match tessellated_model(index) {
+                Some((id, name)) => StepError::Unsupported {
+                    id: Some(id),
+                    what: format!(
+                        "a tessellated model ({name}: triangles of no stated accuracy in place of the exact surfaces) in a file without a B-rep solid (MANIFOLD_SOLID_BREP)"
+                    ),
+                },
+                None => StepError::NoSolid,
+            });
         }
         check_references(index, &solid_ids, limits.max_reference_depth)?;
 
@@ -213,6 +221,29 @@ impl Part {
     pub(super) fn face_count(&self) -> usize {
         self.solids.iter().map(|s| s.faces.len()).sum()
     }
+}
+
+/// The tessellated model of a file (AP242's `TESSELLATED_SOLID`, or else its
+/// `TESSELLATED_SHELL`) with the lowest instance name, whether or not the parser reads it.
+fn tessellated_model(index: &Index<'_>) -> Option<(u64, &'static str)> {
+    ["TESSELLATED_SOLID", "TESSELLATED_SHELL"]
+        .into_iter()
+        .find_map(|name| {
+            let read = index
+                .iter()
+                .find(|(_, inst)| inst.records().iter().any(|r| r.name == name))
+                .map(|(id, _)| id);
+            let unread = index
+                .unread
+                .iter()
+                .find(|(_, u)| u.name == name)
+                .map(|(&id, _)| id);
+            let id = match (read, unread) {
+                (Some(a), Some(b)) => a.min(b),
+                (a, b) => a.or(b)?,
+            };
+            Some((id, name))
+        })
 }
 
 // ---- record access ----

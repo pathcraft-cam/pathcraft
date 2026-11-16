@@ -250,6 +250,34 @@ fn a_reference_cycle_is_an_error() {
     assert!(matches!(e, StepError::Cyclic { .. }), "{e:?}");
 }
 
+/// AP242's tessellated geometry without a B-rep (as in the corpus file
+/// `nist_ftc_08_asme1_ap242-e1-tg.stp`): the error names the tessellated model and says why it
+/// is not read, whether or not the parser reads the instance (it rejects an empty list).
+#[test]
+fn a_tessellated_model_without_a_solid_is_named() {
+    let no_brep =
+        box_step(Opts::default()).replace("MANIFOLD_SOLID_BREP", "SHELL_BASED_SURFACE_MODEL");
+    let solid = append(
+        &no_brep,
+        "#90006=COORDINATES_LIST('',3,((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));\n#90007=COMPLEX_TRIANGULATED_FACE('',#90006,3,((0.,0.,1.)),$,(1,2,3),((1,2,3)),());\n#90008=TESSELLATED_SHELL('',(#90007),$);\n#90005=TESSELLATED_SOLID('',(#90007),$);",
+    );
+    let e = err(&solid, MM);
+    assert!(
+        matches!(&e, StepError::Unsupported { id: Some(90005), what } if what.contains("TESSELLATED_SOLID")),
+        "{e:?}"
+    );
+    let text = e.to_string();
+    assert!(text.starts_with("#90005: a tessellated model"), "{text}");
+    assert!(text.contains("no stated accuracy"), "{text}");
+    assert!(text.contains("MANIFOLD_SOLID_BREP"), "{text}");
+    let shell = append(&no_brep, "#90009=TESSELLATED_SHELL('',(),$);");
+    let e = err(&shell, MM);
+    assert!(
+        matches!(&e, StepError::Unsupported { id: Some(90009), what } if what.contains("TESSELLATED_SHELL")),
+        "{e:?}"
+    );
+}
+
 #[test]
 fn files_without_a_solid_are_errors() {
     let text =

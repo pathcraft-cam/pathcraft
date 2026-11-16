@@ -48,8 +48,10 @@
 //! part's `units_in_file`; anything else is an error, never a guess. A conical surface's
 //! semi-angle is in the file's plane angle unit (radian or degree). Only single-part files are
 //! read: one or more `MANIFOLD_SOLID_BREP`s in one representation. Assemblies, solids with voids,
-//! faceted and tessellated models are errors. `ADVANCED_FACE`s outside the solid (surface models
-//! for supplemental geometry or PMI) are not part of the part and are named in a warning.
+//! faceted and tessellated models are errors; a tessellated model's error names its
+//! `TESSELLATED_SOLID` or `TESSELLATED_SHELL`, which holds triangles of no stated accuracy.
+//! `ADVANCED_FACE`s outside the solid (surface models for supplemental geometry or PMI) are not
+//! part of the part and are named in a warning.
 //!
 //! Hostile input: the byte size, the number of entity instances and the nesting depth of
 //! parentheses are capped by a linear scan before the recursive parser runs; the references
