@@ -396,7 +396,7 @@ Exit criteria:
 
 ## M4 — Adaptive clearing and rest machining (≈ 150 h)
 
-Blocked by: —
+Blocked by: D71
 
 Goal: engagement-controlled clearing, **Stage A** only: offset pocketing with engagement
 limiting (corner loops, local trochoids, feed modulation), implemented solely from Choy & Chan
@@ -425,7 +425,7 @@ estimator with acceleration limits.
 | M4.13 | Cycle-time check against the times measured on two machines (the owner's logs) (after M4.10) | 4 | |
 
 Exit criteria:
-- [ ] Oracle-measured radial engagement never exceeds target + 5° on corpus pockets (the engagement metric is added to the oracle with owner approval).
+- [ ] Oracle-measured radial engagement never exceeds target + 5° on corpus pockets (the engagement metric is added to the oracle with owner approval). How entries and the level turn after a helix count, the margin and the finding's severity are **(proposed, open: D71)**.
 - [ ] Adaptive vs offset pocketing on corpus: estimated cycle time ≤ 0.9× at equal max chip load, 0 gouges.
 - [ ] Rest machining after a 6 mm rough with a 2 mm tool: coverage ≥ 99.5 % and removed volume = the analytic remaining volume ±2 %.
 - [ ] Cycle-time estimate within ±10 % of the times measured on two real machines (owner-provided logs).
