@@ -773,8 +773,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
   (≤ 0.9 times the offset cycle time) is not met by Stage A as built. Corner loops are full
   circles; bows that turn back after the cut, and corner radii set per corner, would shorten
   them.
-- Entries into closed material are two vertical plunges, since a level move after any ramp or
-  helix reads a full slot (D71). A tool that cannot plunge needs an open side or a hole; a
+- Entries into closed material are two vertical plunges, since a level move after a ramp or a
+  helix reads a full slot (D71): neither leaves a level floor beyond its last footprint. A helix
+  that closes with a level lap would; linking has none. A tool that cannot plunge needs an open side or a hole; a
   region open to the stock's edge is entered from outside only where one of its passes runs in
   air or within two tool diameters of it.
 - `geom::difference` fails (`BooleanFailed`) on some bands that touch a boundary they are cut
