@@ -1,4 +1,14 @@
 {
+  "dialects": {
+    "linuxcnc": {
+      "floors": {
+        "max_gouge_mm": 0.0,
+        "max_leftover_mm": 7.699999999999999,
+        "max_warnings": 382.0,
+        "min_coverage_pct": 30.308984910836763
+      }
+    }
+  },
   "floors": {
     "max_gouge_mm": 0.0,
     "max_leftover_mm": 7.699999999999999,

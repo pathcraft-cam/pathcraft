@@ -691,6 +691,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
   those listed in §2 step 1 block (`W-LIMIT` does, the others warn); "rapids across the part"
   read as rapids whose footprint overlaps the stock or part box; `allowance_xy` as a dilation of
   the part's height field; ignore regions as XY rectangles.
+- [oracle.md](oracle.md) §5 (owner path) describes `expect.json` and `verify-corpus` for the
+  job's own dialect only; the corpus also runs on every other dialect of the build, with the
+  floors or the skip of each in `expect.json` `dialects` (M5.21, [corpus/README.md](../corpus/README.md)).
 - A `linuxcnc` reader profile with LC-G's own arc tolerance (owner path, `crates/gcode/`); the
   engine reads LinuxCNC output with the stricter RS274NGC profile (0.002 mm). Deferred: only
   hand-written LinuxCNC files need it.
