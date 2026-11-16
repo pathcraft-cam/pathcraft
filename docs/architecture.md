@@ -714,8 +714,10 @@ with a 4th axis along X adds one axis and names it on the part side:
     the setup gets another file. The files are named by T number (`out.T1.nc`, `out.T2.nc`);
     when a tool has more than one file, every name starts with the file's place in the order to
     run them (`out.1.T1.nc`, `out.2.T2.nc`, `out.3.T1.nc`), and no two files of a program share
-    a path (`engine::verified::file_labels`). Stock GRBL 1.1 rejects M6, and
-    it cannot jog while held by M0, so a mid-program pause is no clean place to touch off Z.
+    a path (`engine::verified::file_labels`). `job.run`'s result gives each file this `name`,
+    as does the oracle's report; a front end names a file by it and has no rule of its own.
+    Stock GRBL 1.1 rejects M6, and it cannot jog while held by M0, so a mid-program pause is no
+    clean place to touch off Z.
   * `m6` / `m6_then_probe` only when the machine definition says the controller handles M6
     (grblHAL with tool change, FluidNC with a changer, LinuxCNC, Mach, …). `pause_m0` is opt-in.
   * Each file's header comment names its tool and says to re-zero Z, and its first move after the

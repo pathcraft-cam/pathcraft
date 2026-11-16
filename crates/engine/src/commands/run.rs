@@ -50,6 +50,11 @@ pub struct RunParams {
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct RunFile {
+    /// The file's name, the one rule for naming a program's files: `T1`, `T2`, … when every
+    /// tool has one file; `1.T1`, `2.T2`, `3.T1` when a tool comes back. The oracle's report
+    /// (`report.files[].name`) and the written path (`out.<name>.nc`, when there are several
+    /// files) use it too.
+    pub name: String,
     pub tool: u32,
     /// Where it was written, when `output` was given.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -211,7 +216,7 @@ pub(crate) fn write_if_verified(
     let mut out = Vec::new();
     // Every file is verified before any is written; a failed write leaves earlier files, which
     // are each complete and verified.
-    for ((tool, text), path) in files.iter().zip(paths) {
+    for (((tool, text), path), name) in files.iter().zip(paths).zip(verified.names()) {
         if let Some(p) = &path {
             ctx.host.write(p, text.as_bytes()).map_err(|e| {
                 CommandError::new(code::IO, e).at(Location::File {
@@ -223,6 +228,7 @@ pub(crate) fn write_if_verified(
             })?;
         }
         out.push(RunFile {
+            name: name.clone(),
             tool: *tool,
             sha256: sha256::hex(text.as_bytes()),
             lines: text.lines().count(),
@@ -311,9 +317,13 @@ impl Command for Run {
         ctx.session
             .programs
             .insert(loaded.label(), g.program.clone());
-        ctx.session
-            .program_lines
-            .insert(loaded.label(), c.lines.clone());
+        ctx.session.program_lines.insert(
+            loaded.label(),
+            crate::PostedLines {
+                lines: c.lines.clone(),
+                names: c.judged.names().to_vec(),
+            },
+        );
         Ok(Output {
             value: RunResult {
                 setup: g.setup_id.clone(),
