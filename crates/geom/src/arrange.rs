@@ -8,10 +8,16 @@
 //! clockwise ones are outer boundaries of components that lie in a face. That face is found
 //! here by containment (the smallest enclosing counter-clockwise cycle of another component)
 //! instead of the book's sweep; pair intersections come from `isect` over a grid.
+//!
+//! [`arrange_cancellable`] is the same arrangement checking a command's cancellation token
+//! (`geom::cancel`) every `SEGMENTS_PER_CHECK` segments while it intersects them and while it
+//! merges their split points, the two steps that take long on large input; a check only reads
+//! the token, so the arrangement is the same with or without it.
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
+use crate::Cancel;
 use crate::GeomError;
 use crate::Segment;
 use crate::Vec2;
@@ -45,6 +51,25 @@ pub struct Arrangement {
     pub edges: Vec<Edge>,
     /// The bounded faces.
     pub faces: Vec<Face>,
+}
+
+/// Segments intersected, or whose split points are merged, between two checks of the
+/// cancellation token ([`arrange_cancellable`]).
+const SEGMENTS_PER_CHECK: usize = 64;
+
+/// Why [`arrange_cancellable`] returned no arrangement.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ArrangeError {
+    /// What [`arrange`] returns.
+    Geom(GeomError),
+    /// The cancellation token was set.
+    Cancelled,
+}
+
+impl From<GeomError> for ArrangeError {
+    fn from(e: GeomError) -> Self {
+        ArrangeError::Geom(e)
+    }
 }
 
 /// Merges points closer than [`POINT_EPS`]; deterministic (first come keeps its position).
@@ -161,6 +186,28 @@ fn ring_area(pts: &[Vec2], ring: &[u32]) -> f64 {
 /// The arrangement of the closed rings `rings` (each a list of points, closed back to its
 /// first). `limit` caps the segments and the intersections (`TooComplex`).
 pub fn arrange(rings: &[Vec<Vec2>], limit: usize) -> Result<Arrangement, GeomError> {
+    build(rings, limit, &mut || Ok(()))
+}
+
+/// [`arrange`], checking `cancel` every [`SEGMENTS_PER_CHECK`] segments while the segments are
+/// intersected and while their split points are merged, from the first.
+pub fn arrange_cancellable(
+    rings: &[Vec<Vec2>],
+    limit: usize,
+    cancel: &Cancel,
+) -> Result<Arrangement, ArrangeError> {
+    build(rings, limit, &mut || {
+        cancel.check().map_err(|_| ArrangeError::Cancelled)
+    })
+}
+
+/// The arrangement, calling `check` at the checkpoints [`arrange_cancellable`] names and
+/// stopping with its error.
+fn build<E: From<GeomError>>(
+    rings: &[Vec<Vec2>],
+    limit: usize,
+    check: &mut dyn FnMut() -> Result<(), E>,
+) -> Result<Arrangement, E> {
     // 1. Segments.
     let mut segs: Vec<Seg> = Vec::new();
     for ring in rings {
@@ -170,13 +217,13 @@ pub fn arrange(rings: &[Vec<Vec2>], limit: usize) -> Result<Arrangement, GeomErr
                 continue;
             };
             if !a.is_finite() || !b.is_finite() {
-                return Err(GeomError::NonFinite { vertex: i });
+                return Err(GeomError::NonFinite { vertex: i }.into());
             }
             if (b - a).length() <= POINT_EPS {
                 continue;
             }
             if segs.len() >= limit {
-                return Err(GeomError::TooComplex { limit });
+                return Err(GeomError::TooComplex { limit }.into());
             }
             segs.push(Seg::new(Segment { a, b, bulge: 0.0 }));
         }
@@ -191,6 +238,9 @@ pub fn arrange(rings: &[Vec<Vec2>], limit: usize) -> Result<Arrangement, GeomErr
     let cap = limit.saturating_mul(8);
     let pad = Vec2::new(POINT_EPS, POINT_EPS);
     for (i, s) in segs.iter().enumerate() {
+        if i.is_multiple_of(SEGMENTS_PER_CHECK) {
+            check()?;
+        }
         let Some(b) = boxes.get(i) else { continue };
         for j in grid.query(Aabb2 {
             min: b.min - pad,
@@ -204,7 +254,7 @@ pub fn arrange(rings: &[Vec<Vec2>], limit: usize) -> Result<Arrangement, GeomErr
             for (p, u, v) in intersections(s, t) {
                 found = found.saturating_add(1);
                 if found > cap {
-                    return Err(GeomError::TooComplex { limit: cap });
+                    return Err(GeomError::TooComplex { limit: cap }.into());
                 }
                 if let Some(v_i) = splits.get_mut(i) {
                     v_i.push((u, p));
@@ -219,7 +269,10 @@ pub fn arrange(rings: &[Vec<Vec2>], limit: usize) -> Result<Arrangement, GeomErr
     // 3. Vertices (merged) and undirected edges between consecutive split points.
     let mut points = Points::new();
     let mut edge_set: BTreeSet<(u32, u32)> = BTreeSet::new();
-    for sp in &mut splits {
+    for (i, sp) in splits.iter_mut().enumerate() {
+        if i.is_multiple_of(SEGMENTS_PER_CHECK) {
+            check()?;
+        }
         sp.sort_by(|x, y| x.0.total_cmp(&y.0));
         let mut prev: Option<u32> = None;
         for &(_, p) in sp.iter() {
@@ -331,7 +384,7 @@ pub fn arrange(rings: &[Vec<Vec2>], limit: usize) -> Result<Arrangement, GeomErr
             }
         }
         if !closed {
-            return Err(GeomError::Planar { at: pos(origin(h)) });
+            return Err(GeomError::Planar { at: pos(origin(h)) }.into());
         }
         cycles.push(ring);
     }
