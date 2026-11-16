@@ -1084,3 +1084,58 @@ fn a_descent_that_is_written_as_pure_z_is_checked_against_max_plunge() {
     let text = &run(&program(items), &machine(), &grbl()).unwrap()[0].text;
     assert!(text.contains("G1 X0.001 Z-1 F900\nG1 Z0\n"), "{text}");
 }
+
+/// Every dialect there is refuses laser work, at the item, and writes nothing: neither the
+/// laser item nor a move's beam power is dropped to post the rest (AGENTS.md rule 2).
+#[test]
+fn laser_work_is_unsupported_by_every_dialect_never_posted_without_its_power() {
+    use pathcraft_ir::LaserMode;
+    let laser = |mode| Item::Laser {
+        tool: "diode".into(),
+        mode,
+    };
+    let beam = |power: f64, x: f64| mv(MoveKind::Beam { f: 1500.0, power }, at(x, 0.0, 5.0));
+    let mut with_machine_laser = machine();
+    with_machine_laser.laser = Some(pathcraft_job::MachineLaser {
+        s_full: 1000.0,
+        power_min: 0.0,
+        power_max: 1.0,
+    });
+    for d in dialects::all() {
+        let id = d.id;
+        for m in [machine(), with_machine_laser.clone()] {
+            // A laser program: armed, a burning move, the beam off, disarmed.
+            let p = program(vec![
+                laser(LaserMode::Dynamic),
+                rapid(10.0, 0.0, 5.0),
+                beam(0.6, 20.0),
+                beam(0.0, 25.0),
+                laser(LaserMode::Off),
+            ]);
+            let e = run(&p, &m, &d).unwrap_err();
+            assert_eq!(e.code, code::UNSUPPORTED, "{id}: {e}");
+            assert_eq!(
+                (e.op_id.as_deref(), e.block, e.item),
+                (Some("op-1"), Some(0), Some(0)),
+                "{id}"
+            );
+            assert!(e.message.contains(id) && e.message.contains("laser"), "{e}");
+            // A laser after spindle work in one program: refused at the laser item.
+            let mut items = head(1);
+            items.extend([rapid(10.0, 0.0, 5.0), feed(600.0, 20.0, 0.0, 5.0)]);
+            items.push(Item::Spindle {
+                rpm: 0.0,
+                dir: SpindleDir::Off,
+            });
+            let first_laser = items.len();
+            items.extend([
+                laser(LaserMode::Constant),
+                beam(1.0, 30.0),
+                laser(LaserMode::Off),
+            ]);
+            let e = run(&program(items), &m, &d).unwrap_err();
+            assert_eq!(e.code, code::UNSUPPORTED, "{id}: {e}");
+            assert_eq!(e.item, Some(first_laser), "{id}");
+        }
+    }
+}

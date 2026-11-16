@@ -140,6 +140,13 @@ pub struct Chain {
     /// entries, leads and links keep the operation's feeds. Set by feed modulation
     /// ([`feed`]).
     pub feed_scale: Vec<f64>,
+    /// A laser's beam power on each move: `power[k]` for the move from `points[k]` to
+    /// `points[k + 1]`, so there are `points.len() - 1` of them, each a fraction of the
+    /// machine's full power from 0 (the beam off, as on a raster line's overscan) to 1
+    /// (`pathcraft_tool::Laser`, module docs). Empty for a cutter's chain, whose moves have no
+    /// beam. A laser chain's points are the beam's focus, and linking never burns on the moves
+    /// it adds around it.
+    pub power: Vec<f64>,
 }
 
 impl Bend {
@@ -182,6 +189,18 @@ impl Chain {
     pub fn feed_scale_fits(&self) -> bool {
         (self.feed_scale.is_empty() || self.feed_scale.len() + 1 == self.points.len())
             && self.feed_scale.iter().all(|&s| s.is_finite() && s > 0.0)
+    }
+
+    /// Whether the chain is a laser's: it gives a beam power for its moves.
+    pub fn is_laser(&self) -> bool {
+        !self.power.is_empty()
+    }
+
+    /// Whether `power` fits `points` (empty, or one per move) and every power is a fraction
+    /// from 0 to 1.
+    pub fn power_fits(&self) -> bool {
+        (self.power.is_empty() || self.power.len() + 1 == self.points.len())
+            && self.power.iter().all(|p| (0.0..=1.0).contains(p))
     }
 
     /// The direction of travel (across `axis`) at the start of the first move, `None` without

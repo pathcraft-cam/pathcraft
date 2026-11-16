@@ -368,6 +368,7 @@ impl Strategy for Pocket {
                         lead_room: [0.0, 0.0],
                         line_room: [0.0, 0.0],
                         feed_scale: Vec::new(),
+                        power: Vec::new(),
                     });
                 }
                 prev = z;
@@ -654,6 +655,7 @@ fn rest_chains(
                     lead_room: [0.0, 0.0],
                     line_room: [0.0, 0.0],
                     feed_scale: Vec::new(),
+                    power: Vec::new(),
                 });
             }
         }
