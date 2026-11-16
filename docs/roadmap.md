@@ -768,6 +768,33 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - A Z-level rest's time is dominated by the section (`regions_at`) when the earlier cuts are
   rounded, which gets no reuse.
 
+**Adaptive clearing (`strategy::adaptive`)**
+
+- Path length and time against offset pocketing at the same stepover, both with feed modulation
+  (the first level of the test shapes, 6 mm tool, target 90°, stepover 0.2): 1.5 to 3 times the
+  length and 1.3 to 2.5 times the time. The loops in the corners and along the first pass cost
+  more than the engagement limit gains at equal chip load, so M4's second exit criterion
+  (≤ 0.9 times the offset cycle time) is not met by Stage A as built. Corner loops are full
+  circles; bows that turn back after the cut, and corner radii set per corner, would shorten
+  them.
+- Entries into closed material are two vertical plunges, since a level move after a ramp or a
+  helix reads a full slot (D71): neither leaves a level floor beyond its last footprint. A helix
+  that closes with a level lap would; linking has none. A tool that cannot plunge needs an open side or a hole; a
+  region open to the stock's edge is entered from outside only where one of its passes runs in
+  air or within two tool diameters of it.
+- `geom::difference` fails (`BooleanFailed`) on some bands that touch a boundary they are cut
+  from (a loop's disc tangent to the band before it). The walk then takes a band up to 0.2 µm
+  narrower. `engagement::along_removing`, and with it `feed::modulate` and a pocket's
+  `feed_modulation`, have no such fallback: offset pocketing with feed modulation of a
+  rectangle with a square island fails with that error.
+- Parts of a region narrower than the smoothing radius get no inner passes; the pass along
+  their walls clears them with a train of loops. A walk that stops (no room for a loop) leaves
+  its material to M4.5's trochoids and reports it (`engagement_limited`).
+- The engagement is kept at the samples (0.03 tool radii apart, 2° of turn on arcs) less 1.5°;
+  between samples it was found up to 0.6° above that on the test shapes at 0.01 mm. The
+  oracle's reading (a ring 0.035 mm outside the edge on a 0.05 mm grid) is not compared yet
+  (M4.12).
+
 **Desktop UI, engine and front ends**
 
 - *Save as…* of a built-in example (M5.28) keeps its relative part paths and warns

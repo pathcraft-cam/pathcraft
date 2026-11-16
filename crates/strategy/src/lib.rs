@@ -14,6 +14,7 @@
     clippy::unimplemented
 )]
 
+pub mod adaptive;
 pub mod area;
 mod context;
 pub mod drill;
@@ -77,6 +78,9 @@ pub mod code {
     /// Leftover a rest operation leaves uncut because it is smaller than `rest::MIN_AREA` (an
     /// info, with the largest piece's location).
     pub const SMALL_LEFTOVER: &str = "small_leftover";
+    /// Material adaptive clearing leaves although its tool reaches it, because cutting it would
+    /// pass the engagement target (a warning, with the location).
+    pub const ENGAGEMENT_LIMITED: &str = "engagement_limited";
 }
 
 /// Cutting chains along a fixed tool axis.
