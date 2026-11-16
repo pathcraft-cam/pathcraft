@@ -5169,7 +5169,7 @@
         },
         "output": {
           "default": null,
-          "description": "Where to write the program. With one file per tool, `out.nc` becomes `out.T1.nc`,\n`out.T2.nc`, …. Without it nothing is written and the text is returned.",
+          "description": "Where to write the program. With one file per tool, `out.nc` becomes `out.T1.nc`,\n`out.T2.nc`, …; when a tool comes back later in the setup, every file says where it is in\nthe order to run them: `out.1.T1.nc`, `out.2.T2.nc`, `out.3.T1.nc`. Without it nothing\nis written and the text is returned.",
           "type": [
             "string",
             "null"

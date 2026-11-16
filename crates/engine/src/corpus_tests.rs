@@ -707,11 +707,13 @@ fn run_entry(e: &Entry) -> (Vec<(u64, String)>, Value) {
 /// The golden files of a run, by file name.
 fn golden_files(files: &[(u64, String)], report: &Value) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
-    for (tool, text) in files {
+    let tools: Vec<u32> = files.iter().map(|(tool, _)| *tool as u32).collect();
+    let names = crate::verified::file_labels(&tools);
+    for ((_, text), label) in files.iter().zip(&names) {
         let name = if files.len() == 1 {
             "expected.nc".to_owned()
         } else {
-            format!("expected.T{tool}.nc")
+            format!("expected.{label}.nc")
         };
         out.insert(name, text.clone());
     }

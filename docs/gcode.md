@@ -45,9 +45,10 @@ behind it.
 - **Spindle and coolant.** M3 S…, M5, M7/M8, M9. Never M7 and M8 on the same line (grblHAL [V]
   GH-REF). M4 only on request.
 - **Program.** M0 (optional pause), and M30 at the end (also M2).
-- **Tool changes.** Default: split files, one file per tool with the full preamble
-  (architecture §5). Emit `T… M6` only when the machine definition says the controller handles
-  M6 (grblHAL with tool change, LinuxCNC, Mach, UCCNC, Centroid, MASSO, Carbide Motion).
+- **Tool changes.** Default: split files, one file per tool with the full preamble, and
+  another file when a tool comes back (architecture §5, which names them). Emit `T… M6` only
+  when the machine definition says the controller handles M6 (grblHAL with tool change,
+  LinuxCNC, Mach, UCCNC, Centroid, MASSO, Carbide Motion).
   `pause_m0` (`M5`, a safe-Z retract, `(MSG, …)`, then `M0`) is opt-in. The posts write split
   files only; a machine that asks for another procedure gets an error (`crates/post/src/lib.rs`).
 - **Never emitted by default.**

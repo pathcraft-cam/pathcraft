@@ -112,7 +112,8 @@ pub struct PostInput<'a> {
     pub tool_names: &'a BTreeMap<u32, String>,
 }
 
-/// One output file: with split-file tool changes, one per tool.
+/// One output file: with split-file tool changes, one per tool change, in the order to run
+/// them. A tool that comes back later in the program gets another file with its T number.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PostedFile {
     pub tool: u32,
@@ -262,7 +263,7 @@ impl Writer<'_> {
     }
 }
 
-/// Posts `input.program`. Returns one file per tool for split-file tool changes.
+/// Posts `input.program`. Returns one file per tool change for split-file tool changes.
 pub fn post(input: &PostInput<'_>) -> Result<Vec<PostedFile>, PostError> {
     post_mapped(input).map(|p| p.files)
 }

@@ -1817,3 +1817,96 @@ fn a_second_tool_starting_where_the_first_stopped_is_placed_in_xy_first() {
     }
     assert_eq!(v["value"]["report"]["pass"], json!(true));
 }
+
+/// Regression (safety): a setup that comes back to an earlier tool. The post writes a file per
+/// tool change, three here (T1, T2, T1), and `job.run` named them by T number alone: the third
+/// write replaced the first, so the disk held two of the three files the oracle passed, and the
+/// roughing was gone. Every file has its own path, in the order to run them, and holds exactly
+/// the text the oracle judged.
+#[test]
+fn a_job_that_comes_back_to_a_tool_writes_every_file_to_its_own_path() {
+    let mut job: Value =
+        serde_json::from_slice(include_bytes!("../../../corpus/05-two-tools/job.json")).unwrap();
+    let ops = job["setups"][0]["operations"].as_array_mut().unwrap();
+    let mut again = ops[1].clone();
+    again["id"] = json!("finish-again");
+    again["tool"] = ops[0]["tool"].clone();
+    ops.push(again);
+    let host = MemHost::default();
+    host.0
+        .borrow_mut()
+        .insert("c/job.json".to_owned(), serde_json::to_vec(&job).unwrap());
+    host.0.borrow_mut().insert(
+        "c/part.stl".to_owned(),
+        include_bytes!("../../../corpus/05-two-tools/part.stl").to_vec(),
+    );
+    let disk = Rc::clone(&host.0);
+    let m = Machine::from_json(MACHINE).unwrap();
+    let mut ctx = Ctx::new(Box::new(host), BTreeMap::from([(m.id.clone(), m)]));
+    let r = Registry::new();
+    // The verified sequence, as text.
+    let texts: Vec<String> = r
+        .invoke(&mut ctx, "job.run", json!({ "path": "c/job.json" }))
+        .unwrap()["value"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["text"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(texts.len(), 3);
+    assert_ne!(texts[0], texts[2]);
+    let v = r
+        .invoke(
+            &mut ctx,
+            "job.run",
+            json!({ "path": "c/job.json", "output": "c/out.nc" }),
+        )
+        .unwrap();
+    let files = v["value"]["files"].as_array().unwrap();
+    let tools: Vec<u64> = files.iter().map(|f| f["tool"].as_u64().unwrap()).collect();
+    assert_eq!(tools, [1, 2, 1]);
+    let paths: Vec<&str> = files.iter().map(|f| f["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, ["c/out.1.T1.nc", "c/out.2.T2.nc", "c/out.3.T1.nc"]);
+    let disk = disk.borrow();
+    let written: Vec<&String> = disk.keys().filter(|k| k.starts_with("c/out")).collect();
+    assert_eq!(
+        written, paths,
+        "exactly the files of the result are on disk"
+    );
+    for ((path, text), f) in paths.iter().zip(&texts).zip(files) {
+        let bytes = &disk[*path];
+        assert_eq!(bytes.as_slice(), text.as_bytes(), "{path}");
+        assert_eq!(f["sha256"], json!(sha256::hex(bytes)), "{path}");
+        assert_eq!(f["lines"], json!(text.lines().count()), "{path}");
+    }
+}
+
+/// A job whose tools each have one file keeps the names by T number alone.
+#[test]
+fn the_files_of_a_two_tool_job_keep_their_names() {
+    let files = [
+        (
+            "c/job.json",
+            include_bytes!("../../../corpus/05-two-tools/job.json").to_vec(),
+        ),
+        (
+            "c/part.stl",
+            include_bytes!("../../../corpus/05-two-tools/part.stl").to_vec(),
+        ),
+    ];
+    let mut ctx = ctx_with(&files);
+    let v = Registry::new()
+        .invoke(
+            &mut ctx,
+            "job.run",
+            json!({ "path": "c/job.json", "output": "c/out.nc" }),
+        )
+        .unwrap();
+    let paths: Vec<&str> = v["value"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, ["c/out.T1.nc", "c/out.T2.nc"]);
+}
