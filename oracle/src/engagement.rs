@@ -62,12 +62,6 @@ use pathcraft_geom::m;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-/// How far above an operation's engagement target its measured maximum may be before the
-/// oracle reports `engagement_over_target` (degrees). **Proposed to the owner (D71), not
-/// decided:** the number is the M4 exit criterion's ("never exceeds target + 5°"). Once decided
-/// it moves to `oracle/tolerances.json`.
-pub const PROPOSED_OVER_TARGET_DEG: f64 = 5.0;
-
 /// The most operation spans one verification accepts (AGENTS.md rule 3).
 pub const MAX_OP_SPANS: usize = 100_000;
 
@@ -103,6 +97,9 @@ pub struct EngagementAt {
     /// The highest stock above the flank's lowest point on the engaged arc (mm): how deep along
     /// the tool axis the edge cuts there.
     pub axial_depth_mm: f64,
+    /// The mean of that height over the engaged arc (mm). Far below `axial_depth_mm` where
+    /// most of the arc cuts shallow, as on the level turn after a helix.
+    pub mean_axial_depth_mm: f64,
     pub file: usize,
     pub line: usize,
     pub column: usize,
@@ -195,6 +192,8 @@ pub fn edge_offset(cell: f64) -> f64 {
 pub struct PieceMax {
     pub deg: f64,
     pub axial_depth: f64,
+    /// The mean height of the engaged stock above the flank's lowest point.
+    pub mean_axial_depth: f64,
     /// The tool tip where it was measured.
     pub at: Vec3,
     /// Whether the piece descends along the tool axis.
@@ -280,7 +279,7 @@ fn measure(
     let n = ring.points.len();
     let flank = shape.corner();
     let bottom = hm.bottom();
-    let mut best: Option<(usize, f64, Vec3)> = None;
+    let mut best: Option<(usize, f64, f64, Vec3)> = None;
     let mut since = 0usize;
     for k in 0..=steps {
         let t = t0 + (t1 - t0) * (k as f64 / steps as f64);
@@ -288,6 +287,8 @@ fn measure(
         let floor = p.z + flank + noise;
         let mut engaged = 0usize;
         let mut depth = 0.0f64;
+        // Summed in the ring's fixed order (architecture §10).
+        let mut depth_sum = 0.0f64;
         for &(c, s) in &ring.points {
             let x = p.x + ring.radius * (c * dx + s * nx);
             let y = p.y + ring.radius * (c * dy + s * ny);
@@ -301,10 +302,12 @@ fn measure(
             if h > bottom && h > floor {
                 engaged += 1;
                 depth = depth.max(h - (p.z + flank));
+                depth_sum += h - (p.z + flank);
             }
         }
-        if engaged > 0 && best.is_none_or(|(e, d, _)| engaged > e || (engaged == e && depth > d)) {
-            best = Some((engaged, depth, p));
+        if engaged > 0 && best.is_none_or(|(e, d, _, _)| engaged > e || (engaged == e && depth > d))
+        {
+            best = Some((engaged, depth, depth_sum / engaged as f64, p));
         }
         since = since.saturating_add(n);
         if since >= CHECK_EVERY {
@@ -312,10 +315,11 @@ fn measure(
             cancel.check()?;
         }
     }
-    let (engaged, axial_depth, at) = best.unwrap_or((0, 0.0, a));
+    let (engaged, axial_depth, mean_axial_depth, at) = best.unwrap_or((0, 0.0, 0.0, a));
     Ok(Some(PieceMax {
         deg: engaged as f64 * 180.0 / n as f64,
         axial_depth,
+        mean_axial_depth,
         at,
         descending: b.z < a.z,
     }))
@@ -365,12 +369,18 @@ pub(crate) struct Meter {
     pub(crate) current: (usize, usize, usize),
     /// A tool or move too large to measure was reported (once per run).
     unsupported_reported: bool,
+    /// `tol.engagement_over_target_deg`.
+    over_target_deg: f64,
 }
 
 impl Meter {
     /// Checks the spans and builds the meter; an invalid span is an error message for an
     /// `invalid_input` finding.
-    pub(crate) fn new(spans: &[OpSpan], files: usize) -> Result<Meter, String> {
+    pub(crate) fn new(
+        spans: &[OpSpan],
+        files: usize,
+        over_target_deg: f64,
+    ) -> Result<Meter, String> {
         if spans.len() > MAX_OP_SPANS {
             return Err(format!(
                 "{} operation spans are more than {MAX_OP_SPANS}",
@@ -440,6 +450,7 @@ impl Meter {
             rings: BTreeMap::new(),
             current: (0, 0, 0),
             unsupported_reported: false,
+            over_target_deg,
         })
     }
 
@@ -497,7 +508,7 @@ impl Meter {
         let limit = op
             .and_then(|k| self.ops.get(k))
             .and_then(|o| o.1)
-            .map(|t| t + PROPOSED_OVER_TARGET_DEG);
+            .map(|t| t + self.over_target_deg);
         let acc = match op.and_then(|k| self.acc.get_mut(k)) {
             Some(a) => a,
             None => &mut self.outside,
@@ -509,6 +520,7 @@ impl Meter {
         let e = EngagementAt {
             deg: piece.deg,
             axial_depth_mm: piece.axial_depth,
+            mean_axial_depth_mm: piece.mean_axial_depth,
             file,
             line,
             column,
@@ -533,13 +545,14 @@ impl Meter {
     /// maximum passes its limit, at the place of the maximum.
     pub(crate) fn finish(self, cell: f64) -> (EngagementReport, Vec<Finding>) {
         let mut findings = Vec::new();
+        let over = self.over_target_deg;
         let entry = |name: Option<String>, target: Option<f64>, a: Acc| OpEngagement {
             name,
             cutting_moves: a.cutting_moves,
             max: a.max,
             descending_max: a.descending_max,
             target_deg: target,
-            limit_deg: target.map(|t| t + PROPOSED_OVER_TARGET_DEG),
+            limit_deg: target.map(|t| t + over),
             moves_over_limit: a.moves_over_limit,
         };
         let mut operations = Vec::with_capacity(self.ops.len());
@@ -549,7 +562,7 @@ impl Meter {
                 && mx.deg > limit
             {
                 findings.push(
-                    // Severity proposed to the owner (D71): quality, not safety.
+                    // A warning (D71): the target is the operation's aim, not a limit of the tool.
                     Finding::new(
                         code::ENGAGEMENT_OVER_TARGET,
                         Severity::Warn,
@@ -559,7 +572,7 @@ impl Meter {
                             mx.deg,
                             mx.axial_depth_mm,
                             target,
-                            PROPOSED_OVER_TARGET_DEG,
+                            over,
                             op.moves_over_limit
                         ),
                     )

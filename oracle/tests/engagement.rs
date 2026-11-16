@@ -18,7 +18,6 @@ use pathcraft_oracle::Report;
 use pathcraft_oracle::Severity;
 use pathcraft_oracle::VerifyInput;
 use pathcraft_oracle::code;
-use pathcraft_oracle::engagement::PROPOSED_OVER_TARGET_DEG;
 use pathcraft_oracle::engagement::edge_offset;
 use pathcraft_oracle::verify_operations;
 use pathcraft_oracle::verify_sequence;
@@ -113,6 +112,8 @@ fn a_full_width_slot_reads_180_degrees_at_its_line() {
     let mx = o.max.unwrap();
     assert_eq!(mx.deg, 180.0);
     assert!((mx.axial_depth_mm - 2.0).abs() < 1e-6, "{mx:?}");
+    // The whole arc cuts the full 2 mm.
+    assert!((mx.mean_axial_depth_mm - 2.0).abs() < 1e-6, "{mx:?}");
     assert_eq!(mx.line, line_of(&l, "G1 X20 F1000"));
     assert_eq!((mx.at[1], mx.at[2]), (20.0, -2.0));
     // Both collinear moves cut; the plunge outside the stock does not.
@@ -345,6 +346,9 @@ fn a_ramp_is_reported_apart_from_the_level_moves() {
     assert_eq!(level.line, line_of(&l, "G1 X10 F1000"));
     assert_eq!(level.deg, 180.0);
     assert!((level.axial_depth_mm - 2.0).abs() < 1e-6);
+    // Along the groove the ramp left, the arc cuts shallow in front and full depth only at
+    // its sides: the mean depth tells this from a slot through fresh stock.
+    assert!(level.mean_axial_depth_mm < 1.5, "{level:?}");
     assert_eq!(o.cutting_moves, 2);
 }
 
@@ -413,7 +417,7 @@ fn a_ball_cutter_is_measured_on_its_cylindrical_flank() {
     assert!((deep.axial_depth_mm - 1.5).abs() < 1e-6, "{deep:?}");
 }
 
-/// The proposed rule (owner question D71): a maximum more than 5° above the operation's target
+/// The rule (D71): a maximum more than 5° above the operation's target
 /// is the warning `engagement_over_target`, at the place of the maximum; the program still
 /// passes.
 #[test]
@@ -428,7 +432,10 @@ fn a_slot_in_an_operation_with_a_target_is_reported_over_it() {
     assert_eq!(fnd.severity, Severity::Warn);
     assert_eq!(fnd.line, line_of(&l, "G1 X20 F1000"));
     assert_eq!(fnd.value, Some(180.0));
-    assert_eq!(fnd.limit, Some(60.0 + PROPOSED_OVER_TARGET_DEG));
+    assert_eq!(
+        fnd.limit,
+        Some(60.0 + tolerances().engagement_over_target_deg)
+    );
     let o = op(&r, "slot");
     assert_eq!(o.target_deg, Some(60.0));
     assert_eq!(o.limit_deg, Some(65.0));

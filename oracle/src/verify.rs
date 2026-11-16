@@ -153,7 +153,7 @@ fn verify_operations_cancellable(
     };
     let mut run = Run::new(InputRef::Borrowed(input), &tol, &mut col, true, cancel);
     if let Some(spans) = operations {
-        match Meter::new(spans, files.len()) {
+        match Meter::new(spans, files.len(), tol.engagement_over_target_deg) {
             Ok(m) => run.meter = Some(m),
             Err(e) => col.push(Finding::new(code::INVALID_INPUT, Severity::Block, e)),
         }

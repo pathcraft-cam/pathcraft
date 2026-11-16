@@ -293,7 +293,7 @@ pub trait HeightField: StockModel {
      above the lowest point of the cutter's cylindrical flank (`p.z + ρ`; `ρ` is 0 for a flat
      end mill, the corner radius for a bull-nose, `R` for a ball). The engagement at `p` is
      the angle of the engaged ring points, with the axial depth there (the highest engaged
-     stock above the flank's lowest point); a piece's engagement is its largest over the
+     stock above the flank's lowest point, and the mean over the engaged arc); a piece's engagement is its largest over the
      positions along it. The piece's own sweep never reaches the front half of the ring before
      the tool does, so the stock before the piece is the stock the edge meets; an arc is
      measured chord by chord on the stock its earlier chords left.
@@ -317,19 +317,20 @@ pub trait HeightField: StockModel {
      (ramps and helices, which also cut with the tool's end) are kept apart: an operation's
      `max` is over its level and rising pieces, its `descending_max` over the descending ones.
      The measurement does not weigh the axial depth: the turn that levels the floor after a
-     helix reads up to 180° at an axial depth of a helix pitch or less. The report gives the
-     axial depth beside every maximum so that the two can be told apart (how the M4 criterion
-     treats entries is an open owner question, D71).
+     helix reads up to 180° at an axial depth of a helix pitch or less, and it counts (D71):
+     a generator that promises an engagement must enter so that no level move slots. The
+     report gives the highest and the mean axial depth beside every maximum, so that a shallow
+     wedge and a deep cut can be told apart.
    * **Report.** `engagement: { edge_offset_mm, operations: [{ name, cutting_moves, max,
      descending_max, target_deg, limit_deg, moves_over_limit }], outside_operations }`, with
-     `max` and `descending_max` as `{ deg, axial_depth_mm, file, line, column, at }` (the tool
+     `max` and `descending_max` as `{ deg, axial_depth_mm, mean_axial_depth_mm, file, line, column, at }` (the tool
      tip). On equal angles the deeper cut is kept, then the earlier one. Cutting moves on lines
      outside every span are reported together as `outside_operations`.
-   * **Target** (proposed to the owner, D71; not decided): an operation whose `max` is above
-     `target_deg + 5°` gets the `warn` finding `engagement_over_target`, once, at the place of
-     the maximum, with the number of moves over the limit. Descending pieces are not compared.
-     The 5° is `PROPOSED_OVER_TARGET_DEG` in the code and moves to `tolerances.json` once
-     decided.
+   * **Target** (D71): an operation whose `max` is above `target_deg +
+     engagement_over_target_deg` (5°, §3) gets the `warn` finding `engagement_over_target`,
+     once, at the place of the maximum, with the number of moves over the limit. Descending
+     pieces are not compared. It is a warning because the target is the operation's own aim,
+     not a limit of the tool: a program fails only on a safety finding.
    * Deterministic (plain loops in a fixed order, `geom::m` for the ring's sines and cosines)
      and cancellable (a checkpoint every 2¹⁶ ring points). Tests with closed forms:
      `oracle/tests/engagement.rs`.
@@ -403,7 +404,7 @@ pub trait HeightField: StockModel {
    | Severity | Effect | Findings |
    |---|---|---|
    | **block** | The program fails. `job.run` returns the error `verification_failed` with every finding as a diagnostic, and writes no file (architecture §13). | `parse_error` and `unsupported_construct` (step 1), `unsupported_axis_mode`, `unsupported` (a construct or input this build cannot judge yet: keep-down rapids, an arc of too many chords, a machine-frame fixture without `wcs_origin`, a stock that needs more cells than the cap even at the coarsest cell size), `invalid_input` (malformed oracle input: non-finite limits, bad tool data or another cutter kind (§1), stock coordinates too large for the grid), `preamble`, `feed_limit`, `rpm_limit`, `feed_missing` (feed move without F), `unknown_tool`, `envelope`, `rapid_contact`, `rapid_clearance`, `shank_contact`, `fixture_contact`, `spindle_off_cut`, `ramp_angle`, `gouge` (either finder), `part_not_closed` |
-   | **warn** | The file is written. The warning stays visible until the job changes and can be acknowledged, not hidden (architecture §9.1). | `unexpected_leftover` (each region with location, area and max height), `engagement_over_target` (step 3c; severity proposed to the owner, D71), `envelope_span_only` (no `wcs_origin`), `grid_coarsened` (by the cell cap, §3), `gcode_warning` (a parser warning not listed in step 1, with its code) |
+   | **warn** | The file is written. The warning stays visible until the job changes and can be acknowledged, not hidden (architecture §9.1). | `unexpected_leftover` (each region with location, area and max height), `engagement_over_target` (step 3c, D71), `envelope_span_only` (no `wcs_origin`), `grid_coarsened` (by the cell cap, §3), `gcode_warning` (a parser warning not listed in step 1, with its code) |
    | **metric** | A number in the report; the corpus compares it with its floors (§5). | coverage, removed volume, max leftover, the radial engagement per operation (step 3c), measured scallop (`scallop_mm`: the highest stock above its target among the cells counted as covered outside ignore regions, normal to the part's surface; reported for programs with a ball or bull-nose cutter), `ignored_leftover` (leftover in a declared `ignore_region`, with its area), resolution and error bounds, the blind-spot statement, runtime |
 
    Leftover is not a safety finding on its own: material that one file leaves and the next one
@@ -431,7 +432,7 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 | Rapid clearance | Rapids across the part stay on or outside the clearance surface (`z ≥ safe_z` for a plane; a cylinder, `r ≥ safe_r`, is `unsupported_axis_mode` until M6). Vertical G0 descents must stop ≥ **1.0 mm** above the simulated stock under the full tool footprint | "Rapid below safe Z" is an error, not a warning. A keep-down rapid policy is a later, opt-in mode (`rapid_policy = clearance(2.0 mm)`). |
 | Feed limits | exact (relative tolerance 1e-9 after unit conversion) | Hard machine limits. |
 | Ramp angle | exact, against the tool's `max_ramp_angle` | A tool data limit, like the feed limits. |
-| Engagement over target | **5°** above the operation's declared target (proposed to the owner, D71; a constant in the code until decided) | The M4 exit criterion's number. It has to hold the measurement's own excess (§2 step 3c): up to 1.3° for a 6 mm tool at 40 % stepover, up to 3.8° for a 2 mm tool. |
+| Engagement over target (`engagement_over_target_deg`) | **5°** above the operation's declared target (D71) | The M4 exit criterion's number. It has to hold the measurement's own excess (§2 step 3c): up to 1.3° for a 6 mm tool at 40 % stepover, up to 3.8° for a 2 mm tool. |
 | RPM limits | exact | Same. |
 | Envelope | exact (0 mm margin), tool tip position | Holder or stick-out envelope comes later with holder geometry. |
 | Post arc rounding | radius mismatch ≤ **0.001 mm** after rounding; IJK only, never R-format; ≤ 180° per block. A rule for the post, not checked by the oracle: its reader accepts the profile's arc tolerance (0.002 mm) and R-format arcs ([gcode.md](gcode.md) §5) | Beats the strictest *documented* controller limit (NIST RS274NGC / Mach3: 0.002 mm). GRBL's limit is not documented. See [gcode.md](gcode.md) §1. |
@@ -440,7 +441,8 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 | Analytic: hole position | centroid of removed cells within **0.25 × cell** of nominal (planned with the hole-position test, §4; not applied yet) | Digitised-disk centroid error is a small fraction of a cell. |
 
 The oracle reads `cell_mm`, the cap and coarsening, the arc chord fraction, `gouge_mm`,
-`leftover_mm`, the scallop default, the rapid values, `height_noise_mm`, `feed_relative` and
+`leftover_mm`, the scallop default, the rapid values, `height_noise_mm`,
+`engagement_over_target_deg`, `feed_relative` and
 `volume_relative_max` from the file. The search accuracy (1e-7 mm) is a constant in the code;
 the ramp, rpm and envelope checks are exact comparisons; `scallop_abs_mm` is used by the
 analytic tests. The file's fields for these, and for the V-bit cell, the post arc rounding and
