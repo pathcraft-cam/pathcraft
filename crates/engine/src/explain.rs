@@ -1023,7 +1023,8 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "W-AFTEREND",
         "Content after the program end",
-        "Lines follow M2/M30 or the closing `%`; the controller does not run them.",
+        "Lines with words follow M2/M30 or the closing `%`. They were never verified, and a sender \
+         that keeps streaming sends them to the machine.",
         "Remove them, or move them before the end.",
     ),
     e(
