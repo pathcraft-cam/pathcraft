@@ -214,6 +214,58 @@ fn the_strategies_check_inside_their_loops() {
     assert_eq!(c.cancel.checks(), first + 4);
 }
 
+/// Z-level's material subtraction (its arrangement and the labelling of its faces) and the
+/// waterline's contours check the token inside them: on one thread, `toolpath.generate` of the
+/// hemisphere's Z-level job and of the waterline of its D53 job (coarse) passes checkpoints there, a cancel
+/// at the first, a middle and the last of them stops it at exactly that checkpoint, and the retry
+/// returns what the uncancelled run returned.
+#[test]
+fn the_material_subtraction_and_the_contours_check_the_token() {
+    let mut steep = crate::corpus_3d_tests::d53_job();
+    steep["setups"][0]["operations"]
+        .as_array_mut()
+        .unwrap()
+        .remove(0);
+    // Coarse levels keep the test short.
+    steep["setups"][0]["operations"][0]["heights"]["step_down"] = json!(3.0);
+    let zlevel = crate::corpus_3d_tests::job_value("17-hemisphere-r25");
+    let cases: [(Value, &[&str]); 2] = [
+        (zlevel, &["zlevel/material.rs", "geom/src/arrange.rs"]),
+        (steep, &["waterline/net.rs"]),
+    ];
+    for (job, files) in cases {
+        let params = json!({ "job": job });
+        pathcraft_strategy::par::with_threads(1, || {
+            let (plain, seen) = probed(&mut ctx(), "toolpath.generate", &params);
+            let plain = plain.unwrap();
+            let inside: Vec<u64> = (0..seen.len())
+                .filter(|&k| files.iter().any(|f| seen[k].ends_with(f)))
+                .map(|k| k as u64)
+                .collect();
+            assert!(inside.len() > 10, "{files:?}: {}", inside.len());
+            let mut c = ctx();
+            for k in [
+                inside[0],
+                inside[inside.len() / 2],
+                inside[inside.len() - 1],
+            ] {
+                c.cancel = Cancel::after(k);
+                let e = call(&mut c, "toolpath.generate", &params).unwrap_err();
+                assert_eq!(e.code, code::CANCELLED, "{files:?} at checkpoint {k}");
+                assert_eq!(c.cancel.checks(), k + 1, "{files:?} at checkpoint {k}");
+            }
+            c.cancel = Cancel::new();
+            let retry = call(&mut c, "toolpath.generate", &params).unwrap();
+            assert_eq!(
+                serde_json::to_string(&retry).unwrap(),
+                serde_json::to_string(&plain).unwrap(),
+                "{files:?}"
+            );
+        })
+        .unwrap();
+    }
+}
+
 /// Set from another thread while the run is in its strategy stage.
 #[test]
 fn a_token_set_from_another_thread_stops_the_run() {
