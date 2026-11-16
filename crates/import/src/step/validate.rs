@@ -1,4 +1,4 @@
-//! The checks on truck's result (see the module documentation of `step`): every declared face
+//! The checks on the tessellation (see the module documentation of `step`): every declared face
 //! meshed, every shell closed, manifold, consistently oriented and enclosing a positive volume,
 //! and the mesh's bounding box against the B-rep's.
 
@@ -14,9 +14,8 @@ use pathcraft_geom::Vec3;
 use pathcraft_mesh::Mesh;
 use std::collections::BTreeMap;
 
-/// Vertices closer than this (mm) are one vertex. truck evaluates a shared edge's ends and a
-/// closed curve's seam separately for each use, which leaves copies a few ulps apart (seen:
-/// 2e-13 mm); a real gap of this size is far below anything a cutter resolves.
+/// Vertices closer than this (mm) are one vertex: copies of a point that are a few ulps apart
+/// are merged, and a real gap of this size is far below anything a cutter resolves.
 pub(super) const WELD_MM: f64 = 1e-6;
 
 /// Merges vertices within [`WELD_MM`], in first-appearance order: a vertex becomes the earliest
@@ -146,7 +145,7 @@ pub(super) fn build(
     })
 }
 
-/// Every declared face was converted and meshed with at least one triangle.
+/// Every declared face was meshed with at least one triangle.
 fn check_faces(part: &Part, solids: &[SolidMesh]) -> Result<(), StepError> {
     let declared = part.face_count();
     let meshed = solids
@@ -162,15 +161,14 @@ fn check_faces(part: &Part, solids: &[SolidMesh]) -> Result<(), StepError> {
         });
     }
     for (solid, m) in part.solids.iter().zip(solids) {
-        if m.converted != solid.faces.len() || m.faces.len() != solid.faces.len() {
-            // truck dropped faces while converting; which ones it does not say.
+        if m.faces.len() != solid.faces.len() {
             return Err(StepError::FacesMissing {
                 declared,
                 meshed,
                 first: None,
             });
         }
-        // Converted faces keep the shell's order, so the first unmeshed one is known.
+        // The faces keep the shell's order, so the first unmeshed one is known.
         let missing = m
             .faces
             .iter()

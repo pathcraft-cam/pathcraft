@@ -105,6 +105,67 @@ fn a_cylinder_closes_with_and_without_a_seam() {
     }
 }
 
+/// The solid turned so that its z axis becomes the x axis: every point's and direction's
+/// coordinates (x, y, z) become (z, x, y).
+fn about_x(good: &str) -> String {
+    let lines: Vec<String> = good
+        .lines()
+        .map(|l| {
+            if !(l.contains("=CARTESIAN_POINT(") || l.contains("=DIRECTION(")) {
+                return l.to_owned();
+            }
+            let (head, rest) = l.split_once("',(").unwrap();
+            let v: Vec<&str> = rest.strip_suffix("));").unwrap().split(',').collect();
+            format!("{head}',({},{},{}));", v[2], v[0], v[1])
+        })
+        .collect();
+    lines.join("\n")
+}
+
+/// The file with every `DIRECTION` scaled by 1/25.4 and every placement's reference direction
+/// omitted, as the exporter of the corpus file `nist_ftc_08_asme1_rc.stp` writes them.
+fn scaled_axes_without_reference(good: &str) -> String {
+    let lines: Vec<String> = good
+        .lines()
+        .map(|l| {
+            if l.contains("=DIRECTION(") {
+                l.replace("1.0", "0.0393700787402")
+            } else if l.contains("=AXIS2_PLACEMENT_3D(") {
+                let cut = l.rfind(",#").unwrap();
+                format!("{},$);", &l[..cut])
+            } else {
+                l.to_owned()
+            }
+        })
+        .collect();
+    let text = lines.join("\n");
+    assert!(text.contains("0.0393700787402"), "{text}");
+    assert!(text.contains(",$);"), "{text}");
+    text
+}
+
+/// Circles about the x axis whose placement gives no reference direction (34 circles of
+/// `nist_ftc_08_asme1_rc.stp`, their axes not unit vectors either): ISO 10303-42 normalises the
+/// axis and derives the reference direction from another coordinate axis when the default one,
+/// x, is the axis itself (`build_axes`, `first_proj_axis`). The solid is the same cylinder.
+#[test]
+fn a_placement_about_x_needs_no_reference_direction() {
+    let (r, h) = (12.5, 30.0);
+    let radial_x = |p: Vec3| (p.y * p.y + p.z * p.z).sqrt();
+    let dist = |p: Vec3| p.x.abs().min((p.x - h).abs()).min((radial_x(p) - r).abs());
+    let vol = std::f64::consts::PI * r * r * h;
+    for seam in [false, true] {
+        let good = cylinder_file(r, h, seam);
+        let turned = about_x(&good);
+        assert!(turned.contains("=DIRECTION('',(1.0,0.0,0.0));"), "{turned}");
+        check(&import(&turned), dist, vol);
+        let m = import(&scaled_axes_without_reference(&turned));
+        check(&m, dist, vol);
+        // About z, the derived reference direction is the one the file states: the same mesh.
+        assert_eq!(import(&scaled_axes_without_reference(&good)), import(&good));
+    }
+}
+
 #[test]
 fn a_cone_closes_at_its_apex() {
     let (r, h) = (10.0, 15.0);

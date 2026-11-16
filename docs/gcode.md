@@ -29,7 +29,8 @@ behind it.
 - **Arc accuracy.** Guarantee |r_start − r_end| ≤ 0.001 mm (0.00004 in), checked on the
   rounded words (architecture §6, "Exactness after rounding"). That beats the strictest
   documented limit, NIST/Mach3 0.002 mm [V]. Linearize arcs with r < ~0.05 mm or r > ~5 m (helps
-  with GRBL error 33 [V] GR-IF) [J].
+  with GRBL error 33 [V] GR-IF) [J], and write an arc piece whose chord is under 4 output grid
+  steps as a line (`crates/post/src/arc.rs`) [J].
 - **Modes.** G17, G20/G21, G90, G94, G54..G59. G91 is never used for toolpaths.
   GRBL 1.1 lists G40, G43.1 and G49, G80, G91.1 and G93/G94 among its modal groups [V] GR-CMD,
   so its preamble carries every mandatory word: `G21`, `G17 G90 G91.1 G94`, `G40 G80 G49`, `G54`.
@@ -45,9 +46,10 @@ behind it.
 - **Spindle and coolant.** M3 S…, M5, M7/M8, M9. Never M7 and M8 on the same line (grblHAL [V]
   GH-REF). M4 only on request.
 - **Program.** M0 (optional pause), and M30 at the end (also M2).
-- **Tool changes.** Default: split files, one file per tool with the full preamble
-  (architecture §5). Emit `T… M6` only when the machine definition says the controller handles
-  M6 (grblHAL with tool change, LinuxCNC, Mach, UCCNC, Centroid, MASSO, Carbide Motion).
+- **Tool changes.** Default: split files, one file per tool with the full preamble, and
+  another file when a tool comes back (architecture §5, which names them). Emit `T… M6` only
+  when the machine definition says the controller handles M6 (grblHAL with tool change,
+  LinuxCNC, Mach, UCCNC, Centroid, MASSO, Carbide Motion).
   `pause_m0` (`M5`, a safe-Z retract, `(MSG, …)`, then `M0`) is opt-in. The posts write split
   files only; a machine that asks for another procedure gets an error (`crates/post/src/lib.rs`).
 - **Never emitted by default.**
@@ -68,7 +70,10 @@ behind it.
   - `-0` is written as `0`.
   - Lines ≤ 70 characters [J; GRBL's limit is undocumented, and the 128-character RX buffer is
     [V] GR-IF].
-  - Comments `( … )` only, with no nested `(` or `)` inside and ASCII only.
+  - Comments `( … )` only, with no nested `(` or `)` inside and ASCII only, and without `!`,
+    `~` and `?`: GRBL intercepts its real-time characters on receipt, anywhere in the stream
+    [V] GR-CMD, so also inside a comment.
+  - A feed that would be written `F0` is an error.
   - LF line endings (NIST accepts CR, LF or both [V]).
 - **Safe-Z move.** Retract with `G0 Z<safe_z>` in the WCS on every controller (D26,
   architecture §6): the oracle verifies it in the workpiece frame. `G53 G0 Z<machine_safe>` is
@@ -77,7 +82,11 @@ behind it.
   per-machine opt-in after the WCS retract.
 - **Rapids.** Every `G0` moves only along Z or only in XY at safe Z, never both (architecture §3,
   "Rapid policy"), so a controller that moves axes independently during G0
-  ([oracle.md](oracle.md) §2) cannot dog-leg into stock or fixtures.
+  ([oracle.md](oracle.md) §2) cannot dog-leg into stock or fixtures. A file assumes nothing
+  about where the machine stands in XY when it starts: after its retract along Z, its first
+  motion is a `G0` with both X and Y at that height, before any descent or cut. The post checks
+  every `G0` as it writes it, and one that breaks this rule is an error, never a line
+  (`crates/post/src/lib.rs`).
 - **Motion words.** Repeat the motion word on every motion line. The modal form is legal per
   NIST [V], but this protects Marlin [V] and makes hand-editing safer [J].
 

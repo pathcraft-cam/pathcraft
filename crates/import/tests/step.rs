@@ -1,5 +1,5 @@
-//! STEP import: a box generated in code, its units, the validation wrapper (faces and edges that
-//! truck drops, a truck panic) and hostile input. The real CAD files are the corpus (M3.12).
+//! STEP import: a box generated in code, its units, the validation (faces and edges PathCraft
+//! does not read, a parser panic) and hostile input. The real CAD files are the corpus (M3.12).
 #![cfg(feature = "step")]
 
 use pathcraft_geom::Vec3;
@@ -14,13 +14,13 @@ const MM: Units = Units::Millimetres;
 #[derive(Clone, Copy, Default)]
 struct Opts {
     inch: bool,
-    /// Face 0's surface is an OFFSET_SURFACE, which truck does not read: it drops the face.
+    /// Face 0's surface is an OFFSET_SURFACE, which PathCraft does not read.
     offset_surface: bool,
-    /// Edge 0's curve is an OFFSET_CURVE_3D, which truck does not read: it drops the edge.
+    /// Edge 0's curve is an OFFSET_CURVE_3D, which PathCraft does not read.
     offset_curve: bool,
-    /// A rational B-spline curve without weights, which truck indexes without checking: it
-    /// panics while reading the file.
-    truck_panic: bool,
+    /// An entity the solid does not use holds an integer beyond `i64`, on which the parser
+    /// (ruststep 0.4.0) panics.
+    parser_panic: bool,
     /// Face 0 refers to itself (a cycle).
     cycle: bool,
     /// The solid's shell is used reversed (ORIENTED_CLOSED_SHELL .F.): inside out.
@@ -70,10 +70,10 @@ fn box_step(o: Opts) -> String {
             &format!("#90002=OFFSET_CURVE_3D('',#{line},0.,.F.,#{dir});"),
         );
     }
-    if o.truck_panic {
+    if o.parser_panic {
         t = append(
             &t,
-            "#90003=(BOUNDED_CURVE() B_SPLINE_CURVE(1,(#1,#3),.UNSPECIFIED.,.F.,.F.) B_SPLINE_CURVE_WITH_KNOTS((2,2),(0.,1.),.UNSPECIFIED.) CURVE() GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_CURVE() REPRESENTATION_ITEM(''));",
+            "#90003=INTEGER_REPRESENTATION_ITEM('',99999999999999999999);",
         );
     }
     if o.cycle {
@@ -175,56 +175,55 @@ fn units_come_from_the_file() {
     assert_eq!(mesh.bbox().max, Vec3::new(10_000.0, 20_000.0, 30_000.0));
 }
 
-/// The M3 exit criterion "a STEP file that makes truck drop an edge or a face produces an import
-/// error, not a part": truck reads no OFFSET_SURFACE, drops that face and still returns a shell.
+/// The M3 exit criterion "a STEP file with a face or an edge PathCraft cannot read produces an
+/// import error, not a part": no OFFSET_SURFACE is read, and the face is not skipped.
 #[test]
-fn a_face_truck_drops_is_an_error() {
-    let e = err(
-        &box_step(Opts {
-            offset_surface: true,
-            ..Opts::default()
-        }),
-        MM,
-    );
+fn a_face_that_is_not_read_is_an_error() {
+    let text = box_step(Opts {
+        offset_surface: true,
+        ..Opts::default()
+    });
+    let e = err(&text, MM);
     assert_eq!(
         e,
-        StepError::FacesMissing {
-            declared: 6,
-            meshed: 5,
-            first: None
+        StepError::Unsupported {
+            id: Some(90001),
+            what: "the face surface OFFSET_SURFACE".into()
+        }
+    );
+    assert!(e.to_string().starts_with("#90001: "), "{e}");
+}
+
+/// The edge half of that criterion: no OFFSET_CURVE_3D is read, and the edge is not skipped.
+#[test]
+fn an_edge_that_is_not_read_is_an_error() {
+    let text = box_step(Opts {
+        offset_curve: true,
+        ..Opts::default()
+    });
+    let e = err(&text, MM);
+    assert_eq!(
+        e,
+        StepError::Unsupported {
+            id: Some(90002),
+            what: "the edge curve OFFSET_CURVE_3D".into()
         }
     );
 }
 
-/// The edge half of that criterion: truck reads no OFFSET_CURVE_3D and drops the edge (which
-/// also shifts the indices of the edges after it); the shell it returns is not the box.
-#[test]
-fn an_edge_truck_drops_is_an_error() {
-    let e = err(
-        &box_step(Opts {
-            offset_curve: true,
-            ..Opts::default()
-        }),
-        MM,
-    );
-    // truck still converts all six faces, but with fewer edges, the later ones renumbered; the
-    // check of truck's B-rep against the file finds it.
-    assert!(matches!(e, StepError::Conversion { .. }), "{e:?}");
-    assert!(e.to_string().contains("differs from the file"), "{e}");
-}
-
-/// truck panics on a rational B-spline without weights (an unchecked index); the panic is
+/// The parser panics on an integer beyond `i64` (ruststep 0.4.0 expects it to fit); the panic is
 /// caught at the import boundary, even in an entity the solid does not use.
 #[test]
-fn a_truck_panic_is_an_error() {
+fn a_parser_panic_is_an_error() {
     let e = err(
         &box_step(Opts {
-            truck_panic: true,
+            parser_panic: true,
             ..Opts::default()
         }),
         MM,
     );
     assert!(matches!(e, StepError::Panicked { .. }), "{e:?}");
+    assert!(e.to_string().starts_with("the STEP parser failed"), "{e}");
 }
 
 #[test]
@@ -249,6 +248,34 @@ fn a_reference_cycle_is_an_error() {
         MM,
     );
     assert!(matches!(e, StepError::Cyclic { .. }), "{e:?}");
+}
+
+/// AP242's tessellated geometry without a B-rep (as in the corpus file
+/// `nist_ftc_08_asme1_ap242-e1-tg.stp`): the error names the tessellated model and says why it
+/// is not read, whether or not the parser reads the instance (it rejects an empty list).
+#[test]
+fn a_tessellated_model_without_a_solid_is_named() {
+    let no_brep =
+        box_step(Opts::default()).replace("MANIFOLD_SOLID_BREP", "SHELL_BASED_SURFACE_MODEL");
+    let solid = append(
+        &no_brep,
+        "#90006=COORDINATES_LIST('',3,((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));\n#90007=COMPLEX_TRIANGULATED_FACE('',#90006,3,((0.,0.,1.)),$,(1,2,3),((1,2,3)),());\n#90008=TESSELLATED_SHELL('',(#90007),$);\n#90005=TESSELLATED_SOLID('',(#90007),$);",
+    );
+    let e = err(&solid, MM);
+    assert!(
+        matches!(&e, StepError::Unsupported { id: Some(90005), what } if what.contains("TESSELLATED_SOLID")),
+        "{e:?}"
+    );
+    let text = e.to_string();
+    assert!(text.starts_with("#90005: a tessellated model"), "{text}");
+    assert!(text.contains("no stated accuracy"), "{text}");
+    assert!(text.contains("MANIFOLD_SOLID_BREP"), "{text}");
+    let shell = append(&no_brep, "#90009=TESSELLATED_SHELL('',(),$);");
+    let e = err(&shell, MM);
+    assert!(
+        matches!(&e, StepError::Unsupported { id: Some(90009), what } if what.contains("TESSELLATED_SHELL")),
+        "{e:?}"
+    );
 }
 
 #[test]

@@ -66,7 +66,16 @@ pub fn lex(text: &[u8], profile: &Profile, limits: &Limits) -> Result<Lexed, Dia
     for item in Lines::new(text, limits.max_lines) {
         let (line, bytes) = item?;
         if pct.on_line(line, bytes, profile.strict, &mut sink)? {
-            blocks.push(lex_line(bytes, line, profile, limits, &mut sink)?);
+            let block = lex_line(bytes, line, profile, limits, &mut sink)?;
+            if blocks.try_reserve(1).is_err() {
+                return Err(Diagnostic::new(
+                    code::E_LIMIT,
+                    line,
+                    1,
+                    format!("out of memory after {} blocks", blocks.len()),
+                ));
+            }
+            blocks.push(block);
         }
     }
     pct.finish()?;
@@ -175,13 +184,13 @@ impl Percent {
     ) -> Result<bool, Diagnostic> {
         let t = trim(bytes);
         if self.state == PctState::Closed {
-            if !t.is_empty() && !self.after_end_warned {
+            if has_code(t) && !self.after_end_warned {
                 self.after_end_warned = true;
                 sink.push(Diagnostic::new(
                     code::W_AFTEREND,
                     line,
                     1,
-                    "content after the closing % is ignored",
+                    "words after the closing % are not read",
                 ));
             }
             return Ok(false);
@@ -236,6 +245,30 @@ impl Percent {
                 "opening % without a closing %",
             )),
             _ => Ok(()),
+        }
+    }
+}
+
+/// Whether a line past the program end holds more than blanks and comments: text a controller
+/// or a sender that does not stop at the end could run (`W-AFTEREND`). The line is not lexed,
+/// so anything that is not a closed `( … )` comment or a `;` comment counts, an unclosed `(`
+/// included.
+pub(crate) fn has_code(bytes: &[u8]) -> bool {
+    let mut i = 0usize;
+    loop {
+        i = skip_ws(bytes, i);
+        match bytes.get(i) {
+            None | Some(b';') => return false,
+            Some(b'(') => {
+                let Some(close) = bytes
+                    .get(i..)
+                    .and_then(|r| r.iter().position(|&b| b == b')'))
+                else {
+                    return true;
+                };
+                i = i.saturating_add(close).saturating_add(1);
+            }
+            Some(_) => return true,
         }
     }
 }
