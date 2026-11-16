@@ -13,12 +13,34 @@ use pathcraft_oracle::ProgramFile;
 use pathcraft_oracle::Report;
 use pathcraft_oracle::VerifyInput;
 use pathcraft_oracle::heightmap::Heightmap;
+use std::collections::BTreeSet;
 use std::sync::Arc;
+
+/// The name of each file of a posted sequence, from the files' T numbers in the order to run
+/// them. The one rule for naming a program's files: the report's findings, `job.run`'s paths
+/// (`out.nc` becomes `out.<name>.nc`) and the goldens all use it.
+///
+/// * Every tool has one file: `T1`, `T2`, ….
+/// * A tool comes back (the post starts a file at every tool change, so two files carry its
+///   number): every file gets its place in the sequence first, `1.T1`, `2.T2`, `3.T1`, with
+///   leading zeros to one width, so the names are distinct and sort in the order to run them.
+pub(crate) fn file_labels(tools: &[u32]) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    if tools.iter().all(|t| seen.insert(*t)) {
+        return tools.iter().map(|t| format!("T{t}")).collect();
+    }
+    let width = tools.len().to_string().len();
+    tools
+        .iter()
+        .enumerate()
+        .map(|(i, t)| format!("{:0width$}.T{t}", i.saturating_add(1)))
+        .collect()
+}
 
 /// Posted programs by T number, the oracle's report on them as one sequence, and its final
 /// stock model. The fields are private, so the report always belongs to these files.
 pub(crate) struct Judged {
-    /// The file names the report uses (`T1`, `T2`, …), one per file.
+    /// The file names the report uses ([`file_labels`]), one per file.
     names: Vec<String>,
     files: Vec<(u32, String)>,
     report: Report,
@@ -32,6 +54,7 @@ pub(crate) struct Judged {
 /// The files of a [`Judged`] whose report passed (no `block` finding); only
 /// [`Judged::verified`] makes one.
 pub(crate) struct Verified<'a> {
+    names: &'a [String],
     files: &'a [(u32, String)],
 }
 
@@ -42,7 +65,8 @@ pub(crate) fn judge(
     input: &VerifyInput,
     cancel: &Cancel,
 ) -> Result<Judged, CommandError> {
-    let names: Vec<String> = files.iter().map(|(tool, _)| format!("T{tool}")).collect();
+    let tools: Vec<u32> = files.iter().map(|(tool, _)| *tool).collect();
+    let names = file_labels(&tools);
     let program_files: Vec<ProgramFile> = files
         .iter()
         .zip(&names)
@@ -77,7 +101,10 @@ impl Judged {
 
     /// The files, when the oracle passed them.
     pub(crate) fn verified(&self) -> Option<Verified<'_>> {
-        self.report.pass.then_some(Verified { files: &self.files })
+        self.report.pass.then_some(Verified {
+            names: &self.names,
+            files: &self.files,
+        })
     }
 
     /// The report and the stock model (the engine's tests).
@@ -106,6 +133,11 @@ impl Verified<'_> {
     pub(crate) fn files(&self) -> &[(u32, String)] {
         self.files
     }
+
+    /// The name of each file ([`file_labels`]), in the files' order.
+    pub(crate) fn names(&self) -> &[String] {
+        self.names
+    }
 }
 
 /// Test-only count of the oracle runs on this thread that ended in a report ([`judge`]; a
@@ -126,5 +158,26 @@ pub(crate) mod probe {
     /// How often [`super::judge`] ran on this thread.
     pub(crate) fn count() -> usize {
         JUDGED.with(Cell::get)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::file_labels;
+
+    #[test]
+    fn files_are_named_by_tool_and_by_their_order_when_a_tool_comes_back() {
+        assert_eq!(file_labels(&[]), Vec::<String>::new());
+        assert_eq!(file_labels(&[3]), ["T3"]);
+        assert_eq!(file_labels(&[1, 2, 7]), ["T1", "T2", "T7"]);
+        // A tool with two files: every file says where it is in the sequence.
+        assert_eq!(file_labels(&[1, 2, 1]), ["1.T1", "2.T2", "3.T1"]);
+        let ten = file_labels(&[1, 2, 1, 2, 1, 2, 1, 2, 1, 2]);
+        assert_eq!((ten[0].as_str(), ten[9].as_str()), ("01.T1", "10.T2"));
+        // Distinct, and sorted by name is the order to run them.
+        let mut sorted = ten.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted, ten);
     }
 }
