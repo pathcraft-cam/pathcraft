@@ -1088,6 +1088,7 @@ fn lift(c: &Chain2, z: f64, material_top: f64, group: usize) -> Chain {
         lead_room: [0.0, 0.0],
         line_room: [0.0, 0.0],
         feed_scale,
+        power: Vec::new(),
     }
 }
 
