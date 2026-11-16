@@ -647,6 +647,15 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Check the location; such crumbs usually come off with the finishing pass.",
     ),
     e(
+        "engagement_limited",
+        "Left to keep the engagement target",
+        "Adaptive clearing left material its tool reaches, because cutting it would load the \
+         tool more than the engagement target allows: the walls' corners keep a small corner \
+         radius, and a place too narrow for a loop is not cut. The place is marked.",
+        "Take it with a finishing or rest operation, or with a smaller tool; a larger engagement \
+         target leaves less.",
+    ),
+    e(
         "off_part",
         "Passes beyond the part",
         "Stretches of the passes have no part beneath the cutter; there the cutter runs at the \
