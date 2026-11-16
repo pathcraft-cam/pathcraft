@@ -66,7 +66,8 @@ pub mod code {
     pub const W_LONGLINE: &str = "W-LONGLINE";
     /// A line number with more than 5 digits.
     pub const W_NDIGITS: &str = "W-NDIGITS";
-    /// Content after M2/M30 or after the closing `%` (ignored).
+    /// Words after M2/M30 or after the closing `%`: not read, so not verified. Blank lines and
+    /// comments there give no warning.
     pub const W_AFTEREND: &str = "W-AFTEREND";
     /// A block delete `/` line (the reader executes it; the controller's switch decides).
     pub const W_BLOCKDEL: &str = "W-BLOCKDEL";
