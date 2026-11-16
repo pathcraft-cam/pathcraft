@@ -59,7 +59,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 
 | Layer | Crate | Contents | May depend on |
 |---|---|---|---|
-| L0 | `pathcraft-geom` | Vectors (f64, mm), `Pose` (point + tool-axis vector), rigid transforms, polylines with arcs, polygons with holes, offsetting (PathCraft's own, see below), boolean difference of regions with arcs (`geom::difference`), planar arrangement, triangulation, robust predicates, `geom::m` for deterministic trig, the cancellation token of a command (`geom::cancel`) | external only |
+| L0 | `pathcraft-geom` | Vectors (f64, mm), `Pose` (point + tool-axis vector), rigid transforms, polylines with arcs, polygons with holes, offsetting (PathCraft's own, see below), boolean difference of regions with arcs (`geom::difference`), planar arrangement, triangulation, the medial axis of a region with its clearance radius (`geom::medial_axis`), robust predicates, `geom::m` for deterministic trig, the cancellation token of a command (`geom::cancel`) | external only |
 | L0 | `pathcraft-mesh` | Indexed triangle mesh, STL read/write (binary and ASCII, from bytes), the BVH over its triangles and the drop-cutter (§3, "Spatial index and drop-cutter") | geom, tool (the cutter profile) |
 | L0 | `pathcraft-tool` | Cutter shapes, holder stack, tool data types; *data plus profile function* (§3, "Tool") | geom |
 | L0 | `pathcraft-kin` | Kinematic chains: linear and rotary joints, axis directions, pivots, limits. Forward and inverse kinematics, rotary unwrapping (§5.1) | geom |
@@ -169,6 +169,11 @@ local/                  # gitignored: research notes, STEP corpus (docs/workflow
   The MSRV is that pinned version (`rust-version` in the workspace `Cargo.toml`); both are raised
   together, deliberately, in their own commit. Edition 2024. PathCraft ships as binaries, so an
   older MSRV would cost a second CI job and newer language features while helping almost no one.
+* Release binaries need nothing beside them: the machine library and examples are built in (§9,
+  "Where the data comes from"), and on Windows x86_64 the C runtime is linked statically
+  (`+crt-static` in `.cargo/config.toml`), so no Visual C++ Redistributable is needed.
+  `cargo xtask dist` packs the host's portable zip with the licence texts (`LICENSE-MIT`,
+  `LICENSE-APACHE`, `NOTICE`, `ATTRIBUTION.md`, the licences of egui's fonts, D45).
 
 ---
 
@@ -767,7 +772,8 @@ with a 4th axis along X adds one axis and names it on the part side:
 * `wcs_hint` is optional. When present, the oracle checks the machine envelope in absolute
   machine coordinates. When absent, it checks only the *span* of the program against the axis
   travel and says so in the report.
-* The machine library ships as data in `machines/`. Users add their own without recompiling.
+* The machine library is data in `machines/`, compiled into both executables as the built-in
+  library. Users add their own without recompiling (§9, "Where the data comes from").
 
 ### 5.1 Kinematic chains (`pathcraft-kin`, L0)
 
@@ -1137,8 +1143,28 @@ Part hashes use an in-crate SHA-256 (FIPS 180-4), so hashing adds no dependency.
 friendly subcommand is one registry id (`SUBCOMMANDS`), `call <id>` reaches any id, and `mcp`
 starts the MCP server. Output is JSON on stdout (`{"ok": true, "value", "diagnostics"}` or
 `{"ok": false, "error"}`); exit codes 0 success, 1 the command failed or a verification did not
-pass, 2 bad usage. The machine library is `--machines <dir>`, else `$PATHCRAFT_MACHINES`, else
-`./machines`.
+pass, 2 bad usage.
+
+**Where the data comes from** (M5.28; `pathcraft_mcp::library`, its tests). The executables run
+from any directory: the built-in machine library (`machines/*.json`) and examples (every corpus
+job with its part files) are compiled into both (`crates/mcp/build.rs`), and reading them needs
+no file. A built-in file's path starts with `builtin:` (`builtin:machines/<file>`,
+`builtin:examples/<name>/job.json`); every front end's `Host` serves these from the binary,
+read-only, before its own rules (`WithBuiltins`), so a job's relative part paths resolve inside
+the example. A machine id is looked up in this order, the first that has it winning:
+
+1. the explicit library: `--machines <dir>`, else `$PATHCRAFT_MACHINES` (for development);
+2. the user's own machines: `machines/*.json` in the configuration directory
+   (`$PATHCRAFT_CONFIG_DIR`, else the platform's: `pathcraft` under `$XDG_CONFIG_HOME` or
+   `~/.config`, `~/Library/Application Support` or `%APPDATA%`), where the desktop app also
+   keeps its tool library and settings (§9.1);
+3. the built-in library.
+
+`machine.list` names each machine's `source` and the files of the same id it `shadows`. A file
+that cannot be read or is no valid machine is a warning naming it (the CLI's stderr, the app's
+start-up notices), and every other machine, the built-ins among them, still loads. The examples
+are the job directories of `$PATHCRAFT_EXAMPLES` when it is set, else the built-in ones. Nothing
+is looked up in the current directory.
 
 **MCP** (`pathcraft-mcp`, run as `pathcraft-cli [--machines <dir>] mcp [--root <dir>]...`;
 protocol details in `crates/mcp/src/lib.rs`). Each registry command is one MCP tool (`.` → `_`,
@@ -1161,7 +1187,8 @@ so `job.validate` is `job_validate`), with the params schema as `inputSchema` an
   canonicalises the parent directory and writes the file name inside it (atomically; a write
   over a symlink replaces the link, never its target). A relative path is taken relative to the
   first root, never to the current directory. Without a root, every file read and write is
-  refused. The machine library is loaded at start from `--machines`, not through the roots.
+  refused. The machine library is loaded at start ("Where the data comes from"), not through
+  the roots; the built-in examples (`builtin:…`) are readable without a root, never writable.
 * Commands whose docs are not `read_only` (they write files: `job.save`, `job.run` with an
   output, `sim.render_png` with an output, `tools.save`) carry MCP's `destructiveHint`, the others
   `readOnlyHint`, so hosts can ask the user before a write. Every tool carries
@@ -1513,8 +1540,9 @@ configuration directory; `recent.json` (`pathcraft.recent/1`), `tools.json`, `ui
 job, the folders the dialogs start in; `prefs.rs`) are the app's own files, and a malformed one is a
 start-up notice, never a panic. A job with unsaved edits is replaced (New, Open, a drop, closing the
 window) only after *Save changes* / *Don't save* (`discard: true`, as CLI and MCP send it) /
-*Cancel* (`basics.rs`). The start screen's examples are the jobs of `$PATHCRAFT_EXAMPLES`, else
-`./corpus` (the corpus's large files are fetched, never committed, D50). Wayland drops are open
+*Cancel* (`basics.rs`). The start screen's examples are the built-in ones, or the jobs of
+`$PATHCRAFT_EXAMPLES` (§9, "Where the data comes from"); a built-in example is saved only with
+*Save as…*. Wayland drops are open
 (roadmap, "Open"). Tests: `file_tests.rs` with the harness's `FakeDialog` and `MemSettings`.
 
 **Theme and accessibility** (`theme.rs`, `icons.rs`, `fonts.rs`). Dark theme only, defined in one

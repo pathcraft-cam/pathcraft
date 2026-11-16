@@ -6593,7 +6593,7 @@
   },
   {
     "docs": {
-      "body": "The library is what the front end loaded at start (`--machines`, `$PATHCRAFT_MACHINES`, `./machines`), sorted by id. A job names its machine by one of these ids (`job.new`, or `/machine` with `job.edit`).",
+      "body": "The library is what the front end loaded at start, sorted by id. An id is looked up in `--machines` or `$PATHCRAFT_MACHINES`, then in `machines/` of the user's configuration directory, then in the built-in library; `source` names the file a machine came from and `shadows` the files of the same id it hides. A job names its machine by one of these ids (`job.new`, or `/machine` with `job.edit`).",
       "examples": [
         {
           "expect": {
@@ -6883,6 +6883,20 @@
             },
             "notes": {
               "type": "string"
+            },
+            "shadows": {
+              "description": "The machine files of the same id it hides, lower in the lookup order (the user's\nconfiguration directory, the built-in library), nearest first.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "source": {
+              "description": "Where the front end found it: `builtin:machines/<file>` for the built-in library, else\nthe machine file's path (absent when the front end does not say).",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -6890,7 +6904,8 @@
             "name",
             "dialect",
             "axes",
-            "notes"
+            "notes",
+            "shadows"
           ],
           "type": "object"
         },

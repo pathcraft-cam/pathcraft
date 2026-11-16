@@ -317,7 +317,7 @@ The codes are defined in `crates/gcode/src/diag.rs`.
 | W-RARC | R-format arc near 180° or 360° | NIST |
 | W-LONGLINE | Line longer than the profile limit (256 NIST) | NIST; GR-IF err 11 |
 | W-NDIGITS | N with more than 5 digits | NIST §3.3.1 |
-| W-AFTEREND | Content after M2/M30 or after the second `%` | NIST §3.1 |
+| W-AFTEREND | Words after M2/M30 or after the second `%` (comments and blank lines are not reported); the oracle blocks on it: a sender that streams on sends lines that were never verified | NIST §3.1; oracle.md §2 |
 | W-BLOCKDEL | `/` lines present | NIST §2.2.2 |
 | W-M7M8 | M7 and M8 on one line | GH-REF |
 | W-PATHCTL | G61.1 or G64 present, or G61 on a profile that does not document it as exact path (`g61_exact_path`; blending is controller configuration) | §2 item 4, §1 (D29); oracle.md §2 |

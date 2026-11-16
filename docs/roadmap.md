@@ -396,7 +396,7 @@ Exit criteria:
 
 ## M4 — Adaptive clearing and rest machining (≈ 150 h)
 
-Blocked by: D71
+Blocked by: —
 
 Goal: engagement-controlled clearing, **Stage A** only: offset pocketing with engagement
 limiting (corner loops, local trochoids, feed modulation), implemented solely from Choy & Chan
@@ -425,7 +425,7 @@ estimator with acceleration limits.
 | M4.13 | Cycle-time check against the times measured on two machines (the owner's logs) (after M4.10) | 4 | |
 
 Exit criteria:
-- [ ] Oracle-measured radial engagement never exceeds target + 5° on corpus pockets (the engagement metric is added to the oracle with owner approval). How entries and the level turn after a helix count, the margin and the finding's severity are **(proposed, open: D71)**.
+- [ ] Oracle-measured radial engagement never exceeds target + 5° on corpus pockets (the engagement metric is added to the oracle with owner approval). The rule (D71): an operation's largest engagement over level and rising moves above its target + 5° is the `warn` finding `engagement_over_target`; descending moves (ramps, helices) are reported apart and not compared; entries count, so a generator that promises an engagement enters so that no level move slots, the level turn after a helix included.
 - [ ] Adaptive vs offset pocketing on corpus: estimated cycle time ≤ 0.9× at equal max chip load, 0 gouges.
 - [ ] Rest machining after a 6 mm rough with a 2 mm tool: coverage ≥ 99.5 % and removed volume = the analytic remaining volume ±2 %.
 - [ ] Cycle-time estimate within ±10 % of the times measured on two real machines (owner-provided logs).
@@ -670,6 +670,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
   publisher "SignPath Foundation"), a Certum open-source certificate (about €30–70 a year plus a
   smart card, signed by hand, not in CI) or a commercial OV certificate (about €100–400 a year).
   Azure Artifact Signing is not open to individuals outside the USA and Canada.
+- Windows C runtime (M5.28): `.cargo/config.toml` links it statically for
+  `x86_64-pc-windows-msvc` (`+crt-static`), unchecked so far. On a clean Windows without the
+  Visual C++ Redistributable (the owner, or a Windows runner), `cargo xtask dist`'s zip must start
+  both executables; `aarch64-pc-windows-msvc` has no such setting yet.
 - macOS: the objc2 crates are generated from Apple SDK headers, whose Xcode licence may bear on
   redistribution, and `dispatch` 0.2.0 ships no licence file (ATTRIBUTION.md, "Desktop UI").
   Deferred to before the first macOS release (M5); nothing is distributed for macOS until then.
@@ -766,6 +770,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 **Desktop UI, engine and front ends**
 
+- *Save as…* of a built-in example (M5.28) keeps its relative part paths and warns
+  (`part_paths_relative`), but copies no part file beside the new job, so the saved job finds no
+  part until the user imports one; copying them needs a decision on where `job.save` may write.
 - The UI tests hand the fake file dialog and the in-memory host Unix paths (`/w/plate.dxf`);
   on Windows they are not absolute, so the dialog path refuses them. Only the Linux gates run
   while D46 holds; before the full CI returns, the harness needs paths absolute on every platform.
