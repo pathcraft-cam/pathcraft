@@ -942,6 +942,33 @@ fn reader_after_n_lines_is_read_of_the_first_n_lines() {
     assert!(Reader::new(b"G0 X1\n", &p, &bad, &limits).is_err());
 }
 
+/// Issue #230: `W-AFTEREND` marks words the reader did not read; comments and blank lines
+/// after the end are nothing to warn about.
+#[test]
+fn only_words_after_the_end_warn() {
+    for quiet in [
+        "G21\nM30\n\n  \n",
+        "G21\nM30\n(done)\n; bye\n ( a ) ( b ) ; c\n",
+        "G21\nM2\n(done)\n",
+        "%\nG21\n%\n(after the frame)\n\n",
+    ] {
+        assert!(warnings(&ok(quiet)).is_empty(), "{quiet:?}");
+    }
+    for (loud, line) in [
+        ("G21\nM30\nG1 X100 Z-50 F3000\n", 3),
+        ("G21\nM30\n(note)\n\nG0 X1\n(more)\nG0 X2\n", 5),
+        ("G21\nM2\n(note) M3\n", 3),
+        ("G21\nM30\n(unclosed\n", 3),
+        ("G21\nM30\n/G0 X1\n", 3),
+        ("%\nG21\n%\n(c)\nG0 X1\n", 5),
+        ("%\nG21\n%\n%\n", 4),
+    ] {
+        let p = ok(loud);
+        assert_eq!(warnings(&p), [code::W_AFTEREND], "{loud:?}");
+        assert_eq!(p.warnings[0].line, line, "{loud:?}");
+    }
+}
+
 /// Issue #231: the default caps bound the reader's largest allocation. 20 million events of
 /// 224 bytes were 4.5 GB, an out-of-memory abort on a 100 MB file of short moves. A larger
 /// `Event` or a higher cap must not bring that back unnoticed.

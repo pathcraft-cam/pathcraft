@@ -20,16 +20,23 @@
 //! face, which keeps the regions valid and only makes the material smaller. Points a boundary
 //! can do without (nearly straight runs) are left out within `SIMPLIFY`, far below the wall
 //! margin.
+//!
+//! The arrangement and the labelling of its faces are the long part of a level on a fine mesh,
+//! so `subtract` checks the command's cancellation token inside the arrangement
+//! (`geom::arrange_cancellable`) and every `FACES_PER_CHECK` faces (M2e.9); a check only reads
+//! the token, so an uncancelled subtraction is the same with or without it.
 
 use super::slice;
 use pathcraft_geom::Aabb2;
+use pathcraft_geom::ArrangeError;
+use pathcraft_geom::Cancel;
 use pathcraft_geom::GeomError;
 use pathcraft_geom::Polyline;
 use pathcraft_geom::Region;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::Vec3;
 use pathcraft_geom::Vertex;
-use pathcraft_geom::arrange;
+use pathcraft_geom::arrange_cancellable;
 use pathcraft_geom::m;
 use pathcraft_mesh::Mesh;
 use std::collections::BTreeMap;
@@ -48,6 +55,32 @@ const MIN_FACE_AREA: f64 = 1e-9;
 const ARC_TOL: f64 = 1e-4;
 /// Boundary edges tried when looking for a point inside a face.
 const PROBE_EDGES: usize = 8;
+/// Faces of the arrangement labelled between two checks of the cancellation token.
+const FACES_PER_CHECK: usize = 32;
+
+/// Why a level's material was not found.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum SubtractError {
+    /// The arrangement or a face's region failed.
+    Geom(GeomError),
+    /// The command's cancellation token was set.
+    Cancelled,
+}
+
+impl From<GeomError> for SubtractError {
+    fn from(e: GeomError) -> Self {
+        SubtractError::Geom(e)
+    }
+}
+
+impl From<ArrangeError> for SubtractError {
+    fn from(e: ArrangeError) -> Self {
+        match e {
+            ArrangeError::Geom(e) => SubtractError::Geom(e),
+            ArrangeError::Cancelled => SubtractError::Cancelled,
+        }
+    }
+}
 
 /// The convex polygons of the triangles of `mesh` between heights `h` and `h_prev` (the parts
 /// with h ≤ z ≤ h_prev), projected onto the plane; slivers without area are left out.
@@ -200,13 +233,15 @@ fn in_convex(poly: &[Vec2], p: Vec2) -> bool {
 
 /// The material at a level: `prev` (the material of the level above, or the grown stock
 /// outline) minus the slab polygons `slab` and the inside (even-odd) of the section loops
-/// `section`. `limit` caps the arrangement's segments.
+/// `section`. `limit` caps the arrangement's segments. `cancel` is checked inside the
+/// arrangement and at every [`FACES_PER_CHECK`]th face labelled, from the first.
 pub(crate) fn subtract(
     prev: &[Region],
     slab: &[Vec<Vec2>],
     section: &[Vec<Vec2>],
     limit: usize,
-) -> Result<Vec<Region>, GeomError> {
+    cancel: &Cancel,
+) -> Result<Vec<Region>, SubtractError> {
     if slab.is_empty() && section.is_empty() {
         return Ok(prev.to_vec());
     }
@@ -218,10 +253,13 @@ pub(crate) fn subtract(
     }
     rings.extend(slab.iter().cloned());
     rings.extend(section.iter().cloned());
-    let arr = arrange(&rings, limit)?;
+    let arr = arrange_cancellable(&rings, limit, cancel)?;
     let grid = PolyGrid::new(slab);
     let mut out = Vec::new();
-    for face in &arr.faces {
+    for (k, face) in arr.faces.iter().enumerate() {
+        if k.is_multiple_of(FACES_PER_CHECK) {
+            cancel.check().map_err(|_| SubtractError::Cancelled)?;
+        }
         let cycles: Vec<Vec<Vec2>> = std::iter::once(&face.outer)
             .chain(&face.holes)
             .map(|c| {

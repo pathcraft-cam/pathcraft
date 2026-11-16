@@ -26,10 +26,12 @@ mod vec;
 mod vec2;
 
 pub use aabb::Aabb3;
+pub use arrange::ArrangeError;
 pub use arrange::Arrangement;
 pub use arrange::Edge;
 pub use arrange::Face;
 pub use arrange::arrange;
+pub use arrange::arrange_cancellable;
 pub use boolean::difference;
 pub use cancel::Cancel;
 pub use cancel::Cancelled;
