@@ -173,13 +173,27 @@ impl Seg {
 
 /// Every point where `s` and `t` meet, with its parameter on each.
 pub(crate) fn intersections(s: &Seg, t: &Seg) -> Vec<(Vec2, f64, f64)> {
+    meet(s, t, false)
+}
+
+/// [`intersections`], but a line and a circle, or two circles, within [`POINT_EPS`] of tangent
+/// (from either side) touch at one point: on the line, the foot of the perpendicular from the
+/// centre; for two circles, half-way between their points on the line of centres. Their two
+/// crossings, when the curves overlap that little, are ill-conditioned (the rounding moves them
+/// by its square root, a micrometre for radii of millimetres), and the curves between them are
+/// one within the tolerance.
+pub(crate) fn intersections_touching(s: &Seg, t: &Seg) -> Vec<(Vec2, f64, f64)> {
+    meet(s, t, true)
+}
+
+fn meet(s: &Seg, t: &Seg, touch: bool) -> Vec<(Vec2, f64, f64)> {
     let mut pts: Vec<Vec2> = Vec::new();
     match (s.arc, t.arc) {
         (None, None) => line_line(s, t, &mut pts),
-        (None, Some((c, r, _, _))) => line_circle(s, c, r, &mut pts),
-        (Some((c, r, _, _)), None) => line_circle(t, c, r, &mut pts),
+        (None, Some((c, r, _, _))) => line_circle(s, c, r, touch, &mut pts),
+        (Some((c, r, _, _)), None) => line_circle(t, c, r, touch, &mut pts),
         (Some((c1, r1, _, _)), Some((c2, r2, _, _))) => {
-            circle_circle(c1, r1, c2, r2, s, t, &mut pts)
+            circle_circle(c1, r1, c2, r2, s, t, touch, &mut pts)
         }
     }
     let mut out: Vec<(Vec2, f64, f64)> = Vec::new();
@@ -210,13 +224,17 @@ fn line_line(s: &Seg, t: &Seg, pts: &mut Vec<Vec2>) {
     pts.push(s.a + d1 * u);
 }
 
-fn line_circle(l: &Seg, c: Vec2, r: f64, pts: &mut Vec<Vec2>) {
+fn line_circle(l: &Seg, c: Vec2, r: f64, touch: bool, pts: &mut Vec<Vec2>) {
     let d = l.b - l.a;
     let dd = d.dot(d);
     let t0 = (c - l.a).dot(d) / dd;
     let foot = l.a + d * t0;
     let h2 = r * r - (foot - c).dot(foot - c);
     if h2 < -2.0 * r * POINT_EPS {
+        return;
+    }
+    if touch && h2 <= 2.0 * r * POINT_EPS {
+        pts.push(foot);
         return;
     }
     let h = h2.max(0.0).sqrt() / dd.sqrt();
@@ -227,7 +245,16 @@ fn line_circle(l: &Seg, c: Vec2, r: f64, pts: &mut Vec<Vec2>) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn circle_circle(c1: Vec2, r1: f64, c2: Vec2, r2: f64, s: &Seg, t: &Seg, pts: &mut Vec<Vec2>) {
+fn circle_circle(
+    c1: Vec2,
+    r1: f64,
+    c2: Vec2,
+    r2: f64,
+    s: &Seg,
+    t: &Seg,
+    touch: bool,
+    pts: &mut Vec<Vec2>,
+) {
     let dc = c2 - c1;
     let d = dc.length();
     if d <= POINT_EPS {
@@ -239,6 +266,21 @@ fn circle_circle(c1: Vec2, r1: f64, c2: Vec2, r2: f64, s: &Seg, t: &Seg, pts: &m
     }
     if d > r1 + r2 + POINT_EPS || d < (r1 - r2).abs() - POINT_EPS {
         return;
+    }
+    if touch {
+        // Signs of the radii along the line of centres to each circle's touching point.
+        let sides = if d >= r1 + r2 - POINT_EPS {
+            Some((1.0, -1.0))
+        } else if d <= (r1 - r2).abs() + POINT_EPS {
+            Some(if r1 >= r2 { (1.0, 1.0) } else { (-1.0, -1.0) })
+        } else {
+            None
+        };
+        if let Some((s1, s2)) = sides {
+            let u = dc * (1.0 / d);
+            pts.push((c1 + u * (s1 * r1) + c2 + u * (s2 * r2)) * 0.5);
+            return;
+        }
     }
     let a = (r1 * r1 - r2 * r2 + d * d) / (2.0 * d);
     let h = (r1 * r1 - a * a).max(0.0).sqrt();
@@ -391,6 +433,45 @@ mod tests {
         let x = intersections(&upper(), &other);
         assert_eq!(x.len(), 1);
         assert!((x[0].0 - Vec2::new(0.5, 0.75f64.sqrt())).length() < 1e-14);
+    }
+
+    /// Curves within `POINT_EPS` of tangent touch at one point, from either side, wherever
+    /// the rounding puts their crossings (`intersections_touching`); `intersections` reports
+    /// the crossings of a curve dipping in.
+    #[test]
+    fn near_tangencies_touch_once() {
+        for dip in [-0.9 * POINT_EPS, 0.0, 1e-12, 0.9 * POINT_EPS] {
+            // A line dipping `dip` into the upper half circle.
+            let l = line((-2.0, 1.0 - dip), (2.0, 1.0 - dip));
+            let x = intersections_touching(&upper(), &l);
+            assert_eq!(x.len(), 1, "{dip}");
+            assert!((x[0].0 - Vec2::new(0.0, 1.0 - dip)).length() < 1e-15);
+            assert_eq!(
+                intersections(&upper(), &l).len(),
+                if dip > 0.0 { 2 } else { 1 }
+            );
+            // The lower half of a circle of radius 1 around (0, 2 − dip), touching it from
+            // outside, and the upper half of one of radius 3 around (0, −2 − dip), from inside.
+            for (c, r, bulge) in [
+                (Vec2::new(0.0, 2.0 - dip), 1.0, -1.0),
+                (Vec2::new(0.0, -2.0 - dip), 3.0, 1.0),
+            ] {
+                let other = Seg::new(Segment {
+                    a: c + Vec2::new(r, 0.0),
+                    b: c - Vec2::new(r, 0.0),
+                    bulge,
+                });
+                let x = intersections_touching(&upper(), &other);
+                assert_eq!(x.len(), 1, "{dip} {r}");
+                assert!(
+                    (x[0].0 - Vec2::new(0.0, 1.0)).length() < POINT_EPS,
+                    "{dip} {r}"
+                );
+            }
+        }
+        // Dipping deeper: two crossings.
+        let l = line((-2.0, 1.0 - 1e-6), (2.0, 1.0 - 1e-6));
+        assert_eq!(intersections_touching(&upper(), &l).len(), 2);
     }
 
     #[test]

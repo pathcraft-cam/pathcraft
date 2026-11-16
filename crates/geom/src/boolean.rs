@@ -6,15 +6,20 @@
 //! outside B, the part of B's boundary inside A (reversed), and the part of A's boundary that
 //! lies on B's where the two bound their sets from opposite sides. Each boundary is split where
 //! it meets the other set's (`isect`, which reports the ends of collinear and co-circular
-//! overlaps, so a piece lies either wholly on the other boundary or off it), and each piece is
-//! classified at points inside it: on the other boundary when three of its points lie within
-//! `ON_EPS` of it, with the orientation from the two tangents there; otherwise in or out by
-//! point containment at its middle. The kept pieces are joined end to end; where several leave
-//! one point the one turning furthest left is taken, which traces the boundary of a face of a
-//! subdivision with the face on its left (M. de Berg, O. Cheong, M. van Kreveld, M. Overmars,
-//! "Computational Geometry: Algorithms and Applications", 3rd ed., Springer 2008, §2.2), so
-//! regions that touch at a point stay apart. The closed curves become regions as offsets do:
-//! counter-clockwise curves are outer boundaries, clockwise ones holes. Arcs stay arcs.
+//! overlaps, and one touching point where a line or circle is within `POINT_EPS` of tangent to
+//! a circle); where two segments overlap, each one's split points on the overlap split the
+//! other too. So the two boundaries are split alike along every stretch they share, and a piece
+//! lies on the other boundary exactly when a piece of it has the same ends and runs along it
+//! (its points at a quarter, a half and three quarters within `ON_EPS`); the two directions
+//! give the orientation. A piece that merely comes within `ON_EPS` of the other boundary (a
+//! tangent leaving it, a curve that nearly touches) is not on it. Every other piece is in or
+//! out by point containment at its middle. The kept pieces are joined end to end; where
+//! several leave one point the one turning furthest left is taken, which traces the boundary
+//! of a face of a subdivision with the face on its left (M. de Berg, O. Cheong, M. van Kreveld,
+//! M. Overmars, "Computational Geometry: Algorithms and Applications", 3rd ed., Springer 2008,
+//! §2.2), so regions that touch at a point stay apart. The closed curves become regions as
+//! offsets do: counter-clockwise curves are outer boundaries, clockwise ones holes. Arcs stay
+//! arcs.
 
 use crate::Aabb2;
 use crate::GeomError;
@@ -26,10 +31,11 @@ use crate::Vertex;
 use crate::isect::Grid;
 use crate::isect::POINT_EPS;
 use crate::isect::Seg;
-use crate::isect::intersections;
+use crate::isect::intersections_touching;
 use crate::offset::group;
 
-/// A piece whose sample points all lie this close (mm) to the other set's boundary lies on it.
+/// A piece whose sample points all lie this close (mm) to a piece of the other set's boundary
+/// with the same ends lies on it.
 const ON_EPS: f64 = 1e-6;
 /// Pieces whose ends are this close (mm) are joined; shorter pieces are dropped.
 const STITCH_EPS: f64 = 1e-6;
@@ -88,16 +94,23 @@ pub fn difference(
     let b_boxes: Vec<Aabb2> = b_segs.iter().map(Seg::bbox).collect();
     let b_grid = Grid::new(&b_boxes, ON_EPS, 0.0);
     let mut count = 0usize;
+    let too_many = GeomError::TooComplex {
+        limit: limits.max_intersections,
+    };
+    // Pairs that meet more than once, which includes every pair that overlaps.
+    let mut overlapping: Vec<(usize, usize)> = Vec::new();
     for (i, s) in a_segs.iter().enumerate() {
         for j in b_grid.query(pad(s.bbox())) {
             let j = j as usize;
             let Some(t) = b_segs.get(j) else { continue };
-            for (p, u, v) in intersections(s, t) {
+            let points = intersections_touching(s, t);
+            if points.len() > 1 {
+                overlapping.push((i, j));
+            }
+            for (p, u, v) in points {
                 count += 1;
                 if count > limits.max_intersections {
-                    return Err(GeomError::TooComplex {
-                        limit: limits.max_intersections,
-                    });
+                    return Err(too_many);
                 }
                 if let Some(sp) = a_splits.get_mut(i) {
                     sp.push((u, p));
@@ -108,31 +121,71 @@ pub fn difference(
             }
         }
     }
-
-    let a_side = SetSide::new(&a_segs, &touched);
-    let b_side = SetSide::new(&b_segs, &others);
-    let mut pieces: Vec<Seg> = Vec::new();
-    for (s, sp) in a_segs.iter().zip(a_splits.iter_mut()) {
-        for piece in split(s, sp) {
-            let keep = if !overlap(pad(piece.bbox()), b_box) {
-                true
-            } else {
-                match b_side.classify(&piece) {
-                    Class::Out => true,
-                    Class::In => false,
-                    Class::On { same } => !same,
+    // Where two segments overlap, each one's split points on the overlap split the other too
+    // (a third boundary meeting one of them there, such as two regions of a set touching at a
+    // point of the shared stretch), so the pieces along the overlap pair up end to end.
+    let mut shared: Vec<(bool, usize, f64, Vec2)> = Vec::new();
+    for &(i, j) in &overlapping {
+        let (Some(s), Some(t), Some(s_sp), Some(t_sp)) = (
+            a_segs.get(i),
+            b_segs.get(j),
+            a_splits.get(i),
+            b_splits.get(j),
+        ) else {
+            continue;
+        };
+        for (to_a, seg, k, from, own) in [(true, s, i, t_sp, s_sp), (false, t, j, s_sp, t_sp)] {
+            for &(_, p) in from {
+                if seg.distance(p) <= POINT_EPS
+                    && !own.iter().any(|q| (q.1 - p).length() <= POINT_EPS)
+                    && let Some(u) = seg.param(p)
+                {
+                    count += 1;
+                    if count > limits.max_intersections {
+                        return Err(too_many);
+                    }
+                    shared.push((to_a, k, u, p));
                 }
-            };
-            if keep {
-                pieces.push(piece);
             }
         }
     }
-    for (s, sp) in b_segs.iter().zip(b_splits.iter_mut()) {
-        for piece in split(s, sp) {
-            if overlap(pad(piece.bbox()), a_box) && a_side.classify(&piece) == Class::In {
-                pieces.push(reversed(&piece));
+    for (to_a, k, u, p) in shared {
+        let splits = if to_a { &mut a_splits } else { &mut b_splits };
+        if let Some(sp) = splits.get_mut(k) {
+            sp.push((u, p));
+        }
+    }
+
+    let a_pieces: Vec<Seg> = a_segs
+        .iter()
+        .zip(a_splits.iter_mut())
+        .flat_map(|(s, sp)| split(s, sp))
+        .collect();
+    let b_pieces: Vec<Seg> = b_segs
+        .iter()
+        .zip(b_splits.iter_mut())
+        .flat_map(|(s, sp)| split(s, sp))
+        .collect();
+    let a_side = SetSide::new(&a_pieces, &touched);
+    let b_side = SetSide::new(&b_pieces, &others);
+    let mut pieces: Vec<Seg> = Vec::new();
+    for piece in &a_pieces {
+        let keep = if !overlap(pad(piece.bbox()), b_box) {
+            true
+        } else {
+            match b_side.classify(piece) {
+                Class::Out => true,
+                Class::In => false,
+                Class::On { same } => !same,
             }
+        };
+        if keep {
+            pieces.push(*piece);
+        }
+    }
+    for piece in &b_pieces {
+        if overlap(pad(piece.bbox()), a_box) && a_side.classify(piece) == Class::In {
+            pieces.push(reversed(piece));
         }
     }
     let loops = stitch(&pieces)?;
@@ -201,67 +254,65 @@ enum Class {
     },
 }
 
-/// One set's boundary segments, indexed, and its regions.
+/// One set's boundary pieces (its segments split where the other set's boundary meets them),
+/// indexed by their start points, and its regions.
 struct SetSide<'a> {
-    segs: &'a [Seg],
+    pieces: &'a [Seg],
     grid: Grid,
     regions: &'a [&'a Region],
 }
 
 impl<'a> SetSide<'a> {
-    fn new(segs: &'a [Seg], regions: &'a [&'a Region]) -> Self {
-        let boxes: Vec<Aabb2> = segs.iter().map(Seg::bbox).collect();
+    fn new(pieces: &'a [Seg], regions: &'a [&'a Region]) -> Self {
+        let starts: Vec<Aabb2> = pieces
+            .iter()
+            .map(|p| Aabb2 { min: p.a, max: p.a })
+            .collect();
         SetSide {
-            segs,
-            grid: Grid::new(&boxes, ON_EPS, 0.0),
+            pieces,
+            grid: Grid::new(&starts, STITCH_EPS, 0.0),
             regions,
         }
     }
 
-    /// The boundary segment nearest to `p` within `ON_EPS`, if any.
-    fn near(&self, p: Vec2) -> Option<&Seg> {
+    /// The pieces from `from` to `to` (ends within `STITCH_EPS`) along which `piece` runs: its
+    /// points at a quarter, a half and three quarters lie within `ON_EPS` of them.
+    fn along(&self, piece: &Seg, from: Vec2, to: Vec2) -> impl Iterator<Item = &Seg> {
         self.grid
-            .query(Aabb2 { min: p, max: p })
+            .query(Aabb2 {
+                min: from,
+                max: from,
+            })
             .into_iter()
-            .filter_map(|k| self.segs.get(k as usize))
-            .map(|s| (s.distance(p), s))
-            .filter(|(d, _)| *d <= ON_EPS)
-            .min_by(|x, y| x.0.total_cmp(&y.0))
-            .map(|(_, s)| s)
+            .filter_map(|k| self.pieces.get(k as usize))
+            .filter(move |q| (q.a - from).length() <= STITCH_EPS)
+            .filter(move |q| (q.b - to).length() <= STITCH_EPS)
+            .filter(move |q| {
+                [0.25, 0.5, 0.75]
+                    .iter()
+                    .all(|&f| q.distance(piece.at(f)) <= ON_EPS)
+            })
     }
 
+    /// On the set's boundary when one of its pieces has the same ends and runs along `piece`
+    /// (both directions: the set lies on both sides, so `piece` is inside); otherwise in or out
+    /// by containment of its middle. A piece that only comes within `ON_EPS` of the boundary
+    /// (a tangent, a curve that nearly touches) is not on it: the ends must coincide too, as
+    /// `isect` makes them for boundaries that overlap.
     fn classify(&self, piece: &Seg) -> Class {
+        let same = self.along(piece, piece.a, piece.b).next().is_some();
+        let opposite = self.along(piece, piece.b, piece.a).next().is_some();
         let mid = piece.at(0.5);
-        let on = [0.25, 0.75]
-            .iter()
-            .all(|&f| self.near(piece.at(f)).is_some());
-        if on && let Some(o) = self.near(mid) {
-            return Class::On {
-                same: tangent_at(o, mid).dot(tangent_at(piece, mid)) > 0.0,
-            };
-        }
-        if self.regions.iter().any(|r| r.contains(mid)) {
-            Class::In
-        } else {
-            Class::Out
-        }
-    }
-}
-
-/// The unit tangent of `s` in its direction of travel at `p`, a point on or next to it.
-fn tangent_at(s: &Seg, p: Vec2) -> Vec2 {
-    match s.arc {
-        None => {
-            let d = s.b - s.a;
-            d * (1.0 / d.length())
-        }
-        Some((c, _, _, sweep)) => {
-            let rp = p - c;
-            let len = rp.length();
-            if len > 0.0 {
-                rp.perp() * (sweep.signum() / len)
-            } else {
-                Vec2::ZERO
+        match (same, opposite) {
+            (true, true) => Class::In,
+            (true, false) => Class::On { same: true },
+            (false, true) => Class::On { same: false },
+            (false, false) => {
+                if self.regions.iter().any(|r| r.contains(mid)) {
+                    Class::In
+                } else {
+                    Class::Out
+                }
             }
         }
     }
