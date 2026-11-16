@@ -457,8 +457,13 @@ pub fn plan(z: &ZLevel, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
             let slab = material::slab(part, level.h, h_prev);
             let section = slice::section(part, level.h).map_err(|e| geo(e.to_string()))?;
             ctx.checkpoint()?;
-            let m = material::subtract(above, &slab, &section, MAX_ARRANGE_SEGMENTS)
-                .map_err(|e| geo(format!("the material at z = {}: {e}", num(level.z))))?;
+            let m = material::subtract(above, &slab, &section, MAX_ARRANGE_SEGMENTS, &ctx.cancel)
+                .map_err(|e| match e {
+                material::SubtractError::Geom(e) => {
+                    geo(format!("the material at z = {}: {e}", num(level.z)))
+                }
+                material::SubtractError::Cancelled => crate::cancelled(op),
+            })?;
             ctx.checkpoint()?;
             Ok(m)
         })();

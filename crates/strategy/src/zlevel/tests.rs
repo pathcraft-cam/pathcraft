@@ -3,6 +3,7 @@ use super::*;
 use crate::dense;
 use pathcraft_geom::Aabb2;
 use pathcraft_geom::Aabb3;
+use pathcraft_geom::Cancel;
 use pathcraft_geom::Vec3;
 use pathcraft_job::Heights;
 use pathcraft_job::Selection;
@@ -270,7 +271,7 @@ fn an_overhang_slices_into_the_post_and_shadows_it() {
     // The material below the cap leaves out the cap's whole shadow.
     let stock = material::grown_rect(Vec2::new(-20.0, -20.0), Vec2::new(20.0, 20.0), 1.0).unwrap();
     let slab = material::slab(&mu, 5.0, f64::INFINITY);
-    let left = material::subtract(&[stock], &slab, &s, 1_000_000).unwrap();
+    let left = material::subtract(&[stock], &slab, &s, 1_000_000, &Cancel::never()).unwrap();
     assert_eq!(left.len(), 1);
     let r = &left[0];
     // The grown outline (corners linearised within 1e-4 mm) minus the cap.
@@ -1069,4 +1070,63 @@ fn on_one_thread_a_cancel_stops_the_levels_at_their_checkpoint() {
     let (part, c, _) = rest_case();
     let n = crate::par::testing::cancels_where_counted(&c, |c| plan(&ZLevel::default(), c, &part));
     assert!(n > 20, "{n}");
+}
+
+/// A level's material subtraction checks the token inside its arrangement and while it labels
+/// the faces: a cancel at any of those checkpoints stops it there, and the subtraction with a
+/// token left unset is the one without (M2e.9).
+#[test]
+fn a_cancel_stops_the_material_subtraction_at_its_checkpoint() {
+    let part = dome(10.0, 2.0, 15.0, 64, 16);
+    let prev =
+        vec![material::grown_rect(Vec2::new(-15.0, -15.0), Vec2::new(15.0, 15.0), 3.5).unwrap()];
+    let slab = material::slab(&part, 6.0, f64::INFINITY);
+    let section = slice::section(&part, 6.0).unwrap();
+    let plain = material::subtract(&prev, &slab, &section, 1_000_000, &Cancel::never()).unwrap();
+    assert_eq!(plain.len(), 1);
+    let seen: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+    let s = Arc::clone(&seen);
+    let probe = Cancel::with_probe(Arc::new(move |at| {
+        s.lock().unwrap().push(at.file().replace('\\', "/"));
+    }));
+    let got = material::subtract(&prev, &slab, &section, 1_000_000, &probe).unwrap();
+    assert_eq!(got, plain);
+    let seen = seen.lock().unwrap().clone();
+    let n = seen.len() as u64;
+    let arrange = seen
+        .iter()
+        .filter(|f| f.ends_with("geom/src/arrange.rs"))
+        .count();
+    let faces = seen
+        .iter()
+        .filter(|f| f.ends_with("zlevel/material.rs"))
+        .count();
+    assert!(arrange >= 4 && faces >= 2, "{arrange} {faces}");
+    assert_eq!(arrange + faces, seen.len());
+    for k in 0..n {
+        let c = Cancel::after(k);
+        let e = material::subtract(&prev, &slab, &section, 1_000_000, &c);
+        assert_eq!(
+            e,
+            Err(material::SubtractError::Cancelled),
+            "at checkpoint {k}"
+        );
+        assert_eq!(c.checks(), k + 1, "at checkpoint {k}");
+    }
+    let c = Cancel::after(n);
+    let whole = material::subtract(&prev, &slab, &section, 1_000_000, &c).unwrap();
+    assert_eq!(whole, plain);
+}
+
+/// In a plan, the checkpoints inside the subtraction are reached at every level, and a cancel at
+/// a spread of them stops the plan there; the retry plans what an uncancelled run plans.
+#[test]
+fn a_cancel_inside_the_material_subtraction_stops_the_plan() {
+    let (part, c, _) = rest_case();
+    let inside = crate::par::testing::cancels_inside(
+        &c,
+        &["zlevel/material.rs", "geom/src/arrange.rs"],
+        |c| plan(&ZLevel::default(), c, &part),
+    );
+    assert!(inside.len() > 20, "{}", inside.len());
 }

@@ -22,6 +22,7 @@ use crate::event::StopKind;
 use crate::lexer::Block;
 use crate::lexer::Lines;
 use crate::lexer::Percent;
+use crate::lexer::has_code;
 use crate::lexer::lex_line;
 use crate::profile::Limits;
 use crate::profile::Machine;
@@ -122,13 +123,16 @@ impl<'a> Reader<'a> {
             return Ok(Some(line));
         }
         if self.it.ended {
-            if !self.after_end_warned {
+            // Blank lines and comments after the end say nothing. Words do: the reader stops
+            // at M2/M30, but a sender that streams on sends them, so the warning marks text
+            // that was not verified (the oracle blocks on it, oracle.md §2 step 1).
+            if !self.after_end_warned && has_code(bytes) {
                 self.after_end_warned = true;
                 self.sink.push(Diagnostic::new(
                     code::W_AFTEREND,
                     line,
                     1,
-                    "content after M2/M30 is ignored",
+                    "words after M2/M30 are not read",
                 ));
             }
             return Ok(Some(line));

@@ -396,7 +396,7 @@ Exit criteria:
 
 ## M4 — Adaptive clearing and rest machining (≈ 150 h)
 
-Blocked by: —
+Blocked by: D71
 
 Goal: engagement-controlled clearing, **Stage A** only: offset pocketing with engagement
 limiting (corner loops, local trochoids, feed modulation), implemented solely from Choy & Chan
@@ -425,14 +425,18 @@ estimator with acceleration limits.
 | M4.13 | Cycle-time check against the times measured on two machines (the owner's logs) (after M4.10) | 4 | |
 
 Exit criteria:
-- [ ] Oracle-measured radial engagement never exceeds target + 5° on corpus pockets (the engagement metric is added to the oracle with owner approval).
+- [ ] Oracle-measured radial engagement never exceeds target + 5° on corpus pockets (the engagement metric is added to the oracle with owner approval). How entries and the level turn after a helix count, the margin and the finding's severity are **(proposed, open: D71)**.
 - [ ] Adaptive vs offset pocketing on corpus: estimated cycle time ≤ 0.9× at equal max chip load, 0 gouges.
 - [ ] Rest machining after a 6 mm rough with a 2 mm tool: coverage ≥ 99.5 % and removed volume = the analytic remaining volume ±2 %.
 - [ ] Cycle-time estimate within ±10 % of the times measured on two real machines (owner-provided logs).
 
-## M5 — v1.0 release (≈ 218 h)
+## M5 — v1.0 release (≈ 230 h)
 
-Blocked by: —
+Blocked by: — (packages: M5.2, M5.11 and M5.22 wait for the oracle-only session the owner
+assigns and for its tolerance values; M5.23, M5.24 and M5.25 each for the owner's sign-off of
+that controller; M5.16 for the owner's word on sparrow's source; M5.29's macOS package for the
+owner's licence review of the objc2 crates and `dispatch`; the Smoothieware column of M5.21 and
+M5.26 for M1.18)
 
 Goal: the committed v1 controllers (GRBL 1.1, Smoothieware, LinuxCNC) with goldens, plus each
 conditional one (grblHAL, Mach3/4, FluidNC) the owner signs off; a machine library (≥ 8 desktop
@@ -470,7 +474,7 @@ the owner (2026-11-02):
 * **Release packaging** (≈ 26 h; added by the owner, 2026-11-03). The two executables
   (`pathcraft`, and `pathcraft-cli`, also the MCP server) find the machine library and the
   examples only in the directory they start from (`./machines`, `./corpus`).
-  1. **Start anywhere** (≈ 8 h; may come before M5 as a `chore:` pull request): the built-in
+  1. **Start anywhere** (≈ 8 h; it depends on no other package): the built-in
      machine library and the examples compiled into the binaries, the user's own machines and
      tools in the configuration directory, `--machines` and the `PATHCRAFT_*` variables kept for
      development; on Windows the C runtime linked statically (`+crt-static`) or shipped, checked
@@ -492,9 +496,55 @@ the owner (2026-11-02):
   (Windows: "More info" → "Run anyway"; macOS: allowing the app once under Privacy & Security,
   or building from source). Signing waits until users ask for it or a sponsor pays ("Open").
 
+A conditional controller the owner leaves to v1.x keeps its row unused, and its hours (M5.22 to
+M5.25, 20 h together) leave the total.
+
+| ID | Work package | h | Done |
+|---|---|---|---|
+| M5.1 | Shared change: the cutter kinds `vbit` (included angle, tip diameter), `chamfer` (angle, tip and body diameter) and `engraver` (angle, tip flat) in `pathcraft-tool` with their profile function and validation, in the tool schema and the tool library; every existing operation refuses them with `unsupported` at its `tool` | 6 | |
+| M5.2 | Oracle: the sweep of V-bit, chamfer mill and engraver, the 0.01 mm cells on tiles over the engraving region ([oracle.md](oracle.md) §3), analytic V-groove tests and injected faults (D33: the oracle-only session the owner assigns; after M5.1; lands before M5.3–M5.5, M5.7–M5.9 and M5.14) | 12 | |
+| M5.3 | `engrave`: a drawing's open and closed curves followed on centre at a depth with an engraver, V-bit or end mill, the cut width at that depth in the diagnostics; the kind in job, engine, CLI, MCP and UI, and the tool editor's fields for the three cutter kinds (after M5.2) | 8 | |
+| M5.4 | Engraving text: single-line fonts read from `PATHCRAFT_FONTS_DIR` (a missing font is an error, rule 8), a text entry of a job laid out into curves (size, spacing, alignment, position; additive, D27) that `engrave` follows; the engraved-text corpus part, its font data generated in code for the test (after M5.3) | 8 | |
+| M5.5 | `chamfer`: a chamfer mill or V-bit along selected contours at a chamfer width, the tip kept below the edge by an offset, places the tool's body does not fit an `unreachable` warning; the kind in job, engine, CLI, MCP and UI; the chamfered-block corpus part (after M5.2) | 6 | |
+| M5.6 | Shared change: the medial axis of a region with holes and arcs in `geom` (segments with the local clearance radius along them), bounded and checked by property tests against the distance to the boundary | 8 | |
+| M5.7 | `vcarve`: V-bit walls from the medial axis, the depth from the bit angle and the local width, limited by the bit's cutting depth and the operation's maximum depth; the kind in job, engine, CLI and MCP (after M5.2, M5.6) | 8 | |
+| M5.8 | V-carving's flat-bottom mode (an end mill clears the bottom, the V-bit cuts the walls down to it), the corner cleanup (the V-bit at the depth it fits, else a smaller tool through M4.8's rest machining), `unreachable` warnings with locations for the rest, the editor preset and the UI; corpus text and a sharp-cornered drawing, with and without flat bottom (after M5.7, M4.8) | 8 | |
+| M5.9 | PCB workflow: a PCB stock preset (board size, copper thickness), isolation passes around the copper regions of an SVG or DXF at the cutter's width at depth, with the number of passes and their overlap, traces closer than that width an `unreachable` warning; outline and engraving through `profile` and `engrave`; the PCB isolation corpus board (after M5.3) | 8 | |
+| M5.10 | Shared change: the laser in the formats (additive, D27): a laser tool kind (spot size, power range), a machine's laser (power range, the S value of full power), and beam power on a move in the strategy output and the IR; a spindle operation given a laser, and a laser operation given a cutter, are `unsupported` | 6 | |
+| M5.11 | Oracle: laser programs: the reader's laser mode (M4 dynamic power, S as power), the beam off on every rapid and at the end, power within the machine's range, no plunge semantics at a focus height that may follow a surface, the burnt track against the drawing; injected faults (D33: the oracle-only session the owner assigns; after M5.10; lands before M5.12, M5.13 and M5.15) | 10 | |
+| M5.12 | GRBL laser-mode dialect: M4 with S as power, S0 on every move that must not burn, the header comment naming the `$32=1` the machine needs, no spindle, coolant or tool-change words; goldens (after M5.10, M5.11) | 5 | |
+| M5.13 | Laser engraving and cutting of 2D drawings at a fixed focus height: curves followed at a power and feed, closed regions filled by raster lines with overscan, cutting in passes; the kinds in job, engine, CLI, MCP and UI; the laser corpus part (after M5.11, M5.12) | 9 | |
+| M5.14 | Engraving projected onto a surface, cutter: a drawing's curves projected along Z onto a mesh or STEP part, the tool dropped onto the surface along the path (the mesh's drop-cutter) and lowered by the engraving depth, curves that leave the part or meet walls steeper than the tool cuts as warnings with locations (after M5.3) | 7 | |
+| M5.15 | Engraving projected onto a surface, laser: the focus height following the surface under the projected curves, within the machine's Z feed and a focus tolerance (after M5.13, M5.14) | 5 | |
+| M5.16 | Nesting's dependencies: sparrow (MIT) and jagua-rs (MPL-2.0, unmodified from crates.io): each licence file read and recorded in `ATTRIBUTION.md`, jagua-rs and what comes with it marked there as MPL-2.0 with the place of its source, the audit for `std` transcendentals, `getrandom`, threads and time (architecture §10, §11), a build for `wasm32-unknown-unknown`, behind a `nest` feature. The crates.io crate named `sparrow` is another program, so sparrow comes from its git repository at a pinned revision, which needs the owner's entry in `deny.toml` | 3 | |
+| M5.17 | Shared change: nesting in the job format (additive, D27): instances of a part with a stored placement each, and the nesting parameters (gap, allowed rotations per part, keep-outs and stock flaws); every instance machined by the part's operations, validation of placements against the stock | 4 | |
+| M5.18 | Part outlines for nesting: a drawing's regions, and a mesh or STEP part's silhouette on XY as regions with holes, grown by half the separation; a part lying in another part's hole is `unsupported` | 5 | |
+| M5.19 | `job.nest`: the outlines packed onto one sheet with sparrow (separation from the tool diameter plus the gap, rotations, clamps, keep-outs and flaws as holes), its random search seeded from the job and bounded by a time parameter, the placements stored by one `job.edit`; parts that do not fit are an error naming them; native and wasm; CLI and MCP (after M5.16–M5.18) | 8 | |
+| M5.20 | Nesting in the UI (a *Nest* action with its parameters and the instances in the 3D view) and the mixed corpus sheet of DXF, SVG and mesh parts: no gouge in a neighbouring part, every gap at least the separation, the stored job's G-code byte-identical on every platform (after M5.19) | 4 | |
+| M5.21 | The corpus on every v1 dialect: `verify-corpus` and the goldens run every corpus part and applicable operation on each v1 dialect (GRBL 1.1, LinuxCNC, Smoothieware once M1.18 is in, and each conditional dialect that lands), with a floor per dialect | 6 | |
+| M5.22 | Oracle: reader profiles for the conditional controllers the owner signed off (grblHAL, Mach3/4, FluidNC): arc tolerance, comment forms, the I/J mode and M6 as each controller documents them (owner paths, D33: the oracle-only session the owner assigns; lands before M5.23–M5.25) | 6 | |
+| M5.23 | grblHAL dialect with goldens, from its documentation: arcs on only as the sign-off confirms them, M6 only where the machine definition says so (after M5.22 and the owner's sign-off of the controller; unused if the owner leaves grblHAL to v1.x) | 4 | |
+| M5.24 | Mach3 and Mach4 dialects with goldens, from their manuals: the incremental I/J mode set explicitly, G61, G43 where the machine definition has a tool table (after M5.22 and the owner's sign-off; unused if the owner leaves them to v1.x) | 6 | |
+| M5.25 | FluidNC dialect with goldens, from its documentation, its facts in the research notes verified first (after M5.22 and the owner's sign-off; unused if the owner leaves FluidNC to v1.x) | 4 | |
+| M5.26 | Controller acceptance: for each v1 dialect a set of at least 3 corpus parts posted and verified, with the checklist the owner runs on the controller or its official simulator (preamble accepted, arcs, line length, tool change) and the results recorded in gcode.md; GRBL 1.1's arc radius tolerance and line limit found in a source or measured there (after M5.21) | 4 | |
+| M5.27 | Machine library: at least 8 desktop machine definitions as original data (generic machines by controller, size and spindle or laser, for every v1 dialect), each with its `ATTRIBUTION.md` row, validated and run on a corpus job by a test; machines named after products only as the owner decides | 6 | |
+| M5.28 | Start anywhere: the built-in machine library and the examples compiled into both binaries, the user's machines and tools in the configuration directory, `--machines` and the `PATHCRAFT_*` variables kept; the Windows C runtime linked statically or shipped; a portable zip | 8 | |
+| M5.29 | Installers with `cargo-packager` (its licence read first): Windows per-user NSIS setup and portable zip, Linux AppImage and `.deb`, macOS `.app` in a `.dmg` for both architectures; the icon in every size from the one drawn in code; the licence texts in every package (`ATTRIBUTION.md`, egui's font licences, the MPL-2.0 note for jagua-rs) (after M5.27, M5.28; the MPL-2.0 note after M5.16) | 12 | |
+| M5.30 | Release workflow on version tags: every platform built, packages and SHA-256 checksums attached to a GitHub release, the build repeated on a second builder and the hashes compared, a new installer installing over the old version (after M5.29) | 6 | |
+| M5.31 | Fuzzing: `cargo fuzz` targets for the G-code parser and every importer (STL, DXF, SVG, 3MF, STEP), a seed corpus checked in, the 24 h run; each panic found fixed with its regression test, one in the oracle's paths filed as an `oracle` issue | 6 | |
+| M5.32 | Release audit: `cargo deny` clean on every release target, `ATTRIBUTION.md` checked against `cargo metadata` by a gate, truck's `std` transcendentals and its unmaintained `cgmath` and `proc-macro-error` evaluated again (D51: a maintained fork, an upstream fix or a replacement), the result put to the owner | 4 | |
+| M5.33 | Docs site: a static site built in CI from the repository (the generator a build tool, its licence read first): the command reference generated from `schemas/commands.json`, the format references from `schemas/`, the machine library and the dialect notes; a gate checks its links and that every command and machine has its page | 6 | |
+| M5.34 | User guide on the site: installing and the first start per platform (unsigned builds), from a part to a verified program in the app and the CLI, a page per workflow (2.5D, 3D, V-carving, engraving and text, PCB, nesting, laser), choosing a machine and controller; its command lines run as tests (after M5.33 and the operations it describes) | 8 | |
+| M5.35 | MCP tool docs and the agent tutorial: every tool's description, parameters and examples complete (a test refuses a command without a summary, a body and an example), and a tutorial that takes an agent from a part to verified G-code over `pathcraft-cli mcp`, its calls replayed as a test against the stdio server (after M5.33) | 6 | |
+
 Exit criteria:
-- [ ] Every corpus part × every applicable op × every v1 dialect: 0 errors; the floors in `corpus/` are all at or above M4 values.
-- [ ] Each v1 dialect's output is accepted by the real controller or its official simulator, *in the owner's lab* (owner signs off; ≥ 3 test parts cut per dialect family).
+- [ ] Every corpus part × every applicable op × every v1 dialect: 0 errors (`cargo xtask verify-corpus`, M5.21); the floors in `corpus/` are all at or above M4 values.
+- [ ] Each v1 dialect's output is accepted by the real controller or its official simulator, *in the owner's lab* (owner signs off; ≥ 3 test parts cut per dialect family; M5.26's checklist, the results in gcode.md). A conditional controller counts as a v1 dialect only with the owner's sign-off in the pull request of its dialect (M5.23–M5.25).
+- [ ] V-bit, chamfer mill and engraver in the oracle (added with owner approval, M5.2): a V-groove's simulated depth and width match the closed form within the bound the owner sets; injected faults (a V-bit cutting below the part by more than `tol.gouge`, an engraver's rapid into the stock) are each caught at their line.
+- [ ] Engraving: the engraved-text, chamfered-block and PCB isolation corpus parts pass the oracle with 0 gouges; a text whose font is missing from `PATHCRAFT_FONTS_DIR` is an error naming the font; on the PCB board every pair of nets is separated and every trace narrower than the cutter is a warning with its location.
+- [ ] Projected engraving on a corpus dome: the groove's depth below the surface within `tol.gouge` of the set depth along the whole path, for the cutter; the laser's focus height within its tolerance of the surface.
+- [ ] Machine library: at least 8 machines, each valid against the machine schema, with its `ATTRIBUTION.md` row (`cargo xtask assets`), and a corpus job runs to a verified program on each.
+- [ ] Docs: the site builds in CI with no broken link and a page for every command and machine; every command line of the user guide and every call of the agent tutorial runs as a test; every registry command has a summary, a body and an example.
 - [ ] Fuzzing: 24 h `cargo fuzz` on the gcode parser and importers with no panics (corpus checked in).
 - [ ] Clean `cargo deny`, complete ATTRIBUTION.md, reproducible release builds (two builders, same hash).
 - [ ] Release packaging: a test starts the app and the CLI in an empty directory with no `PATHCRAFT_*` variables, and both find the built-in machine library and examples; on a clean Windows, Linux and macOS machine the package installs, starts from the menu, runs the corpus pocket job to a verified program, and uninstalls without leftovers outside the configuration directory; every release asset has its published checksum.
@@ -502,9 +552,9 @@ Exit criteria:
 - [ ] Nesting a corpus sheet of mixed DXF, SVG and mesh parts: the oracle finds 0 gouges in any neighbouring part, every gap is at least the set separation, and the same stored job gives byte-identical G-code on every platform.
 - [ ] Laser: injected faults (beam on during a rapid, power above the machine's range, a program ending with the beam on) are each caught at their line; the laser corpus part passes the oracle.
 
-## M6 — Indexed 4th axis, 3+1 (≈ 130 h, ±100 %)
+## M6 — Indexed 4th axis, 3+1 (≈ 198 h, ±100 %)
 
-Blocked by: —
+Blocked by: D63, D64, D65, D66, D67, D68
 
 Goal: rotary workholding (chuck, tailstock as workpiece-frame fixtures), removable rotary units
 (D44: `removable` and `body` on the machine's rotary axis, `rotary_mounted` on the setup, the
@@ -514,26 +564,82 @@ rotary joint, rotary post output for the v1 dialects that drive a 4th axis, a tr
 model and holder/shank collision in the oracle (owner approval), rotary corpus parts. Needs
 multi-axis research first (`local/research/controller-dialects.md`).
 
+The design is [architecture §12.1](architecture.md#121-the-4th-axis-m6-m7). A package that
+builds on text marked proposed there waits for the owner's answer (AGENTS.md, "Picking work").
+M6.6–M6.10 are the oracle's (D33): the owner assigns them to an oracle-only session, and each
+lands before the generator packages it judges. The corpus parts are generated in code and
+numbered when they are added.
+
+| ID | Work package | h | Done |
+|---|---|---|---|
+| M6.1 | Research, no code: from controller documentation only, the rotary facts of LinuxCNC, Smoothieware and grblHAL (axis words, units, wrap and rollover, how a rapid moves a rotary axis, feed units of moves with rotary motion, `G93`, rotary soft limits) into `controller-dialects.md` with source keys and tags; the sources for one-rotary inverse kinematics, the tri-dexel stock and the swept volume of a turned cutter, each read and marked verified; what the design relies on into gcode.md | 8 | |
+| M6.2 | Owner hardware check: Smoothieware's rotary behaviour on the owner's machine with its A axis (axis word, wrap and rollover, feed units for rotary moves, how `G0` moves A), from a test program M6.1 writes down; recorded in gcode.md and `controller-dialects.md` (waits on the owner; after M6.1, before M6.15) | 2 | |
+| M6.3 | Shared change (`job`): D44's `removable` and `body` on a rotary axis and `rotary_mounted` on a setup; optional `clearance_r` and `safe_r` with their defaults; validation of rotary setups (the joint exists, is part-side and mounted; cylinder clearance with rotary workholding, plane with table; stock and workpiece-frame fixtures inside `safe_r`; the origin on the axis); `Machine::chain` for a rotary setup; schemas regenerated (additive, D27); generation still answers `unsupported_axis_mode` | 10 | |
+| M6.4 | Shared change (`kin`): `ik` for one part-side rotary joint in closed form (`Unreachable`, the range, hints, least travel, the fixed tie-breaks, the singular case), `part_motion` for the operation frame, `unwrap` under hints; `fk`∘`ik` round trips over a grid of poses and the hand-computed 4-axis poses | 10 | |
+| M6.5 | Shared change (`geom`, `ir`): the clearance surface as a type (plane, cylinder) with its tangent height for a tool axis; `ir::validate` accepts `Indexed` blocks and `Reorient` (the axis constant between reorientations, arcs normal to it, hints for known joints only) and still refuses `Simultaneous`; a program moved between frames | 8 | |
+| M6.6 | Oracle: its own forward kinematics for one rotary joint and rotary moves subdivided in joint space (oracle.md §2 step 1b); the rotary range in `envelope`; cylinder clearance and the rapid rule on it (a rotary or crossing rapid with any point of the tool inside the cylinder blocks at its line); injected faults for each (D33; before M6.11–M6.14) | 14 | |
+| M6.7 | Oracle: the `TriDexel` stock model behind `StockModel` for box and cylinder stock, the sweep of flat, ball and bull-nose cutters along any fixed tool axis, the order-dependent checks on it (rapid contact, shank, ramp, spindle off); it agrees with the heightmap within the owner's bounds on every M0–M3 corpus case (D33; after M6.6) | 16 | |
+| M6.8 | Oracle: judging on the tri-dexel stock: the exact part and fixture checks at any pose (workpiece-frame fixtures turn with the part, machine-frame ones and a unit's `body` do not), target, leftover and coverage per face of an indexed part, the report (D33; after M6.7) | 14 | |
+| M6.9 | Oracle: shank and holder collision: the tool's holder stack as a solid of revolution above the stickout against stock, part and fixtures at every pose, with injected faults (D33; after M6.7) | 12 | |
+| M6.10 | Oracle: snapshots and playback of the tri-dexel stock (`stock_snapshots`, `StockPlayer`), bit for bit the stock of a full run (D33; after M6.7, before M6.17) | 8 | |
+| M6.11 | Indexed operations in the strategies: a `Context` resolved in the operation frame (part mesh, fixtures, the stock's bounding box there, heights and `safe_z` from the clearance cylinder); every operation kind accepts `indexed` on a one-rotary machine and plans as for +Z; a 2D operation reads its drawing in the operation frame; everything else stays `unsupported_axis_mode` (after M6.3–M6.5) | 12 | |
+| M6.12 | Linking for rotary setups: links at the tangent height of the clearance cylinder, fixtures of both frames and the unit's `body` avoided, a `Reorient` on the clearance surface between index positions, operations ordered by position as the job lists them, the IR written in the workpiece frame as `Indexed` blocks; the D44 keep-out in a table setup with the unit mounted (after M6.5, M6.11) | 12 | |
+| M6.13 | Post: rotary output for LinuxCNC: the dialect's `rotary` entry as M6.1 verified it, `Indexed` blocks and `Reorient` as a rapid with the rotary word alone, every rotary joint commanded in a file's first rapid on the clearance surface, exact index angles, the rotary range and the envelope, a rotary word on a dialect without the entry `unsupported`; goldens (after M6.1, M6.4, M6.5) | 12 | |
+| M6.14 | Engine, CLI and MCP: `job.run` and `gcode.verify` for rotary setups (the chain, the oracle's kinematics, clearance cylinder and fixtures of both frames; `verify_part` or a 3D part required), the round-trip test IR pose → post → reader → `oracle::fk`, cycle time with rotary rapids, `view.scene` with poses at an index, placement notices on a machine with a rotary axis, `explain` texts; a 4-axis LinuxCNC machine in `machines/` (original data, `ATTRIBUTION.md`) (after M6.6, M6.11–M6.13) | 14 | |
+| M6.15 | Post: rotary output for Smoothieware as the hardware check decides, goldens (after M6.2, M6.13 and M1.18) | 4 | |
+| M6.16 | Desktop UI: rotary workholding, cylinder stock, cylindrical clearance and `rotary_mounted` in the setup editor, the index angle in the operation editor, the 3D view with the rotary axis, the clearance cylinder and the part turned to the selected operation's index; every action a registry command (after M6.14) | 14 | |
+| M6.17 | Simulation of rotary programs: `sim.stock`, `sim.advance` and `sim.render_png` from the oracle's tri-dexel stock as a mesh, playback with the part turning (after M6.10, M6.14) | 10 | |
+| M6.18 | Corpus: the hex bar from round stock (facing at six 60° indices, its `verify_part` a prism generated in code), a square bar with a pocket and holes on four faces, a 3D part machined from 0° and 180°, and a 3-axis job on the machine with its unit mounted; goldens, floors, the injected faults of the exit criteria (after M6.14) | 14 | |
+| M6.19 | Owner sign-off: the hex bar cut on the owner's Smoothieware machine with its A axis, and the rotary corpus programs run in LinuxCNC's simulator as the second reference; results in gcode.md (waits on the owner; after M6.15, M6.18) | 4 | |
+
 Exit criteria:
-- [ ] Hex bar from round stock (6 faces at 60° indices): 0 errors; coverage ≥ 99.5 % on every face.
-- [ ] Tri-dexel and heightmap results agree within the [oracle.md](oracle.md) §3 bounds on every M0–M3 corpus case (the 3-axis corpus serves as known answers).
-- [ ] Injected faults: an index rotation below the clearance cylinder gives an error at the right line; A outside its range gives `envelope`.
-- [ ] Round trip: IR pose → post (`ik`) → parser → `oracle::fk` reproduces every pose within 1e-6 mm.
-- [ ] Owner hardware sign-off on the owner's Smoothieware machine with its rotary A axis. Before its rotary post is written, Smoothieware's rotary behaviour is verified on that machine (axis word, wrap and rollover, feed units for rotary moves) and recorded in gcode.md. LinuxCNC's simulator serves as the second reference.
+- [ ] Hex bar from round stock (6 faces at 60° indices): 0 errors; coverage ≥ 99.5 % on every face (M6.18's corpus part, judged by M6.8's per-face coverage; its floor in `expect.json`).
+- [ ] Tri-dexel and heightmap results agree within the [oracle.md](oracle.md) §3 bounds on every M0–M3 corpus case (the 3-axis corpus serves as known answers) (M6.7's test over the corpus).
+- [ ] Injected faults: an index rotation below the clearance cylinder gives an error at the right line; A outside its range gives `envelope` (M6.6's tests on hand-written programs; M6.18's on the corpus programs with the fault injected).
+- [ ] Round trip: IR pose → post (`ik`) → parser → `oracle::fk` reproduces every pose within 1e-6 mm (M6.14's engine test over every rotary corpus program, against the pose of the joint values as written; M6.4's `fk`∘`ik` tests).
+- [ ] Owner hardware sign-off on the owner's Smoothieware machine with its rotary A axis. Before its rotary post is written, Smoothieware's rotary behaviour is verified on that machine (axis word, wrap and rollover, feed units for rotary moves) and recorded in gcode.md. LinuxCNC's simulator serves as the second reference (M6.2 before M6.15; M6.19).
 
-## M7 — Wrapped and simultaneous 4th axis (≈ 168 h, ±100 %)
+## M7 — Wrapped and simultaneous 4th axis (≈ 204 h, ±100 %)
 
-Blocked by: —
+Blocked by: D66, D67, D69
 
 Goal: wrapped 2.5D (geometry unrolled onto a cylinder: engraving, slots, pockets), rotary
 roughing and finishing around the A axis, `Simultaneous` blocks, joint-space subdivision,
 inverse-time feed output; laser engraving wrapped onto a cylinder (≈ 8 h, after M5's laser and
 the wrapped engraving; owner, 2026-11-02).
 
+The design is [architecture §12.1](architecture.md#121-the-4th-axis-m6-m7); as in M6, a package
+that builds on text marked proposed there waits for the owner's answer. M7.6–M7.8 are the
+oracle's (D33) and land before the generator packages they judge. M7 builds on M6's rotary
+setups, tri-dexel stock and rotary post.
+
+| ID | Work package | h | Done |
+|---|---|---|---|
+| M7.1 | Research, no code: sources for wrapping a drawing onto a cylinder and its footprint error, rotary roughing and finishing, the deviation of joint-linear motion from a straight tip path, and inverse-time feed; from controller documentation, `G93` and the feed of mixed linear and rotary moves on each rotary dialect; into the research repository, what the design relies on into gcode.md | 6 | |
+| M7.2 | Owner hardware check: inverse-time feed on the owner's Smoothieware machine (whether `G93` exists, F on every line, the speed it gives on a timed test move) and in LinuxCNC's simulator; recorded in gcode.md (waits on the owner; after M7.1, before M7.11 enables a dialect) | 2 | |
+| M7.3 | Shared change (`ir`, the strategy output): a chain type with a `Pose` and joint hints per point beside the fixed-axis chain; `ir::validate` accepts `Simultaneous` blocks, and arcs about a line with the tool axis turning with them (architecture §12.1) | 10 | |
+| M7.4 | Shared change (`kin`): the bound on a joint-linear move's deviation from the tip's line for one rotary joint and the split count it gives, joint rates of a move, unwrapping over many turns under hints; tests against densely sampled paths | 8 | |
+| M7.5 | Shared change (`job`): validation of `wrapped` (the joint, a cylinder stock or the optional `radius`) and of `simultaneous` with its policies (`radial`), the operation kinds `rotary_rough` and `rotary_finish` with their fields; schemas regenerated (additive, D27); generation still `unsupported_axis_mode` | 6 | |
+| M7.6 | Oracle: moves whose tool axis turns: their swept volume on the tri-dexel stock and the checks along them, rotary feed limits, `G93` moves, the tip speed of every move and the reconstructed pose path in the result (D33; after M6.7; before M7.10–M7.16) | 16 | |
+| M7.7 | Reference (oracle path, D36): the part a wrapped 2D job is verified against without `verify_part`: the cylinder minus the wrapped removals, walls parallel to the tool axis, its own reading of the wrap (D33; before M7.13) | 12 | |
+| M7.8 | Oracle: M5's laser checks on rotary moves (beam on in a rapid, power range, beam on at the end) (D33; after M5's laser checks and M7.6; before M7.18) | 4 | |
+| M7.9 | Drop-cutter along any axis (`mesh`): the index queried about a line, drops along a given unit vector, compared with the +Z results after turning the mesh and with a dense sampling reference | 12 | |
+| M7.10 | Post: `Simultaneous` blocks: joint-space subdivision by M7.4's bound with the rounding budget inside `linearize_tol`, unwrapped rotary words, an arc about a part-side joint's axis as one line, no rotary word in a G2/G3 block, the rotary range and the envelope along a move; a feed move with rotary motion is an error until M7.11 (after M7.3, M7.4) | 12 | |
+| M7.11 | Post: inverse-time feed: `G93` around runs of moves with rotary motion and `G94` after them, F on every line with its decimals and the 0.5 % rounding rule, joint rates checked against each joint's `max_feed`; enabled per dialect as verified (after M7.1, M7.10) | 8 | |
+| M7.12 | Linking for pose chains: entries along the tool axis, links on the clearance cylinder (the linear axis and the rotary joint at the tangent height), leads on the unrolled plane, feeds lowered to the joints' rates with `feed_limited` (after M7.3, M7.4) | 12 | |
+| M7.13 | Wrapping (`strategy::wrap`): the unrolled plane and its map to poses, the 2D strategies (profile, pocket, drill, and M5's engraving where it exists) on it, regions that cross the seam or run all the way around, the footprint error as an error with the largest tool that fits (after M7.3, M7.5, M7.7) | 16 | |
+| M7.14 | `rotary_finish`: finishing around the axis with the tool radial: passes along the axis or around it on the radial cutter-location surface, its scallop declared (after M7.3, M7.5, M7.9) | 14 | |
+| M7.15 | `rotary_rough`: roughing by radial levels from the cylinder stock down to the part plus allowance (after M7.14) | 12 | |
+| M7.16 | Engine, CLI and MCP: wrapped and simultaneous operations through `job.run`, the oracle's inputs, the tests that compare the oracle's reconstructed path and tip speeds with the IR, cycle time of moves with rotary motion, `op.region` and `view.scene` for wrapped operations (after M7.6, M7.10–M7.13) | 12 | |
+| M7.17 | Desktop UI: the tool-axis editor for `wrapped` and `simultaneous`, the rotary operations, the wrapped drawing shown on the cylinder, playback of a turning part with a turning tool axis (after M7.16) | 14 | |
+| M7.18 | Laser engraving wrapped onto a cylinder: M5's laser operation through M7.13's wrap, focus on the surface (after M5's laser, M7.8, M7.13) | 8 | |
+| M7.19 | Corpus: a wrapped slot on cylinders of three diameters, a wrapped pocket with an island and a ring of holes, a part roughed and finished around the axis (a cam generated in code), a wrapped laser engraving; goldens, floors, injected faults (a rotary feed above its limit, a rapid inside the clearance cylinder) and the exit-criterion tests (after M7.14–M7.16, M7.18) | 14 | |
+| M7.20 | Owner sign-off: the wrapped slot and the cam cut on the owner's machine, the corpus programs run in LinuxCNC's simulator; results in gcode.md (waits on the owner; after M7.19) | 6 | |
+
 Exit criteria:
-- [ ] Wrapped slot on cylinders of 3 diameters: depth error ≤ `tol.gouge`, width error ≤ 0.02 mm.
-- [ ] Every emitted rotary move: the oracle-reconstructed path stays within `linearize_tol` of the IR path.
-- [ ] Inverse-time feed: tool-tip speed reconstructed by the oracle within 1 % of the IR feed on every move.
+- [ ] Wrapped slot on cylinders of 3 diameters: depth error ≤ `tol.gouge`, width error ≤ 0.02 mm (M7.19's three corpus parts, measured by the oracle against M7.7's reference).
+- [ ] Every emitted rotary move: the oracle-reconstructed path stays within `linearize_tol` of the IR path (M7.16's engine test over every rotary corpus program, on M7.6's reconstructed path; M7.10's tests of the bound).
+- [ ] Inverse-time feed: tool-tip speed reconstructed by the oracle within 1 % of the IR feed on every move (M7.16's engine test on M7.6's tip speeds; M7.11's rounding tests).
 
 ## Open
 
@@ -570,6 +676,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - D42: whether automatic recalculation is fast enough for large jobs (manual until then), and how
   much simulation and verification productive use needs.
 - Patent freedom-to-operate review before adaptive Stage B (the owner commissions it).
+- The `drill` cutter kind: architecture §3 names it with the M5 kinds, the M5 oracle work does
+  not (V-bit, chamfer mill, engraver); drilling takes flat end mills until the owner decides
+  whether its sweep joins M5.2.
 - Owner review of [oracle.md](oracle.md), including the multi-axis changes.
 - Oracle (M0.7) points for the owner, where oracle.md leaves the implementation a choice: the
   per-triangle depth of the exact check (how deep the part surface reaches into the cutter; it
@@ -585,13 +694,8 @@ Items that belong to no work package yet. Remove an item when a package takes it
 **Dependencies and releases**
 
 - `miniz_oxide` 0.9 waits until `png` and `flate2` use it (one version in the graph).
-- truck (D51): its `std` transcendentals (only in reading the file; no float result reaches the
-  mesh) and the unmaintained `cgmath` and `proc-macro-error` are evaluated again before v1.0: a
-  maintained fork, an upstream fix, or replacing what PathCraft uses.
-- Binary releases ship the licence texts of egui's bundled fonts (D45; ATTRIBUTION.md).
-- `cargo fuzz` targets for the gcode parser and the importers, ahead of M5's 24 h run.
 - Verify the citations marked "Not verified" in `local/research/` before an algorithm relies on
-  them, and the controller facts in the dialect open items (FluidNC, GRBL M6, multi-axis).
+  them, and the controller facts in the dialect open items (FluidNC, GRBL M6).
 - PR template: the clean-room statement from CONTRIBUTING.md as a checkbox.
 
 **Import and G-code reading**
@@ -606,9 +710,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
   reading them waits for a user.
 - G-code reader: G53 moves need `Machine::wcs_origin`; G28/G30 motion is rejected (`E-REFPOS`).
   PathCraft emits neither (D26); only foreign files are affected.
-- GRBL 1.1: GR-CMD documents neither the arc radius tolerance (NIST 0.002 mm assumed) nor a line
-  limit (70 characters, `W-LONGLINE`, is judgment [J]); find a source or confirm on hardware
-  before M5.
 
 **3D strategies**
 
@@ -671,9 +772,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Screen-reader support (eframe's `accesskit`, which pulls zbus and an async runtime on Linux) is
   off; decide before beta. Pixel snapshot tests are not in CI (an M2b exit criterion);
   `crates/ui-egui/examples/view3d_bench.rs` checks the 3D view by hand on a wgpu adapter.
-- Some single steps check no cancellation token: a Z-level level's material subtraction and
-  opening (up to about 0.3 s on the corpus), a waterline level's contours, truck's parse of a
-  STEP file, and in the oracle the rasterising of the part (about 0.1 s on `17-hemisphere-r25`).
+- Some single steps check no cancellation token: a Z-level face's opening (up to about 0.3 s on
+  `17-hemisphere-r25`), the waterline's net and a raster interval's trace (about 0.2 s and
+  0.25 s on its D53 job), truck's parse of a STEP file, and in the oracle the rasterising of the
+  part (about 0.1 s on `17-hemisphere-r25`).
 - The engine keeps an imported part per placement (`engine::parts_cache`), so a part turned or
   moved (the *Arrange* group, *Move / turn*) is imported again: a large STEP part is tessellated
   again in the `view.scene` that follows. `part.transform` and `op.region` are not long commands,
@@ -706,14 +808,30 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Verifying a foreign G-code file from the UI (`gcode.verify` works from the CLI and MCP).
 - Editors: an editor for fixtures.
 - Contour numbers: the UI counts contours from 1, the job and the engine's messages from 0.
-- Placement notices skip a machine with a rotary axis (M6) and cover the selected setup only
-  (D59).
+- Placement notices cover the selected setup only (D59).
 - `engine::explain` reaches only the desktop UI; giving it to the CLI and MCP (a command, or a
   field of `CommandError`) is a format decision.
 - Control channel: no method to switch tabs or click widgets.
 - MCP structured tool output (`outputSchema`, `structuredContent`), once a client needs it.
 - Several open jobs by handle, and editing from the CLI, wait until a front end needs them
   (architecture §9).
+
+**4th axis** (beyond the packages of M6 and M7; architecture §12.1)
+
+- At an index position the strategies see the stock's bounding box, not what the other positions
+  left: they cut air there, and `rest` reads nothing across positions. In-process material that
+  turns with the part needs a model that is not a heightfield.
+- The clearance cylinder has one radius, so a chuck wider than the stock lifts every link over
+  it; a clearance surface of revolution (a radius along the axis) would not.
+- A rotary setup of 2D operations needs `verify_part`: the derived part (D36, an oracle path)
+  covers table setups, and wrapped ones from M7.7.
+- Rotary dialects that take the shortest way or read the sign as a direction (`Shortest`,
+  `Signed`), and controllers without inverse-time feed, which need the feed of a mixed linear
+  and rotary move in their own convention: each waits for a controller that is verified.
+- A WCS origin off the rotary axis, a rotary axis on the tool side, and two rotary joints
+  (3+2, "Later").
+- A wrapped operation plans with a round footprint and refuses a tool too large for the
+  cylinder; offsetting by the true footprint on the unrolled plane would lift that limit.
 
 ## Later (not scheduled)
 
