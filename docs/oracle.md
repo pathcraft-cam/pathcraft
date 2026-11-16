@@ -404,7 +404,8 @@ result is known beforehand:
 * The sweep (`Heightmap::cut`, reference `cut_reference`: every cell of the move's box) leaves
   out cells farther from the move's line than the tool reaches, the shank test where the stock
   stands no higher than the shank's lowest point, and the cutter where the stock already stands
-  no higher than the tip's lowest point. Stock heights, blame and every observation of the move
+  no higher than the tip's lowest point (for a ball or bull-nose cutter: plus its profile at
+  the cell's distance from the move). Stock heights, blame and every observation of the move
   are bit for bit the reference's.
 * The exact part check (`ExactPart::gouge`, reference `gouge_reference`: the depth of every
   triangle in the swept cutter's box) leaves out a triangle the cutter cannot enter by more

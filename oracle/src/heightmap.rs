@@ -219,6 +219,19 @@ fn disc_stretch(qx: f64, qy: f64, a: Vec3, b: Vec3, r: f64) -> Option<(f64, f64)
     (lo <= hi).then_some((lo, hi))
 }
 
+/// Distance in XY from `(x, y)` to the segment `a b`.
+fn xy_distance(x: f64, y: f64, a: Vec3, b: Vec3) -> f64 {
+    let (ex, ey) = (b.x - a.x, b.y - a.y);
+    let ee = ex * ex + ey * ey;
+    let t = if ee > 0.0 {
+        (((x - a.x) * ex + (y - a.y) * ey) / ee).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let (dx, dy) = (a.x + t * ex - x, a.y + t * ey - y);
+    (dx * dx + dy * dy).sqrt()
+}
+
 /// Distance in XY from `(x, y)` to the box `[x0, x1] × [y0, y1]`.
 fn box_dist(x: f64, y: f64, x0: f64, x1: f64, y0: f64, y1: f64) -> f64 {
     let dx = (x0 - x).max(x - x1).max(0.0);
@@ -521,7 +534,8 @@ impl Heightmap {
     /// result is known beforehand: cells farther from the move's line than the tool reaches
     /// (neither cutter nor shank is over them), the shank test where the stock stands no higher
     /// than the shank's lowest point, and the cutter where the stock already stands no higher
-    /// than the tip's lowest point (the sweep could not lower it).
+    /// than the tip's lowest point, or, for a ball or bull-nose cutter, than that point plus the
+    /// cutter's profile at the cell's distance from the move (the sweep could not lower it).
     pub fn cut(
         &mut self,
         cutter: &CutterShape,
@@ -553,7 +567,9 @@ impl Heightmap {
         // rounding of a height interpolated along it, so a skipped test could not have fired.
         let guard = |z: f64| 1e-9 * (1.0 + z.abs());
         let shank_low = sa.z.min(sb.z) + fl - guard(sa.z.min(sb.z) + fl);
-        let tip_low32 = (a.z.min(b.z) - guard(a.z.min(b.z))) as f32;
+        let tip_low = a.z.min(b.z);
+        let tip_low32 = (tip_low - guard(tip_low)) as f32;
+        let rounded = !matches!(cutter, CutterShape::Flat { .. });
         let strip = Strip::new(a, b, reach, g.cell);
         for j in j_lo..j_hi {
             let y = g.cy(j);
@@ -581,6 +597,18 @@ impl Heightmap {
                 // the order: stock at or below it cannot be lowered.
                 if old32 <= tip_low32 {
                     continue;
+                }
+                // A rounded cutter is higher away from its axis: over this cell it never comes
+                // lower than the lowest tip plus its profile at the cell's distance from the
+                // move (the profile does not decrease with the distance; the distance is taken
+                // a little short, so rounding cannot overstate the height).
+                if rounded {
+                    let d = (xy_distance(x, y, a, b) - 1e-9).max(0.0);
+                    if let Some(up) = crate::profile::height(cutter, d)
+                        && old32 <= (tip_low + up - guard(tip_low + up)) as f32
+                    {
+                        continue;
+                    }
                 }
                 let Some(z) = cutter_min_z(cutter, x, y, a, b) else {
                     continue;
