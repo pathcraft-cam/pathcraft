@@ -269,6 +269,11 @@ pub const PART_EFFECTS: &[(&str, &str)] = &[
          damage the part.",
     ),
     (
+        "start_unknown",
+        "A move starts before the program has positioned the machine, so on the machine it could \
+         run through the work or a clamp.",
+    ),
+    (
         "rapid_clearance",
         "A rapid move passes too close above the work, so a small setup error would make it a \
          crash.",
