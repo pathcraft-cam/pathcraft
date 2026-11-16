@@ -469,31 +469,30 @@ ignores with a warning and rejects is in its module docs (`import::dxf`, `import
 `import::threemf`, `import::step`); every reader bounds its input (sizes, counts, nesting) and
 rejects what it cannot read rather than skipping it silently.
 
-**STEP import** (`import::step`). truck (`truck-stepio`, pinned to a git revision in
-`crates/import/Cargo.toml`; its last release is from 2024) parses the file and builds the
-solid's B-rep, behind the native-only `step` feature (§11): the desktop app and the CLI turn it
-on, and a build without it answers a STEP part with `unsupported` and the advice to export STL
-or 3MF. truck is Apache-2.0 only, which
-`ATTRIBUTION.md` marks (AGENTS.md rule 5). PathCraft reads the solid's topology from the file
-itself, evaluates the curves and surfaces and tessellates the faces itself (D52), within
+**STEP import** (`import::step`). `ruststep` parses each entity instance of the file into its
+syntax tree (ISO 10303-21), behind the native-only `step` feature (§11): the desktop app and the
+CLI turn it on, and a build without it answers a STEP part with `unsupported` and the advice to
+export STL or 3MF. `ruststep` is Apache-2.0 only, which `ATTRIBUTION.md` marks (AGENTS.md
+rule 5), and only its syntax tree is used. PathCraft reads the solid's topology from that tree,
+evaluates the curves and surfaces and tessellates the faces itself (D52), within
 **0.01 mm** (`TOLERANCE_MM`, equal to the oracle's gouge limit, so the mesh's own error stays
 within what verification judges anyway). A wrong mesh is as dangerous as a wrong unit, because
-the oracle verifies faithfully against it, and truck has been seen to drop edges while still
-returning success. So every import is validated, and any failure is an error that suggests
-exporting STL or 3MF:
+the oracle verifies faithfully against it. So nothing of the solid is skipped, every import is
+validated, and any failure is an error that suggests exporting STL or 3MF:
 
-* truck's B-rep has every face, edge and vertex of the file, in the file's loops;
+* every face, loop, edge and vertex of the solid's shell is read with its curve or surface, and
+  one that PathCraft does not read is an error that names the entity;
 * every face the file declares (`ADVANCED_FACE`) appears in the tessellated mesh;
 * the mesh is closed (watertight and manifold);
 * the bounding box of the STEP geometry and of the mesh agree within the tolerance;
-* a panic inside truck is caught with `catch_unwind` at the import boundary, the one documented
-  place where PathCraft catches a dependency's panic (it cannot be caught on wasm, hence
-  native-only).
+* a panic inside the parser (`ruststep` panics on an integer or an exponent beyond `i64`) is
+  caught with `catch_unwind` at the import boundary, the one documented place where PathCraft
+  catches a dependency's panic (it cannot be caught on wasm, hence native-only).
 
-truck evaluates circles, spheres and tori with `std` transcendental functions while it converts
-the file. The owner accepted this for v1, with the unmaintained `cgmath` and
-`proc-macro-error` truck brings (D51), to be evaluated again later (roadmap, "Open"). None of
-truck's float results reaches the mesh, so a STEP part's mesh is the same on every platform.
+The parser computes no geometry and calls no transcendental function; every point of the mesh
+is PathCraft's own arithmetic through `geom::m` (§10), so a STEP part's mesh is the same on
+every platform. `ruststep`'s derive macros need the unmaintained `proc-macro-error` at build
+time, which the owner accepted for v1 (D51), to be evaluated again later (roadmap, "Open").
 The STEP files it is tested on are real CAD exports from the corpus repository
 (docs/workflow.md, "Corpus files", D50), never committed here; `cargo xtask step-corpus` imports
 each at the pinned commit and holds a floor on how many import, every failure an error. Unit
@@ -1517,7 +1516,7 @@ it: the oracle verifies every program on the platform that produced it.
 | Hash-map iteration | No `HashMap`/`HashSet` iteration in anything that influences output. Use `BTreeMap`/`IndexMap`. Enforced by the `disallowed-types` list of the workspace `clippy.toml`, with an allow-attribute and comment where only lookup is used. |
 | Parallelism | `rayon` only as `par_iter().map(pure).collect()` (order-preserving, `strategy::par`). No parallel float reductions; budgets, counts and orders that accumulate across items are evaluated sequentially over the ordered results. `xtask golden` runs each case with `RAYON_NUM_THREADS=1` and `=8` and compares bytes. |
 | Transcendentals | `sin/cos/atan2/sqrt…`: `sqrt` is IEEE-exact. Everything else goes through the `libm` crate (pure Rust), wrapped in `geom::m`, never `f64::sin`. Platform libm results differ in the last ulp. `disallowed-methods` enforces this. |
-| Dependencies | A dependency that influences output (offset kernels, geometry, import) is audited for `std` transcendental calls before it is adopted, and the audit is recorded in `ATTRIBUTION.md`. One that uses them is fixed upstream, forked, or kept out of output-affecting code. The cross-platform golden comparison catches any slip. truck (STEP import, §3) uses them while it converts the file and is used as it is (accepted for v1, D51); none of its float results reaches a STEP part's mesh, which PathCraft computes itself. Goldens use parts generated in code. |
+| Dependencies | A dependency that influences output (offset kernels, geometry, import) is audited for `std` transcendental calls before it is adopted, and the audit is recorded in `ATTRIBUTION.md`. One that uses them is fixed upstream, forked, or kept out of output-affecting code. The cross-platform golden comparison catches any slip. The STEP parser (`ruststep`, §3) calls none and computes no geometry; a STEP part's mesh is PathCraft's own arithmetic. Goldens use parts generated in code. |
 | FMA / fast-math | Rust never fuses implicitly. `mul_add` is banned outside `geom::m`. |
 | Float formatting | `core::fmt` (exact, platform independent) via `post::fmt_fixed`. |
 | Time, randomness, environment | No timestamps, user names, hostnames or paths in output. Optional header metadata comes only from the job. Any RNG is seeded from the job. `Instant::now` and `SystemTime::now` are disallowed methods, except in the desktop app's `WorkClock` (`apps/pathcraft`), which bounds how much playback work a frame does and never reaches a command's result or a file (§9.1), and in the measurements of dev tools and examples (`xtask`, the benches). The engine's thread in the app (§9.1) changes only when a result is taken, never what it is. |
@@ -1549,8 +1548,8 @@ Linux x86_64 run is on.
 * I/O is bytes in and bytes out (`&[u8]` importers, `Host` trait in engine).
 * **Native-only features.** A portable crate may have a feature that only native builds turn on,
   listed as `native_features` in its `[package.metadata.pathcraft]`: `step` in
-  `pathcraft-import` and `pathcraft-engine` (truck, which spawns rayon threads and whose panics are
-  caught, §3). `cargo xtask layers` checks that such a feature is off by default, enables only
+  `pathcraft-import` and `pathcraft-engine` (the STEP parser's panics are caught, §3, which
+  wasm cannot). `cargo xtask layers` checks that such a feature is off by default, enables only
   optional dependencies, and is only turned on by another portable crate's native feature; the
   native-only walk does not follow it. `wasm-check` builds without it, and `pathcraft-import`
   refuses to compile it for wasm32.

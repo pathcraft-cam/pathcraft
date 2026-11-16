@@ -20,7 +20,7 @@ agent-hours and so far run 5–8× high (D39). What each package changed is in i
 | Number | Value |
 |---|---|
 | Corpus | **20 parts pass** the oracle: 0 gouges, 0 rapid or limit errors. Coverage is 100 % on the 16 2.5D parts (the tabs of 15-plate-two-tools excused, D47). The 4 3D parts are roughed with Z-level at a 0.3 mm allowance, so their coverage of the finished surface is a floor (30–99.9 %), not 100 %. Measured by `cargo xtask verify-corpus`, never estimated |
-| STEP corpus | **31 of 33** NIST files import (floor 31); each of the other 2 fails with an import error. Measured by `cargo xtask step-corpus` (D50) |
+| STEP corpus | **32 of 33** NIST files import (floor 32); the other one, a tessellated model without a B-rep solid, fails with an import error. Measured by `cargo xtask step-corpus` (D50) |
 | Owner questions open | **8**: D63, D64, D65, D66, D67, D68, D69 (M6/M7 design), D71 (M4.1 engagement rule) |
 
 ## Milestones
