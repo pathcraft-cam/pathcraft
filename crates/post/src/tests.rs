@@ -947,3 +947,140 @@ fn a_rapid_that_breaks_the_rapid_policy_is_an_error_never_output() {
     let text = &run(&program(items), &machine(), &grbl()).unwrap()[0].text;
     assert!(text.contains("G0 X0 Y0\nG0 Z8\nG0 X10\n"), "{text}");
 }
+
+/// GRBL acts on its real-time characters `!` (feed hold), `~` (cycle start) and `?` (status)
+/// wherever they are in the stream, also inside a comment: no dialect writes them.
+#[test]
+fn comments_carry_no_real_time_characters() {
+    for comments in [Comments::Paren, Comments::Semicolon] {
+        let mut d = grbl();
+        d.comments = comments;
+        let mut items = head(1);
+        items.push(Item::Comment("stop! ~go? (a;b)".into()));
+        let names = BTreeMap::from([(1, "6 mm? flat!".to_owned())]);
+        let (m, p) = (machine(), program(items));
+        let files = post(&PostInput {
+            program: &p,
+            start: at(0.0, 0.0, 5.0),
+            safe_z: 5.0,
+            machine: &m,
+            dialect: &d,
+            wcs: WcsRegister::G54,
+            job_name: "hold! ~ what?",
+            tool_names: &names,
+        })
+        .unwrap();
+        let text = &files[0].text;
+        assert!(!text.contains(['!', '~', '?']), "{text}");
+        assert!(text.contains("stop_ _go_ _a_b_"), "{text}");
+        assert!(text.contains("PathCraft job: hold_ _ what_"), "{text}");
+        assert!(text.contains("Tool T1: 6 mm_ flat_"), "{text}");
+    }
+}
+
+/// A feed above 0 that rounds to `F0` at the dialect's decimals is an error at its operation,
+/// not a line the controller stops on (or does not move for).
+#[test]
+fn a_feed_that_would_be_written_f0_is_an_error() {
+    let mut items = head(1);
+    items.extend([rapid(0.0, 0.0, 5.0), feed(0.04, 10.0, 0.0, 5.0)]);
+    let e = run(&program(items), &machine(), &grbl()).unwrap_err();
+    assert_eq!(
+        (e.code, e.op_id.as_deref(), e.item),
+        ("unsupported", Some("op-1"), Some(4)),
+        "{e}"
+    );
+    assert!(e.message.contains("F0"), "{e}");
+    assert!(e.to_string().contains("in operation op-1"), "{e}");
+    // The smallest feed that is written is fine.
+    let mut items = head(1);
+    items.extend([rapid(0.0, 0.0, 5.0), feed(0.06, 10.0, 0.0, 5.0)]);
+    let text = &run(&program(items), &machine(), &grbl()).unwrap()[0].text;
+    assert!(text.contains("G1 X10 F0.1\n"), "{text}");
+}
+
+/// An arc piece whose chord is a few output grid steps is written as a line: radius 4000 mm
+/// with a chord of 0.001 mm was `G2 X10.001 Y0 I.. J-4000..`, a centre nine orders of magnitude
+/// from a move of one count.
+#[test]
+fn an_arc_with_a_chord_of_a_few_grid_steps_is_a_line() {
+    for chord in [0.001, 0.003] {
+        let mut items = head(1);
+        items.extend([
+            rapid(10.0, 0.0, 5.0),
+            rapid(10.0, 0.0, 1.0),
+            plunge(300.0, 10.0, 0.0, -1.0),
+            arc_to(
+                800.0,
+                at(10.0 + chord, 0.0, -1.0),
+                Vec3::new(10.0 + chord / 2.0, -4000.0, -1.0),
+                UnitVec3::Z,
+                false,
+                0,
+            ),
+        ]);
+        let text = &run(&program(items), &machine(), &grbl()).unwrap()[0].text;
+        let m = motion(text);
+        assert!(
+            !m.iter().any(|l| l.starts_with("G2") || l.starts_with("G3")),
+            "{text}"
+        );
+        let want = format!("G1 X{} F800", fmt_fixed(10.0 + chord, 3).unwrap());
+        assert!(m.contains(&want.as_str()), "{want} not in\n{text}");
+    }
+    // A chord well above the bound is still an arc.
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, 5.0),
+        rapid(10.0, 0.0, 1.0),
+        plunge(300.0, 10.0, 0.0, -1.0),
+        arc_to(
+            800.0,
+            at(12.0, 0.0, -1.0),
+            Vec3::new(11.0, -40.0, -1.0),
+            UnitVec3::Z,
+            false,
+            0,
+        ),
+    ]);
+    let text = &run(&program(items), &machine(), &grbl()).unwrap()[0].text;
+    assert!(
+        motion(text).iter().any(|l| l.starts_with("G2 X12 Y0 ")),
+        "{text}"
+    );
+}
+
+/// The plunge limit follows the line as written: an IR move that descends with an XY move
+/// below half an output step is written as a pure `G1 Z..`, and is limited by `max_plunge`
+/// (800), not by `max_cut` (4000) as its exact delta would have it.
+#[test]
+fn a_descent_that_is_written_as_pure_z_is_checked_against_max_plunge() {
+    let mut items = head(1);
+    items.extend([
+        rapid(0.0, 0.0, 5.0),
+        rapid(0.0, 0.0, 1.0),
+        feed(900.0, 0.0003, 0.0002, -1.0),
+    ]);
+    let e = run(&program(items), &machine(), &grbl()).unwrap_err();
+    assert_eq!((e.code, e.item), ("feed_limit", Some(5)), "{e}");
+    assert!(e.message.contains("max_plunge"), "{e}");
+    // At the plunge limit it is written, as the pure descent it is.
+    let mut items = head(1);
+    items.extend([
+        rapid(0.0, 0.0, 5.0),
+        rapid(0.0, 0.0, 1.0),
+        feed(800.0, 0.0003, 0.0002, -1.0),
+    ]);
+    let text = &run(&program(items), &machine(), &grbl()).unwrap()[0].text;
+    assert!(text.contains("G0 Z1\nG1 Z-1 F800\n"), "{text}");
+    // A descent with an XY word, and a pure ascent, keep the cutting limit.
+    let mut items = head(1);
+    items.extend([
+        rapid(0.0, 0.0, 5.0),
+        rapid(0.0, 0.0, 1.0),
+        feed(900.0, 0.001, 0.0, -1.0),
+        feed(900.0, 0.001, 0.0, 0.0),
+    ]);
+    let text = &run(&program(items), &machine(), &grbl()).unwrap()[0].text;
+    assert!(text.contains("G1 X0.001 Z-1 F900\nG1 Z0\n"), "{text}");
+}

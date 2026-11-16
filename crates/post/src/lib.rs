@@ -159,16 +159,18 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// A comment line. Its text is sanitised for every dialect: only printable ASCII, no `(`,
+    /// `)` or `;` (they would end or nest the comment), and none of `!`, `~` and `?`, GRBL's
+    /// real-time characters, which it intercepts on receipt wherever they are in the stream
+    /// (gcode.md §1): a `!` in a job name would hold the feed.
     fn comment(&mut self, text: &str) -> Result<(), PostError> {
         let room = self.d.max_line_len.saturating_sub(2);
         let clean: String = text
             .chars()
             .map(|c| {
-                if c.is_ascii_graphic() || c == ' ' {
-                    if matches!(c, '(' | ')' | ';') { '_' } else { c }
-                } else {
-                    '_'
-                }
+                let keep = (c.is_ascii_graphic() || c == ' ')
+                    && !matches!(c, '(' | ')' | ';' | '!' | '~' | '?');
+                if keep { c } else { '_' }
             })
             .take(room)
             .collect();
@@ -221,6 +223,13 @@ impl Writer<'_> {
         let s = fmt_fixed(v * k, dec)
             .ok_or_else(|| err(code::INVALID_IR, format!("{letter} is not finite")))?;
         Ok(self.last.get(&letter) == Some(&s))
+    }
+
+    /// Whether `v` (mm) would be written below the word last written for `letter`.
+    fn below_written(&self, letter: char, v: f64) -> bool {
+        let (k, dec, _) = self.scale();
+        let old: Option<f64> = self.last.get(&letter).and_then(|s| s.parse().ok());
+        matches!((rounded(v * k, dec), old), (Some(new), Some(old)) if new < old)
     }
 
     /// Axis words that differ from the last ones written; `force` writes them anyway.
@@ -549,11 +558,21 @@ impl MoveCtx<'_> {
     }
 
     /// The feed as written, checked against the machine limit (D25): `max_plunge` for a pure
-    /// descent, `max_cut` otherwise.
+    /// descent, `max_cut` otherwise. A feed that is written as `F0` is an error: the IR's feed
+    /// is above 0, and a controller given F0 stops with an error or does not move.
     fn feed(&self, f: f64, plunge: bool) -> Result<String, PostError> {
         let s = fmt_fixed(f * self.k, self.feed_dec)
             .ok_or_else(|| err(code::INVALID_IR, "feed is not finite"))?;
         let written = rounded(f * self.k, self.feed_dec).unwrap_or(f64::NAN) / self.k;
+        if written.is_finite() && written <= 0.0 {
+            return Err(err(
+                code::UNSUPPORTED,
+                format!(
+                    "a feed of {f} mm/min would be written as F{s}, which moves nothing; raise \
+                     the operation's feed"
+                ),
+            ));
+        }
         let (limit, name) = if plunge {
             (self.m.feeds.max_plunge, "max_plunge")
         } else {
@@ -651,11 +670,7 @@ fn write_move(
                 let force = !out.knows_xy();
                 rapid_to(c, out, c.xyz(&next), at.p.z.min(mv.to.p.z), force)?;
             }
-            MoveKind::Feed { f, .. } => {
-                let delta = mv.to.p - at.p;
-                let plunge = delta.x == 0.0 && delta.y == 0.0 && delta.z < 0.0;
-                feed_to(c, out, f, c.xyz(&next), plunge)?;
-            }
+            MoveKind::Feed { f, .. } => feed_to(c, out, f, c.xyz(&next))?,
         },
         Shape::Arc {
             center,
@@ -734,13 +749,14 @@ fn rapid_to(
 }
 
 /// A G1 to joint values `xyz` at feed `f`; nothing when it rounds to no change.
-fn feed_to(
-    c: &MoveCtx<'_>,
-    out: &mut Writer<'_>,
-    f: f64,
-    xyz: [f64; 3],
-    plunge: bool,
-) -> Result<(), PostError> {
+///
+/// The feed limit follows the line as written, not the IR's exact move: a line with a Z word
+/// that goes down and no X or Y word is a plunge for the machine (`max_plunge`), also when the
+/// IR moved a little in XY and that rounded away.
+fn feed_to(c: &MoveCtx<'_>, out: &mut Writer<'_>, f: f64, xyz: [f64; 3]) -> Result<(), PostError> {
+    let [x, y, z] = xyz;
+    let plunge =
+        out.same_as_written('X', x)? && out.same_as_written('Y', y)? && out.below_written('Z', z);
     let s = c.feed(f, plunge)?;
     let words = out.axes(&[('X', xyz[0]), ('Y', xyz[1]), ('Z', xyz[2])], false)?;
     // A move that rounds to no change writes nothing; the tool does not move. Nothing written,
@@ -855,7 +871,7 @@ fn arc_to(
                     c.check_travel(fx, to[0])?;
                     c.check_travel(fy, to[1])?;
                     c.check_travel(fz, to[2])?;
-                    feed_to(c, out, f, to, false)?;
+                    feed_to(c, out, f, to)?;
                 }
             }
         }
@@ -877,7 +893,7 @@ fn arc_to(
     for i in 1..=n {
         let p = a.point(i as f64 / n as f64);
         let j = c.ik(Pose::new(p, at.axis), &prev, &[])?;
-        feed_to(c, out, f, c.xyz(&j), false)?;
+        feed_to(c, out, f, c.xyz(&j))?;
         prev = j;
     }
     Ok(())

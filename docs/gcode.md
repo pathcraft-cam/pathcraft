@@ -29,7 +29,8 @@ behind it.
 - **Arc accuracy.** Guarantee |r_start − r_end| ≤ 0.001 mm (0.00004 in), checked on the
   rounded words (architecture §6, "Exactness after rounding"). That beats the strictest
   documented limit, NIST/Mach3 0.002 mm [V]. Linearize arcs with r < ~0.05 mm or r > ~5 m (helps
-  with GRBL error 33 [V] GR-IF) [J].
+  with GRBL error 33 [V] GR-IF) [J], and write an arc piece whose chord is under 4 output grid
+  steps as a line (`crates/post/src/arc.rs`) [J].
 - **Modes.** G17, G20/G21, G90, G94, G54..G59. G91 is never used for toolpaths.
   GRBL 1.1 lists G40, G43.1 and G49, G80, G91.1 and G93/G94 among its modal groups [V] GR-CMD,
   so its preamble carries every mandatory word: `G21`, `G17 G90 G91.1 G94`, `G40 G80 G49`, `G54`.
@@ -69,7 +70,10 @@ behind it.
   - `-0` is written as `0`.
   - Lines ≤ 70 characters [J; GRBL's limit is undocumented, and the 128-character RX buffer is
     [V] GR-IF].
-  - Comments `( … )` only, with no nested `(` or `)` inside and ASCII only.
+  - Comments `( … )` only, with no nested `(` or `)` inside and ASCII only, and without `!`,
+    `~` and `?`: GRBL intercepts its real-time characters on receipt, anywhere in the stream
+    [V] GR-CMD, so also inside a comment.
+  - A feed that would be written `F0` is an error.
   - LF line endings (NIST accepts CR, LF or both [V]).
 - **Safe-Z move.** Retract with `G0 Z<safe_z>` in the WCS on every controller (D26,
   architecture §6): the oracle verifies it in the workpiece frame. `G53 G0 Z<machine_safe>` is
