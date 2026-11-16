@@ -1587,6 +1587,172 @@ Readiness is tested, not assumed: a job with `tool_axis: Indexed`, a setup with 
 workholding, and G-code with an A word on a machine without A each return a typed error with a
 location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 5-axis poses.
 
+### 12.1 The 4th axis (M6, M7)
+
+The design the packages of M6 and M7 build ([roadmap.md](roadmap.md)), for a machine with one
+part-side rotary joint: A about X in the corpus, any direction in the code. Q1–Q7 label this
+section's open owner questions; each becomes a `Dn` when it is filed, and a package that builds
+on one waits for its answer.
+
+**One rotary joint (`kin`, M6).** With the part-side motion `P(q)` (the turn about the joint's
+pivot line by its angle), `fk` gives the tip `P(q)⁻¹·x` and the axis `P(q)⁻¹·(+Z)` for linear
+values `x`: at A = +90° about +X the tool axis is workpiece +Y.
+
+* `ik` for one part-side rotary joint of direction `d`: a pose with axis `u` has a solution
+  only if `u·d = (+Z)·d` (within 1e-9), otherwise `KinError::Unreachable`; the angle is the
+  signed angle from `u` to +Z about `d`, plus whole turns. Among the angles in the joint's
+  range the choice is §5.1's (hints, least travel, joint order, smaller angle); `u ∥ d` keeps
+  the previous angle. The linear values follow as for a chain without rotary motion. Closed
+  form: no iteration (§10). Two rotary joints stay `unsupported_axis_mode`.
+* **The operation frame** of joint values `q` is the workpiece frame moved by `P(q)`
+  (`kin::part_motion`). In it the tool axis is +Z and coordinates are the linear joint values,
+  so what a strategy plans there is what the program's X, Y and Z words say.
+* **Round trip.** `kin::fk` of the joint values the post writes and `oracle::fk` of the values
+  the reader returns agree within 1e-6 mm; the two share only `kin`'s data types (§2). The
+  written values differ from the IR pose by rounding only (below).
+* **Where the axis is (proposed, open: D63).** A setup with rotary workholding has its WCS
+  origin on the joint's axis: the operator zeroes the two axes across it on the centreline, as
+  is usual on a 4th axis, and an origin off the axis is `invalid_value`. The chain's pivot in
+  WCS terms is then the origin, a rotary program needs no `wcs_hint`, and it does not depend on
+  where the unit stands on the table. `workholding.rotary.pivot` and the machine's `pivot` place
+  the axis in machine coordinates, for the envelope and machine-frame keep-outs only. Reason: a
+  program computed from an assumed distance between origin and axis is wrong by that distance,
+  turned, when the operator zeroes elsewhere, and the oracle cannot see it (§5, the tool-change
+  note). Alternative: the offset from origin to axis as job data.
+
+**Removable units (D44)** enter the formats as §3 says (`removable`, `body`, `rotary_mounted`;
+additive, D27). The body is a machine-frame keep-out for linking and one of the oracle's
+`KeepOut` inputs.
+
+**Cylindrical clearance (M6).** The clearance surface is one type for linking, the post and
+the oracle's input: a plane, or a cylinder (a point, the axis, `safe_r`) about the rotary axis.
+
+* A tool whose axis is perpendicular to the cylinder's axis is on or beyond it when its tip is
+  at least `safe_r` above the axis line, measured along the tool axis: every point of the tool
+  is then at least that high, so at least `safe_r` from the axis, at every rotary angle. In an
+  operation frame the cylinder is therefore the plane `z = safe_r` above the axis, which is the
+  `safe_z` linking uses there. Any other tool axis is `unsupported_axis_mode`.
+* The stock and every workpiece-frame fixture lie within `safe_r` of the axis (an error
+  otherwise), so the part turns freely under a tool on the surface. Rotary workholding requires
+  a cylinder, table workholding a plane.
+* **Defaults and rapids (proposed, open: D64).** `safe_r` defaults to the largest distance from
+  the axis of the stock, the workpiece-frame fixtures and the tops of the machine-frame
+  keep-outs, plus 5 mm; `clearance_r` defaults to `safe_r` (both fields become optional:
+  additive). The strict rapid policy (§3) gains one case: a G0 moves only along the tool axis,
+  or keeps the whole tool on or beyond the clearance surface in whatever order its axes move.
+  On a cylinder those are X, Y and the rotary joint at or above the tangent height. An index
+  rotation is a G0 with the rotary word alone.
+
+**`Indexed` (M6).** `tool_axis: { "indexed": { "joints": { "A": 60 } } }`.
+
+* The pipeline resolves the operation's `Context` in the operation frame of its angles: the
+  part mesh, the fixtures and the stock (its bounding box there, which holds at least the real
+  material, so a plan may cut air and never meets material it does not expect). Every strategy
+  then plans as for +Z and returns its `Toolpath` (§3); the strategies' in-process material
+  starts again from that box at each index position.
+* Linking links in the operation frame and writes the IR in the workpiece frame (§4): one
+  `Indexed` block per run of operations at one position, a `Reorient` (with the angle as its
+  hint) between positions, on the clearance surface. `ir::validate` checks that the axis
+  changes only there and that arcs lie normal to it.
+* **Drawings (proposed, open: D65).** A 2D operation at an index reads its drawing in the
+  operation frame: the drawing's plane is the plane normal to the tool axis, through the
+  rotary axis, so one drawing serves every face of a prism. A rotary setup is verified against
+  its `verify_part` or its 3D operations' part; without either it is `unsupported` (the derived
+  part of D36 covers table setups only).
+* A `fixed` axis other than +Z stays `unsupported_axis_mode`: on a 4-axis machine the angle
+  is given, not solved for.
+
+**Rotary output (post; M6 indexed, M7 simultaneous).** The order is §6's: inverse kinematics,
+unwrapping, subdivision, feed conversion, words. A dialect's `rotary` entry is filled only once
+its facts are verified (gcode.md), as for arcs; a job that needs a rotary word on another
+dialect is `unsupported`.
+
+* **Word.** The joint's letter, in degrees with `decimals.deg` places.
+* **Exact index angles.** An index angle must be a multiple of the dialect's angular
+  resolution (0.001°), otherwise the post returns an error naming the nearest angles: a rounded
+  index would turn every cut of the operation, and rounding moves nothing silently (rule 2).
+* **Wrap and rollover (proposed, open: D66).** The posts write for `wrap: Continuous` only: the
+  word is the unwrapped angle, and the controller moves the joint linearly to it (A720 is two
+  turns). `Shortest` and `Signed` controllers are `unsupported` until one is verified. Each
+  file commands every rotary joint its setup uses in its first rapid on the clearance surface
+  (the joint may stand anywhere when the file starts), and no file unwinds at its end.
+* **Rounding (M7).** In a `Simultaneous` block a rounded angle moves the tip by up to
+  `ρ · 0.0005° · π/180` at distance ρ from the axis. The post checks, per move, that this, the
+  linear rounding and the subdivision bound together stay within `linearize_tol`, and returns
+  an error otherwise.
+* **Feed (proposed, open: D67).** M6 writes no rotary feed: rotary joints move in rapids only.
+  M7 writes a feed move with rotary motion in inverse time: `G93` before a run of such moves,
+  `F = f / L` on every line (f: the IR's tip feed, L: the move's tip path length in the
+  workpiece frame, so F is 1/min), `G94` again before any other feed move. F gets
+  `decimals.feed_inverse` places (3); a move whose rounded F differs from the exact one by more
+  than 0.5 % is split in two, which doubles F. A dialect without verified `G93` returns an
+  error for such a move. Linking lowers a feed whose joint rates (from `kin`) pass a joint's
+  `max_feed`, with `feed_limited` (§3), and the post checks the rates of what it writes.
+
+**What the oracle has to judge (M6, M7).** [oracle.md](oracle.md) is the owner's and decides
+how; these are the generator's needs, each an oracle-only package that lands before the
+generator it judges (D33):
+
+* its own forward kinematics for one rotary joint, rotary moves subdivided in joint space as
+  the controller interpolates them (oracle.md §2, step 1b), the rotary range in `envelope`;
+* a tri-dexel stock behind `StockModel` for box and cylinder stock and any tool axis, agreeing
+  with the heightmap on the 3-axis corpus within bounds the owner sets, with its target,
+  leftover and coverage comparison (per face of an indexed part), snapshots and playback;
+* the exact part check and the fixture check at any pose: workpiece-frame fixtures turn with
+  the part, machine-frame ones (the unit's body, D44) do not;
+* rapids on a cylinder: a rapid that turns a rotary joint or crosses the part with any point
+  of the tool inside the clearance cylinder is a `block` finding at its line;
+* shank and holder: the holder stack of the tool data as a solid of revolution above the
+  stickout, against stock, part and fixtures at every pose;
+* M7: the swept volume of a move whose tool axis turns, the rotary feed limits, the tip speed
+  of every move (inverse time included) and the reconstructed pose path in its result, which
+  engine tests compare with the IR (the oracle never reads the IR).
+
+**Which model judges (proposed, open: D68).** A setup with table workholding is judged on the
+heightmap as in v1, a rotary setup on the tri-dexel stock; cell sizes, caps, the holder
+finding's severity and every tolerance are the owner's.
+
+**Wrapped 2.5D (M7) (proposed, open: D69).** `tool_axis: { "wrapped": { "joint": "A" } }`
+lays the drawing on the cylinder of the wrap radius `r_w` about the joint's axis (the stock
+radius; an optional `radius` would be additive): the drawing's first coordinate runs along the
+axis, the second is arc length at `r_w`, heights are radial distances from that cylinder.
+
+* The 2D strategies plan on the unrolled plane, and the result is mapped to poses with the
+  tool axis through and perpendicular to the rotary axis. A wall is therefore parallel to the
+  tool axis where it was cut, not radial: a slot keeps its width at every depth.
+* On the unrolled plane the cutter's footprint is not a circle: across the axis it is
+  `r_w·asin(R/r_w)` wide instead of R. The strategies plan with the circle and return an error
+  when the difference, about `R³/(6·r_w²)`, exceeds 0.005 mm, naming the largest tool that fits.
+* What a wrapped job without `verify_part` is verified against is the reference's (D36, an
+  oracle path): the cylinder minus the wrapped removals with such walls.
+* A straight unrolled move at one depth is a helix about the rotary axis with the tool axis
+  turning with it. The IR writes it as an arc about that axis whose `to.axis` is the start
+  axis turned by the arc's angle (§4, invariant 3 extended to `Simultaneous` blocks); the post
+  writes such an arc about a part-side joint's axis as one line with a linear and a rotary
+  word, which the controller's joint interpolation follows exactly, and chords it otherwise.
+
+**`Simultaneous` (M7).** The strategy output gains a chain type with a `Pose` and joint hints
+per point (§3, "Fixed-axis by design"); `policy` names how the axis is chosen, `radial` (the
+tool axis through and perpendicular to the rotary axis) being the one a 4-axis machine with a
+fixed spindle offers. Rotary roughing and finishing drop the cutter along radial lines, so the
+drop-cutter takes any axis (§3).
+
+* **Joint-space subdivision.** The controller interpolates joints linearly. For one rotary
+  joint the written path leaves the IR's line by at most `(Δa²·ρ + 2·Δa·|Δx|)/8` (Δa: the
+  joint's turn in radians, ρ: the largest distance of the move's tip from the axis, Δx: the
+  move's linear travel). The post splits a move into the fewest equal parts for which this
+  bound and the rounding stay within `linearize_tol`: a count from a closed form, never a
+  search (§10). Every written end point is the `ik` of a point of the IR path.
+* Hints carry the unwrapped angle, so a path that winds around the part keeps its turn count.
+* A G2/G3 block never carries a rotary word (§7).
+
+**Research first.** M6.1 and M7.1 collect, from controller documentation and papers only
+(rule 5), the facts this section leaves to the dialects (rotary words, wrap, rapids, feed
+units and `G93` on LinuxCNC, Smoothieware and grblHAL) and the sources of the tri-dexel
+model, the swept volume of a turning cutter and wrapped machining, into the research
+repository; what the design relies on is written into gcode.md. Smoothieware's behaviour is
+checked on the owner's machine before its rotary post.
+
 ---
 
 ## 13. Error handling and safety mechanics

@@ -21,7 +21,7 @@ agent-hours and so far run 5–8× high (D39). What each package changed is in i
 |---|---|
 | Corpus | **20 parts pass** the oracle: 0 gouges, 0 rapid or limit errors. Coverage is 100 % on the 16 2.5D parts (the tabs of 15-plate-two-tools excused, D47). The 4 3D parts are roughed with Z-level at a 0.3 mm allowance, so their coverage of the finished surface is a floor (30–99.9 %), not 100 %. Measured by `cargo xtask verify-corpus`, never estimated |
 | STEP corpus | **32 of 33** NIST files import (floor 32); the other one, a tessellated model without a B-rep solid, fails with an import error. Measured by `cargo xtask step-corpus` (D50) |
-| Owner questions open | **0** |
+| Owner questions open | **8**: D63, D64, D65, D66, D67, D68, D69 (M6/M7 design), D71 (M4.1 engagement rule) |
 
 ## Milestones
 
@@ -40,10 +40,10 @@ has every package done.
 | M2e | Simulation playback review: the stock advanced from where it is, machine-time speeds, a stable bar; part transforms: move, turn, mirror, scale and lay flat as commands, ribbon buttons and a 3D view mode; long commands off the UI thread with Cancel, and faster Calculate | packages done; closes with the owner's walkthrough sign-off | — |
 | M2f | One role per UI area (D62): a ribbon of tools without the job's state, deletion and a Job node in the job tree, an inspector of the selected element, context menus | packages done; closes with the owner's walkthrough sign-off | — |
 | M3 | 3D finishing and roughing, STEP and 3MF import | packages done; the exit criteria wait for the full CI (D46), the oracle's work cap (#189) and a corpus credential for CI | — |
-| M4 | Adaptive clearing (Stage A) and rest machining | under way | — |
+| M4 | Adaptive clearing (Stage A) and rest machining | under way | D71 |
 | M5 | v1.0 release: v1 controllers, machine library, V-carving, nesting, laser engraving, unsigned installers | not started | — |
-| M6 | Indexed 4th axis (3+1) | not started | — |
-| M7 | Wrapped and simultaneous 4th axis, wrapped laser engraving | not started | — |
+| M6 | Indexed 4th axis (3+1) | not started | D63, D64, D65, D66, D67, D68 |
+| M7 | Wrapped and simultaneous 4th axis, wrapped laser engraving | not started | D66, D67, D69 |
 
 ## Waiting on the owner
 
@@ -83,8 +83,9 @@ Agent time is not what limits progress; these items are (D39). In order:
 8. M3's exit criteria; all its packages are in:
    - #189: on the hemisphere's steep-and-shallow job, the oracle counts the 7.8 % of the stock
      past its achievable-surface work cap (`PROFILE_WORK_CAP`) as uncovered, so coverage is
-     92.2 %, short of 99 %. Only 0.06 % is uncovered otherwise. One oracle run of that job takes
-     35 minutes;
+     92.2 %, short of 99 %. Only 0.06 % is uncovered otherwise. D72 (#253) asks for the cap,
+     with measurements: the job needs 5.41·10⁹ evaluations, and with a cap of 8·10⁹ or more its
+     coverage is 99.877 %;
    - #190: beside a wall the oracle reads a 0.05 mm strip of the allowance as leftover, up to the
      wall's height (floors of 5.0 and 16.0 mm on 18-stepped-bosses and 19-thin-wall);
    - a read-only credential for `p3rd1x/pathcraft-corpus` as a repository secret, so CI runs
@@ -94,7 +95,20 @@ Agent time is not what limits progress; these items are (D39). In order:
 9. M4: review its work packages (docs/roadmap.md); assign M4.1, the oracle's engagement metric,
    to the oracle-only session (D33), whose tolerance values are yours; and the logs of two
    machines' measured run times for the cycle-time criterion (M4.13).
-10. Open pull requests waiting for review or merge.
+10. M5: review its work packages (docs/roadmap.md), then:
+    - assign the oracle-only session (D33) for M5.2 (V-bit, chamfer mill and engraver sweep),
+      M5.11 (laser) and M5.22 (reader profiles of the conditional controllers); their tolerance
+      values are yours, and whether the `drill` cutter kind's sweep joins M5.2;
+    - which of grblHAL, Mach3/4 and FluidNC are in v1.0 (M5.23–M5.25), and how GRBL 1.1 is
+      signed off without hardware (docs/roadmap.md, "Open");
+    - sparrow, the nesting library (M5.16): the crates.io crate of that name is another
+      program, so it would be a git dependency at a pinned revision, which needs your entry in
+      `deny.toml`;
+    - whether the machine library (M5.27) may name real products or holds generic machines only
+      (rule 8), and which machines you want in it;
+    - the licence review of the objc2 crates and `dispatch` before a macOS package (M5.29), and
+      where the docs site is hosted while the repository is private (M5.33).
+11. Open pull requests waiting for review or merge.
 
 The other docs: [architecture](docs/architecture.md), the [oracle](docs/oracle.md) (owner-owned),
 the [G-code subset](docs/gcode.md) and the rules in [AGENTS.md](AGENTS.md).
