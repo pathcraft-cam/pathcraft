@@ -40,7 +40,9 @@ commands (each is one registry command):
   generate <job.json> [--setup <id>]    toolpath.generate
   run <job.json> [--setup <id>] [-o <out.nc>]
                                         job.run: generate, post, verify; writes only a passing
-                                        program (one file per tool: out.T1.nc, ...)
+                                        program (one file per tool: out.T1.nc, ...; in
+                                        running order when a tool comes back: out.1.T1.nc,
+                                        out.2.T2.nc, out.3.T1.nc)
   verify <file.nc>... --job <job.json> [--setup <id>] [--tool <n>]...
                                         gcode.verify (exit code 1 when it does not pass)
   render <job.json> -o <out.png> [--setup <id>] [--gcode <file.nc>]... [--tool <n>]...
