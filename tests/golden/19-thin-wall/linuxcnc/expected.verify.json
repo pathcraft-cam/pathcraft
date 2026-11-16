@@ -1,0 +1,96 @@
+{
+  "blind_spot": "Heightmap blind spot: a defect that contains no cell centre is missed by the grid. Gouges are also checked without the grid (exact part check); for leftover and coverage the blind spot remains (up to half a cell wide on walls parallel to the grid), and the achievable surface counts a strip up to half a cell diagonal wide along walls as out of the tool's reach.",
+  "counts": {
+    "unexpected_leftover": 4
+  },
+  "files": [
+    {
+      "counts": {
+        "unexpected_leftover": 4
+      },
+      "moves": 940,
+      "name": "T1",
+      "pass": true,
+      "removed_volume_mm3": 39438.23859559556
+    }
+  ],
+  "findings": [
+    {
+      "at": [
+        29.525000000000002,
+        5.7250000000000005,
+        -0.6990000009536743
+      ],
+      "code": "unexpected_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.05000000000000001",
+      "file": 0,
+      "line": 0,
+      "message": "unexpected leftover: 0.05000000000000001 mm², up to 16.000999450683594 mm above the target",
+      "severity": "warn",
+      "value": 16.000999450683594
+    },
+    {
+      "at": [
+        29.325000000000003,
+        5.925000000000001,
+        -0.6990000009536743
+      ],
+      "code": "unexpected_leftover",
+      "column": 0,
+      "detail": "area_mm2=1.4100000000000004",
+      "file": 0,
+      "line": 0,
+      "message": "unexpected leftover: 1.4100000000000004 mm², up to 16.000999450683594 mm above the target",
+      "severity": "warn",
+      "value": 16.000999450683594
+    },
+    {
+      "at": [
+        30.675,
+        5.925000000000001,
+        -0.6990000009536743
+      ],
+      "code": "unexpected_leftover",
+      "column": 0,
+      "detail": "area_mm2=1.4100000000000004",
+      "file": 0,
+      "line": 0,
+      "message": "unexpected leftover: 1.4100000000000004 mm², up to 16.000999450683594 mm above the target",
+      "severity": "warn",
+      "value": 16.000999450683594
+    },
+    {
+      "at": [
+        29.525000000000002,
+        34.275,
+        -0.6990000009536743
+      ],
+      "code": "unexpected_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.05000000000000001",
+      "file": 0,
+      "line": 0,
+      "message": "unexpected leftover: 0.05000000000000001 mm², up to 16.000999450683594 mm above the target",
+      "severity": "warn",
+      "value": 16.000999450683594
+    }
+  ],
+  "metrics": {
+    "achievable_surface": true,
+    "cell_coarsened": false,
+    "cell_mm": 0.05,
+    "coverage_pct": 99.87833333333333,
+    "fk_subdivision_mm": 0.0,
+    "grid_cells": 1214400,
+    "ignored_leftover_area_mm2": 0.0,
+    "max_gouge_mm": 0.0,
+    "max_leftover_mm": 16.000999999046325,
+    "part_closed": true,
+    "removed_volume_mm3": 39438.238595595365,
+    "sweep_error_mm": 0.0025000000000000005,
+    "tol_gouge_mm": 0.01,
+    "tol_leftover_mm": 0.02
+  },
+  "pass": true
+}

@@ -145,7 +145,8 @@ apps/pathcraft/         # desktop app (L7)
 apps/pathcraft-cli/     # CLI, including `pathcraft-cli mcp` (L7)
 oracle/                 # pathcraft-oracle crate + tolerances.json   [ORACLE]
 corpus/<part>/          # reference parts + expect.json              (floors only rise)
-tests/golden/<case>/    # expected.nc (expected.T<n>.nc per tool), expected.verify.json
+tests/golden/<case>/    # expected.nc (expected.T<n>.nc per tool), expected.verify.json;
+                        # <dialect>/ the same on each other dialect of the build
 machines/               # machine definition data (*.json)
 schemas/                # generated JSON Schemas of the data files and the commands
 xtask/
@@ -1606,6 +1607,11 @@ it: the oracle verifies every program on the platform that produced it.
 
 Golden tests (`tests/golden/<case>/`) store `expected.nc` (one `expected.T<n>.nc` per file of a
 split job, named as `job.run` names them, §5) and `expected.verify.json` for the job `corpus/<case>/job.json`.
+The corpus runs on every dialect of the build (M5.21): the job as written, on its machine's own
+dialect, has its goldens in `tests/golden/<case>/`; the same job on the same machine with each
+other controller has them in `tests/golden/<case>/<dialect>/`, unless the case's `expect.json`
+names that dialect as a skip with its reason. Adding a dialect to `post::dialects::all()` adds it
+to the corpus: every case then needs its goldens and floors, or a skip, for it.
 `cargo xtask golden --bless` rewrites them, and the diff is reviewed in the PR. CI runs goldens on
 every Tier 1 platform plus `wasm32-wasip1` (via wasmtime); while CI is reduced (D46), only the
 Linux x86_64 run is on.

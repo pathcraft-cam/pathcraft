@@ -1,0 +1,38 @@
+(PathCraft job: 15-plate-two-tools)
+(Tool T1: 10 mm flat)
+(Load this tool, then set Z zero for it before running)
+G21
+G17 G90 G91.1 G94
+G40 G80 G49
+G61
+G54
+G0 Z5
+M3 S14000
+G4 P3
+G0 X-6 Y5
+G0 Z1
+G1 Z-0.5 F300
+G1 X99 F1500
+G1 Y10.889
+G1 X-6
+G1 Y16.778
+G1 X99
+G1 Y22.667
+G1 X-6
+G1 Y28.556
+G1 X99
+G1 Y34.444
+G1 X-6
+G1 Y40.333
+G1 X99
+G1 Y46.222
+G1 X-6
+G1 Y52.111
+G1 X99
+G1 Y58
+G1 X-6
+G0 Z5
+M5
+M9
+G0 Z5
+M30
