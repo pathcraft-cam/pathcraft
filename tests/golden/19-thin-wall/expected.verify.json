@@ -3,6 +3,28 @@
   "counts": {
     "unexpected_leftover": 4
   },
+  "engagement": {
+    "edge_offset_mm": 0.03535533905932738,
+    "operations": [
+      {
+        "cutting_moves": 700,
+        "max": {
+          "at": [
+            33.30488920791381,
+            35.563200089130824,
+            -16.699
+          ],
+          "axial_depth_mm": 15.999999999046327,
+          "column": 1,
+          "deg": 180.0,
+          "file": 0,
+          "line": 907,
+          "mean_axial_depth_mm": 1.6743121590708046
+        },
+        "name": "rough"
+      }
+    ]
+  },
   "files": [
     {
       "counts": {

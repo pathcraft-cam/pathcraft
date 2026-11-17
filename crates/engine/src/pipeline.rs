@@ -968,7 +968,8 @@ pub(crate) fn report_diagnostics(
 
 /// The lines of the posted program one operation wrote: a run of lines of one file. The
 /// oracle's findings name a file and a line; with these a front end names the operation a
-/// finding is in (the Verify tab's groups, architecture §9.1, M2b.12).
+/// finding is in (the Verify tab's groups, architecture §9.1, M2b.12), and the oracle reports
+/// the radial engagement per operation ([`op_spans`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct OpLines {
     /// The operation's id.
@@ -1011,6 +1012,55 @@ pub(crate) fn op_lines(program: &Program, lines: &[pathcraft_post::ItemLines]) -
         }
     }
     out
+}
+
+/// The largest radial engagement (degrees) an operation of this kind means to cut at, when
+/// the kind declares one: the oracle compares the operation's measured maximum with it
+/// (oracle.md §2 step 3c, D71). No kind of the job format declares one yet; `adaptive`
+/// (`strategy::adaptive`, `target_engagement_deg`) does with its kind (M4.11). Every kind is
+/// named, so a new one has to say whether it declares a target.
+pub(crate) fn engagement_target(kind: &pathcraft_job::OpKind) -> Option<f64> {
+    use pathcraft_job::OpKind;
+    match kind {
+        OpKind::Facing(_)
+        | OpKind::Profile(_)
+        | OpKind::Pocket(_)
+        | OpKind::Drill(_)
+        | OpKind::Dropcutter(_)
+        | OpKind::Waterline(_)
+        | OpKind::Zlevel(_) => None,
+    }
+}
+
+/// The operations as the oracle's engagement measurement takes them (oracle.md §1,
+/// "Operations"): one span per run of lines in `ops`, named by the operation's id, with the
+/// target its kind declares ([`engagement_target`]; none for an id `operations` lacks). The
+/// runs of one operation share its name, and so its entry in the report.
+pub(crate) fn op_spans(
+    ops: &[OpLines],
+    operations: &[pathcraft_job::Operation],
+) -> Vec<pathcraft_oracle::OpSpan> {
+    ops.iter()
+        .map(|run| pathcraft_oracle::OpSpan {
+            name: run.op.clone(),
+            file: run.file,
+            first_line: run.first,
+            last_line: run.last,
+            target_deg: operations
+                .iter()
+                .find(|o| o.id == run.op)
+                .and_then(|o| engagement_target(&o.kind)),
+        })
+        .collect()
+}
+
+/// The operations of `setup` (none for a setup the job lacks).
+fn setup_operations(loaded: &Loaded, setup: usize) -> &[pathcraft_job::Operation] {
+    loaded
+        .job
+        .setups
+        .get(setup)
+        .map_or(&[][..], |s| s.operations.as_slice())
 }
 
 /// The report as JSON for command output.
@@ -1073,11 +1123,17 @@ pub(crate) fn check_setup(
         g.start,
     )?;
     ctx.checkpoint()?;
+    // Each operation's lines, for the radial engagement per operation (oracle.md §2 step 3c).
+    let spans = op_spans(
+        &op_lines(&g.program, &lines),
+        setup_operations(loaded, g.setup_index),
+    );
     // The oracle checks the token itself (docs/oracle.md §2 step 3): a cancel during the
     // verification returns `cancelled` and no report, so nothing of it is kept.
     let judged = crate::verified::judge(
         posted.into_iter().map(|f| (f.tool, f.text)).collect(),
         &input,
+        &spans,
         &ctx.cancel,
     )?;
     ctx.checkpoint()?;
@@ -1100,6 +1156,59 @@ pub(crate) struct CheckedFiles {
     pub diagnostics: Vec<Diagnostic>,
     /// The files as the oracle judged them.
     pub files: Vec<pathcraft_oracle::ProgramFile>,
+    /// The lines each operation wrote in the files ([`OpLines`]) when they are the program the
+    /// job posts for the setup, byte for byte ([`posted_lines`]); empty otherwise.
+    pub ops: Vec<OpLines>,
+}
+
+/// The info that G-code files are not the program the job posts for the setup, so their lines
+/// name no operation: the report's radial engagement is the whole program's
+/// (`outside_operations`), and findings and the cycle time are not split by operation.
+pub const LINES_NOT_ATTRIBUTED: &str = "lines_not_attributed";
+
+/// The lines each operation of the setup wrote in `files`, when the files are the program the
+/// job posts for it (generated and posted as `job.run` does, the plans from the session's
+/// cache where it has them), byte for byte and in the same order; otherwise why they cannot
+/// be attributed. Only a cancel is an error: a job whose program cannot be generated still has
+/// its files verified, without operations.
+fn posted_lines(
+    ctx: &Ctx,
+    loaded: &Loaded,
+    setup: Option<&str>,
+    files: &[pathcraft_oracle::ProgramFile],
+) -> Result<Result<Vec<OpLines>, String>, CommandError> {
+    let posted = generate(ctx, loaded, setup).and_then(|g| {
+        let machine = machine(ctx, loaded)?;
+        let (posted, _) = post_mapped(loaded, machine, &g)?;
+        Ok((g, posted))
+    });
+    let (g, posted) = match posted {
+        Ok(p) => p,
+        Err(e) if e.code == code::CANCELLED => return Err(e),
+        Err(e) => {
+            return Ok(Err(format!(
+                "the job's program for the setup could not be made to compare them with ({}: {})",
+                e.code, e.message
+            )));
+        }
+    };
+    if posted.files.len() != files.len() {
+        return Ok(Err(format!(
+            "the job posts {} file(s) for the setup, and {} were given",
+            posted.files.len(),
+            files.len()
+        )));
+    }
+    for (i, (p, f)) in posted.files.iter().zip(files).enumerate() {
+        if p.text.as_bytes() != f.text.as_slice() {
+            return Ok(Err(format!(
+                "file {} ({}) is not the file the job posts for the setup",
+                i.saturating_add(1),
+                f.name
+            )));
+        }
+    }
+    Ok(Ok(op_lines(&g.program, &posted.lines)))
 }
 
 /// Verifies the files at `gcode` (in order, one sequence) against a setup; `tools` gives the T
@@ -1130,7 +1239,8 @@ pub(crate) fn check_files(
         );
     }
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
-    let setup = setup_index(loaded, setup)?;
+    let setup_id = setup;
+    let setup = setup_index(loaded, setup_id)?;
     let parts = load_parts(ctx, loaded, &mut diagnostics)?;
     let context = setup_context(loaded, setup, &parts)?;
     let machine = machine(ctx, loaded)?;
@@ -1146,10 +1256,27 @@ pub(crate) fn check_files(
             tool: tools.get(i).copied(),
         });
     }
+    // The operations' lines when the files are the job's own program; otherwise the oracle
+    // measures the engagement for the whole program, and an info says why.
+    let ops = match posted_lines(ctx, loaded, setup_id, &files)? {
+        Ok(ops) => ops,
+        Err(why) => {
+            diagnostics.push(Diagnostic::new(
+                Severity::Info,
+                LINES_NOT_ATTRIBUTED,
+                format!(
+                    "{why}, so their lines name no operation: the radial engagement is reported \
+                     for the whole program"
+                ),
+                None,
+            ));
+            Vec::new()
+        }
+    };
+    let spans = op_spans(&ops, setup_operations(loaded, setup));
     // A cancelled verification is no report (docs/oracle.md §2 step 3, "Cancellation").
-    let (report, stock) =
-        pathcraft_oracle::verify_sequence_cancellable(&files, &input, &ctx.cancel)
-            .map_err(|_| crate::cancelled())?;
+    let (report, stock) = pathcraft_oracle::verify_operations(&files, &input, &spans, &ctx.cancel)
+        .map_err(|_| crate::cancelled())?;
     ctx.checkpoint()?;
     diagnostics.extend(report_diagnostics(&report, gcode));
     Ok(CheckedFiles {
@@ -1158,6 +1285,7 @@ pub(crate) fn check_files(
         stock,
         diagnostics,
         files,
+        ops,
     })
 }
 
