@@ -104,6 +104,15 @@ impl Context {
                 message,
             ));
         }
+        // A cutter the operation's kind does not cut with (`pathcraft_job::cutter_problem`):
+        // never planned as another shape.
+        if let Some(message) = job.operation_cutter_problem(o) {
+            return Err(StrategyError::new(
+                code::UNSUPPORTED,
+                format!("{op_pointer}/tool"),
+                message,
+            ));
+        }
         let tool = job
             .tool(&o.tool)
             .ok_or_else(|| {

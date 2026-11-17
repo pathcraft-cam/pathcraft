@@ -305,7 +305,20 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
     // The cutters (module note): base, check, vertex, and the check cutter for arcs.
     let m_ball = a_xy.min(a_z);
     let base_r = radius + a_xy;
-    let corner = real.corner_radius() + m_ball;
+    // The cutters below are end mills of the real one's corner radius: a cone kind has none,
+    // and is refused rather than taken for a flat end mill.
+    let corner = real.corner_radius().ok_or_else(|| {
+        StrategyError::new(
+            code::UNSUPPORTED,
+            format!("{op}/tool"),
+            format!(
+                "waterline models flat, ball and bull-nose end mills, not a cutter of kind `{}` \
+                 ({})",
+                real.kind(),
+                real.kind_name()
+            ),
+        )
+    })? + m_ball;
     let margin = WALL_MARGIN;
     let base_c = shape(base_r, corner);
     let check_c = shape(base_r + margin, corner);

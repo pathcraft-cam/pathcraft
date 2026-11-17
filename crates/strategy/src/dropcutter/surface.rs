@@ -73,20 +73,22 @@ pub struct Surface<'a> {
 /// The cutter grown by `a` in every direction (its Minkowski sum with a ball of radius `a`): a
 /// ball stays a ball, a bull-nose keeps its flat and grows its corner, a flat end mill becomes a
 /// bull-nose with corner `a`. Its lowest point lies `a` below the tip of the cutter it grows.
-pub fn grow(c: Cutter, a: f64) -> Cutter {
+/// `None` for a cone kind grown by more than 0: a cone rounded at its tip edge is no cutter kind.
+pub fn grow(c: Cutter, a: f64) -> Option<Cutter> {
     if a <= 0.0 {
-        return c;
+        return Some(c);
     }
     match c {
-        Cutter::Flat { d } => Cutter::Bull {
+        Cutter::Flat { d } => Some(Cutter::Bull {
             d: d + 2.0 * a,
             r: a,
-        },
-        Cutter::Ball { d } => Cutter::Ball { d: d + 2.0 * a },
-        Cutter::Bull { d, r } => Cutter::Bull {
+        }),
+        Cutter::Ball { d } => Some(Cutter::Ball { d: d + 2.0 * a }),
+        Cutter::Bull { d, r } => Some(Cutter::Bull {
             d: d + 2.0 * a,
             r: r + a,
-        },
+        }),
+        Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. } => None,
     }
 }
 
@@ -101,6 +103,22 @@ pub fn widen(c: Cutter, h: f64) -> Cutter {
             r: d / 2.0,
         },
         Cutter::Bull { d, r } => Cutter::Bull { d: d + 2.0 * h, r },
+        // The tip flat and the body widen by 2h; the flank keeps its angle.
+        Cutter::Vbit { d, angle, tip_d } => Cutter::Vbit {
+            d: d + 2.0 * h,
+            angle,
+            tip_d: tip_d + 2.0 * h,
+        },
+        Cutter::Chamfer { d, angle, tip_d } => Cutter::Chamfer {
+            d: d + 2.0 * h,
+            angle,
+            tip_d: tip_d + 2.0 * h,
+        },
+        Cutter::Engraver { d, angle, tip_flat } => Cutter::Engraver {
+            d: d + 2.0 * h,
+            angle,
+            tip_flat: tip_flat + 2.0 * h,
+        },
     }
 }
 
@@ -137,7 +155,9 @@ impl<'a> Surface<'a> {
         floor: f64,
         budget: usize,
     ) -> Result<Surface<'a>, SurfaceError> {
-        let grown = grow(cutter, allowance_xy);
+        let grown = grow(cutter, allowance_xy).ok_or(DropError::UnsupportedCutter {
+            kind: cutter.kind_name(),
+        })?;
         let drop = DropCutter::new(bvh, &grown, UnitVec3::Z)?;
         Ok(Surface {
             bvh,

@@ -14,6 +14,7 @@
     clippy::unimplemented
 )]
 
+mod cutter;
 mod demo_tools;
 mod error;
 mod head;
@@ -24,6 +25,8 @@ mod rename;
 pub mod schema;
 mod validate;
 
+pub use cutter::cutter_problem;
+pub use cutter::some_operation_takes;
 pub use demo_tools::DEMO_NOTE;
 pub use demo_tools::demo_library;
 pub use error::DataError;
