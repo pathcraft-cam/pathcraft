@@ -361,6 +361,41 @@ fn the_worker_gives_the_results_of_the_synchronous_path() {
     thread.finish(std::time::Duration::from_secs(5)).unwrap();
 }
 
+/// An engine that takes its time over every command, as a loaded machine does.
+struct Slow200(GuardedEngine);
+
+impl worker::Engine for Slow200 {
+    fn run(
+        &mut self,
+        id: &str,
+        params: Value,
+        cancel: pathcraft_engine::Cancel,
+    ) -> Result<Value, CommandError> {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        self.0.run(id, params, cancel)
+    }
+}
+
+/// A script's click waits for the engine's thread: a job opened on a slow engine is open
+/// when the click returns, not a failed test because the frames ran out first.
+#[test]
+fn a_script_waits_for_a_slow_engine_thread() {
+    use pathcraft_ui_egui::harness::Script;
+    let (w, thread) =
+        worker::spawn(|| Slow200(library_engine()), std::time::Duration::ZERO).unwrap();
+    let mut h = harness(Shell::new(Box::new(w)));
+    Script::new(&mut h).pick_file("Open…", &corpus("01-block"));
+    assert!(!h.state().busy());
+    assert!(
+        h.state()
+            .log()
+            .iter()
+            .any(|r| r.id == "job.open" && r.error.is_none())
+    );
+    drop(h);
+    thread.finish(std::time::Duration::from_secs(5)).unwrap();
+}
+
 /// The shell over the engine's thread: Calculate all runs while frames go on, and the result is
 /// the synchronous shell's (the same G-code, verdict and Commands tab).
 #[test]
