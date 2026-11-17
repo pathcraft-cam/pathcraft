@@ -238,6 +238,7 @@ pub fn offset_loops(
     let ogrid = Grid::new(&obox, dist, 0.0);
     let tol = 1e-6 + 1e-9 * dist;
     let mut pieces: Vec<Piece> = Vec::new();
+    let mut bridges: Vec<Segment> = Vec::new();
     for (k, r) in raw.iter().enumerate() {
         let Some(sp) = splits.get_mut(k) else {
             continue;
@@ -248,7 +249,8 @@ pub fn offset_loops(
             let (Some(&(t0, p0)), Some(&(t1, p1))) = (w.first(), w.get(1)) else {
                 continue;
             };
-            if (p1 - p0).length() <= STITCH_EPS {
+            let short = (p1 - p0).length() <= STITCH_EPS;
+            if short && (p1 - p0).length() <= POINT_EPS {
                 continue;
             }
             let mid = r.seg.at((t0 + t1) / 2.0);
@@ -258,7 +260,9 @@ pub fn offset_loops(
                 .filter_map(|&o| originals.get(o as usize))
                 .map(|o| o.distance(mid))
                 .fold(f64::INFINITY, f64::min);
-            if closest >= dist - tol {
+            if closest >= dist - tol && short {
+                bridges.push(r.seg.sub(t0, t1, p0, p1));
+            } else if closest >= dist - tol {
                 let certain = closest >= dist - ROUNDING;
                 pieces.push(Piece {
                     seg: r.seg.sub(t0, t1, p0, p1),
@@ -268,14 +272,18 @@ pub fn offset_loops(
             }
         }
     }
-    stitch(pieces)
+    stitch(pieces, &bridges)
 }
 
 /// Joins pieces end to end into closed curves, preferring the piece that followed in the raw
 /// curve, then certain pieces. A chain of uncertain pieces only is the numerical residue of a
 /// shallow corner and is dropped; any other chain that cannot close is an error.
-/// Degenerate curves (zero area) are dropped too.
-fn stitch(pieces: Vec<Piece>) -> Result<Vec<Polyline>, GeomError> {
+/// Degenerate curves (zero area) are dropped too. `bridges` are kept pieces shorter than
+/// `STITCH_EPS`, left out of the curves: where no piece starts at a chain's end, the chain
+/// crosses one starting there, so that a run of them (a raw arc too short to keep, split in
+/// two) leaves no gap wider than `STITCH_EPS` between the pieces on either side.
+fn stitch(pieces: Vec<Piece>, bridges: &[Segment]) -> Result<Vec<Polyline>, GeomError> {
+    let mut bridged = vec![false; bridges.len()];
     let starts: Vec<Aabb2> = pieces
         .iter()
         .map(|p| Aabb2 {
@@ -331,6 +339,16 @@ fn stitch(pieces: Vec<Piece>) -> Result<Vec<Polyline>, GeomError> {
                 .or_else(|| pick(&|p| p.seq == seq + 1))
                 .or_else(|| cands.first().copied());
             let Some(next) = next else {
+                let bridge = bridges.iter().enumerate().find(|(k, b)| {
+                    !bridged.get(*k).copied().unwrap_or(true) && (b.a - end).length() <= STITCH_EPS
+                });
+                if let Some((k, b)) = bridge {
+                    if let Some(u) = bridged.get_mut(k) {
+                        *u = true;
+                    }
+                    end = b.b;
+                    continue;
+                }
                 closed = false;
                 break;
             };

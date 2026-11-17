@@ -378,3 +378,34 @@ fn tangent_neighbours_do_not_cross() {
         assert_eq!(regions_from_loops(&[pl]).unwrap().len(), 1, "{scale} {d}");
     }
 }
+
+/// The band of radius 3 around an arc of radius 3.001 and 4 µm, as the closed curve along it
+/// and back (adaptive clearing's move at a neck): the inner raw offsets are two arcs of
+/// 0.6 µm, each too short to keep, and the gap they left was wider than the stitching
+/// tolerance. The stitch crosses them.
+#[test]
+fn a_band_along_an_arc_a_hair_wider_than_its_radius() {
+    let a = v(19.99617459344682, 9.500997561781588);
+    let b = v(20.00000011151008, 9.501000000000001);
+    let bulge: f64 = -0.0003186870338624665;
+    let d = b - a;
+    let mid = (a + b) * 0.5 + v(d.y, -d.x) * (bulge / 2.0);
+    let half = m::tan(m::atan(bulge) / 2.0);
+    let c = Polyline::new(
+        vec![
+            Vertex::arc(a, half),
+            Vertex::arc(mid, half),
+            Vertex::arc(b, -half),
+            Vertex::arc(mid, -half),
+        ],
+        true,
+    )
+    .unwrap();
+    let loops = offset_loops(std::slice::from_ref(&c), 3.0, OffsetLimits::default()).unwrap();
+    assert_eq!(loops.len(), 1);
+    // A disc of radius 3 and a strip 6 mm wide along the arc's 3.8255 µm, up to the ends
+    // moved by the stitching tolerance (about 2·r·1e-6 mm²).
+    let length = 3.0010000582907295 * 0.0012747480922947892;
+    let area = loops[0].signed_area().unwrap().abs();
+    assert!((area - (m::PI * 9.0 + 6.0 * length)).abs() < 1e-5, "{area}");
+}

@@ -797,6 +797,12 @@ Items that belong to no work package yet. Remove an item when a package takes it
   oracle reads more (a ring 0.035 mm outside the edge on a 0.05 mm grid): on a 24 × 16 mm
   pocket 3 mm deep in two levels, 6 mm tool, target 90°, 93.9° where the plan says 87.4°, within
   the D71 limit by 1.1° (`engine::engagement_tests`). The corpus pockets are compared in M4.12.
+- `geom::offset` fails on a region that pinches to zero width: an island exactly two offset
+  distances from a wall gives two offsets meeting along a stretch from opposite sides, and the
+  grouping finds no outer boundary for the island's ring ("offsetting failed"). Pocket and
+  adaptive meet it on such layouts, e.g. a 4 mm tool with the island's top at y = 22 and the wall
+  at y = 26; the reproducers are in the commit that added this item.
+- Adaptive plans around a round island with 4–8 mm tools can take over two minutes.
 
 **Desktop UI, engine and front ends**
 
