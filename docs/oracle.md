@@ -1,6 +1,6 @@
 # Oracle (`oracle/`, crate `pathcraft-oracle`) **[ORACLE]**
 
-> **Last reviewed:** 2026-11-03 (M2b close)
+> **Last reviewed:** 2026-11-15 (review against the code after the M2e and M2f closes)
 
 This file belongs to the owner. Nothing in it changes without the owner's approval (AGENTS.md
 rule 1 and "Owner questions"); it is a separate file so that `CODEOWNERS` can protect it. The
@@ -213,7 +213,9 @@ pub trait HeightField: StockModel {
      it is to that line (only forward; an earlier point is an error, and the caller goes back
      from a clone it kept), `stock()` is then bit for bit `stock_snapshots` at that point, and
      `take_changed()` gives the smallest rectangle of grid cells holding every cell whose height
-     changed since it was last called. The reader goes forward only: nothing a line gives
+     or blame changed since it was last called: the cells the moves lowered and, where a file
+     stops reading after lines that cut, the cells put back to the stock from before it (cells
+     inside the rectangle may be unchanged). The reader goes forward only: nothing a line gives
      depends on the lines after it, and the one check at the end of the text is an opening `%`
      without its closing one (`pathcraft_gcode::Reader`, one line at a time; `read` is it run
      to the end). So the snapshot rules come to one: the stock at line `L` of a file is the
@@ -224,8 +226,11 @@ pub trait HeightField: StockModel {
      the stock from before that file.
    * **Cancellation** (issue #213): `verify_sequence_cancellable`, `stock_snapshots_cancellable`
      and `StockPlayer::advance_to_cancellable` take the command's `geom::Cancel` token. They
-     check it between moves, between the pieces of a long move, and every few thousand cells or
-     items in the comparison with the part. Once the token is set, a verification returns
+     check it between moves, between the pieces of a long move, every few thousand cells or
+     items in the comparison with the part, in the closing of the achievable surface (once per
+     row it filters, and every few hundred cells of a ball or bull-nose closing), and, in the
+     player, every few thousand lines while it reads a file it enters. The rasterising of the
+     part has no checkpoint (about 0.1 s on `17-hemisphere-r25`). Once the token is set, a verification returns
      `Cancelled` and never a report, so a part-way verification cannot read as a pass. A
      snapshot call returns the error `cancelled` and never a stock. A player stops only at a
      line whose stock it holds, between where it was and where it was going; `position()` says
@@ -543,22 +548,32 @@ report counts them (`achievable_skipped_cells`).
 ## 5. Reference corpus (`corpus/`)
 
 Each part directory holds `job.json`, the part (`part.stl`, `part.dxf` or `part.svg`; STEP
-files are not committed here: the NIST STEP corpus lives in `p3rd1x/pathcraft-corpus` (D50); fetching
-it at a pinned commit by `xtask` is planned in roadmap package M3.12 and not built yet), `expect.json` and `README.md` (what it tests). `expect.json` names the job
+files are not committed here: the NIST STEP corpus lives in `p3rd1x/pathcraft-corpus` (D50), and
+`cargo xtask step-corpus` fetches it at a pinned commit, checks every file against that commit's
+checksums and imports it; [workflow.md](workflow.md#corpus-files-d50)), `expect.json` and `README.md` (what it tests). `expect.json` names the job
 and the applicable operations (descriptive; no code reads them), and holds the part's **floors**: `min_coverage_pct`,
 `max_gouge_mm`, `max_leftover_mm` (the largest height of unexpected leftover above its target,
 not an area) and `max_warnings` (the report's `warn` findings). Planned, not built yet: a
 runtime floor (max runtime ×) and a floor on the area of declared `ignore_regions`.
 
+The corpus runs on every dialect of the build (M5.21), today GRBL 1.1 and LinuxCNC. `floors`
+are those of the job's machine's own dialect. `dialects` holds, for every other dialect, either
+the floors of the same job on the same machine with that controller (`{ "floors": { … } }`,
+naming every metric) or why the job does not apply there (`{ "skip": "<reason>" }`), so no part
+is left out silently; an engine test (`every_part_names_every_other_dialect`) holds the entries
+to the posts of the build. The goldens of another dialect live in
+`tests/golden/<part>/<dialect>/`.
+
 The parts: 01-block, 02-wide-plate, 03-inch-block, 04-offset-wcs and 05-two-tools (facing, STL);
 06-profile-plate, 07-pocket-rect, 08-pocket-island, 09-drill-grid, 10-svg-bracket, 11-inch-dxf,
 12-nested-pockets, 13-slot-inside, 14-star-pocket, 15-plate-two-tools and 16-linuxcnc-plate
-(profile, pocket and drill on DXF and SVG drawings; 15-plate-two-tools also faces). Planned: hemisphere R25, stepped bosses and
-a thin wall of 0.8 mm (M3); a chamfered block, engraved text (single-line font) and a PCB
-isolation board (M5).
+(profile, pocket and drill on DXF and SVG drawings; 15-plate-two-tools also faces);
+17-hemisphere-r25, 18-stepped-bosses, 19-thin-wall (a wall of 0.8 mm) and 20-freeform (Z-level
+roughing on meshes generated in code). Planned: a chamfered block, engraved text
+(single-line font) and a PCB isolation board (M5).
 
 `cargo xtask verify-corpus` runs every part's whole job through engine → post → oracle
-(`pathcraft-cli run`) and writes `target/corpus/report.json`. It fails if: a run fails; the
+(`pathcraft-cli run`), once per dialect it applies to, and writes `target/corpus/report.json`. It fails if: a run fails; the
 oracle report does not pass (any `block` finding); any diagnostic is an error; any metric is
 worse than its floor; or any floor of a part in the tree is weaker than on `main` or `HEAD`, or
 removed (floors only rise; checked against `git show
