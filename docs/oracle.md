@@ -106,7 +106,10 @@ on fresh stock would let a rapid through remaining material pass as a move throu
    `fk_subdivision_mm`, 0 in v1).
 2. **Static checks** over canonical events (no geometry):
    * The preamble sets units, plane and distance mode explicitly before the first motion.
-   * `F` is set before the first feed move. Per-axis feed component `|Δxᵢ|/|Δx|·F ≤ axis.max_feed`;
+   * `F` is set before the first feed move. A units change (G20/G21) while an F is stored is a
+     parse error (`E-UNITS-MID`), never a rescaled feed: controllers differ on whether they
+     convert F at the word or at the move, so the limit checks below would otherwise read a
+     feed 25.4 times off (issue #232). Per-axis feed component `|Δxᵢ|/|Δx|·F ≤ axis.max_feed`;
      on an arc, the largest share of the tangent along the axis anywhere on it (`oracle::arc`).
      `F ≤ max_cut_feed`.
    * `S` is within `[rpm_min, rpm_max]` whenever the spindle is on. No feed move into stock with
