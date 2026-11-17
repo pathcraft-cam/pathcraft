@@ -269,6 +269,11 @@ pub const PART_EFFECTS: &[(&str, &str)] = &[
          damage the part.",
     ),
     (
+        "start_unknown",
+        "A move starts before the program has positioned the machine, so on the machine it could \
+         run through the work or a clamp.",
+    ),
+    (
         "rapid_clearance",
         "A rapid move passes too close above the work, so a small setup error would make it a \
          crash.",
@@ -299,6 +304,11 @@ pub const PART_EFFECTS: &[(&str, &str)] = &[
         "The part's mesh has holes, so cuts into the part cannot be found.",
     ),
     // The oracle's warnings: the program is written.
+    (
+        "engagement_over_target",
+        "The tool cuts with more of its edge in the material than the operation planned, which \
+         loads the tool more than its feed was chosen for.",
+    ),
     (
         "unexpected_leftover",
         "Material stays above the finished shape: the part is not to size there until another \
@@ -500,6 +510,36 @@ pub struct VerifyReport {
     pub runs: Vec<OpRun>,
     /// Indices into `findings` of acknowledged warnings. Acknowledged warnings stay listed.
     pub acknowledged: BTreeSet<usize>,
+    /// The largest radial engagement of each operation, in the report's order, then that of
+    /// the cutting moves outside every operation (the report's `engagement`).
+    pub engagement: Vec<Engagement>,
+}
+
+/// One operation's largest radial engagement as the oracle measured it (the report's
+/// `engagement`, oracle.md §2 step 3c): how much of the front half of the tool's edge stands in
+/// material, 180° in a slot.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Engagement {
+    /// The operation's id; `None` for the cutting moves on lines of no operation (files that
+    /// are not the job's own program).
+    pub op: Option<String>,
+    /// The largest engagement of the level and rising moves (degrees), where it is and the
+    /// name of its file (as for [`Finding::file`]); `None` when the operation cuts no such move.
+    pub max: Option<(f64, GcodeRef, Option<String>)>,
+    /// The largest engagement of the descending moves (ramps, helices), reported apart.
+    pub descending: Option<f64>,
+    /// The operation's declared target (degrees), if it has one.
+    pub target: Option<f64>,
+}
+
+/// Degrees for display: one decimal, none for a whole number (`180°`, `66.8°`).
+pub fn degrees(x: f64) -> String {
+    let tenths = (x * 10.0).round();
+    if tenths % 10.0 == 0.0 {
+        format!("{:.0}°", tenths / 10.0)
+    } else {
+        format!("{:.1}°", tenths / 10.0)
+    }
 }
 
 impl VerifyReport {
@@ -550,6 +590,31 @@ impl VerifyReport {
             .iter()
             .find(|(id, _)| id == op)
             .map_or_else(|| op.to_owned(), |(_, label)| label.clone())
+    }
+
+    /// One line of the Verify tab on an operation's engagement ([`Engagement`]): "pocket-1 ·
+    /// pocket · flat6: largest engagement 180° at line 33 of file T1; ramps and helices 180°".
+    pub fn engagement_words(&self, e: &Engagement) -> String {
+        let who = match &e.op {
+            Some(op) => self.op_label(op),
+            None => "Moves of no operation".to_owned(),
+        };
+        let mut out = match &e.max {
+            Some((deg, g, file)) => format!(
+                "{who}: largest engagement {} at line {} of {}",
+                degrees(*deg),
+                g.line,
+                file_words(file.as_deref(), *g)
+            ),
+            None => format!("{who}: no level cut"),
+        };
+        if let Some(d) = e.descending {
+            out.push_str(&format!("; ramps and helices {}", degrees(d)));
+        }
+        if let Some(t) = e.target {
+            out.push_str(&format!("; target {}", degrees(t)));
+        }
+        out
     }
 
     /// The heading of group `g`: the kind's title, where (its operation; the whole program; or,
@@ -692,6 +757,40 @@ fn op_runs(ops: Option<&Value>) -> Vec<OpRun> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The entries of a report's `engagement` section (oracle.md §2 step 3c): its operations in
+/// order, then `outside_operations`; `names` are the report's file names. An entry that does
+/// not read as one is left out (its numbers stay in the report; it judges nothing).
+fn engagement(section: &Value, names: &[String]) -> Vec<Engagement> {
+    let deg = |v: &Value| v["deg"].as_f64().filter(|d| d.is_finite());
+    let one = |o: &Value, op: Option<String>| -> Engagement {
+        let max = deg(&o["max"]).and_then(|d| {
+            let g = GcodeRef {
+                file: index(&o["max"]["file"])?,
+                line: index(&o["max"]["line"])?,
+                column: index(&o["max"]["column"]).unwrap_or(0),
+            };
+            let name = names.get(g.file).filter(|n| !n.is_empty()).cloned();
+            Some((d, g, name))
+        });
+        Engagement {
+            op,
+            max,
+            descending: deg(&o["descending_max"]),
+            target: o["target_deg"].as_f64(),
+        }
+    };
+    let mut out: Vec<Engagement> = section["operations"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .filter_map(|o| Some(one(o, Some(o["name"].as_str()?.to_owned()))))
+        .collect();
+    if section["outside_operations"].is_object() {
+        out.push(one(&section["outside_operations"], None));
+    }
+    out
 }
 
 /// The calculated job's operations in run order, with their labels as the operation list shows
@@ -863,6 +962,7 @@ pub fn build(
             .iter()
             .map(|f| f["name"].as_str().unwrap_or_default().to_owned())
             .collect();
+        out.engagement = engagement(&r["engagement"], &names);
         // Per code: how many are listed, and their level.
         let mut per_code: BTreeMap<String, (u64, Level)> = BTreeMap::new();
         for f in listed {

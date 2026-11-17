@@ -13,9 +13,10 @@
 //! stock part-way through a sequence: [`stock_snapshots`] at a set of points in one pass, and
 //! [`StockPlayer`] advanced forward on demand.
 //!
-//! Scope (roadmap M0.7, M1.15): flat cutters, 3-axis line, arc and helix moves, fixtures, and
-//! leftover judged against the achievable surface. Other cutter shapes and rotary motion are
-//! explicit `block` findings (`unsupported`, `unsupported_axis_mode`), never a silent pass.
+//! Scope (roadmap M0.7, M1.15, M3.3): flat, ball and bull-nose cutters, 3-axis line, arc and
+//! helix moves, fixtures, and leftover judged against the achievable surface. Other cutter
+//! kinds and rotary motion are explicit `block` findings (`invalid_input`,
+//! `unsupported_axis_mode`), never a silent pass.
 #![forbid(unsafe_code)]
 #![deny(
     clippy::unwrap_used,
@@ -29,6 +30,7 @@
 
 pub mod achievable;
 pub mod arc;
+pub mod engagement;
 pub mod exact;
 pub mod fixture;
 pub mod fk;
@@ -41,6 +43,10 @@ pub mod solid;
 mod tolerances;
 mod verify;
 
+pub use engagement::EngagementAt;
+pub use engagement::EngagementReport;
+pub use engagement::OpEngagement;
+pub use engagement::OpSpan;
 pub use fixture::FixtureFrame;
 pub use fixture::KeepOut;
 pub use input::AxisLimit;
@@ -69,6 +75,7 @@ pub use verify::prefix_files;
 pub use verify::stock_snapshots;
 pub use verify::stock_snapshots_cancellable;
 pub use verify::verify;
+pub use verify::verify_operations;
 pub use verify::verify_sequence;
 pub use verify::verify_sequence_cancellable;
 pub use verify::verify_sequence_with_stock;

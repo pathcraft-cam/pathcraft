@@ -3,6 +3,79 @@
   "counts": {
     "ignored_leftover": 2
   },
+  "engagement": {
+    "edge_offset_mm": 0.03535533905932738,
+    "operations": [
+      {
+        "cutting_moves": 10,
+        "max": {
+          "at": [
+            0.0,
+            5.0,
+            -0.5
+          ],
+          "axial_depth_mm": 0.5,
+          "column": 1,
+          "deg": 173.17535545023696,
+          "file": 0,
+          "line": 15,
+          "mean_axial_depth_mm": 0.5
+        },
+        "name": "face"
+      },
+      {
+        "cutting_moves": 0,
+        "name": "holes"
+      },
+      {
+        "cutting_moves": 131,
+        "descending_max": {
+          "at": [
+            34.101,
+            29.101,
+            -2.667
+          ],
+          "axial_depth_mm": 1.3340000553131102,
+          "column": 1,
+          "deg": 180.0,
+          "file": 2,
+          "line": 84,
+          "mean_axial_depth_mm": 0.4541952697458815
+        },
+        "max": {
+          "at": [
+            34.101,
+            29.101,
+            -2.667
+          ],
+          "axial_depth_mm": 1.3340000553131102,
+          "column": 1,
+          "deg": 180.0,
+          "file": 2,
+          "line": 85,
+          "mean_axial_depth_mm": 0.4151814783803664
+        },
+        "name": "pocket"
+      },
+      {
+        "cutting_moves": 37,
+        "max": {
+          "at": [
+            93.3166594272067,
+            3.040408869202213,
+            -8.0
+          ],
+          "axial_depth_mm": 7.5,
+          "column": 1,
+          "deg": 114.4167758846658,
+          "file": 2,
+          "line": 220,
+          "mean_axial_depth_mm": 2.3855670103092783
+        },
+        "name": "outline"
+      }
+    ]
+  },
   "files": [
     {
       "counts": {

@@ -30,10 +30,10 @@ crates that influence output; dev-only crates are not audited.
 | `unicode-ident` | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | `LICENSE-MIT`, `LICENSE-APACHE`, `LICENSE-UNICODE` | yes, plus the Unicode notice (D24): the notice must accompany copies or their documentation | via proc-macro2 (build time) | build time only; not linked into binaries |
 | `libm` | 0.2.16 | MIT | `LICENSE.txt` (MIT; contributions also under Apache-2.0) | yes | geom (`geom::m`) | the deterministic implementation itself (architecture §10); the default `arch` feature only uses exactly rounded hardware operations (sqrt, rounding, fma) |
 | `itoa` | 1.0.18 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | via serde_json | audited: no std transcendental calls in code |
-| `memchr` | 2.8.3 | Unlicense OR MIT | `COPYING`, `LICENSE-MIT`, `UNLICENSE` | yes (MIT) | via serde_json, roxmltree | audited: no std transcendental calls in code |
+| `memchr` | 2.8.3 | Unlicense OR MIT | `COPYING`, `LICENSE-MIT`, `UNLICENSE` | yes (MIT) | via serde_json, roxmltree, pulldown-cmark (xtask) | audited: no std transcendental calls in code |
 | `zmij` | 1.0.23 | MIT | `LICENSE-MIT` | yes | via serde_json (float formatting) | audited: no std transcendental calls in code |
 | `png` | 0.18.1 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | engine (`sim.render_png`, PNG encoding; default features off) | PNG bytes, not G-code; audited: no std transcendental calls in code (f32 only in gAMA/cHRM value scaling, unused by the encoder here); fixed filter and compression, no ancillary chunks |
-| `bitflags` | 2.13.2 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | via png | audited: no float code |
+| `bitflags` | 2.13.2 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | via png, pulldown-cmark (xtask) | audited: no float code |
 | `crc32fast` | 1.5.2 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | via png, flate2 (PNG chunk checksums) | audited: no float code; `build.rs` only runs `rustc --version` to enable stable SIMD intrinsics, no C. Held at 1.5.2: 1.5.3 was less than two weeks old |
 | `cfg-if` | 1.0.5 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | via crc32fast | macro only |
 | `fdeflate` | 0.3.7 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | via png (DEFLATE) | audited: no float code |
@@ -48,6 +48,9 @@ crates that influence output; dev-only crates are not audited.
 | `crossbeam-epoch` | 0.9.21 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | via crossbeam-deque | rayon's work queues; no float code |
 | `crossbeam-utils` | 0.8.23 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | via rayon-core, crossbeam-deque, crossbeam-epoch | synchronisation primitives; no float code |
 | `either` | 1.19.0 | MIT OR Apache-2.0 | `LICENSE-APACHE`, `LICENSE-MIT` | yes | via rayon | a sum type; no float code |
+| `pulldown-cmark` | 0.13.6 | MIT | `LICENSE` | yes | xtask (`cargo xtask site`, the docs site: Markdown to HTML; default features off, `html` on; a dev tool, not shipped) | dev only: the site, not G-code or any command output; its `build.rs` is empty without the `gen-tests` feature, no C |
+| `pulldown-cmark-escape` | 0.11.0 | MIT | `LICENSE` | yes | via pulldown-cmark (HTML escaping) | dev only |
+| `unicase` | 2.10.0 | MIT OR Apache-2.0 | `LICENSE-MIT`, `LICENSE-APACHE` | yes | via pulldown-cmark (case-insensitive link labels) | dev only |
 
 ### STEP import (the native-only `step` feature of `pathcraft-import`)
 
@@ -482,6 +485,14 @@ rule 8). A path ending in `/` covers a directory.
 |---|---|---|---|
 | `machines/generic-grbl-300x300.json` | The PathCraft contributors | original, generic values (architecture §5 example) | MIT OR Apache-2.0 |
 | `machines/generic-linuxcnc-400x300.json` | The PathCraft contributors | original, generic values (a test machine for the LinuxCNC post) | MIT OR Apache-2.0 |
+| `machines/generic-grbl-dc-300x180.json` | The PathCraft contributors | original, generic values (machine library: small router, DC spindle) | MIT OR Apache-2.0 |
+| `machines/generic-grbl-dc-laser-400x400.json` | The PathCraft contributors | original, generic values (machine library: mid-size router, DC spindle and laser module) | MIT OR Apache-2.0 |
+| `machines/generic-grbl-trim-600x600.json` | The PathCraft contributors | original, generic values (machine library: router, trim router) | MIT OR Apache-2.0 |
+| `machines/generic-grbl-vfd-laser-800x800.json` | The PathCraft contributors | original, generic values (machine library: large router, 0.8 kW VFD spindle and laser module) | MIT OR Apache-2.0 |
+| `machines/generic-grbl-vfd-1000x1000.json` | The PathCraft contributors | original, generic values (machine library: large router, 2.2 kW VFD spindle) | MIT OR Apache-2.0 |
+| `machines/generic-linuxcnc-mill-250x150.json` | The PathCraft contributors | original, generic values (machine library: small bench mill) | MIT OR Apache-2.0 |
+| `machines/generic-linuxcnc-mill-400x200.json` | The PathCraft contributors | original, generic values (machine library: larger bench mill) | MIT OR Apache-2.0 |
+| `machines/generic-linuxcnc-vfd-600x900.json` | The PathCraft contributors | original, generic values (machine library: router, 1.5 kW VFD spindle) | MIT OR Apache-2.0 |
 | `corpus/01-block/part.stl` | The PathCraft contributors | generated by `lattice_box` in `crates/engine/src/corpus_tests.rs` (`PATHCRAFT_BLESS=1`) | MIT OR Apache-2.0 |
 | `corpus/02-wide-plate/part.stl` | The PathCraft contributors | generated by `lattice_box` in `crates/engine/src/corpus_tests.rs` (`PATHCRAFT_BLESS=1`) | MIT OR Apache-2.0 |
 | `corpus/03-inch-block/part.stl` | The PathCraft contributors | generated by `lattice_box` in `crates/engine/src/corpus_tests.rs` (`PATHCRAFT_BLESS=1`) | MIT OR Apache-2.0 |

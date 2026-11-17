@@ -494,3 +494,48 @@ fn cycle_time_in_words() {
         "Estimated cycle time 0.0 s"
     );
 }
+
+/// The oracle's radial engagement per operation (M4.1): one line each, in the report's order,
+/// with the operation's label, the largest engagement and its line and file, the ramps and
+/// helices apart, the target when the operation has one; the moves of no operation last. An
+/// entry that does not read is left out, and a report without the section shows none.
+#[test]
+fn engagement_reads_one_line_per_operation() {
+    let report = json!({
+        "pass": true, "findings": [], "counts": {}, "metrics": {},
+        "files": [{ "name": "T1" }, { "name": "T2" }],
+        "engagement": {
+            "edge_offset_mm": 0.035,
+            "operations": [
+                { "name": "op-1", "cutting_moves": 134,
+                  "max": { "deg": 180.0, "file": 0, "line": 33, "column": 1 },
+                  "descending_max": { "deg": 180.0, "file": 0, "line": 32, "column": 1 } },
+                { "name": "op-2", "cutting_moves": 18, "target_deg": 90.0, "limit_deg": 95.0,
+                  "max": { "deg": 66.7627, "file": 1, "line": 90, "column": 1 } },
+                { "name": "gone", "cutting_moves": 0 },
+                { "cutting_moves": 3 },
+            ],
+            "outside_operations": { "cutting_moves": 2,
+                "max": { "deg": 12.04, "file": 5, "line": 7, "column": 1 } },
+        },
+    });
+    let r = build(&job(), Some(&report), None, &[], None);
+    let lines: Vec<String> = r.engagement.iter().map(|e| r.engagement_words(e)).collect();
+    assert_eq!(
+        lines,
+        [
+            "op-1 · pocket · flat6: largest engagement 180° at line 33 of file T1; ramps and \
+             helices 180°",
+            "op-2 · profile · flat6: largest engagement 66.8° at line 90 of file T2; target 90°",
+            "gone: no level cut",
+            "Moves of no operation: largest engagement 12° at line 7 of file 6",
+        ]
+    );
+    assert_eq!(r.findings, []);
+    let plain = json!({ "pass": true, "findings": [], "counts": {}, "metrics": {} });
+    assert_eq!(build(&job(), Some(&plain), None, &[], None).engagement, []);
+    assert_eq!(
+        (degrees(171.27), degrees(179.96), degrees(0.04)),
+        ("171.3°".to_owned(), "180°".to_owned(), "0°".to_owned())
+    );
+}

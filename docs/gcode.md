@@ -302,7 +302,7 @@ The codes are defined in `crates/gcode/src/diag.rs`.
 | E-INVTIME-F | G93 motion without F | LC-G |
 | E-G53 | G53 without G0/G1, or with comp on | LC-G |
 | E-COMP | G41/G42 or G41.1/G42.1 present | architecture §7 |
-| E-UNITS-MID | G20/G21 changed after motion (configurable) | [J] |
+| E-UNITS-MID | G20/G21 changed after motion (configurable), or changed while an F is stored, on every profile: controllers differ on whether F converts at the word or at the move | [J]; oracle.md §2 |
 | E-CONSTRUCT | `#`, `[ ]`, O-words, `*` checksums in v1 | [J] |
 | E-FEED | Feed move with F never set or F = 0 (§5 item 8); negative values are E-VALUE | [J] |
 | E-ARC-ROTARY | Arc block with a rotary axis word | architecture §7 |

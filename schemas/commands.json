@@ -597,7 +597,7 @@
   },
   {
     "docs": {
-      "body": "Reads the files strictly with the machine's controller profile and runs the oracle (oracle.md) on them as one sequence. A failed verification is a result (`pass: false`, every finding a diagnostic), not a command error. Works for PathCraft output, hand edits and files from other programs. `cycle_time` is the files' estimated run time on the job's machine, beside the report.",
+      "body": "Reads the files strictly with the machine's controller profile and runs the oracle (oracle.md) on them as one sequence. A failed verification is a result (`pass: false`, every finding a diagnostic), not a command error. Works for PathCraft output, hand edits and files from other programs. The report gives the radial engagement of the cutting moves per operation when the files are the program the job posts for the setup, byte for byte (the command generates and posts the job to compare, taking the session's plans where it has them; `ops` names each operation's lines); for other files it gives the whole program's, and the info `lines_not_attributed` says why. `cycle_time` is the files' estimated run time on the job's machine, beside the report.",
       "examples": [
         {
           "expect": {
@@ -953,6 +953,40 @@
             }
           ]
         },
+        "OpLines": {
+          "description": "The lines of the posted program one operation wrote: a run of lines of one file. The\noracle's findings name a file and a line; with these a front end names the operation a\nfinding is in (the Verify tab's groups, architecture §9.1, M2b.12), and the oracle reports\nthe radial engagement per operation ([`op_spans`]).",
+          "properties": {
+            "file": {
+              "description": "An index into the posted files (the oracle's `file`).",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "first": {
+              "description": "The run's first line, 1-based.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "last": {
+              "description": "The run's last line, 1-based, included.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "description": "The operation's id.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "file",
+            "first",
+            "last"
+          ],
+          "type": "object"
+        },
         "OpTime": {
           "description": "One operation's share of the estimate.",
           "properties": {
@@ -991,14 +1025,24 @@
               ],
               "description": "How long the files run on the job's machine (`engine::cycle_time`), whether or not they\npass: beside the oracle's report, never part of it. Absent, with a warning that says\nwhy, when they cannot be estimated."
             },
+            "ops": {
+              "description": "The lines each operation wrote in the files, as for `job.run`, when they are the program\nthe job posts for the setup byte for byte; empty, with the info `lines_not_attributed`,\notherwise.",
+              "items": {
+                "$ref": "#/$defs/OpLines"
+              },
+              "type": "array"
+            },
             "pass": {
               "type": "boolean"
             },
-            "report": true
+            "report": {
+              "description": "The oracle's report (oracle.md §2), with the radial engagement per operation when the\nfiles are the job's own program (`ops`), else for the whole program."
+            }
           },
           "required": [
             "pass",
-            "report"
+            "report",
+            "ops"
           ],
           "type": "object"
         }
@@ -4641,7 +4685,7 @@
   },
   {
     "docs": {
-      "body": "The pipeline: strategy and linking (as `toolpath.generate`), the post for the machine's controller, then the oracle on the posted text, all files of a split job as one sequence on one stock. A `block` finding fails the command with `verification_failed` and every finding as a diagnostic, and nothing is written; there is no way to skip verification. `warn` findings come back as warnings with the written program. `cycle_time` is the program's estimated run time on the machine (per-axis feed and acceleration limits, trapezoidal profiles, corner speeds), in total, per kind of motion and per operation; it is beside the oracle's report, not part of it. The session keeps the last judged run per job source and setup: a run whose job, machine and part files are the same as that one's is not run again, and returns and writes the same bytes (`engine::reuse`).",
+      "body": "The pipeline: strategy and linking (as `toolpath.generate`), the post for the machine's controller, then the oracle on the posted text, all files of a split job as one sequence on one stock. A `block` finding fails the command with `verification_failed` and every finding as a diagnostic, and nothing is written; there is no way to skip verification. `warn` findings come back as warnings with the written program. The report's `engagement` gives each operation's largest radial engagement and where it is, on the lines `ops` names; an operation whose kind declares an engagement target gets the warning `engagement_over_target` above it. `cycle_time` is the program's estimated run time on the machine (per-axis feed and acceleration limits, trapezoidal profiles, corner speeds), in total, per kind of motion and per operation; it is beside the oracle's report, not part of it. The session keeps the last judged run per job source and setup: a run whose job, machine and part files are the same as that one's is not run again, and returns and writes the same bytes (`engine::reuse`).",
       "examples": [
         {
           "expect": {
@@ -4998,7 +5042,7 @@
           ]
         },
         "OpLines": {
-          "description": "The lines of the posted program one operation wrote: a run of lines of one file. The\noracle's findings name a file and a line; with these a front end names the operation a\nfinding is in (the Verify tab's groups, architecture §9.1, M2b.12).",
+          "description": "The lines of the posted program one operation wrote: a run of lines of one file. The\noracle's findings name a file and a line; with these a front end names the operation a\nfinding is in (the Verify tab's groups, architecture §9.1, M2b.12), and the oracle reports\nthe radial engagement per operation ([`op_spans`]).",
           "properties": {
             "file": {
               "description": "An index into the posted files (the oracle's `file`).",
@@ -12191,7 +12235,7 @@
           ]
         },
         "OpLines": {
-          "description": "The lines of the posted program one operation wrote: a run of lines of one file. The\noracle's findings name a file and a line; with these a front end names the operation a\nfinding is in (the Verify tab's groups, architecture §9.1, M2b.12).",
+          "description": "The lines of the posted program one operation wrote: a run of lines of one file. The\noracle's findings name a file and a line; with these a front end names the operation a\nfinding is in (the Verify tab's groups, architecture §9.1, M2b.12), and the oracle reports\nthe radial engagement per operation ([`op_spans`]).",
           "properties": {
             "file": {
               "description": "An index into the posted files (the oracle's `file`).",
@@ -12241,7 +12285,7 @@
               "type": "integer"
             },
             "ops": {
-              "description": "The lines each operation wrote in the setup's own program, in program order (as for\n`job.run`), so a finding's `file` and `line` name its operation, for failing programs\ntoo. Empty for `gcode` files, whose lines belong to no operation of the job.",
+              "description": "The lines each operation wrote in the setup's own program, in program order (as for\n`job.run`), so a finding's `file` and `line` name its operation, for failing programs\ntoo. For `gcode` files, the same when they are the program the job posts for the setup\n(as for `gcode.verify`), else empty.",
               "items": {
                 "$ref": "#/$defs/OpLines"
               },
@@ -14009,7 +14053,7 @@
     "output_schema": {
       "$defs": {
         "Cutter": {
-          "description": "The cutting shape. Flat, ball and bull-nose end mills are defined; V-bit, drill, chamfer and\nengraver follow with the strategies and oracle checks that use them (roadmap M5). Which\noperations accept which shape is each strategy's decision (architecture §3, \"Tool\").",
+          "description": "The cutting shape: the end mills (flat, ball, bull-nose) and the cone kinds (V-bit, chamfer\nmill, engraver). A drill follows with the strategy and oracle check that use it (roadmap M5).\nWhich operations accept which shape is each operation's decision (architecture §3, \"Tool\").\n`d` is every kind's largest cutting diameter (an end mill's `measured_d` replaces it).\n\nThe cone kinds share one shape (module docs): a flat tip, a straight flank at half the\nincluded `angle` from the axis, and a cylindrical body of diameter `d` above it. They are\nkinds of their own because operations take them for different work: a V-bit carves and\nengraves, a chamfer mill bevels edges with its flank, an engraver (a single-flute ground\ntool) engraves fine lines with its tip flat.",
           "oneOf": [
             {
               "additionalProperties": false,
@@ -14071,6 +14115,102 @@
                 "kind",
                 "d",
                 "r"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "V-bit: a cone of included angle `angle` from a tip flat of diameter `tip_d` (0 for a\nsharp point) up to the body diameter `d` (mm), where its flank ends.",
+              "properties": {
+                "angle": {
+                  "description": "Included angle (degrees) between opposite flanks, above 0 and below 180: 60, 90.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "d": {
+                  "description": "Body diameter (mm): where the flank meets the cylindrical body; above 0.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "kind": {
+                  "const": "vbit",
+                  "type": "string"
+                },
+                "tip_d": {
+                  "description": "Diameter of the flat at the tip (mm), at least 0 (a sharp point) and below `d`.",
+                  "format": "double",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "kind",
+                "d",
+                "angle",
+                "tip_d"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Chamfer mill: a cone of included angle `angle` from a tip flat of diameter `tip_d` up to\nthe body diameter `d` (mm); its flank cuts the bevel.",
+              "properties": {
+                "angle": {
+                  "description": "Included angle (degrees) between opposite flanks, above 0 and below 180: a 90°\nchamfer mill cuts a 45° bevel.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "d": {
+                  "description": "Body diameter (mm): where the flank meets the cylindrical body; above 0.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "kind": {
+                  "const": "chamfer",
+                  "type": "string"
+                },
+                "tip_d": {
+                  "description": "Diameter of the flat at the tip (mm), at least 0 (a pointed mill) and below `d`.",
+                  "format": "double",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "kind",
+                "d",
+                "angle",
+                "tip_d"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Engraver (a single-flute engraving cutter): a cone of included angle `angle` ground to a\nflat of width `tip_flat` at the tip, up to the body diameter `d` (mm). Turning, the flat\nsweeps a disc of diameter `tip_flat`: the narrowest line it cuts.",
+              "properties": {
+                "angle": {
+                  "description": "Included angle (degrees) between opposite flanks, above 0 and below 180: 30, 60.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "d": {
+                  "description": "Body diameter (mm): where the flank meets the cylindrical body, usually the shank's;\nabove 0.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "kind": {
+                  "const": "engraver",
+                  "type": "string"
+                },
+                "tip_flat": {
+                  "description": "Width of the flat at the tip (mm), at least 0 and below `d`.",
+                  "format": "double",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "kind",
+                "d",
+                "angle",
+                "tip_flat"
               ],
               "type": "object"
             }
@@ -14516,7 +14656,7 @@
             },
             "cutter": {
               "$ref": "#/$defs/Cutter",
-              "description": "Cutting shape: `flat`, `ball` or `bull`."
+              "description": "Cutting shape: the end mills `flat`, `ball` and `bull`, the cone kinds `vbit`, `chamfer`\nand `engraver` (angles are included angles)."
             },
             "flute_length": {
               "description": "Length of the cutting flutes (mm).",
@@ -14713,7 +14853,7 @@
     "output_schema": {
       "$defs": {
         "Cutter": {
-          "description": "The cutting shape. Flat, ball and bull-nose end mills are defined; V-bit, drill, chamfer and\nengraver follow with the strategies and oracle checks that use them (roadmap M5). Which\noperations accept which shape is each strategy's decision (architecture §3, \"Tool\").",
+          "description": "The cutting shape: the end mills (flat, ball, bull-nose) and the cone kinds (V-bit, chamfer\nmill, engraver). A drill follows with the strategy and oracle check that use it (roadmap M5).\nWhich operations accept which shape is each operation's decision (architecture §3, \"Tool\").\n`d` is every kind's largest cutting diameter (an end mill's `measured_d` replaces it).\n\nThe cone kinds share one shape (module docs): a flat tip, a straight flank at half the\nincluded `angle` from the axis, and a cylindrical body of diameter `d` above it. They are\nkinds of their own because operations take them for different work: a V-bit carves and\nengraves, a chamfer mill bevels edges with its flank, an engraver (a single-flute ground\ntool) engraves fine lines with its tip flat.",
           "oneOf": [
             {
               "additionalProperties": false,
@@ -14775,6 +14915,102 @@
                 "kind",
                 "d",
                 "r"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "V-bit: a cone of included angle `angle` from a tip flat of diameter `tip_d` (0 for a\nsharp point) up to the body diameter `d` (mm), where its flank ends.",
+              "properties": {
+                "angle": {
+                  "description": "Included angle (degrees) between opposite flanks, above 0 and below 180: 60, 90.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "d": {
+                  "description": "Body diameter (mm): where the flank meets the cylindrical body; above 0.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "kind": {
+                  "const": "vbit",
+                  "type": "string"
+                },
+                "tip_d": {
+                  "description": "Diameter of the flat at the tip (mm), at least 0 (a sharp point) and below `d`.",
+                  "format": "double",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "kind",
+                "d",
+                "angle",
+                "tip_d"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Chamfer mill: a cone of included angle `angle` from a tip flat of diameter `tip_d` up to\nthe body diameter `d` (mm); its flank cuts the bevel.",
+              "properties": {
+                "angle": {
+                  "description": "Included angle (degrees) between opposite flanks, above 0 and below 180: a 90°\nchamfer mill cuts a 45° bevel.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "d": {
+                  "description": "Body diameter (mm): where the flank meets the cylindrical body; above 0.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "kind": {
+                  "const": "chamfer",
+                  "type": "string"
+                },
+                "tip_d": {
+                  "description": "Diameter of the flat at the tip (mm), at least 0 (a pointed mill) and below `d`.",
+                  "format": "double",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "kind",
+                "d",
+                "angle",
+                "tip_d"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Engraver (a single-flute engraving cutter): a cone of included angle `angle` ground to a\nflat of width `tip_flat` at the tip, up to the body diameter `d` (mm). Turning, the flat\nsweeps a disc of diameter `tip_flat`: the narrowest line it cuts.",
+              "properties": {
+                "angle": {
+                  "description": "Included angle (degrees) between opposite flanks, above 0 and below 180: 30, 60.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "d": {
+                  "description": "Body diameter (mm): where the flank meets the cylindrical body, usually the shank's;\nabove 0.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "kind": {
+                  "const": "engraver",
+                  "type": "string"
+                },
+                "tip_flat": {
+                  "description": "Width of the flat at the tip (mm), at least 0 and below `d`.",
+                  "format": "double",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "kind",
+                "d",
+                "angle",
+                "tip_flat"
               ],
               "type": "object"
             }
@@ -15220,7 +15456,7 @@
             },
             "cutter": {
               "$ref": "#/$defs/Cutter",
-              "description": "Cutting shape: `flat`, `ball` or `bull`."
+              "description": "Cutting shape: the end mills `flat`, `ball` and `bull`, the cone kinds `vbit`, `chamfer`\nand `engraver` (angles are included angles)."
             },
             "flute_length": {
               "description": "Length of the cutting flutes (mm).",

@@ -647,6 +647,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 **Owner decisions and actions**
 
+- Publishing the docs site (M5.33): CI builds it from every commit and keeps it as the
+  `docs-site` artifact only. Where it goes (GitHub Pages needs a public repository or a paid
+  plan for a private one; another host), under which address, and from which branch or tag is
+  the owner's decision; publishing adds a deploy job with its own permissions.
 - Reinstate the full CI (D46): set `FULL_CI` to `true`, check the first full run on `main`, then
   remove the D46 switch from `.github/workflows/ci.yml` and the "Reduced CI" paragraph above.
 - Arm runners (`ubuntu-24.04-arm`, `windows-11-arm`) may be unavailable to a private repository
@@ -683,6 +687,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - The `drill` cutter kind: architecture §3 names it with the M5 kinds, the M5 oracle work does
   not (V-bit, chamfer mill, engraver); drilling takes flat end mills until the owner decides
   whether its sweep joins M5.2.
+- A laser-only machine (an engraver without a spindle): `spindle` is required in
+  `pathcraft.machine/1`, so the machine library's laser machines are routers with a spindle and a
+  laser module; a machine without a spindle needs a format change (D27).
 - Owner review of [oracle.md](oracle.md), including the multi-axis changes.
 - Oracle (M0.7) points for the owner, where oracle.md leaves the implementation a choice: the
   per-triangle depth of the exact check (how deep the part surface reaches into the cutter; it
@@ -691,9 +698,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
   those listed in §2 step 1 block (`W-LIMIT` does, the others warn); "rapids across the part"
   read as rapids whose footprint overlaps the stock or part box; `allowance_xy` as a dilation of
   the part's height field; ignore regions as XY rectangles.
-- [oracle.md](oracle.md) §5 (owner path) describes `expect.json` and `verify-corpus` for the
-  job's own dialect only; the corpus also runs on every other dialect of the build, with the
-  floors or the skip of each in `expect.json` `dialects` (M5.21, [corpus/README.md](../corpus/README.md)).
 - A `linuxcnc` reader profile with LC-G's own arc tolerance (owner path, `crates/gcode/`); the
   engine reads LinuxCNC output with the stricter RS274NGC profile (0.002 mm). Deferred: only
   hand-written LinuxCNC files need it.
@@ -799,8 +803,15 @@ Items that belong to no work package yet. Remove an item when a package takes it
   6.2 mm: a neck that narrow is reported with the corners, a region that narrow is not cut.
 - The engagement is kept at the samples (0.03 tool radii apart, 2° of turn on arcs) less 1.5°;
   between samples it was found up to 0.6° above that on the test shapes at 0.01 mm. The
-  oracle's reading (a ring 0.035 mm outside the edge on a 0.05 mm grid) is not compared yet
-  (M4.12).
+  oracle reads more (a ring 0.035 mm outside the edge on a 0.05 mm grid): on a 24 × 16 mm
+  pocket 3 mm deep in two levels, 6 mm tool, target 90°, 93.9° where the plan says 87.4°, within
+  the D71 limit by 1.1° (`engine::engagement_tests`). The corpus pockets are compared in M4.12.
+- `geom::offset` fails on a region that pinches to zero width: an island exactly two offset
+  distances from a wall gives two offsets meeting along a stretch from opposite sides, and the
+  grouping finds no outer boundary for the island's ring ("offsetting failed"). Pocket and
+  adaptive meet it on such layouts, e.g. a 4 mm tool with the island's top at y = 22 and the wall
+  at y = 26; the reproducers are in the commit that added this item.
+- Adaptive plans around a round island with 4–8 mm tools can take over two minutes.
 
 **Desktop UI, engine and front ends**
 
@@ -858,6 +869,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - MCP structured tool output (`outputSchema`, `structuredContent`), once a client needs it.
 - Several open jobs by handle, and editing from the CLI, wait until a front end needs them
   (architecture §9).
+- Machine format and posts: a spindle's `control` is read by no post (an `on_off` or `manual`
+  spindle, such as the library's trim router, still gets an S word, which only names the speed to
+  set), a spindle with discrete speeds (a trim router's dial) has no field, and a machine whose
+  controller handles M6 (LinuxCNC) still gets one file per tool until a post writes M6.
 
 **4th axis** (beyond the packages of M6 and M7; architecture §12.1)
 

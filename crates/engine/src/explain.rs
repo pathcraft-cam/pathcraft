@@ -500,6 +500,15 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Nothing to do.",
     ),
     e(
+        "lines_not_attributed",
+        "Lines not linked to operations",
+        "The G-code files are not exactly the program this job makes for the setup (edited, \
+         from another program, or the job changed since), so PathCraft cannot tell which \
+         operation wrote which line. They are verified all the same; the tool's engagement is \
+         given for the whole program instead of per operation.",
+        "Nothing to do. To see it per operation, verify the program the job writes now.",
+    ),
+    e(
         "playback_by_feed",
         "Playback timed by feed",
         "The program has no cycle-time estimate (feed per revolution, rotary motion or a reference \
@@ -776,6 +785,23 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Raise the setup's clearance and safe Z, or use the 'full' retract.",
     ),
     e(
+        "start_unknown",
+        "Move from an unknown start position",
+        "A move begins before the program has set X, Y and Z. Where the machine stands when a \
+         file starts is not known, so the path of this move cannot be checked.",
+        "Start the file with a retract to the safe height (Z alone), then position X and Y at \
+         that height, before any descent or cut.",
+    ),
+    e(
+        "engagement_over_target",
+        "Tool engagement above the operation's target",
+        "The tool cuts with more of its edge in the material than the operation's engagement \
+         target, by more than 5°; the place of the largest engagement is marked. Ramps and \
+         helices are not compared.",
+        "Reduce the step-over, or use an entry and corner strategy that keeps the engagement \
+         down; a slot always cuts at full width.",
+    ),
+    e(
         "rapid_clearance",
         "Rapid below the safe height",
         "A rapid move across the part runs below the safe height, or a rapid descent stops less \
@@ -956,8 +982,11 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "E-UNITS-MID",
         "Units changed during the program",
-        "G20/G21 changes the units after motion has started.",
-        "Set the units once, before the first move.",
+        "G20/G21 changes the units after motion has started, or while a feed (F) is set. \
+         Controllers differ on whether a set feed converts to the new units, so the feed the \
+         machine uses cannot be known.",
+        "Set the units once, before the first move and before any F; after a change, state F \
+         again on a later line.",
     ),
     e(
         "E-WCS-MID",

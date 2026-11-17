@@ -27,6 +27,9 @@ pub mod code {
     pub const UNKNOWN_TOOL: &str = "unknown_tool";
     pub const ENVELOPE: &str = "envelope";
     pub const ENVELOPE_SPAN_ONLY: &str = "envelope_span_only";
+    /// A move that starts where the program has not set every linear axis, other than the
+    /// retract to the clearance plane and the XY move on it (oracle.md §2 step 2).
+    pub const START_UNKNOWN: &str = "start_unknown";
     pub const RAPID_CONTACT: &str = "rapid_contact";
     pub const RAPID_CLEARANCE: &str = "rapid_clearance";
     pub const SHANK_CONTACT: &str = "shank_contact";
@@ -38,6 +41,9 @@ pub mod code {
     pub const PART_NOT_CLOSED: &str = "part_not_closed";
     pub const UNEXPECTED_LEFTOVER: &str = "unexpected_leftover";
     pub const GRID_COARSENED: &str = "grid_coarsened";
+    /// An operation's largest measured radial engagement is above its declared target by more
+    /// than the allowed excess (oracle.md §2 step 3c).
+    pub const ENGAGEMENT_OVER_TARGET: &str = "engagement_over_target";
     /// Leftover inside a declared ignore region (reported, never hidden).
     pub const IGNORED_LEFTOVER: &str = "ignored_leftover";
     /// The caller's cancellation token stopped the run (`geom::cancel::CANCELLED`): the error of
@@ -211,6 +217,10 @@ pub struct Report {
     pub counts: BTreeMap<&'static str, u64>,
     pub files: Vec<FileReport>,
     pub metrics: Metrics,
+    /// The radial engagement per operation, when the caller named the operations
+    /// ([`crate::verify_operations`]); omitted otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engagement: Option<crate::engagement::EngagementReport>,
     pub blind_spot: &'static str,
 }
 

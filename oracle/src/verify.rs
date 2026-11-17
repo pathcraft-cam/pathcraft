@@ -4,6 +4,9 @@
 
 use crate::achievable;
 use crate::arc::ArcPath;
+use crate::engagement::Meter;
+use crate::engagement::OpSpan;
+use crate::engagement::PieceError;
 use crate::exact::ExactPart;
 use crate::fixture::FixtureFrame;
 use crate::fixture::Obstacle;
@@ -118,6 +121,30 @@ pub fn verify_sequence_cancellable(
     input: &VerifyInput,
     cancel: &Cancel,
 ) -> Result<(Report, Option<Heightmap>), Cancelled> {
+    verify_operations_cancellable(files, input, None, cancel)
+}
+
+/// [`verify_sequence_cancellable`] that also measures the radial engagement of the cutting
+/// moves (oracle.md §2 step 3c) and reports it per operation: `operations` names the lines
+/// each operation wrote (an empty list still measures; every cutting move is then outside the
+/// operations). The report gains its `engagement` section; nothing else in it changes, except
+/// the findings the measurement itself adds (`engagement_over_target`, or `invalid_input` for
+/// spans that are malformed).
+pub fn verify_operations(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    operations: &[OpSpan],
+    cancel: &Cancel,
+) -> Result<(Report, Option<Heightmap>), Cancelled> {
+    verify_operations_cancellable(files, input, Some(operations), cancel)
+}
+
+fn verify_operations_cancellable(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    operations: Option<&[OpSpan]>,
+    cancel: &Cancel,
+) -> Result<(Report, Option<Heightmap>), Cancelled> {
     cancel.check()?;
     let mut col = Collector::default();
     let tol = match Tolerances::owner() {
@@ -128,6 +155,12 @@ pub fn verify_sequence_cancellable(
         }
     };
     let mut run = Run::new(InputRef::Borrowed(input), &tol, &mut col, true, cancel);
+    if let Some(spans) = operations {
+        match Meter::new(spans, files.len(), tol.engagement_over_target_deg) {
+            Ok(m) => run.meter = Some(m),
+            Err(e) => col.push(Finding::new(code::INVALID_INPUT, Severity::Block, e)),
+        }
+    }
     run.go()?;
     let mut file_reports = Vec::new();
     for (fi, file) in files.iter().enumerate() {
@@ -138,7 +171,16 @@ pub fn verify_sequence_cancellable(
     run.envelope_spans(&mut col);
     let metrics = run.compare(&mut col)?;
     run.go()?;
-    Ok((finish(col, file_reports, metrics), run.hm))
+    let engagement = run.meter.take().map(|m| {
+        let (section, findings) = m.finish(metrics.cell_mm);
+        for f in findings {
+            col.push(f);
+        }
+        section
+    });
+    let mut report = finish(col, file_reports, metrics);
+    report.engagement = engagement;
+    Ok((report, run.hm))
 }
 
 /// A point of a sequence: after the first `line` lines of file `file` (0: before its first
@@ -346,6 +388,7 @@ fn finish(col: Collector, per_file: Vec<(String, f64, u64)>, metrics: Metrics) -
         counts,
         files,
         metrics,
+        engagement: None,
         blind_spot: BLIND_SPOT,
     }
 }
@@ -430,6 +473,8 @@ pub(crate) struct Run<'a> {
     cancel: Cancel,
     /// A checkpoint found the token set: the run does no more work, and its results are void.
     stopped: bool,
+    /// The engagement measurement, when the caller asked for it.
+    meter: Option<Meter>,
 }
 
 impl<'a> Run<'a> {
@@ -696,6 +741,7 @@ impl<'a> Run<'a> {
             changed: None,
             cancel: cancel.clone(),
             stopped: false,
+            meter: None,
         }
     }
 
@@ -790,6 +836,7 @@ impl<'a> Run<'a> {
             );
         }
         let mut st = self.begin_file(fi, file, col);
+        st.axis_set = program.axis_set;
         for ev in &program.events {
             if self.stop() {
                 break;
@@ -818,6 +865,8 @@ impl<'a> Run<'a> {
             removed: 0.0,
             moves: 0,
             tool_warned: false,
+            index: 0,
+            axis_set: [None; 3],
         };
         match file.tool {
             Some(t) => match self.tools.get(&t) {
@@ -930,6 +979,71 @@ impl<'a> Run<'a> {
             | EventKind::End(_)
             | EventKind::Message(_) => {}
         }
+        st.index = st.index.saturating_add(1);
+    }
+
+    /// The start of a file is unknown (oracle.md §2 step 2, "Start position"): the operator
+    /// has just loaded a tool, and the text cannot say where the machine stands. Until the
+    /// program has set an axis itself, the reader's value for it is `VerifyInput::start`, an
+    /// assumption. A move that begins while X, Y or Z is still unset is verified only when it
+    /// cannot depend on the assumption: a straight move along Z alone that ends on or above the
+    /// clearance plane at a programmed height, or a straight move in XY alone on or above the
+    /// clearance plane at a programmed height. Anything else is the `block` finding
+    /// `start_unknown`: its path on the machine is not the path the oracle would simulate.
+    fn start_known(
+        &self,
+        st: &FileState,
+        ev: &gcode::Event,
+        from: &Joints,
+        to: &Joints,
+        straight: bool,
+        col: &mut Collector,
+    ) {
+        let set = |i: usize, upto: usize| {
+            st.axis_set
+                .get(i)
+                .copied()
+                .flatten()
+                .is_some_and(|k| k < upto)
+        };
+        let before = [0, 1, 2].map(|i| set(i, st.index));
+        if before.iter().all(|&k| k) {
+            return;
+        }
+        let after = [0, 1, 2].map(|i| set(i, st.index.saturating_add(1)));
+        let (f, t) = (from.xyz, to.xyz);
+        // An axis moves when its reading changes, or when the move sets it for the first time
+        // (from an unknown place to the programmed one).
+        let moves = [
+            f.x != t.x || (after[0] && !before[0]),
+            f.y != t.y || (after[1] && !before[1]),
+            f.z != t.z || (after[2] && !before[2]),
+        ];
+        let (xy_moves, z_moves) = (moves[0] || moves[1], moves[2]);
+        let on_clearance = |z: f64| self.clearance_z.is_some_and(|cz| z >= cz);
+        let along_z = !xy_moves && after[2] && on_clearance(t.z);
+        let in_xy = xy_moves && !z_moves && before[2] && on_clearance(t.z);
+        if straight && (along_z || in_xy) {
+            return;
+        }
+        let unset: Vec<&str> = [(0, "X"), (1, "Y"), (2, "Z")]
+            .iter()
+            .filter(|(i, _)| !before.get(*i).copied().unwrap_or(false))
+            .map(|(_, n)| *n)
+            .collect();
+        col.push(
+            Finding::new(
+                code::START_UNKNOWN,
+                Severity::Block,
+                format!(
+                    "the move starts where the program has not set {}: the machine may stand anywhere when a file starts. Before every axis is set, only a move along Z to the clearance plane or above, or a move in XY there, can be verified",
+                    unset.join(", ")
+                ),
+            )
+            .at_line(st.fi, ev.line, ev.column)
+            .point(t.x, t.y, t.z)
+            .detail(format!("unset {}", unset.join(""))),
+        );
     }
 
     fn preamble(&self, st: &mut FileState, ev: &gcode::Event, col: &mut Collector) {
@@ -1092,6 +1206,9 @@ impl<'a> Run<'a> {
         let at = |f: Finding| f.at_line(fi, line, column);
         self.preamble(st, ev, col);
         self.envelope(st, ev, to, col);
+        if self.checks {
+            self.start_known(st, ev, from, to, arc.is_none(), col);
+        }
         if let Some(arc) = arc {
             // The arc's bounding box: its extreme points as well as its end (oracle.md §2 step 2).
             for p in arc.extremes() {
@@ -1251,6 +1368,9 @@ impl<'a> Run<'a> {
         } else {
             0
         };
+        if let Some(m) = &mut self.meter {
+            m.current = (fi, line, column);
+        }
         let mut found: Vec<Finding> = Vec::new();
         let input = self.input.clone();
         let chain = &input.kinematics;
@@ -1467,6 +1587,21 @@ impl<'a> Run<'a> {
         let Some(hm) = &mut self.hm else {
             return false;
         };
+        // The engagement is read off the stock before the piece cuts it (step 3c).
+        let mut engaged = None;
+        if let Some(meter) = &mut self.meter {
+            let noise = self.tol.height_noise_mm;
+            match meter.before_piece(hm, &tool.shape, s.from.p, s.to.p, noise, &self.cancel) {
+                Ok(e) => engaged = e,
+                Err(PieceError::Cancelled) => {
+                    self.stopped = true;
+                    return true;
+                }
+                Err(PieceError::Unsupported(u)) => {
+                    out.push(Finding::new(u.code, Severity::Block, u.message));
+                }
+            }
+        }
         let c = match hm.cut(&tool.shape, s, tag, grow) {
             Ok(c) => c,
             Err(u) => {
@@ -1476,6 +1611,11 @@ impl<'a> Run<'a> {
         };
         st.removed += c.contact.removed_volume;
         self.changed = union_rect(self.changed, c.changed);
+        if c.contact.cells > 0
+            && let (Some(meter), Some(e)) = (&mut self.meter, &engaged)
+        {
+            meter.record(e);
+        }
         if c.contact.cells > 0 && !st.spindle_on {
             let p = c.deepest.unwrap_or([s.to.p.x, s.to.p.y, s.to.p.z]);
             out.push(
@@ -1949,4 +2089,8 @@ pub(crate) struct FileState {
     removed: f64,
     moves: u64,
     tool_warned: bool,
+    /// The index of the event being run in the file's events.
+    index: usize,
+    /// The reader's `Program::axis_set` (all `None` for a run without checks).
+    axis_set: [Option<usize>; 3],
 }

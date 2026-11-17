@@ -342,6 +342,10 @@ impl Job {
         if let Some(m) = self.operation_head_problem(op) {
             e.push(code::UNSUPPORTED, ptr(at, "tool"), m);
         }
+        // A cutter the operation's kind does not cut with (`cutter`).
+        if let Some(m) = self.operation_cutter_problem(op) {
+            e.push(code::UNSUPPORTED, ptr(at, "tool"), m);
+        }
 
         let axis = ptr(at, "tool_axis");
         match &op.tool_axis {
