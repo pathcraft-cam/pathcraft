@@ -456,7 +456,8 @@ fn corpus_estimates_are_stable() {
     );
 }
 
-/// `gcode.verify` returns the estimate beside the report, also for files that fail.
+/// `gcode.verify` returns the estimate beside the report, also for files that fail; per
+/// operation when the files are the job's own program (M4.1), as the golden of its job is.
 #[test]
 fn gcode_verify_returns_the_estimate() {
     let mut ctx = crate::corpus_tests::ctx();
@@ -473,7 +474,8 @@ fn gcode_verify_returns_the_estimate() {
     assert_eq!(v["value"]["pass"], json!(true));
     let t = &v["value"]["cycle_time"];
     assert!(t["total_s"].as_f64().unwrap() > 0.0, "{t}");
-    assert!(t.get("ops").is_none());
+    let ops = t["ops"].as_array().unwrap();
+    assert_eq!((ops.len(), &ops[0]["op"]), (1, &json!("op-1")), "{t}");
     assert!(v["value"]["report"].get("cycle_time").is_none());
 }
 

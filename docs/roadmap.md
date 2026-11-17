@@ -694,9 +694,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
   those listed in §2 step 1 block (`W-LIMIT` does, the others warn); "rapids across the part"
   read as rapids whose footprint overlaps the stock or part box; `allowance_xy` as a dilation of
   the part's height field; ignore regions as XY rectangles.
-- [oracle.md](oracle.md) §5 (owner path) describes `expect.json` and `verify-corpus` for the
-  job's own dialect only; the corpus also runs on every other dialect of the build, with the
-  floors or the skip of each in `expect.json` `dialects` (M5.21, [corpus/README.md](../corpus/README.md)).
 - A `linuxcnc` reader profile with LC-G's own arc tolerance (owner path, `crates/gcode/`); the
   engine reads LinuxCNC output with the stricter RS274NGC profile (0.002 mm). Deferred: only
   hand-written LinuxCNC files need it.
@@ -793,8 +790,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
   its material to M4.5's trochoids and reports it (`engagement_limited`).
 - The engagement is kept at the samples (0.03 tool radii apart, 2° of turn on arcs) less 1.5°;
   between samples it was found up to 0.6° above that on the test shapes at 0.01 mm. The
-  oracle's reading (a ring 0.035 mm outside the edge on a 0.05 mm grid) is not compared yet
-  (M4.12).
+  oracle reads more (a ring 0.035 mm outside the edge on a 0.05 mm grid): on a 24 × 16 mm
+  pocket 3 mm deep in two levels, 6 mm tool, target 90°, 93.9° where the plan says 87.4°, within
+  the D71 limit by 1.1° (`engine::engagement_tests`). The corpus pockets are compared in M4.12.
 
 **Desktop UI, engine and front ends**
 

@@ -649,10 +649,16 @@ fn edit_timings() {
             )
             .unwrap();
             let post = t.elapsed().as_secs_f64();
+            // The operations' spans, as `pipeline::check_setup` gives them to the oracle.
+            let spans = crate::pipeline::op_spans(
+                &crate::pipeline::op_lines(&g.program, &posted.lines),
+                &loaded.job.setups[g.setup_index].operations,
+            );
             let t = Instant::now();
             let judged = crate::verified::judge(
                 posted.files.into_iter().map(|f| (f.tool, f.text)).collect(),
                 &input,
+                &spans,
                 &crate::Cancel::never(),
             )
             .unwrap();

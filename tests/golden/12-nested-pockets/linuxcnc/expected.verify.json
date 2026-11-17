@@ -1,6 +1,71 @@
 {
   "blind_spot": "Heightmap blind spot: a defect that contains no cell centre is missed by the grid. Gouges are also checked without the grid (exact part check); for leftover and coverage the blind spot remains (up to half a cell wide on walls parallel to the grid), and the achievable surface counts a strip up to half a cell diagonal wide along walls as out of the tool's reach.",
   "counts": {},
+  "engagement": {
+    "edge_offset_mm": 0.03535533905932738,
+    "operations": [
+      {
+        "cutting_moves": 126,
+        "descending_max": {
+          "at": [
+            29.801,
+            29.801,
+            -1.5
+          ],
+          "axial_depth_mm": 1.5,
+          "column": 1,
+          "deg": 180.0,
+          "file": 0,
+          "line": 29,
+          "mean_axial_depth_mm": 0.4924637046428995
+        },
+        "max": {
+          "at": [
+            29.801,
+            29.801,
+            -1.5
+          ],
+          "axial_depth_mm": 1.5,
+          "column": 1,
+          "deg": 180.0,
+          "file": 0,
+          "line": 30,
+          "mean_axial_depth_mm": 0.44862353645489694
+        },
+        "name": "outer"
+      },
+      {
+        "cutting_moves": 117,
+        "descending_max": {
+          "at": [
+            42.199,
+            30.0,
+            -6.667
+          ],
+          "axial_depth_mm": 1.333999816894531,
+          "column": 1,
+          "deg": 180.0,
+          "file": 0,
+          "line": 341,
+          "mean_axial_depth_mm": 0.45421199998067
+        },
+        "max": {
+          "at": [
+            46.996,
+            30.127,
+            -8.0
+          ],
+          "axial_depth_mm": 5.0,
+          "column": 1,
+          "deg": 180.0,
+          "file": 0,
+          "line": 398,
+          "mean_axial_depth_mm": 1.736706584965417
+        },
+        "name": "inner"
+      }
+    ]
+  },
   "files": [
     {
       "counts": {},

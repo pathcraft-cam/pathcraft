@@ -1,6 +1,41 @@
 {
   "blind_spot": "Heightmap blind spot: a defect that contains no cell centre is missed by the grid. Gouges are also checked without the grid (exact part check); for leftover and coverage the blind spot remains (up to half a cell wide on walls parallel to the grid), and the achievable surface counts a strip up to half a cell diagonal wide along walls as out of the tool's reach.",
   "counts": {},
+  "engagement": {
+    "edge_offset_mm": 0.03535533905932738,
+    "operations": [
+      {
+        "cutting_moves": 134,
+        "descending_max": {
+          "at": [
+            29.801,
+            29.801,
+            -2.0
+          ],
+          "axial_depth_mm": 2.0,
+          "column": 1,
+          "deg": 180.0,
+          "file": 0,
+          "line": 33,
+          "mean_axial_depth_mm": 0.5227369312221382
+        },
+        "max": {
+          "at": [
+            29.801,
+            29.801,
+            -2.0
+          ],
+          "axial_depth_mm": 2.0,
+          "column": 1,
+          "deg": 180.0,
+          "file": 0,
+          "line": 34,
+          "mean_axial_depth_mm": 0.4645049339196941
+        },
+        "name": "pocket"
+      }
+    ]
+  },
   "files": [
     {
       "counts": {},
