@@ -474,16 +474,24 @@ and the applicable operations (descriptive; no code reads them), and holds the p
 not an area) and `max_warnings` (the report's `warn` findings). Planned, not built yet: a
 runtime floor (max runtime ×) and a floor on the area of declared `ignore_regions`.
 
+The corpus runs on every dialect of the build (M5.21), today GRBL 1.1 and LinuxCNC. `floors`
+are those of the job's machine's own dialect. `dialects` holds, for every other dialect, either
+the floors of the same job on the same machine with that controller (`{ "floors": { … } }`,
+naming every metric) or why the job does not apply there (`{ "skip": "<reason>" }`), so no part
+is left out silently; an engine test (`every_part_names_every_other_dialect`) holds the entries
+to the posts of the build. The goldens of another dialect live in
+`tests/golden/<part>/<dialect>/`.
+
 The parts: 01-block, 02-wide-plate, 03-inch-block, 04-offset-wcs and 05-two-tools (facing, STL);
 06-profile-plate, 07-pocket-rect, 08-pocket-island, 09-drill-grid, 10-svg-bracket, 11-inch-dxf,
 12-nested-pockets, 13-slot-inside, 14-star-pocket, 15-plate-two-tools and 16-linuxcnc-plate
 (profile, pocket and drill on DXF and SVG drawings; 15-plate-two-tools also faces);
-17-hemisphere-r25, 18-stepped-bosses, 19-thin-wall (a wall of 0.8 mm) and 20-freeform (3D
-roughing and finishing on meshes generated in code). Planned: a chamfered block, engraved text
+17-hemisphere-r25, 18-stepped-bosses, 19-thin-wall (a wall of 0.8 mm) and 20-freeform (Z-level
+roughing on meshes generated in code). Planned: a chamfered block, engraved text
 (single-line font) and a PCB isolation board (M5).
 
 `cargo xtask verify-corpus` runs every part's whole job through engine → post → oracle
-(`pathcraft-cli run`) and writes `target/corpus/report.json`. It fails if: a run fails; the
+(`pathcraft-cli run`), once per dialect it applies to, and writes `target/corpus/report.json`. It fails if: a run fails; the
 oracle report does not pass (any `block` finding); any diagnostic is an error; any metric is
 worse than its floor; or any floor of a part in the tree is weaker than on `main` or `HEAD`, or
 removed (floors only rise; checked against `git show
