@@ -9,6 +9,7 @@
 
 use crate::Cancel;
 use crate::CommandError;
+use pathcraft_oracle::OpSpan;
 use pathcraft_oracle::ProgramFile;
 use pathcraft_oracle::Report;
 use pathcraft_oracle::VerifyInput;
@@ -58,11 +59,14 @@ pub(crate) struct Verified<'a> {
     files: &'a [(u32, String)],
 }
 
-/// Runs the oracle on `files` (T number and posted text, in order) as one sequence; `cancelled`
-/// once `cancel` is set, at the oracle's next checkpoint.
+/// Runs the oracle on `files` (T number and posted text, in order) as one sequence, with the
+/// lines each operation wrote (`operations`, for the radial engagement per operation,
+/// oracle.md §2 step 3c; none: the whole program's); `cancelled` once `cancel` is set, at the
+/// oracle's next checkpoint.
 pub(crate) fn judge(
     files: Vec<(u32, String)>,
     input: &VerifyInput,
+    operations: &[OpSpan],
     cancel: &Cancel,
 ) -> Result<Judged, CommandError> {
     let tools: Vec<u32> = files.iter().map(|(tool, _)| *tool).collect();
@@ -77,7 +81,7 @@ pub(crate) fn judge(
         })
         .collect();
     let (report, stock) =
-        pathcraft_oracle::verify_sequence_cancellable(&program_files, input, cancel)
+        pathcraft_oracle::verify_operations(&program_files, input, operations, cancel)
             .map_err(|_| crate::cancelled())?;
     #[cfg(test)]
     probe::judged();

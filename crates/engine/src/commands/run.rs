@@ -109,7 +109,14 @@ pub struct VerifyParams {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct VerifyResult {
     pub pass: bool,
+    /// The oracle's report (oracle.md §2), with the radial engagement per operation when the
+    /// files are the job's own program (`ops`), else for the whole program.
     pub report: Value,
+    /// The lines each operation wrote in the files, as for `job.run`, when they are the program
+    /// the job posts for the setup byte for byte; empty, with the info `lines_not_attributed`,
+    /// otherwise.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ops: Vec<pipeline::OpLines>,
     /// How long the files run on the job's machine (`engine::cycle_time`), whether or not they
     /// pass: beside the oracle's report, never part of it. Absent, with a warning that says
     /// why, when they cannot be estimated.
@@ -254,7 +261,10 @@ impl Command for Run {
                    job as one sequence on one stock. A `block` finding fails the command with \
                    `verification_failed` and every finding as a diagnostic, and nothing is \
                    written; there is no way to skip verification. `warn` findings come back as \
-                   warnings with the written program. `cycle_time` is the program's estimated \
+                   warnings with the written program. The report's `engagement` gives each \
+                   operation's largest radial engagement and where it is, on the lines `ops` \
+                   names; an operation whose kind declares an engagement target gets the \
+                   warning `engagement_over_target` above it. `cycle_time` is the program's estimated \
                    run time on the machine (per-axis feed and acceleration limits, trapezoidal \
                    profiles, corner speeds), in total, per kind of motion and per operation; it \
                    is beside the oracle's report, not part of it. The session keeps the last \
@@ -349,8 +359,13 @@ impl Command for Verify {
             body: "Reads the files strictly with the machine's controller profile and runs the \
                    oracle (oracle.md) on them as one sequence. A failed verification is a result \
                    (`pass: false`, every finding a diagnostic), not a command error. Works for \
-                   PathCraft output, hand edits and files from other programs. `cycle_time` is the \
-                   files' estimated run time on the job's machine, beside the report."
+                   PathCraft output, hand edits and files from other programs. The report \
+                   gives the radial engagement of the cutting moves per operation when the files \
+                   are the program the job posts for the setup, byte for byte (the command \
+                   generates and posts the job to compare, taking the session's plans where it \
+                   has them; `ops` names each operation's lines); for other files it gives the \
+                   whole program's, and the info `lines_not_attributed` says why. `cycle_time` \
+                   is the files' estimated run time on the job's machine, beside the report."
                 .into(),
             read_only: true,
             examples: vec![Example {
@@ -373,11 +388,13 @@ impl Command for Verify {
         )?;
         let mut c = pipeline::check_files(ctx, &loaded, p.setup.as_deref(), &p.gcode, &p.tools)?;
         let machine = pipeline::machine(ctx, &loaded)?;
-        let cycle_time = pipeline::cycle_time(machine, &c.files, &c.input, &[], &mut c.diagnostics);
+        let cycle_time =
+            pipeline::cycle_time(machine, &c.files, &c.input, &c.ops, &mut c.diagnostics);
         Ok(Output {
             value: VerifyResult {
                 pass: c.report.pass,
                 report: pipeline::report_value(&c.report),
+                ops: c.ops,
                 cycle_time,
             },
             diagnostics: c.diagnostics,

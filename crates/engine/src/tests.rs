@@ -1071,7 +1071,7 @@ fn nothing_is_written_when_verification_fails() {
     let start = pathcraft_geom::Pose::new(Vec3::new(0.0, 0.0, 5.0), pathcraft_geom::UnitVec3::Z);
     let (input, _) = pipeline::verify_input(&loaded, &m, 0, &c, &parts, start).unwrap();
     // The oracle's verdict on the bad text blocks: no `Verified`, nothing written.
-    let judged = crate::verified::judge(vec![(1, bad)], &input, &Cancel::never()).unwrap();
+    let judged = crate::verified::judge(vec![(1, bad)], &input, &[], &Cancel::never()).unwrap();
     assert!(!judged.report().pass);
     assert!(judged.verified().is_none());
     let e = commands::run::write_if_verified(&mut ctx, &judged, Some("out.nc")).unwrap_err();
@@ -1079,7 +1079,8 @@ fn nothing_is_written_when_verification_fails() {
     assert!(!e.diagnostics.is_empty());
     assert!(host.0.borrow().get("out.nc").is_none());
     // The same path with the good text writes exactly the text the oracle judged.
-    let judged = crate::verified::judge(vec![(1, good.clone())], &input, &Cancel::never()).unwrap();
+    let judged =
+        crate::verified::judge(vec![(1, good.clone())], &input, &[], &Cancel::never()).unwrap();
     let verified = judged.verified().unwrap();
     assert_eq!(verified.files(), &[(1, good.clone())]);
     commands::run::write_if_verified(&mut ctx, &judged, Some("out.nc")).unwrap();
@@ -1716,17 +1717,27 @@ fn job_run_and_sim_render_png_name_the_lines_of_each_operation() {
             "{f} in {ops:?}"
         );
     }
-    // G-code files from elsewhere belong to no operation: no `ops`.
+    // G-code files: the job's own program names its operations' lines (M4.1); a file from
+    // elsewhere (here the same program edited) belongs to no operation: no `ops`.
     let text = posted_text();
-    let (mut ctx, _) = block_ctx(&[("in.nc", text.into_bytes())]);
-    let v = r
-        .invoke(
-            &mut ctx,
+    let edited = text.replacen("G0 Z5\n", "G0 Z6\n", 1);
+    assert_ne!(edited, text);
+    let (mut ctx, _) = block_ctx(&[
+        ("in.nc", text.into_bytes()),
+        ("edited.nc", edited.into_bytes()),
+    ]);
+    let render = |ctx: &mut Ctx, file: &str| {
+        r.invoke(
+            ctx,
             "sim.render_png",
-            json!({ "path": "corpus/block/job.json", "gcode": ["in.nc"], "size": 1 }),
+            json!({ "path": "corpus/block/job.json", "gcode": [file], "size": 1 }),
         )
-        .unwrap();
-    assert!(v["value"].get("ops").is_none());
+        .unwrap()
+    };
+    let own = render(&mut ctx, "in.nc");
+    let ops = own["value"]["ops"].as_array().unwrap();
+    assert!(!ops.is_empty() && ops.iter().all(|o| o["op"] == json!("op-1")));
+    assert!(render(&mut ctx, "edited.nc")["value"].get("ops").is_none());
 }
 
 /// The drill-grid corpus job with its WCS origin on the first hole, so the first cut is at

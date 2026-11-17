@@ -88,7 +88,8 @@ pub struct RenderResult {
     pub report: Value,
     /// The lines each operation wrote in the setup's own program, in program order (as for
     /// `job.run`), so a finding's `file` and `line` name its operation, for failing programs
-    /// too. Empty for `gcode` files, whose lines belong to no operation of the job.
+    /// too. For `gcode` files, the same when they are the program the job posts for the setup
+    /// (as for `gcode.verify`), else empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ops: Vec<pipeline::OpLines>,
 }
@@ -279,7 +280,7 @@ impl Command for RenderPng {
                 report,
                 c.stock.map(Arc::new),
                 c.diagnostics,
-                Vec::new(),
+                c.ops,
             )
         };
         let Some(hm) = stock else {
