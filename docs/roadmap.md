@@ -647,6 +647,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 **Owner decisions and actions**
 
+- Publishing the docs site (M5.33): CI builds it from every commit and keeps it as the
+  `docs-site` artifact only. Where it goes (GitHub Pages needs a public repository or a paid
+  plan for a private one; another host), under which address, and from which branch or tag is
+  the owner's decision; publishing adds a deploy job with its own permissions.
 - Reinstate the full CI (D46): set `FULL_CI` to `true`, check the first full run on `main`, then
   remove the D46 switch from `.github/workflows/ci.yml` and the "Reduced CI" paragraph above.
 - Arm runners (`ubuntu-24.04-arm`, `windows-11-arm`) may be unavailable to a private repository

@@ -75,7 +75,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L5 | `pathcraft-engine` | Command registry, session and undo, pipeline (strategy, linking, post, oracle), the session's caches of parts, plans and judged runs (§9, "Reuse"), diagnostics | everything below |
 | L6 | `pathcraft-ui-egui` (`crates/ui-egui`), `pathcraft-mcp` (`crates/mcp`) | Front-end libraries: the egui shell and the MCP server. No CAM logic; they parse input and call commands. The UI crate is swappable | engine and job; geom and mesh for display (UI) |
 | L7 | `pathcraft` (`apps/pathcraft`), `pathcraft-cli` (`apps/pathcraft-cli`) | Binaries: the desktop app, and the CLI (friendly subcommands for common commands, `call` for any registry id, `mcp` for the stdio MCP server). They provide the `Host` (§9) and the last-resort panic guard (§13); the desktop app runs the engine on a thread of its own (§9.1) | L6, engine, job (the machine library); eframe, winit and rfd (the desktop app) |
-| — | `xtask` | `ci` (runs every gate below), `layers`, `wasm-check`, `golden`, `verify-corpus`, `step-corpus`, `floors`, `assets`, `docs`; `roadmap` prints each milestone's progress | anything (dev only) |
+| — | `xtask` | `ci` (runs every gate below), `layers`, `wasm-check`, `golden`, `verify-corpus`, `step-corpus`, `floors`, `assets`, `docs`, `site --check`; `roadmap` prints each milestone's progress; `site` writes the docs site to `target/site/` (§9, "The docs site") | anything (dev only) |
 
 Notes on the layers:
 
@@ -1000,6 +1000,18 @@ The commands of a build, each with its docs, params schema and output schema, ar
 `schemas/commands.json` (a snapshot test keeps it current) and `command.list` /
 `command.describe` at run time; each command's `docs()` is its reference. New commands go in
 `crates/engine/src/commands/<area>.rs`, registered in `commands::register`.
+
+**The docs site.** `cargo xtask site` generates static HTML from the repository alone: a page per
+command of `schemas/commands.json`, per data file schema in `schemas/`, per machine file in
+`machines/`, per dialect of `pathcraft_post::dialects::all()` (its facts from the `Dialect`
+value, its notes from the defining module's `//!` docs) and per Markdown doc. Nothing on it is
+written by hand twice: a command's page is its `docs()` and schemas, so the reference cannot
+drift from the build. The generator is xtask's own code with `pulldown-cmark` for Markdown (a
+static site tool would be a second toolchain, with a theme and fonts to audit, rule 8). The
+`site --check` gate of `cargo xtask ci` requires every internal link and anchor to resolve, a
+page for every command, format, machine, dialect and doc, and no empty page; external links are
+not fetched. The same inputs give the same bytes. CI builds the site on Linux x86_64 and keeps
+it as the run's `docs-site` artifact; it is published nowhere yet (docs/roadmap.md, "Open").
 
 * **One path in.** The `Registry` erases types to `invoke(id, serde_json::Value) ->
   Result<Value, CommandError>`. **UI, CLI, MCP and the control channel all go through
