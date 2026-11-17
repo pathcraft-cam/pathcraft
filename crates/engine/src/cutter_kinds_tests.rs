@@ -236,9 +236,13 @@ fn the_oracle_is_not_given_tools_no_operation_cuts_with() {
         .as_str()
         .unwrap()
         .to_owned();
-    let judged =
-        crate::verified::judge(vec![(2, posted)], &input, &pathcraft_geom::Cancel::never())
-            .unwrap();
+    let judged = crate::verified::judge(
+        vec![(2, posted)],
+        &input,
+        &[],
+        &pathcraft_geom::Cancel::never(),
+    )
+    .unwrap();
     let report = judged.report();
     assert!(!report.pass);
     assert!(
