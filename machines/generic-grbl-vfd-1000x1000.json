@@ -1,0 +1,18 @@
+{
+  "$schema": "../schemas/pathcraft.machine-1.json",
+  "schema": "pathcraft.machine/1",
+  "id": "generic-grbl-vfd-1000x1000",
+  "name": "Generic GRBL router 1000x1000, 2.2 kW VFD spindle",
+  "notes": "A generic large desktop router with a water-cooled 2.2 kW spindle on a VFD (6000 to 24000 rpm, speed by PWM to 0-10 V, direction wired) run by GRBL 1.1; not a product. $30=24000. Stock GRBL has no M6: one file per tool. Limits are typical values, check your machine.",
+  "axes": [
+    { "kind": "linear", "name": "X", "dir": [1, 0, 0], "min": 0, "max": 1000, "max_feed": 8000, "max_accel": 600 },
+    { "kind": "linear", "name": "Y", "dir": [0, 1, 0], "min": 0, "max": 1000, "max_feed": 8000, "max_accel": 600 },
+    { "kind": "linear", "name": "Z", "dir": [0, 0, 1], "min": -120, "max": 0, "max_feed": 2000, "max_accel": 300 }
+  ],
+  "kinematics": { "part_side": [], "tool_side": ["X", "Y", "Z"] },
+  "feeds": { "max_cut": 6000, "max_plunge": 1200, "rapid_estimate": 8000 },
+  "spindle": { "control": "pwm", "min_rpm": 6000, "max_rpm": 24000, "directions": ["cw", "ccw"], "spinup_s": 8.0 },
+  "tool_change": { "type": "manual", "procedure": "split_files" },
+  "controller": { "dialect": "grbl-1.1", "overrides": {} },
+  "wcs_hint": { "G54": [500, 500, -60] }
+}
