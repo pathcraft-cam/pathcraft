@@ -50,7 +50,8 @@ verify(gcode_text, VerifyInput {
     expect: Expectations { allowance_xy, allowance_z, scallop_max, rapid_policy, ignore_regions: [],
                            clearance: Plane { z } | Cylinder { point, axis, radius } },
     resolution: Resolution { cell: 0.05 mm },   # from tolerances.json
-    start: Vec3,                   # the tool tip before the first move (WCS); rotary axes start at 0
+    start: Vec3,                   # where the reader puts the tool tip before a file's first move (WCS): an
+                                   # assumption, not a fact (§2 step 2, "Start position"); rotary axes start at 0
     tessellation_tol: Option<f64>, # the importer's tessellation tolerance, when known; stated in the report
 }) -> Report
 ```
@@ -123,6 +124,20 @@ on fresh stock would let a rapid through remaining material pass as a move throu
    * `S` is within `[rpm_min, rpm_max]` whenever the spindle is on. No feed move into stock with
      the spindle off (checked in step 3).
    * Every `T` used has a tool definition.
+   * **Start position.** Where the machine stands when a file starts is unknown: the operator
+     has just loaded a tool and set Z zero, and the text cannot say. `start` only gives the
+     reader a place to count from. Until the program has set a linear axis itself (an axis word
+     in absolute distance mode, or under G53; an incremental word sets nothing), the reader's
+     value for it is that assumption. A move that begins while X, Y or Z is unset is verified
+     only when its path cannot depend on the assumption: a straight move along Z alone that ends
+     at a programmed height on or above the clearance plane (the retract that opens a file), or
+     a straight move in XY alone at a programmed height on or above the clearance plane. Any
+     other move from there (a rapid with X, Y and Z together, a descent before X and Y are set,
+     an arc) is the `block` finding `start_unknown`, at its line. This holds for every file of a
+     split job: the files run on one stock model, but each starts with the machine anywhere.
+     Why: read from an assumed (0, 0, safe Z), a first `G0 X0 Y0 Z2` is a move along Z through
+     air; on the machine it is a diagonal or dog-leg rapid below the clearance plane from
+     wherever the tool was (issue #229; tests in `oracle/tests/start.rs`).
    * Envelope: every endpoint, and the extreme points of every arc (axis-aligned bbox of the arc),
      lies within the axis travel (`Limits.axes`, rotary axes included). This is absolute if
      `wcs_origin` is known, otherwise a span check plus a warning. The per-axis feed check covers
@@ -409,7 +424,7 @@ pub trait HeightField: StockModel {
 
    | Severity | Effect | Findings |
    |---|---|---|
-   | **block** | The program fails. `job.run` returns the error `verification_failed` with every finding as a diagnostic, and writes no file (architecture §13). | `parse_error` and `unsupported_construct` (step 1), `unsupported_axis_mode`, `unsupported` (a construct or input this build cannot judge yet: keep-down rapids, an arc of too many chords, a machine-frame fixture without `wcs_origin`, a stock that needs more cells than the cap even at the coarsest cell size), `invalid_input` (malformed oracle input: non-finite limits, bad tool data or another cutter kind (§1), stock coordinates too large for the grid), `preamble`, `feed_limit`, `rpm_limit`, `feed_missing` (feed move without F), `unknown_tool`, `envelope`, `rapid_contact`, `rapid_clearance`, `shank_contact`, `fixture_contact`, `spindle_off_cut`, `ramp_angle`, `gouge` (either finder), `part_not_closed` |
+   | **block** | The program fails. `job.run` returns the error `verification_failed` with every finding as a diagnostic, and writes no file (architecture §13). | `parse_error` and `unsupported_construct` (step 1), `unsupported_axis_mode`, `unsupported` (a construct or input this build cannot judge yet: keep-down rapids, an arc of too many chords, a machine-frame fixture without `wcs_origin`, a stock that needs more cells than the cap even at the coarsest cell size), `invalid_input` (malformed oracle input: non-finite limits, bad tool data or another cutter kind (§1), stock coordinates too large for the grid), `preamble`, `feed_limit`, `rpm_limit`, `feed_missing` (feed move without F), `unknown_tool`, `envelope`, `start_unknown`, `rapid_contact`, `rapid_clearance`, `shank_contact`, `fixture_contact`, `spindle_off_cut`, `ramp_angle`, `gouge` (either finder), `part_not_closed` |
    | **warn** | The file is written. The warning stays visible until the job changes and can be acknowledged, not hidden (architecture §9.1). | `unexpected_leftover` (each region with location, area and max height), `engagement_over_target` (step 3c, D71), `envelope_span_only` (no `wcs_origin`), `grid_coarsened` (by the cell cap, §3), `gcode_warning` (a parser warning not listed in step 1, with its code) |
    | **metric** | A number in the report; the corpus compares it with its floors (§5). | coverage, removed volume, max leftover, the radial engagement per operation (step 3c), measured scallop (`scallop_mm`: the highest stock above its target among the cells counted as covered outside ignore regions, normal to the part's surface; reported for programs with a ball or bull-nose cutter), `ignored_leftover` (leftover in a declared `ignore_region`, with its area), resolution and error bounds, the blind-spot statement, runtime |
 
