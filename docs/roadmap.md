@@ -876,6 +876,63 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - A wrapped operation plans with a round footprint and refuses a tool too large for the
   cylinder; offsetting by the true footprint on the unrolled plane would lift that limit.
 
+**Code structure** (tech-debt review of `main` at #281, 2026-11-17)
+
+The five changes that would most lower the cost of later work, smallest first; each ships on its
+own, as a `chore:` pull request unless a package takes it. Effort is S, M or L. Read from the
+code, not measured. The oracle's paths were not reviewed (D33).
+
+1. **Shared strategy helpers and one height resolution** (S to M). `crates/strategy` holds
+   `seg_dist` in seven identical copies (`dropcutter`, `pocket`, `pocket/leftover`, `zlevel`,
+   `zlevel/material`, `material/heightfield`, `slope`) and `num` in four, and declares
+   `MAX_LEVELS` in six modules. The step-down default, its checks and the level count are written
+   out in facing, profile, pocket, adaptive, waterline and zlevel, each with its own error
+   wording; the allowance check is pasted into the three 3D modules. The `Strategy` trait is
+   implemented by four kinds, bypassed by three and used as a bound by none. Change: the segment
+   helpers go to `geom` (a `Shared change:` pull request), one `strategy::heights` resolves top,
+   bottom, step, levels and allowances, and every kind plans the same way. Risk: low. The helpers
+   are identical code, so every golden stays byte for byte; unified heights change the wording of
+   some errors. The copies in the oracle and the reference stay their own (D33, D36).
+2. **A native front-end crate beside `pathcraft-mcp`** (S). The desktop app and the CLI depend on
+   the MCP server crate for what is not MCP: `host` (`read_capped`, `write_atomic`), `library`
+   (the machine library, the configuration directory, the examples), `crash`, `invoke_guarded`
+   and `reset_after_panic`. Change: these move to an L6 crate of their own, which `pathcraft-mcp`
+   and both binaries use. Risk: low, a move without a change of behaviour; the layer table of
+   architecture §2 gains a row.
+3. **One table of what each operation kind reads** (M). The facts are stated three times: in
+   `job::validate`, in each strategy's own checks (`dropcutter::plan` refuses `top` and
+   `step_down` as the validator does) and as string matches in the UI (`is_planar`, `solid`,
+   `walls` and `levels` in `editors/fields.rs`, `KINDS_3D` in `ribbon.rs`, `labels.rs`). The
+   format's defaults are split: stepovers in `job`, the step down in `strategy`, and copies in
+   the UI that a test pins. Every operation of M5 (V-carving, engraving) pays this again. Change:
+   a descriptor per kind in `pathcraft-job` (name, geometry class, which height and linking
+   fields apply, defaults), read by the validator, the strategies and the UI. Risk: medium. It is
+   a shared change to `job` that must leave the schema as it is (D27); the reference keeps its
+   own reading (D36).
+4. **A typed command contract for the UI** (M, one command at a time). About 50 output types of
+   the engine derive `Serialize` only and its params `Deserialize` only, so the UI builds params
+   with `json!` and reads results by string index (about 430 places outside its tests) or with
+   decoders written by hand (`Scene::from_value`, `SimData::from_value`). A renamed field
+   compiles and fails at run time. Change: both derives on the engine's types, and a
+   `Shell::run::<C: Command>` that still goes through `Registry::invoke`, so the single path of
+   architecture §9 and the command log stay. The job document can stay a `Value`. Risk: low to
+   medium. The hand-written decoders also cap sizes (`MAX_TRIANGLES`, `MAX_LINES`); the caps must
+   stay as checks after decoding.
+5. **Out-of-date states from the engine's keys** (S to M). The engine knows exactly what a run
+   and a plan depend on (`engine::reuse`, `engine::plan_cache`). The UI decides the same question
+   again by comparing JSON, in two functions that nearly repeat each other
+   (`workspace::same_inputs`, `status_bar::same_setup`), so the two statements can drift apart.
+   Export stays safe either way: `job.run` decides by the engine's key. Change: a read-only
+   command reports, per setup and operation, whether the session's run is current; the UI drops
+   its own comparison. Risk: low to medium. The command is new output (additive), and a lookup
+   reads and hashes every part file, so the UI asks on a refresh, never per frame. Beside it:
+   `Session::parts` is written by `part.import`, read by nothing but tests and has no bound,
+   while `parts_cache` holds the imports that commands use.
+
+Seen and left out of the five: `impl Shell` is spread over 31 files that share 35 fields (changes
+3 and 4 shrink what each of them touches); the tests define their own in-memory hosts and box
+STL builders in several crates.
+
 ## Later (not scheduled)
 
 - Quick selection for an operation's geometry (all, outer, inner contours, by kind or size; the
