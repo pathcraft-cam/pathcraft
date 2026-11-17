@@ -774,20 +774,29 @@ Items that belong to no work package yet. Remove an item when a package takes it
 **Adaptive clearing (`strategy::adaptive`)**
 
 - Path length and time against offset pocketing at the same stepover, both with feed modulation
-  (the first level of the test shapes, 6 mm tool, target 90°, stepover 0.2): 1.5 to 3 times the
-  length and 1.3 to 2.5 times the time. The loops in the corners and along the first pass cost
-  more than the engagement limit gains at equal chip load, so M4's second exit criterion
-  (≤ 0.9 times the offset cycle time) is not met by Stage A as built. Corner loops are full
-  circles; bows that turn back after the cut, and corner radii set per corner, would shorten
-  them.
+  (the first level of the test shapes but the star, 6 mm tool, target 90°, stepover 0.2): 1.3
+  to 2.5 times the length and 1.05 to 1.85 times the time. Adaptive writes a move in parts where its chip load
+  changes; offset pocketing gives each whole move the feed of its heaviest place, and against
+  offset pocketing with its moves cut the same way adaptive takes 1.25 to 2.1 times the time.
+  So M4's second exit criterion (≤ 0.9 times the offset cycle time) is not met by Stage A as
+  built, and circles cannot meet it: at equal chip load a full-width cut costs offset pocketing
+  no feed beyond 90° of engagement, while a trochoid within the target removes a fraction of
+  that per length of path, and its pitch is bound by the cusp beside the last circle
+  (`adaptive::walk`).
+- `geom::difference` fails ("failed to close a boundary") on some discs and bands the walk
+  takes out, and the plan returns that error: with the defaults on the tests' star (a loop's
+  disc beside the entry's hole), a 6.9 mm square pocket, a 7 mm one at a stepover of 0.0001.
+  The tests leave the star out until the boolean takes it.
+- No test bounds the time a plan takes (it is cancellable); only the pass count is capped
+  (`MAX_RINGS`, refused from the region's size before a pass is built).
 - Entries into closed material are two vertical plunges, since a level move after a ramp or a
   helix reads a full slot (D71): neither leaves a level floor beyond its last footprint. A helix
   that closes with a level lap would; linking has none. A tool that cannot plunge needs an open side or a hole; a
   region open to the stock's edge is entered from outside only where one of its passes runs in
   air or within two tool diameters of it.
-- Parts of a region narrower than the smoothing radius get no inner passes; the pass along
-  their walls clears them with a train of loops. A walk that stops (no room for a loop) leaves
-  its material to M4.5's trochoids and reports it (`engagement_limited`).
+- A part of a region less than twice the corner radius wider than the tool (6.6 mm for a
+  6 mm tool at the default) gets no pass, although circles down to 0.1 mm would fit from
+  6.2 mm: a neck that narrow is reported with the corners, a region that narrow is not cut.
 - The engagement is kept at the samples (0.03 tool radii apart, 2° of turn on arcs) less 1.5°;
   between samples it was found up to 0.6° above that on the test shapes at 0.01 mm. The
   oracle's reading (a ring 0.035 mm outside the edge on a 0.05 mm grid) is not compared yet
