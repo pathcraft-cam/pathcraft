@@ -7,7 +7,7 @@
 //! lies on B's where the two bound their sets from opposite sides. Each boundary is split where
 //! it meets the other set's (`isect`, which reports the ends of collinear and co-circular
 //! overlaps, one touching point where a line or circle is within `POINT_EPS` of tangent to a
-//! circle, and every end of a segment that lies within `POINT_EPS` of the other, which near
+//! circle, and every end of a segment that lies within `ON_EPS` of the other, which near
 //! tangency the computed crossings can miss; each segment is split at its own point there,
 //! and the two are joined within the stitching tolerance); where two segments overlap, each
 //! one's split points on the overlap split the other too. So the two boundaries are split
@@ -204,7 +204,7 @@ pub fn difference(
 
 /// A split point of `s` at parameter `u` for the meeting point `p`: `p` itself, or the point of
 /// `s` at `u` where `p` lies off `s` (a touching point or another segment's end, up to
-/// `POINT_EPS` away), so that every piece lies on its segment; the two segments' points are
+/// `ON_EPS` away), so that every piece lies on its segment; the two segments' points are
 /// joined within `STITCH_EPS` like any others.
 fn on(s: &Seg, u: f64, p: Vec2) -> Vec2 {
     if s.distance(p) > OFF_SEGMENT {

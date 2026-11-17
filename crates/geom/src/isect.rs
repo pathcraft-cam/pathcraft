@@ -17,9 +17,10 @@ use crate::m;
 /// Points closer than this (mm) are the same point.
 pub const POINT_EPS: f64 = 1e-7;
 
-/// A crossing computed this close (mm) to a segment end lying on the other segment is that
-/// end ([`intersections_touching`]): near tangency the computed point moves by up to about
-/// this much.
+/// A segment end this close (mm) to the other segment lies on it, and a crossing computed
+/// this close to such an end is that end ([`intersections_touching`]): near tangency the
+/// computed crossings move by up to about this much, and curves that run this close cross
+/// back and forth at points no computation places reliably.
 pub(crate) const END_SNAP: f64 = 1e-6;
 
 /// A segment with its derived geometry, ready for repeated queries.
@@ -187,7 +188,7 @@ pub(crate) fn intersections(s: &Seg, t: &Seg) -> Vec<(Vec2, f64, f64)> {
 /// crossings, when the curves overlap that little, are ill-conditioned (the rounding moves them
 /// by its square root, a micrometre for radii of millimetres), and the curves between them are
 /// one within the tolerance. For the same reason an end of either segment within
-/// [`POINT_EPS`] of the other is a meeting point, and a computed point within [`END_SNAP`]
+/// [`END_SNAP`] of the other is a meeting point, and a computed point within [`END_SNAP`]
 /// of such an end is that end.
 pub(crate) fn intersections_touching(s: &Seg, t: &Seg) -> Vec<(Vec2, f64, f64)> {
     meet(s, t, true)
@@ -215,7 +216,7 @@ fn meet(s: &Seg, t: &Seg, touch: bool) -> Vec<(Vec2, f64, f64)> {
             (t.b, s.param(t.b), Some(1.0), s.distance(t.b)),
         ]);
         for (p, u, v, dist) in ends {
-            if dist <= POINT_EPS
+            if dist <= END_SNAP
                 && let (Some(u), Some(v)) = (u, v)
                 && !out.iter().any(|q| (q.0 - p).length() <= POINT_EPS)
             {
