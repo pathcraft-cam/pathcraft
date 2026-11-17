@@ -500,6 +500,7 @@ impl Strategy for Profile {
                         lead_room: *lead_room,
                         line_room: *line_room,
                         feed_scale: Vec::new(),
+                        power: Vec::new(),
                     });
                 }
                 prev = z;

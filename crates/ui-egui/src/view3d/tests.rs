@@ -73,7 +73,7 @@ fn value() -> Value {
             "tolerance": 0.01,
             "gcode": {
                 "lines_u32": u32_b64(&[9, 10, 11, 0]),
-                "files": [{ "first": 0, "file": 0 }, { "first": 2, "file": 1 }]
+                "files": [{ "first": 0, "file": 0, "name": "1.T1" }, { "first": 2, "file": 1 }]
             }
         }
     })
@@ -104,6 +104,8 @@ fn a_scene_decodes_with_every_part() {
     assert_eq!(d.chords_of(2), None);
     assert_eq!(t.line_of(0), Some((0, 9)));
     assert_eq!(t.line_of(2), Some((1, 11)));
+    // The files' names where the scene gives them (`job.run`'s), none made up for the rest.
+    assert_eq!((t.file_name(0), t.file_name(1)), (Some("1.T1"), None));
     assert_eq!(t.line_of(3), None, "line 0 is none");
     assert_eq!(t.line_of(4), None);
     assert_eq!(t.op_of(3), Some("op-1"));
@@ -465,6 +467,7 @@ pub(crate) fn synthetic(n: usize) -> Scene {
             blocks: vec![],
             lines: vec![],
             line_files: vec![],
+            file_names: Default::default(),
         }),
     }
 }

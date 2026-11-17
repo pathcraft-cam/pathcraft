@@ -41,13 +41,20 @@ pub struct RunParams {
     #[serde(default)]
     pub setup: Option<String>,
     /// Where to write the program. With one file per tool, `out.nc` becomes `out.T1.nc`,
-    /// `out.T2.nc`, …. Without it nothing is written and the text is returned.
+    /// `out.T2.nc`, …; when a tool comes back later in the setup, every file says where it is in
+    /// the order to run them: `out.1.T1.nc`, `out.2.T2.nc`, `out.3.T1.nc`. Without it nothing
+    /// is written and the text is returned.
     #[serde(default)]
     pub output: Option<String>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct RunFile {
+    /// The file's name, the one rule for naming a program's files: `T1`, `T2`, … when every
+    /// tool has one file; `1.T1`, `2.T2`, `3.T1` when a tool comes back. The oracle's report
+    /// (`report.files[].name`) and the written path (`out.<name>.nc`, when there are several
+    /// files) use it too.
+    pub name: String,
     pub tool: u32,
     /// Where it was written, when `output` was given.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -110,22 +117,48 @@ pub struct VerifyResult {
     pub cycle_time: Option<crate::cycle_time::CycleTime>,
 }
 
-/// `out.nc` -> `out.T2.nc` (one file per tool).
-fn file_name(output: &str, tool: u32, many: bool) -> String {
-    if !many {
+/// `out.nc` -> `out.T2.nc`: the path of the file named `name` (`verified::file_labels`) of a
+/// program of several files; a program of one file is written to `output` itself.
+fn file_name(output: &str, name: Option<&str>) -> String {
+    let Some(name) = name else {
         return output.to_owned();
-    }
+    };
     let sep = output.rfind(['/', '\\']).map_or(0, |i| i + 1);
-    match output.get(sep..).and_then(|name| name.rfind('.')) {
+    match output.get(sep..).and_then(|file| file.rfind('.')) {
         Some(dot) if dot > 0 => {
             let at = sep + dot;
             format!(
-                "{}.T{tool}{}",
+                "{}.{name}{}",
                 output.get(..at).unwrap_or(output),
                 output.get(at..).unwrap_or("")
             )
         }
-        _ => format!("{output}.T{tool}"),
+        _ => format!("{output}.{name}"),
+    }
+}
+
+/// The path of each file of a program written to `output`, in the files' order. No two files
+/// share a path: a second write to one path would replace a verified file with another, and the
+/// disk would hold fewer files than the oracle passed.
+fn file_paths(output: &str, names: &[String]) -> Result<Vec<String>, CommandError> {
+    let many = names.len() > 1;
+    let paths: Vec<String> = names
+        .iter()
+        .map(|n| file_name(output, many.then_some(n.as_str())))
+        .collect();
+    let mut seen = std::collections::BTreeSet::new();
+    match paths.iter().find(|p| !seen.insert(p.as_str())) {
+        None => Ok(paths),
+        Some(twice) => Err(CommandError::new(
+            code::IO,
+            format!("two files of the program would be written to {twice}; no file was written"),
+        )
+        .at(Location::File {
+            path: twice.clone(),
+            pointer: None,
+            line: None,
+            column: None,
+        })),
     }
 }
 
@@ -166,12 +199,24 @@ pub(crate) fn write_if_verified(
         return Err(e);
     };
     let files = verified.files();
-    let many = files.len() > 1;
+    if files.len() != verified.names().len() {
+        return Err(CommandError::new(
+            code::IO,
+            "the program's files and their names differ in number; no file was written",
+        ));
+    }
+    // Every path is known, and distinct, before the first write.
+    let paths: Vec<Option<String>> = match output {
+        Some(o) => file_paths(o, verified.names())?
+            .into_iter()
+            .map(Some)
+            .collect(),
+        None => vec![None; files.len()],
+    };
     let mut out = Vec::new();
     // Every file is verified before any is written; a failed write leaves earlier files, which
     // are each complete and verified.
-    for (tool, text) in files {
-        let path = output.map(|o| file_name(o, *tool, many));
+    for (((tool, text), path), name) in files.iter().zip(paths).zip(verified.names()) {
         if let Some(p) = &path {
             ctx.host.write(p, text.as_bytes()).map_err(|e| {
                 CommandError::new(code::IO, e).at(Location::File {
@@ -183,6 +228,7 @@ pub(crate) fn write_if_verified(
             })?;
         }
         out.push(RunFile {
+            name: name.clone(),
             tool: *tool,
             sha256: sha256::hex(text.as_bytes()),
             lines: text.lines().count(),
@@ -271,9 +317,13 @@ impl Command for Run {
         ctx.session
             .programs
             .insert(loaded.label(), g.program.clone());
-        ctx.session
-            .program_lines
-            .insert(loaded.label(), c.lines.clone());
+        ctx.session.program_lines.insert(
+            loaded.label(),
+            crate::PostedLines {
+                lines: c.lines.clone(),
+                names: c.judged.names().to_vec(),
+            },
+        );
         Ok(Output {
             value: RunResult {
                 setup: g.setup_id.clone(),
@@ -341,9 +391,24 @@ mod tests {
 
     #[test]
     fn split_file_names() {
-        assert_eq!(file_name("out.nc", 1, false), "out.nc");
-        assert_eq!(file_name("out.nc", 2, true), "out.T2.nc");
-        assert_eq!(file_name("dir.v2/out", 3, true), "dir.v2/out.T3");
-        assert_eq!(file_name(".hidden", 1, true), ".hidden.T1");
+        assert_eq!(file_name("out.nc", None), "out.nc");
+        assert_eq!(file_name("out.nc", Some("T2")), "out.T2.nc");
+        assert_eq!(file_name("out.nc", Some("3.T1")), "out.3.T1.nc");
+        assert_eq!(file_name("dir.v2/out", Some("T3")), "dir.v2/out.T3");
+        assert_eq!(file_name(".hidden", Some("T1")), ".hidden.T1");
+    }
+
+    #[test]
+    fn the_paths_of_a_program_are_distinct_or_nothing_is_written() {
+        let names = |n: &[&str]| n.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(file_paths("out.nc", &names(&["T1"])).unwrap(), ["out.nc"]);
+        assert_eq!(
+            file_paths("out.nc", &names(&["1.T1", "2.T2", "3.T1"])).unwrap(),
+            ["out.1.T1.nc", "out.2.T2.nc", "out.3.T1.nc"]
+        );
+        // Names that repeat (what a T number alone gives a tool that comes back) are refused.
+        let e = file_paths("out.nc", &names(&["T1", "T2", "T1"])).unwrap_err();
+        assert_eq!(e.code, code::IO);
+        assert!(e.message.contains("out.T1.nc"), "{}", e.message);
     }
 }

@@ -25,6 +25,13 @@
 //! is on. The radial deviation of the written arc is smooth in the angle (a sinusoid of the
 //! centre error plus a linear radius), so 32 samples per piece of at most 90° bound it within
 //! 1e-7 mm of the true maximum at the radii the post writes as arcs.
+//!
+//! **Short pieces.** A piece whose written chord is under `MIN_CHORD_STEPS` output grid steps is
+//! written as a line (as chords with the same sagitta bound, which is one line at the radii the
+//! post writes as arcs). Rounding moves each end by up to half a grid diagonal, so on such a
+//! chord it is a large part of the move, and the centre words would describe a move of a few
+//! counts with a radius up to nine orders larger (`G2 X10.001 Y0 I-0.001 J-4000.002`): nothing a
+//! controller's arc arithmetic should be asked to do, for a path that a line follows as well.
 
 use pathcraft_geom::m;
 
@@ -40,6 +47,12 @@ pub const RADIUS_MISMATCH: f64 = 0.001;
 pub const FIT_EXTRA: f64 = 0.0002;
 /// Sagitta (mm) of the chords an arc becomes when it is not written as an arc.
 pub const SAGITTA: f64 = 0.00025;
+/// A piece whose written chord is shorter than this many output grid steps is written as a
+/// line (module docs, "Short pieces"). The post's own output policy, not a tolerance: at 4 steps
+/// the two rounded ends (up to 1.41 steps together) are at most about a third of the chord, and
+/// a chord under 4 steps (0.004 mm at 3 decimals) leaves a circle of `MIN_RADIUS` or more by at
+/// most c²/8r = 0.00004 mm, far below the grid.
+pub const MIN_CHORD_STEPS: f64 = 4.0;
 /// How often a piece that does not fit is halved before it becomes chords.
 const MAX_SPLITS: u32 = 4;
 /// Candidate centres: this many grid steps either side of the rounded centre, per axis.
@@ -154,17 +167,19 @@ fn span(
     out: &mut Vec<Piece>,
 ) -> Result<(), String> {
     let target = arc.point(t1);
-    if let Some(p) = fit(arc, *at, target, arc.sweep * (t1 - t0), grid)? {
-        if let Piece::Arc { to, .. } = p {
-            *at = to;
+    if !short_chord(*at, target, grid)? {
+        if let Some(p) = fit(arc, *at, target, arc.sweep * (t1 - t0), grid)? {
+            if let Piece::Arc { to, .. } = p {
+                *at = to;
+            }
+            out.push(p);
+            return Ok(());
         }
-        out.push(p);
-        return Ok(());
-    }
-    if depth < MAX_SPLITS {
-        let mid = 0.5 * (t0 + t1);
-        span(arc, at, t0, mid, depth + 1, grid, out)?;
-        return span(arc, at, mid, t1, depth + 1, grid, out);
+        if depth < MAX_SPLITS {
+            let mid = 0.5 * (t0 + t1);
+            span(arc, at, t0, mid, depth + 1, grid, out)?;
+            return span(arc, at, mid, t1, depth + 1, grid, out);
+        }
     }
     // Chords on the circle, sagitta at most SAGITTA.
     let phi = arc.sweep * (t1 - t0);
@@ -191,6 +206,15 @@ fn span(
         *at = [r(to[0])?, r(to[1])?, r(to[2])?];
     }
     Ok(())
+}
+
+/// Whether the written chord from `from` (on the grid) to `target` (rounded to it) is shorter
+/// than `MIN_CHORD_STEPS` grid steps: counted in whole steps per axis, so exact.
+fn short_chord(from: [f64; 3], target: [f64; 3], grid: &Grid<'_>) -> Result<bool, String> {
+    let r = |v: f64| (grid.round)(v).ok_or_else(|| "a coordinate is not finite".to_owned());
+    let steps = |a: f64, b: f64| ((a - b) / grid.step).round();
+    let (dx, dy) = (steps(r(target[0])?, from[0]), steps(r(target[1])?, from[1]));
+    Ok(dx * dx + dy * dy < MIN_CHORD_STEPS * MIN_CHORD_STEPS)
 }
 
 /// The best written arc from `from` (on the grid) to `target` (the IR's point), or `None` when

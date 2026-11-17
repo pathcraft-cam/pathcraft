@@ -191,6 +191,28 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
                 ),
             ));
         }
+        if !chain.power_fits() {
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                op,
+                format!(
+                    "a chain of {} points has {} beam powers (none, or one from 0 to 1 per move \
+                     expected)",
+                    chain.points.len(),
+                    chain.power.len()
+                ),
+            ));
+        }
+        // Entries, leads and plunges are a cutter's; a beam's links are not written yet, and
+        // its power is never dropped to link it as a cutter's chain (AGENTS.md rule 2).
+        if chain.is_laser() {
+            return Err(StrategyError::new(
+                code::UNSUPPORTED,
+                op,
+                "linking a laser's chains (moves with a beam power) is not implemented yet \
+                 (roadmap M5.13)",
+            ));
+        }
         if !chain.feed_scale_fits() {
             return Err(StrategyError::new(
                 code::INVALID_VALUE,

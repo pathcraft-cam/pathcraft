@@ -516,7 +516,8 @@ fn click_to_locate_selects_the_operation_and_shows_the_line() {
             line,
             column: 1,
         }),
-        place: Some(format!("file 1 line {line}")),
+        file: Some("T1".into()),
+        place: Some(format!("file T1 line {line}")),
     });
     let i = h.state().verify_report().unwrap().findings.len() - 1;
     assert!(h.state_mut().locate(i));

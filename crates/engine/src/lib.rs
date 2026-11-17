@@ -214,6 +214,14 @@ pub trait Host {
     fn write(&mut self, path: &str, bytes: &[u8]) -> Result<(), String>;
 }
 
+/// Where the items of a posted program are: the lines each item wrote (in program order) and
+/// the name of each file (`verified::file_labels`, as `job.run` names them).
+#[derive(Debug, Clone, Default)]
+pub struct PostedLines {
+    pub lines: Vec<pathcraft_post::ItemLines>,
+    pub names: Vec<String>,
+}
+
 /// Open documents. Grows with the commands that need it.
 #[derive(Debug, Default)]
 pub struct Session {
@@ -223,10 +231,10 @@ pub struct Session {
     pub parts: BTreeMap<String, PartGeom>,
     /// The last generated toolpath program, by job path or `<inline>`.
     pub programs: BTreeMap<String, pathcraft_ir::Program>,
-    /// The G-code lines each item of the program in `programs` wrote, by the same key, when
-    /// `job.run` posted it (`toolpath.generate` posts nothing and removes them): `view.scene`
-    /// hands every toolpath segment its line.
-    pub program_lines: BTreeMap<String, Vec<pathcraft_post::ItemLines>>,
+    /// The G-code lines each item of the program in `programs` wrote, and the names of the
+    /// files they are in, by the same key, when `job.run` posted it (`toolpath.generate` posts
+    /// nothing and removes them): `view.scene` hands every toolpath segment its file and line.
+    pub program_lines: BTreeMap<String, PostedLines>,
     /// The programs the last `job.run` posted and the oracle judged, by job source (as
     /// `programs`) and setup id, for simulation playback (`sim.stock`).
     pub simulations: BTreeMap<(String, String), sim::Simulation>,
@@ -250,11 +258,23 @@ impl Session {
     }
 }
 
+/// Where the front end found a machine of the library (M5.28, architecture §9, "Where the data
+/// comes from"); `machine.list` shows it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MachineSource {
+    /// Its file: `builtin:machines/<file>` for the built-in library, else the file's path.
+    pub from: String,
+    /// The files of the same id it hides, lower in the lookup order, nearest first.
+    pub shadows: Vec<String>,
+}
+
 pub struct Ctx {
     pub session: Session,
     pub host: Box<dyn Host>,
     /// The machine library by id (loaded by the front end).
     pub machines: BTreeMap<String, Machine>,
+    /// Where each machine of `machines` came from, by id, when the front end says (M5.28).
+    pub machine_sources: BTreeMap<String, MachineSource>,
     /// The running command's cancellation token (M2e.9, `geom::cancel`): a front end that can
     /// cancel sets a fresh one before each command and may set it from another thread while the
     /// command runs. Never set by default. A command stopped by it returns `cancelled` and has
@@ -268,6 +288,7 @@ impl Ctx {
             session: Session::default(),
             host,
             machines,
+            machine_sources: BTreeMap::new(),
             cancel: Cancel::never(),
         }
     }
@@ -478,5 +499,7 @@ mod rest_tests;
 
 #[cfg(test)]
 mod cancel_tests;
+#[cfg(test)]
+mod laser_tests;
 #[cfg(test)]
 mod reuse_tests;

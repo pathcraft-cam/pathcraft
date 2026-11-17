@@ -425,6 +425,20 @@ impl<'a> Interp<'a> {
                 format!("more than {} events", self.limits.max_events),
             ));
         }
+        // Growing the vector may fail where memory is short, below the cap too: an error like
+        // the cap's, never an abort.
+        if self.events.try_reserve(1).is_err() {
+            return Err(Diagnostic::new(
+                code::E_LIMIT,
+                line,
+                column,
+                format!(
+                    "out of memory after {} events ({} bytes each)",
+                    self.events.len(),
+                    std::mem::size_of::<Event>()
+                ),
+            ));
+        }
         self.events.push(Event { kind, line, column });
         Ok(())
     }
