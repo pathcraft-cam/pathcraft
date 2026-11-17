@@ -17,6 +17,11 @@ use crate::m;
 /// Points closer than this (mm) are the same point.
 pub const POINT_EPS: f64 = 1e-7;
 
+/// A crossing computed this close (mm) to a segment end lying on the other segment is that
+/// end ([`intersections_touching`]): near tangency the computed point moves by up to about
+/// this much.
+pub(crate) const END_SNAP: f64 = 1e-6;
+
 /// A segment with its derived geometry, ready for repeated queries.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Seg {
@@ -181,7 +186,9 @@ pub(crate) fn intersections(s: &Seg, t: &Seg) -> Vec<(Vec2, f64, f64)> {
 /// centre; for two circles, half-way between their points on the line of centres. Their two
 /// crossings, when the curves overlap that little, are ill-conditioned (the rounding moves them
 /// by its square root, a micrometre for radii of millimetres), and the curves between them are
-/// one within the tolerance.
+/// one within the tolerance. For the same reason an end of either segment within
+/// [`POINT_EPS`] of the other is a meeting point, and a computed point within [`END_SNAP`]
+/// of such an end is that end.
 pub(crate) fn intersections_touching(s: &Seg, t: &Seg) -> Vec<(Vec2, f64, f64)> {
     meet(s, t, true)
 }
@@ -197,9 +204,29 @@ fn meet(s: &Seg, t: &Seg, touch: bool) -> Vec<(Vec2, f64, f64)> {
         }
     }
     let mut out: Vec<(Vec2, f64, f64)> = Vec::new();
+    // An end of one segment on the other: where they meet, found by the distance, which the
+    // rounding moves little, wherever the crossings computed nearby come out.
+    let mut near = POINT_EPS;
+    if touch {
+        let ends = [(s.a, Some(0.0), t.param(s.a), t.distance(s.a))];
+        let ends = ends.into_iter().chain([
+            (s.b, Some(1.0), t.param(s.b), t.distance(s.b)),
+            (t.a, s.param(t.a), Some(0.0), s.distance(t.a)),
+            (t.b, s.param(t.b), Some(1.0), s.distance(t.b)),
+        ]);
+        for (p, u, v, dist) in ends {
+            if dist <= POINT_EPS
+                && let (Some(u), Some(v)) = (u, v)
+                && !out.iter().any(|q| (q.0 - p).length() <= POINT_EPS)
+            {
+                out.push((p, u, v));
+            }
+        }
+        near = END_SNAP;
+    }
     for p in pts {
         if let (Some(u), Some(v)) = (s.param(p), t.param(p))
-            && !out.iter().any(|q| (q.0 - p).length() <= POINT_EPS)
+            && !out.iter().any(|q| (q.0 - p).length() <= near)
         {
             out.push((p, u, v));
         }
@@ -472,6 +499,31 @@ mod tests {
         // Dipping deeper: two crossings.
         let l = line((-2.0, 1.0 - 1e-6), (2.0, 1.0 - 1e-6));
         assert_eq!(intersections_touching(&upper(), &l).len(), 2);
+    }
+
+    /// An arc ending on a circle nearly tangent to it (from adaptive clearing: radius 3 inside
+    /// radius 4.5, their gap 2e-15 mm): the tangent point computed lies 0.12 µm from the arc's
+    /// end, which is where they meet; the end is reported.
+    #[test]
+    fn an_end_on_a_nearly_tangent_circle_is_where_they_meet() {
+        let s = Seg::new(Segment {
+            a: Vec2::new(39.23655641691138, 35.13701031664549),
+            b: Vec2::new(41.18386870353112, 37.44976820731533),
+            bulge: -0.27036588339108086,
+        });
+        let t = Seg::new(Segment {
+            a: Vec2::new(47.19671711717504, 33.21169203087217),
+            b: Vec2::new(38.19671711717504, 33.21169203087217),
+            bulge: 1.0,
+        });
+        for (x, flip) in [
+            (intersections_touching(&s, &t), false),
+            (intersections_touching(&t, &s), true),
+        ] {
+            assert_eq!(x.len(), 1, "{x:?}");
+            assert_eq!(x[0].0, s.b);
+            assert_eq!(if flip { x[0].2 } else { x[0].1 }, 1.0);
+        }
     }
 
     #[test]

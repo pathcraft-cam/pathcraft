@@ -977,3 +977,208 @@ fn route_and_zone_geometry() {
     assert!(!clear_at(&material, v(-2.9, 2.0), 3.0));
     assert!(!clear_at(&material, v(5.0, 2.0), 0.5));
 }
+
+/// Two rooms of 20 mm joined by a neck `w` wide and 10 mm long.
+fn dumbbell(w: f64) -> Polyline {
+    let (a, b) = (10.0 - 0.5 * w, 10.0 + 0.5 * w);
+    poly(&[
+        (0.0, 0.0),
+        (20.0, 0.0),
+        (20.0, a),
+        (30.0, a),
+        (30.0, 0.0),
+        (50.0, 0.0),
+        (50.0, 20.0),
+        (30.0, 20.0),
+        (30.0, b),
+        (20.0, b),
+        (20.0, 20.0),
+        (0.0, 20.0),
+    ])
+}
+
+/// Plans whose loops, passes and entries meet the cut before them where its boundary has arcs
+/// joining tangent, or tangent to the next band (`geom::difference` failed on each): planned,
+/// and cut move by move on the level's material.
+#[test]
+fn cuts_that_touch_the_material_left_before_them() {
+    let mut cases: Vec<(&str, Adaptive, Context)> = Vec::new();
+    // A 40 × 30 mm rectangle away from the origin, 3 mm deep, at a target of 80°.
+    let mut c = ctx(vec![rect(30.0, 15.0, 70.0, 45.0)]);
+    c.heights.bottom = Some(-3.0);
+    let a = Adaptive {
+        target_engagement_deg: 80.0,
+        ..defaults()
+    };
+    cases.push(("rectangle at 80°", a, c));
+    cases.push(("neck 7", defaults(), ctx(vec![dumbbell(7.0)])));
+    let a = Adaptive {
+        stepover: 0.35,
+        ..defaults()
+    };
+    cases.push(("sharp at 0.35", a, shape("sharp")));
+    let runs = par::map(&cases, |(name, a, c)| {
+        let (plan, _) = plan_with_report(a, c).unwrap_or_else(|e| panic!("{name}: {}", e.message));
+        cut_first_level(c, &plan, CHECK_SPACING);
+        *name
+    });
+    assert_eq!(runs.len(), 3);
+}
+
+#[test]
+fn dbg_stress() {
+    let n: usize = std::env::var("STRESS_N")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(10);
+    let seed: u64 = std::env::var("STRESS_SEED")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(7);
+    let mut st = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut rnd = move || {
+        st ^= st << 13;
+        st ^= st >> 7;
+        st ^= st << 17;
+        (st >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let (mut ok, mut geom, mut other, mut slow) = (0, 0, 0, 0);
+    for case in 0..n {
+        let round = |x: f64, q: f64| (x / q).round() * q;
+        let q = if rnd() < 0.5 { 1.0 } else { 0.001 };
+        let (x0, y0) = (round(rnd() * 50.0, q), round(rnd() * 50.0, q));
+        let (w, h) = (round(15.0 + rnd() * 35.0, q), round(12.0 + rnd() * 30.0, q));
+        let mut curves = vec![rect(x0, y0, x0 + w, y0 + h)];
+        match (rnd() * 4.0) as usize {
+            0 => {}
+            1 => {
+                let (iw, ih) = (
+                    round(2.0 + rnd() * w * 0.3, q),
+                    round(2.0 + rnd() * h * 0.3, q),
+                );
+                let (ix, iy) = (
+                    round(x0 + w * 0.3 + rnd() * w * 0.3, q),
+                    round(y0 + h * 0.3 + rnd() * h * 0.3, q),
+                );
+                curves.push(rect(ix, iy, ix + iw, iy + ih));
+            }
+            2 => {
+                let r = round(1.0 + rnd() * h * 0.15, q);
+                let (cx, cy) = (round(x0 + w * 0.5, q), round(y0 + h * 0.5, q));
+                curves.push(
+                    Polyline::new(
+                        vec![
+                            Vertex::arc(v(cx + r, cy), 1.0),
+                            Vertex::arc(v(cx - r, cy), 1.0),
+                        ],
+                        true,
+                    )
+                    .unwrap(),
+                );
+            }
+            _ => {
+                // A dumbbell: two rooms and a neck.
+                let neck = round(5.0 + rnd() * 10.0, q);
+                let (a, b) = (y0 + 10.0 - 0.5 * neck, y0 + 10.0 + 0.5 * neck);
+                curves = vec![poly(&[
+                    (x0, y0),
+                    (x0 + 20.0, y0),
+                    (x0 + 20.0, a),
+                    (x0 + 30.0, a),
+                    (x0 + 30.0, y0),
+                    (x0 + 50.0, y0),
+                    (x0 + 50.0, y0 + 20.0),
+                    (x0 + 30.0, y0 + 20.0),
+                    (x0 + 30.0, b),
+                    (x0 + 20.0, b),
+                    (x0 + 20.0, y0 + 20.0),
+                    (x0, y0 + 20.0),
+                ])];
+            }
+        }
+        let d = [3.0, 4.0, 6.0, 8.0, 10.0][(rnd() * 5.0) as usize];
+        let target = (40.0 + rnd() * 80.0).round();
+        let most = 0.5 * (1.0 - m::cos(m::deg_to_rad(target - STEPOVER_HEADROOM_DEG)));
+        let mut c = ctx(curves.clone());
+        c.tool = tool(d);
+        c.heights.bottom = Some(if rnd() < 0.3 { -3.0 } else { -1.5 });
+        let mut a = Adaptive::for_tool(d);
+        a.target_engagement_deg = target;
+        a.stepover = (0.05 + rnd() * 0.3).min(0.8 * most);
+        a.feed_modulation = rnd() < 0.7;
+        if rnd() < 0.3 {
+            a.direction = CutDirection::Conventional;
+        }
+        if let Ok(only) = std::env::var("STRESS_ONLY")
+            && only.parse::<usize>().ok() != Some(case)
+        {
+            continue;
+        }
+        eprintln!(
+            "CASE {case} stepover {:?} bottom {:?}",
+            a.stepover, c.heights.bottom
+        );
+        let cancel = pathcraft_geom::Cancel::new();
+        c.cancel = cancel.clone();
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let watch = {
+            let done = done.clone();
+            std::thread::spawn(move || {
+                for _ in 0..1200 {
+                    if done.load(std::sync::atomic::Ordering::Relaxed) {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                cancel.set();
+            })
+        };
+        let t = std::time::Instant::now();
+        let r = plan(&a, &c);
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        let _ = watch.join();
+        let secs = t.elapsed().as_secs_f64();
+        let what = format!(
+            "d {d} target {target} so {:.3} fm {} {:?} {curves:?}",
+            a.stepover, a.feed_modulation, a.direction
+        );
+        match r {
+            Ok(_) => {
+                ok += 1;
+                eprintln!("OK case {case} {secs:.1}s");
+            }
+            Err(e) => {
+                let m = format!("{} {}", e.code, e.message);
+                if m.contains("cancel") {
+                    slow += 1;
+                    eprintln!("SLOW case {case}: {what}");
+                } else if m.contains("boolean")
+                    || m.contains("swept")
+                    || m.contains("offsetting")
+                    || m.contains("close")
+                {
+                    geom += 1;
+                    eprintln!("GEOM case {case}: {what}\n  {m}");
+                } else {
+                    other += 1;
+                    eprintln!("OTHER case {case}: {m}");
+                }
+            }
+        }
+    }
+    eprintln!("STRESS ok {ok} geom {geom} other {other} slow {slow}");
+}
+
+#[test]
+fn dbg_case161() {
+    let mut c = ctx(vec![rect(4.62, 23.818, 35.039, 48.657000000000004)]);
+    c.tool = tool(8.0);
+    c.heights.bottom = Some(-3.0);
+    let mut a = Adaptive::for_tool(8.0);
+    a.target_engagement_deg = 55.0;
+    a.stepover = 0.159;
+    a.feed_modulation = false;
+    a.direction = CutDirection::Conventional;
+    let r = plan(&a, &c);
+    eprintln!("R {:?}", r.err());
+}
